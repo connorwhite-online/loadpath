@@ -17,5 +17,5 @@ What `check` stops: a step that fastens into a part not yet built, a BOM fastene
 not use, a printed part with no mass source, an unclassified part, a power link between different
 voltages. Printed mass is the study report's, else mesh volume times density (labelled an upper bound).
 Step pictures are black-and-white line art (hidden lines removed, new parts lightly filled with heavier lines), drawn by the built-in matplotlib renderer; `overview.png`, `finished.png` and the `"render": true` step insets are shaded renders (three.js in headless Chromium when this is a repo checkout with Node and Playwright, else the plain shaded renderer).
-and a plain matplotlib renderer otherwise. From a STEP assembly dump (`[{file, name, R, T}]`), build the
+From a STEP assembly dump (`[{file, name, R, T}]`), build the
 parts list with `docpack.parts_from_index`; from KiCad, the wiring with `docpack.from_kicad_netlist`.
