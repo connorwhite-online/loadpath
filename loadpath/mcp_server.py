@@ -135,6 +135,7 @@ GUIDE_TOPICS = {
     "example": ("SKILL.md", ["A robot arm link, end to end"]),
     "study": ("README.md", ["The study"]),
     "report": ("README.md", ["Reading the report", "Limits"]),
+    "docs": ("skills/ship-documentation/SKILL.md", None),     # the whole skill: shipping a build with its documentation
 }
 _CORE_SKIP = {"Heat, fatigue and creep", "Lattices and heat exchangers", "Multi-material parts",
               "A robot arm link, end to end"}
@@ -165,6 +166,8 @@ def guide(topic: str | None = None) -> str:
     if topic not in GUIDE_TOPICS:
         raise ValueError(f"unknown guide topic {topic!r}: one of {sorted(GUIDE_TOPICS) + ['all']}")
     fname, heads = GUIDE_TOPICS[topic]
+    if topic == "docs":
+        return _read(os.path.join(_HERE, fname))
     secs = _sections(_read(os.path.join(_HERE, fname)))
     if heads is None:
         body = "".join(t for h, t in secs if h not in _CORE_SKIP)
@@ -1417,7 +1420,7 @@ def build_server():
         """How to turn a request into a study: the workflow and the rules every study needs. Read once per
         session. topic for more: 'study' (every study field: milling, casting, fasteners...), 'lattice'
         (lattices, TPMS, heat exchangers), 'heat' (heat, fatigue, creep), 'multimaterial', 'example'
-        (an arm link end to end), 'report', or 'all'."""
+        (an arm link end to end), 'report', 'docs' (shipping a build with renders, assembly guide, wiring and BOM), or 'all'."""
         try:
             return guide(topic)
         except ValueError as exc:

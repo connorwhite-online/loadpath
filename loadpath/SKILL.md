@@ -1420,3 +1420,10 @@ The derived loads are the sweep's own accelerations: no extra dynamic factor. Py
 `derive_study`).
 
 The full field reference is in README.md next to this file.
+
+## Shipping the build (renders, assembly guide, wiring, BOM)
+
+When a part or kit is ready for a builder, document it from the real assembly: `loadpath docpack manifest.json`
+writes the BOM (printed mass from the study reports, fastener counts from the steps), an illustrated
+step-by-step guide, a wiring diagram with rail checks, close-ups of every mount and opening, and a Blender
+hero-render script. `loadpath guide docs` (MCP: `loadpath_guide(topic="docs")`) has the whole workflow and rules.

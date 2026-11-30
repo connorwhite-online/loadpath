@@ -1184,7 +1184,17 @@ def main(argv=None):
     cal.add_argument("--save", action="store_true", help="fit: also save the card to loadpath/calibrations/")
     gd = sub.add_parser("guide", help="print the agent guide (SKILL.md: how to turn a request into a study)")
     gd.add_argument("topic", nargs="?", help="core, study (every field), lattice, heat, multimaterial, example, "
-                                             "report, or all (default: all of SKILL.md)")
+                                             "report, docs (shipping a build with documentation), or all (default: all of SKILL.md)")
+    dp = sub.add_parser("docpack", help="ship a build with its documentation: BOM, illustrated step guide, wiring "
+                                        "diagram, close-ups and a Blender hero script, from a manifest of the "
+                                        "real assembly (see `loadpath guide docs`)")
+    dp.add_argument("manifest", help="the manifest JSON (parts with meshes, steps, wiring, closeups)")
+    dp.add_argument("--out", default="docs-out", help="folder for the results")
+    dp.add_argument("--check", action="store_true", help="only report the manifest's errors and warnings")
+    dp.add_argument("--no-render", action="store_true", help="skip step and close-up images (BOM, wiring, scripts only)")
+    dp.add_argument("--no-pdf", action="store_true", help="HTML guide only")
+    dp.add_argument("--stats", help="after a Blender run: overlay these comma-separated lines lower right on "
+                                    "<out>/hero-raw.png, e.g. '9.0 g,SF 2.95,PET-CF'")
     im = sub.add_parser("import", help="a STEP/STL part as a draft study: bores, bolt patterns and mounting "
                                        "faces found, interfaces preserved, a support and load suggested")
     im.add_argument("part", help="STEP (.step/.stp, needs loadpath[step]), STL, 3MF or OBJ, in mm")
@@ -1515,6 +1525,23 @@ def main(argv=None):
         return _slices(args)
     if args.cmd == "buildsim":
         return _buildsim(args)
+    if args.cmd == "docpack":
+        from . import docpack
+        man = docpack.load(args.manifest)
+        rep = docpack.check(man)
+        for line in rep["errors"]:
+            print("ERROR  ", line)
+        for line in rep["warnings"]:
+            print("warning", line)
+        if args.check or rep["errors"]:
+            return 1 if rep["errors"] else 0
+        if args.stats:
+            raw = os.path.join(args.out, "hero-raw.png")
+            print(docpack.overlay_stats(raw, [t.strip() for t in args.stats.split(",")]))
+            return 0
+        wrote = docpack.write_all(man, args.out, render=not args.no_render, pdf=not args.no_pdf)
+        print(json.dumps({k: v for k, v in wrote.items() if k != "warnings"}, indent=1))
+        return 0
     if args.cmd == "guide":
         if args.topic:
             from .mcp_server import guide
