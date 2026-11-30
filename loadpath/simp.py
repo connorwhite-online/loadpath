@@ -1418,7 +1418,7 @@ def _one_piece_step(piece, e, xe, rtol, cref):
         # answer (the part is not one piece yet), not a crash: no pull this
         # iteration (there is no solution to take one from), and the weight
         # keeps rising so the next reading that solves is pulled hard.
-        if "did not converge" not in str(err):
+        if "did not converge" not in str(err) and "residual" not in str(err):
             raise
         piece["us"] = [None] * 3
         piece["r"] = float("inf")
