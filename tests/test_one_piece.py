@@ -137,3 +137,24 @@ if __name__ == "__main__":
     for t in TESTS:
         t()
         print("ok", t.__name__)
+
+
+def test_a_block_joined_by_an_edge_only_is_dropped_from_the_handled_state():
+    from types import SimpleNamespace
+    from loadpath.onepiece import edge_only_nodes
+    cells = np.array([(0, 0, 0), (1, 0, 0), (2, 0, 0), (3, 1, 0)])
+    nid = {}
+    enode = []
+    for c in cells:
+        row = []
+        for d in np.ndindex(2, 2, 2):
+            key = tuple(c + np.array(d))
+            row.append(nid.setdefault(key, len(nid)))
+        enode.append(row)
+    mesh = SimpleNamespace(elem_ijk=cells, enode=np.array(enode), n_nodes=len(nid))
+    dom = SimpleNamespace(mesh=mesh, dims=(5, 3, 2))
+    out = edge_only_nodes(dom)
+    # the corner block's own nodes are held; the nodes on the shared edge are the main block's
+    own = {nid[(3 + a, 1 + b, c)] for a, b, c in np.ndindex(2, 2, 2)}
+    shared = {nid[(3, 1, 0)], nid[(3, 1, 1)]}
+    assert set(np.flatnonzero(out)) == own - shared

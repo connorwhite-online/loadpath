@@ -164,10 +164,35 @@ class OnePiece:
     held: np.ndarray
 
 
+def edge_only_nodes(domain) -> np.ndarray:
+    """Nodes that belong only to design-space blocks attached to the main
+    block by edges or corners (no shared face). Such a block hinges about
+    the shared edge once its supports are released, which is a mechanism in
+    the handled state, so the handled state holds those nodes where they
+    are (the block is dropped from the check)."""
+    mesh = domain.mesh
+    ijk = tuple(mesh.elem_ijk.T)
+    g = np.zeros(domain.dims, bool)
+    g[ijk] = True
+    lbl, n = ndimage.label(g)  # default structure = face connectivity
+    out = np.zeros(mesh.n_nodes, bool)
+    if n < 2:
+        return out
+    el = lbl[ijk]
+    main = int(np.argmax(np.bincount(el, minlength=n + 1)[1:])) + 1
+    in_main = np.zeros(mesh.n_nodes, bool)
+    in_main[np.unique(mesh.enode[el == main])] = True
+    other = np.zeros(mesh.n_nodes, bool)
+    other[np.unique(mesh.enode[el != main])] = True
+    return other & ~in_main
+
+
 def handled(domain, min_member: float) -> OnePiece | None:
     """The handled state for `domain` (see the module's note), or None when
     the part stands on one support group (nothing to locate)."""
-    groups = all_groups(domain)
+    orphan = edge_only_nodes(domain)
+    groups = [g[~orphan[g]] for g in all_groups(domain)]
+    groups = [g for g in groups if len(g)]
     if len(groups) < 2:
         return None
     mesh = domain.mesh
@@ -184,6 +209,7 @@ def handled(domain, min_member: float) -> OnePiece | None:
         return None
     fixed = np.zeros(mesh.n_dof, bool)
     fixed[(3 * held[:, None] + np.arange(3)).ravel()] = True
+    fixed[(3 * np.flatnonzero(orphan)[:, None] + np.arange(3)).ravel()] = True
     loads = []
     for a in range(3):
         f = np.zeros(mesh.n_dof)
