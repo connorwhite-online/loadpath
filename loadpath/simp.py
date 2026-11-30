@@ -1402,7 +1402,20 @@ def _one_piece_step(piece, e, xe, rtol, cref):
         piece["age"] = piece.get("age", 0) + 1
         return {"onePiece": round(piece["r"], 4), "onePieceWeight": round(piece["w"], 3), "onePieceSkipped": True}, None
     piece["age"] = 0
-    piece["us"] = fe_h.solve(e, xe, piece["us"], rtol=rtol, loads=hp.domain.loads)
+    try:
+        piece["us"] = fe_h.solve(e, xe, piece["us"], rtol=rtol, loads=hp.domain.loads)
+    except RuntimeError as err:
+        # the handled state of a design with a piece joined by almost nothing
+        # (E_MIN) is a near-mechanism: the solve may not converge. That is the
+        # answer (the part is not one piece yet), not a crash: no pull this
+        # iteration (there is no solution to take one from), and the weight
+        # keeps rising so the next reading that solves is pulled hard.
+        if "did not converge" not in str(err):
+            raise
+        piece["us"] = [None] * 3
+        piece["r"] = float("inf")
+        piece["w"] = min(max(piece["w"] * op.RAISE, op.START), op.CAP)
+        return {"onePiece": None, "onePieceWeight": round(piece["w"], 3), "onePieceUnsolved": True}, None
     c_h = float(sum(f @ u for f, u in zip(hp.domain.loads, piece["us"])))
     r = c_h / hp.bound
     piece["r"] = r

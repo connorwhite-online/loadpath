@@ -72,6 +72,25 @@ def test_the_supports_are_two_groups_and_the_handled_state_holds_one():
     assert abs(hp.bound / want - 1.0) < 0.1, (hp.bound, want)
 
 
+def test_an_unsolvable_handled_state_is_a_part_in_pieces_not_a_crash():
+    """The handled solve of a design with a piece joined by almost nothing may
+    not converge (112 wrist holder, 2026-11-30): the step reports it and goes
+    on, the weight rising, instead of raising out of the run."""
+    from types import SimpleNamespace
+
+    from loadpath.simp import _one_piece_step
+
+    class Fe:
+        def solve(self, *a, **k):
+            raise RuntimeError("linear solve did not converge (1200 iterations); the structure may be a mechanism")
+
+    piece = {"case": SimpleNamespace(bound=1.0, domain=SimpleNamespace(loads=[])), "fe": Fe(), "us": [None] * 3, "w": 0.0}
+    rec, g = _one_piece_step(piece, None, None, 1e-6, 1.0)
+    assert g is None and rec["onePieceUnsolved"] and piece["w"] > 0 and piece["r"] == float("inf")
+    rec2, _ = _one_piece_step(piece, None, None, 1e-6, 1.0)
+    assert rec2["onePieceWeight"] > rec["onePieceWeight"], "the weight keeps rising while it cannot be solved"
+
+
 def test_a_part_held_by_one_node_is_held_against_rotation_too():
     from loadpath.onepiece import _rigid
 
