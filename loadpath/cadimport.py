@@ -646,6 +646,14 @@ def _bolt_ends(b, face_n=None, face_c=None):
     if len(segs) > 1:
         cb = max(segs, key=lambda s: s["r"])
         q0, q1 = np.asarray(cb["p0"], float), np.asarray(cb["p1"], float)
+        if np.linalg.norm(q0 - p0) < 1e-6 and np.linalg.norm(q1 - p1) < 1e-6:
+            # counterbored from both ends (the thin part runs between the two
+            # steps): the head is in one of them, by the face it bolts against
+            th = min(segs, key=lambda s: s["r"])
+            t0, t1 = np.asarray(th["p0"], float), np.asarray(th["p1"], float)
+            if face_n is not None and abs(np.dot(t1 - face_c, face_n)) < abs(np.dot(t0 - face_c, face_n)):
+                return t0, t1, cb["r"]
+            return t1, t0, cb["r"]
         # the counterbore's outer end is the bore's own end; its other end is the step
         if np.linalg.norm(q0 - p0) < np.linalg.norm(q1 - p1):
             return q1, p1, cb["r"]

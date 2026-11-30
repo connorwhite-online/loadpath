@@ -120,6 +120,20 @@ def test_mesh_features_and_draft_study():
         assert os.path.exists(os.path.join(sdir, "link.features.json"))
 
 
+def test_bolt_counterbored_from_both_ends_has_distinct_head_and_far_ends():
+    """A wheel's M3 holes counterbored at both ends (the thin part between
+    the two steps) gave head == far and a NaN ring axis (servo holder,
+    2026-11-30)."""
+    from loadpath.cadimport import _bolt_ends
+
+    b = {"p0": [-31.0, 0, 0], "p1": [31.0, 0, 0], "r": 1.5, "segments": [
+        {"r": 3.1, "p0": [-31.0, 0, 0], "p1": [31.0, 0, 0]},
+        {"r": 1.5, "p0": [-24.0, 0, 0], "p1": [24.9, 0, 0]}]}
+    head, far, r = _bolt_ends(b, np.array([1.0, 0, 0]), np.array([40.0, 0, 0]))
+    assert np.linalg.norm(head - far) > 40 and r == 3.1
+    assert np.isfinite(head).all() and np.isfinite(far).all()
+
+
 def test_hole_keep_out_shares_no_wall_with_its_ring():
     """A bolt's hole (counterbore included) and the washer ring kept round it
     must not share a surface: coincident faces come out of a run as
