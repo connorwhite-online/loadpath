@@ -1935,6 +1935,23 @@ STUDY_SCHEMA = {
                      "description": "Geometry kept exactly: bosses, mounting faces."},
         "keepOut": {"type": "array", "items": {"$ref": "#/$defs/keepOut"},
                     "description": "Volume that must stay empty: bores, bolt access, cables, mating parts."},
+        "retain": {"type": "array", "items": {"type": "object", "required": ["object"], "properties": {
+            "id": {"type": "string"},
+            "object": {"$ref": "#/$defs/shape", "description": "what the part must keep from escaping, "
+                       "where it rests (a hook's wire ring, a rope in a cleat): also a keep-out"},
+            "open": {"description": "the ways it is put in or taken out (an axis like '+x', a vector, or "
+                     "a list of them); every other way out is closed by material. The object's own "
+                     "section sets the width of each opening",
+                     "anyOf": [{"type": "string"}, {"type": "array"}]},
+            "wall": {"type": "number", "exclusiveMinimum": 0,
+                     "description": "mm of cage round the object (default minMember)"},
+            "clearance": {"type": "number", "minimum": 0,
+                          "description": "mm the cage is set off from the object (a loose fit)"},
+            "keepOut": {"type": "boolean", "description": "false when the object is already a keepOut"}}},
+                   "description": "What a part is FOR beyond its loads: a hook's lip that keeps its wire on, "
+                                  "a clip's jaw. A cage of preserved material round each object, minus the "
+                                  "object's sweep along each opening (physics of caging: the object cannot "
+                                  "leave but through the openings). The optimizer designs what carries the load."},
         "fasteners": {"type": "array", "items": {"$ref": "#/$defs/fastener"}},
         "fuses": {"type": "array", "items": {"$ref": "#/$defs/fuse"},
                   "description": "Designed weak links: a printed shear pin or tension link that holds every "

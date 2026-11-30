@@ -1053,6 +1053,49 @@ def _regions(items, label, base_dir, bounds=None):
     return out
 
 
+def _retention(rt, i, min_member, design_space, clip, taken, keep_out):
+    """A cage round an object that must stay put: `retain[i]` is {object,
+    open, wall?, clearance?, id?}. The object (the wire a hook holds, the
+    rope in a cleat) is what the part must keep from escaping, through every
+    way but the `open` ones it is put in by. The wall that keeps it is the
+    material of a shell round it (`wall` thick, set off by `clearance`), minus
+    the space the object sweeps through along each opening: pinned solid, so
+    the optimizer designs what carries the load and cannot open the lip.
+    Not a load: the lip is function. The object is a keep-out too."""
+    from .shapes import Boolean, Shell, Union, grow, sweep
+
+    if not isinstance(rt, dict) or rt.get("object") is None:
+        raise ValueError(f"retain[{i}] is {{'object': shape, 'open': [directions]}}")
+    rid = str(rt.get("id") or f"retain-{i}")
+    if rid in taken:
+        raise ValueError(f"region id {rid!r} is taken; retain[{i}] names its cage")
+    obj = shape_from_spec(rt["object"], None)
+    opens = rt.get("open")
+    if isinstance(opens, (str, dict)) or (isinstance(opens, (list, tuple)) and len(opens) == 3
+                                          and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                                  for v in opens)):
+        opens = [opens]
+    wall = rt.get("wall", min_member)
+    if wall is None or not (isinstance(wall, (int, float)) and wall > 0):
+        raise ValueError(f"retain[{i}].wall: the thickness of the cage in mm (> 0), or set minMember")
+    clr = float(rt.get("clearance", 0.0))
+    if clr < 0:
+        raise ValueError(f"retain[{i}].clearance is mm (>= 0)")
+    lo = np.min([x.bounds()[0] for x in design_space], axis=0)
+    hi = np.max([x.bounds()[1] for x in design_space], axis=0)
+    far = float(np.linalg.norm(hi - lo)) + 1.0
+    gate = grow(obj, clr)
+    cut = []
+    for j, side in enumerate(opens or []):
+        d = _leg_direction(side, f"retain[{i}].open[{j}]")
+        cut.append(sweep(gate, d, far))
+    ring = Shell(grow(obj, clr + float(wall)), gate, clip)
+    shape = Boolean("subtract", [ring] + cut) if cut else ring
+    if not any(r.id == rid for r in keep_out) and rt.get("keepOut", True):
+        keep_out.append(Region(f"{rid}-object", obj, True, None, False))
+    return Region(rid, shape)
+
+
 def _assembly_path(shape, side, bounds, label):
     """A keep-out swept out of the design space toward `side` (an axis like
     '-z', or a vector): the way the component (or a tool) comes in.
@@ -2006,6 +2049,10 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     shells = []
     clip = design_space[0] if len(design_space) == 1 else Union(design_space)
     taken = {r.id for r in preserve} | {r.id for r in keep_out}
+    for i, rt in enumerate(d.get("retain") or []):
+        region = _retention(rt, i, min_member, design_space, clip, taken, keep_out)
+        preserve.append(region)
+        taken.add(region.id)
     for r in keep_out:
         t = r.wall
         if t is None and r.id in pressurized:

@@ -521,7 +521,7 @@ What the batch showed:
 - **The tet reading below the goal, delivered on voxel** (fixed, `_TET_DISAGREE`). The cold
   pulley's tet check read 0.59 and the voxel 2.29 went out. The tet step-back
   rule (deliver the voxel reading within a band) should not cover a 4x gap.
-- **What the part is for, not said** (open). The hook carries its loads
+- **What the part is for, not said** (fixed: `retain`). The hook carries its loads
   and lets the wire slide off; a retention lip is function, not load, and
   no study field says it.
 
@@ -557,7 +557,7 @@ outcome on the cold run, plus a judgement of how often a new user meets it.
 | 12j | A wheel on its pressed bearing loaded at one angle: a false pass | 2 | 1 of 6 in the fourth batch, every pulley, roller and wheel | **Warned**: `check` says it turns and points to `direction: "xy"`; twin passes 13.8 g. Open: a load that travels round the rim |
 | 12k | A seated tet check out of memory or slow (2.45M dofs, 336 right-hand sides) | 8 | 1 of 6 in the fourth batch | **Partly**: sparse pushes, float32 answers, PARDISO refused before its analysis when it cannot fit, refinement only at the contact front: 10.6 GB, 27 min. Open: 27 min is over half a run's 40 |
 | 12l | A voxel pass delivered where the tet check reads far below the goal (0.59 against 2.29) | 6 | 1 of 6 in the fourth batch | **Fixed**: the voxel pass is delivered over a low first tet read only when the tet is within 2x of the voxel (`study._TET_DISAGREE`, a resolvable stress concentration); past that the models disagree on the load path and the search steps up on the tet reading, so the part is not handed over as passing |
-| 12m | What a part is for beyond its loads (a hook's lip that keeps the wire on) has no field | 7 | 1 of 6 in the fourth batch | **Open** |
+| 12m | What a part is for beyond its loads (a hook's lip that keeps the wire on) has no field | 7 | 1 of 6 in the fourth batch | **Fixed**: `retain: [{object, open, wall?, clearance?}]`, a cage of preserved material round the object (a shell of `wall`) minus the object's sweep along each `open` way in, so it cannot leave but there; the optimizer designs what carries the load (`spec._retention`). Not yet re-run on the cold hook |
 | 12d | Parts come out lumpy, beaded along edges and lopsided | 8 | all 12 rendered parts, worst on small ones | **Fixed** in four places, each found on development parts (see "Why parts looked misshapen" below) |
 | 13 | Physical ground truth | 9 | all | **Open**: calibration prints (calibration/) |
 
