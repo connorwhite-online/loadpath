@@ -223,7 +223,7 @@ class _Analysis:
             return "direct"
         if force == "direct" and direct.backend() is None:
             return "amg"
-        if factor and getattr(self, "prefer_direct", False) and n_dof <= direct.large_dofs():
+        if factor and getattr(self, "prefer_direct", False) and n_dof <= max(direct.large_dofs(), direct.rescue_dofs()):
             # the one-piece check's handled state: a design with a piece
             # joined by next to nothing (E_MIN) is nearly singular, which an
             # iterative solve crawls through (a servo holder: 200 s an
