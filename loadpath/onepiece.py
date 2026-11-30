@@ -53,6 +53,12 @@ RAISE = 1.25
 CAP = 20.0
 
 
+# While the handled state's compliance is under FAR_UNDER of its bound, it is
+# read every EVERY-th iteration (simp._one_piece_step).
+FAR_UNDER = 0.3
+EVERY = 5
+
+
 def support_groups(domain) -> list[np.ndarray]:
     """The node sets that hold the part, one per separate contact (a screw's
     bore, a pin, a clamped face): what holds it in any dof, fixed or by a

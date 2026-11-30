@@ -1393,9 +1393,19 @@ def _one_piece_step(piece, e, xe, rtol, cref):
     from . import onepiece as op
 
     hp, fe_h = piece["case"], piece["fe"]
+    # far under the bound (a part joined by real material meets it by a wide
+    # margin) the state is read every ONE_PIECE_EVERY-th iteration: a second
+    # full solve per iteration was half the run's time (bottom arm: 24 min a
+    # fraction). Near or over the bound, and the iteration after any
+    # reading that was, it is solved every iteration as before.
+    if piece.get("r", 9.0) < op.FAR_UNDER and piece.get("age", 0) < op.EVERY - 1:
+        piece["age"] = piece.get("age", 0) + 1
+        return {"onePiece": round(piece["r"], 4), "onePieceWeight": round(piece["w"], 3), "onePieceSkipped": True}, None
+    piece["age"] = 0
     piece["us"] = fe_h.solve(e, xe, piece["us"], rtol=rtol, loads=hp.domain.loads)
     c_h = float(sum(f @ u for f, u in zip(hp.domain.loads, piece["us"])))
     r = c_h / hp.bound
+    piece["r"] = r
     if r > 1.0:
         piece["w"] = min(max(piece["w"] * op.RAISE, op.START), op.CAP)
     rec = {"onePiece": round(r, 4), "onePieceWeight": round(piece["w"], 3)}
