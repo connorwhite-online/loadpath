@@ -220,3 +220,15 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_cone_shape_is_an_exact_countersink():
+    """A cone (frustum) shape: exact distance, a sound mesh, round-trips its spec."""
+    import numpy as np
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    c = shape_from_spec({"type": "cone", "p0": [0, 0, 0], "p1": [0, 0, 1.6], "r0": 3.0, "r1": 1.5})
+    assert c.sdf(np.array([0.0, 0.0, 0.8])) < 0 < c.sdf(np.array([2.9, 0.0, 1.5]))
+    assert abs(float(c.sdf(np.array([4.0, 0.0, 0.0]))) - 1.0) < 1e-9
+    t = trimesh_from_manifold(c.to_manifold())
+    assert t.is_watertight and abs(t.volume - np.pi * 1.6 / 3 * (9 + 4.5 + 2.25)) < 0.5
+    assert shape_from_spec(c.to_spec()).to_spec() == c.to_spec()

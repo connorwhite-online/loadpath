@@ -65,6 +65,14 @@ _SHAPES = {
         "x-requireOne": [["p0", "p1"], ["center", "length"]],
         "additionalProperties": False,
     },
+    "cone": {
+        "type": "object",
+        "description": "Flat-capped cone (frustum): a countersink, a taper. Radius r0 at p0, r1 at p1.",
+        "properties": {"type": {"const": "cone"}, "p0": _VEC3, "p1": _VEC3,
+                       "r0": {"type": "number", "minimum": 0}, "r1": {"type": "number", "minimum": 0}},
+        "required": ["type", "p0", "p1", "r0", "r1"],
+        "additionalProperties": False,
+    },
     "sphere": {
         "type": "object",
         "properties": {"type": {"const": "sphere"}, "center": _VEC3, "r": _POS},
@@ -152,12 +160,12 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "sphere": "sphere",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "sphere": "sphere",
                 "mesh": "mesh", "brep": "brep", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},

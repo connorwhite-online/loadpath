@@ -149,6 +149,7 @@ def _exact(shape, faces):
     """An exact shapes.Shape as an OpenCascade solid."""
     from OCP.BRepPrimAPI import (
         BRepPrimAPI_MakeBox,
+        BRepPrimAPI_MakeCone,
         BRepPrimAPI_MakeCylinder,
         BRepPrimAPI_MakeSphere,
     )
@@ -156,6 +157,7 @@ def _exact(shape, faces):
 
     from .shapes import (
         Box,
+        Cone,
         Cylinder,
         MeshShape,
         Shell,
@@ -175,6 +177,9 @@ def _exact(shape, faces):
             inner = BRepPrimAPI_MakeCylinder(ax_i, shape.r_inner, shape.length + 2.0).Shape()
             outer = _bool("subtract", [outer, inner])
         return outer
+    if isinstance(shape, Cone):
+        ax = gp_Ax2(_pnt(shape.p0), gp_Dir(*(float(x) for x in shape.axis)))
+        return BRepPrimAPI_MakeCone(ax, shape.r0, shape.r1, shape.length).Shape()
     if isinstance(shape, Sphere):
         return BRepPrimAPI_MakeSphere(_pnt(shape.center), shape.r).Shape()
     if isinstance(shape, Union):

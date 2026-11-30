@@ -1099,6 +1099,57 @@ def posed(shape: Shape, R, t) -> Shape:
     return Posed(shape, R, t)
 
 
+class Cone(Shape):
+    """Flat-capped cone (a frustum) from p0 (radius r0) to p1 (radius r1): a
+    countersink, a taper. {"type": "cone", "p0": [..], "p1": [..], "r0": 3.2,
+    "r1": 1.6}. Either radius may be 0 (a point)."""
+
+    kind = "cone"
+
+    def __init__(self, p0, p1, r0, r1):
+        self.p0 = _vec(p0, name="cone p0")
+        self.p1 = _vec(p1, name="cone p1")
+        self.r0, self.r1 = float(r0), float(r1)
+        self.length = float(np.linalg.norm(self.p1 - self.p0))
+        if self.length <= 0:
+            raise ValueError("cone p0 and p1 must differ")
+        if self.r0 < 0 or self.r1 < 0 or max(self.r0, self.r1) <= 0:
+            raise ValueError("cone needs radii r0, r1 >= 0, not both 0")
+        self.axis = (self.p1 - self.p0) / self.length
+
+    def sdf(self, p):
+        # exact capped-cone distance (Inigo Quilez's sdCappedCone), in the
+        # frame centred on the axis: y from -h (radius r0) to +h (radius r1)
+        p = np.asarray(p, float)
+        d = p - self.p0
+        t = d @ self.axis
+        qx = np.sqrt(np.maximum(np.einsum("...i,...i->...", d, d) - t * t, 0.0))
+        h = 0.5 * self.length
+        qy = t - h
+        r1, r2 = self.r0, self.r1
+        cax = qx - np.minimum(qx, np.where(qy < 0.0, r1, r2))
+        cay = np.abs(qy) - h
+        k1x, k1y, k2x, k2y = r2, h, r2 - r1, 2.0 * h
+        tt = np.clip(((k1x - qx) * k2x + (k1y - qy) * k2y) / (k2x * k2x + k2y * k2y), 0.0, 1.0)
+        cbx = qx - k1x + k2x * tt
+        cby = qy - k1y + k2y * tt
+        sgn = np.where((cbx < 0.0) & (cay < 0.0), -1.0, 1.0)
+        return sgn * np.sqrt(np.minimum(cax * cax + cay * cay, cbx * cbx + cby * cby))
+
+    def bounds(self):
+        r = max(self.r0, self.r1)
+        ext = r * np.sqrt(np.clip(1.0 - self.axis ** 2, 0.0, 1.0))
+        return np.minimum(self.p0, self.p1) - ext, np.maximum(self.p0, self.p1) + ext
+
+    def to_manifold(self):
+        import manifold3d as m3d
+        man = m3d.Manifold.cylinder(self.length, self.r0, self.r1, _CIRCLE_SEGMENTS)
+        return Cylinder(self.p0, self.p1, 1.0)._align(man)
+
+    def to_spec(self):
+        return {"type": "cone", "p0": self.p0.tolist(), "p1": self.p1.tolist(), "r0": self.r0, "r1": self.r1}
+
+
 class TurnSweep(Shape):
     """The space a shape passes through turning `angle` degrees about the
     line through `at` along `axis`, sliding `along` mm down it as it goes:
@@ -1243,6 +1294,8 @@ def _shape(spec, base_dir):
         c = _vec(spec["center"], name="cylinder center")
         half = 0.5 * float(spec["length"]) * a
         return Cylinder(c - half, c + half, spec["r"], r_inner)
+    if kind == "cone":
+        return Cone(spec["p0"], spec["p1"], spec["r0"], spec["r1"])
     if kind == "sphere":
         return Sphere(spec["center"], spec["r"])
     if kind == "heightfield":

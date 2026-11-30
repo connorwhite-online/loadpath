@@ -707,6 +707,49 @@
       ],
       "additionalProperties": false
     },
+    "cone": {
+      "type": "object",
+      "description": "Flat-capped cone (frustum): a countersink, a taper. Radius r0 at p0, r1 at p1.",
+      "properties": {
+        "type": {
+          "const": "cone"
+        },
+        "p0": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "p1": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "r0": {
+          "type": "number",
+          "minimum": 0
+        },
+        "r1": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "p0",
+        "p1",
+        "r0",
+        "r1"
+      ],
+      "additionalProperties": false
+    },
     "sphere": {
       "type": "object",
       "properties": {
@@ -955,14 +998,17 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
         },
         {
           "$ref": "#/$defs/cylinder"
+        },
+        {
+          "$ref": "#/$defs/cone"
         },
         {
           "$ref": "#/$defs/sphere"
@@ -995,6 +1041,7 @@
           "box": "#/$defs/box",
           "cylinder": "#/$defs/cylinder",
           "tube": "#/$defs/cylinder",
+          "cone": "#/$defs/cone",
           "sphere": "#/$defs/sphere",
           "mesh": "#/$defs/mesh",
           "brep": "#/$defs/brep",
