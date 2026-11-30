@@ -292,7 +292,7 @@ def _coarse_start(study: Study, domain: Domain, vf: float, radius: float, should
         # recovers from, so start from an even density instead
         from .onepiece import all_groups, split_supports
         groups = all_groups(domain)
-        if len(groups) > 1 and split_supports(domain, x0, groups) != 1:
+        if len(groups) > 1 and split_supports(domain, np.where(domain.preserve, 1.0, x0), groups) != 1:
             return None
     return x0
 
