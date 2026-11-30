@@ -223,6 +223,12 @@ class _Analysis:
             return "direct"
         if force == "direct" and direct.backend() is None:
             return "amg"
+        if factor and getattr(self, "prefer_direct", False) and n_dof <= direct.large_dofs():
+            # the one-piece check's handled state: a design with a piece
+            # joined by next to nothing (E_MIN) is nearly singular, which an
+            # iterative solve crawls through (a servo holder: 200 s an
+            # iteration, 20 s on a bottom arm) and a factorization does not mind
+            return "direct"
         if factor and getattr(self.domain, "seats", None) and n_dof <= direct.large_dofs():
             # A seated part solves a right-hand side per seat patch besides
             # its cases (_solve_seated), and the constrained method adjoints
@@ -1379,7 +1385,9 @@ def _one_piece_state(domain, nu, opts):
     hp = handled(domain, float(opts.one_piece))
     if hp is None:
         return None
-    return {"case": hp, "fe": _Analysis(hp.domain, nu, opts.solve_rtol), "us": [None] * 3, "w": 0.0}
+    fe = _Analysis(hp.domain, nu, opts.solve_rtol)
+    fe.prefer_direct = True
+    return {"case": hp, "fe": fe, "us": [None] * 3, "w": 0.0}
 
 
 def _one_piece_step(piece, e, xe, rtol, cref):
