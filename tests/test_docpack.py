@@ -109,9 +109,20 @@ def test_skill_ships_and_cli_guide_topic():
     assert os.path.exists(os.path.join(os.path.dirname(d.__file__), "skills", "ship-documentation", "SKILL.md"))
 
 
+def test_plugin_skills_match_the_packaged_ones():
+    """The Claude Code plugin lists skills/<name>/SKILL.md from the repo root; they are copies of the packaged
+    files (loadpath/SKILL.md, loadpath/skills/*/SKILL.md): edit those, then `cp` here."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pairs = {"loadpath": "loadpath/SKILL.md", "ship-documentation": "loadpath/skills/ship-documentation/SKILL.md"}
+    for name, src in pairs.items():
+        assert open(os.path.join(root, "skills", name, "SKILL.md")).read() == open(os.path.join(root, src)).read(), name
+    meta = json.load(open(os.path.join(root, ".claude-plugin", "plugin.json")))
+    assert meta["name"] == "loadpath" and json.load(open(os.path.join(root, ".claude-plugin", "marketplace.json")))["plugins"]
+
+
 if __name__ == "__main__":
     for fn in (test_bom_mass_and_counts, test_check_catches_what_a_guide_would_get_wrong,
                test_explode_follows_the_axis_and_is_marked_when_derived, test_write_all_without_three_js,
-               test_wiring_from_kicad_netlist, test_index_import_never_guesses_a_kind, test_skill_ships_and_cli_guide_topic):
+               test_wiring_from_kicad_netlist, test_index_import_never_guesses_a_kind, test_skill_ships_and_cli_guide_topic, test_plugin_skills_match_the_packaged_ones):
         fn()
         print("PASS", fn.__name__)

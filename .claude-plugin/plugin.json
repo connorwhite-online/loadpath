@@ -1,0 +1,10 @@
+{
+  "name": "loadpath",
+  "description": "Agent-driven generative design for printed parts, and shipping a build with its documentation (renders, assembly guide, wiring, BOM). Skills only; the loadpath tools install with `pip install loadpath`.",
+  "version": "0.1.6",
+  "author": {"name": "Connor White"},
+  "homepage": "https://github.com/connorwhite-online/loadpath",
+  "repository": "https://github.com/connorwhite-online/loadpath",
+  "license": "MIT",
+  "keywords": ["3d-printing", "topology-optimization", "generative-design", "documentation", "assembly-guide"]
+}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loadpath"
-version = "0.1.5"
+version = "0.1.6"
 description = "Agent-driven generative design for printed parts: describe what to build, get a topology-optimized part with its loads, interfaces and printability checked."
 readme = "README.md"
 license = "MIT"

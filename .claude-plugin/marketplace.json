@@ -1,0 +1,7 @@
+{
+  "name": "loadpath",
+  "owner": {"name": "Connor White"},
+  "plugins": [
+    {"name": "loadpath", "source": "./", "description": "Generative design for printed parts, plus the ship-documentation skill (renders, IKEA-style assembly guide, wiring diagram, BOM).", "version": "0.1.6"}
+  ]
+}
