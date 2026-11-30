@@ -205,6 +205,13 @@ _TET_CONFIRMS = 6
 _TET_EXTRA_RUNS = 4
 # A tet-confirmed pick within this of its target is close enough.
 _TET_CLOSE = 1.08
+# A tet reading below the target on the first confirm is a missed local peak
+# (delivered on voxels with a warning) only when it is a stress concentration
+# the grid could not resolve: a fillet or corner reads 1.5-2x, not more. The
+# voxel reading more than this many times the tet one is two different
+# load paths (the rope pulley on its bearing: voxel 2.29, tets 0.59), so the
+# voxel pass is not delivered; the search steps up on the tet reading.
+_TET_DISAGREE = 0.5
 # Optimizations the layout search below a confirmed pick may spend.
 _LAYOUT_RUNS = 3
 # The strength polish (_search.strength_polish). It runs in strides of
@@ -4127,7 +4134,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                     if mt is None:
                         voxel_confirm = True
                         break
-                    if mt < 1.0 and confirms == 1:
+                    if mt < 1.0 and confirms == 1 and o.tet_k >= _TET_DISAGREE:
                         # The tet mesh reads the voxel search's own pick
                         # below target: the voxel grid missed a peak, so the
                         # calibration has nothing to step down on. Such a
