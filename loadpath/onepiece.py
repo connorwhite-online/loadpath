@@ -83,11 +83,52 @@ def support_groups(domain) -> list[np.ndarray]:
     return sorted(groups, key=len, reverse=True)
 
 
+def interface_groups(domain) -> list[np.ndarray]:
+    """The nodes of each interface the part keeps solid (a bolt's ring, a
+    bore's wall: the preserved cells) that holds nothing itself, one set per
+    separate interface that touches no support. A screw in a real assembly
+    is loaded or not by the case; it still has to be joined to the part, or
+    its ring is a free-floating washer. Largest first."""
+    pres = np.asarray(domain.preserve, bool)
+    if not pres.any():
+        return []
+    mesh = domain.mesh
+    ijk = tuple(mesh.elem_ijk.T)
+    g = np.zeros(domain.dims, bool)
+    g[ijk] = pres
+    lbl, n = ndimage.label(g, structure=_CONN26)
+    el = lbl[ijk]
+    held = np.zeros(mesh.n_nodes, bool)
+    for nodes in support_groups(domain):
+        held[nodes] = True
+    out = []
+    for k in range(1, n + 1):
+        nodes = np.unique(mesh.enode[el == k])
+        if not held[nodes].any():
+            out.append(nodes)
+    return sorted(out, key=len, reverse=True)
+
+
+def all_groups(domain) -> list[np.ndarray]:
+    """Support groups, then the interfaces that hold nothing: everything the
+    part has to connect (see interface_groups)."""
+    return support_groups(domain) + interface_groups(domain)
+
+
+def _rigid(xyz: np.ndarray) -> bool:
+    """A group of nodes that holds a body against rotation as well as
+    translation: three or more points not on one line."""
+    if len(xyz) < 3:
+        return False
+    s = np.linalg.svd(xyz - xyz.mean(axis=0), compute_uv=False)
+    return bool(s[1] > 1e-6 * max(s[0], 1e-12))
+
+
 def split_supports(domain, xphys: np.ndarray, groups: list | None = None) -> int:
     """How many separate pieces of the design (solid at 0.5, faces, edges
     and corners joining) the support groups stand on: 1 for a part in one
     piece, 0 when no piece holds a support."""
-    groups = support_groups(domain) if groups is None else groups
+    groups = all_groups(domain) if groups is None else groups
     if len(groups) < 2:
         return min(len(groups), 1)
     mesh = domain.mesh
@@ -120,11 +161,21 @@ class OnePiece:
 def handled(domain, min_member: float) -> OnePiece | None:
     """The handled state for `domain` (see the module's note), or None when
     the part stands on one support group (nothing to locate)."""
-    groups = support_groups(domain)
+    groups = all_groups(domain)
     if len(groups) < 2:
         return None
     mesh = domain.mesh
-    held, others = groups[0], groups[1:]
+    held, others = groups[0], list(groups[1:])
+    # held by one screw the part hinges about it: take the next nearest
+    # groups into the hold until the held nodes stand against rotation too
+    # (a single node held in three directions is a mechanism, and the solve
+    # does not converge)
+    while others and not _rigid(mesh.node_xyz[held]):
+        c = mesh.node_xyz[held].mean(axis=0)
+        k = min(range(len(others)), key=lambda i: np.linalg.norm(mesh.node_xyz[others[i]].mean(axis=0) - c))
+        held = np.union1d(held, others.pop(k))
+    if not others:
+        return None
     fixed = np.zeros(mesh.n_dof, bool)
     fixed[(3 * held[:, None] + np.arange(3)).ravel()] = True
     loads = []

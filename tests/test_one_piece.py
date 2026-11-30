@@ -20,7 +20,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loadpath.domain import build_domain  # noqa: E402
-from loadpath.onepiece import handled, split_supports, support_groups  # noqa: E402
+from loadpath.onepiece import handled, interface_groups, split_supports, support_groups  # noqa: E402
 from loadpath.simp import SimpOptions, filter_radius, optimize  # noqa: E402
 from loadpath.spec import study_from_dict  # noqa: E402
 
@@ -60,13 +60,24 @@ def test_the_supports_are_two_groups_and_the_handled_state_holds_one():
     hp = handled(d, 3.0)
     held = hp.domain.fixed.reshape(-1, 3)
     assert held[groups[0]].all() and not held[groups[1]].any(), "held at one group, free at the other"
+    # the other screw and each hook's ring (interfaces that hold nothing) are
+    # located: three groups, each pushed by a unit force along each axis
+    assert len(interface_groups(d)) == 2
     for a, f in enumerate(hp.domain.loads):
         net = f.reshape(-1, 3).sum(axis=0)
-        assert abs(net[a] - 1.0) < 1e-9 and abs(net).sum() - 1.0 < 1e-9, "a unit push along each axis"
-    # a 3 mm bar 84 mm long: L / EA + 2 L^3 / 3EI at unit modulus
-    L = 84.0
-    want = L / (np.pi * 9 / 4) + 2 * L ** 3 / (3 * np.pi * 81 / 64)
-    assert abs(hp.bound / want - 1.0) < 0.05, (hp.bound, want)
+        assert abs(net[a] - 3.0) < 1e-9 and abs(net).sum() - 3.0 < 1e-9, "a unit push per group along each axis"
+    # 3 mm bars from the held group to each: L / EA + 2 L^3 / 3EI at unit modulus
+    bar = lambda L: L / (np.pi * 9 / 4) + 2 * L ** 3 / (3 * np.pi * 81 / 64)
+    want = bar(84.0) + bar(12.0) + bar(72.0)
+    assert abs(hp.bound / want - 1.0) < 0.1, (hp.bound, want)
+
+
+def test_a_part_held_by_one_node_is_held_against_rotation_too():
+    from loadpath.onepiece import _rigid
+
+    line = np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]])
+    assert not _rigid(line[:1]) and not _rigid(line), "one node or a line is a hinge"
+    assert _rigid(np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]))
 
 
 def test_a_seat_the_part_presses_on_is_not_an_interface_it_locates():

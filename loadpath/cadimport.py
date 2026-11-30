@@ -758,6 +758,7 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
         keep_out.append({"id": f"{it['id']}-hole" if it["kind"] == "bolted-face" or len(bores) > 1
                          else it["id"],
                          "shape": cyls[0] if len(cyls) == 1 else {"type": "union", "shapes": cyls}})
+        hole_at = len(keep_out) - 1
         fn = fc = None
         if it["kind"] == "bolted-face":
             fn, fc = np.asarray(faces[it["face"]]["normal"]), np.asarray(faces[it["face"]]["center"])
@@ -821,9 +822,17 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
         kept = trimesh_from_manifold(acc ^ part_m)
         if len(kept.faces) == 0:
             continue
-        preserve.append({"id": f"{it['id']}-keep",
-                         "shape": {"type": "mesh", "path": _write_stl(
-                             kept, os.path.join(out_dir, f"{stem}-{it['id']}-keep.stl"))}})
+        keep_path = _write_stl(kept, os.path.join(out_dir, f"{stem}-{it['id']}-keep.stl"))
+        preserve.append({"id": f"{it['id']}-keep", "shape": {"type": "mesh", "path": keep_path}})
+        # the washer ring and the hole's counterbore share a cylinder wall
+        # wherever their radii agree (a countersunk head sits flush in the
+        # ring): coincident faces that come out of the optimizer as an
+        # unsound STL (non-manifold edges). The hole is the hole minus what
+        # is kept, so the two never share a surface.
+        # (a lone bore stays a cylinder: a bearing load takes its axis from it)
+        if keep_out[hole_at]["shape"]["type"] != "cylinder":
+            keep_out[hole_at] = {**keep_out[hole_at], "shape": {
+                "type": "subtract", "shapes": [keep_out[hole_at]["shape"], {"type": "mesh", "path": keep_path}]}}
     # every other bore stays a hole
     covered = {h for it in feats["interfaces"] for h in it["bores"]}
     for b in feats["bores"]:

@@ -120,6 +120,26 @@ def test_mesh_features_and_draft_study():
         assert os.path.exists(os.path.join(sdir, "link.features.json"))
 
 
+def test_hole_keep_out_shares_no_wall_with_its_ring():
+    """A bolt's hole (counterbore included) and the washer ring kept round it
+    must not share a surface: coincident faces come out of a run as
+    non-manifold edges (a bottom arm's eight bolts, 2026-11-30)."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "link.stl")
+        _link_mesh().export(path)
+        out = import_part(path, os.path.join(d, "s"), force=50.0)
+        study = out["study"]
+        holes = [k for k in study["keepOut"] if k["id"].endswith("-hole")]
+        keeps = {p["id"]: p for p in study["preserve"]}
+        assert holes
+        for h in holes:
+            assert h["shape"]["type"] == "subtract", h["id"]
+            ring = h["shape"]["shapes"][1]
+            assert ring["path"] == keeps[h["id"].replace("-hole", "-keep")]["shape"]["path"]
+        r = check_study(study, os.path.join(d, "s"))
+        assert r["ok"], r
+
+
 def test_grown_space_clears_mating_faces():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "link.stl")
