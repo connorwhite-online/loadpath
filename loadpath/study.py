@@ -285,8 +285,16 @@ def _coarse_start(study: Study, domain: Domain, vf: float, radius: float, should
                    should_stop=should_stop)
     grid = coarse.full_grid(res.x)
     coords = (domain.mesh.elem_centers() - coarse.origin) / coarse.pitch - 0.5
-    x0 = ndimage.map_coordinates(grid, coords.T, order=1, mode="nearest")
-    return np.clip(x0, 0.0, 1.0)
+    x0 = np.clip(ndimage.map_coordinates(grid, coords.T, order=1, mode="nearest"), 0.0, 1.0)
+    if study.one_piece:
+        # the coarse grid can lose a fastener's ring (twelve screws on four
+        # nodes): a start that stands in pieces is one the fine run never
+        # recovers from, so start from an even density instead
+        from .onepiece import all_groups, split_supports
+        groups = all_groups(domain)
+        if len(groups) > 1 and split_supports(domain, x0, groups) != 1:
+            return None
+    return x0
 
 
 @dataclass

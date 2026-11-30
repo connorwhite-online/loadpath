@@ -158,3 +158,23 @@ def test_a_block_joined_by_an_edge_only_is_dropped_from_the_handled_state():
     own = {nid[(3 + a, 1 + b, c)] for a, b, c in np.ndindex(2, 2, 2)}
     shared = {nid[(3, 1, 0)], nid[(3, 1, 1)]}
     assert set(np.flatnonzero(out)) == own - shared
+
+
+def test_a_coarse_start_that_stands_in_pieces_is_dropped():
+    """The coarse grid can lose a ring (SO-ARM102 base, 2026-11-30): the fine
+    run started from a design with its screws cut loose never recovered."""
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from loadpath import study as st
+
+    raw = copy.deepcopy(TWIN)
+    raw["onePiece"] = True
+    stu = study_from_dict(raw, base_dir=".")
+    d = build_domain(stu, pitch=2.0)
+    fake = SimpleNamespace(pitch=4.0, origin=d.origin, full_grid=lambda x: np.zeros((50, 50, 50)))
+    with mock.patch.object(st, "build_domain", return_value=fake), \
+            mock.patch.object(st, "optimize", return_value=SimpleNamespace(x=None)):
+        assert st._coarse_start(stu, d, 0.12, 3.0, lambda: False) is None
+        stu.raw["onePiece"] = False
+        assert st._coarse_start(stu, d, 0.12, 3.0, lambda: False) is not None

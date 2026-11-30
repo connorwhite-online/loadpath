@@ -272,3 +272,21 @@ if __name__ == "__main__":
             traceback.print_exc()
     print(f"\n{'all %d passed' % len(TESTS) if not failed else '%d failed' % failed}")
     sys.exit(1 if failed else 0)
+
+
+def test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length():
+    """Equal-radius head pockets at the two ends of a through hole were merged
+    into one cylinder along the whole hole, cutting the part's own rings loose
+    (SO-ARM102 wrist link, 2026-11-30)."""
+    body = Box([0, 0, 0], [30, 30, 20]).to_manifold()
+    body = body - Cylinder([15, 15, -1], [15, 15, 21], 1.7).to_manifold()
+    body = body - Cylinder([15, 15, -1], [15, 15, 4], 3.0).to_manifold()
+    body = body - Cylinder([15, 15, 16], [15, 15, 21], 3.0).to_manifold()
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "p.stl")
+        trimesh_from_manifold(body).export(path)
+        feats = detect_features(load_part(path))
+    (b,) = feats["bores"]
+    big = sorted((s for s in b["segments"] if s["r"] > 2.5), key=lambda s: s["p0"][2])
+    assert len(big) == 2
+    assert max(abs(s["p1"][2] - s["p0"][2]) for s in big) < 6.0

@@ -376,6 +376,23 @@ def _group_cylinders(mesh, cyl, scale):
                 break
         else:
             groups.append({"p": p, "d": d, "r": c["r"], "faces": [c]})
+    # one radius can recur along a line with other material between (a
+    # screw-head pocket at each end of a through hole): runs that do not
+    # touch along the axis are separate cylinders, not one full-length one
+    split = []
+    for g in groups:
+        runs = []
+        for f in sorted(g["faces"], key=lambda f: min((e - g["p"]) @ g["d"] for e in f["ends"])):
+            lo = min((e - g["p"]) @ g["d"] for e in f["ends"])
+            hi = max((e - g["p"]) @ g["d"] for e in f["ends"])
+            if runs and lo <= runs[-1][1] + tol_p:
+                runs[-1][0].append(f)
+                runs[-1][1] = max(runs[-1][1], hi)
+            else:
+                runs.append([[f], hi])
+        for fs, _ in runs:
+            split.append({**g, "faces": fs})
+    groups = split
     holes, bosses = [], []
     for g in groups:
         span = sum(f["span"] for f in g["faces"])
