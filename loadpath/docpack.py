@@ -411,6 +411,82 @@ def _shift(mesh, off):
     return mm
 
 
+def _role(col):
+    return "built" if tuple(col) == CLAY else "purchased" if tuple(col) == PURCHASED else "new"
+
+
+def _decimated(mesh, limit):
+    if len(mesh.faces) <= limit:
+        return mesh
+    try:
+        return mesh.simplify_quadric_decimation(face_count=limit)
+    except Exception:  # noqa: BLE001 - no fast_simplification: the shape matters more than the count
+        return mesh
+
+
+def _mpl_line_panel(ax, items, view, crease_deg=35.0):
+    """Black-and-white line art with hidden lines removed: every triangle is
+    filled white (new parts light grey, purchased parts a lighter grey) and
+    the feature edges (creases, boundaries, silhouettes) are drawn in depth
+    order with the fills, so a nearer face covers the lines behind it. New
+    parts get a heavier line."""
+    from matplotlib.collections import PolyCollection
+
+    e, a = np.radians(view[0]), np.radians(view[1])
+    fwd = -np.array([np.cos(e) * np.cos(a), np.cos(e) * np.sin(a), np.sin(e)])
+    right = _unit(np.cross(fwd, [0, 0, 1.0]))
+    up = np.cross(right, fwd)
+    elems, face_c, edge_c, lw, depth, pts_all = [], [], [], [], [], []
+    for mesh, col, op in items:
+        role = _role(col)
+        mesh = mesh.copy()
+        mesh.merge_vertices()       # STL corners are unshared: without this every edge reads as a boundary
+        mesh = _decimated(mesh, 40000)
+        V = np.asarray(mesh.vertices)
+        F = np.asarray(mesh.faces)
+        fill = {"new": 0.80, "built": 1.0, "purchased": 0.90}[role]
+        width = {"new": 1.5, "built": 0.6, "purchased": 0.5}[role]
+        tri = V[F]
+        xy = np.stack([tri @ right, tri @ up], axis=-1)
+        elems += list(xy)
+        face_c += [(fill,) * 3 + (1.0,)] * len(F)
+        edge_c += [(fill,) * 3 + (1.0,)] * len(F)
+        lw += [0.4] * len(F)
+        depth += list(tri.mean(axis=1) @ fwd)
+        pts_all.append(xy.reshape(-1, 2))
+        adj, ang = mesh.face_adjacency, mesh.face_adjacency_angles
+        ed = mesh.face_adjacency_edges
+        fn = np.asarray(mesh.face_normals) @ fwd
+        sil = (fn[adj[:, 0]] * fn[adj[:, 1]]) < 0
+        keep = (ang > np.radians(crease_deg)) | sil
+        # boundary edges: edges used by one face
+        import collections
+
+        cnt = collections.Counter(map(tuple, np.sort(mesh.edges, axis=1).tolist()))
+        bnd = np.array([k for k, c in cnt.items() if c == 1], int).reshape(-1, 2)
+        segs = np.concatenate([V[ed[keep]], V[bnd]]) if len(bnd) else V[ed[keep]]
+        if len(segs):
+            p2 = np.stack([segs @ right, segs @ up], axis=-1)
+            elems += list(p2)
+            face_c += [(0, 0, 0, 0.0)] * len(p2)
+            edge_c += [(0.05, 0.05, 0.05, 1.0)] * len(p2)
+            lw += [width] * len(p2)
+            depth += list(segs.mean(axis=1) @ fwd - 0.02 * max(1.0, np.ptp(V, axis=0).max()))
+    if not elems:
+        return
+    o = np.argsort(-np.asarray(depth))
+    ax.add_collection(PolyCollection([elems[i] for i in o], facecolors=[face_c[i] for i in o],
+                                     edgecolors=[edge_c[i] for i in o], linewidths=[lw[i] for i in o],
+                                     joinstyle="round", capstyle="round"))
+    pts = np.concatenate(pts_all)
+    lo, hi = pts.min(0), pts.max(0)
+    c, r = (lo + hi) / 2, max(hi - lo) / 2 * 1.08
+    ax.set_xlim(c[0] - r, c[0] + r)
+    ax.set_ylim(c[1] - r, c[1] + r)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
 def _mpl_panel(ax, items, view):
     """Painter's-algorithm shaded triangles: the fallback when there is no
     three.js stack (CI, a bare install)."""
@@ -450,10 +526,11 @@ def _mpl_panel(ax, items, view):
     ax.axis("off")
 
 
-def _render(panels, path, labels=None, size=(560, 480), backend="auto"):
+def _render(panels, path, labels=None, size=(560, 480), backend="auto", style="line"):
     """panels: list of (view, [(mesh, rgb, opacity)], {center, span}). One image,
-    side by side."""
-    r3 = _three_backend() if backend in ("auto", "three") else None
+    side by side. style "line": black-and-white line art (the guide default);
+    "render": shaded colour (three.js when available)."""
+    r3 = _three_backend() if (backend in ("auto", "three") and style == "render") else None
     if r3 is not None:
         try:
             sc = r3.Scene(None, panel_size=size)
@@ -473,7 +550,7 @@ def _render(panels, path, labels=None, size=(560, 480), backend="auto"):
     fig, axes = plt.subplots(1, len(panels), figsize=(size[0] * len(panels) / 100, size[1] / 100), dpi=100)
     axes = np.atleast_1d(axes)
     for i, (ax, (view, items, box)) in enumerate(zip(axes, panels)):
-        _mpl_panel(ax, items, view)
+        (_mpl_line_panel if style == "line" else _mpl_panel)(ax, items, view)
         if labels and labels[i]:
             ax.set_title(labels[i], fontsize=11)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -482,10 +559,15 @@ def _render(panels, path, labels=None, size=(560, 480), backend="auto"):
     return path
 
 
-def render_steps(m, out_dir: str, backend="auto", view=(24, -58)) -> list:
-    """steps/NN.png per step (new parts coloured and pulled out along their
-    explode offsets, earlier parts clay or dark grey) and steps/NN-parts.png,
-    one panel per new part labelled with its quantity."""
+def render_steps(m, out_dir: str, backend="auto", view=(24, -58), style="line") -> list:
+    """steps/NN.png per step in black-and-white line art (hidden lines removed;
+    new parts pulled out along their explode offsets, heavier lines on a light
+    grey fill, earlier parts white, purchased parts pale grey) and
+    steps/NN-parts.png, one panel per new part labelled with its quantity.
+    style="render" draws them shaded in colour instead. Steps with
+    `"render": true` also get steps/NN-render.png, the assembly so far as a
+    shaded render (sub-assemblies), and overview.png / finished.png are
+    shaded renders of the whole build."""
     sl = steps(m)
     os.makedirs(os.path.join(out_dir, "steps"), exist_ok=True)
     paths = []
@@ -507,8 +589,13 @@ def render_steps(m, out_dir: str, backend="auto", view=(24, -58)) -> list:
             if mesh is not None:
                 items.append((_shift(mesh, s["explode"].get(pid, [0, 0, 0])), _rgb(PALETTE[j % len(PALETTE)]), 1.0))
         img = os.path.join(out_dir, "steps", f"{s['n']:02d}.png")
-        _render([(view, items, {"center": centre, "span": span})], img, backend=backend)
+        _render([(view, items, {"center": centre, "span": span})], img, backend=backend, style=style)
         paths.append(img)
+        if m["steps"][s["n"] - 1].get("render"):
+            done = [(mesh_of(m, _part(m, pid)), PURCHASED if _part(m, pid).get("kind") in ("purchased", "electronic") else CLAY, 1.0)
+                    for pid in s["before"] + s["new"] if mesh_of(m, _part(m, pid)) is not None]
+            _render([(view, done, {"center": centre, "span": span - 2.2 * pad})],
+                    os.path.join(out_dir, "steps", f"{s['n']:02d}-render.png"), backend=backend, style="render")
         thumbs, labels = [], []
         for j, pid in enumerate(s["new"]):
             p = _part(m, pid)
@@ -521,7 +608,13 @@ def render_steps(m, out_dir: str, backend="auto", view=(24, -58)) -> list:
             labels.append(f"{p.get('qty') or 1}x {p['name']}" if (p.get("qty") or 1) > 1 else p["name"])
         if thumbs:
             _render(thumbs, os.path.join(out_dir, "steps", f"{s['n']:02d}-parts.png"), labels, size=(260, 220),
-                    backend=backend)
+                    backend=backend, style=style)
+    whole = [(mesh_of(m, p), PURCHASED if p.get("kind") in ("purchased", "electronic") else CLAY, 1.0)
+             for p in m["parts"] if mesh_of(m, p) is not None and p.get("kind") != "fastener"]
+    if whole:
+        for name, v in (("overview", view), ("finished", (18, 125))):
+            _render([(v, whole, {"center": centre, "span": span - 2.2 * pad})], os.path.join(out_dir, name + ".png"),
+                    backend=backend, style="render", size=(760, 520))
     return paths
 
 
@@ -755,6 +848,10 @@ def fastener_svg(spec: dict, scale: float = 5.0) -> str:
             f'<rect x="{cx - sw / 2:.1f}" y="{4 + hh:.1f}" width="{sw:.1f}" height="{sl:.1f}" fill="#999" stroke="#555"/></svg>')
 
 
+def _img(path, cls=""):
+    return f'<img class="{cls}" src="{_b64png(path)}">' if os.path.exists(path) else ""
+
+
 def _b64png(path):
     with open(path, "rb") as fh:
         return "data:image/png;base64," + base64.b64encode(fh.read()).decode()
@@ -770,7 +867,7 @@ h1 { font-size: 30px; margin: 0 0 6px } h2 { font-size: 20px }
 .main img { width: 100%; border: 2px solid #111; border-radius: 6px }
 .side img { width: 100%; } .side .box { border: 2px solid #111; border-radius: 6px; padding: 8px; margin-bottom: 10px }
 .fast { display: flex; align-items: center; gap: 10px; margin: 6px 0 } .fast b { font-size: 22px }
-.note { font-size: 14px; color: #333 } .tool { display: inline-block; border: 1px solid #111; border-radius: 4px; padding: 1px 6px; margin: 2px; font-size: 12px }
+.inset { width: 55%; margin-top: 8px; border: 1px solid #bbb } .note { font-size: 14px; color: #333 } .tool { display: inline-block; border: 1px solid #111; border-radius: 4px; padding: 1px 6px; margin: 2px; font-size: 12px }
 table { border-collapse: collapse; width: 100% } td, th { border-bottom: 1px solid #ccc; padding: 4px 8px; text-align: left; font-size: 13px }
 .warn { color: #a33 }
 """
@@ -789,6 +886,10 @@ def guide_html(m, out_dir: str, render: bool = True, backend="auto") -> str:
              f'<p>{html.escape(m.get("version", ""))} &middot; {len(sl)} steps &middot; '
              f'{b["totals"]["printedParts"]} printed parts, {b["totals"]["printedMass_g"]} g</p>'
              f'{_overview_table(m)}</div>']
+    ov = os.path.join(out_dir, "overview.png")
+    if os.path.exists(ov):
+        pages.insert(0, f'<div class="page"><h1>{html.escape(m.get("name", "Assembly"))}</h1>'
+                        f'<img src="{_b64png(ov)}" style="width:100%"></div>')
     for s in sl:
         img = os.path.join(out_dir, "steps", f"{s['n']:02d}.png")
         thumbs = os.path.join(out_dir, "steps", f"{s['n']:02d}-parts.png")
@@ -796,13 +897,18 @@ def guide_html(m, out_dir: str, render: bool = True, backend="auto") -> str:
             f'<div class="fast">{fastener_svg(_part(m, f["id"]) or {})}<b>{f["qty"]}x</b>'
             f'<span>{html.escape(f["name"])}{" into " + html.escape((_part(m, f["into"]) or {}).get("name", f["into"])) if f["into"] else ""}</span></div>'
             for f in s["fasteners"])
+        rimg = _img(os.path.join(out_dir, "steps", f"{s['n']:02d}-render.png"), "inset")
         tools = "".join(f'<span class="tool">{html.escape(t)}</span>' for t in s["tools"])
         pages.append(
             f'<div class="page"><div class="step"><div class="num">{s["n"]}</div>'
             f'<div class="main">{f"<img src={chr(34)}{_b64png(img)}{chr(34)}>" if os.path.exists(img) else ""}'
+            f'{rimg}'
             f'<p class="note"><b>{html.escape(s["title"])}</b> {html.escape(s["note"])}</p></div>'
             f'<div class="side">{f"<div class={chr(34)}box{chr(34)}><img src={chr(34)}{_b64png(thumbs)}{chr(34)}></div>" if os.path.exists(thumbs) else ""}'
             f'{f"<div class={chr(34)}box{chr(34)}>{fast}</div>" if fast else ""}{tools}</div></div></div>')
+    fin = os.path.join(out_dir, "finished.png")
+    if os.path.exists(fin):
+        pages.append(f'<div class="page"><h2>Done</h2><img src="{_b64png(fin)}" style="width:100%"></div>')
     w = m.get("wiring")
     if w:
         rows = "".join(f'<tr><td>{html.escape(r["from"])}</td><td>{html.escape(r["to"])}</td><td>{r["kind"]}</td>'

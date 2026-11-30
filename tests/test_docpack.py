@@ -72,7 +72,10 @@ def test_write_all_without_three_js():
         w = d.write_all(m, out, render=True, backend="mpl", pdf=False)
         for f in ("bom.md", "bom.csv", "bom.json", "wiring.svg", "guide.html", "hero.py"):
             assert os.path.getsize(w[f]) > 100, f
-        assert os.path.exists(os.path.join(out, "steps", "03.png"))
+        from PIL import Image
+        im = np.asarray(Image.open(os.path.join(out, "steps", "03.png")).convert("RGB")).astype(int)
+        assert np.ptp(im, axis=2).max() < 4 and (im.min() < 60) and (im > 250).mean() > 0.5      # black-and-white line art
+        assert os.path.exists(os.path.join(out, "overview.png")) and os.path.exists(os.path.join(out, "finished.png"))
         assert "<svg" in open(w["wiring.svg"]).read() and "3x" not in open(w["guide.html"]).read()[:10]
         compile(open(w["hero.py"]).read(), "hero.py", "exec")
 
