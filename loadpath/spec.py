@@ -1646,6 +1646,61 @@ def _expand_planar(d: dict) -> dict:
     return {**d, "loadCases": out}
 
 
+_TRAVEL_STEPS = 12      # 30 degrees apart
+
+
+def _expand_travel(d: dict) -> dict:
+    """A load that travels round a rim ("travel": {about, at, steps}) becomes
+    `steps` cases, the load's patch and force (and moment) turned a step
+    further about the axis each: the part turns on its supports, so the
+    rim's every point meets the load. The load's `shape` is inline."""
+    from .shapes import rotation_about
+
+    cases = d.get("loadCases")
+    if not isinstance(cases, list) or not any(
+            isinstance(ld, dict) and ld.get("travel") is not None
+            for c in cases if isinstance(c, dict) for ld in (c.get("loads") or [])):
+        return d
+    out = []
+    for ci, c in enumerate(cases):
+        loads = c.get("loads") or [] if isinstance(c, dict) else []
+        trav = [i for i, ld in enumerate(loads) if isinstance(ld, dict) and ld.get("travel") is not None]
+        if not trav:
+            out.append(c)
+            continue
+        if len(trav) > 1:
+            raise ValueError(f"loadCases[{ci}]: at most one load per case may travel; put another in a case of its own")
+        li = trav[0]
+        ld = loads[li]
+        tv = ld["travel"]
+        if not isinstance(tv, dict) or tv.get("about") is None:
+            raise ValueError(f"loadCases[{ci}].loads[{li}].travel is {{about: axis, at: [x, y, z], steps?}}")
+        if ld.get("shape") is None:
+            raise ValueError(f"loadCases[{ci}].loads[{li}]: a travelling load needs an inline 'shape' (its patch on "
+                             "the rim), which is turned round the axis")
+        if ld.get("direction") is not None:
+            raise ValueError(f"loadCases[{ci}].loads[{li}]: travel and direction do not go together; give the "
+                             "force one way and let it travel")
+        steps = int(tv.get("steps", _TRAVEL_STEPS))
+        if not 3 <= steps <= 72:
+            raise ValueError(f"loadCases[{ci}].loads[{li}].travel.steps is 3 to 72")
+        at = list(tv.get("at") or [0, 0, 0])
+        name = c.get("name") or f"case{ci}"
+        for k in range(steps):
+            deg = 360.0 * k / steps
+            R = rotation_about(tv["about"], deg)
+            new = {k2: v for k2, v in ld.items() if k2 != "travel"}
+            if k:
+                new["shape"] = {"type": "turned", "shape": ld["shape"], "about": tv["about"], "at": at,
+                                "degrees": deg}
+                for key in ("force", "moment"):
+                    if ld.get(key) is not None:
+                        new[key] = (R @ np.asarray(ld[key], float)).round(9).tolist()
+            out.append({**c, "name": f"{name}@{deg:g}",
+                        "loads": [new if i == li else x for i, x in enumerate(loads)]})
+    return {**d, "loadCases": out}
+
+
 def _no_process(spec) -> bool:
     return spec is None or (isinstance(spec, str) and spec.strip().lower() == "none")
 
@@ -1697,6 +1752,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         from .fuse import expand_fuses
         d = expand_fuses(d)
     d = expand_fasteners(d)
+    d = _expand_travel(d)
     d = _expand_planar(d)
     from .fits import expand_fits
     d = expand_fits(d)

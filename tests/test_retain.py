@@ -39,7 +39,23 @@ def test_needs_a_wall():
         raise AssertionError("no wall and no minMember should refuse")
 
 
-TESTS = [test_cage_closed_except_open, test_needs_a_wall]
+def test_travelling_load_turns_with_its_patch():
+    d = {"name": "w", "designSpace": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 6, "r": 20},
+         "keepOut": [{"id": "bore", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 8,
+                                              "r": 4}}],
+         "supports": [{"region": "bore"}],
+         "loadCases": [{"name": "rope", "loads": [{"shape": {"type": "box", "center": [18, 0, 0], "size": [4, 4, 6]},
+                                                   "force": [0, -40, 0], "travel": {"about": "z", "steps": 4}}]}],
+         "material": "PETG", "goal": {"safetyFactor": 2}}
+    st = spec.study_from_dict(d)
+    assert [c.name for c in st.load_cases] == ["rope@0", "rope@90", "rope@180", "rope@270"]
+    f = np.array([c.loads[0].force for c in st.load_cases])
+    assert np.allclose(f[1], [40, 0, 0], atol=1e-6) and np.allclose(f[2], [0, 40, 0], atol=1e-6), f
+    lo1 = st.load_cases[1].loads[0].shape.bounds()[0]
+    assert np.allclose(lo1, [-2, 16, -3], atol=1e-6), lo1     # the patch is at +y
+
+
+TESTS = [test_cage_closed_except_open, test_needs_a_wall, test_travelling_load_turns_with_its_patch]
 
 if __name__ == "__main__":
     for t in TESTS:

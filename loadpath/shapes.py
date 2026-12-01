@@ -1251,6 +1251,24 @@ def sweep(shape: Shape, direction, length: float) -> Shape:
     return Sweep(shape, d, length)
 
 
+def rotation_about(axis, degrees) -> np.ndarray:
+    """The rotation of `degrees` about `axis` ('x', 'y', 'z' or a vector)."""
+    if isinstance(axis, str) and axis.strip().lower().lstrip("+") in ("x", "y", "z"):
+        a = np.zeros(3)
+        a["xyz".index(axis.strip().lower().lstrip("+"))] = 1.0
+    else:
+        try:
+            a = np.asarray(axis, float)
+        except (TypeError, ValueError):
+            a = np.zeros(1)
+        if a.shape != (3,) or not np.linalg.norm(a) > 0:
+            raise ValueError(f"about is an axis 'x', 'y', 'z' or a nonzero vector, got {axis!r}")
+        a = a / np.linalg.norm(a)
+    t = np.radians(float(degrees))
+    K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]])
+    return np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * (K @ K)
+
+
 def shape_from_spec(spec, base_dir=None) -> Shape:
     """Build a Shape from its JSON dict. Raises ValueError with a message an
     agent can act on."""
@@ -1301,6 +1319,10 @@ def _shape(spec, base_dir):
     if kind == "heightfield":
         return HeightField(spec["normal"], spec["axes"], spec["origin"], spec["step"], spec["heights"],
                            spec.get("side", "below"), spec.get("offset", 0.0), spec.get("depth", 1000.0))
+    if kind == "turned":
+        R = rotation_about(spec.get("about"), spec.get("degrees", 0.0))
+        at = _vec(spec.get("at", [0, 0, 0]), name="turned at")
+        return posed(shape_from_spec(spec["shape"], base_dir), R, at - R @ at)
     if kind == "union":
         parts = spec.get("shapes")
         if not isinstance(parts, list) or not parts:

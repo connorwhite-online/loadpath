@@ -143,6 +143,15 @@ _SHAPES = {
         "required": ["type", "shapes"],
         "additionalProperties": False,
     },
+    "turned": {
+        "type": "object",
+        "description": "A shape turned `degrees` about an axis through `at` (a rim load's patch at another angle).",
+        "properties": {"type": {"const": "turned"}, "shape": {"$ref": "#/$defs/shape"},
+                       "about": {"anyOf": [{"type": "string", "pattern": "^[+]?[xyz]$"}, _VEC3]},
+                       "at": _VEC3, "degrees": {"type": "number"}},
+        "required": ["type", "shape", "about", "degrees"],
+        "additionalProperties": False,
+    },
     "intersect": {
         "type": "object",
         "description": "Where all the shapes overlap: a half ring is a tube intersected with a box.",
@@ -161,11 +170,11 @@ _SHAPES = {
     },
 }
 _SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "sphere": "sphere",
-                "mesh": "mesh", "brep": "brep", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "intersect": "intersect", "subtract": "subtract"}
+                "mesh": "mesh", "brep": "brep", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},
@@ -347,6 +356,15 @@ _LOAD = {
                                     "volume), on every wall lining it; negative is a vacuum. A study whose only "
                                     "loads are pressures on sealed cavities needs no supports."},
 
+        "travel": {"type": "object", "required": ["about"], "properties": {
+            "about": {"anyOf": [{"type": "string", "pattern": "^[+]?[xyz]$"}, _VEC3]},
+            "at": _VEC3, "steps": {"type": "integer", "minimum": 3, "maximum": 72}},
+                   "additionalProperties": False,
+                   "description": "A load that travels round a rim (a rope on a pulley, a tooth on a gear, a "
+                                  "roller on a race) while the part turns on its supports: the case becomes "
+                                  "`steps` cases (default 12) with the load's patch and force turned a step "
+                                  "further about the axis each (through `at`), named case@degrees. Needs an "
+                                  "inline `shape`. The part is designed for every angle."},
         "direction": {"enum": ["any", "xy", "xz", "yz"],
                       "description": "'any': the force's size may point in any direction (contact, bumps, "
                                      "handling); the part is designed and checked for the worst one, found "

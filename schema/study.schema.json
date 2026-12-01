@@ -5253,6 +5253,54 @@
       ],
       "additionalProperties": false
     },
+    "turned": {
+      "type": "object",
+      "description": "A shape turned `degrees` about an axis through `at` (a rim load's patch at another angle).",
+      "properties": {
+        "type": {
+          "const": "turned"
+        },
+        "shape": {
+          "$ref": "#/$defs/shape"
+        },
+        "about": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[+]?[xyz]$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ]
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "degrees": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "shape",
+        "about",
+        "degrees"
+      ],
+      "additionalProperties": false
+    },
     "intersect": {
       "type": "object",
       "description": "Where all the shapes overlap: a half ring is a tube intersected with a box.",
@@ -5296,8 +5344,8 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
@@ -5327,6 +5375,9 @@
           "$ref": "#/$defs/union"
         },
         {
+          "$ref": "#/$defs/turned"
+        },
+        {
           "$ref": "#/$defs/intersect"
         },
         {
@@ -5346,6 +5397,7 @@
           "sdf": "#/$defs/sdf",
           "heightfield": "#/$defs/heightfield",
           "union": "#/$defs/union",
+          "turned": "#/$defs/turned",
           "intersect": "#/$defs/intersect",
           "subtract": "#/$defs/subtract"
         }
@@ -5799,6 +5851,47 @@
         "pressure": {
           "type": "number",
           "description": "MPa gauge (1 bar = 0.1 MPa) inside the keepOut named by 'region' (the fluid's volume), on every wall lining it; negative is a vacuum. A study whose only loads are pressures on sealed cavities needs no supports."
+        },
+        "travel": {
+          "type": "object",
+          "required": [
+            "about"
+          ],
+          "properties": {
+            "about": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[+]?[xyz]$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "[x, y, z]"
+                }
+              ]
+            },
+            "at": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 72
+            }
+          },
+          "additionalProperties": false,
+          "description": "A load that travels round a rim (a rope on a pulley, a tooth on a gear, a roller on a race) while the part turns on its supports: the case becomes `steps` cases (default 12) with the load's patch and force turned a step further about the axis each (through `at`), named case@degrees. Needs an inline `shape`. The part is designed for every angle."
         },
         "direction": {
           "enum": [
