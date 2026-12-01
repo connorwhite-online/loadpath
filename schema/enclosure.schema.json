@@ -3025,6 +3025,54 @@
       ],
       "additionalProperties": false
     },
+    "turned": {
+      "type": "object",
+      "description": "A shape turned `degrees` about an axis through `at` (a rim load's patch at another angle).",
+      "properties": {
+        "type": {
+          "const": "turned"
+        },
+        "shape": {
+          "$ref": "#/$defs/shape"
+        },
+        "about": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[+]?[xyz]$"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ]
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "degrees": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "shape",
+        "about",
+        "degrees"
+      ],
+      "additionalProperties": false
+    },
     "intersect": {
       "type": "object",
       "description": "Where all the shapes overlap: a half ring is a tube intersected with a box.",
@@ -3068,8 +3116,8 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
@@ -3099,6 +3147,9 @@
           "$ref": "#/$defs/union"
         },
         {
+          "$ref": "#/$defs/turned"
+        },
+        {
           "$ref": "#/$defs/intersect"
         },
         {
@@ -3118,6 +3169,7 @@
           "sdf": "#/$defs/sdf",
           "heightfield": "#/$defs/heightfield",
           "union": "#/$defs/union",
+          "turned": "#/$defs/turned",
           "intersect": "#/$defs/intersect",
           "subtract": "#/$defs/subtract"
         }
