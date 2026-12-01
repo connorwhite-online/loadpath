@@ -268,20 +268,23 @@ What this shows, and what it does not:
   of material: a caster fork's axle-bore rim read 18.9 MPa at one grid
   pitch against 5-8 at others and 6.1 on tets. Loads are now shared by the
   material each node stands for (5.2-5.9 MPa on every pitch).
-- **It errs safe by 1.2-4.8x.** On the strips with their lines along the
-  load the check reads 0.34-0.43x the break. The strips broke at a
-  net-section stress (48.6 MPa) above the plain strength (44 MPa): printed
-  PLA barely feels a hole. Ahmed & Susmel (2018) measured printed PLA's
-  critical distance at 4.6 mm; loadpath averages stress over 0.86 mm (the
-  value measured on PA 12) and caps the radius at 4/9 of the thinnest wall
-  (0.89 mm on a 2 mm strip), so that a thin wall in bending is not read
-  through its thickness. Read over 4.6 mm, uncapped, the net-tension breaks
-  come out at 0.92-1.04x (PLA, lines along the load), but a hole 12.5 mm from
-  the end, which broke in bearing, at 1.46x, and the double-shear bearing
-  plates at 1.49-1.67x: unsafe. So the longer length is not adopted. Doing
-  it safely needs a cap that applies across a bending gradient and not
-  along an in-plane one, and a bearing reading that knows the crushing
-  under a pin is contained.
+- **It errs safe, by less since 2026-12-01.** The checks used PA 12's
+  0.86 mm averaging length for PLA, and read the strips 0.34-0.43x the
+  break: they broke at a net-section stress (48.6 MPa) above the plain
+  strength (44 MPa), printed PLA barely feels a hole. Ahmed & Susmel (2018)
+  measured PLA's critical distance at 4.6 mm, Ng & Susmel (2020) ABS's at
+  4.1 mm. Both are now used (`failure.FRACTURE_LENGTH`, `reading.py`; PETG
+  assumed 4.1) over a kernel whose reach along each direction is 4/9 of the
+  section's chord there, so a thin wall in bending is still read at its
+  surface, and over no more than the pin's radius on the half the pin bears
+  on (a plain 4.6 mm ball read the 3-6 mm bearing plates at 1.5-1.7x:
+  unsafe). Voxel check over measured now: Hertel lines along the load
+  0.67-0.70 (0.99 at 12.5 mm, bearing), +-45 0.77-0.81, Khosravani PLA
+  0.83-1.00, ABS 0.53-0.61. Tet check, Hertel 70 mm: 0.73 (was 0.39).
+  **Unsafe: lines across the load (Hertel 90) read 1.30-1.42x**, as the
+  banded reading did: loadpath's card has no in-plane raster direction, and
+  these strips have no perimeters. The old short ball read them 0.73-0.76 by
+  being conservative everywhere.
 - **Bearing failure is read as first yield.** The double-shear plates broke
   at a bearing stress (load over D x thickness) of 107-189 MPa, two to
   six times the plastic's tensile strength: the fixture's plates clamp the

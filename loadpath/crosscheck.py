@@ -1536,7 +1536,25 @@ def stress_radius(study: Study, size: float) -> tuple:
     return reading_radius(study.material, size, getattr(study, "min_member", None) or None)
 
 
-def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000):
+def stress_reach(study: Study):
+    """(L, why): the length reading.Wide reads a printed glassy polymer's
+    stress over (failure.fracture_length), when it is longer than the short
+    ball stress_radius gives; None otherwise. LOADPATH_STRESS_REACH=0 turns
+    it off (the short ball alone)."""
+    import os
+
+    if os.environ.get("LOADPATH_STRESS_REACH", "") == "0":
+        return None
+    from .failure import fracture_length
+
+    got = fracture_length(study.material, getattr(study, "process", None))
+    if got is None:
+        return None
+    return got[0], {"fractureLength": got[0], "source": got[1], "quality": got[2]}
+
+
+def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, reach=None, caps=None,
+                     cell=None, wide=None):
     """Per displacement field in `us`: the stress tensor at each vertex
     (n_vertices, 6), averaged over the material within `radius` of it.
 
@@ -1587,11 +1605,24 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000):
         j = cKDTree(xs).query(pts[lone])[1]
         a = (a + sp.csr_matrix((w[j], (lone, j)), shape=a.shape)).tocsr()
         tot[lone] = w[j]
-    return [np.asarray(a @ sig) / tot[:, None] for sig in sigs]
+    out = [np.asarray(a @ sig) / tot[:, None] for sig in sigs]
+    if reach is not None and reach > 1.25 * radius:
+        # the material's own critical distance, over an ellipsoid the section
+        # limits (reading.Wide): `wide` (a dict) keeps it for the next call
+        from .reading import Wide
+
+        if wide is None or "w" not in wide:
+            wd = Wide(pts, xs, w, cell or radius, reach, radius, caps)
+            if wide is not None:
+                wide["w"] = wd
+        else:
+            wd = wide["w"]
+        out = [wd.refine(o, sig) for o, sig in zip(out, sigs)]
+    return out
 
 
 def _read_stress(nodes, conn, us, E, nu, n_vertices, radius, normal=None, ratio=1.0,
-                 shear_ratio=float(np.sqrt(3.0))):
+                 shear_ratio=float(np.sqrt(3.0)), **kw):
     """Per displacement field: (u, equivalent stress at the vertices), and
     with `normal` (the build direction, unit) the layer bond's equivalent
     stress too, each from the stress averaged over `radius`
@@ -1599,10 +1630,13 @@ def _read_stress(nodes, conn, us, E, nu, n_vertices, radius, normal=None, ratio=
     from .failure import bond_stress, equivalent_stress
 
     out = []
-    for u, sig in zip(us, _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius)):
+    from .reading import short_of
+
+    for u, sig in zip(us, _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, **kw)):
         row = (u, equivalent_stress(sig, ratio))
         if normal is not None:
-            row += (bond_stress(sig, normal, shear_ratio)[0],)
+            # (the layer bond over the short ball: reading.Read)
+            row += (bond_stress(short_of(sig), normal, shear_ratio)[0],)
         out.append(row)
     return out
 
@@ -1750,8 +1784,16 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     radius, reading = stress_radius(study, size)
     clear_nodes = _clearance_nodes(study, pts, tol)
 
+    got = stress_reach(study)
+    reach = got[0] if got is not None else None
+    from .reading import ring_caps
+
+    ring_cap = ring_caps(inserts, pts) if reach is not None else None
+    wide_cache = {}
+
     def stress_of(us):
-        return _averaged_stress(nodes, conn, us, mat.E, el, len(pts), radius)
+        return _averaged_stress(nodes, conn, us, mat.E, el, len(pts), radius, reach=reach, caps=ring_cap,
+                                cell=0.8 * size, wide=wide_cache)
 
     def summarize(results, dirs):
         cases = []
@@ -1812,7 +1854,8 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 loads, spreads, lambda ls: _solve(nodes, conn, mat.E, el, fixed_dof, springs, ls, len(pts), edges),
                 stress_of, far)
         out["native"] = summarize(_read_stress(nodes, conn, us, mat.E, el, len(pts), radius, normal, m_c,
-                                               shear_ratio), dirs)
+                                               shear_ratio, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                               wide=wide_cache), dirs)
         timings["native"] = time.time() - t1
     if backend in ("ccx", "both"):
         # the same quadratic mesh, held nodes and nodal forces: only the
@@ -1835,7 +1878,8 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                                      shear_ratio)],
                 stress_of, far)
         out["ccx"] = summarize(_read_stress(nodes, conn, us_c, mat.E, el, len(pts), radius, normal, m_c,
-                                            shear_ratio), dirs_c)
+                                            shear_ratio, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                            wide=wide_cache), dirs_c)
         timings["ccx"] = time.time() - t2
     if not out:
         raise ValueError(f"backend must be 'native', 'ccx' or 'both', not {backend!r}")

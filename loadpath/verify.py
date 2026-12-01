@@ -211,6 +211,9 @@ def _averaged() -> bool:
     return os.environ.get("LOADPATH_STRESS_READ", "").lower() != "point"
 
 
+from .reading import short_of  # noqa: E402
+
+
 class _MaterialAverage:
     """Nodal stress tensors averaged over the material within `radius` of
     each node, on a voxel or cut-cell grid: the stress that is read against
@@ -236,7 +239,7 @@ class _MaterialAverage:
     filled volume, so the ball is cut by the part's surface on its own.
     Built once per grid as one sparse operator; apply with ()."""
 
-    def __init__(self, node_xyz, enode, fill, pitch: float, radius: float):
+    def __init__(self, node_xyz, enode, fill, pitch: float, radius: float, reach: float | None = None, caps=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -296,11 +299,27 @@ class _MaterialAverage:
         self.ball = (sp.diags(1.0 / np.where(self.lone, 1.0, tot)) @ a).tocsr()
         self.interp = interp
         self.radius = float(radius)
+        # A printed glassy polymer's own critical distance is far longer than
+        # this ball (failure.FRACTURE_LENGTH): reading.Wide reads it over an
+        # ellipsoid the section's thickness limits, where that can set the peak
+        self.wide = None
+        if reach is not None and reach > 1.25 * radius and len(live):
+            from .reading import Wide
+
+            cells = enode[live]
+            centres = node_xyz[cells].mean(axis=1)
+            self._centre = sp.csr_matrix((np.full(cells.size, 0.125), (np.repeat(np.arange(len(live)), 8),
+                                                                       cells.ravel())), shape=(len(live), n))
+            self._touched = np.zeros(n, bool)
+            self._touched[cells.ravel()] = True
+            self.wide = Wide(node_xyz, centres, f[live] * pitch ** 3, pitch, reach, radius, caps)
 
     def __call__(self, sig):
         out = np.asarray(self.ball @ (self.interp @ sig))
         if self.lone.any():
             out[self.lone] = sig[self.lone]
+        if self.wide is not None:
+            out = self.wide.refine(out, self._centre @ sig, eligible=self._touched)
         return out
 
 
@@ -2283,11 +2302,15 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
 
     # Stress is read against strength as an average over the material's own
     # length (_MaterialAverage), as the tetrahedral check reads it
-    radius = None
+    radius = reach = None
     if _averaged():
-        from .crosscheck import stress_radius
+        from .crosscheck import stress_radius, stress_reach
 
         radius, report["stressReading"] = stress_radius(study, pitch)
+        got = stress_reach(study)
+        if got is not None:
+            reach = got[0]
+            report["stressReading"] = {**report["stressReading"], "reach": got[1]}
 
     def prepare_read():
         # what reading the stress needs of the grid alone, found on a thread
@@ -2295,7 +2318,11 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         # (CutGrid.plan_fit) and the averaging operator
         if cg is not None:
             cg.plan_fit()
-        return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius) if radius is not None else None
+        if radius is None:
+            return None
+        from .reading import ring_caps
+
+        return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius, reach, ring_caps(bc.inserts, hm.node_xyz))
 
     from .pools import pool
 
@@ -2500,7 +2527,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             # A box re-reads the stress the material answers to, averaged
             # over its own length (radius): where that ball already spans a
             # cell of this grid, the box reads it no better (_RESOLVED_BALL)
-            resolved = radius is not None and radius >= _RESOLVED_BALL * pitch
+            resolved = radius is not None and (radius >= _RESOLVED_BALL * pitch or reach is not None)
             spots = [] if resolved else list(_hotspots(hm.node_xyz, vm, body, peak, half, count=refine))
             if cg is not None:
                 # members under 3 cells thick read up to ~15% low even cut
@@ -2591,7 +2618,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         sf = keep * mat.strength / (peak * STRESS_ALLOWANCE) if peak > 0 else np.inf
         if layers is not None:
             for ax in range(3):
-                b_eq, b_keep = _layer_bond(sig_u, np.eye(3)[ax], body, g_node)[:2]
+                b_eq, b_keep = _layer_bond(short_of(sig_u), np.eye(3)[ax], body, g_node)[:2]
                 axis_bond[ax] = max(axis_bond[ax], b_eq / max(b_keep, 1e-3))
         inter, bond_row = None, {}
         proc = study.process
@@ -2601,7 +2628,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             # strength, a fraction of the in-plane one.
             from .am import build_vector
 
-            inter, k_in, bi, b_tens, b_shear = _layer_bond(sig_u, build_vector(proc.build), body, g_node,
+            inter, k_in, bi, b_tens, b_shear = _layer_bond(short_of(sig_u), build_vector(proc.build), body, g_node,
                                                            bond_shear_ratio(proc))
             sf_inter = k_in * proc.interlayer * mat.strength / (inter * STRESS_ALLOWANCE) if inter > 0 else np.inf
             bond_row = {"interlayerTension": b_tens, "interlayerShear": b_shear,
@@ -2650,7 +2677,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                 limited = np.zeros(len(sf_n), np.int8)        # 0 in-plane, 1 layer bond, 2 cold
                 if inter is not None:
                     from .failure import bond_stress
-                    eq_b = bond_stress(sig_u, build_vector(proc.build), bond_shear_ratio(proc))[0]
+                    eq_b = bond_stress(short_of(sig_u), build_vector(proc.build), bond_shear_ratio(proc))[0]
                     k_b = 1.0 if g_node is None else g_node
                     sf_b = np.where(eq_b > 0, k_b * proc.interlayer * mat.strength / (eq_b * STRESS_ALLOWANCE), np.inf)
                     limited[sf_b < sf_n] = 1

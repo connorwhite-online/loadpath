@@ -55,7 +55,7 @@ from __future__ import annotations
 import numpy as np
 
 __all__ = ["COMPRESSION", "compression_ratio", "equivalent_stress", "bond_stress", "bond_shear_ratio",
-           "criterion", "MATERIAL_LENGTH", "material_length"]
+           "criterion", "MATERIAL_LENGTH", "material_length", "FRACTURE_LENGTH", "fracture_length"]
 
 _RAGHAVA = "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers"
 
@@ -138,6 +138,41 @@ def _family(material) -> str:
     if e is not None and e < 200:
         return "elastomer"
     return "glassy" if e is not None else "metal"
+
+
+_SUSMEL = ("Ahmed & Susmel, Fatigue Fract. Eng. Mater. Struct. 41 (2018) 2071: FDM PLA, notched plates, "
+           "L = 4.6 mm at an inherent strength equal to the tensile strength")
+_NG = ("Ng & Susmel, Additive Manufacturing (2020, ADDMA_2019_2196): FDM ABS, L = (K_Ic / UTS)^2 / pi = 4.1 mm "
+       "(UTS 23 MPa, K_Ic 2.6 MPa m^0.5), notch strength within 20%")
+
+# The critical distance of an FDM part, mm, where it was measured on printed
+# notched specimens: (L, source, quality). It is the length reading.Wide
+# averages stress over (see there for how); MATERIAL_LENGTH's 0.86 mm is
+# PA 12's, and over it a plate pulled through a pin in a hole read 0.3-0.5 of
+# the load the published tests broke it at, over 4.6 mm 0.92-1.04
+# (bench/published_joints.py). PETG has no measured length: the shorter of
+# the two measured, which a tougher polymer would exceed (assumed).
+FRACTURE_LENGTH = {
+    "pla": (4.6, _SUSMEL, "measured"),
+    "abs": (4.1, _NG, "measured"),
+    "asa": (4.1, _NG + "; ASA taken as ABS", "assumed"),
+    "petg": (4.1, "no measured length for FDM PETG; the shorter of PLA's and ABS's (" + _NG + ")", "assumed"),
+}
+
+
+def fracture_length(material, process=None):
+    """(L mm, source, quality) for a printed glassy polymer on a filament
+    printer (FRACTURE_LENGTH), or None where only MATERIAL_LENGTH is known.
+    `process` is a spec.Process: only fdm reads a printed length."""
+    if process is not None and str(getattr(process, "kind", "fdm")).lower() != "fdm":
+        return None
+    try:
+        from .thermal import _material_key
+
+        key = _material_key(material)
+    except Exception:
+        key = str(getattr(material, "name", material)).lower()
+    return FRACTURE_LENGTH.get(key)
 
 
 def compression_ratio(material) -> tuple:

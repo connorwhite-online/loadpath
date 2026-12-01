@@ -354,6 +354,27 @@ What changed with it:
   is read at what the mesh resolves, half an element, which is also the
   floor for every material. The report says which
   (`confirm.stressReading`).
+- **Printed glassy polymers are read over their own length**
+  (`failure.FRACTURE_LENGTH`, `reading.py`): FDM PLA 4.6 mm (Ahmed & Susmel
+  2018), FDM ABS 4.1 mm (Ng & Susmel 2020, notch strength within 20%), PETG
+  and ASA taken as 4.1 (assumed: no measurement). The 0.86 mm ball above
+  is kept as the short reading, and the long one refines it only where it
+  can set the peak: the average over a region is at most the largest point
+  stress in it, so nodes are read in descending order of that bound until the
+  best reading found beats the next bound. The long kernel is an ellipsoid
+  whose reach along each direction is 4/9 of the section's chord there (the
+  bending bound below, made along the direction the stress falls in), never
+  under the short ball nor over the length: a plate's face reads over its
+  length in the plate and 4/9 of its thickness across it, so a hole's edge
+  in a pulled plate reads the notch's averaged stress and a face in bending
+  reads its surface. Round a bearing's contact (the rigid ring, `insert.py`)
+  the half the ring bears on is read over no more than the ring's radius:
+  published bearing failures of 5 mm PLA plates under 3-6 mm pins read
+  0.8-1.0 of the measured load that way and 1.5-1.7 over the whole length.
+  The layer bond stays on the short ball (an interface a layer wide has a
+  critical distance near 0.6 mm). `LOADPATH_STRESS_REACH=0` turns the long
+  reading off. The constrained method's optimizer still designs against the
+  short ball, so its parts are not lighter for this.
 - **Bending members gain what bending bars gain.** On a smooth gradient the
   average at a surface sits 3/8 of the radius deep. For EOS PA 2200's 4 mm
   flexural bar that predicts failure at 1.19x the tensile strength; the
