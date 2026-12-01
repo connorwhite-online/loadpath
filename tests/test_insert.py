@@ -429,4 +429,6 @@ def test_a_pinned_bore_is_read_at_its_net_section():
     assert np.hypot(x, y) < D / 2 + 1.0, c["peakAt"]                  # at the bore
     assert np.degrees(np.arctan2(abs(y), x)) > 60, c["peakAt"]         # at its side, not its bearing face
     net = 300 / ((W - D) * t)
-    assert 1.5 * net < c["peakStress"] < 4 * net, (c["peakStress"], net)
+    # (PETG is read over its critical distance, 4.1 mm in a 12 mm strip: the stress averaged over the
+    # net section's gradient, a little over the nominal; the point's concentration was 2-3x)
+    assert 1.0 * net < c["peakStress"] < 4 * net, (c["peakStress"], net)

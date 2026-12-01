@@ -1767,6 +1767,16 @@ def _layer_bond(sig, n, body, g_node=None, shear_ratio=float(np.sqrt(3.0))):
     return float(eq[ti]), (1.0 if g_node is None else float(g_node[ti])), ti, float(tens[ti]), float(tau[ti])
 
 
+def _peak_reading(read, stiff, u, moduli, eps, ratio, body, g_node=None) -> float:
+    """The peak equivalent stress (over retention where hot) of displacement `u` as the check reads it."""
+    from .failure import equivalent_stress
+
+    vm = equivalent_stress(read(stiff, u, moduli, eps), ratio)
+    if g_node is not None:
+        vm = vm / np.maximum(g_node, 1e-3)
+    return float(np.max(np.where(body, vm, 0.0))) if body.any() else float(vm.max())
+
+
 def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min_pitch: float | None = None,
                         contact_band: float | None = None, cut_cells: bool | None = None) -> list[dict]:
     """The across-layer bond check verify_part makes for the study's own
@@ -2500,6 +2510,14 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             direction, mu_d, _ = worst_stress(sc, lambda v: read(stiff, v, moduli), body, scale=kn, strict=True,
                                               offset=off)
             f, u = sc.f(direction), sc.u(direction, mu_d)
+            nominal = np.asarray(spreads[ci].nominal, float)
+            if reach is not None and not np.allclose(nominal, direction, atol=1e-6):
+                # The long reading is not linear in the load: the direction found on the sampled fields can read a
+                # touch under the written axis, which is one of the directions the force may take.
+                f_n, u_n = sc.f(nominal), sc.u(nominal, sc.at(nominal)[2])
+                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node) \
+                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node):
+                    direction, f, u = nominal, f_n, u_n
         else:
             sp = spreads[ci]
             # the fixed part carries the expansion, the uncertain force none;
@@ -2512,10 +2530,21 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                 s0 = s0 * kn if s0 is not None else None
                 sb = [b * kn for b in sb]
             direction, _ = worst_stress_direction(sp, s0, sb, body)
-            f = sum(direction[j] * rhs[i] for j, i in enumerate(idx[1:]))
-            u = sum(direction[j] * displacements[i] for j, i in enumerate(idx[1:]))
-            if idx[0] is not None:
-                f, u = f + rhs[idx[0]], u + displacements[idx[0]]
+            def _at(d):
+                f_, u_ = (sum(d[j] * rhs[i] for j, i in enumerate(idx[1:])),
+                          sum(d[j] * displacements[i] for j, i in enumerate(idx[1:])))
+                if idx[0] is not None:
+                    f_, u_ = f_ + rhs[idx[0]], u_ + displacements[idx[0]]
+                return f_, u_
+
+            f, u = _at(direction)
+            nominal = np.asarray(sp.nominal, float)
+            if reach is not None and not np.allclose(nominal, direction, atol=1e-6):
+                # (the long reading is not linear in the load: the written axis is one of the directions)
+                f_n, u_n = _at(nominal)
+                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node) \
+                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node):
+                    direction, f, u = nominal, f_n, u_n
         worst_dirs.append(direction)
         if sup_nodes and not study.self_equilibrated:
             reaction_rows.append((case.name, support_reactions(stiff, hm, u, f, moduli, sup_nodes, fill, cg,

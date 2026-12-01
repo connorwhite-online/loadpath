@@ -53,7 +53,19 @@ def test_thick_sphere_matches_lame():
     e, nu = st.material.E, st.material.nu
     vm = p * (b ** 3 + 2 * a ** 3) / (2 * (b ** 3 - a ** 3)) + p     # hoop - radial, at the bore
     ua = p * a ** 3 / (e * (b ** 3 - a ** 3)) * ((1 - 2 * nu) * a + (1 + nu) * b ** 3 / (2 * a ** 2))
-    rep = verify_part(st, mesh, max_cells=30_000, refine=1)
+    # (the solver against Lame, read over the short ball the reference below averages over: the long reading of a
+    # printed polymer is tested in test_reading_reach)
+    import os
+
+    was = os.environ.get("LOADPATH_STRESS_REACH")
+    os.environ["LOADPATH_STRESS_REACH"] = "0"
+    try:
+        rep = verify_part(st, mesh, max_cells=30_000, refine=1)
+    finally:
+        if was is None:
+            del os.environ["LOADPATH_STRESS_REACH"]
+        else:
+            os.environ["LOADPATH_STRESS_REACH"] = was
     c = rep["cases"][0]
     assert c["pressureImbalance"] < 1e-9
     # The check reads stress averaged over the material's length (the
