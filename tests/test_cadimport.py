@@ -256,8 +256,42 @@ def test_l_bracket_given_setup_seats_not_slabs():
         assert check_study(r["study"], os.path.join(d, "r"))["ok"]
 
 
+def test_step_countersink_is_an_exact_cone_in_the_hole_keep_out():
+    """A countersunk M3 hole in a STEP part: the conical face is found, the
+    bolt's head is at the cone's wide end, and the study's hole keep-out has
+    the cone (not steps)."""
+    if not available():
+        return
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+
+    s = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), gp_Pnt(30, 20, 8)).Shape()
+    for x, y in ((8, 10), (22, 10)):
+        s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, -1), gp_Dir(0, 0, 1)), 1.7, 10).Shape()).Shape()
+        # 90 degree countersink, 3.2 mm radius at the top face (z = 8), narrowing to the bore radius
+        s = BRepAlgoAPI_Cut(s, BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(x, y, 8 - 1.5), gp_Dir(0, 0, 1)),
+                                                    1.7, 3.2, 1.5).Shape()).Shape()
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "cs.step")
+        w = STEPControl_Writer()
+        w.Transfer(s, STEPControl_AsIs)
+        w.Write(path)
+        part = load_part(path)
+        feats = detect_features(part)
+        cs = [c for b in feats["bores"] for c in b.get("countersinks", [])]
+        assert len(cs) == 2, feats["bores"]
+        assert all(abs(c["r0"] - 1.7) < 0.02 and abs(c["r1"] - 3.2) < 0.02 for c in cs), cs
+        assert all(abs(c["p1"][2] - 8.0) < 0.02 for c in cs), cs
+        out = import_part(path, os.path.join(d, "o"), force=20.0)
+        text = json.dumps(out["study"])
+        assert '"type": "cone"' in text
+
+
 TESTS = [test_l_bracket_given_setup_seats_not_slabs, test_heal_closes_a_cracked_mesh, test_mesh_features_and_draft_study, test_grown_space_clears_mating_faces,
-         test_step_features_are_exact, test_step_as_mesh_shape_and_cli]
+         test_step_features_are_exact, test_step_as_mesh_shape_and_cli,
+         test_step_countersink_is_an_exact_cone_in_the_hole_keep_out]
 
 if __name__ == "__main__":
     failed = 0
@@ -290,3 +324,4 @@ def test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length():
     big = sorted((s for s in b["segments"] if s["r"] > 2.5), key=lambda s: s["p0"][2])
     assert len(big) == 2
     assert max(abs(s["p1"][2] - s["p0"][2]) for s in big) < 6.0
+

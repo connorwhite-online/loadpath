@@ -237,11 +237,11 @@ def _brep_surfaces(part: Part):
     """Exact cylinders and planes of a STEP part, one record per face."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepGProp import BRepGProp
-    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane
     from OCP.GProp import GProp_GProps
     from OCP.TopAbs import TopAbs_REVERSED
 
-    cyl, planes = [], []
+    cyl, planes, cones = [], [], []
     tris_of = {}
     if part.face_of is not None:
         for t, fi in enumerate(part.face_of):
@@ -262,6 +262,16 @@ def _brep_surfaces(part: Part):
             cyl.append({"r": float(c.Radius()), "p": p0, "d": d, "span": float(u1 - u0),
                         "ends": [p0 + v0 * d, p0 + v1 * d], "sample": np.array([pm.X(), pm.Y(), pm.Z()]),
                         "tris": tris})
+        elif kind == GeomAbs_Cone:
+            c = a.Cone()
+            ax = c.Axis()
+            loc = np.array([ax.Location().X(), ax.Location().Y(), ax.Location().Z()])
+            d = np.array([ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()])
+            ang, r_ref = float(c.SemiAngle()), float(c.RefRadius())
+            ends = []
+            for v in (a.FirstVParameter(), a.LastVParameter()):
+                ends.append((loc + v * math.cos(ang) * d, r_ref + v * math.sin(ang)))
+            cones.append({"p": loc, "d": d, "ends": ends, "angle": ang})
         elif kind == GeomAbs_Plane:
             pl = a.Plane()
             n = np.array([pl.Axis().Direction().X(), pl.Axis().Direction().Y(), pl.Axis().Direction().Z()])
@@ -272,7 +282,7 @@ def _brep_surfaces(part: Part):
             cm = g.CentreOfMass()
             planes.append({"n": n, "c": np.array([cm.X(), cm.Y(), cm.Z()]), "area": float(g.Mass()),
                            "tris": tris})
-    return cyl, planes
+    return cyl, planes, cones
 
 
 def _mesh_surfaces(mesh):
@@ -422,6 +432,36 @@ def _inside(mesh, pts):
     return mesh.contains(np.asarray(pts, float).reshape(-1, 3))
 
 
+def _attach_countersinks(bores, cones):
+    """A conical face coaxial with a bore, its narrow end where the bore's
+    cylinder ends and of the same radius, is that bore's countersink: it
+    goes in the record as {"p0", "p1", "r0", "r1"} (narrow end first, then
+    the wide end at the surface), so a screw head seats in it exactly."""
+    for cone in cones:
+        d = _unit(cone["d"])
+        (qa, ra), (qb, rb) = cone["ends"]
+        if abs(ra - rb) < 1e-6:
+            continue
+        narrow, wide = ((qa, ra), (qb, rb)) if ra < rb else ((qb, rb), (qa, ra))
+        for b in bores:
+            a = np.asarray(b["axis"])
+            if abs(abs(np.dot(a, d)) - 1) > 1e-4:
+                continue
+            rel = narrow[0] - np.asarray(b["p0"])
+            if np.linalg.norm(rel - np.dot(rel, a) * a) > 0.05:
+                continue
+            ends = [np.asarray(b["p0"], float), np.asarray(b["p1"], float)]
+            ends += [np.asarray(s[k], float) for s in b["segments"] for k in ("p0", "p1")]
+            if min(np.linalg.norm(narrow[0] - e) for e in ends) > 0.05:
+                continue
+            if min(abs(s["r"] - narrow[1]) for s in b["segments"]) > 0.05:
+                continue
+            b.setdefault("countersinks", []).append(
+                {"p0": np.asarray(narrow[0]).round(4).tolist(), "p1": np.asarray(wide[0]).round(4).tolist(),
+                 "r0": round(float(narrow[1]), 4), "r1": round(float(wide[1]), 4)})
+            break
+
+
 def _bore_record(mesh, b, i, scale):
     segs = sorted(b["segments"], key=lambda s: s["t0"])
     d, p = b["d"], b["p"]
@@ -457,15 +497,17 @@ def detect_features(part: Part) -> dict:
     mesh = part.mesh
     scale = float(np.max(mesh.extents))
     if part.brep is not None:
-        cyl, planes = _brep_surfaces(part)
+        cyl, planes, cones = _brep_surfaces(part)
         source = "brep"
     else:
         cyl, planes = _mesh_surfaces(mesh)
+        cones = []
         source = "mesh"
     raw_bores, bosses = _group_cylinders(mesh, cyl, scale)
     raw_bores.sort(key=lambda b: (-max(s["r"] for s in b["segments"]),
                                   tuple(np.round(b["p"] + b["segments"][0]["t0"] * b["d"], 3))))
     bores = [_bore_record(mesh, b, i, scale) for i, b in enumerate(raw_bores)]
+    _attach_countersinks(bores, cones)
 
     # mounting faces: exposed planes big enough to sit on
     total = float(mesh.area)
@@ -660,6 +702,14 @@ def _bolt_ends(b, face_n=None, face_c=None):
     from the face the part bolts against."""
     p0, p1 = np.asarray(b["p0"], float), np.asarray(b["p1"], float)
     segs = b["segments"]
+    cs = b.get("countersinks")
+    if cs:
+        # a countersunk bore: the head is at the cone's wide end, the far end
+        # is the bore's end away from it
+        c = cs[0]
+        head = np.asarray(c["p1"], float)
+        far = p1 if np.linalg.norm(p0 - head) < np.linalg.norm(p1 - head) else p0
+        return head, far, c["r1"]
     if len(segs) > 1:
         cb = max(segs, key=lambda s: s["r"])
         q0, q1 = np.asarray(cb["p0"], float), np.asarray(cb["p1"], float)
@@ -745,6 +795,17 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
             e0, e1 = (ext if min(np.linalg.norm(q - e) for e in ends) < 1e-6 else 0.0 for q in (p0, p1))
             out.append({"type": "cylinder", "p0": (p0 - e0 * a).round(4).tolist(),
                         "p1": (p1 + e1 * a).round(4).tolist(), "r": s["r"]})
+        for c in b.get("countersinks", []):
+            # the countersink's cone, run on past the surface along its own
+            # slope so no cap lies on the part's face
+            q0, q1 = np.asarray(c["p0"], float), np.asarray(c["p1"], float)
+            h = float(np.linalg.norm(q1 - q0))
+            slope = (c["r1"] - c["r0"]) / h
+            ext = 0.5
+            u = _unit(q1 - q0)
+            out.append({"type": "cone", "p0": (q0 - 0.05 * u).round(4).tolist(),
+                        "p1": (q1 + ext * u).round(4).tolist(),
+                        "r0": round(c["r0"] - 0.05 * slope, 4), "r1": round(c["r1"] + ext * slope, 4)})
         return out
 
     def bore_path(b, face_n=None, face_c=None):
