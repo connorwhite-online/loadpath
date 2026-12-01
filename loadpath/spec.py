@@ -472,6 +472,12 @@ class Process:
     # the layer bond's shear strength / in-plane tensile strength; None =
     # interlayer / sqrt(3) (failure.py)
     interlayer_shear: float | None = None
+    # the in-plane direction the printed lines run (unit vector, or None when
+    # the raster is mixed or unknown) and the strength across them (the road
+    # bond, tension normal to the lines) as a fraction of the along-line
+    # strength: None = the layer bond's `interlayer`. Read in verify.py.
+    raster: Any = None
+    raster_across: float | None = None
     # taken from the material because the study named none (_infer_process)
     inferred: bool = False
     # the study wrote `overhangs` itself (or the old top-level printDirection):
@@ -503,6 +509,24 @@ def _process(spec) -> Process | None:
     if ish is not None and not 0.0 < float(ish) <= 1.0:
         raise ValueError("process.interlayerShear is the layer bond's shear strength as a fraction of the "
                          "in-plane tensile strength, in (0, 1]")
+    raster, raster_across = None, None
+    if (spec.get("rasterDirection") is not None or spec.get("rasterAcross") is not None) and kind != "fdm":
+        raise ValueError("process.rasterDirection / rasterAcross describe a filament raster: fdm only")
+    if spec.get("rasterDirection") is not None:
+        rd = parse_build_direction(spec["rasterDirection"])
+        from .am import build_vector as _bv
+        raster = tuple(float(c) for c in _bv(rd))
+        if build not in (None, "auto") and abs(float(np.dot(raster, _bv(build)))) > 0.5:
+            raise ValueError("process.rasterDirection is the way the lines run in the layer plane: it cannot "
+                             "lie along buildDirection")
+    ra = spec.get("rasterAcross")
+    if ra is not None:
+        if raster is None:
+            raise ValueError("process.rasterAcross needs process.rasterDirection (the way the lines run)")
+        if not 0.0 < float(ra) <= 1.0:
+            raise ValueError("process.rasterAcross is the strength across the printed lines as a fraction of "
+                             "the strength along them, in (0, 1]")
+        raster_across = float(ra)
     stiff = {}
     for key, name in (("ez", "stiffnessAcrossLayers"), ("gz", "shearAcrossLayers")):
         if spec.get(name) is not None:
@@ -534,6 +558,7 @@ def _process(spec) -> Process | None:
                    min_hole=float(spec.get("minHole", base["minHole"])),
                    bridge_span=float(span) if span is not None else None, lattice_stiffness=lat_k,
                    interlayer_shear=float(ish) if ish is not None else None,
+                   raster=raster, raster_across=raster_across,
                    overhangs_declared="overhangs" in spec, **stiff)
 
 

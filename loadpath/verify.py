@@ -239,7 +239,8 @@ class _MaterialAverage:
     filled volume, so the ball is cut by the part's surface on its own.
     Built once per grid as one sparse operator; apply with ()."""
 
-    def __init__(self, node_xyz, enode, fill, pitch: float, radius: float, reach: float | None = None, caps=None):
+    def __init__(self, node_xyz, enode, fill, pitch: float, radius: float, reach: float | None = None, caps=None,
+                 across=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -313,13 +314,22 @@ class _MaterialAverage:
             self._touched = np.zeros(n, bool)
             self._touched[cells.ravel()] = True
             self.wide = Wide(node_xyz, centres, f[live] * pitch ** 3, pitch, reach, radius, caps)
+        # the number the peak is judged on: von Mises, or the tension across a one-direction raster's lines
+        # over its relative strength where that is higher (the wide reading goes where either can set it)
+        self.score = None
+        if across is not None:
+            from .reading import _vm
+            nrm, frac = np.asarray(across[0], float), float(across[1])
+            mm = np.outer(nrm, nrm)[[0, 1, 2, 0, 1, 2], [0, 1, 2, 1, 2, 0]] * np.array([1, 1, 1, 2, 2, 2])
+            self.score = lambda sg: np.maximum(_vm(sg), np.maximum(np.asarray(sg) @ mm, 0.0) / frac)
 
     def __call__(self, sig):
         out = np.asarray(self.ball @ (self.interp @ sig))
         if self.lone.any():
             out[self.lone] = sig[self.lone]
         if self.wide is not None:
-            out = self.wide.refine(out, self._centre @ sig, eligible=self._touched)
+            out = self.wide.refine(out, self._centre @ sig, eligible=self._touched,
+                                   **({} if self.score is None else {"score": self.score}))
         return out
 
 
@@ -2322,7 +2332,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             return None
         from .reading import ring_caps
 
-        return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius, reach, ring_caps(bc.inserts, hm.node_xyz))
+        from .am import raster_across, raster_normal
+        n_r = raster_normal(study.process) if study.process is not None else None
+        return _MaterialAverage(hm.node_xyz, hm.enode, fill, pitch, radius, reach, ring_caps(bc.inserts, hm.node_xyz),
+                                None if n_r is None else (n_r, raster_across(study.process)))
 
     from .pools import pool
 
@@ -2635,6 +2648,20 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                         "interlayerAt": hm.node_xyz[bi].tolist(), "interlayerSafetyFactor": sf_inter,
                         "limitedBy": "layer bond" if sf_inter < sf else "in-plane"}
             sf = min(sf, sf_inter)
+        from .am import raster_across, raster_normal
+        n_r = raster_normal(proc) if proc is not None else None
+        if n_r is not None:
+            # Printed along one direction, the roads part from each other too:
+            # the tension normal to the lines (in the layer plane) against the
+            # across-line strength, read like the layer bond.
+            r_eq, r_keep, ri, r_tens, r_shear = _layer_bond(sig_u, n_r, body, g_node, 0.0)
+            r_frac = raster_across(proc)
+            sf_r = r_keep * r_frac * mat.strength / (r_eq * STRESS_ALLOWANCE) if r_eq > 0 else np.inf
+            bond_row.update({"rasterAcrossStress": r_eq, "rasterAcrossAt": hm.node_xyz[ri].tolist(),
+                             "rasterAcrossSafetyFactor": sf_r})
+            if sf_r < sf:
+                bond_row["limitedBy"] = "raster lines"
+            sf = min(sf, sf_r)
         cyc_row = {}
         if cold is not None:
             stiff_c, disp_c, mod_c, eps_c, g_c, seated_c = cold

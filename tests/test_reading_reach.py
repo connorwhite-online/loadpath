@@ -148,6 +148,35 @@ def test_published_pin_tests_are_read_on_the_safe_side_and_close(id_, lo, hi):
     assert lo <= over <= hi, over
 
 
+def test_raster_direction_is_in_the_process_and_checked():
+    from loadpath.am import raster_across, raster_normal
+    from loadpath.spec import _process
+
+    pr = _process({"type": "fdm", "rasterDirection": "+y"})
+    assert pr.raster == (0.0, 1.0, 0.0) and raster_across(pr) == 0.7
+    # lines along y, layers stacked along z: the roads part along x
+    assert np.allclose(np.abs(raster_normal(pr)), [1, 0, 0])
+    assert _process({"type": "fdm", "rasterDirection": "x", "rasterAcross": 0.5}).raster_across == 0.5
+    assert raster_normal(_process({"type": "fdm"})) is None
+    for bad in ({"type": "fdm", "rasterAcross": 0.5}, {"type": "sls", "rasterDirection": "x"},
+                {"type": "fdm", "rasterDirection": "z"}, {"type": "fdm", "rasterDirection": "x", "rasterAcross": 1.5}):
+        with pytest.raises(ValueError):
+            _process(bad)
+
+
+@pytest.mark.parametrize("id_", ["hertel-90-70", "hertel-90-12.5"])
+def test_lines_across_the_load_are_read_on_the_safe_side(id_):
+    pj = _bench()
+    data = pj.load()
+    sp = next(s for s in data["specimens"] if s["id"] == id_)
+    study, part = pj.specimen(sp, data["sources"])
+    assert study["process"]["rasterDirection"] == "+y"
+    peak, _, strength, _ = pj.voxel(study, part)
+    over = pj.FORCE * strength / peak / float(sp["failureLoad"])
+    # the strength across the lines (failure.RASTER_ACROSS) read these 1.3-1.4 over measured before it was there
+    assert 0.8 <= over <= 1.02, over
+
+
 TESTS = [test_fracture_lengths_are_measured_where_they_are_known, test_study_reach_follows_the_material_and_can_be_turned_off,
          test_chords_find_the_section_along_each_direction, test_the_kernel_is_flat_in_a_thin_member_and_round_in_a_bulk_one,
          test_a_uniform_field_reads_the_same_over_the_wide_kernel]

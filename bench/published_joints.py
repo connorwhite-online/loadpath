@@ -76,7 +76,10 @@ def specimen(sp, sources):
         "loadCases": [{"name": "pin", "loads": [{"region": "hole", "force": [FORCE, 0, 0],
                                                   "distribution": "bearing"}]}],
         "material": mat,
-        "process": {"type": "fdm", "buildDirection": "+z"},
+        "process": {"type": "fdm", "buildDirection": "+z",
+                    # lines along the load (0) or across it (90) in the printed plate; +-45 has no one direction
+                    **({"rasterDirection": {"0": "+x", "90": "+y"}[str(sp["raster"])]}
+                       if str(sp.get("raster")) in ("0", "90") else {})},
         "goal": {"safetyFactor": 1.0},
     }
     return study, part
@@ -104,7 +107,13 @@ def voxel(study, part, cells=None):
         rep = verify_part(st, part, max_cells=quick.verify_cells(60_000), min_pitch=0.5 * pitch, contact_band=pitch,
                           max_pitch=pitch)
     c = rep["cases"]["pin"] if isinstance(rep["cases"], dict) else rep["cases"][0]
-    return c["peakStress"], c["peakAt"], st.material.strength, rep.get("analysisPitch")
+    peak = c["peakStress"]
+    if "rasterAcrossStress" in c:
+        # the strength is the along-line one: the road bond's reading counts as the stress it equals there
+        from loadpath.am import raster_across
+
+        peak = max(peak, c["rasterAcrossStress"] / raster_across(st.process))
+    return peak, c["peakAt"], st.material.strength, rep.get("analysisPitch")
 
 
 def tet(study, part, size):

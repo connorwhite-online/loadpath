@@ -137,6 +137,28 @@ def build_vector(direction) -> np.ndarray:
     return v / np.linalg.norm(v)
 
 
+def raster_normal(process):
+    """Unit normal to the printed lines in the layer plane (the direction a
+    tension pulls the roads apart), or None when the process names no raster
+    direction or no build direction."""
+    r = getattr(process, "raster", None)
+    b = getattr(process, "build", None)
+    if r is None or b in (None, "auto"):
+        return None
+    n = np.cross(build_vector(b), np.asarray(r, float))
+    nrm = np.linalg.norm(n)
+    return n / nrm if nrm > 1e-9 else None
+
+
+def raster_across(process) -> float:
+    """Strength across the lines over along them: the stated one, else the
+    fit to published pin-loaded plates (failure.RASTER_ACROSS)."""
+    from .failure import RASTER_ACROSS
+
+    ra = getattr(process, "raster_across", None)
+    return float(ra) if ra is not None else RASTER_ACROSS
+
+
 def direction_label(direction) -> str:
     if direction is None:
         return "none"

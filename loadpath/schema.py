@@ -1005,6 +1005,15 @@ _PROCESS = {"anyOf": [
                     "interlayerShear": {"type": "number", "exclusiveMinimum": 0, "maximum": 1,
                                         "description": "the layer bond's shear strength over the in-plane tensile "
                                                        "strength (default interlayer / sqrt(3))"},
+                    "rasterDirection": {"anyOf": [
+                        {"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
+                        "description": "the way the printed lines run in the layer plane, when the raster is one "
+                                       "direction (a 0 or 90 degree raster): '+x', a vector. Leave out for a "
+                                       "mixed (+-45) raster or an unknown one"},
+                    "rasterAcross": {"type": "number", "exclusiveMinimum": 0, "maximum": 1,
+                                     "description": "strength across the printed lines (tension normal to them, "
+                                                    "in the layer plane) over the strength along them; needs "
+                                                    "rasterDirection (default 0.7: fitted to published pin-loaded PLA plates)"},
                     "minFeature": _POS, "overhangs": {"type": "boolean"},
                     "minHole": {**_POS, "description": "mm: narrowest hole or gap the optimizer may leave "
                                                        "(default FDM/SLS/MJF 2, SLA/DLP/LPBF 1, volumetric 0.6)"},

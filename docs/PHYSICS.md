@@ -354,6 +354,12 @@ What changed with it:
   is read at what the mesh resolves, half an element, which is also the
   floor for every material. The report says which
   (`confirm.stressReading`).
+- **A one-direction raster is weaker across its lines**
+  (`process.rasterDirection`, `rasterAcross`, `failure.RASTER_ACROSS`):
+  tension normal to the printed lines in the layer plane, read over the same
+  long distance as the in-plane stress, against 0.7 of the along-line strength
+  (fitted to Hertel's lines-across-the-load strips). Leave the direction out
+  for a +-45 or unknown raster.
 - **Printed glassy polymers are read over their own length**
   (`failure.FRACTURE_LENGTH`, `reading.py`): FDM PLA 4.6 mm (Ahmed & Susmel
   2018), FDM ABS 4.1 mm (Ng & Susmel 2020, notch strength within 20%), PETG

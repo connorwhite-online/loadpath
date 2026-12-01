@@ -54,7 +54,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["COMPRESSION", "compression_ratio", "equivalent_stress", "bond_stress", "bond_shear_ratio",
+__all__ = ["RASTER_ACROSS", "COMPRESSION", "compression_ratio", "equivalent_stress", "bond_stress", "bond_shear_ratio",
            "criterion", "MATERIAL_LENGTH", "material_length", "FRACTURE_LENGTH", "fracture_length"]
 
 _RAGHAVA = "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers"
@@ -213,6 +213,15 @@ def equivalent_stress(sig: np.ndarray, m: float = 1.0) -> np.ndarray:
         return np.sqrt(vm2)
     a = (m - 1.0) * (sx + sy + sz)
     return (a + np.sqrt(a * a + 4.0 * m * vm2)) / (2.0 * m)
+
+
+# The strength across a printed plate's lines (tension normal to them in the layer plane) over the strength
+# along them, for a one-direction raster. Fitted to Hertel et al.'s pin-loaded PLA plates
+# (data/published_joints.json): the 90 degree rows (lines across the load) broke at 628 and 644 N where
+# the same reading at equal strength puts them at 885 and 835 N, i.e. 0.71 and 0.77; the lower, rounded
+# down. Measured on PLA; ABS and PETG use it unmeasured. Only a process that names its rasterDirection
+# reads it (a +-45 raster has no weak direction).
+RASTER_ACROSS = 0.7
 
 
 def bond_shear_ratio(process) -> float:

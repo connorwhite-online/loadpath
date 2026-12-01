@@ -243,7 +243,7 @@ the safe side. Nothing is fitted to these data. Specimens and sources are in
 
 | Source | Specimens | Material | Voxel check / measured | Tet check / measured | As read before 2026-11-25 / measured |
 | --- | --- | --- | --- | --- | --- |
-| Hertel, Kwon & Sachau 2024, FDM PLA ([doi](https://doi.org/10.3390/ma17225394)) | 140 x 20 x 2 mm strips, 6.35 mm hole for a 6 mm pin at 70, 45, 32.5 and 12.5 mm from the end; lines along the load (0), +-45 and across (90) | measured in the same lab: E 2919 MPa, strength 44 MPa | 0: 0.35-0.39, and 0.56 at 12.5 mm (bearing). +-45: 0.43. 90: 0.73-0.76 | 0: 0.39-0.43, 0.59. +-45: 0.47. 90: 0.78-0.82 | 0: 0.60-0.70, 0.98. +-45: 0.77-0.81. 90: **1.29-1.42** |
+| Hertel, Kwon & Sachau 2024, FDM PLA ([doi](https://doi.org/10.3390/ma17225394)) | 140 x 20 x 2 mm strips, 6.35 mm hole for a 6 mm pin at 70, 45, 32.5 and 12.5 mm from the end; lines along the load (0), +-45 and across (90) | measured in the same lab: E 2919 MPa, strength 44 MPa | 0: 0.35-0.39, and 0.56 at 12.5 mm (bearing). +-45: 0.43. 90: 0.73-0.76 | 0: 0.39-0.43, 0.59. +-45: 0.47. 90: 0.78-0.82 | 0: 0.60-0.70, 0.98. +-45: 0.77-0.81. 90: 0.94-0.98 (was 1.29-1.42; the 90 rows set `rasterAcross`) |
 | Khosravani et al. 2023, FDM PLA and ABS ([doi](https://doi.org/10.3390/polym15071660)) | ASTM D5961 double-shear plates, 36 x 5 mm, hole 18 mm from the end, D = 12, 6, 4, 3 mm | loadpath's cards (the paper's coupon values are only plotted) | PLA 0.46-0.56, ABS 0.28-0.36 | PLA 0.34-0.59, ABS 0.21-0.38 | PLA 0.81-0.91, ABS 0.49-0.58 |
 
 What this shows, and what it does not:
@@ -281,18 +281,25 @@ What this shows, and what it does not:
   unsafe). Voxel check over measured now: Hertel lines along the load
   0.67-0.70 (0.99 at 12.5 mm, bearing), +-45 0.77-0.81, Khosravani PLA
   0.83-1.00, ABS 0.53-0.61. Tet check, Hertel 70 mm: 0.73 (was 0.39).
-  **Unsafe: lines across the load (Hertel 90) read 1.30-1.42x**, as the
-  banded reading did: loadpath's card has no in-plane raster direction, and
-  these strips have no perimeters. The old short ball read them 0.73-0.76 by
-  being conservative everywhere.
+  Lines across the load (Hertel 90) read 1.30-1.42x (unsafe) until the
+  process could say which way its lines run: `process.rasterDirection`
+  with `rasterAcross`, the strength across the lines over along them (default
+  `failure.RASTER_ACROSS` 0.7), reads the tension normal to the lines (over
+  the same long distance) against that strength. The 0.7 is fitted to these
+  two rows alone (they need 0.71 and 0.77; it is rounded down), so they are
+  calibration and not a test: they now read 0.94-0.98. The along-load rows
+  are unchanged (0.67-0.70, 0.99 at 12.5 mm). Perimeters are not modelled:
+  the check applies it to the whole part, which is safe for a part printed
+  with walls and exact for these strips, which have none. A +-45 raster
+  (no `rasterDirection`) reads as before.
 - **Bearing failure is read as first yield.** The double-shear plates broke
   at a bearing stress (load over D x thickness) of 107-189 MPa, two to
   six times the plastic's tensile strength: the fixture's plates clamp the
   hole, and crushing under a pin is contained. The check reads first yield
   under the pin (0.28-0.56x the break) and does not model crushing.
-- **Limits of the data.** No raster direction in a plate is modelled:
-  loadpath's card is the same in every in-plane direction, so the strips'
-  0, +-45 and 90 rows are one reading against three measurements. Hertel's
+- **Limits of the data.** The raster direction is one number fitted on
+  Hertel's 90 rows (no other published rows to hold it out against); the tet
+  cross-check does not read it yet. Hertel's
   strength is from coupons whose raster is not stated; Khosravani's
   materials are loadpath's datasheet cards, not their prints. Hertel's pin
   had 0.35 mm clearance, which narrows the contact; loadpath's pin fits.
