@@ -41,6 +41,13 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
         return rows, warns
     preload = {j["id"]: float(j.get("preload", 0.0)) for j in (study.joints or [])}
     mat = material or study.material
+    # friction slip: the clamp (what it keeps over the joint's life) times the friction of the seat; the
+    # study's own seat friction where it sets one, else plastic on plastic or metal, about 0.3
+    from .durability import clamp_retention
+
+    mus = [float(sp.friction) for sp in study.supports if getattr(sp, "friction", None)]
+    mu, mu_set = (max(mus), True) if mus else (0.3, False)
+    keep = clamp_retention(mat, getattr(study, "durability", None))
     for f in info:
         fid, a = f["id"], np.asarray(f["axis"], float)
         mine = [r for r in reactions if str(r.get("support", "")).startswith(fid + "-")]
@@ -71,9 +78,17 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
                          "limitedBy": "thread strip" if m_strip < m_bolt else "screw"}
         if worst is None:
             continue
+        slip = mu * keep * preload.get(fid, 0.0)
         row = {"fastener": fid, "size": f["size"], "grade": f["grade"], "tensionLimit": float(t_cap),
-               "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst}
+               "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst,
+               "slipLimit": float(slip), "friction": mu, "frictionAssumed": not mu_set,
+               "slips": bool(slip > 0 and worst["shear"] > slip)}
         rows.append(row)
+        if row["slips"]:
+            warns.append(f"fastener {fid}: its {worst['shear']:.0f} N across (case {worst['case']!r}) is over what the "
+                         f"clamp holds by friction ({slip:.0f} N: {mu:g} x {keep * preload.get(fid, 0.0):.0f} N kept"
+                         f"{'' if mu_set else ', friction assumed'}), so the part slips until the bore bears on the "
+                         "screw: the joint has the clearance hole's play. Add a dowel or a locating pin, or more clamp")
         need = float(goal_sf) if goal_sf else 1.0
         if worst["margin"] < need:
             warns.append(f"fastener {fid} ({f['size'] or 'd' + format(f['diameter'], 'g')}, class {f['grade']}) "

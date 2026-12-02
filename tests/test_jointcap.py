@@ -33,7 +33,7 @@ def test_shear_reads_the_screw_not_the_preload_case():
     area = 0.25 * np.pi * (0.83 * 5) ** 2
     assert abs(r["shearLimit"] - 0.6 * 400 * area) < 1e-6
     assert abs(r["margin"] - r["shearLimit"] / 100.0) < 1e-6 and r["case"] == "pull"
-    assert not warns                       # an M5 class 4.8 holds ~3 kN across: 100 N is fine
+    assert not [w for w in warns if 'slips' not in w]    # an M5 class 4.8 holds ~3 kN across: 100 N is fine
 
 
 def test_a_small_overloaded_screw_is_named():
@@ -52,7 +52,17 @@ def test_thread_strip_in_the_part():
     assert rows[0]["limitedBy"] in ("screw", "thread strip")
 
 
-TESTS = [test_shear_reads_the_screw_not_the_preload_case, test_a_small_overloaded_screw_is_named,
+def test_slip_is_named_when_the_clamp_cannot_hold_it():
+    st = _study()
+    rows, warns = joint_capacity(st, _react([5000.0, 0, 0]), 1.0)
+    r = rows[0]
+    assert r["slipLimit"] > 0 and r["slips"] and r["frictionAssumed"], r
+    assert any("slips" in w for w in warns), warns
+    rows2, _ = joint_capacity(st, _react([5.0, 0, 0]), 1.0)
+    assert not rows2[0]["slips"], rows2
+
+
+TESTS = [test_slip_is_named_when_the_clamp_cannot_hold_it, test_shear_reads_the_screw_not_the_preload_case, test_a_small_overloaded_screw_is_named,
          test_thread_strip_in_the_part]
 
 if __name__ == "__main__":
