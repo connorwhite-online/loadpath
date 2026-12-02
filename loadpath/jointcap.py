@@ -1,0 +1,83 @@
+"""What each bolted joint carries against what its screw can (gap 9).
+
+A study's `fasteners` give the part its bores, seats and threads; the
+solve gives the force each support reacts. This reads that force on every
+screw (the supports named `<id>-...`, summed over the screw's own seats
+and bores), splits it along and across the screw, and sets it against what
+the screw holds:
+
+- tension: the proof load of its property class on the stress area, less
+  the preload already in it (the clamp is part of what the screw carries);
+- shear across the shank: 0.6 x tensile strength on the stress area;
+- both together on the usual interaction, (T / Tc)^2 + (V / Vc)^2 <= 1;
+- an `end: "thread"` screw tapped into this part (no insert): the thread
+  strips in the part's own material, shear over about half the cylinder
+  the thread occupies, 0.6 x its strength.
+
+What it cannot see is named, not guessed: a screw into wood, a wall or an
+insert whose own rating is not in the study; a clamp that holds by friction
+(its slip needs the joint's friction, set in the supports). The result is
+report["joints"] (rows) and a warning where a screw carries less than the
+goal's safety factor times its reaction.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .fasteners import GRADES
+
+__all__ = ["joint_capacity"]
+
+_STRESS_AREA = 0.83          # d_stress / d: ISO metric coarse, M3 to M10 within 5%
+_SHEAR_OF_TENSILE = 0.6      # shear strength over tensile (steel, ISO 898 / VDI 2230)
+_STRIP_AREA = 0.5            # engaged thread shear area over pi d L (ISO thread: ~0.5-0.6)
+
+
+def joint_capacity(study, reactions, goal_sf=None, material=None):
+    """(rows, warnings) from the study's fasteners and report["reactions"]."""
+    rows, warns = [], []
+    info = getattr(study, "fastener_info", None) or []
+    if not info or not reactions:
+        return rows, warns
+    preload = {j["id"]: float(j.get("preload", 0.0)) for j in (study.joints or [])}
+    mat = material or study.material
+    for f in info:
+        fid, a = f["id"], np.asarray(f["axis"], float)
+        mine = [r for r in reactions if str(r.get("support", "")).startswith(fid + "-")]
+        if not mine:
+            continue
+        rm, rp = GRADES[f["grade"]]
+        area = 0.25 * np.pi * (_STRESS_AREA * f["diameter"]) ** 2
+        t_cap = max(rp * area - preload.get(fid, 0.0), 0.0)
+        v_cap = _SHEAR_OF_TENSILE * rm * area
+        strip = None
+        if f["end"] == "thread" and not f.get("insert"):
+            strip = _SHEAR_OF_TENSILE * mat.strength * _STRIP_AREA * np.pi * f["diameter"] * f["threadLength"]
+        # per case: the screw's own reactions added up
+        names = [c["name"] for c in mine[0]["cases"]]
+        worst = None
+        for i, name in enumerate(names):
+            if name == "preload":
+                continue
+            fv = sum(np.asarray(r["cases"][i]["force"], float) for r in mine)
+            ax = float(fv @ a)
+            tens, shear = abs(ax), float(np.linalg.norm(fv - ax * a))
+            util = (tens / t_cap) ** 2 + (shear / v_cap) ** 2 if t_cap > 0 else float("inf")
+            m_bolt = 1.0 / np.sqrt(util) if util > 0 else float("inf")
+            m_strip = strip / tens if strip and tens > 0 else float("inf")
+            m = min(m_bolt, m_strip)
+            if worst is None or m < worst["margin"]:
+                worst = {"case": name, "tension": tens, "shear": shear, "margin": float(m),
+                         "limitedBy": "thread strip" if m_strip < m_bolt else "screw"}
+        if worst is None:
+            continue
+        row = {"fastener": fid, "size": f["size"], "grade": f["grade"], "tensionLimit": float(t_cap),
+               "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst}
+        rows.append(row)
+        need = float(goal_sf) if goal_sf else 1.0
+        if worst["margin"] < need:
+            warns.append(f"fastener {fid} ({f['size'] or 'd' + format(f['diameter'], 'g')}, class {f['grade']}) "
+                         f"reads {worst['margin']:.2f} against its {worst['limitedBy']} in case "
+                         f"{worst['case']!r} (carries {worst['tension']:.0f} N along, {worst['shear']:.0f} N across; "
+                         f"wants {need:g}): a larger screw or a higher class (fasteners[].grade), or more screws")
+    return rows, warns

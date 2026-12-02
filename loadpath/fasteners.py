@@ -55,7 +55,7 @@ import copy
 
 import numpy as np
 
-__all__ = ["expand_fasteners", "METRIC"]
+__all__ = ["expand_fasteners", "METRIC", "GRADES"]
 
 # ISO metric: (medium clearance hole, ISO 4762 socket head diameter), mm.
 # The heads were a mix of pan, socket and washer sizes (M4 8.5 mm): a brief
@@ -64,6 +64,10 @@ __all__ = ["expand_fasteners", "METRIC"]
 # pan head, `counterbore` for the pocket the head sits in.
 METRIC = {"M2": (2.4, 3.8), "M2.5": (2.9, 4.5), "M3": (3.4, 5.5), "M4": (4.5, 7.0),
           "M5": (5.5, 8.5), "M6": (6.6, 10.0), "M8": (9.0, 13.0), "M10": (11.0, 16.0)}
+# Property class: (tensile strength Rm, proof/yield Rp, MPa) of the steel screw (ISO 898-1; ISO 3506 for
+# stainless). The default is 4.8, what a hardware-store screw is when nobody says.
+GRADES = {"4.6": (400.0, 240.0), "4.8": (400.0, 320.0), "5.8": (500.0, 400.0), "8.8": (800.0, 640.0),
+          "10.9": (1000.0, 900.0), "12.9": (1200.0, 1080.0), "A2-70": (700.0, 450.0), "A4-80": (800.0, 600.0)}
 _AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 
 
@@ -199,6 +203,7 @@ def expand_fasteners(d: dict) -> dict:
     mat = material_from_spec(mat_in[0] if isinstance(mat_in, list) else mat_in)
     preload_loads = []
     joints = []
+    info = []
     for i, f in enumerate(fs):
         label = f"fasteners[{i}]"
         fid = f.get("id") or f"fastener-{i}"
@@ -220,6 +225,13 @@ def expand_fasteners(d: dict) -> dict:
             raise ValueError(f"{label}.grip is mm from the seat to the far end: > 0, or 0 for a thread or "
                              "insert that starts right at the seat")
         end_kind = str(f.get("end", "face"))
+        grade = str(f.get("grade", "4.8"))
+        if grade not in GRADES:
+            raise ValueError(f"{label}.grade must be one of {sorted(GRADES)} (default 4.8, the common hardware-store screw)")
+        info.append({"id": fid, "size": size, "diameter": nominal, "axis": a.tolist(), "end": end_kind,
+                     "headOn": str(f.get("headOn", "this")), "grade": grade,
+                     "threadLength": float(f.get("threadLength", 2.0 * nominal)) if end_kind == "thread" else 0.0,
+                     "insert": float(f["insert"]) if f.get("insert") else None})
         if end_kind not in ("face", "thread", "none"):
             raise ValueError(f"{label}.end must be 'face', 'thread' or 'none'")
         head_on = str(f.get("headOn", "this"))
@@ -311,4 +323,5 @@ def expand_fasteners(d: dict) -> dict:
     d.pop("fasteners")
     # for the durability check's preload relaxation (spec pops it)
     d["_joints"] = joints
+    d["_fastenerInfo"] = info
     return d

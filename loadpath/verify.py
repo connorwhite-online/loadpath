@@ -2812,6 +2812,12 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                     report.setdefault("warnings", []).append(
                         f"{r['support']} carries {r[key]:.4g} {unit}, over its limit {r[lim]:g} {unit}: share the "
                         "load with another support, or move material so the path to the others is stiffer")
+    if report.get("reactions") and getattr(study, "fastener_info", None):
+        from .jointcap import joint_capacity
+        jrows, jwarn = joint_capacity(study, report["reactions"], goal_sf, mat)
+        if jrows:
+            report["joints"] = jrows
+            report.setdefault("warnings", []).extend(jwarn)
     if goal_sf and not study.self_equilibrated:
         # the safety factor holds against buckling too (study._margin). Read
         # for every part, however far under its stress safety factor: the

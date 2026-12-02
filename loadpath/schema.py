@@ -487,6 +487,10 @@ _FASTENER = {
         "grip": {"type": "number", "minimum": 0, "description": "mm from the seat to the far end (0 for a thread or insert starting right at the seat)."},
         "end": {"enum": ["face", "thread", "none"]},
         "headOn": {"enum": ["this", "mating"]},
+        "grade": {"enum": ["4.6", "4.8", "5.8", "8.8", "10.9", "12.9", "A2-70", "A4-80"],
+                  "description": "The screw's property class (default 4.8, a common hardware-store screw): "
+                                 "report.joints checks the reaction on each screw against its tension, shear "
+                                 "and (an end 'thread' in this part) thread-strip capacity."},
         "threadLength": {**_POS, "description": "end 'thread': engagement length past the grip (default 2x the "
                                                 "screw's diameter)."},
         "insert": {**_POS, "description": "Heat-set insert or nut outer diameter, mm; else a tapped hole."},

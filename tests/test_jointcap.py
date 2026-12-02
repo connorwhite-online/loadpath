@@ -1,0 +1,61 @@
+"""Joint capacity: a screw's reaction against what it holds (docs/GENERAL-DESIGN.md gap 9).
+Run: python3 tests/test_jointcap.py"""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from loadpath import spec
+from loadpath.jointcap import joint_capacity
+
+
+def _study(grade=None, end="face"):
+    f = {"id": "s1", "size": "M5", "seat": [0, 0, 10], "direction": "-z", "grip": 10, "end": end}
+    if grade:
+        f["grade"] = grade
+    d = {"name": "j", "designSpace": {"type": "box", "min": [-20, -20, 0], "max": [20, 20, 10]},
+         "fasteners": [f], "supports": [{"region": "s1-bore", "fix": "xy"}],
+         "loadCases": [{"name": "pull", "loads": [{"shape": {"type": "box", "min": [15, -5, 0], "max": [20, 5, 10]},
+                                                   "force": [0, 0, 50]}]}],
+         "material": "pla", "goal": {"safetyFactor": 2}}
+    return spec.study_from_dict(d)
+
+
+def _react(force):
+    return [{"support": "s1-bore", "cases": [{"name": "pull", "force": force}, {"name": "preload", "force": [0, 0, 9e9]}]}]
+
+
+def test_shear_reads_the_screw_not_the_preload_case():
+    st = _study()
+    rows, warns = joint_capacity(st, _react([100.0, 0, 0]), 2.0)
+    r = rows[0]
+    area = 0.25 * np.pi * (0.83 * 5) ** 2
+    assert abs(r["shearLimit"] - 0.6 * 400 * area) < 1e-6
+    assert abs(r["margin"] - r["shearLimit"] / 100.0) < 1e-6 and r["case"] == "pull"
+    assert not warns                       # an M5 class 4.8 holds ~3 kN across: 100 N is fine
+
+
+def test_a_small_overloaded_screw_is_named():
+    st = _study()
+    rows, warns = joint_capacity(st, _react([2500.0, 0, 0]), 2.0)
+    assert rows[0]["margin"] < 2.0 and warns and "fasteners[].grade" in warns[0], (rows, warns)
+    st88 = _study("8.8")
+    rows2, warns2 = joint_capacity(st88, _react([2500.0, 0, 0]), 2.0)
+    assert rows2[0]["margin"] > 1.9 * rows[0]["margin"], (rows, rows2)   # class 8.8 holds twice the shear
+
+
+def test_thread_strip_in_the_part():
+    st = _study(end="thread")
+    rows, _ = joint_capacity(st, _react([0, 0, 400.0]), 2.0)
+    assert rows[0].get("stripLimit", 0) > 0
+    assert rows[0]["limitedBy"] in ("screw", "thread strip")
+
+
+TESTS = [test_shear_reads_the_screw_not_the_preload_case, test_a_small_overloaded_screw_is_named,
+         test_thread_strip_in_the_part]
+
+if __name__ == "__main__":
+    for t in TESTS:
+        t()
+        print("ok", t.__name__)

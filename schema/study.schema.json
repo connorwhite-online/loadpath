@@ -6210,6 +6210,19 @@
             "mating"
           ]
         },
+        "grade": {
+          "enum": [
+            "4.6",
+            "4.8",
+            "5.8",
+            "8.8",
+            "10.9",
+            "12.9",
+            "A2-70",
+            "A4-80"
+          ],
+          "description": "The screw's property class (default 4.8, a common hardware-store screw): report.joints checks the reaction on each screw against its tension, shear and (an end 'thread' in this part) thread-strip capacity."
+        },
         "threadLength": {
           "type": "number",
           "exclusiveMinimum": 0,

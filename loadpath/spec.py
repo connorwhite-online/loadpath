@@ -905,6 +905,8 @@ class Study:
     # preload and head bearing area for the relaxation check
     durability: Any = None
     joints: list = field(default_factory=list)
+    # each fastener's size, axis, grade and thread (jointcap.py)
+    fastener_info: list = field(default_factory=list)
     # bought members the part is built round (stock.Member): tubes, rods, plates
     stock: list = field(default_factory=list)
     # FDM: slicer.SlicerOptions (print time, filament, support per outcome;
@@ -1790,6 +1792,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     # is not compensated twice
     fits = d.get("_fits") or []
     joints = d.pop("_joints", []) if isinstance(d.get("_joints"), list) else []
+    fastener_info = d.pop("_fastenerInfo", []) if isinstance(d.get("_fastenerInfo"), list) else []
     if d.get("split") is not None:
         raise ValueError("this study has a split block: it is two parts. `loadpath split study.json --out dir` "
                          "writes a study per half (MCP loadpath_split); run those")
@@ -2204,6 +2207,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         shells=shells,
         durability=durability,
         joints=joints,
+        fastener_info=fastener_info,
         stock=_stock(d),
         slicer=_slicer(d.get("slicer"), process, base_dir, goal),
         min_hole=float(min_hole) if min_hole is not None else None,
