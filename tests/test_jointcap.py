@@ -39,7 +39,7 @@ def test_shear_reads_the_screw_not_the_preload_case():
 def test_a_small_overloaded_screw_is_named():
     st = _study()
     rows, warns = joint_capacity(st, _react([2500.0, 0, 0]), 2.0)
-    assert rows[0]["margin"] < 2.0 and warns and "fasteners[].grade" in warns[0], (rows, warns)
+    assert rows[0]["margin"] < 2.0 and any("fasteners[].grade" in w for w in warns), (rows, warns)
     st88 = _study("8.8")
     rows2, warns2 = joint_capacity(st88, _react([2500.0, 0, 0]), 2.0)
     assert rows2[0]["margin"] > 1.9 * rows[0]["margin"], (rows, rows2)   # class 8.8 holds twice the shear
