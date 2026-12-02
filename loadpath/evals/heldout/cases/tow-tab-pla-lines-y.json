@@ -1,0 +1,98 @@
+{
+ "id": "tow-tab-pla-lines-y",
+ "batch": 5,
+ "brief": "A PLA tow tab, FDM, printed flat on the bed (layers along Z) with the slicer set to a single raster direction: every printed line runs along Y. It joins a fixed M8 bolt to a pulling cable: a bolt through an 8.2 mm hole centred at x = 0, y = 0, and a 8.2 mm pin through a hole at x = 60, y = 0, both holes straight through the 8 mm plate (z = 0 to 8). The plate stays inside x = -12 to 72, y = -20 to 20. The cable pulls the pin 600 N along +X, through the pin's whole length in the hole (a bearing load on its +X side). The bolt holds the other hole. Nothing else touches the plate. Safety factor 2.",
+ "attachments": [],
+ "tags": [
+  "fdm",
+  "raster",
+  "tension",
+  "pin-loaded"
+ ],
+ "gold": {
+  "name": "tow-tab-pla-lines-y",
+  "designSpace": [
+   {
+    "type": "box",
+    "min": [
+     -12,
+     -20,
+     0
+    ],
+    "max": [
+     72,
+     20,
+     8
+    ]
+   }
+  ],
+  "keepOut": [
+   {
+    "id": "bolt",
+    "shape": {
+     "type": "cylinder",
+     "center": [
+      0,
+      0,
+      4
+     ],
+     "axis": "z",
+     "length": 10,
+     "r": 4.1
+    }
+   },
+   {
+    "id": "pin",
+    "shape": {
+     "type": "cylinder",
+     "center": [
+      60,
+      0,
+      4
+     ],
+     "axis": "z",
+     "length": 10,
+     "r": 4.1
+    }
+   }
+  ],
+  "supports": [
+   {
+    "region": "bolt",
+    "fix": "all"
+   }
+  ],
+  "loadCases": [
+   {
+    "name": "pull",
+    "loads": [
+     {
+      "region": "pin",
+      "force": [
+       600,
+       0,
+       0
+      ],
+      "distribution": "bearing"
+     }
+    ]
+   }
+  ],
+  "material": "pla",
+  "process": {
+   "type": "fdm",
+   "buildDirection": "+z",
+   "rasterDirection": "+y"
+  },
+  "goal": {
+   "safetyFactor": 2
+  },
+  "resolution": {
+   "maxElements": 40000
+  }
+ },
+ "pass": {
+  "safetyFactor": 2
+ },
+ "note": "Checks the one-direction raster reading (process.rasterAcross default 0.7, fitted to Hertel's pin-loaded PLA plates, not to this case). The load pulls ACROSS the printed lines, so the part carries the across-line strength. Written cold; first run recorded in the README before anything is changed for it."
+}
