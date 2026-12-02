@@ -236,6 +236,22 @@ def _qp(c, a, b, g=None):
     return _nnls_eq(lo.T, top, a, b, sc)
 
 
+def _nnls(nnls, m, rhs, n):
+    """scipy's active-set nnls, which gives up ("Maximum number of iterations
+    reached") on a badly scaled patch set: tried again with far more
+    iterations, then solved as a bounded least squares."""
+    try:
+        return nnls(m, rhs, maxiter=50 * n)[0]
+    except RuntimeError:
+        pass
+    try:
+        return nnls(m, rhs, maxiter=2000 * n)[0]
+    except RuntimeError:
+        from scipy.optimize import lsq_linear
+
+        return np.maximum(lsq_linear(m, rhs, bounds=(0.0, np.inf), method="bvls", tol=1e-12).x, 0.0)
+
+
 def _nnls_eq(mt, top, a, b, sc):
     """min |mt lam - top|^2, lam >= 0, a lam = b: the equilibrium rows
     weighted far above the energy's (a force of 1 N off weighs as an energy
@@ -250,7 +266,7 @@ def _nnls_eq(mt, top, a, b, sc):
     for _ in range(20):
         m = np.vstack([mt, beta * a])
         rhs = np.concatenate([top, beta * target])
-        lam, _ = nnls(m, rhs, maxiter=50 * n)
+        lam = _nnls(nnls, m, rhs, n)
         if a.shape[0] == 0:
             break
         res = b - a @ lam
