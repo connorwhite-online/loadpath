@@ -55,7 +55,18 @@ def test_travelling_load_turns_with_its_patch():
     assert np.allclose(lo1, [-2, 16, -3], atol=1e-6), lo1     # the patch is at +y
 
 
-TESTS = [test_cage_closed_except_open, test_needs_a_wall, test_travelling_load_turns_with_its_patch]
+def test_tet_reading_judges_the_raster_across_the_lines():
+    from loadpath.crosscheck import _equivalent
+
+    sig = np.array([[10.0, 0, 0, 0, 0, 0]])           # 10 MPa along x
+    assert abs(_equivalent(sig, 1.0)[0] - 10.0) < 1e-9
+    across_x = _equivalent(sig, 1.0, ([1.0, 0, 0], 0.7))[0]
+    along = _equivalent(sig, 1.0, ([0, 1.0, 0], 0.7))[0]
+    assert abs(across_x - 10.0 / 0.7) < 1e-9, across_x   # lines across x: read against 0.7 of the strength
+    assert abs(along - 10.0) < 1e-9, along               # lines along x: von Mises only
+
+
+TESTS = [test_tet_reading_judges_the_raster_across_the_lines, test_cage_closed_except_open, test_needs_a_wall, test_travelling_load_turns_with_its_patch]
 
 if __name__ == "__main__":
     for t in TESTS:

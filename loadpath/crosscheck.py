@@ -1621,8 +1621,25 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
     return out
 
 
+def _equivalent(sig, ratio, raster=None):
+    """failure.equivalent_stress, and for a one-direction raster (`raster`
+    = (unit normal to the lines, across-line strength over along-line)) the
+    tension across the lines over that fraction where it is higher: the
+    roads part from each other, as verify.py's reading (am.raster_normal,
+    am.raster_across; the same fraction, so both checks judge the same
+    printed part)."""
+    from .failure import equivalent_stress
+
+    eq = equivalent_stress(sig, ratio)
+    if raster is None:
+        return eq
+    n, frac = np.asarray(raster[0], float), float(raster[1])
+    mm = np.outer(n, n)[[0, 1, 2, 0, 1, 2], [0, 1, 2, 1, 2, 0]] * np.array([1, 1, 1, 2, 2, 2])
+    return np.maximum(eq, np.maximum(np.asarray(sig) @ mm, 0.0) / frac)
+
+
 def _read_stress(nodes, conn, us, E, nu, n_vertices, radius, normal=None, ratio=1.0,
-                 shear_ratio=float(np.sqrt(3.0)), **kw):
+                 shear_ratio=float(np.sqrt(3.0)), raster=None, **kw):
     """Per displacement field: (u, equivalent stress at the vertices), and
     with `normal` (the build direction, unit) the layer bond's equivalent
     stress too, each from the stress averaged over `radius`
@@ -1633,7 +1650,7 @@ def _read_stress(nodes, conn, us, E, nu, n_vertices, radius, normal=None, ratio=
     from .reading import short_of
 
     for u, sig in zip(us, _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, **kw)):
-        row = (u, equivalent_stress(sig, ratio))
+        row = (u, _equivalent(sig, ratio, raster))
         if normal is not None:
             # (the layer bond over the short ball: reading.Read)
             row += (bond_stress(short_of(sig), normal, shear_ratio)[0],)
@@ -1708,6 +1725,13 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
         normal = build_vector(proc.build)
         normal = normal / np.linalg.norm(normal)
         interlayer = float(proc.interlayer)
+    raster = None
+    if proc is not None:
+        from .am import raster_across, raster_normal
+
+        n_r = raster_normal(proc)
+        if n_r is not None:
+            raster = (n_r, raster_across(proc))
     asked = size or element_size(study)
     # an explicit size is the caller's; the default is coarsened to fit memory
     size = asked if size else fit_size(float(mesh.volume), asked)
@@ -1838,7 +1862,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             us, dirs = _seated(seats, loads, spreads, nodes, size, mat.E,
                                lambda lowrank: _solver(nodes, conn, mat.E, el, fixed_dof, springs, len(pts), edges,
                                                        lowrank),
-                               stress_of, far, judge=lambda sig: peak_of(equivalent_stress(sig, m_c))[0],
+                               stress_of, far, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0],
                                inserts=inserts)
         elif inserts:
             solver = _solver(nodes, conn, mat.E, el, fixed_dof, springs, len(pts), edges)
@@ -1846,7 +1870,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 loads = _ringed(loads, spreads, inserts, nodes, solver)
                 us, _, dirs = _worst_directions(loads, spreads, solver.solve, stress_of, far,
                                                 ringed=_spread_rings(spreads, inserts, nodes, solver),
-                                                judge=lambda sig: peak_of(equivalent_stress(sig, m_c))[0])
+                                                judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0])
             finally:
                 solver.close()
         else:
@@ -1854,7 +1878,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 loads, spreads, lambda ls: _solve(nodes, conn, mat.E, el, fixed_dof, springs, ls, len(pts), edges),
                 stress_of, far)
         out["native"] = summarize(_read_stress(nodes, conn, us, mat.E, el, len(pts), radius, normal, m_c,
-                                               shear_ratio, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                               shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
                                                wide=wide_cache), dirs)
         timings["native"] = time.time() - t1
     if backend in ("ccx", "both"):
@@ -1870,7 +1894,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             # springs as springs on their means, every push a step of its own
             us_c, dirs_c = _seated(seats, loads, spreads, nodes, size, mat.E,
                                    lambda lowrank: _CcxSolver(mat, nodes, conn, supports, len(pts), el, lowrank),
-                                   stress_of, far, judge=lambda sig: peak_of(equivalent_stress(sig, m_c))[0])
+                                   stress_of, far, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0])
         else:
             us_c, _, dirs_c = _worst_directions(
                 loads, spreads,
@@ -1878,7 +1902,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                                      shear_ratio)],
                 stress_of, far)
         out["ccx"] = summarize(_read_stress(nodes, conn, us_c, mat.E, el, len(pts), radius, normal, m_c,
-                                            shear_ratio, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                            shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
                                             wide=wide_cache), dirs_c)
         timings["ccx"] = time.time() - t2
     if not out:
