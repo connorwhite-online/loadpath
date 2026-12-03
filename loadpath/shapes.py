@@ -487,7 +487,6 @@ class MeshShape(Shape):
                     sign[near] = np.where(igl.fast_winding_number(V, F, q[near]) > 0.5, -1.0, 1.0)
                 out[s:s + 1_000_000] = sign * d
             return out
-        normals = self.mesh.face_normals
         for s in range(0, len(p), chunk):
             q = p[s:s + chunk]
             c, d, tid = closest_point(self.mesh, q)
@@ -499,17 +498,47 @@ class MeshShape(Shape):
                 # few at a time: without embree, trimesh holds every
                 # candidate triangle of every ray at once (48M triangles for
                 # 500 rays through a generated speaker's skin)
-                off = q[near] - c[near]
-                dot = np.einsum("ij,ij->i", off, normals[tid[near]])
-                clear = np.abs(dot) >= 0.7 * np.linalg.norm(off, axis=1)
-                sn = np.where(dot > 0, 1.0, -1.0)
-                qn = q[near][~clear]
-                if len(qn):
-                    sn[~clear] = np.where(np.concatenate([self.mesh.contains(qn[i:i + 50])
-                                                          for i in range(0, len(qn), 50)]), -1.0, 1.0)
+                sn = self._side(q[near], c[near], tid[near])
                 sign[near] = sn
             out[s:s + chunk] = sign * d
         return out
+
+    def _side(self, q, c, tid):
+        """+1 outside / -1 inside for points q whose closest point on the
+        mesh is c (on face tid): the sign of (q - c) against the pseudo-normal
+        of the feature c lies on (face, edge or vertex; Baerentzen and Aanaes
+        2005), which is exact for a closed manifold and costs no ray casts
+        (trimesh's ray parity was 85% of an enclosure split's time)."""
+        from trimesh.triangles import points_to_barycentric
+        m = self.mesh
+        if getattr(self, "_pn", None) is None:
+            fn = np.asarray(m.face_normals, float)
+            F = np.asarray(m.faces)
+            vn = np.zeros((len(m.vertices), 3))
+            ang = np.asarray(m.face_angles, float)
+            for k in range(3):
+                np.add.at(vn, F[:, k], fn * ang[:, k:k + 1])
+            en = np.zeros((int(m.edges_unique_inverse.max()) + 1, 3))
+            np.add.at(en, np.asarray(m.edges_unique_inverse), np.repeat(fn, 3, axis=0))
+            self._pn = (fn, vn, en.reshape(-1, 3), np.asarray(m.edges_unique_inverse).reshape(-1, 3))
+        fn, vn, en, e_of = self._pn
+        tri = np.asarray(m.triangles, float)[tid]
+        bary = points_to_barycentric(tri, c)
+        eps = 1e-7
+        low = bary < eps
+        nlow = low.sum(axis=1)
+        N = fn[tid].copy()
+        # two coordinates ~0: the closest point is the vertex whose weight is ~1
+        v = nlow == 2
+        if v.any():
+            k = np.argmax(bary[v], axis=1)
+            N[v] = vn[np.asarray(m.faces)[tid[v], k]]
+        e = nlow == 1
+        if e.any():
+            k = np.argmax(low[e], axis=1)         # the vertex whose weight is ~0
+            edge = (k + 1) % 3                    # the edge opposite it: (v1,v2)=1, (v2,v0)=2, (v0,v1)=0
+            N[e] = en[e_of[tid[e], edge]]
+        return np.where(np.einsum("ij,ij->i", q - c, N) > 0, 1.0, -1.0)
 
     def bounds(self):
         b = np.asarray(self.mesh.bounds, float)
