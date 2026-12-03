@@ -2,3 +2,4 @@
 {"stage": "outcome", "volumeFraction": 0.3, "mass": 54.96168811884058, "safetyFactor": 22.86770586810918, "bucklingFactor": 150.30311863952664, "margin": 1.6202231456086384, "case": "arm-link-driven", "t": 93}
 {"stage": "outcome", "volumeFraction": 0.1944176645382201, "mass": 43.41360293166677, "safetyFactor": 13.245100896304189, "bucklingFactor": 59.2488735644978, "margin": 0.9579708673448849, "case": "arm-link-driven", "t": 255}
 {"stage": "outcome", "volumeFraction": 0.24720883226911006, "mass": 49.188410661999775, "safetyFactor": 18.335906836177706, "bucklingFactor": 73.78309732911437, "margin": 1.3403920151800535, "case": "arm-link-driven", "t": 332}
+{"stage": "outcome", "volumeFraction": 0.22081324840366506, "mass": 46.41621778090602, "safetyFactor": 14.747460512144103, "bucklingFactor": 65.57892800337545, "margin": 1.099876776381026, "case": "arm-link-driven", "t": 498}
