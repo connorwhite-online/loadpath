@@ -945,13 +945,13 @@ class _GridShape:
         self.shape = shape
 
     def sdf(self, p):
-        from scipy import ndimage
+        from . import trilerp
         p = np.asarray(p, float).reshape(-1, 3)
         c = ((p - self.o) / self.h).T
         inside = np.all((c >= 0) & (c <= (np.asarray(self.g.shape)[:, None] - 1)), axis=0)
         out = np.empty(len(p))
         if inside.any():
-            out[inside] = ndimage.map_coordinates(self.g, c[:, inside], order=1)
+            out[inside] = trilerp.sample(self.g, c[:, inside])
         if (~inside).any():
             q = np.maximum(np.maximum(self.lo - p[~inside], p[~inside] - self.hi), 0.0)
             out[~inside] = np.maximum(np.linalg.norm(q, axis=1), 1.0)
@@ -1222,9 +1222,29 @@ def _settle_legs(pts, obstacles, lg, exit_bounds, pitch):
     if len(lg) < 2:
         return lg
 
-    def worst(legs):
-        return _path_check(pts, _Pen(obstacles), legs, exit_bounds[0], exit_bounds[1], np.inf, step=0.2)[1]
+    from .motion import end_pose
 
+    def worst(legs, limit=np.inf, keep=0):
+        # stops at the first pose deeper than `limit`: every use below only
+        # asks whether the path stays within a limit, so what it returns
+        # past the limit is never read for its value. The first `keep`
+        # legs are the ones the best path already has: their poses are
+        # evaluated once (prefix) and only the rest is walked again.
+        if keep:
+            key = tuple((tuple(np.round(np.asarray(d, float), 9)), round(float(L), 9)) for d, L in legs[:keep])
+            if key not in prefix:
+                head = legs[:keep]
+                prefix[key] = (end_pose(head), _path_check(pts, _Pen(obstacles), head, exit_bounds[0],
+                                                           exit_bounds[1], np.inf, step=0.2)[1])
+            start, head_worst = prefix[key]
+            if head_worst > limit:
+                return head_worst
+            tail = _path_check(pts, _Pen(obstacles), legs[keep:], exit_bounds[0], exit_bounds[1], limit,
+                               step=0.2, start=start)[1]
+            return max(head_worst, tail)
+        return _path_check(pts, _Pen(obstacles), legs, exit_bounds[0], exit_bounds[1], limit, step=0.2)[1]
+
+    prefix = {}
     best = list(lg)
     w = worst(best)
     deltas = np.linspace(-pitch, pitch, 9)
@@ -1235,16 +1255,16 @@ def _settle_legs(pts, obstacles, lg, exit_bounds, pitch):
                 if dl == 0 or L + dl <= 0:
                     continue
                 trial = best[:i] + [(d, L + dl)] + best[i + 1:]
-                wt = worst(trial)
+                wt = worst(trial, w - 1e-6, i)
                 if wt < w - 1e-6:
                     best, w = trial, wt
             # keep the turn mid-way between the lengths that stay this clear
             d, L = best[i]
             ok = [L + dl for dl in np.linspace(-pitch, pitch, 17)
-                  if L + dl > 0 and worst(best[:i] + [(d, L + dl)] + best[i + 1:]) <= w + 1e-6]
+                  if L + dl > 0 and worst(best[:i] + [(d, L + dl)] + best[i + 1:], w + 1e-6, i) <= w + 1e-6]
             if ok:
                 mid = best[:i] + [(d, 0.5 * (min(ok) + max(ok)))] + best[i + 1:]
-                if worst(mid) <= w + 1e-6:
+                if worst(mid, w + 1e-6, i) <= w + 1e-6:
                     best = mid
     return best
 

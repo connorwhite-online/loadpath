@@ -439,14 +439,14 @@ class MeshShape(Shape):
             self._grid = None
 
     def sdf(self, p):
-        from scipy import ndimage
+        from . import trilerp
         if self._grid is None:
             self._build_grid()
         dist, origin, pitch = self._grid
         p = np.asarray(p, float).reshape(-1, 3)
         coords = ((p - origin) / pitch - 0.5).T
         inside_grid = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
-        out = ndimage.map_coordinates(dist, coords, order=1, mode="nearest")
+        out = trilerp.sample(dist, coords)
         # Beyond the padded grid, distance to the box is a fine lower bound.
         lo, hi = self.bounds()
         q = np.maximum(np.maximum(lo - p, p - hi), 0.0)
@@ -594,12 +594,12 @@ class GridSDF(Shape):
         return cls(z["distance"], z["origin"], float(z["pitch"]), name or path)
 
     def sdf(self, p):
-        from scipy import ndimage
+        from . import trilerp
         p = np.asarray(p, float).reshape(-1, 3)
         coords = ((p - self.origin) / self.pitch).T
         n = np.asarray(self.grid.shape)[:, None]
         inside = np.all((coords >= 0) & (coords <= n - 1), axis=0)
-        out = ndimage.map_coordinates(self.grid, coords, order=1, mode="nearest")
+        out = trilerp.sample(self.grid, coords)
         lo, hi = self.bounds()
         q = np.maximum(np.maximum(lo - p, p - hi), 0.0)
         return np.where(inside, out, np.maximum(np.linalg.norm(q, axis=1), self.pitch))
@@ -988,14 +988,14 @@ class Sweep(Shape):
         p = np.asarray(p, float)
         m, _ = self._mesh_base()
         if m is not None:
-            from scipy import ndimage
+            from . import trilerp
             if self._grid is None:
                 self._build_grid()
             dist, origin, pitch = self._grid
             p = p.reshape(-1, 3)
             coords = (((p @ self._frame.T if self._frame is not None else p) - origin) / pitch - 0.5).T
             inside = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
-            out = ndimage.map_coordinates(dist, coords, order=1, mode="nearest")
+            out = trilerp.sample(dist, coords)
             lo, hi = self.bounds()
             q = np.maximum(np.maximum(lo - p, p - hi), 0.0)
             return np.where(inside, out, np.maximum(np.linalg.norm(q, axis=1), 4 * pitch))
