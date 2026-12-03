@@ -31,3 +31,21 @@ closed manifold, no ray casts.
   6.02 g, worst SF 2.52 (baseline 6.02 g).
 - Note: py-spy attached to a case run can segfault its check subprocess; profile with
   `py-spy record -p <worker pid>` instead.
+
+## Steps 2 and 3: leg settling and the SDF grid sampler (committed with step 1's follow-up)
+
+- `enclosure._settle_legs` evaluated every trial path in full (up to ~100 path checks of
+  thousands of points over hundreds of poses). Each trial now stops at the first pose deeper than
+  the limit the decision compares against, and the poses of the legs ahead of the trial leg are
+  evaluated once per prefix. Decisions are the same comparisons, so the chosen legs are the same
+  (tests/test_settle_legs.py against the old code: equal on 6 scenes, 1.7x faster there).
+- `trilerp.sample`: `map_coordinates(order=1, mode="nearest")` compiled and threaded
+  (bit-identical to scipy on float32 and float64 grids, 4-5x faster per call). Used by
+  MeshShape, the grid shapes in shapes.py, and enclosure._GridShape.
+- Side by side on one box, same load (old d380eae vs new), enclosure-remote, coarse:
+  2381 s -> 2093 s (1.14x), identical result (58.37 g, 8/9 checks, SF 3.31). This case is
+  not bound by the split's SDF work: its time is in reconstruct's grid SDF evaluation of
+  composite shapes (Boolean / Shell / Offset / Sweep), which the sampler helps only in part.
+- enclosure-band-pod: 245 s vs 238 s (no change, not SDF-bound).
+- Lesson on measuring: timings of the same case differed 1.6x between baseline hours
+  (1200 s early, ~2000 s later) on this shared cloud box, so only runs side by side count.
