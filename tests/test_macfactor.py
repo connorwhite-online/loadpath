@@ -25,6 +25,8 @@ class _FakeLDLT:
 
     def solve(self, rhs, inplace=False):
         rhs = np.asarray(rhs, float)
+        if rhs.ndim == 2 and rhs.shape[1] == 1:
+            raise AssertionError("macldlt 0.0.1 traps on a one-column 2-D right-hand side")
         return self._lu.solve(rhs)
 
 
@@ -44,7 +46,9 @@ def test_accelerate_backend_solves_like_the_default():
         with _env(LOADPATH_NO_PARDISO="1", LOADPATH_NO_ACCELERATE=None):
             assert direct.backend() == "accelerate"
             got = direct.DirectSolver().solve_many(k, fs)
+            one = direct.DirectSolver().solve_many(k, fs[:1])    # one right-hand side: a block of one column
             assert direct.small_dofs() == direct._SIZES["accelerate"][0]
+        assert np.linalg.norm(one[0] - ref[0]) <= 1e-6 * np.linalg.norm(ref[0])
         for a, b in zip(ref, got):
             assert np.linalg.norm(a - b) <= 1e-6 * np.linalg.norm(a)
         with _env(LOADPATH_NO_PARDISO="1", LOADPATH_NO_ACCELERATE="1"):

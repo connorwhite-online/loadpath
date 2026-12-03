@@ -10,8 +10,14 @@ portable choice and is 2-30x slower than SuperLU/PARDISO here: not used.
 """
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import scipy.sparse as sp
+
+# macldlt is not thread-safe per solver, and nothing says Accelerate's sparse solvers are
+# safe to run in two Python threads at once: one call at a time
+_LOCK = threading.RLock()
 
 
 class Accelerate:
@@ -31,17 +37,25 @@ class Accelerate:
         self.n = k.shape[0]
         upper = sp.triu(sp.csc_matrix(k), format="csc")
         last = None
-        for fact in ("ldlt_unpivoted", "ldlt_tpp"):
-            try:
-                self._s = LDLTSolver(upper, triangle="upper", ordering="metis", factorization=fact)
-                return
-            except Exception as exc:  # noqa: BLE001 - an unpivoted factor can break down; pivoting follows
-                last = exc
+        with _LOCK:
+            for fact in ("ldlt_unpivoted", "ldlt_tpp"):
+                try:
+                    self._s = LDLTSolver(upper, triangle="upper", ordering="metis", factorization=fact)
+                    return
+                except Exception as exc:  # noqa: BLE001 - an unpivoted factor can break down; pivoting follows
+                    last = exc
         raise RuntimeError(f"Accelerate LDL^T failed: {last}")
 
     def solve(self, b):
         b = np.asarray(b, float)
-        return np.asarray(self._s.solve(np.asfortranarray(b))).reshape(b.shape)
+        # macldlt 0.0.1 traps the whole process on a 2-D right-hand side of one column
+        # (XB.columnStride must be at least XB.rowCount): one column goes as a vector
+        with _LOCK:
+            if b.ndim == 2 and b.shape[1] == 1:
+                return np.asarray(self._s.solve(np.ascontiguousarray(b[:, 0]))).reshape(b.shape)
+            if b.ndim == 2:
+                return np.asarray(self._s.solve(np.asfortranarray(b))).reshape(b.shape)
+            return np.asarray(self._s.solve(np.ascontiguousarray(b))).reshape(b.shape)
 
 
 CLASSES = {"accelerate": Accelerate}
