@@ -43,14 +43,14 @@ import numpy as np
 __all__ = ["DirectSolver", "backend", "small_dofs", "large_dofs", "rescue_dofs", "factor_budget", "solve_many"]
 
 # dofs up to which a factorization is the first choice / still beats AMG-CG
-_SIZES = {"pardiso": (110_000, 300_000), "accelerate": (60_000, 150_000), "superlu": (9_000, 9_000)}
+_SIZES = {"pardiso": (110_000, 300_000), "accelerate": (110_000, 300_000), "superlu": (9_000, 9_000)}
 # ... and up to which one takes over from a CG that has not converged in
 # fem.Solver.STALL iterations: slower than a CG that converges, but it ends,
 # and by then it costs less than the iterations already spent. A solid
 # block of 212k dofs: 400 AMG-CG iterations 118 s, PARDISO 9 s, SuperLU 72 s
 # (and 0.8 GB); PARDISO on the wrist yoke's whole 119k-cell grid, 398k dofs,
 # 19 s and 3.4 GB.
-_RESCUE = {"pardiso": 450_000, "accelerate": 250_000, "superlu": 200_000}
+_RESCUE = {"pardiso": 450_000, "accelerate": 450_000, "superlu": 200_000}
 # relative residual a solve must reach (after one refinement step at most);
 # the callers' own tolerances are 1e-3 to 1e-6
 RTOL = 1e-7
@@ -116,6 +116,7 @@ FACTOR_SHARE = 1.0 / 3.0
 # that the third did not allow out of 9.4 GB free. Past MANY_RHS a factor may
 # take this share instead: it is still read from the memory free at the time.
 MANY_RHS = 16
+ACCELERATE_BYTES_PER_DOF = 10_000
 MANY_RHS_SHARE = 0.6
 
 # Work another process does ahead of need (study._TetPrefetch: a tet check of
@@ -204,6 +205,12 @@ class DirectSolver:
             elif backend() == "accelerate":
                 from .macfactor import Accelerate
 
+                # no analysis-first size query in macldlt: the bytes a factor of this many dofs
+                # may take (a solid block's is ~13 kB a dof, a density design's a fraction)
+                # against the memory free (the share a many-right-hand-side factor gets)
+                room = factor_budget(MANY_RHS_SHARE)
+                if room is not None and ACCELERATE_BYTES_PER_DOF * k.shape[0] > room:
+                    raise MemoryError("an Accelerate factor of this size may not fit in the memory free")
                 fac = Accelerate(k)
             else:
                 from .nonlinear import _splu

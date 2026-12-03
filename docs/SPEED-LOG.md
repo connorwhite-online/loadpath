@@ -70,3 +70,12 @@ the candidate: `loadpath/macfactor.py`, chosen by `direct.backend()` as "acceler
 PARDISO is absent and macldlt installs (extras `fast` and `crosscheck` on arm64 macOS;
 LOADPATH_NO_ACCELERATE=1 turns it off). Sizes in direct._SIZES["accelerate"] are placeholders
 until measured on the Mac.
+
+Accelerate first A/B on the iMac (arm-link-driven outcome 1, 072bcd4 with placeholder sizes
+60k/150k dofs): 2408 s -> 2248 s (6.6%), design the same to 0.03% mass. The benchmark's 6-24x
+factor speedups did not reach the case. A no-PARDISO run on the cloud box (same fallbacks as the
+Mac: SuperLU then AMG-CG) samples at 85% in `fem.Solver.solve_many` AMG-CG inside verify's analysis
+(`_verify_part.solve`), whose system is above the placeholder `large` size; PARDISO takes it
+direct (up to 450k dofs). Accelerate's 8.4 s at 144k dofs (M1) against PARDISO's 6.5 s (cloud)
+says the same sizes fit: set to (110k, 300k, rescue 450k), with a memory guard of 10 kB/dof
+against 60% of the free memory (no analysis-first size query in macldlt).
