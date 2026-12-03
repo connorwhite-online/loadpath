@@ -474,6 +474,41 @@ _ONE_MATERIAL = {"anyOf": [{"type": "string", "description": "A name: " + ", ".j
                             "of the same name."},
                            _CUSTOM_MATERIAL]}
 
+_HARDWARE = {
+    "type": "object",
+    "description": "Bought hardware the part bears on, read against what the solve puts on its seat "
+                   "(hardware.py, report.hardware). A bearing: its catalogue ratings against the seat's radial "
+                   "and axial load (ISO 76 static, ISO 281 life). A pin or shaft: bending and shear from the "
+                   "seat's transverse force over a lever, against yield, and fatigue for a rotating shaft.",
+    "required": ["id", "type", "support"],
+    "properties": {
+        "id": {"type": "string"},
+        "type": {"enum": ["bearing", "pin", "shaft"]},
+        "support": {"type": "string", "description": "the support region the hardware sits in: its name in "
+                                                      "report.reactions (a region id, or supportsN)"},
+        "axis": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
+                 "description": "the bearing's or pin's axis; the load along it is axial, the rest radial/transverse"},
+        "kind": {"enum": ["ball", "roller"], "description": "bearing: sets the life exponent (3, 10/3)"},
+        "dynamicRating": {"type": "number", "description": "bearing C, N (catalogue)"},
+        "staticRating": {"type": "number", "description": "bearing C0, N (catalogue)"},
+        "rpm": {"type": "number"}, "hours": {"type": "number", "description": "life the part must reach at rpm"},
+        "revolutions": {"type": "number", "description": "or the life as total revolutions (an oscillating joint)"},
+        "reliability": {"type": "number", "description": "0.90 (default) to 0.99; ISO 281 a1 / Marin ke"},
+        "X": {"type": "number"}, "Y": {"type": "number",
+                                       "description": "equivalent dynamic load P = X Fr + Y Fa (default 1, 0: radial)"},
+        "X0": {"type": "number"}, "Y0": {"type": "number", "description": "static P0 = max(Fr, X0 Fr + Y0 Fa) (0.6, 0.5)"},
+        "minStaticFactor": {"type": "number", "description": "C0/P0 wanted (default 1.5)"},
+        "diameter": {"type": "number", "description": "pin or shaft diameter, mm"},
+        "lever": {"type": "number", "description": "pin: mm from the support to the load (cantilever) or the span"},
+        "mode": {"enum": ["cantilever", "simple", "fixed"], "description": "pin: M = F a, F L / 4 or F L / 8"},
+        "shear": {"enum": ["single", "double"]},
+        "yield": {"type": "number", "description": "pin yield strength, MPa"},
+        "ultimate": {"type": "number", "description": "tensile strength, MPa: with rotating, the fatigue check"},
+        "rotating": {"type": "boolean"}, "torque": {"type": "number", "description": "steady torque, N·mm"},
+        "Kf": {"type": "number"}, "Kfs": {"type": "number"},
+        "surface": {"enum": ["ground", "machined", "cold-drawn", "hot-rolled", "forged"]}},
+    "additionalProperties": False}
+
 _FASTENER = {
     "type": "object",
     "description": "A bolted joint as an interface: bearing rings or a thread sleeve are preserved, the bore "
@@ -1992,6 +2027,9 @@ STUDY_SCHEMA = {
                                   "object's sweep along each opening (physics of caging: the object cannot "
                                   "leave but through the openings). The optimizer designs what carries the load."},
         "fasteners": {"type": "array", "items": {"$ref": "#/$defs/fastener"}},
+        "hardware": {"type": "array", "items": {"$ref": "#/$defs/hardware"},
+                     "description": "Bought bearings, pins and shafts read against the seats' reactions: static "
+                                    "and life ratings, bending and shear, fatigue (report.hardware)."},
         "fuses": {"type": "array", "items": {"$ref": "#/$defs/fuse"},
                   "description": "Designed weak links: a printed shear pin or tension link that holds every "
                                  "service load and breaks before the part behind it does. Each is sized from "
@@ -2414,7 +2452,7 @@ STUDY_SCHEMA = {
     "additionalProperties": False,
     "$defs": {**_SHAPES, "shape": _SHAPE, "region": _REGION, "keepOut": _KEEP_OUT, "support": _SUPPORT,
               "switchClearance": _SWITCH_CLEARANCE,
-              "load": _LOAD, "loadCase": _LOAD_CASE, "material": _ONE_MATERIAL, "fastener": _FASTENER, "goal": _GOAL,
+              "load": _LOAD, "loadCase": _LOAD_CASE, "material": _ONE_MATERIAL, "fastener": _FASTENER, "hardware": _HARDWARE, "goal": _GOAL,
               "fuse": _FUSE, "stockMember": _STOCK_MEMBER, "stockJoint": _STOCK_JOINT, "stockMaterial": _STOCK_MATERIAL},
 }
 

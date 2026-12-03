@@ -131,6 +131,23 @@ resolve against; it defaults to the server's working directory.
    Hand the user the `viewer` page: one HTML file where they can orbit the
    part, colour it by stress, safety factor or displacement, animate the
    deformation, cut it open and replay the optimization.
+   **The validator decides, you never do.** Whether a part passes is the
+   report's reading, not yours: don't write "passes" or "SF 2.1" from your own
+   estimate, don't raise a limit, shorten a lever or loosen a goal after seeing
+   a result to make it clear, and don't drop a warning because the headline
+   number is fine. Fix what the study says (loads, supports, interfaces,
+   material) before a run, and keep each limit as it was set. If the setup
+   was wrong, say so and re-run; a changed limit is a new question and the
+   answer says so. Beside every solve the report carries a hand calculation
+   (`report.handCalc`): the supports' reactions closed against the loads and,
+   for a cantilever, the textbook beam stress against the solve's peak. Read
+   it: a gap over 15% is a finding about the setup, to be explained before the
+   number is trusted. `loadpath_check` runs the same beam formulas on the
+   whole design space as a solid bar and warns when even that cannot hold
+   the load. Bought bearings, pins and shafts go in `hardware` (their
+   ratings are checked against the reactions on their seats,
+   `report.hardware`); a screw's pull against its clamp is
+   `report.joints[].separationMargin`.
 5. **Iterate on the problem, not the shape.** Too heavy: is the design space
    bigger than it needs to be, or a load case unrealistic? Fails the goal:
    are the loads right, is it held where it really is? Then re-run.

@@ -79,10 +79,18 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
         if worst is None:
             continue
         slip = mu * keep * preload.get(fid, 0.0)
+        sep = None
+        if preload.get(fid, 0.0) > 0 and f.get("grip", 0) > 0 and f.get("head"):
+            # does the clamp open: the share C of an axial load the screw takes (stiffness of screw and
+            # clamped part, hardware.joint_constant), the rest unloads the clamp; it opens at Fi / (P (1 - C))
+            from .hardware import joint_constant, separation_margin
+            C, _, _ = joint_constant(f["diameter"], f["grip"], f["head"], mat.E)
+            sep = {"jointConstant": float(C),
+                   "separationMargin": float(separation_margin(keep * preload[fid], worst["tension"], C))}
         row = {"fastener": fid, "size": f["size"], "grade": f["grade"], "tensionLimit": float(t_cap),
                "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst,
                "slipLimit": float(slip), "friction": mu, "frictionAssumed": not mu_set,
-               "slips": bool(slip > 0 and worst["shear"] > slip)}
+               "slips": bool(slip > 0 and worst["shear"] > slip), **(sep or {})}
         rows.append(row)
         if row["slips"]:
             warns.append(f"fastener {fid}: its {worst['shear']:.0f} N across (case {worst['case']!r}) is over what the "
@@ -90,6 +98,11 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
                          f"{'' if mu_set else ', friction assumed'}), so the part slips until the bore bears on the "
                          "screw: the joint has the clearance hole's play. Add a dowel or a locating pin, or more clamp")
         need = float(goal_sf) if goal_sf else 1.0
+        if sep and sep["separationMargin"] < need:
+            warns.append(f"fastener {fid}: the joint opens at {sep['separationMargin']:.2f}x the {worst['tension']:.0f} N "
+                         f"pulling along it (case {worst['case']!r}; the screw takes {sep['jointConstant']:.2f} of it, "
+                         f"the clamp keeps {keep * preload[fid]:.0f} N; wants {need:g}): more preload, a stiffer "
+                         "clamped part, or more screws")
         if worst["margin"] < need:
             warns.append(f"fastener {fid} ({f['size'] or 'd' + format(f['diameter'], 'g')}, class {f['grade']}) "
                          f"reads {worst['margin']:.2f} against its {worst['limitedBy']} in case "

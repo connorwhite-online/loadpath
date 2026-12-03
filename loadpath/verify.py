@@ -2818,6 +2818,17 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         if jrows:
             report["joints"] = jrows
             report.setdefault("warnings", []).extend(jwarn)
+    if report.get("reactions"):
+        from .handcalc import handcalc_rows
+        from .hardware import hardware_rows
+        hrows, hwarn = hardware_rows(study, report["reactions"], goal_sf)
+        if hrows:
+            report["hardware"] = hrows
+            report.setdefault("warnings", []).extend(hwarn)
+        hc, hcwarn = handcalc_rows(study, mesh, report["reactions"], cases)
+        if hc:
+            report["handCalc"] = hc
+            report.setdefault("warnings", []).extend(hcwarn)
     if goal_sf and not study.self_equilibrated:
         # the safety factor holds against buckling too (study._margin). Read
         # for every part, however far under its stress safety factor: the

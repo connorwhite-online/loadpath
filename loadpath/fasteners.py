@@ -231,7 +231,8 @@ def expand_fasteners(d: dict) -> dict:
         info.append({"id": fid, "size": size, "diameter": nominal, "axis": a.tolist(), "end": end_kind,
                      "headOn": str(f.get("headOn", "this")), "grade": grade,
                      "threadLength": float(f.get("threadLength", 2.0 * nominal)) if end_kind == "thread" else 0.0,
-                     "insert": float(f["insert"]) if f.get("insert") else None})
+                     "insert": float(f["insert"]) if f.get("insert") else None,
+                     "grip": grip, "head": head})
         if end_kind not in ("face", "thread", "none"):
             raise ValueError(f"{label}.end must be 'face', 'thread' or 'none'")
         head_on = str(f.get("headOn", "this"))

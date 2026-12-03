@@ -562,6 +562,25 @@ outcome on the cold run, plus a judgement of how often a new user meets it.
 | 13 | Physical ground truth | 9 | all | **Open**: calibration prints (calibration/) |
 
 
+### Gaps shown by BaratiLab/mechanical-engineering-skills (2026-12-03), left open
+
+A review of that MIT-licensed skills library (33 agent skills; the physics
+is textbook, the research skills are the strong part) showed what loadpath
+does not do. Done from it: bought bearings, pins and shafts read against the
+reactions on their seats (`hardware`, hardware.py), a screw's clamp
+separation (`report.joints[].separationMargin`), a hand calculation beside
+every solve and before it (handcalc.py), and the rule that the validator,
+not the agent, decides (docs/agents.md). Left as notes, none built:
+
+| # | Gap | Note |
+|---|---|---|
+| 14a | Chain tolerance stack-up | `fits` reads one hole against its mating part; a gap that several parts' tolerances add up to (worst case, RSS, Monte Carlo, the contributors ranked) is not computed. Needs the dimension chain from the assembly, not one study |
+| 14b | Rigid linkage synthesis | `mechanism` designs compliant members only; a four- or six-bar that traces a path (and its transmission angle) is not offered |
+| 14c | DFM for machined, moulded and sheet parts | `dfm_reference` holds printing limits (Materialize); corner radii against the tool, draft, wall ratios, hole depth, and a process choice by volume are not checked, so loadpath cannot say when not to print |
+| 14d | Material selection by performance index | the material library holds the cards; ranking them for a stated function (stiff beam, light tie) by an Ashby index is left to the agent |
+| 14e | Gears, springs, welds and shaft deflection | hardware.py covers bearings, pins and shafts' strength; the others, and the shaft's deflection and critical speed, need the whole shaft |
+| 14f | Beam anchor beyond cantilevers | handcalc.beam reads one support carrying a single force; several supports (a beam on two) need the section's shear and the reactions' split, which the statics closure checks only in total |
+
 ## One piece: the state the load cases leave out
 
 Every load case is solved with every support held at once. Two halves that

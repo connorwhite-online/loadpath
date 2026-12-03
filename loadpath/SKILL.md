@@ -62,7 +62,13 @@ graph's `ribs` node stiffens a face with ribs along curves, a grid or the face's
 also says what each support carries (`report.reactions`), the bolt or bearing
 load to size hardware from; cap one with `maxForce` on the support. Its edge over drawing the part yourself is that every
 result comes with an independent check (safety factor, deflection,
-buckling, printability) you can report to the user.
+buckling, printability) you can report to the user, and a hand calculation
+(`report.handCalc`: reactions against loads; for a cantilever the textbook beam
+stress against the solve's peak, flagged when the solve reads over 15% under it).
+`check` also warns when even the whole design space as a solid bar cannot hold
+a load. Bought bearings, pins and shafts go in `hardware` and are read against
+the reactions on their seats (`report.hardware`). The validator decides: never
+write a pass yourself or change a limit after seeing a result.
 
 ## Workflow
 

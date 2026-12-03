@@ -173,6 +173,20 @@ def check_heat_exchanger(spec: dict, base_dir: str | None = None) -> dict:
     return jsonable(out)
 
 
+def _envelope_warnings(s) -> list[str]:
+    """handcalc.envelope: a load the whole design space, solid, could not hold."""
+    from .handcalc import envelope
+    try:
+        rows = envelope(s)
+    except (ValueError, TypeError, IndexError, RuntimeError):
+        return []
+    return [f"load case {r['case']!r}: even the whole design space as a solid bar reads {r['solidPeak']:.3g} MPa "
+            f"at its worst cut over a {r['lever']:.0f} mm lever, against {r['allowable']:.3g} MPa the material allows "
+            f"at this safety factor (beam formulas, a reference): no shape inside it will hold this load. Widen or "
+            "deepen the design space, shorten the lever, pick a stronger material, or lower the load or the "
+            "safety factor" for r in rows if r["over"]]
+
+
 def check_study(raw, base_dir: str | None = None) -> dict:
     """Lint against the schema (every problem at once), then parse and build
     the voxel problem. {"ok": False, "error", "issues"} or {"ok": True,
@@ -225,6 +239,7 @@ def check_study(raw, base_dir: str | None = None) -> dict:
                      f"process), with its minimum wall {s.process.min_feature:g} mm, hole {s.process.min_hole:g} mm "
                      f"and layer bond {s.process.interlayer:g} of the in-plane strength.{how} Name the process "
                      "if it is made another way, or \"process\": \"none\" for an ideal solid.")
+    warnings += _envelope_warnings(s)
     warnings += _preserve_cut(s)
     notes += _resting_supports(s)
     notes += _glued_faces(s, warnings)

@@ -1,0 +1,127 @@
+"""Hand calculation beside the solve (handcalc.py): statics closure, the beam anchor, the pre-solve envelope.
+Run: python3 tests/test_handcalc.py (or pytest)."""
+import copy
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import numpy as np
+import trimesh
+
+from loadpath import handcalc
+from loadpath.spec import study_from_dict
+from loadpath.tasks import check_study
+from loadpath.verify import verify_part
+
+L, B, H = 100.0, 10.0, 10.0
+CANTILEVER = {
+    "designSpace": {"type": "box", "min": [0, 0, 0], "max": [L, B, H]},
+    "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.01, 11, 11]}}],
+    "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [99, -1, -1], "max": [101, 11, 11]},
+                                             "force": [0, 0, -10]}]}],
+    "material": {"E": 2000, "nu": 0.3, "strength": 50, "density": 1.2},
+    "goal": {"safetyFactor": 2},
+    "resolution": {"pitch": 2.0},
+}
+
+
+def _bar():
+    bar = trimesh.creation.box(extents=[L, B, H])
+    bar.apply_translation([L / 2, B / 2, H / 2])
+    return bar
+
+
+def _box_contains(lo, hi):
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    return lambda p: np.all((p >= lo) & (p <= hi), axis=1)
+
+
+def test_section_stress_is_m_c_over_i_plus_n_over_a():
+    cont = _box_contains([0, 0, 0], [L, B, H])
+    Z = B * H ** 2 / 6.0
+    # a 10 N downward force 80 mm along from the cut: M = 800 N·mm about y, c = 5, I = b h^3 / 12
+    r = handcalc.section_stress(cont, [20, 5, 5], [1, 0, 0], [0, 0, -10], [100, 5, 5], None, 20.0, 96)
+    assert abs(r[0] - 800 / Z) / (800 / Z) < 0.03, r
+    assert abs(r[1] - B * H) / (B * H) < 0.03 and abs(r[2] - H) < 0.5
+    # a pull along the axis adds N / A on top of the bending
+    r2 = handcalc.section_stress(cont, [20, 5, 5], [1, 0, 0], [30, 0, -10], [100, 5, 5], None, 20.0, 96)
+    assert abs(r2[0] - (800 / Z + 30 / (B * H))) / r2[0] < 0.03, r2
+    # an off-centre axial pull is bending as well: e = 2 mm gives M = 30 * 2
+    r3 = handcalc.section_stress(cont, [20, 5, 5], [1, 0, 0], [30, 0, 0], [100, 5, 7], None, 20.0, 96)
+    assert abs(r3[0] - (30 / (B * H) + 60 / Z)) / r3[0] < 0.03, r3
+
+
+def test_statics_closure_flags_a_load_that_did_not_act():
+    s = study_from_dict(CANTILEVER)
+    ok = [{"support": "supports[0]", "cases": [{"name": "tip", "force": [0, 0, -10.0]}]}]
+    rows = handcalc.statics(s, ok)
+    assert rows[0]["ok"] and rows[0]["gap"] < 1e-12
+    bad = [{"support": "supports[0]", "cases": [{"name": "tip", "force": [0, 0, -6.0]}]}]     # 40% of it went missing
+    r = handcalc.statics(s, bad)[0]
+    assert not r["ok"] and abs(r["gap"] - 0.4) < 1e-9
+    # a free (inertia-relief) part has nothing to react against: no rows at all
+    assert handcalc.statics(study_from_dict({**CANTILEVER, "supports": [], "inertiaRelief": True}), ok) == []
+
+
+def test_beam_anchor_on_a_solved_cantilever():
+    rep = verify_part(study_from_dict(CANTILEVER), _bar(), max_cells=20_000, refine=0)
+    hc = rep["handCalc"]
+    assert hc["statics"][0]["ok"], hc
+    b = hc["beam"][0]
+    # the worst cut is the one nearest the support still in the span (a tenth of the lever out): M = 10 * 90
+    want = 10 * 0.9 * L / (B * H ** 2 / 6.0)
+    assert abs(b["nominalPeak"] - want) / want < 0.05, (b, want)
+    assert 0.85 <= b["ratio"] <= 1.6 and not b["below"] and not b["high"], b
+    assert not [w for w in rep.get("warnings", []) if "beam estimate" in w or "react" in w], rep.get("warnings")
+
+
+def test_a_solve_far_under_the_beam_is_flagged():
+    s = study_from_dict(CANTILEVER)
+    reactions = [{"support": "supports[0]", "at": [0.0, 5.0, 5.0], "cases": [{"name": "tip", "force": [0, 0, -10.0]}]}]
+    cases = [{"name": "tip", "peakStress": 2.0}]            # the beam says about 5.4 MPa: 2 is far under
+    out, warns = handcalc.handcalc_rows(s, _bar(), reactions, cases)
+    assert out["beam"][0]["below"] and any("beam estimate" in w for w in warns), (out, warns)
+    out2, warns2 = handcalc.handcalc_rows(s, _bar(), reactions, [{"name": "tip", "peakStress": 9.0}])
+    assert not out2["beam"][0]["below"] and not warns2        # concentration over the beam is normal
+    out3, warns3 = handcalc.handcalc_rows(s, _bar(), reactions, [{"name": "tip", "peakStress": 80.0}])
+    assert out3["beam"][0]["high"] and any("rarely concentrates" in w for w in warns3)
+
+
+def test_short_stubby_parts_are_not_read_as_beams():
+    s = study_from_dict({**CANTILEVER, "designSpace": {"type": "box", "min": [0, 0, 0], "max": [12, 10, 10]},
+                         "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [11, -1, -1],
+                                                                            "max": [13, 11, 11]},
+                                                                  "force": [0, 0, -10]}]}]})
+    stub = trimesh.creation.box(extents=[12, 10, 10])
+    stub.apply_translation([6, 5, 5])
+    reactions = [{"support": "supports[0]", "at": [0.0, 5.0, 5.0], "cases": [{"name": "tip", "force": [0, 0, -10.0]}]}]
+    out, _ = handcalc.handcalc_rows(s, stub, reactions, [{"name": "tip", "peakStress": 1.0}])
+    assert "beam" not in out, out
+
+
+def test_envelope_warns_before_the_solve_when_even_a_solid_bar_cannot_hold_it():
+    heavy = copy.deepcopy(CANTILEVER)
+    heavy["loadCases"][0]["loads"][0]["force"] = [0, 0, -400]
+    w = check_study(heavy)["warnings"]
+    assert any("design space as a solid bar" in x for x in w), w
+    # 10 N is 5 MPa nominal against 25 MPa allowed: silent
+    assert not any("solid bar" in x for x in check_study(CANTILEVER)["warnings"])
+    # the warning is the 15%-margin reference, not a proof: a load a hair under the allowable stays quiet
+    rows = handcalc.envelope(study_from_dict(CANTILEVER))
+    assert rows and rows[0]["solidPeak"] < rows[0]["allowable"] and not rows[0]["over"]
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok", name)
+            except Exception as exc:     # noqa: BLE001
+                import traceback
+                traceback.print_exc()
+                fails += 1
+                print("FAIL", name, repr(exc))
+    sys.exit(1 if fails else 0)
