@@ -1,2 +1,3 @@
 == arm-link-driven (full)
 {"stage": "outcome", "volumeFraction": 0.3, "mass": 54.96168811884058, "safetyFactor": 22.86770586810918, "bucklingFactor": 150.30311863952664, "margin": 1.6202231456086384, "case": "arm-link-driven", "t": 93}
+{"stage": "outcome", "volumeFraction": 0.1944176645382201, "mass": 43.41360293166677, "safetyFactor": 13.245100896304189, "bucklingFactor": 59.2488735644978, "margin": 0.9579708673448849, "case": "arm-link-driven", "t": 255}
