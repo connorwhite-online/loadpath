@@ -49,3 +49,24 @@ closed manifold, no ray casts.
 - enclosure-band-pod: 245 s vs 238 s (no change, not SDF-bound).
 - Lesson on measuring: timings of the same case differed 1.6x between baseline hours
   (1200 s early, ~2000 s later) on this shared cloud box, so only runs side by side count.
+
+## Step 4: the solver gap on Apple Silicon (found 2026-12-03)
+
+Same case, same code (6490d42), arm-link-driven, full tier, first outcomes: the cloud box
+(x86, PARDISO) 0.30 -> 55.0 g SF 22.9 at 93 s, 0.194 -> 43.5 g at 199 s; Connor's iMac (M1, no
+PARDISO: SuperLU up to 9k dofs, AMG-CG above) the same outcomes at 2408 s and 7381 s. 26x and
+37x slower, same designs. pypardiso is x86-only, so everything above 9k dofs on a Mac ran AMG-CG.
+
+Factorization of a hex8 stiffness (bench/direct_backends.py, cloud box, 1e-3 soft cells):
+
+| dofs | SuperLU | PARDISO | cholespy (CHOLMOD) | AMG-CG, 3 solves |
+| --- | --- | --- | --- | --- |
+| 12.7k | 0.87 s | 0.48 s | 1.78 s | 14.6 s (200 its cap) |
+| 54k | 19.1 s | 1.33 s | 40.7 s | 59 s (not converged: 5.9e-1) |
+| 144k | 238 s | 6.5 s | 289 s | - |
+
+cholespy is a dead end (slower than SuperLU). Apple's Accelerate sparse LDL^T (macldlt) is
+the candidate: `loadpath/macfactor.py`, chosen by `direct.backend()` as "accelerate" where
+PARDISO is absent and macldlt installs (extras `fast` and `crosscheck` on arm64 macOS;
+LOADPATH_NO_ACCELERATE=1 turns it off). Sizes in direct._SIZES["accelerate"] are placeholders
+until measured on the Mac.

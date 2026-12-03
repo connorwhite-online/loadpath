@@ -1,0 +1,47 @@
+"""A sparse direct factorization for Apple Silicon, where pypardiso (x86-64 MKL) does not
+exist: macldlt, Apple Accelerate's sparse LDL^T (macOS 13+ arm64 wheels only), a drop-in
+for nonlinear._Pardiso where direct.DirectSolver needs one: `Accelerate.available()`,
+`Accelerate(k)` factors, `.solve(b)` takes (n,) or (n, m) and gives the same shape.
+
+Without it direct.py stays on SuperLU up to its size and the iterative solvers above it.
+Why this exists: docs/SPEED-LOG.md (the iMac's first 124k-cell outcome took 40 min on
+AMG-CG where the cloud's PARDISO path took 93 s). cholespy (CHOLMOD) was tried as a
+portable choice and is 2-30x slower than SuperLU/PARDISO here: not used.
+"""
+from __future__ import annotations
+
+import numpy as np
+import scipy.sparse as sp
+
+
+class Accelerate:
+    name = "accelerate"
+
+    @staticmethod
+    def available() -> bool:
+        try:
+            import macldlt  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+    def __init__(self, k, **_):
+        from macldlt import LDLTSolver
+
+        self.n = k.shape[0]
+        upper = sp.triu(sp.csc_matrix(k), format="csc")
+        last = None
+        for fact in ("ldlt_unpivoted", "ldlt_tpp"):
+            try:
+                self._s = LDLTSolver(upper, triangle="upper", ordering="metis", factorization=fact)
+                return
+            except Exception as exc:  # noqa: BLE001 - an unpivoted factor can break down; pivoting follows
+                last = exc
+        raise RuntimeError(f"Accelerate LDL^T failed: {last}")
+
+    def solve(self, b):
+        b = np.asarray(b, float)
+        return np.asarray(self._s.solve(np.asfortranarray(b))).reshape(b.shape)
+
+
+CLASSES = {"accelerate": Accelerate}

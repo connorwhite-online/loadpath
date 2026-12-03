@@ -56,11 +56,14 @@ flow = ["numba>=0.59"]
 # method's buckling factorizations; SuperLU ran a wall-bracket search out of
 # a 15 GB box)
 crosscheck = ["gmsh>=4.11", "pytetwild>=0.4", "pyvista>=0.44",
-              "pypardiso>=0.4; platform_machine == 'x86_64' or platform_machine == 'AMD64'"]
+              "pypardiso>=0.4; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+              # Apple Silicon's direct factorization (Accelerate LDL^T, macfactor.py)
+              "macldlt>=0.0.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 # PARDISO (Intel MKL, x86-64 only) for the buckling constraint's eigensolves
 # (bucklingopt.py) and the lattice buckling tables: 2-3x SuperLU's speed and a
 # fraction of its memory on 3D hex meshes; SuperLU is the fallback
-fast = ["pypardiso>=0.4"]
+fast = ["pypardiso>=0.4; platform_machine == 'x86_64' or platform_machine == 'AMD64'",
+        "macldlt>=0.0.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 # vision critic over interface close-ups (critic.py, evals --critic anthropic)
 critic = ["anthropic", "matplotlib>=3.8", "shapely>=2.0"]
 # STEP export with exact planes and cylinders (step.py): OpenCascade's Python bindings

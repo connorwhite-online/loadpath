@@ -43,21 +43,21 @@ import numpy as np
 __all__ = ["DirectSolver", "backend", "small_dofs", "large_dofs", "rescue_dofs", "factor_budget", "solve_many"]
 
 # dofs up to which a factorization is the first choice / still beats AMG-CG
-_SIZES = {"pardiso": (110_000, 300_000), "superlu": (9_000, 9_000)}
+_SIZES = {"pardiso": (110_000, 300_000), "accelerate": (60_000, 150_000), "superlu": (9_000, 9_000)}
 # ... and up to which one takes over from a CG that has not converged in
 # fem.Solver.STALL iterations: slower than a CG that converges, but it ends,
 # and by then it costs less than the iterations already spent. A solid
 # block of 212k dofs: 400 AMG-CG iterations 118 s, PARDISO 9 s, SuperLU 72 s
 # (and 0.8 GB); PARDISO on the wrist yoke's whole 119k-cell grid, 398k dofs,
 # 19 s and 3.4 GB.
-_RESCUE = {"pardiso": 450_000, "superlu": 200_000}
+_RESCUE = {"pardiso": 450_000, "accelerate": 250_000, "superlu": 200_000}
 # relative residual a solve must reach (after one refinement step at most);
 # the callers' own tolerances are 1e-3 to 1e-6
 RTOL = 1e-7
 
 
 def backend() -> str | None:
-    """"pardiso", "superlu" or None (LOADPATH_DIRECT=0)."""
+    """"pardiso", "accelerate" (Apple Silicon: macldlt), "superlu" or None (LOADPATH_DIRECT=0)."""
     if os.environ.get("LOADPATH_DIRECT", "1") == "0":
         return None
     if not os.environ.get("LOADPATH_NO_PARDISO"):
@@ -65,6 +65,11 @@ def backend() -> str | None:
 
         if _have_pardiso():
             return "pardiso"
+    if not os.environ.get("LOADPATH_NO_ACCELERATE"):
+        from .macfactor import Accelerate
+
+        if Accelerate.available():
+            return "accelerate"
     return "superlu"
 
 
@@ -196,6 +201,10 @@ class DirectSolver:
                 else:
                     prev = None
                     fac = _Pardiso(k, budget=budget, refine=self.refine)
+            elif backend() == "accelerate":
+                from .macfactor import Accelerate
+
+                fac = Accelerate(k)
             else:
                 from .nonlinear import _splu
 
