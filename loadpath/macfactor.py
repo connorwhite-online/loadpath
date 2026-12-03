@@ -36,6 +36,11 @@ class Accelerate:
 
         self.n = k.shape[0]
         upper = sp.triu(sp.csc_matrix(k), format="csc")
+        # Accelerate reads sorted row indices without duplicates and does not check
+        upper.sum_duplicates()
+        upper.sort_indices()
+        upper.indices = np.ascontiguousarray(upper.indices, np.int32)
+        upper.indptr = np.ascontiguousarray(upper.indptr, np.int32)
         last = None
         with _LOCK:
             for fact in ("ldlt_unpivoted", "ldlt_tpp"):
