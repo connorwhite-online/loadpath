@@ -1,7 +1,8 @@
 """
 In-process ray-traced renders: no browser, no GPU, no Blender.
 
-Embree (`embreex`, a pip wheel) intersects a BVH of the mesh; primary rays,
+Embree (`embreex`, a pip wheel: `pip install loadpath[raytrace]`; kept out of `render` because it
+switches trimesh's own ray queries to Embree and that moves support-area numbers) intersects a BVH of the mesh; primary rays,
 ambient occlusion under a sky dome, a soft area-light key shadow, a rim and a
 shadow-catcher ground are all shaded from those rays. A 3840x2160 frame of a
 30k-face part takes about a second or two on four cores; docs/SPEED-LOG.md
