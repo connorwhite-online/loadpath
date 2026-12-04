@@ -118,3 +118,14 @@ Final iMac check, no override (main 3c32eea): factor taken (budget 5.84 GB, need
 whole case 523 s (3179 s before), design identical (46.416 g, SF 14.831, deflection 0.4589 mm, 8/8).
 Memory: peak RSS 4.76 GB, pressure warn in two samples, never critical, swap flat. Caveat: the floor
 lets a factor through whatever is free; one case on one Mac.
+
+## Where the arm-link case's time goes now (cloud, 372 s total)
+
+PARDISO factor calls, traced by caller: 160 s of 372 s (43%), 597 factorizations.
+- 85 s, 470 factors: the SIMP loop's per-iteration systems (_solve_any > _solve_safe > _solve): each iteration's
+  live cells differ, so there is no analysis to reuse (0.18 s each).
+- 24 s, 36 factors: verify's thin-member submodels; 19 s + 11 s: the check grid's one factor (6 solves, once);
+  15 s: ringed solves; 4.5 s: buckling.
+Sampling (py-spy, 5 Hz) agrees: 29% factor, 12% solve, 10% reconstruct, 9% verify, 7% isosurface, 6% cut-cell grid build.
+Ceiling for a candidate screen on this case: it removes whole outcomes (4 here, 70-150 s each), so ~2x at best;
+the 100x lever left is per-iteration factor cost in the optimizer.
