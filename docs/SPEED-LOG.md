@@ -113,3 +113,8 @@ Cloud: confirm 79 s (case 434 s), 46.49 g, SF 14.64, passes. Mac memory: the gua
 free/inactive pages (4.6 GB at the check) and refused the 5.0 GB factor twice though the run then
 took it with pressure normal (one warn sample, +0.3 GB swapouts); the macOS reading is now floored
 at 0.4 of physical memory.
+
+Final iMac check, no override (main 3c32eea): factor taken (budget 5.84 GB, needed 4.98 GB), confirm 41 s,
+whole case 523 s (3179 s before), design identical (46.416 g, SF 14.831, deflection 0.4589 mm, 8/8).
+Memory: peak RSS 4.76 GB, pressure warn in two samples, never critical, swap flat. Caveat: the floor
+lets a factor through whatever is free; one case on one Mac.
