@@ -10,7 +10,8 @@
       "description": "Used to name the output files."
     },
     "description": {
-      "type": "string"
+      "type": "string",
+      "description": "Free text for people; the solver ignores it."
     },
     "designSpace": {
       "anyOf": [
@@ -32,14 +33,14 @@
       "items": {
         "$ref": "#/$defs/region"
       },
-      "description": "Geometry kept exactly: bosses, mounting faces."
+      "description": "Geometry kept exactly: bosses, mounting faces, tabs. Pinned solid in the optimization and unioned back exactly."
     },
     "keepOut": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/keepOut"
       },
-      "description": "Volume that must stay empty: bores, bolt access, cables, mating parts."
+      "description": "Volume that must stay empty: bores, bolt access, cable runs, mating parts, a fluid's volume. Cut exactly at the end. `wall: 1.5` keeps 1.5 mm of material round it, pinned solid (a duct's or plenum's skin; see pressure below). A cylinder takes `fit`: `\"press\"`, `\"transition\"`, `\"slip\"`, `\"clearance\"` (against `mate`, the mating diameter, default the cylinder's), `\"close\"`/`\"normal\"`/`\"loose\"` (bolt holes), `\"nominal\"` (hold the drawn size: the default once a process is given) or `\"none\"`; the hole is redrawn for the process's hole bias, and `finish: \"auto\"` draws it undersize for a reamer when the process can't hold the fit. See `fits.py`."
     },
     "retain": {
       "type": "array",
@@ -89,7 +90,8 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/fastener"
-      }
+      },
+      "description": "Optional bolted joints as interfaces: `{id, size: \"M5\", seat, direction, grip, end: \"face\"|\"thread\"|\"none\", headOn: \"this\"|\"mating\"}`. A screw driven from the mating part into this one is `headOn: \"mating\", end: \"thread\"`. Adds a seat ring and a face ring or thread sleeve (preserve), the bore and the head and driver path (keep-outs, `<id>-bore`, `<id>-head`), and a self-balanced `preload` case, so the optimizer grows the clamp path instead of keeping a solid boss. Sizes: `hole`, `head`, `wall` (seat ring beyond the head), `ring` (ring thickness), `driver` (head path length, default 60 mm), `threadLength`, `insert`, `sleeveWall`, `preload` (N), `fit` (the clearance hole: `\"close\"`, `\"normal\"` (ISO 273 medium, default) or `\"loose\"`); `loadpath schema study` describes each. See `fasteners.py`."
     },
     "hardware": {
       "type": "array",
@@ -110,14 +112,14 @@
       "items": {
         "$ref": "#/$defs/stockMember"
       },
-      "description": "Bought members the printed part is built round (carbon or aluminium tubes, rods, plates): bodies in the analysis with their own material; the printed nodes and clamps are designed round them and every joint is checked (docs/STOCK.md)."
+      "description": "Optional bought members the part is built round: `{id, type: \"tube\"|\"rod\"|\"plate\", material, od, wall, from, to, joint}`. Each is a body in every analysis with its own (orthotropic) material: a carbon tube between printed nodes. `material` is a stock card (`loadpath materials --stock`: `cfrp-pultruded`, `cfrp-roll-wrapped`, `cfrp-fabric`, `cfrp-quasi-isotropic`), a library metal, a card with its own `layup`, or measured constants. `joint` is `{type: \"bond\"|\"clamp\"|\"pin\", span, adhesive, gap, sleeve, friction, fasteners, clampForce, diameter, at}`; without a `span` it stands for every stretch of the member inside the design space. Adds the member's seat (keep-out `<id>`, sized for the process), a preserved sleeve per joint and a clear zone round its free stretches; a load or support naming `<id>` acts on the member. The report's `stock` block gives each member's section forces, stresses, wall and column buckling, and each joint's bond shear and peel, clamp slip, pin bearing and wall crushing, with safety factors that count in the pass/fail. See [docs/STOCK.md](../docs/STOCK.md)."
     },
     "supports": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/support"
       },
-      "description": "Where the part is held. Required unless every load is a pressure."
+      "description": "Where the part is held: a region id or an inline shape, with `fix` = `\"all\"` (default), axes like `\"xz\"`, or three booleans. Optional when every load is a pressure on a sealed cavity. Every report lists what each support carries (`report.reactions`: per case the force the part puts on it, N, the moment about its centroid, N\u00b7mm, and its share of the total; read as `f - K u` at its nodes, so pins and partly held supports read right and the forces sum to the load; a beam on two supports splits by the lever rule within 2%). `maxForce` (N) and `maxMoment` (N\u00b7mm) cap a support, such as a bolt or bearing rating, and are held by the search like the safety factor; the split between supports is set mostly by where they are, so a cap far under its statics share cannot be met by adding material. See `tests/test_reactions.py`."
     },
     "skin": {
       "anyOf": [
@@ -222,7 +224,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "Skin-and-rib: mm of the design space's outer surface kept as a solid wall; the optimizer designs the ribs behind it."
+      "description": "Optional skin-and-rib: `1.2` or `{thickness: 1.2, open: [\"-z\"]}` keeps that many mm of the design space's outer surface as a solid wall (except on the `open` faces) and designs only what is behind it, so the optimizer grows ribs under a skin instead of a free-form part."
     },
     "_shroud": {
       "type": "object",
@@ -362,14 +364,15 @@
           "additionalProperties": false
         }
       ],
-      "description": "Generated exterior (shroud.py): no drawn exterior; a smooth skin is grown round the load paths and round what `conceal` lists, becomes the part's outside, and the interior is designed with it carrying load. Bores cut through it; drains open sealed interiors on powder and resin processes. Not with `skin`. `loadpath shroud` writes the expanded study (for `loadpath split`)."
+      "description": "Optional generated exterior (shroud.py, docs/SHROUD.md): `{thickness: 2, conceal: [\"cable-channel\"]}`. No drawn exterior: a coarse free seed, a smooth envelope round it, the interfaces and the `conceal` ids (a channel, a board), shape steps from the skin's own load share (lightest skin as stiff as the seed), then the envelope is the design space and a `skin` of `thickness` lines it. Bores cut through; drains as usual. Not with `skin`. `reach`, `smooth`, `gap`, `rounds`, `step`, `seedFraction`, `seedCells`, `seedIterations`, `openings`, `pitch`. `loadpath shroud study.json --out d` writes the expanded study (for `loadpath split`) and envelope.stl."
     },
     "loadCases": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/loadCase"
       },
-      "minItems": 1
+      "minItems": 1,
+      "description": "Each a list of forces (N) on regions. The optimizer stiffens for all cases together; verification reports each. Optional `cycles` (times applied over the part's life: fatigue), `hours` (time held: creep) and `temperature` (C). A case can be a hit instead of a force: `\"impact\": {\"energy\": 6.2}` (J), or `{\"velocity\": 4.0, \"mass\": 0.3}`, with an optional `crusher: {distance: [...], force: [...]}` (a bumper's force-crush curve, e.g. a field graph's impact report). The loads then only say where and which way; the force is what stops the energy through the crusher and the part together, springs in series, with the part's give read from the design itself in the optimizer and on the delivered part. On an `inertiaRelief` part leave `mass` out: the body's own inertia gives the mass it presents at the patch (a corner hit spins it and stops less). `report.cases[].impact`: peak force, the bumper's rigid-backing force, energy split, crush and deflection, and `linear` (false past 5% of the part's size). See docs/IMPACT.md."
     },
     "loads": {
       "type": "array",
@@ -391,10 +394,11 @@
           "minItems": 1
         }
       ],
-      "description": "A list solves the goal in each and pools the outcomes."
+      "description": "A name (`pla`, `petg`, `abs`, `asa`, `tpu`, `pa-cf`, `pa12`, `pa11`, `pa12-gb`, `tpu88a`, `resin`, `resin-tough`, `resin-rigid`, `alsi10mg`, `ti64`, `316l`) or `{E, nu, strength, density}`. A list solves the goal for each and pools the outcomes."
     },
     "goal": {
-      "$ref": "#/$defs/goal"
+      "$ref": "#/$defs/goal",
+      "description": "`{\"volumeFraction\": 0.25}` keeps that share of the design space. `{\"safetyFactor\": 3}` and/or `{\"maxDeflection\": 0.5}` (mm, at the loads) search for the lightest part that meets them in every case. `outcomes: [0.2, 0.4]` adds a trade-off gallery. `\"method\": \"constrained\"` (experimental) minimizes mass with the limits as MMA constraints instead of searching over volume fractions."
     },
     "minMember": {
       "type": "number",
@@ -537,11 +541,13 @@
           "description": "Searches run on this many grids 1% apart in pitch, keeping the lightest passing part: one grid's result can swing 25-140% with a 1% pitch change. 'auto' (default): 3 for safety-factor and deflection searches up to 30k cells with no pitch given, else 1."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "`maxElements` (default 60,000) or an explicit `pitch` in mm."
     },
     "maxIterations": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "description": "Optimizer iterations per outcome (default 120)."
     },
     "onePiece": {
       "type": "boolean",
@@ -558,7 +564,7 @@
     },
     "vibration": {
       "type": "object",
-      "description": "The part's natural frequencies (nTop's natural frequency constraint, and past it): the delivered part's modes, clamped at the supports (free-free with inertiaRelief), with the carried masses, at the part's own temperature when the study has a thermal block (a warm polymer is softer and rings lower). minFrequency is a floor on the first mode; excitations are bands of forcing (a rotor's once-per-rev and blade-pass lines over the throttle range) that no mode may sit in. The search counts both with the safety factor and deflection; with masses, the optimizer also stiffens the part against them shaken along each axis (inertial load cases). Needs safetyFactor or maxDeflection in the goal.",
+      "description": "Optional natural-frequency floor (nTop's natural frequency constraint): `{minFrequency: 80, masses: [{region|shape, mass}], modes: 3, inOptimizer: true}` (Hz, kg). The delivered part, clamped at its supports and carrying the masses, must reach `minFrequency` in its first mode; the search holds it with the safety factor (the fraction it needs goes as the frequency squared), and with `masses` the optimizer also stiffens the part against them shaken along x, y and z (stiffness-only inertial cases, scaled to the largest real load). `report.vibration`: frequencies, effective mass fractions, the first mode's main axis. Needs `safetyFactor` or `maxDeflection`. See `tests/test_vibration.py`. `excitations: [{name, band: [lo, hi], maxAmplification}]` keeps every mode out of a band a forcing sweeps (a rotor's once-per-rev and blade-pass lines over the throttle range): a mode inside is at resonance at some speed (magnified 1 / the material's loss factor), `maxAmplification` widens the band to where a mode at its edge is magnified that much, and `report.vibration.excitations` lists the modes in each band and the worst magnification. `minFrequency` is then optional. With a `thermal` block the modes are the warm part's (each cell's modulus at its own temperature). The optimizer holds the floor and the bands itself (`inOptimizer`, default true): it computes the density design's own modes each iteration, free-free with its carried masses and rigid bodies for an `inertiaRelief` part, with exact gradients, as constraints in the min-mass method and a penalty in the volume search (`modalopt.py`). A mode inside a band is driven over its top, never down (the cheapest way to lower a mode is to cut the part in two). The optimizer's modes are the cold part's; the check on the delivered mesh reads the warm one.",
       "properties": {
         "minFrequency": {
           "type": "number",
@@ -715,11 +721,11 @@
           "additionalProperties": false
         }
       ],
-      "description": "A part nothing holds (a drone frame, a dropped or thrown part): no supports; inertia balances each case's loads (inertia relief) and a 3-2-1 hold that takes nothing keeps it still. {masses: [...]} adds what it carries (a drone's motors and battery outweigh its frame), and a vibration block then reads its free-free modes. Not with gravity, thermal or loads of unknown direction."
+      "description": "Optional `true`, for a part nothing holds (a drone arm, a thrown or dropped part, a bracket in orbit): no `supports`; each case's loads are balanced by the part's own inertia (the rigid acceleration they give it, `f - M Phi a`) and a 3-2-1 hold that takes nothing keeps it still, as Nastran's SUPORT and nTop's static analysis with inertia relief do. The optimizer rebalances against the design's own mass every iteration (its sensitivity carries the inertia term), verification against the delivered part's; deflections are reported less the rigid motion. A free bar pushed at one end reads its peak bending stress within 15% of beam theory (4FL/27 at two thirds along). Not with gravity, thermal, loads of unknown direction or the constrained method. See `tests/test_inertia_relief.py`."
     },
     "massProperties": {
       "type": "object",
-      "description": "Mass properties (nTop's mass, centre of mass and moment of inertia responses): every report gives mass, centre of mass and the inertia tensor (report.massProperties). With an axis the part turns about (a robot link's joint), the optimizer weighs each cell's inertia about it into its cost (inertiaWeight), and maxInertia caps the delivered part's inertia about it.",
+      "description": "Optional, for a part that moves: `{axis: {through, direction}, maxInertia, inertiaWeight}`. Every report gives `massProperties` (mass, centre of mass, inertia tensor about it, principal moments; kg mm\u00b2) whether or not this is set. With an `axis` (a robot link's joint) each cell's cost in the optimizer is `(1 - w) + w r\u00b2/mean r\u00b2` (`inertiaWeight` w, default 0.5), so material near the axis comes cheaper: on the test link the same mass and stiffness turned with 10% less inertia. `maxInertia` (kg mm\u00b2) caps the delivered part's inertia about the axis in the search.",
       "properties": {
         "axis": {
           "type": "object",
@@ -803,7 +809,7 @@
     },
     "aero": {
       "type": "object",
-      "description": "Rotors or fans whose streams the part sits in (a drone's arms and motor mounts under its props, a bracket in front of a fan). Each rotor's stream is followed along its own tubes from momentum theory (it narrows behind an open rotor and widens ahead of it), and the first material each tube meets drags cd x the dynamic pressure there on the tube's section. The optimizer charges that drag in its material budget as the mass a hovering craft would carry for the same thrust (drag / 9.81), so a gram of thrust lost trades one for one against a gram of structure; the report gives the delivered part's drag per rotor (report.aero), and the search weighs outcomes by mass plus that (report.effectiveMass).",
+      "description": "Optional: rotors or fans whose streams the part sits in, `{rotors: [{name, center, axis, radius, hub, thrust, ducted, cd}], inOptimizer: true, gramsPerNewton}` (mm, N). Each stream is followed along its tubes from momentum theory (narrowing behind an open rotor, widening ahead), and the first material a tube meets drags `cd q` on the tube's section. The optimizer charges that drag in its material budget as the mass a hovering craft would carry for the same thrust (drag / 9.81), so it moves structure out of the stream exactly when that is lighter overall; `report.aero` gives the delivered part's drag per rotor and `report.effectiveMass` (mass plus the drag's equivalent) is what the search compares. A rotor's `duct` `{tipGap, lipRadius, lengthAbove, lengthBelow, diffuserAngle, outerRadius}` reports what the duct gives against the same rotor in the open at equal induced power (momentum theory less the lip's entrance loss, wall friction and the tip gap's leak), the thrust its lip carries, and at `cruiseSpeed` (m/s) its drag; the gain is credited in `effectiveMass`. See [EXTERNAL-FLOW.md](../docs/EXTERNAL-FLOW.md#structure-in-a-rotors-stream).",
       "properties": {
         "rotors": {
           "type": "array",
@@ -945,7 +951,7 @@
     },
     "thermal": {
       "type": "object",
-      "description": "Heat in the part, applied in every load case: the temperature is solved on the part itself (conduction through the material, convection off its surface), each cell softens by the material's modulus retention at its temperature, and expansion that the supports or the part's own cooler material stop becomes stress. The optimizer designs for it and verification checks it (stress with the free expansion taken off, strength derated as the modulus is). Needs a way for heat out: a fixed temperature or convection.",
+      "description": "Optional heat in the part, in every load case: `{ambient, stressFree, temperatures: [{region|shape, t}], heat: [{region|shape, watts, spread}], convection: h or [{h, region|shape, fluid}], conductivity, expansion, soften, specificHeat, cycle: {period, on, cycles}}` (C, W, W/(m\u00b2 K)). The part's own temperature softens it (the card's retention curve) and its expansion, where supports or cooler material stop it, is a load; the optimizer designs for both and verification checks stress with the free expansion taken off and strength derated. With `cycle` the heat is on for `on` seconds of every `period`: the repeating temperature cycle is solved, the part designed for its hot moment, checked hot and cold, and `cycles` count toward thermal-cycling fatigue (`fatigueWeight`, experimental, also designs against it; it does not yet hold up on finer grids) (durability). Examples: `examples/thermal/motor-mount-hot.json`, `examples/thermal/motor-mount-cycle.json`.",
       "properties": {
         "ambient": {
           "type": "number",
@@ -1166,17 +1172,17 @@
     "printDirection": {
       "type": "string",
       "pattern": "^[+-]?[xyz]$",
-      "description": "The direction layers stack; turns on overhang control."
+      "description": "Optional, `+x` \u2026 `-z` or a vector `[x, y, z]`: the direction layers stack. Turns on overhang control (Langelaar's AM filter), so the optimizer's own surfaces are self-supporting at 45\u00b0."
     },
     "extrusion": {
       "type": "string",
       "pattern": "^[+-]?[xyz]$",
-      "description": "The part is a profile extruded along this axis (cut from plate)."
+      "description": "Optional axis (`x`, `y`, `z`): the part is a profile extruded along it, cuttable from plate (waterjet, laser, 2.5-axis milling)."
     },
     "maxMember": {
       "type": "number",
       "exclusiveMinimum": 0,
-      "description": "Thickest member, mm (at least 2 x minMember): thick members hollow out or split."
+      "description": "Optional thickest member in mm (at least 2 x `minMember`): a local volume limit, so thick members hollow out or split."
     },
     "milling": {
       "type": "object",
@@ -1252,7 +1258,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "The part is machined: every void reachable by a cutter coming straight in."
+      "description": "Optional, the part is machined: `{axes: 3, directions: [\"+z\"], toolDiameter: 6}`. Every void must be reachable by a cutter coming straight in from one of the `directions` (default `+z`; `axes: 5` is 3+2 positional from all six sides; `axes: 2.5` also puts pocket floors on `stepDown` levels). Slots and inside corners narrower than `toolDiameter` are filled (counted inside the optimization once the design is sharp, and exactly at delivery). The report's `manufacturing.machining` gives tool reach (`toolUnreachableVolume`, `maxStickoutToDiameter`), setups, and a rough time and cost estimate (roughing, rest and finishing minutes; machine, setup and stock dollars) with per-family default rates you can override in `rates: {roughingRate, finishFeed, stepover, stockPerKg, machinePerHour, perSetup, stockMargin}`."
     },
     "casting": {
       "anyOf": [
@@ -1358,7 +1364,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "Cast or molded: no undercuts along the draw direction; with a process, the pour itself is solved."
+      "description": "Optional, the part is cast or molded: `\"+z\"` or `{draw: \"+z\", sides: 2}`. No undercuts along the draw: with 2 sides the mold halves pull both ways (every line along the draw crosses the part once); with 1, one half pulls off a flat parting plane. `draft: 1.5` (degrees) leans every wall in from the parting plane (`parting`: its coordinate along the draw; default the widest section) on the delivered part, and `manufacturing.draft` reads the draft facet by facet (`underDraftedArea`, `p5Draft`); bores, bosses and mounting faces are interfaces, left exact and counted apart."
     },
     "explore": {
       "type": "object",
@@ -3930,7 +3936,7 @@
         "count"
       ],
       "additionalProperties": false,
-      "description": "Circular pattern: count identical sectors round the axis."
+      "description": "Optional circular pattern: `{type: \"circular\", axis: \"z\", count: 6, center: [x, y, z]}` makes `count` identical sectors round the axis (a hub, a turret)."
     },
     "process": {
       "anyOf": [
@@ -4094,7 +4100,7 @@
           "additionalProperties": false
         }
       ],
-      "description": "How it is made: sets a minimum member, overhang control (FDM, LPBF metal) and the layer-bond check. lpbf = laser powder-bed fusion metal (AlSi10Mg, Ti64, 316L). sls/mjf (PA12, PA11, PA12-GB, TPU) and sla/dlp (resins) get process checks on the delivered part (report 'process': walls, trapped powder or resin, warp-prone panels; resin supports, peel area and suction cups)."
+      "description": "Optional: `\"fdm\"`, `\"sls\"`, `\"mjf\"`, `\"sla\"`, `\"dlp\"`, `\"volumetric\"`, `\"lpbf\"` (powder-bed metal), or `{type, buildDirection, interlayer, stiffnessAcrossLayers, shearAcrossLayers, anisotropic (false | true | \"bond\"), minFeature, overhangs, escapeHole, holeBias, holeBiasAcross, holeTolerance}`. `holeBias`/`holeTolerance` are a printer's measured hole error (as-built minus drawn diameter, and its +- scatter), replacing the per-process defaults in `fits.py`; `holeBiasAcross` is the bias of holes across the layers (default `holeBias`). The calibration kit's H-XY / H-Z go/no-go coupons measure them with a drill bit, and a calibrated card's values apply to studies on that card. `buildDirection` is `+x` \u2026 `-z`, a vector `[x, y, z]`, or `\"auto\"`. Sets a minimum member, overhang control (FDM), layered stiffness and the layer-bond check. SLS, MJF, SLA and DLP parts also get `report.process` (processcheck.py): walls, trapped powder or resin, warp-prone panels, resin supports, peel area and suction cups."
     },
     "slicer": {
       "anyOf": [
@@ -4422,7 +4428,7 @@
     },
     "durability": {
       "type": "object",
-      "description": "Fatigue (load cases with cycles), creep (with hours) and bolt-preload relaxation, reported under 'durability' in verification. Estimates from published printed-polymer data; see loadpath/durability.py for sources and uncertainty.",
+      "description": "Optional `{temperature, safetyFactor, constrain, preloadHours, fatigueStrength, fatigueSlope, creepRatio, creepExponent}`: the service temperature (default 23 C), the fatigue/creep safety factor target (default 1.5), whether the safety-factor search sizes for it (default false), how long fasteners hold preload (default 8760 h), and overrides for the material's durability data. See `durability.py` for sources.",
       "properties": {
         "temperature": {
           "type": "number",
@@ -4552,7 +4558,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Optional: fill the delivered part with a stress-graded TPMS lattice."
+      "description": "Optional: also fill the best outcome with a stress-graded TPMS lattice, `{type: \"gyroid\"|\"diamond\"|\"schwarz-p\", cell, skin, minWall, maxWall, solidAbove, safetyFactor}`. `skin: 0` leaves it open so powder or resin drains."
     },
     "multiMaterial": {
       "type": "object",

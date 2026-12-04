@@ -4173,6 +4173,32 @@ FREEFORM_SCHEMA = {
 }
 
 
+def _apply_field_docs(s, name):
+    """The field-by-field meaning of a study lives in data/<name>.json (one entry per top-level field, the text the
+    README's field table is generated from: `python -m loadpath.schema --reference`), so the schema, the
+    README and `loadpath_schema` can't say different things."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", name)
+    with open(path, encoding="utf-8") as fh:
+        docs = json.load(fh)
+    for key, text in docs.items():
+        assert key in s["properties"], f"{name}: {key} is not a study field"
+        s["properties"][key]["description"] = text
+
+
+_apply_field_docs(STUDY_SCHEMA, "study_docs.json")
+
+
+def reference(kind: str = "study") -> str:
+    """Markdown table of a schema's top-level fields and what each means (the README's field table)."""
+    rows = ["| Field | Meaning |", "| --- | --- |"]
+    for key, spec in SCHEMAS[kind]["properties"].items():
+        if key.startswith("_"):
+            continue
+        rows.append("| `%s` | %s |" % (key, (spec.get("description") or "").replace("|", "\\|").replace("\n", " ")))
+    return "\n".join(rows)
+
+
 SCHEMAS = {"freeform": FREEFORM_SCHEMA, "stack": STACK_SCHEMA, "study": STUDY_SCHEMA, "heatExchanger": HEAT_EXCHANGER_SCHEMA, "lattice": LATTICE_SCHEMA,
            "field": FIELD_SCHEMA, "handoff": HANDOFF_SCHEMA, "split": SPLIT_SCHEMA,
            "enclosure": ENCLOSURE_SCHEMA, "wires": WIRES_SCHEMA, "antenna": ANTENNA_SCHEMA,
@@ -4367,3 +4393,11 @@ def lint(doc, kind: str = "study") -> list[dict]:
 
 def format_issues(issues: list[dict]) -> str:
     return "\n".join(f"{i['level']}: {i['path']}: {i['message']}" for i in issues)
+
+
+if __name__ == "__main__":
+    import sys
+    if "--reference" in sys.argv:
+        print(reference())
+    else:
+        print(json.dumps(schema(sys.argv[1] if len(sys.argv) > 1 else "study"), indent=2))
