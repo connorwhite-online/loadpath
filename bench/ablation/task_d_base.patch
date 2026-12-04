@@ -1,0 +1,73 @@
+diff --git a/loadpath/jointcap.py b/loadpath/jointcap.py
+index 01065a8..8789f03 100644
+--- a/loadpath/jointcap.py
++++ b/loadpath/jointcap.py
+@@ -41,12 +41,8 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
+         return rows, warns
+     preload = {j["id"]: float(j.get("preload", 0.0)) for j in (study.joints or [])}
+     mat = material or study.material
+-    # friction slip: the clamp (what it keeps over the joint's life) times the friction of the seat; the
+-    # study's own seat friction where it sets one, else plastic on plastic or metal, about 0.3
+     from .durability import clamp_retention
+ 
+-    mus = [float(sp.friction) for sp in study.supports if getattr(sp, "friction", None)]
+-    mu, mu_set = (max(mus), True) if mus else (0.3, False)
+     keep = clamp_retention(mat, getattr(study, "durability", None))
+     for f in info:
+         fid, a = f["id"], np.asarray(f["axis"], float)
+@@ -78,7 +74,6 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
+                          "limitedBy": "thread strip" if m_strip < m_bolt else "screw"}
+         if worst is None:
+             continue
+-        slip = mu * keep * preload.get(fid, 0.0)
+         sep = None
+         if preload.get(fid, 0.0) > 0 and f.get("grip", 0) > 0 and f.get("head"):
+             # does the clamp open: the share C of an axial load the screw takes (stiffness of screw and
+@@ -89,14 +84,8 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
+                    "separationMargin": float(separation_margin(keep * preload[fid], worst["tension"], C))}
+         row = {"fastener": fid, "size": f["size"], "grade": f["grade"], "tensionLimit": float(t_cap),
+                "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst,
+-               "slipLimit": float(slip), "friction": mu, "frictionAssumed": not mu_set,
+-               "slips": bool(slip > 0 and worst["shear"] > slip), **(sep or {})}
++               **(sep or {})}
+         rows.append(row)
+-        if row["slips"]:
+-            warns.append(f"fastener {fid}: its {worst['shear']:.0f} N across (case {worst['case']!r}) is over what the "
+-                         f"clamp holds by friction ({slip:.0f} N: {mu:g} x {keep * preload.get(fid, 0.0):.0f} N kept"
+-                         f"{'' if mu_set else ', friction assumed'}), so the part slips until the bore bears on the "
+-                         "screw: the joint has the clearance hole's play. Add a dowel or a locating pin, or more clamp")
+         need = float(goal_sf) if goal_sf else 1.0
+         if sep and sep["separationMargin"] < need:
+             warns.append(f"fastener {fid}: the joint opens at {sep['separationMargin']:.2f}x the {worst['tension']:.0f} N "
+diff --git a/tests/test_jointcap.py b/tests/test_jointcap.py
+index b07efc1..e56fa58 100644
+--- a/tests/test_jointcap.py
++++ b/tests/test_jointcap.py
+@@ -33,7 +33,7 @@ def test_shear_reads_the_screw_not_the_preload_case():
+     area = 0.25 * np.pi * (0.83 * 5) ** 2
+     assert abs(r["shearLimit"] - 0.6 * 400 * area) < 1e-6
+     assert abs(r["margin"] - r["shearLimit"] / 100.0) < 1e-6 and r["case"] == "pull"
+-    assert not [w for w in warns if 'slips' not in w]    # an M5 class 4.8 holds ~3 kN across: 100 N is fine
++    assert not warns                       # an M5 class 4.8 holds ~3 kN across: 100 N is fine
+ 
+ 
+ def test_a_small_overloaded_screw_is_named():
+@@ -52,17 +52,7 @@ def test_thread_strip_in_the_part():
+     assert rows[0]["limitedBy"] in ("screw", "thread strip")
+ 
+ 
+-def test_slip_is_named_when_the_clamp_cannot_hold_it():
+-    st = _study()
+-    rows, warns = joint_capacity(st, _react([5000.0, 0, 0]), 1.0)
+-    r = rows[0]
+-    assert r["slipLimit"] > 0 and r["slips"] and r["frictionAssumed"], r
+-    assert any("slips" in w for w in warns), warns
+-    rows2, _ = joint_capacity(st, _react([5.0, 0, 0]), 1.0)
+-    assert not rows2[0]["slips"], rows2
+-
+-
+-TESTS = [test_slip_is_named_when_the_clamp_cannot_hold_it, test_shear_reads_the_screw_not_the_preload_case, test_a_small_overloaded_screw_is_named,
++TESTS = [test_shear_reads_the_screw_not_the_preload_case, test_a_small_overloaded_screw_is_named,
+          test_thread_strip_in_the_part]
+ 
+ if __name__ == "__main__":
