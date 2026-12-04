@@ -36,7 +36,7 @@ jobs:
       matrix:
         include:
           - group: core            # run_tests 0.5 min, test_loadpath 12
-            files: tests/run_tests.py tests/test_loadpath.py
+            files: tests/run_tests.py tests/test_loadpath.py tests/test_fastrender.py
           - group: solvers         # ~9 min
             files: >-
               tests/test_nonlinear.py tests/test_interface.py tests/test_dfm.py tests/test_voxels.py

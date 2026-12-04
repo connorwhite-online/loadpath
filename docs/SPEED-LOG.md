@@ -129,3 +129,22 @@ PARDISO factor calls, traced by caller: 160 s of 372 s (43%), 597 factorizations
 Sampling (py-spy, 5 Hz) agrees: 29% factor, 12% solve, 10% reconstruct, 9% verify, 7% isosurface, 6% cut-cell grid build.
 Ceiling for a candidate screen on this case: it removes whole outcomes (4 here, 70-150 s each), so ~2x at best;
 the 100x lever left is per-iteration factor cost in the optimizer.
+
+## Renders: `loadpath.fastrender` (Embree, in process) against three.js in headless Chromium (cloud, 4 cores, no GPU)
+
+Baselines (docs/render3d.py, three.js 0.160 on software WebGL): 3 panels 560x480 of a 31k-face part 3.2 s,
+of a 4k-face part 4.2 s (1.3 s of it Chromium start-up; mesh write 0.07 s, PNG resize/save 0.07 s, so the
+browser, not the mesh transfer, is the fixed cost). One 1920x1080 panel: 1.5 s; one 3840x2160 panel: 1.6 s.
+`render_views` (matplotlib) 0.3-0.8 s warm. That is plain clay: no ambient occlusion, no cast shadow, no ground.
+
+`fastrender.render`: Embree BVH, primary rays, 12 AO + 6 soft key-shadow rays per part pixel, ground
+shadow catcher, rim, filmic shoulder; camera/lights/ground from the part's bounds. Shading runs in
+262k-pixel slices on a thread pool (numpy releases the GIL). Measured steps on the way, 31k-face part 4K:
+26.4 s (ground plane covers the frame: all 8.3M pixels shaded, whole-frame numpy temporaries)
+-> 11.7 s (ground limited to 3 half-diagonals, fewer samples on ground) -> 4.7 s (sliced and threaded).
+Now: 1080p 1.4-1.7 s, 4K 4.7 s (31k faces) and 6.5 s (4k faces filling the frame).
+Honest reading: for a plain clay frame three.js is not slower at 4K (1.6 s); fastrender buys the lit look
+(AO, soft shadow, grounding, any resolution without a browser) and is not yet faster. Primary rays take 0.45 s
+at 4K; the rest is shading cost per pixel. Next: a preview quality with fewer samples, a numba shader,
+and an optional GPU backend; compare against Cycles hero renders before replacing them.
+Assumed, not validated against Cycles: Lambert + Blinn-Phong, two-colour hemisphere sky.

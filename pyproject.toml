@@ -42,7 +42,7 @@ Repository = "https://github.com/connorwhite-online/loadpath"
 Issues = "https://github.com/connorwhite-online/loadpath/issues"
 
 [project.optional-dependencies]
-render = ["matplotlib>=3.8", "shapely>=2.0", "fast_simplification>=0.1"]   # shapely: render_interfaces slices meshes; fast_simplification: decimation for renders and viewers
+render = ["matplotlib>=3.8", "shapely>=2.0", "fast_simplification>=0.1", "embreex>=2.17"]   # embreex: loadpath.fastrender ray-traced renders; shapely: render_interfaces slices meshes; fast_simplification: decimation for renders and viewers
 mcp = ["mcp>=2.0", "matplotlib>=3.8", "shapely>=2.0"]
 # torch runs the large-grid multigrid solve (mg.py) on a GPU: CUDA, or Metal
 # (MPS) on Apple Silicon; on the CPU alone it beats the numpy kernels (gpu.py)
