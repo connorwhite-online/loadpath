@@ -147,6 +147,13 @@ def basis(n, degree, periodic, t, deriv=0):
     key = (n, degree, bool(periodic), deriv, t.tobytes())
     if key in _BASIS_CACHE:
         return _BASIS_CACHE[key]
+    # a field is queried on grids, so a parameter repeats: u is one value for a whole slice and v
+    # repeats down its columns. The recurrence runs on the distinct values and is expanded after
+    # (the same numbers; it was most of the Pro's fine remesh, run on every point)
+    if len(t) > 64:
+        tu, inv = np.unique(t, return_inverse=True)
+        if 4 * len(tu) < len(t):
+            return basis(n, degree, periodic, tu, deriv)[inv]
     T = _flat_knots(n, degree, periodic)
     if periodic:
         N = _coxdeboor(T, degree, np.mod(t, 1.0), deriv)
