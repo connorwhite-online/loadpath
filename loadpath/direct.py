@@ -178,7 +178,12 @@ def _macos_available() -> float | None:
         for key in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"):
             m = re.search(rf"{key}:\s+(\d+)", out)
             pages += int(m.group(1)) if m else 0
-        return float(pages * page)
+        # macOS keeps what it can compress out of these counts (the compressor grew 2.6 GB
+        # under the arm link's 5 GB factor on a 17 GB iMac with 5 GB already swapped, pressure
+        # normal, 0.3 GB more swapped out): never read it below 0.4 of the physical memory
+        # (study's old fixed reading was 0.6)
+        phys = float(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+        return max(float(pages * page), 0.4 * phys)
     except Exception:  # noqa: BLE001 - no reading is no cap
         return None
 

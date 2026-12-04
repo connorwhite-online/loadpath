@@ -88,3 +88,28 @@ AMG-CG / SuperLU). `macfactor.factor` now stands in for `_Pardiso` at crosscheck
 crosscheck._coarse_factor and bucklingopt._factor where macldlt is installed (memory guess
 10 kB/dof against the same budget). Same factorization of the same matrix, so no design changes
 expected; timing and design A/B on the iMac pending.
+
+## Step 7: the confirm's multigrid stalls on cut cells; one factor instead (main 08995f8..)
+
+Profile (iMac, stack samples): the arm link's confirm is one voxel/cut-cell check, 173k cells,
+622,785 dofs; 84% of its 2710 s is 24 ring-patch solves on the matrix-free multigrid at 1000-1500
+CG iterations each (94 s per right-hand side). Captured on the cloud box: without the cut-cell
+operator the same solve takes 21 iterations (1.1 s); with it ~1400, and 58% of the leftover
+residual sits on nodes touching only cut cells. Smoothing degree, float64, a bigger coarse level
+and the plain/strict hierarchies did not fix it. A PARDISO factor of the same matrix: 13 s, 4.3 GB,
+eight solves 0.9 s, residual 6e-11.
+
+Change: `direct.VERIFY_DOFS` (1M): a check's grid is factored once (kept in the memo for the check's
+other calls) instead of the multigrid, falling back to the multigrid where it does not fit.
+Accelerate's factor on the iMac: 24.8 s, 8 solves ~1 s.
+
+| arm-link-driven, iMac | before | after |
+| --- | --- | --- |
+| confirm step | 2710 s | 40 s |
+| whole case | 3179 s | 499 s |
+| design | 46.416 g, SF 14.831, defl 0.4589 mm, 8/8 | identical (SF/defl to ~8 digits) |
+
+Cloud: confirm 79 s (case 434 s), 46.49 g, SF 14.64, passes. Mac memory: the guard read only
+free/inactive pages (4.6 GB at the check) and refused the 5.0 GB factor twice though the run then
+took it with pressure normal (one warn sample, +0.3 GB swapouts); the macOS reading is now floored
+at 0.4 of physical memory.
