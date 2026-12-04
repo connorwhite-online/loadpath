@@ -1,0 +1,11 @@
+== arm-link-driven (full)
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 54.96168811884058, "safetyFactor": 22.86770586810918, "bucklingFactor": 150.3031186405328, "margin": 1.6202231456086384, "case": "arm-link-driven", "t": 86}
+{"stage": "outcome", "volumeFraction": 0.1944176645382201, "mass": 43.41360293166677, "safetyFactor": 13.245100896304189, "bucklingFactor": 59.24887356780645, "margin": 0.9579708673448849, "case": "arm-link-driven", "t": 235}
+{"stage": "outcome", "volumeFraction": 0.24720883226911006, "mass": 49.188410661999775, "safetyFactor": 18.335906836177706, "bucklingFactor": 73.78309732879758, "margin": 1.3403920151800535, "case": "arm-link-driven", "t": 307}
+{"stage": "outcome", "volumeFraction": 0.22081324840366506, "mass": 46.41621778090602, "safetyFactor": 14.747460512144103, "bucklingFactor": 65.57892800503402, "margin": 1.099876776381026, "case": "arm-link-driven", "t": 460}
+{"stage": "confirmed", "volumeFraction": 0.22081324840366506, "margin": 1.0895075540742691, "case": "arm-link-driven", "t": 3170}
+{"case": "arm-link-driven", "pass": true, "best": {"volumeFraction": 0.22081324840366506, "mass": 46.41621778090602, "massReduction": 0.6255023285901229, "safetyFactor": 14.830863041013123, "p5Member": 3.4125000000000005, "minMember": 1.4625000000000001, "creaseLength": 9.654071623797911, "p5Thickness": 3.3995107445821096, "p1Thickness": 3.1878368879227788, "deflection": 0.4589229309427222, "iterations": 82, "optimizerSeconds": 49.59015488624573, "bucklingFactor": 65.57892800503402}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| arm-link-driven | yes | 46.4 | 63% | 14.83 | ~43.4 | 0.459 | 3.41 | 3.40 | 9.7 | - | 3173 |  |
+

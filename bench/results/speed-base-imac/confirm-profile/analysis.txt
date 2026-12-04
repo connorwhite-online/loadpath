@@ -1,0 +1,66 @@
+confirm verify_part: 461 -> 3171 s = 2710 s (done)
+   {'s': 461.31, 'ev': 'start', 'max_cells': 150000, 'min_pitch': 0.5850000000000001, 'max_pitch': 0.8775000000000001, 'backend': 'accelerate'}
+   {'s': 3171.23, 'ev': 'end', 'took': 2709.92, 'ok': True, 'max_cells': 150000, 'min_pitch': 0.5850000000000001, 'max_pitch': 0.8775000000000001, 'backend': 'accelerate', 'analysisCells': 173282, 'analysisPitch': 0.6741435320248915}
+
+60 main-thread samples in the confirm
+
+innermost loadpath frame
+   30.0%   18  mgops.py:504 add_csr
+   16.7%   10  mgops.py:256 apply_masked
+   10.0%    6  mg.py:341 apply
+   10.0%    6  mgops.py:258 apply_masked
+    8.3%    5  mgops.py:261 apply_masked
+    6.7%    4  mg.py:339 apply
+    5.0%    3  mgops.py:506 add_csr
+    3.3%    2  mgops.py:772 add_correction
+    3.3%    2  mg.py:819 _smooth
+    1.7%    1  mgops.py:584 dot
+    1.7%    1  mgops.py:574 cast
+    1.7%    1  mg.py:813 _smooth
+
+loadpath call chain (inner first)
+    6.7%    4  add_csr:504 < _add_extra:295 < apply:340 < _smooth:813 < _vcycle:860 < precondition:863
+    6.7%    4  apply_masked:256 < apply:329 < _pcg:903 < _solve:953 < solve_many:942 < _memo_solve:1071
+    5.0%    3  add_csr:504 < _add_extra:295 < apply:340 < _vcycle:845 < precondition:863 < _pcg:917
+    5.0%    3  add_csr:504 < _add_extra:295 < apply:340 < _smooth:817 < _vcycle:844 < precondition:863
+    5.0%    3  add_csr:504 < _add_extra:295 < apply:340 < _smooth:817 < _vcycle:860 < precondition:863
+    5.0%    3  apply_masked:258 < apply:329 < _smooth:817 < _vcycle:860 < _vcycle:857 < precondition:863
+    3.3%    2  apply_masked:261 < apply:329 < _smooth:817 < _vcycle:844 < precondition:863 < _pcg:917
+    3.3%    2  add_csr:504 < _add_extra:295 < apply:340 < _smooth:817 < _vcycle:860 < _vcycle:857
+    3.3%    2  apply_masked:256 < apply:329 < _smooth:813 < _vcycle:860 < precondition:863 < _pcg:917
+    3.3%    2  add_correction:772 < _vcycle:858 < precondition:863 < _pcg:917 < _solve:953 < solve_many:942
+    3.3%    2  apply_masked:258 < apply:329 < _vcycle:845 < _vcycle:857 < precondition:863 < _pcg:917
+    3.3%    2  add_csr:504 < _add_extra:295 < apply:340 < _smooth:817 < _vcycle:844 < _vcycle:857
+
+leaf frame
+   30.0%   18  mgops.py:504 add_csr
+   16.7%   10  mgops.py:256 apply_masked
+   10.0%    6  mg.py:341 apply
+   10.0%    6  mgops.py:258 apply_masked
+    8.3%    5  mgops.py:261 apply_masked
+    6.7%    4  mg.py:339 apply
+    5.0%    3  mgops.py:506 add_csr
+    3.3%    2  mgops.py:772 add_correction
+    3.3%    2  mg.py:819 _smooth
+    1.7%    1  mgops.py:584 dot
+    1.7%    1  mgops.py:574 cast
+    1.7%    1  mg.py:813 _smooth
+
+timing notes inside the confirm (inclusive; threads can overlap, wrappers nest)
+  _verify_part       calls    1  total   2709.9 s
+        {'s': 3171.23, 'thread': 'MainThread', 'took': 2709.92, 'ok': True, 'max_cells': 150000, 'min_pitch': 0.5850000000000001, 'max_pitch': 0.8775000000000001, 'backend': 'accelerate', 'analysisCells': 173282, 'analysisPitch': 0.6741435320248915}
+  _solve_grid        calls    5  total   2701.2 s
+        {'s': 2040.55, 'thread': 'MainThread', 'took': 803.81, 'ok': True, 'cells': 173282, 'dofs': 622785, 'cutcell': True, 'useMg': True}
+        {'s': 1236.74, 'thread': 'MainThread', 'took': 767.75, 'ok': True, 'cells': 173282, 'dofs': 622785, 'cutcell': True, 'useMg': True}
+        {'s': 2751.48, 'thread': 'MainThread', 'took': 710.93, 'ok': True, 'cells': 173282, 'dofs': 622785, 'cutcell': True, 'useMg': True}
+        {'s': 2964.65, 'thread': 'MainThread', 'took': 213.16, 'ok': True, 'cells': 173282, 'dofs': 622785, 'cutcell': True, 'useMg': True}
+        {'s': 3170.17, 'thread': 'MainThread', 'took': 205.52, 'ok': True, 'cells': 173282, 'dofs': 622785, 'cutcell': True, 'useMg': True}
+  solve_many         calls    5  total   2687.1 s
+        {'s': 2040.55, 'thread': 'MainThread', 'took': 803.8, 'ok': True, 'cells': 173282, 'dofs': 622785, 'rhs': 8, 'iters': 1379}
+        {'s': 1236.74, 'thread': 'MainThread', 'took': 753.7, 'ok': True, 'cells': 173282, 'dofs': 622785, 'rhs': 8, 'iters': 1480}
+        {'s': 2751.48, 'thread': 'MainThread', 'took': 710.93, 'ok': True, 'cells': 173282, 'dofs': 622785, 'rhs': 8, 'iters': 1379}
+        {'s': 2964.65, 'thread': 'MainThread', 'took': 213.16, 'ok': True, 'cells': 173282, 'dofs': 622785, 'rhs': 2, 'iters': 1537}
+        {'s': 3170.17, 'thread': 'MainThread', 'took': 205.52, 'ok': True, 'cells': 173282, 'dofs': 622785, 'rhs': 2, 'iters': 1439}
+  _buckling          calls    1  total      2.1 s
+  linear_buckling    calls    1  total      1.8 s
+  __init__           calls    1  total      0.8 s
