@@ -189,3 +189,34 @@ def test_compiled_stress_read_agrees_with_numpy(monkeypatch):
         xf, wf, sf = fast._samples(plan[2], u, mod, t)
         assert np.array_equal(xf, xs) and np.array_equal(wf, ws)
         assert np.abs(sf - ss).max() <= 1e-12 * np.abs(ss).max()
+
+
+def test_check_grid_takes_one_factor_and_matches_the_multigrid(monkeypatch):
+    """verify._solve_cut on a grid the multigrid is chosen for: one factor
+    (direct.VERIFY_DOFS) gives the multigrid's answer, a memo keeps it for the
+    next call, and LOADPATH_VERIFY_DIRECT_DOFS=0 leaves the multigrid."""
+    from loadpath import direct, verify
+
+    if direct.backend() not in ("pardiso", "accelerate"):
+        pytest.skip("no PARDISO or Accelerate here")
+    cg = _block(cells=(12, 6, 4))
+    x = cg.mesh.node_xyz
+    fixed = np.repeat(x[:, 0] < 1e-9, 3)
+    rhs = []
+    for j in range(3):
+        f = np.zeros(cg.mesh.n_dof)
+        tip = np.nonzero(x[:, 0] > x[:, 0].max() - 1.5)[0]
+        f[3 * tip + j] = -1.0 / len(tip)
+        rhs.append(f)
+    monkeypatch.setenv("LOADPATH_SOLVER", "mg")
+    monkeypatch.setenv("LOADPATH_VERIFY_DIRECT_DOFS", "0")
+    st0, mg_us = verify._solve_cut(cg, NU, fixed, None, E, E, rhs)
+    assert hasattr(st0, "cutgrid") and st0.__class__.__name__ == "GridElasticity"
+    monkeypatch.setenv("LOADPATH_VERIFY_DIRECT_DOFS", "1e6")
+    memo = {}
+    st1, us = verify._solve_cut(cg, NU, fixed, None, E, E, rhs, memo)
+    assert st1.__class__.__name__ == "Stiffness" and memo.get("ds") is not None
+    again = verify._solve_cut(cg, NU, fixed, None, E, E, rhs[:1], memo)[1]
+    for a, b in zip(us, mg_us):
+        assert np.allclose(a, b, rtol=0, atol=1e-5 * np.abs(b).max())
+    assert np.allclose(again[0], us[0], rtol=0, atol=1e-9 * np.abs(us[0]).max())

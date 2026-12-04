@@ -1012,6 +1012,32 @@ def use_cut_cells(study, cut_cells=None) -> bool:
     return not any(ld.pressure for case in getattr(study, "load_cases", ()) for ld in case.loads)
 
 
+def _solve_cut_direct(cg, nu, fixed, springs, e_mat, moduli, rhs, memo, hm, limit):
+    """_solve_cut on an assembled matrix and one factor (kept in `memo` for the check's
+    next calls), or None."""
+    stiff = Stiffness(hm, nu, fixed)
+    k = cg.assemble(stiff, moduli)
+    if springs is not None:
+        k = (k + e_mat * springs).tocsr()
+    stiff.cutgrid = cg
+    if memo is None:
+        us = direct_solve(k, rhs, hm.node_ijk, limit)
+        return None if us is None else (stiff, us)
+    trial = dict(stiff=stiff, k=k, hm=hm, limit=limit, only_direct=True)
+    us = _memo_solve(trial, rhs)
+    if us is None:
+        return None
+    trial.pop("only_direct")
+    memo.update(trial)
+    return stiff, us
+
+
+def direct_solve(k, rhs, node_ijk, limit):
+    from . import direct
+
+    return direct.solve_many(k, rhs, node_ijk, limit=limit)
+
+
 def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=None):
     """Solve the cut-cell model (cutcell.CutGrid) for each right-hand side:
     the shared-matrix cells as usual, the cut cells' own matrices added
@@ -1023,6 +1049,15 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
     hm = cg.mesh
     if memo is not None and "stiff" in memo:
         return memo["stiff"], _memo_solve(memo, rhs)
+    from . import direct
+
+    lim = direct.verify_dofs()
+    if _use_mg(hm.n_elem) and 0 < hm.n_dof <= lim:
+        # one factor for every right-hand side of the check (direct.VERIFY_DOFS); None where
+        # it does not fit the memory or hold its residual: the multigrid below
+        got = _solve_cut_direct(cg, nu, fixed, springs, e_mat, moduli, rhs, memo, hm, lim)
+        if got is not None:
+            return got
     if _use_mg(hm.n_elem):
         from .mg import GridElasticity
 
@@ -1071,8 +1106,15 @@ def _memo_solve(memo, rhs):
         return stiff.solve_many(rhs)
     if not rhs:
         return []
-    if memo.get("direct", True) and 0 < k.shape[0] <= direct.large_dofs():
-        ds = memo.get("ds") or direct.DirectSolver(hm.node_ijk, refine=False)
+    if memo.get("direct", True) and 0 < k.shape[0] <= max(direct.large_dofs(), memo.get("limit") or 0):
+        ds = memo.get("ds")
+        if ds is None:
+            ds = direct.DirectSolver(hm.node_ijk, refine=False)
+            if memo.get("limit"):
+                # a grid past the usual size: its check has dozens of right-hand sides
+                # (the patches of every ring), so the factor may take the larger share
+                direct.make_room()
+                ds.share = direct.MANY_RHS_SHARE
         try:
             with direct._ONE_SHOT:
                 try:
@@ -1092,6 +1134,8 @@ def _memo_solve(memo, rhs):
             ds.invalidate()
             memo.pop("ds", None)
             memo["direct"] = False
+    if memo.get("only_direct"):
+        return None
     cg = memo.get("cg") or Solver(hm, rtol=1e-6, maxiter=3000, rebuild_after_iters=10_000)
     memo["cg"] = cg
     return cg.solve_many(k, rhs)

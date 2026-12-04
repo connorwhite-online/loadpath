@@ -260,7 +260,27 @@ class DirectSolver:
 _ONE_SHOT = threading.Lock()
 
 
-def solve_many(k, fs, node_ijk=None):
+# A check's one grid (verify's cut-cell or voxel analysis, 150k-1M dofs) is where the
+# matrix-free multigrid is slowest and a factor cheapest: the arm link's confirm grid
+# (623k dofs, cut cells) took the multigrid ~1400 CG iterations a right-hand side (94 s
+# each, 28 of them: 2710 s on the iMac) against 13 s for one factor (4.3 GB) and 0.9 s
+# for the eight solves of a batch (PARDISO), the answers the same to 1e-10. The factor
+# is tried first up to this many dofs; where it does not fit the memory (the guards in
+# DirectSolver) the multigrid runs as before. LOADPATH_VERIFY_DIRECT_DOFS (0: never).
+VERIFY_DOFS = 1_000_000
+
+
+def verify_dofs() -> int:
+    """Up to this many dofs a check's grid is factored in place of a multigrid solve."""
+    if backend() not in ("pardiso", "accelerate"):
+        return 0
+    try:
+        return int(float(os.environ.get("LOADPATH_VERIFY_DIRECT_DOFS", VERIFY_DOFS)))
+    except ValueError:
+        return VERIFY_DOFS
+
+
+def solve_many(k, fs, node_ijk=None, limit=None):
     """k x = f for each f on one factorization, or None where that is not
     the quick way (no backend, more than large_dofs()) or it did not hold
     its residual (a hinge, a piece nothing holds): the caller's iterative
@@ -270,7 +290,7 @@ def solve_many(k, fs, node_ijk=None):
     the time: the wrist yoke's cut-cell grid (71k cells) 27 s to 4 s, a
     submodel 11 s to under 1."""
     n = k.shape[0]
-    if not 0 < n <= large_dofs():
+    if not 0 < n <= max(large_dofs(), limit or 0):
         return None
     # One at a time: a check's submodels run on threads, and three solid
     # blocks' factors at once were 10 GB on a 60k-cell bar where the
