@@ -148,3 +148,18 @@ Honest reading: for a plain clay frame three.js is not slower at 4K (1.6 s); fas
 at 4K; the rest is shading cost per pixel. Next: a preview quality with fewer samples, a numba shader,
 and an optional GPU backend; compare against Cycles hero renders before replacing them.
 Assumed, not validated against Cycles: Lambert + Blinn-Phong, two-colour hemisphere sky.
+
+### fastrender, second pass: numba G-buffer + edge-aware light spread (cloud, 4 cores, no GPU, warm)
+
+Where the 4.7-6.5 s went: numpy per-pixel arithmetic on millions of pixels, not the rays (zero light rays still took
+2.9 s). Now: Embree primary rays -> numba G-buffer (normal, albedo) -> AO and key-shadow rays on every 2nd (final) or
+3rd (preview) pixel each way -> numba pass that spreads them to every pixel weighted by normal, depth and distance
+(a joint-bilateral upsample, which also takes the sampling grain off) and writes the 8-bit image directly.
+4K timings, repeat runs: preview (4 AO + 2 shadow rays) 1.5-1.7 s; final (12 + 6) 2.6-3.0 s; before 4.4-6.5 s.
+three.js clay at 4K: 1.5-1.6 s per panel, with no AO, shadow or ground. So the lit look now costs about what a
+flat browser render does. Stage times (preview, 31k faces): primary 0.4 s, G-buffer 0.05, light rays 0.3-0.4,
+shade/upsample 0.5, PNG save 0.2. First call in a process compiles the kernels (3-5 s; cached on disk after).
+Image check against the previous version, same scene: mean abs difference 1.1/255 (0.8% of pixels differ by
+more than 12, on silhouette edges); preview against final 1.2/255.
+Assumed: the shadow and AO are smooth enough across a surface for the 3x3 normal/depth-weighted spread
+(true for clay; a texture with sharp shadow detail would need stride 1).
