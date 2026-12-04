@@ -147,7 +147,34 @@ def factor_budget(share: float | None = None) -> float | None:
         free = _available_bytes()
     except Exception:  # noqa: BLE001 - no reading: no limit
         return None
+    mac = _macos_available()
+    if mac is not None:
+        # study's reading on macOS is a fixed 0.6 of the physical memory, whatever is in use
+        free = mac if not free else min(free, mac)
     return (share or FACTOR_SHARE) * free if free else None
+
+
+def _macos_available() -> float | None:
+    """Bytes macOS can hand a process now (free, inactive, speculative and purgeable
+    pages, from vm_stat), or None off macOS or where it cannot be read. Only a budget
+    for a factor reads it (study._available_bytes sizes grids and must not move)."""
+    import sys
+
+    if sys.platform != "darwin":
+        return None
+    try:
+        import re
+        import subprocess
+
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int(re.search(r"page size of (\d+) bytes", out).group(1))
+        pages = 0
+        for key in ("Pages free", "Pages inactive", "Pages speculative", "Pages purgeable"):
+            m = re.search(rf"{key}:\s+(\d+)", out)
+            pages += int(m.group(1)) if m else 0
+        return float(pages * page)
+    except Exception:  # noqa: BLE001 - no reading is no cap
+        return None
 
 
 def rescue_dofs() -> int:
@@ -180,6 +207,7 @@ class DirectSolver:
         self._k = None
         self._fac = None
         self.share = None            # factor_budget's share (None: FACTOR_SHARE)
+        self.bytes_per_dof = ACCELERATE_BYTES_PER_DOF
 
     def invalidate(self):
         self._k = None
@@ -208,8 +236,8 @@ class DirectSolver:
                 # no analysis-first size query in macldlt: the bytes a factor of this many dofs
                 # may take (a solid block's is ~13 kB a dof, a density design's a fraction)
                 # against the memory free (the share a many-right-hand-side factor gets)
-                room = factor_budget(MANY_RHS_SHARE)
-                if room is not None and ACCELERATE_BYTES_PER_DOF * k.shape[0] > room:
+                room = factor_budget(self.share or MANY_RHS_SHARE)
+                if room is not None and self.bytes_per_dof * k.shape[0] > room:
                     raise MemoryError("an Accelerate factor of this size may not fit in the memory free")
                 fac = Accelerate(k)
             else:
@@ -268,6 +296,12 @@ _ONE_SHOT = threading.Lock()
 # is tried first up to this many dofs; where it does not fit the memory (the guards in
 # DirectSolver) the multigrid runs as before. LOADPATH_VERIFY_DIRECT_DOFS (0: never).
 VERIFY_DOFS = 1_000_000
+# What a factor of such a grid holds a dof, for Accelerate (no size query before the
+# numbers): the arm link's 623k-dof cut grid took PARDISO 6.9 kB a dof
+VERIFY_BYTES_PER_DOF = 8_000
+# the share of the memory free that a check's one factor may take (a check solves dozens
+# of right-hand sides on it; the multigrid it replaces is 30-200x slower)
+VERIFY_SHARE = 0.85
 
 
 def verify_dofs() -> int:

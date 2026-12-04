@@ -1114,7 +1114,8 @@ def _memo_solve(memo, rhs):
                 # a grid past the usual size: its check has dozens of right-hand sides
                 # (the patches of every ring), so the factor may take the larger share
                 direct.make_room()
-                ds.share = direct.MANY_RHS_SHARE
+                ds.share = direct.VERIFY_SHARE
+                ds.bytes_per_dof = direct.VERIFY_BYTES_PER_DOF
         try:
             with direct._ONE_SHOT:
                 try:
