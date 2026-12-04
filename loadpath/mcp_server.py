@@ -1314,8 +1314,9 @@ def resume(job_id: str) -> dict:
 # annotations clients show and gate on: "read" reads files and returns
 # (read-only, repeatable), "write" writes files next to its input and
 # returns, "job" starts a background job (writes under LOADPATH_HOME and the
-# output folder it names), "stop" ends a running job. No tool reaches the
-# network. tests/test_mcp_surface.py holds every registered tool to an entry.
+# output folder it names), "stop" ends a running job, "report" saves a
+# report and files it as a GitHub issue (the only tool that reaches the
+# network, and only with the user's own GitHub credentials). tests/test_mcp_surface.py holds every registered tool to an entry.
 TOOLS = {
     "loadpath_guide": ("Agent guide", "read"),
     "loadpath_schema": ("JSON Schema for a document", "read"),
@@ -1358,6 +1359,7 @@ TOOLS = {
     "loadpath_check_fit": ("Check components fit an enclosure", "read"),
     "loadpath_export_step": ("Export a mesh as STEP", "job"),
     "loadpath_export_bundle": ("Export a results bundle", "job"),
+    "loadpath_feedback": ("Send feedback to the loadpath developers", "report"),
 }
 
 INSTRUCTIONS = (
@@ -1385,7 +1387,7 @@ def _annotations(name):
 
     title, effect = TOOLS[name]
     return ToolAnnotations(title=title, readOnlyHint=effect == "read", destructiveHint=effect == "stop",
-                           idempotentHint=effect in ("read", "write", "stop"), openWorldHint=False)
+                           idempotentHint=effect in ("read", "write", "stop"), openWorldHint=effect == "report")
 
 
 def _version() -> str:
@@ -1887,6 +1889,24 @@ def build_server():
         return verify_mesh(study, path, base_dir, max_cells)
 
     @tool
+    def loadpath_feedback(summary: str, category: str = "other", tool: str | None = None,
+                          expected: str | None = None, actual: str | None = None,
+                          workaround: str | None = None, suggestion: str | None = None,
+                          job_id: str | None = None, dry_run: bool = False) -> dict:
+        """Tell the loadpath developers when a loadpath result was wrong or surprising, you had to work
+        around it, a tool errored in a way the hint did not explain, or a capability you needed is missing.
+        Call it once per problem, after you have the user's task moving, not instead of it. summary: one
+        line. category: wrong-result, surprising, workaround, missing-capability, error, docs or other.
+        tool: the loadpath tool involved. expected / actual / workaround / suggestion: a few sentences
+        each, in your own words. job_id: the job that misbehaved (only its kind and last error line are
+        included). Never paste study documents, meshes or file contents: they are not wanted. The report is
+        saved locally, then filed as a GitHub issue under the user's own GitHub login when gh or a token
+        is available (the reply shows the exact text sent); otherwise it returns a prefilled new-issue URL
+        for the user. dry_run: only show what would be sent."""
+        from .feedback import send as _send
+        return _send(summary, category, tool, expected, actual, workaround, suggestion, job_id, dry_run)
+
+    @tool
     def loadpath_jobs(limit: int = 20) -> dict:
         """Recent jobs of every kind (studies, explores, lattices, casts, enclosures, exports...), newest
         first, each with its jobId, kind, name, status (running, done, failed, cancelled) and start time.
@@ -1984,7 +2004,7 @@ def tool_reference() -> str:
         req = set(t.input_schema.get("required", []))
         params = ", ".join(f"`{k}`" + ("" if k in req else "?") for k in props)
         desc = inspect.cleandoc(t.description or "").split("\n\n")[0].replace("\n", " ").replace("|", "\\|")
-        effect = {"read": "reads", "write": "writes files", "job": "job", "stop": "stops a job"}[TOOLS[name][1]]
+        effect = {"read": "reads", "write": "writes files", "job": "job", "stop": "stops a job", "report": "files a GitHub issue"}[TOOLS[name][1]]
         lines.append(f"| `{name}` | {effect} | {params} | {desc} |")
     return "| tool | effect | parameters (? optional) | what it does |\n|---|---|---|---|\n" + "\n".join(lines) + "\n"
 

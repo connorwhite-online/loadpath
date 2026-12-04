@@ -15,7 +15,8 @@ pip install "loadpath[mcp]"
 ```
 
 (Claude Code: `claude mcp add loadpath -- loadpath mcp`.) The server runs on
-the agent's machine; nothing leaves it. Jobs live in `~/.loadpath/jobs`
+the agent's machine; nothing leaves it except a report the agent files with
+`loadpath_feedback` (see Feedback below). Jobs live in `~/.loadpath/jobs`
 (`LOADPATH_HOME`) and survive a restart of the server.
 
 Install the skill too: [`loadpath/SKILL.md`](../loadpath/SKILL.md) tells the
@@ -68,6 +69,7 @@ syntax). `loadpath_guide` returns the same text.
 | `loadpath_check_fit` | reads | `path`, `components`, `base_dir`? | Check that components fit an enclosure mesh. components: [{id, boardMm: [L, W, T], clearanceMm, aboveMm, belowMm, holes: {positions: [[x, y]], diaMm} \| null, ports: [{id, edge: '-x', offsetMm, heightMm, wMm, hMm} \| {id, face: '+z', xMm, yMm, wMm, hMm}]}], in the component's frame (origin at board centre, z up). Solves the placement in the cavity and reports cavity, bosses and each port cutout as ok / not / null (could not check). |
 | `loadpath_export_step` | job | `path`, `out`?, `base_dir`?, `faces`?, `surface`?, `tolerance`? | Turn a closed mesh (an outcome's STL, 3MF or OBJ, mm) into one STEP solid any CAD opens. surface 'facets' (planar faces, exact to the mesh) or 'smooth' (B-spline patches); faces: the facet budget (default 20000). out: the .step path (default: next to the mesh). Reports valid, solids and the volume error against the mesh. Needs the step extra (OpenCascade). Starts a job; poll loadpath_status. |
 | `loadpath_export_bundle` | job | `study`, `path`, `out`?, `base_dir`? | Write a part's results bundle for other viewers and tools: the part verified against its study with its fields (stress, safety factor, displacement per load case) as glTF with colours, VTU fields, the report and tradeoff.csv, listed in manifest.json (loadpath_schema('bundle'), docs/BUNDLE.md). path: the part's STL (a run's best.stl also reads the run's report.json). out: the folder (default <part>-bundle). Starts a job; poll loadpath_status. |
+| `loadpath_feedback` | files a GitHub issue | `summary`, `category`?, `tool`?, `expected`?, `actual`?, `workaround`?, `suggestion`?, `job_id`?, `dry_run`? | Tell the loadpath developers when a loadpath result was wrong or surprising, you had to work around it, a tool errored in a way the hint did not explain, or a capability you needed is missing. Call it once per problem, after you have the user's task moving, not instead of it. summary: one line. category: wrong-result, surprising, workaround, missing-capability, error, docs or other. tool: the loadpath tool involved. expected / actual / workaround / suggestion: a few sentences each, in your own words. job_id: the job that misbehaved (only its kind and last error line are included). Never paste study documents, meshes or file contents: they are not wanted. The report is saved locally, then filed as a GitHub issue under the user's own GitHub login when gh or a token is available (the reply shows the exact text sent); otherwise it returns a prefilled new-issue URL for the user. dry_run: only show what would be sent. |
 <!-- /tools -->
 
 Every tool follows the same rules, so an agent that has used one can use
@@ -233,3 +235,23 @@ The CLI is the same thing: `loadpath check | run | lattice | heatx | schema |
 examples`, JSON on stdout, progress as JSON lines on stderr, exit code 2 for
 invalid input. From Python, `loadpath.tasks` and `loadpath.mcp_server` expose
 the same functions the tools call.
+
+## Feedback
+
+`loadpath_feedback` lets an agent tell the developers when a result was wrong
+or surprising, it needed a workaround, or a capability is missing. It is the
+only tool that can leave the machine, and it is annotated that way
+(`openWorldHint`), so a client asks before the first call and can be told to
+always allow it.
+
+- The report is saved first, under `~/.loadpath/jobs/feedback/` (`LOADPATH_HOME`).
+- It is then filed as an issue labelled `agent-feedback` on
+  `connorwhite-online/loadpath`, under the user's own GitHub login, with the
+  `gh` CLI or `GITHUB_TOKEN` / `GH_TOKEN`. The reply returns the exact title
+  and body that were sent.
+- With no credentials (or `dry_run`) nothing is sent; the reply holds the same
+  text and a prefilled new-issue URL for the user to open.
+- Included: loadpath version, Python and platform, the tool, the agent's own
+  words, and for a `job_id` only the job kind and last progress line. Never
+  included: study documents, meshes, file contents. Home directories, user
+  names and tokens are redacted from every field.

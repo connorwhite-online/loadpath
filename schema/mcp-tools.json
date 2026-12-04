@@ -200,6 +200,22 @@
    "up"
   ]
  },
+ "loadpath_feedback": {
+  "effect": "report",
+  "required": [
+   "summary"
+  ],
+  "optional": [
+   "actual",
+   "category",
+   "dry_run",
+   "expected",
+   "job_id",
+   "suggestion",
+   "tool",
+   "workaround"
+  ]
+ },
  "loadpath_feel": {
   "effect": "job",
   "required": [

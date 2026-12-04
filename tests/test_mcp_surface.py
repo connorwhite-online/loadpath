@@ -45,7 +45,7 @@ def test_annotations_follow_the_effect():
         assert a is not None and a.title == title and t.title == title, name
         assert a.read_only_hint is (effect == "read"), name
         assert a.destructive_hint is (effect == "stop"), name
-        assert a.open_world_hint is False, name
+        assert a.open_world_hint is (effect == "report"), name
 
 
 def test_descriptions_say_enough_and_name_no_vendor():
@@ -180,6 +180,33 @@ def test_orient_job_end_to_end():
         assert info["best"] in ("+z", "-z") and info["orientations"], info
 
 
+def test_feedback_redacts_saves_and_never_sends_on_dry_run():
+    home = os.path.expanduser("~")
+    r = _call("loadpath_feedback", {
+        "summary": f"safety factor wrong for {home}/secret/part.stl", "category": "wrong-result",
+        "tool": "loadpath_start", "actual": f"read {home}/x with token ghp_{'a' * 30}", "dry_run": True})
+    assert r["ok"] and r["sent"] is False and os.path.isfile(r["saved"]), r
+    text = json.dumps(r["issue"]) + r["newIssueUrl"]
+    assert home not in text and "ghp_" not in text and "secret" in text
+    assert r["newIssueUrl"].startswith("https://github.com/connorwhite-online/loadpath/issues/new?")
+    assert "labels=agent-feedback" in r["newIssueUrl"]
+    r = _call("loadpath_feedback", {"summary": "  "})
+    assert r["ok"] is False and "summary" in r["error"]
+
+
+def test_feedback_without_credentials_returns_the_prefilled_url():
+    from loadpath import feedback
+    saved = {k: os.environ.pop(k, None) for k in ("GITHUB_TOKEN", "GH_TOKEN")}
+    real = feedback._file_with_gh
+    feedback._file_with_gh = lambda t, b: (None, "no gh CLI")
+    try:
+        r = feedback.send("missing capability: x", "missing-capability")
+    finally:
+        feedback._file_with_gh = real
+        os.environ.update({k: v for k, v in saved.items() if v})
+    assert r["sent"] is False and "newIssueUrl" in r and "no GITHUB_TOKEN" in r["reason"], r
+
+
 TESTS = [
     test_every_tool_is_in_the_table_and_named_alike,
     test_annotations_follow_the_effect,
@@ -192,6 +219,8 @@ TESTS = [
     test_materials_lists_and_describes,
     test_status_reads_jobs_that_write_their_own_report,
     test_orient_job_end_to_end,
+    test_feedback_redacts_saves_and_never_sends_on_dry_run,
+    test_feedback_without_credentials_returns_the_prefilled_url,
 ]
 
 
