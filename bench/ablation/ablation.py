@@ -204,12 +204,12 @@ def events(path):
     return out
 
 
-def audit(path, tree_files=()):
+def audit(path, rid=""):
     """Files opened, guide/skill calls, leaks, and cost from a stream-json transcript."""
     opened, guide, skills, leaks, cost, turns = set(), [], [], [], None, None
     md = re.compile(r"[\w./-]+\.md\b")
     leak_pats = [r"/home/user/loadpath\b(?!/abl)", r"/home/user/abl/trees", r"/home/user/abl/key", r"/tmp/claude/memory",
-                 r"/mnt/project-files", r"evals/briefs/[\w-]+\.json", r"/home/user/abl/runs/(?!.*own)"]
+                 r"/mnt/project-files", r"evals/briefs/[\w-]+\.json", r"/home/user/abl/runs/(?!" + rid + ")"]
     for ev in events(path):
         if ev.get("type") == "result":
             cost, turns = ev.get("total_cost_usd"), ev.get("num_turns")
@@ -314,7 +314,7 @@ def grade(root, judge_model):
         if not log.exists():
             continue
         g = grade_d(root, rid, judge_model) if meta["task"] == "D" else grade_u(root, rid, judge_model)
-        g["audit"] = audit(log)
+        g["audit"] = audit(log, rid)
         g.update(meta)
         res[rid] = g
         rp.write_text(json.dumps(res, indent=1))
