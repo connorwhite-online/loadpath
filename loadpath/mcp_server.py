@@ -5,8 +5,7 @@ hosted service in between:
 
     {"mcpServers": {"loadpath": {"command": "loadpath", "args": ["mcp"]}}}
 
-Every tool is listed, with its parameters, in docs/agents.md (generated from
-this file: `python -m loadpath.mcp_server --reference`), and
+Every tool is listed, with its parameters, by the server itself (tools/list), and
 schema/mcp-tools.json holds the surface tests/test_mcp_surface.py keeps
 stable: a tool renamed, a parameter dropped or one made required fails it.
 
@@ -1990,25 +1989,6 @@ def serve():
     build_server().run("stdio")
 
 
-def tool_reference() -> str:
-    """docs/agents.md's tool table, from the registered tools."""
-    import asyncio
-    import inspect
-
-    server = build_server()
-    tools = {t.name: t for t in asyncio.run(server.list_tools())}
-    lines = []
-    for name in TOOLS:
-        t = tools[name]
-        props = t.input_schema.get("properties", {})
-        req = set(t.input_schema.get("required", []))
-        params = ", ".join(f"`{k}`" + ("" if k in req else "?") for k in props)
-        desc = inspect.cleandoc(t.description or "").split("\n\n")[0].replace("\n", " ").replace("|", "\\|")
-        effect = {"read": "reads", "write": "writes files", "job": "job", "stop": "stops a job", "report": "files a GitHub issue"}[TOOLS[name][1]]
-        lines.append(f"| `{name}` | {effect} | {params} | {desc} |")
-    return "| tool | effect | parameters (? optional) | what it does |\n|---|---|---|---|\n" + "\n".join(lines) + "\n"
-
-
 def surface() -> dict:
     """The tool surface the tests keep stable: each tool's parameters,
     which are required, and its effect."""
@@ -2024,9 +2004,7 @@ def surface() -> dict:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    if sys.argv[1:] == ["--reference"]:
-        print(tool_reference(), end="")
-    elif sys.argv[1:] == ["--surface"]:
+    if sys.argv[1:] == ["--surface"]:
         print(json.dumps(surface(), indent=1))
     else:
         serve()

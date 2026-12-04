@@ -11,3 +11,5 @@ What no check catches:
 - Never tune on the held-out benchmark (`loadpath/evals/heldout`).
 - A test goes beside the behaviour it covers, small and fast; a new test file also goes in a CI group (`tests/test_ci_groups.py` says how).
 - Say what you assumed, in one line, where the next reader will look (the commit message or the docstring), not in a new doc.
+- Look closely: whole-part renders and safety-factor numbers have missed sawn-off faces and hard creases at bosses; run `render_interfaces` on a delivered part and turn each finding into a metric.
+- After any change to reconstruction or boundaries run the eval suite (`python -m loadpath.evals.run`) and judge on the whole table: a fix that looked right on one part has thinned plates on others.

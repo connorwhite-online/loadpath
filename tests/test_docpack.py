@@ -111,9 +111,9 @@ def test_skill_ships_and_cli_guide_topic():
 
 def test_plugin_skills_match_the_packaged_ones():
     """The Claude Code plugin lists skills/<name>/SKILL.md from the repo root; they are copies of the packaged
-    files (loadpath/SKILL.md, loadpath/skills/*/SKILL.md): edit those, then `cp` here."""
+    files (loadpath/skills/*/SKILL.md): edit those, then `cp` here."""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    pairs = {"loadpath": "loadpath/SKILL.md", "ship-documentation": "loadpath/skills/ship-documentation/SKILL.md"}
+    pairs = {"ship-documentation": "loadpath/skills/ship-documentation/SKILL.md"}
     for name, src in pairs.items():
         assert open(os.path.join(root, "skills", name, "SKILL.md")).read() == open(os.path.join(root, src)).read(), name
     meta = json.load(open(os.path.join(root, ".claude-plugin", "plugin.json")))

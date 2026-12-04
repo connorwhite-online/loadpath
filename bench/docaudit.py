@@ -44,7 +44,7 @@ GEN_OPEN = re.compile(r"<!--[^>]*generated[^>]*-->", re.I)
 
 def tracked(patterns=("*.md",)):
     out = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
-    return [Path(f) for f in out if f.endswith(".md")]
+    return [Path(f) for f in out if f.endswith(".md") and (ROOT / f).exists()]
 
 
 def code_corpus():

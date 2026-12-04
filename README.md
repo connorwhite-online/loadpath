@@ -96,7 +96,7 @@ Parts from the eval suite (15/15 pass on a fresh analysis of the delivered mesh)
 
 - [Everything in detail](docs/CAPABILITIES.md): every feature, speed, case studies, limits, CLI and Python.
 - [Quickstart](docs/quickstart.md) and [tutorials](docs/tutorials/): from install to a checked part.
-- [For agents](docs/agents.md): the MCP tools and workflow. The agent's own guide is [loadpath/SKILL.md](loadpath/SKILL.md).
+- [For agents](docs/agents.md): connecting the MCP server and the loop. The agent's own guide is [loadpath/SKILL.md](loadpath/SKILL.md).
 - [How much to trust it](docs/VALIDATION.md): what each model has been checked against. Results are simulated.
 - [Study reference](loadpath/README.md): every study field and the report.
 

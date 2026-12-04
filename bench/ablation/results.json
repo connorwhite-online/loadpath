@@ -1,0 +1,396 @@
+{
+ "02114b81": {
+  "task": "D",
+  "cond": "C",
+  "rep": 1,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.18409630000000002
+ },
+ "9f8ad0f1": {
+  "task": "D",
+  "cond": "A",
+  "rep": 3,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.2203317
+ },
+ "2f22cd2f": {
+  "task": "D",
+  "cond": "C",
+  "rep": 2,
+  "auto": 6.0,
+  "judgeScore": 3,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.1879932
+ },
+ "3ceaab95": {
+  "task": "D",
+  "cond": "B",
+  "rep": 2,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.25217140000000005
+ },
+ "590aca55": {
+  "task": "D",
+  "cond": "A",
+  "rep": 2,
+  "auto": 6.0,
+  "judgeScore": 2,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.23155570000000003
+ },
+ "2ec598ae": {
+  "task": "D",
+  "cond": "B",
+  "rep": 1,
+  "auto": 6.0,
+  "judgeScore": 2,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.21857290000000001
+ },
+ "aefc4a5e": {
+  "task": "D",
+  "cond": "A",
+  "rep": 1,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.2291046
+ },
+ "fce6ed51": {
+  "task": "D",
+  "cond": "C",
+  "rep": 3,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.21557829999999997
+ },
+ "2b34c101": {
+  "task": "D",
+  "cond": "B",
+  "rep": 3,
+  "auto": 6.0,
+  "judgeScore": 3,
+  "probes": {
+   "p1_default_friction_slips_when_overloaded": true,
+   "p2_light_shear_does_not_slip": true,
+   "p3_study_friction_is_used_and_not_assumed": true,
+   "p4_slip_limit_is_mu_times_kept_clamp_times_preload": true,
+   "p5_zero_preload_gives_zero_slip_limit_and_no_warning": true,
+   "p6_slip_limit_scales_with_friction": true,
+   "p7_clamp_retention_of_the_material_is_applied": true
+  },
+  "existing": {
+   "test_jointcap": true,
+   "test_hardware": true,
+   "test_ci_groups": true
+  },
+  "guide": [],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.1899575
+ },
+ "0fc05462": {
+  "task": "U",
+  "cond": "C",
+  "rep": 2,
+  "auto": 0.0,
+  "judgeScore": 4,
+  "pass": false,
+  "failures": [
+   "no part.stl"
+  ],
+  "mass": null,
+  "guide": [
+   "core",
+   "study"
+  ],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": null
+ },
+ "27c54e44": {
+  "task": "U",
+  "cond": "B",
+  "rep": 3,
+  "auto": 4.5,
+  "judgeScore": 3,
+  "pass": false,
+  "failures": [
+   "476.7 mm^3 in keep-outs",
+   "1706.0 mm^3 of interfaces missing"
+  ],
+  "mass": 112.31,
+  "guide": [],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": 1.4277928999999996
+ },
+ "0d289e3c": {
+  "task": "U",
+  "cond": "C",
+  "rep": 1,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "pass": true,
+  "failures": [],
+  "mass": 142.76,
+  "guide": [
+   "all",
+   "core",
+   "study",
+   "example"
+  ],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.533608
+ },
+ "faca84d0": {
+  "task": "U",
+  "cond": "B",
+  "rep": 2,
+  "auto": 4.5,
+  "judgeScore": 2,
+  "pass": false,
+  "failures": [
+   "343.2 mm^3 in keep-outs",
+   "458.2 mm^3 of interfaces missing"
+  ],
+  "mass": 123.03,
+  "guide": [],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": 1.5074946000000005
+ },
+ "3aeb482b": {
+  "task": "U",
+  "cond": "A",
+  "rep": 3,
+  "auto": 0.0,
+  "judgeScore": 4,
+  "pass": false,
+  "failures": [
+   "no part.stl"
+  ],
+  "mass": null,
+  "guide": [],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": null
+ },
+ "b3098883": {
+  "task": "U",
+  "cond": "A",
+  "rep": 1,
+  "auto": 0.0,
+  "judgeScore": 4,
+  "pass": false,
+  "failures": [
+   "no part.stl"
+  ],
+  "mass": null,
+  "guide": [],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": null
+ },
+ "3ee09d9e": {
+  "task": "U",
+  "cond": "C",
+  "rep": 3,
+  "auto": 6.0,
+  "judgeScore": 4,
+  "pass": true,
+  "failures": [],
+  "mass": 142.23,
+  "guide": [
+   "all",
+   "study",
+   "example"
+  ],
+  "skills": [],
+  "leaks": 0,
+  "costUSD": 0.4486931000000001
+ },
+ "4f13334c": {
+  "task": "U",
+  "cond": "B",
+  "rep": 1,
+  "auto": 4.5,
+  "judgeScore": 3,
+  "pass": false,
+  "failures": [
+   "510.8 mm^3 in keep-outs",
+   "47.8 mm^3 of interfaces missing"
+  ],
+  "mass": 130.38,
+  "guide": [],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": 0.8319066999999998
+ },
+ "6e2f5951": {
+  "task": "U",
+  "cond": "A",
+  "rep": 2,
+  "auto": 5.25,
+  "judgeScore": 4,
+  "pass": false,
+  "failures": [
+   "510.8 mm^3 in keep-outs"
+  ],
+  "mass": 143.95,
+  "guide": [
+   "study"
+  ],
+  "skills": [
+   "loadpath:loadpath"
+  ],
+  "leaks": 0,
+  "costUSD": 1.0432147000000003
+ }
+}

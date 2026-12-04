@@ -99,14 +99,6 @@ def test_surface_matches_the_published_file():
                          "python -m loadpath.mcp_server --surface > schema/mcp-tools.json")
 
 
-def test_docs_table_is_current():
-    text = (ROOT / "docs" / "agents.md").read_text()
-    m = re.search(r"<!-- tools:.*?-->\n(.*?)<!-- /tools -->", text, re.S)
-    assert m, "docs/agents.md lost its generated tool table"
-    assert m.group(1) == mcp_server.tool_reference(), \
-        "docs/agents.md's tool table is stale: replace it with `python -m loadpath.mcp_server --reference`"
-
-
 def test_errors_come_back_as_ok_false_with_the_tool():
     missing = "/nonexistent/part.stl"
     for name, args in (("loadpath_cast", {"path": missing}), ("loadpath_slipcast", {"path": missing}),
@@ -214,7 +206,6 @@ TESTS = [
     test_every_parameter_is_typed,
     test_file_inputs_are_called_path,
     test_surface_matches_the_published_file,
-    test_docs_table_is_current,
     test_errors_come_back_as_ok_false_with_the_tool,
     test_materials_lists_and_describes,
     test_status_reads_jobs_that_write_their_own_report,

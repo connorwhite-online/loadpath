@@ -25,7 +25,7 @@ docaudit = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(docaudit)
 
 # bytes: what an agent reads at the start of a session or through loadpath_guide
-BUDGET = {"README.md": 8_000, "loadpath/CONTEXT.md": 8_000}
+BUDGET = {"README.md": 8_000, "AGENTS.md": 3_000}
 
 
 def test_no_stale_claims():
