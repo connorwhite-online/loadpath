@@ -141,6 +141,12 @@ def make_room() -> bool:
 def factor_budget(share: float | None = None) -> float | None:
     """Bytes one factor may hold: `share` (FACTOR_SHARE by default) of the
     memory free now (None where that cannot be read)."""
+    forced = os.environ.get("LOADPATH_FACTOR_BUDGET_GB")
+    if forced:
+        try:
+            return float(forced) * 1e9      # (measuring a factor's real footprint)
+        except ValueError:
+            pass
     try:
         from .study import _available_bytes
 
