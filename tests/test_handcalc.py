@@ -52,6 +52,19 @@ def test_section_stress_is_m_c_over_i_plus_n_over_a():
     assert abs(r3[0] - (30 / (B * H) + 60 / Z)) / r3[0] < 0.03, r3
 
 
+def test_mesh_section_matches_a_sphere_and_stays_cheap():
+    # a 20k-face sphere of radius 30 pulled sideways at its pole: at the cut 24 mm from the support the section
+    # is a disc of radius 18, M = 10 * 54, sigma = M r / (pi r^4 / 4). trimesh's contains() ran an 80k-face
+    # mesh of this kind out of memory; the plane slice does it in well under a second.
+    import time
+    m = trimesh.creation.icosphere(subdivisions=5, radius=30)
+    t0 = time.time()
+    r = handcalc._cuts(handcalc.MeshSection(m), [-30, 0, 0], [30, 0, 0], [0, 0, -10], None, 40.0, 80)
+    assert time.time() - t0 < 5.0
+    want = 540.0 * 18 / (np.pi * 18 ** 4 / 4)
+    assert abs(r["peak"] - want) / want < 0.04 and abs(r["area"] - np.pi * 324) / (np.pi * 324) < 0.04, (r, want)
+
+
 def test_statics_closure_flags_a_load_that_did_not_act():
     s = study_from_dict(CANTILEVER)
     ok = [{"support": "supports[0]", "cases": [{"name": "tip", "force": [0, 0, -10.0]}]}]

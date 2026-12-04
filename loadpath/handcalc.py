@@ -65,6 +65,53 @@ def _basis(a):
     return a, u, v
 
 
+class MeshSection:
+    """The cut of a closed triangle mesh by a plane, as a point test. Not
+    trimesh's `contains` (a ray cast per point against every face: 80k faces
+    took more memory than a CI runner has): the plane's intersection with
+    the faces is a set of segments, and a point is inside when a ray in the
+    plane crosses them an odd number of times."""
+
+    def __init__(self, mesh):
+        self.v = np.asarray(mesh.vertices, float)
+        self.f = np.asarray(mesh.faces, int)
+
+    def plane(self, centre, a, u, v):
+        c = np.asarray(centre, float)
+        d = (self.v - c) @ a
+        df = d[self.f]
+        pos = df > 0
+        mixed = pos.any(1) & ~pos.all(1)
+        f, dfm, pm = self.f[mixed], df[mixed], pos[mixed]
+        if not len(f):
+            return lambda pts: np.zeros(len(pts), bool)
+        one = pm.sum(1) == 1
+        lone = np.where(one, pm.argmax(1), (~pm).argmax(1))      # the vertex alone on its side
+        r = np.arange(len(f))
+        i = f[r, lone]
+        j = f[r, (lone + 1) % 3]
+        k = f[r, (lone + 2) % 3]
+        di = d[i]
+        ta = (di / (di - d[j]))[:, None]
+        tb = (di / (di - d[k]))[:, None]
+        pa = self.v[i] + ta * (self.v[j] - self.v[i]) - c
+        pb = self.v[i] + tb * (self.v[k] - self.v[i]) - c
+        u0, v0, u1, v1 = pa @ u, pa @ v, pb @ u, pb @ v
+
+        def inside(pts):
+            q = np.asarray(pts, float) - c
+            pu, pv = q @ u, q @ v
+            out = np.zeros(len(pts), bool)
+            for s in range(0, len(pts), 256):
+                a_, b_ = pu[s:s + 256, None], pv[s:s + 256, None]
+                strad = (v0 > b_) != (v1 > b_)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    x = u0 + (b_ - v0) * (u1 - u0) / (v1 - v0)
+                out[s:s + 256] = ((strad & (x > a_)).sum(1) % 2) == 1
+            return out
+        return inside
+
+
 def section_stress(contains, centre, a, force, load_pt, moment=None, half=None, n=96):
     """(peak |sigma| MPa, area mm^2, depth mm) at the cut through `centre`
     perpendicular to `a` of the solid `contains` (points (m, 3) -> bool),
@@ -73,11 +120,13 @@ def section_stress(contains, centre, a, force, load_pt, moment=None, half=None, 
     there. `half`: half-width (mm) of the square grid laid on the cut."""
     a, u, v = _basis(a)
 
+    test = contains.plane(centre, a, u, v) if hasattr(contains, "plane") else contains
+
     def laid(g0, g1, g2, g3):
         gu, gv = np.linspace(g0, g1, n), np.linspace(g2, g3, n)
         U, V = np.meshgrid(gu, gv, indexing="ij")
         pts = np.asarray(centre, float) + U.reshape(-1, 1) * u + V.reshape(-1, 1) * v
-        return U, V, np.asarray(contains(pts), bool), (gu[1] - gu[0], gv[1] - gv[0])
+        return U, V, np.asarray(test(pts), bool), (gu[1] - gu[0], gv[1] - gv[0])
 
     U, V, inside, (hu, hv) = laid(-half, half, -half, half)
     if not inside.any():
@@ -224,7 +273,7 @@ def beam(study, mesh, reactions, cases):
         if got is None or res is None:
             continue
         ld, L, S = got
-        r = _cuts(lambda p: mesh.contains(p), S, L, ld.force, ld.moment if np.any(ld.moment) else None, half, 80)
+        r = _cuts(MeshSection(mesh), S, L, ld.force, ld.moment if np.any(ld.moment) else None, half, 80)
         if r is None or r["lever"] < SLENDER * r["depth"]:
             continue
         fe = float(res["peakStress"])
@@ -286,7 +335,7 @@ def handcalc_rows(study, mesh, reactions, cases):
                              "summary missed; check where each region sits before trusting the safety factor")
     try:
         bm = beam(study, mesh, reactions, cases)
-    except (ValueError, TypeError, IndexError, RuntimeError):
+    except (ValueError, TypeError, IndexError, RuntimeError, MemoryError):
         bm = []
     if bm:
         out["beam"] = bm

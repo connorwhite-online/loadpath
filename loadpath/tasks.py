@@ -178,7 +178,7 @@ def _envelope_warnings(s) -> list[str]:
     from .handcalc import envelope
     try:
         rows = envelope(s)
-    except (ValueError, TypeError, IndexError, RuntimeError):
+    except (ValueError, TypeError, IndexError, RuntimeError, MemoryError):
         return []
     return [f"load case {r['case']!r}: even the whole design space as a solid bar reads {r['solidPeak']:.3g} MPa "
             f"at its worst cut over a {r['lever']:.0f} mm lever, against {r['allowable']:.3g} MPa the material allows "
