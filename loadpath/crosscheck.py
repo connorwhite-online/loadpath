@@ -1366,10 +1366,11 @@ def _seated_factor(k, exact, n_tets):
     factor is 10 s and the hundred solves 30 s."""
     import scipy.sparse as sp
 
+    from . import macfactor
     from .nonlinear import _have_pardiso, _Pardiso
     from .study import _available_bytes
 
-    if not _have_pardiso() or os.environ.get("LOADPATH_TET_SEATED", "") == "cg":
+    if not (_have_pardiso() or macfactor.usable()) or os.environ.get("LOADPATH_TET_SEATED", "") == "cg":
         return None
     lumped, rows, lr_k = exact
     room = memory_budget() - _BYTES_PER_TET * n_tets
@@ -1380,7 +1381,7 @@ def _seated_factor(k, exact, n_tets):
         return None
     a = (k - lumped + rows.T @ sp.diags(lr_k) @ rows).tocsr()
     try:
-        return _Pardiso(a, budget=room)
+        return _Pardiso(a, budget=room) if _have_pardiso() else macfactor.factor(a, budget=room)
     except (MemoryError, RuntimeError):
         return None
 
@@ -1415,10 +1416,11 @@ def _coarse_factor(a1, n_tets):
     in the tet solve's memory_budget (the machine's, so the choice, and the
     answer's last digits, are the same run to run) or in what is free now.
     Upper arm: 311k dofs, 1.3 GB, 3 s; AMG's setup took 16 s."""
+    from . import macfactor
     from .nonlinear import _have_pardiso, _Pardiso
     from .study import _available_bytes
 
-    if not _have_pardiso() or os.environ.get("LOADPATH_TET_COARSE", "") == "amg":
+    if not (_have_pardiso() or macfactor.usable()) or os.environ.get("LOADPATH_TET_COARSE", "") == "amg":
         return None
     room = memory_budget() - _CG_BYTES_PER_TET * n_tets
     free = _available_bytes()
@@ -1431,7 +1433,7 @@ def _coarse_factor(a1, n_tets):
         # single precision where double does not fit: half the factor's
         # numbers, and a preconditioner's solve needs no more digits
         try:
-            fac = _Pardiso(a1, budget=room, single=single)
+            fac = _Pardiso(a1, budget=room, single=single) if _have_pardiso() else macfactor.factor(a1, budget=room)
             break
         except MemoryError:
             continue

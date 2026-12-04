@@ -54,6 +54,14 @@ def _factor(k: sp.csr_matrix, node_ijk=None):
     nodes the dofs belong to; nonlinear._splu). Returns (solve, release)."""
     from .nonlinear import _Pardiso, _have_pardiso, _splu
 
+    from . import macfactor
+
+    if not _have_pardiso() and macfactor.usable():
+        try:
+            fac = macfactor.factor(k)
+            return fac.solve, fac.close
+        except RuntimeError:
+            pass
     if not _have_pardiso():
         lu = _splu(k, node_ijk)
         return lu.solve, None

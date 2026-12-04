@@ -79,3 +79,12 @@ Mac: SuperLU then AMG-CG) samples at 85% in `fem.Solver.solve_many` AMG-CG insid
 direct (up to 450k dofs). Accelerate's 8.4 s at 144k dofs (M1) against PARDISO's 6.5 s (cloud)
 says the same sizes fit: set to (110k, 300k, rescue 450k), with a memory guard of 10 kB/dof
 against 60% of the free memory (no analysis-first size query in macldlt).
+
+## Step 6: Accelerate at the other PARDISO-only sites (Apple Silicon)
+
+The iMac's whole arm-link run took 3240 s, 2740 s of it in the voxel confirm (and the tet
+cross-check's seated/coarse factors and the buckling block solves, all gated on pypardiso, fell to
+AMG-CG / SuperLU). `macfactor.factor` now stands in for `_Pardiso` at crosscheck._seated_factor,
+crosscheck._coarse_factor and bucklingopt._factor where macldlt is installed (memory guess
+10 kB/dof against the same budget). Same factorization of the same matrix, so no design changes
+expected; timing and design A/B on the iMac pending.

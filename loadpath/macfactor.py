@@ -51,6 +51,10 @@ class Accelerate:
                     last = exc
         raise RuntimeError(f"Accelerate LDL^T failed: {last}")
 
+    def close(self):
+        """(Nothing to hand back: the factor goes with the object.)"""
+        self._s = None
+
     def solve(self, b):
         b = np.asarray(b, float)
         # macldlt 0.0.1 traps the whole process on a 2-D right-hand side of one column
@@ -61,6 +65,25 @@ class Accelerate:
             if b.ndim == 2:
                 return np.asarray(self._s.solve(np.asfortranarray(b))).reshape(b.shape)
             return np.asarray(self._s.solve(np.ascontiguousarray(b))).reshape(b.shape)
+
+
+BYTES_PER_DOF = 10_000     # what a factor of a solid block's dofs may take (13 kB a dof there)
+
+
+def usable() -> bool:
+    import os
+
+    return not os.environ.get("LOADPATH_NO_ACCELERATE") and Accelerate.available()
+
+
+def factor(k, budget=None, **_):
+    """An Accelerate factor of k: PARDISO's stand-in at the sites that take
+    `_Pardiso(k, budget=...)` (the tet cross-check's seated and coarse factors, the
+    buckling block solves). MemoryError where the guess of its bytes passes `budget`
+    (macldlt has no analysis-first size query to ask)."""
+    if budget is not None and BYTES_PER_DOF * k.shape[0] > budget:
+        raise MemoryError(f"an Accelerate factor of {k.shape[0]} dofs may pass {budget / 1e9:.1f} GB")
+    return Accelerate(k)
 
 
 CLASSES = {"accelerate": Accelerate}
