@@ -42,6 +42,9 @@ Repository = "https://github.com/connorwhite-online/loadpath"
 Issues = "https://github.com/connorwhite-online/loadpath/issues"
 
 [project.optional-dependencies]
+# embreex makes trimesh use Embree for its own ray queries, which moves the support-area numbers
+# (tests/test_brief_kinds_lattice.py), so it is not part of `render`: only loadpath.fastrender wants it
+raytrace = ["embreex>=2.17", "scipy"]
 render = ["matplotlib>=3.8", "shapely>=2.0", "fast_simplification>=0.1"]   # shapely: render_interfaces slices meshes; fast_simplification: decimation for renders and viewers
 mcp = ["mcp>=2.0", "matplotlib>=3.8", "shapely>=2.0"]
 # torch runs the large-grid multigrid solve (mg.py) on a GPU: CUDA, or Metal

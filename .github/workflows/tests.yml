@@ -231,6 +231,20 @@ jobs:
       - run: npm install -g playwright@1.64.1 && npx playwright install --with-deps chromium
       - run: NODE_PATH="$(npm root -g)" python tests/test_editor.py
 
+  # loadpath.fastrender (Embree ray-traced renders): its own job, since embreex
+  # switches trimesh's ray backend for every test that shares the install
+  fastrender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[raytrace]" pillow
+      - run: python tests/test_fastrender.py
+
   # Every commit on main gets a finished verdict, also one whose own run was
   # replaced while queued: the status "tests / verdict" on each commit since
   # the head of the last run that finished, set to this run's result (this
@@ -238,7 +252,7 @@ jobs:
   # ran at; which of the covered commits broke it is for the reader to find.
   verdict:
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [tests, macos-workqueue, tutorials, editor]
+    needs: [tests, macos-workqueue, tutorials, editor, fastrender]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
