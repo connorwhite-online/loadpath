@@ -606,18 +606,24 @@ def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[
                 f"more depth along the load where it bends: bending stiffness goes with the cube of the "
                 f"depth, so {k ** (1 / 3):.2f}x the depth), or a limit of {w['deflection'] * 1.1:.2g} mm")
     if g.safety_factor is not None and cases:
-        w = min(cases, key=lambda c: c.get("safetyFactor") if c.get("safetyFactor") is not None else np.inf)
+        # each case against its own required factor (loadCases[].safetyFactor;
+        # case_factor scales a reading to the goal's), the worst ratio first
+        def _ratio(c):
+            v = c.get("safetyFactor")
+            return v * study.case_factor(c.get("name", "")) if v is not None else np.inf
+        w = min(cases, key=_ratio)
         sf = w.get("safetyFactor")
-        if sf is not None and sf < g.safety_factor:
+        need = g.safety_factor / study.case_factor(w.get("name", ""))
+        if sf is not None and sf < need:
             at = w.get("peakAt")
             near = _nearest_region(study, at) if at is not None else None
             where = (f", its peak at {[round(float(v), 1) for v in at]}" + (f" by {near}" if near else "")) if at \
                 else ""
-            hard = sf < 0.9 * g.safety_factor
+            hard = sf < 0.9 * need
             out = out or hard
             parts.append(
-                f"reads safety factor {sf:.2f} in case {w['name']!r} against the {g.safety_factor:g} asked"
-                f"{where}: as drawn, this envelope and material carry {sf / g.safety_factor:.0%} of that "
+                f"reads safety factor {sf:.2f} in case {w['name']!r} against the {need:g} asked"
+                f"{where}: as drawn, this envelope and material carry {sf / need:.0%} of that "
                 "load at the factor asked"
                 + ((". More material cannot help, there is none left to add: "
                     + (_square_edge_note(study, at, pitch) or "")
@@ -625,8 +631,8 @@ def bound_note(study: Study, report: dict, pitch: float | None = None) -> tuple[
                       "the peak is (a thicker section, a larger radius at a keep-out's corner, a wider ring). "
                       # how much: a section's stress goes with 1 / depth^2 where it bends and with
                       # 1 / area where it is pulled or sheared, so the two bracket what it needs
-                      f"For the section there to carry it as it stands it needs {(g.safety_factor / sf) ** 0.5:.2g}x "
-                      f"the depth along the load if it bends, {g.safety_factor / sf:.2g}x the area if it is "
+                      f"For the section there to carry it as it stands it needs {(need / sf) ** 0.5:.2g}x "
+                      f"the depth along the load if it bends, {need / sf:.2g}x the area if it is "
                       "pulled or sheared")
                    if hard else ", inside what two readings of one part differ by"))
     if not parts:

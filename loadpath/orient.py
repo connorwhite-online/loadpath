@@ -531,7 +531,10 @@ def settle_supports(study, result, rerun, on_progress=None, candidates=None, sho
             c_free = _delivered_cost(study, o, free_proc)
             c_self = _delivered_cost(study, other.outcomes[other.best], other.study.process)
             note["delivered"] = {"onSupports": round(c_free, 2), "selfSupporting": round(c_self, 2)}
-            if c_self < c_free:
+            # a cheaper outcome that failed (two pieces, SF 0, a load on no
+            # material) is not delivered over one that passed or read at all
+            so = other.outcomes[other.best]
+            if c_self < c_free and (bool(getattr(so, "passes", None)) or not bool(getattr(o, "passes", None))):
                 keep = other
     note["chosen"] = "self-supporting" if keep.study.process.overhangs else "on supports"
     # (under its own key: "supports" is the study's own list of where it is held)

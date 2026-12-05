@@ -152,6 +152,49 @@ def test_bound_note_says_what_the_envelope_can_do():
     assert out and "2 separate pieces" in note and "meets the goal" not in note, note
 
 
+def test_bound_note_holds_each_case_to_its_own_safety_factor():
+    """A crash case that asks 0.5 reads 0.52: that is meeting its own factor,
+    not 26% of the goal's (SO-ARM102 gripper, 2026-12-04)."""
+    raw = _clamp(29)
+    s = study_from_dict({**raw, "goal": {"safetyFactor": 2.0}})
+    s = study_from_dict({**raw, "goal": {"safetyFactor": 2.0},
+                         "loadCases": [{**raw["loadCases"][0], "name": "crash", "safetyFactor": 0.5}]})
+    case = {"name": "crash", "safetyFactor": 0.52, "deflection": 0.1, "peakAt": [-24.0, 0.0, 4.0]}
+    note, out = bound_note(s, {"mass": 20.0, "cases": [case], "margin": 1.04})
+    assert not out and "meets the goal" in note, note
+    case = {"name": "crash", "safetyFactor": 0.30, "deflection": 0.1, "peakAt": [-24.0, 0.0, 4.0]}
+    note, out = bound_note(s, {"mass": 20.0, "cases": [case], "margin": 0.6})
+    assert out and "against the 0.5 asked" in note, note
+
+
+def test_a_failed_cheaper_outcome_is_not_delivered_over_a_passing_one():
+    """The support-free re-run's two-piece SF 0 part (23 g) beat a verified
+    32 g one on cost alone and was delivered under the run's name."""
+    import copy
+    from types import SimpleNamespace as NS
+
+    from loadpath import orient
+
+    st = study_from_dict(_clamp(29))
+    good = NS(volume_fraction=0.2, mesh=None, passes=True)
+    bad = NS(volume_fraction=0.1, mesh=None, passes=False)
+    res = NS(study=st, best=0, outcomes=[good])
+    real, real_cost = orient.choose_build_direction, orient._delivered_cost
+    try:
+        rows = [{"direction": "+y", "overhangs": True, "designed": True, "makeCost": 9.0, "safetyFactor": 1.25},
+                {"direction": "+y", "overhangs": False, "designed": True, "makeCost": 12.0}]
+        orient.choose_build_direction = lambda *a, **k: {"candidates": rows, "study": st}
+        orient._delivered_cost = lambda study, o, proc: 5.0 if o is bad else 12.0
+        other = NS(best=0, outcomes=[bad], study=st)
+        out = orient.settle_supports(st, copy.copy(res), lambda s2: other)
+        assert out is not other
+        bad.passes = True
+        out = orient.settle_supports(st, copy.copy(res), lambda s2: other)
+        assert out is other
+    finally:
+        orient.choose_build_direction, orient._delivered_cost = real, real_cost
+
+
 def test_a_part_in_pieces_gets_more_material_once():
     """More material joins a loose pad. It does not join two straps that
     each carry their own load: the second fuller part in pieces ends it."""
