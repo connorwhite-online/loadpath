@@ -46,7 +46,21 @@ def test_mesh_colour_is_used():
     assert r > g + 40 and r > b + 40
 
 
+def test_camera_override_background_and_repeatability():
+    import trimesh
+
+    if not available():
+        return
+    box = trimesh.creation.box((10, 10, 10))
+    kw = dict(background=(0.1, 0.2, 0.4), camera=((40, -40, 30), (0, 0, 0), (0, 0, 1)))
+    a, b = _img(box, **kw), _img(box, **kw)
+    assert (a == b).all()                         # fixed seed: no frame-to-frame shimmer
+    assert abs(a[0, 0] - np.array([25.5, 51, 102])).max() < 3   # the corner is the background colour
+    assert a[90, 160].min() > 60                  # and the box is in the middle of the frame
+
+
 if __name__ == "__main__":
     test_box_is_framed_lit_and_grounded()
     test_mesh_colour_is_used()
+    test_camera_override_background_and_repeatability()
     print("ok")
