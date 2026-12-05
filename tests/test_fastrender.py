@@ -59,8 +59,36 @@ def test_camera_override_background_and_repeatability():
     assert a[90, 160].min() > 60                  # and the box is in the middle of the frame
 
 
+def test_docpack_hero_is_rendered_in_process():
+    import tempfile
+
+    import trimesh
+    from PIL import Image
+
+    from loadpath import docpack as d
+
+    if not available():
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, size, at in (("base", (60, 40, 10), (0, 0, 0)), ("servo", (20, 12, 25), (0, 0, 17.5))):
+            b = trimesh.creation.box(size)
+            b.apply_translation(at)
+            b.export(os.path.join(tmp, name + ".stl"))
+        m = d.load({"name": "Toy", "parts": [
+            {"id": "base", "kind": "printed", "mesh": "base.stl"},
+            {"id": "servo", "kind": "purchased", "mesh": "servo.stl"},
+            {"id": "m3", "kind": "fastener"}]}, tmp)
+        png = d.hero_render(m, os.path.join(tmp, "out"), stats=["9.0 g", "SF 2.95"], size=(480, 270), quality="preview")
+        im = Image.open(png)
+        assert im.size == (480, 270)
+        a = np.asarray(im.convert("RGB")).astype(int)
+        assert (a.sum(2) < 3 * 245).mean() > 0.05          # the parts are in the frame
+        assert a[-30:, -80:].min() < 100                    # the stats plate sits lower right
+
+
 if __name__ == "__main__":
     test_box_is_framed_lit_and_grounded()
     test_mesh_colour_is_used()
     test_camera_override_background_and_repeatability()
+    test_docpack_hero_is_rendered_in_process()
     print("ok")

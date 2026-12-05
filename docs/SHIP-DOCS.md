@@ -9,7 +9,8 @@ prints it. The manifest fields are documented in `loadpath/docpack.py`.
 ```
 loadpath docpack arm.docs.json --check          # errors and warnings only
 loadpath docpack arm.docs.json --out docs-out   # BOM, steps/, guide.html(+pdf), wiring.svg, closeups/, hero.py
-blender -b -P docs-out/hero.py                  # Cycles 16:9
+blender -b -P docs-out/hero.py                  # Cycles 16:9 (optional; needs Blender)
+# with `pip install loadpath[raytrace]` docpack also writes hero.png itself: in-process ray tracer, ~3 s at 4K (docpack.hero_render)
 loadpath docpack arm.docs.json --out docs-out --stats "9.0 g,SF 2.95,PET-CF"   # stats lower right -> hero.png
 ```
 
