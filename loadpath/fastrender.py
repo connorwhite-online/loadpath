@@ -74,8 +74,10 @@ def _vertex_normals(V, F):
 
 
 def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="final", ao_samples=None, shadow_samples=None,
-           ground=True, background=(1.0, 1.0, 1.0), threads=None, seed=0, stride=None):
-    """Render `meshes` (a trimesh, or a list of (trimesh, rgb)) to `path`. Returns the path. `quality`: "preview"
+           ground=True, background=(1.0, 1.0, 1.0), threads=None, seed=0, stride=None, camera=None):
+    """Render `meshes` (a trimesh, or a list of (trimesh, rgb)) to `path`. Returns the path. `camera=(eye, target, up)` overrides the auto-fit view (`view` and the fit are then ignored). `seed` fixes
+    the sampling noise: the same scene and seed give the same image, and a pixel keeps its sample pattern from
+    frame to frame. `background` is any RGB in 0-1. `quality`: "preview"
     (4 AO + 2 shadow rays) or "final" (12 + 6). AO and the key shadow are traced on every `stride`-th pixel
     each way (preview 3, final 2, one less below 2 Mpx) and spread edge-aware."""
     _gbuffer, _shade = _kernels()
@@ -93,7 +95,14 @@ def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="f
     mc.TriangleMesh(scene, V.astype(np.float32), F)
     lo, hi = V.min(0), V.max(0)
     rad = float(np.linalg.norm(hi - lo)) / 2
-    d, r, u = _basis(view)
+    if camera is not None:           # (eye, target, up): replaces the auto-fit view
+        e_, tg_, up_ = (np.asarray(x, float) for x in camera)
+        d = (e_ - tg_) / np.linalg.norm(e_ - tg_)
+        r = np.cross(up_, d)
+        r /= np.linalg.norm(r)
+        u = np.cross(d, r)
+    else:
+        d, r, u = _basis(view)
     # ground: a plane at the lowest point, big enough to catch the shadow; its own triangles join the BVH
     zg = lo[2] - 1e-3 * rad
     if ground:
@@ -112,6 +121,8 @@ def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="f
     z = pd - zc
     dist = float(np.max(np.maximum(1.06 * np.abs(pr - cx) / (t * asp) + z, 1.06 * np.abs(pu - cy) / t + z)))
     eye = (cx * r + cy * u + zc * d) + dist * d
+    if camera is not None:
+        eye = e_
 
     def parallel(fn, n):
         edges = np.linspace(0, n, threads + 1).astype(int)
