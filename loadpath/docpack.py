@@ -58,7 +58,7 @@ import tempfile
 import numpy as np
 
 __all__ = ["load", "check", "bom", "steps", "wiring_svg", "wiring_table", "guide_html", "guide_pdf", "closeups",
-           "blender_script", "overlay_stats", "from_kicad_netlist", "parts_from_index", "write_all"]
+           "blender_script", "hero_render", "overlay_stats", "from_kicad_netlist", "parts_from_index", "write_all"]
 
 KINDS = ("printed", "purchased", "fastener", "electronic")
 LINK_KINDS = {"power": "#d6402c", "gnd": "#222222", "bus": "#2a6fdb", "data": "#2e9d57", "signal": "#e0a020"}
@@ -1047,6 +1047,31 @@ def blender_script(m, out_dir: str, samples: int = 96, only: list | None = None)
     return path
 
 
+def hero_render(m, out_dir: str, stats: list | None = None, size=(3840, 2160), only: list | None = None,
+                quality: str = "final", view=(24, -58)) -> str | None:
+    """out_dir/hero.png: the whole assembly (printed parts clay, purchased dark, fasteners left out as in
+    blender_script) rendered in process by loadpath.fastrender (Embree: ambient occlusion, soft shadow,
+    ground shadow; ~3 s at 4K, no Blender or browser), stats lower right when `stats` is given
+    (overlay_stats). None when embreex is not installed (`pip install loadpath[raytrace]`) or there is no mesh.
+    Not the Cycles look: a white studio, not Blender's grey world."""
+    from . import fastrender
+
+    if not fastrender.available():
+        return None
+    items = []
+    for p in m["parts"]:
+        mesh = mesh_of(m, p)
+        if mesh is None or p.get("kind") == "fastener" or (only and p["id"] not in only):
+            continue
+        items.append((mesh, CLAY if p.get("kind") == "printed" else PURCHASED))
+    if not items:
+        return None
+    os.makedirs(out_dir, exist_ok=True)
+    out = os.path.join(out_dir, "hero.png")
+    fastrender.render(items, out, size=size, view=view, quality=quality)
+    return overlay_stats(out, stats, out) if stats else out
+
+
 def overlay_stats(png: str, lines: list, out: str | None = None) -> str:
     """Stats lower right on a render (right-aligned, white text over a soft dark
     plate), e.g. ["9.0 g", "SF 2.95", "PET-CF"]."""
@@ -1104,4 +1129,6 @@ def write_all(m, out_dir: str, render: bool = True, backend="auto", pdf: bool = 
         wrote["closeups"] = closeups(m, out_dir, backend=backend)
     if any(mesh_of(m, p) is not None for p in m["parts"]):
         wrote["hero.py"] = blender_script(m, out_dir)
+        if render and hero_render(m, out_dir, quality="preview"):
+            wrote["hero.png"] = os.path.join(out_dir, "hero.png")
     return wrote
