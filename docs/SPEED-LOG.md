@@ -163,3 +163,22 @@ Image check against the previous version, same scene: mean abs difference 1.1/25
 more than 12, on silhouette edges); preview against final 1.2/255.
 Assumed: the shadow and AO are smooth enough across a surface for the 3x3 normal/depth-weighted spread
 (true for clay; a texture with sharp shadow detail would need stride 1).
+
+### fastrender against Cycles, and the GPU question (4K, 3840x2160, part of 4,008 faces, warm)
+
+| renderer | cloud (4 CPU cores) | iMac M1 (8 cores, 8-core GPU) |
+| --- | --- | --- |
+| three.js clay, no AO/shadow | 1.5-1.6 s | not run |
+| fastrender preview | 1.6 s | 1.06 s |
+| fastrender final | 2.6-3.0 s | 1.58 s |
+| Cycles, 16 spp + denoise | 150 s (CPU) | 48 s (Metal, GPU only) |
+| Cycles, 64 spp + denoise | 496 s (CPU) | 115 s (Metal) |
+
+First calls: fastrender 3.4 s on the iMac (numba compile); Cycles 165 s (Metal kernel compile).
+Reading: fastrender final is ~30x faster than Cycles-Metal at 16 spp and ~70x at 64 spp on the same Mac, and
+~50x faster than Cycles-CPU at 16 spp in the cloud. A Metal backend for fastrender would chase a 1.6 s frame whose
+cost is already split between Embree rays, a Python/numba pass and the PNG write, so it is not built. The GPU only
+pays for Cycles finals, which need Blender and ~1-2 min at 4K.
+Caveat: the Cycles scenes here are not look-matched (smooth shading of every edge streaks flat faces, grey world
+background, framing crops the part); only the times compare. Look matching (tone, lights, background) is next.
+The iMac was not idle (load 4-10); 4,008 faces says nothing about scaling to large meshes.

@@ -108,7 +108,9 @@ jobs:
           # them these files skip or fail to import
           - group: step            # ~16 min there (build 6)
             extras: ",step,surface"
-            pip: build123d
+            # TODO: 0.14.0 breaks tests/test_jointcad.py::test_hinge_solids (outer/inner hinge solids now
+            # intersect); pinned below it until jointcad is fixed for 0.14 (issue: see PR 42)
+            pip: '"build123d<0.14"'
             files: >-
               tests/test_cadimport.py tests/test_latticestep.py tests/test_sharp.py tests/test_fit.py
               tests/test_subd.py tests/test_subdedit.py tests/test_build.py tests/test_surfacing.py
