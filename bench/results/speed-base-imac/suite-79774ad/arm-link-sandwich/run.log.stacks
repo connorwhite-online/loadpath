@@ -1,0 +1,186 @@
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/macfactor.py", line 48 in __init__
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/direct.py", line 253 in _factor
+  File "~/Documents/GitHub/loadpath/loadpath/direct.py", line 277 in solve_many
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1122 in _memo_solve
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1027 in _solve_cut_direct
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1058 in _solve_cut
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1758 in _solve_grid
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2355 in inner
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2313 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/insert.py", line 345 in compliance
+  File "~/Documents/GitHub/loadpath/loadpath/insert.py", line 413 in redistribute
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2313 in rings
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2356 in solve
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2487 in _verify_part
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2045 in verify_part
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2282 in _analyze
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2213 in _samples
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 383 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1869 in _resource
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 383 in _local_ok
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 338 in supported
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 460 in node
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 454 in val
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 474 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 496 in _emit
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 467 in node
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 879 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 1001 in compile_graph
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1829 in _compiled
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1810 in evaluate
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2665 in _max_over
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2630 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2578 in bounds
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 258 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 514 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/fem.py", line 269 in hex8_ke_batch
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 811 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 514 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/fem.py", line 269 in hex8_ke_batch
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 811 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 514 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 827 in apply
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 853 in solve_many
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 514 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 829 in apply
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 853 in solve_many
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 514 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/macfactor.py", line 48 in __init__
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/direct.py", line 253 in _factor
+  File "~/Documents/GitHub/loadpath/loadpath/direct.py", line 277 in solve_many
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1122 in _memo_solve
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1027 in _solve_cut_direct
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1058 in _solve_cut
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 1758 in _solve_grid
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2355 in inner
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2313 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/insert.py", line 345 in compliance
+  File "~/Documents/GitHub/loadpath/loadpath/insert.py", line 413 in redistribute
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2313 in rings
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2356 in solve
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2487 in _verify_part
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2045 in verify_part
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2282 in _analyze
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2213 in _samples
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 383 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1869 in _resource
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 383 in _local_ok
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 338 in supported
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 460 in node
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 454 in val
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 474 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 496 in _emit
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 467 in node
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 879 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/fieldjit.py", line 1001 in compile_graph
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1829 in _compiled
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 1810 in evaluate
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2665 in _max_over
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2630 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2596 in _bounds
+  File "~/Documents/GitHub/loadpath/loadpath/fields.py", line 2578 in bounds
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 258 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 530 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/fem.py", line 269 in hex8_ke_batch
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 811 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 530 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/fem.py", line 269 in hex8_ke_batch
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 811 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 530 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/numpy/_core/einsumfunc.py", line 1608 in einsum
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 827 in apply
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 853 in solve_many
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 786 in solve_anisotropic
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 396 in solve_on
+  File "~/Documents/GitHub/loadpath/loadpath/homogenized.py", line 418 in homogenized_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 530 in run_field_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 816 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>

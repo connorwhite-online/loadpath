@@ -1,0 +1,167 @@
+[
+  {
+    "case": "enclosure-desk-hub",
+    "kind": "enclosure",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "components placed",
+        "value": 3,
+        "op": ">=",
+        "limit": 3,
+        "pass": true
+      },
+      {
+        "check": "ways in blocked",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "most tilt on a way in deg",
+        "value": 10.5,
+        "op": ">=",
+        "limit": 5,
+        "pass": true
+      },
+      {
+        "check": "ways in into the skin mm^3",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 0.05,
+        "pass": true
+      },
+      {
+        "check": "study lint errors",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "watertight",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "safety factor",
+        "value": 3.244049029506786,
+        "op": ">=",
+        "limit": 1.5,
+        "pass": true
+      },
+      {
+        "check": "keep-out intrusion mm^3",
+        "value": 2.7793803427718637e-07,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      }
+    ],
+    "placement": {
+      "board": {
+        "centre": [
+          -4.28,
+          -0.073,
+          0.998
+        ],
+        "roomToSkin": 0.525,
+        "roomToParts": {
+          "foot": 7.998
+        },
+        "auto": true
+      },
+      "connector": {
+        "centre": [
+          -29.78,
+          -0.073,
+          -1.602
+        ],
+        "roomToSkin": 2.411,
+        "roomToParts": {
+          "foot": 8.677
+        },
+        "auto": true
+      },
+      "foot": {
+        "centre": [
+          6.5,
+          0.0,
+          -8.4
+        ],
+        "roomToSkin": null,
+        "roomToParts": {
+          "board": 7.998,
+          "connector": 8.693
+        },
+        "auto": false
+      }
+    },
+    "assembly": {
+      "board": [
+        {
+          "turn": 10.5,
+          "about": "+y",
+          "at": [
+            -33.191,
+            0.0,
+            -38.004
+          ]
+        },
+        {
+          "toward": [
+            0.966235,
+            0.0,
+            -0.257663
+          ],
+          "length": 10.902
+        },
+        "-z"
+      ]
+    },
+    "warnings": [],
+    "steps": [
+      "Hold board (with connector on it) tilted 10.5\u00b0 about +y from how it sits (its +x end 5.2 mm toward -z), outside the -z side.",
+      "Bring it in toward +z.",
+      "Slide it 10.9 mm toward -x, leaning 14.9\u00b0 toward +z.",
+      "Turn it 10.5\u00b0 about a line along y through x = -33.2, z = -38, its +x end 5.2 mm toward +z, until it sits square: it is home.",
+      "Fit foot from outside."
+    ],
+    "parts": {
+      "whole": {
+        "mass": 15.91,
+        "exterior": {
+          "maxProud": 0.0,
+          "proudShare": 0.0,
+          "coverage": 1.0,
+          "maxGap": 0.0,
+          "tolerance": 0.05,
+          "samples": 31657,
+          "untouched": true
+        },
+        "watertight": true,
+        "safetyFactor": 3.244049029506786,
+        "keepOutIntrusion": 2.7793803427718637e-07,
+        "designPasses": null,
+        "seconds": 7571.3
+      }
+    },
+    "best": {
+      "mass": 15.91,
+      "placed": 3,
+      "blocked": []
+    },
+    "seconds": 7759.192018985748,
+    "pass": true
+  }
+]

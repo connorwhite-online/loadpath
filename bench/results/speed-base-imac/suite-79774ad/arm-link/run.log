@@ -1,0 +1,8 @@
+== arm-link (full)
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 54.24619134632535, "safetyFactor": 18.274517612736087, "bucklingFactor": 68.63730717364629, "margin": 1.0513650562937318, "case": "arm-link", "t": 71}
+{"stage": "confirmed", "volumeFraction": 0.3, "margin": 1.0320687540414415, "method": "tet", "case": "arm-link", "t": 98}
+{"case": "arm-link", "pass": true, "best": {"volumeFraction": 0.3, "mass": 54.24619134632535, "massReduction": 0.565365228292448, "safetyFactor": 19.013643282497014, "p5Member": 3.4125000000000005, "minMember": 1.4625000000000001, "creaseLength": 3.6501464686071543, "p5Thickness": 3.430469361289634, "p1Thickness": 3.18324426906301, "deflection": 0.48446384801600445, "iterations": 75, "optimizerSeconds": 30.775103092193604, "bucklingFactor": 68.63730717364629}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| arm-link | yes | 54.2 | 57% | 19.01 | ~54.2 | 0.484 | 3.41 | 3.43 | 3.7 | - | 102 |  |
+

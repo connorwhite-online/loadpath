@@ -1,0 +1,86 @@
+Timeout (0:00:45)!
+Thread 0x0000000176e5b000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000175e4f000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000174e43000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000173e37000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000172e2b000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000171e1f000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x0000000170e13000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x000000016fe07000 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1012 in run
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1075 in _bootstrap_inner
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1032 in _bootstrap
+
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1169 in _wait_for_tstate_lock
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/threading.py", line 1149 in join
+  File "~/Documents/GitHub/loadpath/loadpath/cutcell.py", line 524 in _fit_plan
+  File "~/Documents/GitHub/loadpath/loadpath/cutcell.py", line 483 in plan_fit
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2385 in prepare_read
+  File "~/Documents/GitHub/loadpath/loadpath/pools.py", line 89 in submit
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2398 in _verify_part
+  File "~/speed-base/suite/profile_suite.py", line 36 in g
+  File "~/Documents/GitHub/loadpath/loadpath/verify.py", line 2045 in verify_part
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 3063 in _attempt
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 3016 in attempt
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 3154 in cold
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 3173 in run_one
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 4020 in _search
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2944 in _run_single
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1570 in search
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1581 in _run_restarts
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1476 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2032 in _run_auto_rest
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2021 in _run_auto
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1475 in run_study
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 830 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 2011 in _try_wait
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 2053 in _wait
+  File "/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 1264 in wait
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2898 in take
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 3360 in tet_confirm
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 4147 in _search
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2944 in _run_single
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1570 in search
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1581 in _run_restarts
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1476 in <lambda>
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2032 in _run_auto_rest
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 2021 in _run_auto
+  File "~/Documents/GitHub/loadpath/loadpath/study.py", line 1475 in run_study
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 830 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>

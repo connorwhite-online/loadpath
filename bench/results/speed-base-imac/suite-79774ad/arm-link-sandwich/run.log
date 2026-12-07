@@ -1,0 +1,6 @@
+== arm-link-sandwich (full)
+{"case": "arm-link-sandwich", "pass": true, "best": {"mass": 41.894138467061644, "safetyFactor": 6.175881991020915, "deflection": 0.4480933787883064, "analysisCells": 968162, "latticeDensity": [0.15248842592592593, 0.15248842592592593]}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| arm-link-sandwich | yes | 41.9 | - | 6.18 | - | 0.448 | - | - | - | - | 433 |  |
+

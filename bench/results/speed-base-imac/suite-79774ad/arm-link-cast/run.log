@@ -1,0 +1,13 @@
+== arm-link-cast (full)
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 59.30675154959792, "safetyFactor": 12.092561694826303, "bucklingFactor": 66.14867678773372, "margin": 0.668931403725177, "case": "arm-link-cast", "t": 72}
+{"stage": "outcome", "volumeFraction": 0.4709003019529551, "mass": 74.32448359990909, "safetyFactor": 24.603525322202835, "bucklingFactor": 138.48887492157166, "margin": 1.2752335066936666, "case": "arm-link-cast", "t": 145}
+{"stage": "outcome", "volumeFraction": 0.38545015097647756, "mass": 67.18536200989912, "safetyFactor": 20.789769850385685, "bucklingFactor": 107.45223638035688, "margin": 1.1017398682788468, "case": "arm-link-cast", "t": 243}
+{"stage": "confirmed", "volumeFraction": 0.38545015097647756, "margin": 1.0941022988963303, "method": "tet", "case": "arm-link-cast", "t": 275}
+{"stage": "confirmed", "volumeFraction": 0.3, "margin": 0.6604248981220421, "method": "tet", "case": "arm-link-cast", "t": 313}
+{"stage": "outcome", "volumeFraction": 0.36286703346319377, "mass": 65.08279803493129, "safetyFactor": 19.12044115358003, "bucklingFactor": 98.94108324975596, "margin": 1.053085730329728, "case": "arm-link-cast", "t": 378}
+{"stage": "confirmed", "volumeFraction": 0.36286703346319377, "margin": 1.0454783313972051, "method": "tet", "case": "arm-link-cast", "t": 414}
+{"case": "arm-link-cast", "pass": true, "best": {"volumeFraction": 0.36286703346319377, "mass": 65.08279803493129, "massReduction": 0.4806961591520381, "safetyFactor": 21.35628394830578, "p5Member": 3.5842578210577805, "minMember": 1.5361104947390487, "creaseLength": 58.46001106899985, "p5Thickness": 4.421771361358853, "p1Thickness": 2.420496240647438, "deflection": 0.47824998853088296, "iterations": 49, "optimizerSeconds": 30.37802219390869, "bucklingFactor": 98.94108324975596}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| arm-link-cast | yes | 65.1 | 48% | 21.36 | ~59.3 | 0.478 | 3.58 | 4.42 | 58.5 | - | 414 |  |
+

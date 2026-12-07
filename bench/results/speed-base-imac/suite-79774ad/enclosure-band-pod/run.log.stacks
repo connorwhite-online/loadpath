@@ -1,0 +1,156 @@
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/rtree/index.py", line 1079 in intersection_v
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 72 in nearby_faces
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 156 in closest_point
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 492 in exact_sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 424 in _exact_band
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 398 in _build_grid
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 444 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 819 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 941 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 432 in enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 1862 in run_enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 713 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/rtree/index.py", line 1079 in intersection_v
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 72 in nearby_faces
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 156 in closest_point
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 492 in exact_sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 424 in _exact_band
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 398 in _build_grid
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 444 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 819 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 941 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 432 in enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 1862 in run_enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 713 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/rtree/index.py", line 1079 in intersection_v
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 72 in nearby_faces
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 156 in closest_point
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 492 in exact_sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 424 in _exact_band
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 398 in _build_grid
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 444 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 819 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 941 in __init__
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 432 in enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 1862 in run_enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 713 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/rtree/index.py", line 1079 in intersection_v
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 72 in nearby_faces
+  File "~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/proximity.py", line 156 in closest_point
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 492 in exact_sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 424 in _exact_band
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 398 in _build_grid
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 444 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 742 in sdf
+  File "~/Documents/GitHub/loadpath/loadpath/shapes.py", line 767 in to_manifold
+  File "~/Documents/GitHub/loadpath/loadpath/sharp.py", line 319 in exact_manifold
+  File "~/Documents/GitHub/loadpath/loadpath/sharp.py", line 312 in exact_manifold
+  File "~/Documents/GitHub/loadpath/loadpath/sharp.py", line 315 in exact_manifold
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 1908 in paths_into_skin
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 1887 in run_enclosure
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 713 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>
+Timeout (0:00:45)!
+Thread 0x00000001f3be1d80 (most recent call first):
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2105 in _fresh
+  File "~/Documents/GitHub/loadpath/loadpath/enclosure.py", line 2167 in design_and_check
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 736 in run_enclosure_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 819 in run_case
+  File "~/Documents/GitHub/loadpath/loadpath/evals/run.py", line 1181 in main
+  File "~/speed-base/suite/profile_suite.py", line 96 in main
+  File "~/speed-base/suite/profile_suite.py", line 106 in <module>

@@ -1,0 +1,58 @@
+[
+  {
+    "case": "arm-link-sandwich",
+    "kind": "field",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "mass",
+        "value": 41.894138467061644,
+        "op": "<=",
+        "limit": 45.0,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 6.175881991020915,
+        "op": ">=",
+        "limit": 3.0,
+        "pass": true
+      },
+      {
+        "check": "deflection",
+        "value": 0.4480933787883064,
+        "op": "<=",
+        "limit": 0.5,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      },
+      {
+        "check": "rejects 38 g thin-skin link",
+        "value": 0.6419585321960711,
+        "op": ">",
+        "limit": 0.5,
+        "pass": true,
+        "mass": 36.62986952555807,
+        "safetyFactor": 5.5273910323693745
+      }
+    ],
+    "best": {
+      "mass": 41.894138467061644,
+      "safetyFactor": 6.175881991020915,
+      "deflection": 0.4480933787883064,
+      "analysisCells": 968162,
+      "latticeDensity": [
+        0.15248842592592593,
+        0.15248842592592593
+      ]
+    },
+    "pass": true,
+    "seconds": 433.212690114975
+  }
+]

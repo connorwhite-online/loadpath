@@ -1,0 +1,159 @@
+[
+  {
+    "case": "enclosure-band-pod",
+    "kind": "enclosure",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "components placed",
+        "value": 4,
+        "op": ">=",
+        "limit": 4,
+        "pass": true
+      },
+      {
+        "check": "ways in blocked",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "ways in into the skin mm^3",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 0.05,
+        "pass": true
+      },
+      {
+        "check": "study lint errors",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "watertight",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "switch/feel/cooling targets",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      }
+    ],
+    "placement": {
+      "cell": {
+        "centre": [
+          -0.1,
+          -0.1,
+          2.713
+        ],
+        "roomToSkin": 1.834,
+        "roomToParts": {
+          "motor": 2.137,
+          "board": 5.438,
+          "back": 7.213
+        },
+        "auto": true
+      },
+      "board": {
+        "centre": [
+          0.1,
+          0.0,
+          -5.325
+        ],
+        "roomToSkin": null,
+        "roomToParts": {
+          "back": 0.52,
+          "motor": 0.6,
+          "cell": 5.438
+        },
+        "auto": true
+      },
+      "motor": {
+        "centre": [
+          0.1,
+          0.1,
+          -2.775
+        ],
+        "roomToSkin": 2.185,
+        "roomToParts": {
+          "board": 0.55,
+          "cell": 2.137,
+          "back": 2.375
+        },
+        "auto": true
+      },
+      "back": {
+        "centre": [
+          0.0,
+          0.0,
+          -7.0
+        ],
+        "roomToSkin": null,
+        "roomToParts": {
+          "board": 0.525,
+          "motor": 2.375,
+          "cell": 7.213
+        },
+        "auto": false
+      }
+    },
+    "assembly": {
+      "cell": "-z",
+      "motor": "-z",
+      "board": "-z"
+    },
+    "warnings": [
+      "motor: no room for a cradle (every side is in another part's way in); it rests on board, so its 1.0 g is carried by mount-board in the drop cases (say so with `installedOn: board` to silence this)"
+    ],
+    "steps": [
+      "Hold cell as it will sit, outside the -z side.",
+      "Bring it in toward +z: it is home.",
+      "Hold motor as it will sit, outside the -z side.",
+      "Bring it in toward +z: it is home.",
+      "Hold board as it will sit, outside the -z side.",
+      "Bring it in toward +z: it is home.",
+      "Fit back from outside."
+    ],
+    "parts": {
+      "whole": {
+        "mass": 3.75,
+        "exterior": {
+          "maxProud": 0.0,
+          "proudShare": 0.0,
+          "coverage": 1.0,
+          "maxGap": 0.0,
+          "tolerance": 0.05,
+          "samples": 32630,
+          "untouched": true
+        },
+        "watertight": true,
+        "safetyFactor": null,
+        "keepOutIntrusion": null,
+        "designPasses": true,
+        "seconds": 405.6
+      }
+    },
+    "best": {
+      "mass": 3.75,
+      "placed": 4,
+      "blocked": []
+    },
+    "seconds": 614.6278760433197,
+    "pass": true
+  }
+]

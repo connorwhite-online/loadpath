@@ -1,0 +1,1256 @@
+{"s": 1.15, "pid": 75402, "thread": "MainThread", "ev": "backend", "backend": "accelerate", "sizes": [110000, 300000], "rescue": 450000}
+{"s": 1.15, "pid": 75402, "thread": "MainThread", "ev": "armed", "interval": 45}
+{"s": 2.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 2.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 2.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 2.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.02, "ok": true, "vmstatGB": 7.112, "needGB_623k": 4.982}
+{"s": 2.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.02, "ok": true, "share": 0.6, "budgetGB": 4.267, "freeGB": 7.112}
+{"s": 2.51, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 2.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.21, "ok": true, "dofs": 10476}
+{"s": 2.73, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 2.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 2.74, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 2.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 2.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 2.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 2.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.994, "needGB_623k": 4.982}
+{"s": 2.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.02, "ok": true, "share": 0.6, "budgetGB": 4.196, "freeGB": 6.994}
+{"s": 2.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 2.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.18, "ok": true, "dofs": 10476}
+{"s": 2.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 2.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 2.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.22, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.949, "needGB_623k": 4.982}
+{"s": 3.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.169, "freeGB": 6.949}
+{"s": 3.01, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.2, "ok": true, "dofs": 10476}
+{"s": 3.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.23, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.24, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.24, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.24, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.25, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.25, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.25, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.39, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.14, "ok": true, "dofs": 10476}
+{"s": 3.39, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.17, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.18, "ok": true, "dofs": 10476}
+{"s": 3.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.2, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.63, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 3.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.73, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 3.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.83, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 3.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 3.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 3.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 3.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 3.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 3.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 3.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 3.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 3.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 4.01, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.02, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.02, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.02, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.09, "ok": true, "dofs": 10476}
+{"s": 4.12, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 4.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.09, "ok": true, "dofs": 10476}
+{"s": 4.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.35, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.45, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.11, "ok": true, "dofs": 10476}
+{"s": 4.45, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.46, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.46, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.13, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.64, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.15, "ok": true, "dofs": 10476}
+{"s": 4.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.18, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.11, "ok": true, "dofs": 10476}
+{"s": 4.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.13, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 4.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.1, "ok": true, "dofs": 10476}
+{"s": 4.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 4.92, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.12, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 4.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 4.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 4.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 4.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 4.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 4.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.02, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.02, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.15, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.15, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.15, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.07, "ok": true, "dofs": 10476}
+{"s": 5.22, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.24, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.41, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.41, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.51, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.6, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.7, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.73, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.8, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.07, "ok": true, "dofs": 10476}
+{"s": 5.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 5.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 5.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 5.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 5.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.01, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.08, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.07, "ok": true, "dofs": 10476}
+{"s": 6.08, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.07, "ok": true, "dofs": 10476}
+{"s": 6.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.2, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.2, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.2, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 6.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.29, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.29, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.29, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 6.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 6.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.57, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 6.57, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.57, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.58, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.59, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.59, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.59, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.09, "ok": true, "dofs": 10476}
+{"s": 6.68, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.69, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.69, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.11, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.11, "ok": true, "dofs": 10476}
+{"s": 6.83, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.13, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.84, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.84, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.84, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.85, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.85, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.85, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 6.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 6.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 6.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.09, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 6.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 10476, "rhs": 2}
+{"s": 6.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 6.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 6.95, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 6.95, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 6.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 10476}
+{"s": 7.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.08, "ok": true, "dofs": 10476}
+{"s": 7.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 10476, "shape": [10476, 2]}
+{"s": 7.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.0, "ok": true, "dofs": 10476, "shape": [10476, 2]}
+{"s": 7.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.1, "ok": true, "dofs": 10476, "rhs": 2}
+{"s": 7.16, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 65520, "rhs": 2}
+{"s": 7.16, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 7.16, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 7.17, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 7.17, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 7.17, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 65520}
+{"s": 8.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 1.03, "ok": true, "dofs": 65520}
+{"s": 8.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 65520, "shape": [65520, 2]}
+{"s": 8.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.05, "ok": true, "dofs": 65520, "shape": [65520, 2]}
+{"s": 8.26, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 1.1, "ok": true, "dofs": 65520, "rhs": 2}
+{"s": 8.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 8.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 8.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 8.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 8.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 8.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 8.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.64, "ok": true, "dofs": 56016}
+{"s": 8.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 9.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 9.02, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.69, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 9.07, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 9.07, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 9.07, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 9.08, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 9.08, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 9.08, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 9.77, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.68, "ok": true, "dofs": 56016}
+{"s": 9.77, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 9.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.05, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 9.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.77, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 9.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 9.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 9.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 9.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 9.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 9.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 10.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.64, "ok": true, "dofs": 56016}
+{"s": 10.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 10.64, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 10.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.7, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 10.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 10.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 10.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 10.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 10.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 10.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 11.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.63, "ok": true, "dofs": 56016}
+{"s": 11.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 11.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 11.39, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.68, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 11.44, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 11.44, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 11.44, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 11.45, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 11.45, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 11.45, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 12.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.62, "ok": true, "dofs": 56016}
+{"s": 12.07, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 12.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 12.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.68, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 12.17, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 12.17, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 12.17, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 12.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 12.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 12.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 12.86, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.68, "ok": true, "dofs": 56016}
+{"s": 12.86, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 12.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 12.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.74, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 12.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 56016, "rhs": 2}
+{"s": 12.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 12.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 13.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 13.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 13.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 56016}
+{"s": 13.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.66, "ok": true, "dofs": 56016}
+{"s": 13.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 56016, "shape": [56016, 2]}
+{"s": 13.69, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 56016, "shape": [56016, 2]}
+{"s": 13.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.72, "ok": true, "dofs": 56016, "rhs": 2}
+{"s": 13.77, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53316, "rhs": 2}
+{"s": 13.77, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 13.77, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 13.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 13.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 13.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53316}
+{"s": 14.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.59, "ok": true, "dofs": 53316}
+{"s": 14.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53316, "shape": [53316, 2]}
+{"s": 14.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53316, "shape": [53316, 2]}
+{"s": 14.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.64, "ok": true, "dofs": 53316, "rhs": 2}
+{"s": 14.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 14.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 14.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 14.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 14.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 14.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 15.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.6, "ok": true, "dofs": 53304}
+{"s": 15.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 15.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 15.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.65, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 15.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 15.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 15.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 15.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 15.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 15.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 15.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.62, "ok": true, "dofs": 53304}
+{"s": 15.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 15.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 15.85, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.67, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 15.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 15.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 15.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 15.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.901, "needGB_623k": 4.982}
+{"s": 15.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.141, "freeGB": 6.901}
+{"s": 15.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 16.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.53, "ok": true, "dofs": 53304}
+{"s": 16.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 16.46, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 16.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.57, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.92, "needGB_623k": 4.982}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.152, "freeGB": 6.92}
+{"s": 16.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 17.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.52, "ok": true, "dofs": 53304}
+{"s": 17.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 17.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 17.08, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.57, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.924, "needGB_623k": 4.982}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.154, "freeGB": 6.924}
+{"s": 17.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 17.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.52, "ok": true, "dofs": 53304}
+{"s": 17.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 17.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 17.69, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.57, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 17.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 17.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 17.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 17.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.904, "needGB_623k": 4.982}
+{"s": 17.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.143, "freeGB": 6.904}
+{"s": 17.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 18.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.52, "ok": true, "dofs": 53304}
+{"s": 18.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 18.3, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 18.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.57, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 18.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 53304, "rhs": 2}
+{"s": 18.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 18.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 18.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.904, "needGB_623k": 4.982}
+{"s": 18.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.142, "freeGB": 6.904}
+{"s": 18.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 53304}
+{"s": 18.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.53, "ok": true, "dofs": 53304}
+{"s": 18.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 53304, "shape": [53304, 2]}
+{"s": 18.92, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 53304, "shape": [53304, 2]}
+{"s": 18.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.57, "ok": true, "dofs": 53304, "rhs": 2}
+{"s": 18.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45192, "rhs": 2}
+{"s": 18.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 18.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 18.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.904, "needGB_623k": 4.982}
+{"s": 18.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.143, "freeGB": 6.904}
+{"s": 18.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45192}
+{"s": 19.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.36, "ok": true, "dofs": 45192}
+{"s": 19.35, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45192, "shape": [45192, 2]}
+{"s": 19.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45192, "shape": [45192, 2]}
+{"s": 19.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.4, "ok": true, "dofs": 45192, "rhs": 2}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45192, "rhs": 2}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 19.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45192}
+{"s": 19.8, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45192}
+{"s": 19.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45192, "shape": [45192, 2]}
+{"s": 19.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45192, "shape": [45192, 2]}
+{"s": 19.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.4, "ok": true, "dofs": 45192, "rhs": 2}
+{"s": 19.87, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45180, "rhs": 2}
+{"s": 19.87, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 19.87, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 19.88, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 19.88, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 19.88, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45180}
+{"s": 20.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.4, "ok": true, "dofs": 45180}
+{"s": 20.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45180, "shape": [45180, 2]}
+{"s": 20.3, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45180, "shape": [45180, 2]}
+{"s": 20.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.44, "ok": true, "dofs": 45180, "rhs": 2}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.913, "needGB_623k": 4.982}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.148, "freeGB": 6.913}
+{"s": 20.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 20.75, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45144}
+{"s": 20.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 20.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 20.77, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.41, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.912, "needGB_623k": 4.982}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.147, "freeGB": 6.912}
+{"s": 20.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 21.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.38, "ok": true, "dofs": 45144}
+{"s": 21.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 21.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 21.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.41, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 21.25, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 21.25, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 21.25, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 21.26, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.916, "needGB_623k": 4.982}
+{"s": 21.26, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.149, "freeGB": 6.916}
+{"s": 21.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 21.64, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45144}
+{"s": 21.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 21.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 21.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.41, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.913, "needGB_623k": 4.982}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.148, "freeGB": 6.913}
+{"s": 21.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 22.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45144}
+{"s": 22.07, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.4, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 22.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 22.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 22.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 22.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.912, "needGB_623k": 4.982}
+{"s": 22.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.147, "freeGB": 6.912}
+{"s": 22.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 22.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45144}
+{"s": 22.51, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.54, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.41, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.903, "needGB_623k": 4.982}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.142, "freeGB": 6.903}
+{"s": 22.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 22.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.38, "ok": true, "dofs": 45144}
+{"s": 22.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 22.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.42, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 45144, "rhs": 2}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.914, "needGB_623k": 4.982}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.148, "freeGB": 6.914}
+{"s": 23.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 45144}
+{"s": 23.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.37, "ok": true, "dofs": 45144}
+{"s": 23.4, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 45144, "shape": [45144, 2]}
+{"s": 23.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 45144, "shape": [45144, 2]}
+{"s": 23.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.41, "ok": true, "dofs": 45144, "rhs": 2}
+{"s": 23.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37344, "rhs": 2}
+{"s": 23.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 23.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 23.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.911, "needGB_623k": 4.982}
+{"s": 23.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.146, "freeGB": 6.911}
+{"s": 23.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37344}
+{"s": 23.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37344}
+{"s": 23.73, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37344, "shape": [37344, 2]}
+{"s": 23.74, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37344, "shape": [37344, 2]}
+{"s": 23.75, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37344, "rhs": 2}
+{"s": 23.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37044, "rhs": 2}
+{"s": 23.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 23.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 23.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 23.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 23.79, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37044}
+{"s": 24.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.25, "ok": true, "dofs": 37044}
+{"s": 24.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37044, "shape": [37044, 2]}
+{"s": 24.05, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37044, "shape": [37044, 2]}
+{"s": 24.06, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.28, "ok": true, "dofs": 37044, "rhs": 2}
+{"s": 24.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37236, "rhs": 2}
+{"s": 24.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 24.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 24.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 24.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 24.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37236}
+{"s": 24.36, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37236}
+{"s": 24.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37236, "shape": [37236, 2]}
+{"s": 24.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37236, "shape": [37236, 2]}
+{"s": 24.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37236, "rhs": 2}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 24.41, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 24.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 24.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 24.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 24.69, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 24.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 24.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 24.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 24.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 25.02, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 25.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 25.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 25.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 25.03, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 25.03, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 25.29, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 25.29, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.3, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.31, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 25.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 25.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 25.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 25.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 25.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 25.35, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 25.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 25.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 25.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 25.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 25.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 25.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 25.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 25.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 25.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 25.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 25.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.28, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 25.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 26.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 26.22, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 26.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 26.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.29, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 37068, "rhs": 2}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 26.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 37068}
+{"s": 26.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.26, "ok": true, "dofs": 37068}
+{"s": 26.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 37068, "shape": [37068, 2]}
+{"s": 26.54, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 37068, "shape": [37068, 2]}
+{"s": 26.55, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.28, "ok": true, "dofs": 37068, "rhs": 2}
+{"s": 26.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34512, "rhs": 2}
+{"s": 26.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 26.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 26.59, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 26.59, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 26.59, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34512}
+{"s": 26.81, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34512}
+{"s": 26.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34512, "shape": [34512, 2]}
+{"s": 26.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34512, "shape": [34512, 2]}
+{"s": 26.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34512, "rhs": 2}
+{"s": 26.86, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34536, "rhs": 2}
+{"s": 26.86, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 26.86, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 26.87, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 26.87, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 26.87, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34536}
+{"s": 27.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34536}
+{"s": 27.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34536, "shape": [34536, 2]}
+{"s": 27.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34536, "shape": [34536, 2]}
+{"s": 27.11, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34536, "rhs": 2}
+{"s": 27.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34560, "rhs": 2}
+{"s": 27.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 27.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 27.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 27.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 27.15, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34560}
+{"s": 27.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34560}
+{"s": 27.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34560, "shape": [34560, 2]}
+{"s": 27.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34560, "shape": [34560, 2]}
+{"s": 27.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34560, "rhs": 2}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34512, "rhs": 2}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 27.42, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34512}
+{"s": 27.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34512}
+{"s": 27.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34512, "shape": [34512, 2]}
+{"s": 27.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34512, "shape": [34512, 2]}
+{"s": 27.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34512, "rhs": 2}
+{"s": 27.69, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 27.69, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 27.69, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 27.7, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 27.7, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 27.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 27.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34548}
+{"s": 27.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 27.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 27.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 27.97, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34524, "rhs": 2}
+{"s": 27.97, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 27.97, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 27.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 27.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 27.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34524}
+{"s": 28.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34524}
+{"s": 28.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34524, "shape": [34524, 2]}
+{"s": 28.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34524, "shape": [34524, 2]}
+{"s": 28.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34524, "rhs": 2}
+{"s": 28.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 28.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 28.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 28.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 28.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 28.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 28.5, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34548}
+{"s": 28.5, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 28.5, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 28.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 28.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 28.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 28.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 28.54, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 28.54, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 28.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 28.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.24, "ok": true, "dofs": 34548}
+{"s": 28.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 28.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 28.8, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 28.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 28.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 28.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 28.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 28.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 28.83, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 29.06, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34548}
+{"s": 29.06, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 29.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 29.08, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 29.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34488, "rhs": 2}
+{"s": 29.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 29.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 29.11, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 29.11, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 29.11, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34488}
+{"s": 29.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34488}
+{"s": 29.34, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34488, "shape": [34488, 2]}
+{"s": 29.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34488, "shape": [34488, 2]}
+{"s": 29.35, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34488, "rhs": 2}
+{"s": 29.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34488, "rhs": 2}
+{"s": 29.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 29.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 29.39, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 29.39, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 29.39, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34488}
+{"s": 29.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34488}
+{"s": 29.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34488, "shape": [34488, 2]}
+{"s": 29.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34488, "shape": [34488, 2]}
+{"s": 29.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34488, "rhs": 2}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34500, "rhs": 2}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 29.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34500}
+{"s": 29.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34500}
+{"s": 29.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34500, "shape": [34500, 2]}
+{"s": 29.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34500, "shape": [34500, 2]}
+{"s": 29.92, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34500, "rhs": 2}
+{"s": 29.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34488, "rhs": 2}
+{"s": 29.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 29.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 29.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 29.96, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 29.96, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34488}
+{"s": 30.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34488}
+{"s": 30.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34488, "shape": [34488, 2]}
+{"s": 30.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34488, "shape": [34488, 2]}
+{"s": 30.2, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34488, "rhs": 2}
+{"s": 30.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34452, "rhs": 2}
+{"s": 30.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 30.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 30.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 30.24, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 30.24, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34452}
+{"s": 30.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.24, "ok": true, "dofs": 34452}
+{"s": 30.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34452, "shape": [34452, 2]}
+{"s": 30.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34452, "shape": [34452, 2]}
+{"s": 30.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34452, "rhs": 2}
+{"s": 30.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34452, "rhs": 2}
+{"s": 30.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 30.52, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 30.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 30.53, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 30.53, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34452}
+{"s": 30.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34452}
+{"s": 30.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34452, "shape": [34452, 2]}
+{"s": 30.77, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34452, "shape": [34452, 2]}
+{"s": 30.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34452, "rhs": 2}
+{"s": 30.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34458, "rhs": 2}
+{"s": 30.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 30.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 30.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 30.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 30.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34458}
+{"s": 31.04, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34458}
+{"s": 31.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34458, "shape": [34458, 2]}
+{"s": 31.05, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34458, "shape": [34458, 2]}
+{"s": 31.06, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34458, "rhs": 2}
+{"s": 31.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34494, "rhs": 2}
+{"s": 31.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 31.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 31.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 31.1, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 31.1, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34494}
+{"s": 31.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34494}
+{"s": 31.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34494, "shape": [34494, 2]}
+{"s": 31.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34494, "shape": [34494, 2]}
+{"s": 31.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34494, "rhs": 2}
+{"s": 31.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34542, "rhs": 2}
+{"s": 31.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 31.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 31.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 31.38, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 31.38, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34542}
+{"s": 31.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.24, "ok": true, "dofs": 34542}
+{"s": 31.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34542, "shape": [34542, 2]}
+{"s": 31.63, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34542, "shape": [34542, 2]}
+{"s": 31.64, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34542, "rhs": 2}
+{"s": 31.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34542, "rhs": 2}
+{"s": 31.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 31.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 31.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 31.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 31.67, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34542}
+{"s": 31.9, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34542}
+{"s": 31.9, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34542, "shape": [34542, 2]}
+{"s": 31.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34542, "shape": [34542, 2]}
+{"s": 31.91, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34542, "rhs": 2}
+{"s": 31.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34560, "rhs": 2}
+{"s": 31.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 31.94, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 31.95, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 31.95, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 31.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34560}
+{"s": 32.17, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34560}
+{"s": 32.17, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34560, "shape": [34560, 2]}
+{"s": 32.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34560, "shape": [34560, 2]}
+{"s": 32.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34560, "rhs": 2}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34560, "rhs": 2}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 32.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34560}
+{"s": 32.43, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34560}
+{"s": 32.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34560, "shape": [34560, 2]}
+{"s": 32.44, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34560, "shape": [34560, 2]}
+{"s": 32.45, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34560, "rhs": 2}
+{"s": 32.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 32.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 32.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 32.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 32.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 32.49, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 32.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34548}
+{"s": 32.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 32.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 32.73, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 32.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 32.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 32.75, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 32.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 32.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 32.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 33.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.24, "ok": true, "dofs": 34548}
+{"s": 33.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 33.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 33.02, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 33.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34548, "rhs": 2}
+{"s": 33.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 33.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 33.05, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 33.05, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 33.05, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34548}
+{"s": 33.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34548}
+{"s": 33.28, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34548, "shape": [34548, 2]}
+{"s": 33.29, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34548, "shape": [34548, 2]}
+{"s": 33.29, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34548, "rhs": 2}
+{"s": 33.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34506, "rhs": 2}
+{"s": 33.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 33.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 33.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 33.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 33.33, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34506}
+{"s": 33.56, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34506}
+{"s": 33.56, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34506, "shape": [34506, 2]}
+{"s": 33.57, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34506, "shape": [34506, 2]}
+{"s": 33.58, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34506, "rhs": 2}
+{"s": 33.6, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34554, "rhs": 2}
+{"s": 33.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 33.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 33.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 33.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 33.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34554}
+{"s": 33.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34554}
+{"s": 33.84, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34554, "shape": [34554, 2]}
+{"s": 33.85, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34554, "shape": [34554, 2]}
+{"s": 33.86, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34554, "rhs": 2}
+{"s": 33.88, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34554, "rhs": 2}
+{"s": 33.88, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 33.88, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 33.89, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 33.89, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 33.89, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34554}
+{"s": 34.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34554}
+{"s": 34.12, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.13, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34554, "rhs": 2}
+{"s": 34.15, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34554, "rhs": 2}
+{"s": 34.15, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 34.15, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 34.16, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 34.16, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 34.16, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34554}
+{"s": 34.39, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34554}
+{"s": 34.39, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.41, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34554, "rhs": 2}
+{"s": 34.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34554, "rhs": 2}
+{"s": 34.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 34.43, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 34.44, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 34.44, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 34.44, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34554}
+{"s": 34.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34554}
+{"s": 34.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.67, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34554, "rhs": 2}
+{"s": 34.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34554, "rhs": 2}
+{"s": 34.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 34.7, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 34.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 34.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 34.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34554}
+{"s": 34.93, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34554}
+{"s": 34.93, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34554, "shape": [34554, 2]}
+{"s": 34.95, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34554, "rhs": 2}
+{"s": 34.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34530, "rhs": 2}
+{"s": 34.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 34.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 34.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 34.99, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 34.99, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34530}
+{"s": 35.21, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34530}
+{"s": 35.21, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34530, "shape": [34530, 2]}
+{"s": 35.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34530, "shape": [34530, 2]}
+{"s": 35.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34530, "rhs": 2}
+{"s": 35.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 35.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 35.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 35.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 35.27, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 35.27, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 35.5, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34578}
+{"s": 35.5, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 35.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 35.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 35.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 35.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 35.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 35.55, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 35.55, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 35.55, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 35.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34578}
+{"s": 35.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 35.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 35.79, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 35.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 36.05, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34578}
+{"s": 36.05, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.06, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 36.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 36.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34578}
+{"s": 36.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.33, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.34, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 36.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 36.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 36.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 36.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 36.37, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 36.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 36.6, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.23, "ok": true, "dofs": 34578}
+{"s": 36.6, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.26, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 36.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34578, "rhs": 2}
+{"s": 36.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 36.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 36.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 36.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 36.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34578}
+{"s": 36.87, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34578}
+{"s": 36.87, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.88, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34578, "shape": [34578, 2]}
+{"s": 36.89, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.25, "ok": true, "dofs": 34578, "rhs": 2}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34560, "rhs": 2}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 36.92, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34560}
+{"s": 37.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34560}
+{"s": 37.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34560, "shape": [34560, 2]}
+{"s": 37.15, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34560, "shape": [34560, 2]}
+{"s": 37.16, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.24, "ok": true, "dofs": 34560, "rhs": 2}
+{"s": 37.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 34560, "rhs": 2}
+{"s": 37.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 37.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 37.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 37.19, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 37.19, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 34560}
+{"s": 37.4, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.22, "ok": true, "dofs": 34560}
+{"s": 37.4, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 34560, "shape": [34560, 2]}
+{"s": 37.41, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 34560, "shape": [34560, 2]}
+{"s": 37.42, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.24, "ok": true, "dofs": 34560, "rhs": 2}
+{"s": 37.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 41016, "rhs": 2}
+{"s": 37.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 37.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 37.46, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 37.47, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 37.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 41016}
+{"s": 37.76, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.3, "ok": true, "dofs": 41016}
+{"s": 37.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 41016, "shape": [41016, 2]}
+{"s": 37.77, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 41016, "shape": [41016, 2]}
+{"s": 37.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 0.33, "ok": true, "dofs": 41016, "rhs": 2}
+{"s": 43.58, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_verify_part", "max_cells": null, "min_pitch": 0.9750000000000001, "max_pitch": 1.9500000000000002, "backend": "accelerate"}
+{"s": 46.37, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_buckling"}
+{"s": 46.76, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "linear_buckling", "dofs": 55419, "cells": 12222}
+{"s": 46.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 55419}
+{"s": 47.26, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 0.46, "ok": true, "dofs": 55419}
+{"s": 47.26, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419]}
+{"s": 47.28, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419]}
+{"s": 47.46, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.5, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.57, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.59, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.61, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.64, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.68, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.71, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419]}
+{"s": 47.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.01, "ok": true, "dofs": 55419, "shape": [55419]}
+{"s": 47.91, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.94, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.95, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 47.98, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.03, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.02, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.04, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.07, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.09, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.11, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.13, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.16, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.2, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.23, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.25, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 55419, "shape": [55419, 5]}
+{"s": 48.25, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "linear_buckling", "took": 1.49, "ok": true, "dofs": 55419, "cells": 12222}
+{"s": 48.25, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_buckling", "took": 1.89, "ok": true}
+{"s": 48.25, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_solve_grid", "cells": 69259, "dofs": 261117, "cutcell": true, "useMg": false}
+{"s": 48.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 261117, "rhs": 2}
+{"s": 48.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 48.61, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 48.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 48.62, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 48.62, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 261117}
+{"s": 55.66, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 7.03, "ok": true, "dofs": 261117}
+{"s": 55.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 261117, "shape": [261117, 2]}
+{"s": 55.83, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.17, "ok": true, "dofs": 261117, "shape": [261117, 2]}
+{"s": 55.89, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 7.29, "ok": true, "dofs": 261117, "rhs": 2}
+{"s": 55.89, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_solve_grid", "took": 7.64, "ok": true, "cells": 69259, "dofs": 261117, "cutcell": true, "useMg": false}
+{"s": 56.22, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 56.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 40650, "rhs": 1}
+{"s": 56.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 56.54, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 56.56, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.02, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 56.56, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.02, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 56.56, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 40650}
+{"s": 57.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 1.09, "ok": true, "dofs": 40650}
+{"s": 57.65, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 40650, "shape": [40650, 1]}
+{"s": 57.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.02, "ok": true, "dofs": 40650, "shape": [40650, 1]}
+{"s": 57.68, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 1.14, "ok": true, "dofs": 40650, "rhs": 1}
+{"s": 57.78, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 1.56, "ok": true}
+{"s": 57.78, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 58.11, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 60561, "rhs": 1}
+{"s": 58.11, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 58.11, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 58.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 58.12, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 58.12, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 60561}
+{"s": 60.32, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 2.2, "ok": true, "dofs": 60561}
+{"s": 60.32, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 60561, "shape": [60561, 1]}
+{"s": 60.36, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 60561, "shape": [60561, 1]}
+{"s": 60.36, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 2.26, "ok": true, "dofs": 60561, "rhs": 1}
+{"s": 60.51, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 2.73, "ok": true}
+{"s": 60.51, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 60.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 60549, "rhs": 1}
+{"s": 60.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 60.81, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 60.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 60.82, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 60.82, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 60549}
+{"s": 62.97, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 2.15, "ok": true, "dofs": 60549}
+{"s": 62.97, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 60549, "shape": [60549, 1]}
+{"s": 63.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 60549, "shape": [60549, 1]}
+{"s": 63.01, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 2.2, "ok": true, "dofs": 60549, "rhs": 1}
+{"s": 63.14, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 2.63, "ok": true}
+{"s": 63.14, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 63.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 59607, "rhs": 1}
+{"s": 63.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 63.47, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 63.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 63.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 63.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 59607}
+{"s": 65.48, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 2.0, "ok": true, "dofs": 59607}
+{"s": 65.48, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 59607, "shape": [59607, 1]}
+{"s": 65.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 59607, "shape": [59607, 1]}
+{"s": 65.52, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 2.05, "ok": true, "dofs": 59607, "rhs": 1}
+{"s": 65.65, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 2.52, "ok": true}
+{"s": 65.66, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 65.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 62364, "rhs": 1}
+{"s": 65.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 65.98, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 66.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 66.0, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 66.0, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 62364}
+{"s": 68.18, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 2.18, "ok": true, "dofs": 62364}
+{"s": 68.18, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 62364, "shape": [62364, 1]}
+{"s": 68.22, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 62364, "shape": [62364, 1]}
+{"s": 68.23, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 2.24, "ok": true, "dofs": 62364, "rhs": 1}
+{"s": 68.36, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 2.71, "ok": true}
+{"s": 68.36, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_submodel_peak"}
+{"s": 68.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve_many", "dofs": 59817, "rhs": 1}
+{"s": 68.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "factor_budget", "share": 0.6}
+{"s": 68.71, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "_macos_available"}
+{"s": 68.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_macos_available", "took": 0.01, "ok": true, "vmstatGB": 6.872, "needGB_623k": 4.982}
+{"s": 68.72, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "factor_budget", "took": 0.01, "ok": true, "share": 0.6, "budgetGB": 4.123, "freeGB": 6.872}
+{"s": 68.72, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "__init__", "dofs": 59817}
+{"s": 70.8, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "__init__", "took": 2.08, "ok": true, "dofs": 59817}
+{"s": 70.8, "pid": 75402, "thread": "MainThread", "ev": "start", "fn": "solve", "dofs": 59817, "shape": [59817, 1]}
+{"s": 70.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve", "took": 0.04, "ok": true, "dofs": 59817, "shape": [59817, 1]}
+{"s": 70.84, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "solve_many", "took": 2.13, "ok": true, "dofs": 59817, "rhs": 1}
+{"s": 70.97, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_submodel_peak", "took": 2.6, "ok": true}
+{"s": 71.49, "pid": 75402, "thread": "MainThread", "ev": "end", "fn": "_verify_part", "took": 27.91, "ok": true, "max_cells": null, "min_pitch": 0.9750000000000001, "max_pitch": 1.9500000000000002, "backend": "accelerate", "analysisCells": 69259, "analysisPitch": 0.9750000000000001}

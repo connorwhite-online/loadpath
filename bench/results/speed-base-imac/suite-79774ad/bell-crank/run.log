@@ -1,0 +1,27 @@
+== bell-crank (full)
+{"stage": "orient", "chosen": "-z", "selfSupporting": false, "case": "bell-crank", "t": 73}
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:550: RuntimeWarning: divide by zero encountered in divide
+  inverse_denominator = 1.0 / (dot00 * dot11 - dot01 * dot01)
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:555: RuntimeWarning: invalid value encountered in subtract
+  barycentric[:, 0] = 1 - barycentric[:, 1] - barycentric[:, 2]
+{"stage": "outcome", "volumeFraction": 0.25, "mass": 58.25046530067611, "safetyFactor": 27.669891354931874, "bucklingFactor": 136.90408624193432, "margin": 9.223297118310624, "case": "bell-crank", "t": 136}
+{"stage": "outcome", "volumeFraction": 0.125, "mass": 37.21307405841595, "safetyFactor": 14.793290642405974, "bucklingFactor": 41.13382706710236, "margin": 4.9310968808019915, "case": "bell-crank", "t": 234}
+{"stage": "outcome", "volumeFraction": 0.0625, "mass": 26.510850069132076, "safetyFactor": 5.8636808310845545, "bucklingFactor": 9.331834717284403, "margin": 1.954560277028185, "case": "bell-crank", "t": 266}
+{"stage": "outcome", "volumeFraction": 0.033575326773641216, "mass": 18.991345359454886, "safetyFactor": 1.743211226507188, "bucklingFactor": 1.0924341914181601, "margin": 0.36414473047272006, "case": "bell-crank", "t": 281}
+{"stage": "outcome", "volumeFraction": 0.04803766338682061, "mass": 22.24304146530379, "safetyFactor": 2.723715449126481, "bucklingFactor": 4.297243284388805, "margin": 0.907905149708827, "case": "bell-crank", "t": 299}
+{"stage": "outcome", "volumeFraction": 0.055268831693410306, "mass": 23.619980110936975, "safetyFactor": 4.857600827843789, "bucklingFactor": 7.371349912571979, "margin": 1.6192002759479296, "case": "bell-crank", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.05165324754011546, "mass": 22.926525114468895, "safetyFactor": 4.475418668824447, "bucklingFactor": 5.376548372822629, "margin": 1.4918062229414824, "case": "bell-crank", "t": 355}
+{"stage": "confirmed", "volumeFraction": 0.05165324754011546, "margin": 1.551367249347015, "method": "tet", "case": "bell-crank", "t": 361}
+{"stage": "confirmed", "volumeFraction": 0.04803766338682061, "margin": 1.00242567379529, "method": "tet", "case": "bell-crank", "t": 367}
+{"stage": "method", "method": "constrained", "case": "bell-crank", "t": 367}
+{"stage": "outcome", "volumeFraction": 0.046954363411674443, "mass": 22.750243936362974, "safetyFactor": 4.421849725284507, "bucklingFactor": 3.9296091306016865, "margin": 1.309869710200562, "case": "bell-crank", "t": 544}
+{"stage": "confirmed", "volumeFraction": 0.046954363411674443, "margin": 1.309869710200562, "method": "tet", "case": "bell-crank", "t": 544}
+{"stage": "outcome", "volumeFraction": 0.04277028590701378, "mass": 21.968734458210964, "safetyFactor": 3.5488573252233646, "bucklingFactor": 3.185962270007877, "margin": 1.061987423335959, "case": "bell-crank", "t": 641}
+{"stage": "confirmed", "volumeFraction": 0.04277028590701378, "margin": 1.061987423335959, "method": "tet", "case": "bell-crank", "t": 641}
+{"stage": "orient", "chosen": "+z", "selfSupporting": false, "case": "bell-crank", "t": 729}
+{"stage": "orient", "supports": "on supports", "direction": "-z", "case": "bell-crank", "t": 729}
+{"case": "bell-crank", "pass": true, "best": {"volumeFraction": 0.04277028590701378, "mass": 21.968734458210964, "massReduction": 0.8541032095136487, "safetyFactor": 4.106952584882078, "p5Member": 2.8362436206249053, "minMember": 1.8048823040340305, "creaseLength": 0.2565153819946235, "p5Thickness": 2.9618506845701877, "p1Thickness": 2.730350795864039, "deflection": 0.07975794167630429, "iterations": 69, "optimizerSeconds": 62.3859589099884, "bucklingFactor": 3.185962270007877}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| bell-crank | yes | 22.0 | 85% | 4.11 | ~22.0 | 0.080 | 2.84 | 2.96 | 0.3 | - | 729 |  |
+

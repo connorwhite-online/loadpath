@@ -1,0 +1,2507 @@
+== enclosure-desk-hub (full)
+{"stage": "placement", "message": "cavity grid (217, 108, 59) at 0.33 mm", "case": "enclosure-desk-hub", "t": 100}
+{"stage": "placement", "message": "placing board (1/1)", "case": "enclosure-desk-hub", "t": 102}
+{"stage": "placement", "message": "NOT PLACED board: no position it fits that it can also be assembled into", "case": "enclosure-desk-hub", "t": 136}
+{"stage": "placement", "message": "no layout by straight slides: letting parts turn", "case": "enclosure-desk-hub", "t": 136}
+{"stage": "placement", "message": "cavity grid (217, 108, 59) at 0.33 mm", "case": "enclosure-desk-hub", "t": 136}
+{"stage": "placement", "message": "placing board (1/1)", "case": "enclosure-desk-hub", "t": 136}
+{"stage": "assembly", "message": "a way in for board", "case": "enclosure-desk-hub", "t": 149}
+{"stage": "assembly", "message": "a way in for board", "case": "enclosure-desk-hub", "t": 156}
+{"stage": "domain", "pitch": 0.8, "cells": 59949, "dims": [88, 43, 23], "preservedCells": 32617, "filterRadius": 2.6, "loadCases": ["drop-z", "drop+z", "squeeze-y"], "warnings": [], "t": 208.7}
+{"stage": "optimize", "volumeFraction": 0.3, "t": 208.7}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 5, "compliance": 613351.6475634368, "relative": 0.8699162277923758, "volume": 0.30000000000000016, "beta": 4.0, "change": 0.20000000000000007, "seconds": 38.99647378921509, "cgIterations": 11, "solvedCells": 59949, "volumeSolves": 9, "move": 0.2, "stepFit": 5.0126426489855005, "t": 270.6}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 10, "compliance": 575197.4306839394, "relative": 0.8158021277422055, "volume": 0.2999999999999995, "beta": 4.0, "change": 0.20000000000000007, "seconds": 76.08133292198181, "cgIterations": 9, "solvedCells": 59949, "volumeSolves": 9, "move": 0.2, "stepFit": 71.62549742589285, "t": 307.6}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 15, "compliance": 528808.1399837735, "relative": 0.7500082280499764, "volume": 0.29999999999998844, "beta": 8.0, "change": 0.20000000000000007, "seconds": 112.49711084365845, "cgIterations": 11, "solvedCells": 46354, "volumeSolves": 6, "move": 0.2, "stepFit": 29.510130262512956, "t": 344.1}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 20, "compliance": 515439.7636642963, "relative": 0.7310478689382879, "volume": 0.3000000000000002, "beta": 8.0, "change": 0.20000000000000007, "seconds": 148.5503580570221, "cgIterations": 10, "solvedCells": 46365, "volumeSolves": 9, "move": 0.2, "stepFit": 99.0, "t": 380.1}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 25, "compliance": 499657.556211291, "relative": 0.7086639747589948, "volume": 0.3000000000000009, "beta": 16.0, "change": 0.20000000000000007, "seconds": 184.87384605407715, "cgIterations": 10, "solvedCells": 41572, "volumeSolves": 8, "move": 0.2, "stepFit": 19.895280655688136, "t": 416.4}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 30, "compliance": 494115.8648641604, "relative": 0.7008041976614092, "volume": 0.3000000000000011, "beta": 16.0, "change": 0.20000000000000007, "seconds": 220.33408069610596, "cgIterations": 10, "solvedCells": 41605, "volumeSolves": 8, "move": 0.2, "stepFit": 30.428992312689026, "t": 451.9}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 35, "compliance": 486688.18406531255, "relative": 0.6902695229972944, "volume": 0.30000000000000127, "beta": 32.0, "change": 0.20000000000000007, "seconds": 256.44165086746216, "cgIterations": 15, "solvedCells": 40414, "volumeSolves": 8, "move": 0.2, "stepFit": 1.2383387887487465, "t": 488.0}
+{"stage": "optimize", "volumeFraction": 0.3, "iteration": 40, "compliance": 484053.5271243423, "relative": 0.6865327908360283, "volume": 0.3000000000000012, "beta": 32.0, "change": 0.20000000000000007, "seconds": 292.90836095809937, "cgIterations": 15, "solvedCells": 40418, "volumeSolves": 8, "move": 0.2, "stepFit": 1.003249764569783, "t": 524.5}
+{"stage": "mesh", "volumeFraction": 0.3, "t": 532.2}
+{"stage": "verify", "volumeFraction": 0.3, "t": 619.8}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.3, "mass": 21.0423834908449, "massReduction": 0.3018676661174774, "safetyFactor": 8.957632318247233, "bucklingFactor": 17.238302815890815, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -6.809610245594145e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.11163664286185761, "limitedBy": "in-plane", "heldHours": null, "cycles": 39280306131.52319, "maxTemperature": 156.89689523683796, "declared": {}}, {"name": "drop+z", "utilization": 0.1004156754605821, "limitedBy": "in-plane", "heldHours": null, "cycles": 113299346096.04825, "maxTemperature": 159.88915321051144, "declared": {}}, {"name": "squeeze-y", "utilization": 0.07238164085761573, "limitedBy": "in-plane", "heldHours": null, "cycles": 2991977350174.344, "maxTemperature": 160.0, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 39280306131.52319, "maxTemperature": 156.89689523683796, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 3.9e+10 times; up to about 157 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 4.530934497278944, "safetyFactor": 8.636283487679751}, "y": {"interlayerStress": 3.4434828308030596, "safetyFactor": 11.363621282666026}, "z": {"interlayerStress": 4.735919495182706, "safetyFactor": 8.262478874991748}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 8.96 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 8.26x the loads, along y 11.36x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7017% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 5.971754878831489, "passes": true, "start": "cold", "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 8.957632318247233}, "maxDeflection": {"name": "drop-z", "deflection": 0.02607437643458045}, "t": 806.1}
+{"stage": "optimize", "volumeFraction": 0.15, "t": 806.4}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 5, "compliance": 1068627.6100172843, "relative": 2.0758850600682037, "volume": 0.1499999999999998, "beta": 4.0, "change": 0.20000000000000007, "seconds": 54.718441009521484, "cgIterations": 15, "solvedCells": 59949, "volumeSolves": 8, "move": 0.2, "stepFit": 99.0, "t": 861.3}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 10, "compliance": 759345.4970178803, "relative": 1.4750825806044696, "volume": 0.14999999999999977, "beta": 4.0, "change": 0.20000000000000007, "seconds": 114.40716695785522, "cgIterations": 15, "solvedCells": 59949, "volumeSolves": 8, "move": 0.2, "stepFit": 20.653862458430766, "t": 921.0}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 15, "compliance": 640679.652661192, "relative": 1.244565746553697, "volume": 0.1499999999999999, "beta": 8.0, "change": 0.20000000000000007, "seconds": 161.61075901985168, "cgIterations": 16, "solvedCells": 42803, "volumeSolves": 8, "move": 0.2, "stepFit": 99.0, "t": 968.2}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 20, "compliance": 609780.6351337815, "relative": 1.1845422095847247, "volume": 0.14999999999999983, "beta": 8.0, "change": 0.20000000000000007, "seconds": 198.33572006225586, "cgIterations": 10, "solvedCells": 42702, "volumeSolves": 8, "move": 0.2, "stepFit": 99.0, "t": 1004.9}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 25, "compliance": 576818.6808807714, "relative": 1.1205112714514973, "volume": 0.15000000000000027, "beta": 16.0, "change": 0.20000000000000007, "seconds": 235.26020503044128, "cgIterations": 10, "solvedCells": 37361, "volumeSolves": 8, "move": 0.2, "stepFit": 8.8575853515045, "t": 1041.8}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 30, "compliance": 572910.3138363262, "relative": 1.1129189907722667, "volume": 0.14999999999999128, "beta": 16.0, "change": 0.20000000000000007, "seconds": 271.2851531505585, "cgIterations": 11, "solvedCells": 37362, "volumeSolves": 8, "move": 0.2, "stepFit": 1.2075488000992185, "t": 1077.9}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 35, "compliance": 561948.9693986785, "relative": 1.091625800382018, "volume": 0.15000000000000038, "beta": 32.0, "change": 0.055482622254040936, "seconds": 307.43270993232727, "cgIterations": 10, "solvedCells": 36327, "volumeSolves": 9, "move": 0.0554826222540409, "stepFit": 0.68561411757795, "t": 1114.0}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 40, "compliance": 560639.88229154, "relative": 1.0890828056637805, "volume": 0.15000000000000044, "beta": 32.0, "change": 0.027426062561812348, "seconds": 342.6475160121918, "cgIterations": 9, "solvedCells": 36338, "volumeSolves": 6, "move": 0.027426062561812313, "stepFit": 0.7429680217062313, "t": 1149.2}
+{"stage": "mesh", "volumeFraction": 0.15, "t": 1157.0}
+{"stage": "verify", "volumeFraction": 0.15, "t": 1243.4}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 5, "compliance": 970818.1912210428, "relative": 1.056786960614263, "volume": 0.15000000000000016, "beta": 4.0, "change": 0.20000000000000007, "seconds": 39.05151391029358, "cgIterations": 14, "solvedCells": 59949, "volumeSolves": 10, "move": 0.2, "stepFit": 3.200207036954649, "t": 1475.8}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 10, "compliance": 852385.5128215194, "relative": 0.9278667246988013, "volume": 0.14999999999998567, "beta": 4.0, "change": 0.20000000000000007, "seconds": 76.72884202003479, "cgIterations": 9, "solvedCells": 59949, "volumeSolves": 9, "move": 0.2, "stepFit": 43.27883242687836, "t": 1513.5}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 15, "compliance": 744854.9742485658, "relative": 0.8108140447435565, "volume": 0.1500000000000001, "beta": 8.0, "change": 0.20000000000000007, "seconds": 114.00443196296692, "cgIterations": 11, "solvedCells": 42707, "volumeSolves": 9, "move": 0.2, "stepFit": 99.0, "t": 1550.8}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 20, "compliance": 668644.828927557, "relative": 0.7278552697947022, "volume": 0.14999999999999994, "beta": 8.0, "change": 0.20000000000000007, "seconds": 150.57135796546936, "cgIterations": 9, "solvedCells": 42702, "volumeSolves": 8, "move": 0.2, "stepFit": 99.0, "t": 1587.3}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 25, "compliance": 618843.7848585057, "relative": 0.6736441986867786, "volume": 0.15000000000000024, "beta": 16.0, "change": 0.20000000000000007, "seconds": 188.01341485977173, "cgIterations": 14, "solvedCells": 37430, "volumeSolves": 7, "move": 0.2, "stepFit": 7.496482884329697, "t": 1624.8}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 30, "compliance": 597326.0573049309, "relative": 0.6502210138862679, "volume": 0.15000000000000005, "beta": 16.0, "change": 0.20000000000000007, "seconds": 224.88908076286316, "cgIterations": 15, "solvedCells": 37374, "volumeSolves": 7, "move": 0.2, "stepFit": 1.6791656495843446, "t": 1661.6}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 35, "compliance": 584654.2193866887, "relative": 0.6364270479304253, "volume": 0.15000000000000027, "beta": 32.0, "change": 0.12783791773878161, "seconds": 260.81344294548035, "cgIterations": 15, "solvedCells": 36325, "volumeSolves": 7, "move": 0.1278379177387816, "stepFit": 0.7487907471194367, "t": 1697.6}
+{"stage": "optimize", "volumeFraction": 0.15, "iteration": 40, "compliance": 579448.2567648457, "relative": 0.6307600822040318, "volume": 0.1500000000000003, "beta": 32.0, "change": 0.07430239654242976, "seconds": 296.976194858551, "cgIterations": 9, "solvedCells": 36346, "volumeSolves": 7, "move": 0.07430239654242972, "stepFit": 1.1652291353732827, "t": 1733.7}
+{"stage": "mesh", "volumeFraction": 0.15, "t": 1741.4}
+{"stage": "verify", "volumeFraction": 0.15, "t": 1827.8}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.15, "mass": 19.287093077522183, "massReduction": 0.3601037016610633, "safetyFactor": 8.97888620225706, "bucklingFactor": 37.24890172529974, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -2.81900013939311e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.11137238823102867, "limitedBy": "in-plane", "heldHours": null, "cycles": 40222329243.83075, "maxTemperature": 156.96736313839236, "declared": {}}, {"name": "drop+z", "utilization": 0.09720959512428409, "limitedBy": "in-plane", "heldHours": null, "cycles": 156729663003.60706, "maxTemperature": 160.0, "declared": {}}, {"name": "squeeze-y", "utilization": 0.09368147618423679, "limitedBy": "in-plane", "heldHours": null, "cycles": 226832504429.96924, "maxTemperature": 160.0, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 40222329243.83075, "maxTemperature": 156.96736313839236, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 4e+10 times; up to about 157 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 3.9092982247172356, "safetyFactor": 10.009580373070426}, "y": {"interlayerStress": 3.9312000025189286, "safetyFactor": 9.953814295262452}, "z": {"interlayerStress": 4.828851144297798, "safetyFactor": 8.103466769485388}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 8.98 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 8.10x the loads, along x 10.01x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7018% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 5.98592413483804, "passes": true, "start": "warm from 0.300", "alternative": {"start": "cold", "mass": 19.394679311525326, "safetyFactor": 8.961563952457928, "margin": 5.974375968305285, "passes": true}, "governingCase": {"name": "drop-z", "safetyFactor": 8.97888620225706}, "maxDeflection": {"name": "squeeze-y", "deflection": 0.033148347043675544}, "t": 2003.4}
+{"stage": "optimize", "volumeFraction": 0.075, "t": 2003.7}
+{"stage": "optimize", "volumeFraction": 0.075, "iteration": 5, "compliance": 1330453.1120634882, "relative": 2.1623030342003906, "volume": 0.09534900016250436, "beta": 4.0, "change": 0.1999999067286877, "seconds": 56.670981884002686, "cgIterations": 15, "solvedCells": 59949, "volumeSolves": 1, "move": 0.2, "stepFit": 2.6500348730571512, "t": 2060.5}
+{"stage": "optimize", "volumeFraction": 0.075, "iteration": 10, "compliance": 1358829.0048746527, "relative": 2.208420615171405, "volume": 0.042632188989437846, "beta": 16.0, "change": 0.07200000000000001, "seconds": 119.40449500083923, "cgIterations": 17, "solvedCells": 34345, "volumeSolves": 1, "move": 0.072, "stepFit": 99.0, "t": 2123.3}
+{"stage": "optimize", "volumeFraction": 0.075, "iteration": 15, "compliance": 1165692.1743976052, "relative": 1.8945272875751766, "volume": 0.07500000000000002, "beta": 16.0, "change": 0.17915904, "seconds": 166.76847290992737, "cgIterations": 16, "solvedCells": 35391, "volumeSolves": 9, "move": 0.17915903999999996, "stepFit": 99.0, "t": 2170.6}
+{"stage": "optimize", "volumeFraction": 0.075, "iteration": 20, "compliance": 1003282.5171973683, "relative": 1.6305729314514565, "volume": 0.07500000000000032, "beta": 32.0, "change": 0.12109774890821295, "seconds": 205.25602388381958, "cgIterations": 16, "solvedCells": 34323, "volumeSolves": 9, "move": 0.1210977489082129, "stepFit": 1.0091479075684409, "t": 2209.1}
+{"stage": "optimize", "volumeFraction": 0.075, "iteration": 25, "compliance": 975684.140249348, "relative": 1.5857189988531442, "volume": 0.07500000000000023, "beta": 32.0, "change": 0.08878242377574808, "seconds": 240.48705196380615, "cgIterations": 15, "solvedCells": 34331, "volumeSolves": 8, "move": 0.08878242377574805, "stepFit": 0.9214153047253474, "t": 2244.3}
+{"stage": "mesh", "volumeFraction": 0.075, "t": 2265.6}
+{"stage": "verify", "volumeFraction": 0.075, "t": 2348.4}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.075, "mass": 18.373916611171744, "massReduction": 0.3904005555311202, "safetyFactor": 7.532323009228982, "bucklingFactor": 26.654016344268282, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -2.3459220754875055e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "rounds": [{"at": [-13.5, -11.1, -7.8], "radius": 4.65}], "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.11471298847481268, "limitedBy": "in-plane", "heldHours": null, "cycles": 29930681286.01392, "maxTemperature": 156.07653640671663, "declared": {}}, {"name": "drop+z", "utilization": 0.09600047717227798, "limitedBy": "in-plane", "heldHours": null, "cycles": 177626854720.57108, "maxTemperature": 160.0, "declared": {}}, {"name": "squeeze-y", "utilization": 0.1327611679391271, "limitedBy": "in-plane", "heldHours": null, "cycles": 6942755947.538622, "maxTemperature": 151.2636885495661, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 6942755947.538622, "maxTemperature": 151.2636885495661, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 6.9e+09 times; up to about 151 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 5.597461307797754, "safetyFactor": 6.990746810182783}, "y": {"interlayerStress": 5.625549228201533, "safetyFactor": 6.955842566703225}, "z": {"interlayerStress": 5.084040335162093, "safetyFactor": 7.696719971314137}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 7.53 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along y the bonds would hold 6.96x the loads, along z 7.70x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7017% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 5.021548672819321, "passes": true, "start": "warm from 0.150", "alternative": null, "governingCase": {"name": "squeeze-y", "safetyFactor": 7.532323009228982}, "maxDeflection": {"name": "squeeze-y", "deflection": 0.06354769376435647}, "t": 2497.3}
+{"stage": "optimize", "volumeFraction": 0.0375, "t": 2497.5}
+{"stage": "optimize", "volumeFraction": 0.0375, "iteration": 5, "compliance": 1207657.7374582388, "relative": 1.2987618129470213, "volume": 0.08756654514032639, "beta": 4.0, "change": 0.19999955861127847, "seconds": 49.687922954559326, "cgIterations": 15, "solvedCells": 46823, "volumeSolves": 1, "move": 0.2, "stepFit": 5.508754828026702, "t": 2547.3}
+{"stage": "mesh", "volumeFraction": 0.0375, "t": 2600.2}
+{"stage": "verify", "volumeFraction": 0.0375, "t": 2690.3}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.0375, "mass": 17.87375292655705, "massReduction": 0.406994704222273, "safetyFactor": 5.802820971806644, "bucklingFactor": 13.218278627693143, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": 9.222566107641612e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "rounds": [{"at": [-30.9, -0.9, 3.6], "radius": 4.53}, {"at": [-13.5, -11.1, -7.8], "radius": 4.65}], "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.15892749628308114, "limitedBy": "in-plane", "heldHours": null, "cycles": 1148820367.0373363, "maxTemperature": 144.28600099117835, "declared": {}}, {"name": "drop+z", "utilization": 0.08796688385773505, "limitedBy": "in-plane", "heldHours": null, "cycles": 425647870594.5739, "maxTemperature": 160.0, "declared": {}}, {"name": "squeeze-y", "utilization": 0.17232997620615223, "limitedBy": "in-plane", "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 5.1e+08 times; up to about 141 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 7.283099771760703, "safetyFactor": 5.37277203510681}, "y": {"interlayerStress": 7.323333738817233, "safetyFactor": 5.343254339918766}, "z": {"interlayerStress": 4.89153582429332, "safetyFactor": 7.999621425293736}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 5.80 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along y the bonds would hold 5.34x the loads, along z 8.00x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7018% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 3.8685473145377625, "passes": true, "start": "warm from 0.075", "alternative": null, "governingCase": {"name": "squeeze-y", "safetyFactor": 5.802820971806644}, "maxDeflection": {"name": "squeeze-y", "deflection": 0.07790343100827492}, "t": 2953.2}
+{"stage": "optimize", "volumeFraction": 0.02, "t": 2953.4}
+{"stage": "mesh", "volumeFraction": 0.02, "t": 3002.3}
+{"stage": "verify", "volumeFraction": 0.02, "t": 3110.9}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.02, "mass": 17.87375292655705, "massReduction": 0.406994704222273, "safetyFactor": 5.802820971806644, "bucklingFactor": 13.218278627693143, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": 9.222566107641612e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "rounds": [{"at": [-30.9, -0.9, 3.6], "radius": 4.53}, {"at": [-13.5, -11.1, -7.8], "radius": 4.65}], "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.15892749628308114, "limitedBy": "in-plane", "heldHours": null, "cycles": 1148820367.0373363, "maxTemperature": 144.28600099117835, "declared": {}}, {"name": "drop+z", "utilization": 0.08796688385773505, "limitedBy": "in-plane", "heldHours": null, "cycles": 425647870594.5739, "maxTemperature": 160.0, "declared": {}}, {"name": "squeeze-y", "utilization": 0.17232997620615223, "limitedBy": "in-plane", "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 5.1e+08 times; up to about 141 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 7.283099771760703, "safetyFactor": 5.37277203510681}, "y": {"interlayerStress": 7.323333738817233, "safetyFactor": 5.343254339918766}, "z": {"interlayerStress": 4.89153582429332, "safetyFactor": 7.999621425293736}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 5.80 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along y the bonds would hold 5.34x the loads, along z 8.00x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7018% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 3.8685473145377625, "passes": true, "start": "warm from 0.037", "alternative": null, "governingCase": {"name": "squeeze-y", "safetyFactor": 5.802820971806644}, "maxDeflection": {"name": "squeeze-y", "deflection": 0.07790343100827492}, "t": 3371.9}
+{"stage": "confirm", "volumeFraction": 0.0375, "method": "tet", "t": 3372.1}
+{"stage": "confirmed", "volumeFraction": 0.0375, "margin": 3.2633844038870383, "method": "tet", "t": 3525.4}
+{"stage": "optimize", "volumeFraction": 0.028749999999999998, "start": "warm from the pick", "t": 3526.3}
+{"stage": "mesh", "volumeFraction": 0.028749999999999998, "t": 3563.6}
+{"stage": "verify", "volumeFraction": 0.028749999999999998, "t": 3646.8}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.028749999999999998, "mass": 17.87375292655705, "massReduction": 0.406994704222273, "safetyFactor": 5.802820971806644, "bucklingFactor": 13.218278627693143, "calibration": {"tetOverVoxel": 0.8435684350100724, "safetyFactor": 4.895076605830558}, "minMember": 0.8999999999999999, "analysis": {"pitch": 0.6, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": 9.222566107641612e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "rounds": [{"at": [-30.9, -0.9, 3.6], "radius": 4.53}, {"at": [-13.5, -11.1, -7.8], "radius": 4.65}], "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.15892749628308114, "limitedBy": "in-plane", "heldHours": null, "cycles": 1148820367.0373363, "maxTemperature": 144.28600099117835, "declared": {}}, {"name": "drop+z", "utilization": 0.08796688385773505, "limitedBy": "in-plane", "heldHours": null, "cycles": 425647870594.5739, "maxTemperature": 160.0, "declared": {}}, {"name": "squeeze-y", "utilization": 0.17232997620615223, "limitedBy": "in-plane", "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 511251108.1582659, "maxTemperature": 140.71200634502608, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 5.1e+08 times; up to about 141 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 7.283099771760703, "safetyFactor": 5.37277203510681}, "y": {"interlayerStress": 7.323333738817233, "safetyFactor": 5.343254339918766}, "z": {"interlayerStress": 4.89153582429332, "safetyFactor": 7.999621425293736}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 5.80 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along y the bonds would hold 5.34x the loads, along z 8.00x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1301 N against 0.00187 N applied (7018% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6553 N against 0.0007467 N applied (87661% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 3.2633844038870383, "passes": true, "start": "layout search: warm from the pick", "alternative": null, "governingCase": {"name": "squeeze-y", "safetyFactor": 5.802820971806644}, "maxDeflection": {"name": "squeeze-y", "deflection": 0.07790343100827492}, "t": 3907.1}
+{"stage": "confirm", "volumeFraction": 0.028749999999999998, "method": "tet", "t": 3907.1}
+{"stage": "confirmed", "volumeFraction": 0.028749999999999998, "margin": 3.2633844038870383, "method": "tet", "t": 4022.6}
+{"stage": "method", "method": "constrained", "stressUtilization": 0.09260870477331559, "t": 4022.7}
+{"stage": "domain", "pitch": 0.8, "cells": 59949, "dims": [88, 43, 23], "preservedCells": 32617, "filterRadius": 2.6, "loadCases": ["drop-z", "drop+z", "squeeze-y"], "warnings": [], "t": 4029.1}
+{"stage": "optimize", "limits": {"stress": 28.985507246376812, "deflection": null}, "t": 4029.1}
+{"stage": "optimize", "iteration": 5, "volume": 0.34148844063693856, "beta": 4.0, "change": 0.09976055335770029, "constraints": [-0.030699898587309704, -0.03265434805594025, -0.8731737055547953, -0.9440840504650079, -0.9345338241938621, -0.956820657410222], "seconds": 173.81567096710205, "cgIterations": 14, "solvedCells": 59949, "stress.drop-z": 27.35877867546255, "stress.drop+z": 27.286616420123558, "stress.squeeze-y": 3.7092692001400565, "bucklingSeconds": 14.658244132995605, "bucklingCrispRatio": [2.0873598570214607, 1.2626541317874331, 1.0633688768254772], "buckling.drop-z": 32.19117291164952, "buckling.drop+z": 27.495114505088257, "buckling.squeeze-y": 41.68660039826827, "t": 4225.3}
+{"stage": "optimize", "iteration": 10, "volume": 0.1454212422492709, "beta": 4.0, "change": 0.09983527310149992, "constraints": [-0.02489910568375442, -0.02195762491482922, -0.6952805092200331, -0.9326442871784506, -0.9108919490429067, -0.913150026497535], "seconds": 235.9292860031128, "cgIterations": 15, "solvedCells": 59949, "stress.drop-z": 28.02333279013372, "stress.drop+z": 28.078713326722315, "stress.squeeze-y": 8.963621863656437, "buckling.drop-z": 26.723791117301015, "buckling.drop+z": 20.200194939363264, "buckling.squeeze-y": 20.725394924258797, "t": 4287.4}
+{"stage": "optimize", "iteration": 15, "volume": 0.06533200505555037, "beta": 8.0, "change": 0.043106318422362455, "constraints": [0.007895383007040069, 0.005753483720978503, -0.6690448981253216, -0.901520599582099, -0.8898992844114175, -0.8993707805851452], "seconds": 300.35842394828796, "cgIterations": 12, "solvedCells": 40600, "stress.drop-z": 29.51113461649986, "stress.drop+z": 29.47181082716398, "stress.squeeze-y": 9.592806146170894, "buckling.drop-z": 18.277934190923503, "buckling.drop+z": 16.348667584742394, "buckling.squeeze-y": 17.88744869995767, "t": 4351.9}
+{"stage": "optimize", "iteration": 20, "volume": 0.0583358053085806, "beta": 8.0, "change": 0.05985758978715339, "constraints": [-0.004390658644835899, -0.012757148781596395, -0.667645200513227, -0.8992413525206651, -0.8841506443020704, -0.8974888531005779], "seconds": 355.8404121398926, "cgIterations": 10, "solvedCells": 40432, "stress.drop-z": 28.811939008854644, "stress.drop+z": 28.59123041546199, "stress.squeeze-y": 9.633308342477287, "buckling.drop-z": 17.864471636235194, "buckling.drop+z": 15.53741916954112, "buckling.squeeze-y": 17.559066057138683, "t": 4407.3}
+{"stage": "optimize", "iteration": 25, "volume": 0.044102983100333254, "beta": 16.0, "change": 0.035875761927409405, "constraints": [0.0006847075563189975, -0.01113151871377771, -0.6673827039256501, -0.8786659640504666, -0.8721959459481673, -0.8996642371317909], "seconds": 417.3325140476227, "cgIterations": 9, "solvedCells": 34357, "stress.drop-z": 29.030351232379736, "stress.drop+z": 28.692921665486374, "stress.squeeze-y": 9.640027315462053, "buckling.drop-z": 14.835078928295731, "buckling.drop+z": 14.084060269872072, "buckling.squeeze-y": 17.939764930718646, "t": 4468.8}
+{"stage": "optimize", "iteration": 30, "volume": 0.04214718008916729, "beta": 16.0, "change": 0.035822007720688054, "constraints": [-0.06039989066109386, -0.08576596088693911, -0.6674391075491062, -0.8771611967199846, -0.8491443239728003, -0.8995270842940629], "seconds": 472.50778794288635, "cgIterations": 9, "solvedCells": 34298, "stress.drop-z": 27.285812461765058, "stress.drop+z": 26.485916942648842, "stress.squeeze-y": 9.639324012479474, "buckling.drop-z": 14.65335017874471, "buckling.drop+z": 11.931934199648241, "buckling.squeeze-y": 17.915275846758725, "t": 4524.0}
+{"stage": "optimize", "iteration": 35, "volume": 0.039381280502794144, "beta": 32.0, "change": 0.02146330507468029, "constraints": [-0.0011065676920835044, -0.026104428648263678, -0.6680006421754907, -0.8635331633027638, -0.8361475203790758, -0.9009478557706752], "seconds": 533.8282420635223, "cgIterations": 6, "solvedCells": 33426, "stress.drop-z": 28.926549340297242, "stress.drop+z": 28.243816070316075, "stress.squeeze-y": 9.623052059832709, "buckling.drop-z": 13.19001776228945, "buckling.drop+z": 10.985491364942012, "buckling.squeeze-y": 18.17224668890208, "t": 4585.3}
+{"stage": "optimize", "iteration": 40, "volume": 0.03911531313937534, "beta": 32.0, "change": 0.021450737373633927, "constraints": [0.00558118555786824, -0.025430577262298137, -0.668004157353473, -0.8635331633027638, -0.8361475203790758, -0.9009478557706752], "seconds": 580.5530831813812, "cgIterations": 6, "solvedCells": 33422, "stress.drop-z": 29.3109147978884, "stress.drop+z": 28.3690001642711, "stress.squeeze-y": 9.623067185703515, "buckling.drop-z": 13.19001776228945, "buckling.drop+z": 10.985491364942012, "buckling.squeeze-y": 18.17224668890208, "t": 4632.0}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.039086302171733374, "mass": 17.001251978705312, "massReduction": 0.4359420486760732, "safetyFactor": 6.71925179421305, "bucklingFactor": 11.349203397203825, "minMember": 0.5217443707980531, "analysis": {"pitch": 0.34782958053203544, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -2.4119511056406228e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "rounds": [{"at": [-30.98, -2.72, 3.57], "radius": 4.88}, {"at": [-30.36, 8.92, 3.6], "radius": 6.42}], "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.10511585889893967, "limitedBy": "in-plane", "heldHours": null, "cycles": 71706761721.34444, "maxTemperature": 158.63577096028277, "declared": {}}, {"name": "drop+z", "utilization": 0.11544963930087762, "limitedBy": "in-plane", "heldHours": null, "cycles": 28074804386.58548, "maxTemperature": 155.88009618643264, "declared": {}}, {"name": "squeeze-y", "utilization": 0.14882609412870182, "limitedBy": "in-plane", "heldHours": null, "cycles": 2215397709.525522, "maxTemperature": 146.97970823234618, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": null, "cycles": 2215397709.525522, "maxTemperature": 146.97970823234618, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 2.2e+09 times; up to about 147 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 6.986134605285608, "safetyFactor": 5.601156718767368}, "y": {"interlayerStress": 5.21784223528186, "safetyFactor": 7.499351842801535}, "z": {"interlayerStress": 5.731544557081589, "safetyFactor": 6.8272058941356795}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 6.72 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 5.60x the loads, along y 7.50x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1144 N against 0.00187 N applied (6176% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6065 N against 0.0007467 N applied (81114% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 4.479501196142033, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "squeeze-y", "safetyFactor": 6.71925179421305}, "maxDeflection": {"name": "drop-z", "deflection": 0.09763048962491941}, "t": 5239.0}
+{"stage": "confirm", "volumeFraction": 0.039086302171733374, "method": "tet", "t": 5239.0}
+{"stage": "confirmed", "volumeFraction": 0.039086302171733374, "margin": 3.632811279628403, "method": "tet", "t": 5357.9}
+{"reading": "constrained", "mass": 17.001251978705312, "ratio": 3.632811279628403, "t": 5357.9}
+{"stage": "optimize", "limits": {"stress": 55.24618884366949, "deflection": null}, "t": 5357.9}
+{"stage": "optimize", "iteration": 5, "volume": 0.0838740367918687, "beta": 4.0, "change": 0.09967421410237687, "constraints": [-0.4619019612669105, -0.4795292813549734, -0.8310603528573299, -0.9281529786704121, -0.9070514498160851, -0.9576500282527874], "seconds": 93.48348903656006, "cgIterations": 7, "solvedCells": 46417, "stress.drop-z": 29.484342909866495, "stress.drop+z": 28.517908057536946, "stress.squeeze-y": 9.33319922930182, "buckling.drop-z": 10.76073535197708, "buckling.drop+z": 8.317792809309898, "buckling.squeeze-y": 18.255662293480377, "t": 5451.6}
+{"stage": "optimize", "iteration": 10, "volume": 0.08341565992079582, "beta": 4.0, "change": 0.09958148507410082, "constraints": [-0.4552211166317426, -0.47260415883550133, -0.831062618207018, -0.9280668617680997, -0.8887027757581666, -0.9575877090309748], "seconds": 148.97938895225525, "cgIterations": 5, "solvedCells": 46384, "stress.drop-z": 29.95798238049155, "stress.drop+z": 29.00386629931425, "stress.squeeze-y": 9.3331410697144, "buckling.drop-z": 10.747852816640885, "buckling.drop+z": 6.946505518193791, "buckling.squeeze-y": 18.22883802528333, "t": 5507.1}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.03725222447890354, "mass": 15.910395273692606, "massReduction": 0.47213387731246603, "safetyFactor": 3.235227918487077, "bucklingFactor": 8.114348499833007, "minMember": 0.5103378665997961, "analysis": {"pitch": 0.34022524439986407, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": 4.656469135288783e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.30909723370205094, "limitedBy": "in-plane", "heldHours": 811012.7147698966, "cycles": 1483513.0112949584, "maxTemperature": 108.18055325958981, "declared": {}}, {"name": "drop+z", "utilization": 0.2934082280816253, "limitedBy": "in-plane", "heldHours": 1163905.4966364927, "cycles": 2497581.42826463, "maxTemperature": 111.31835438367494, "declared": {}}, {"name": "squeeze-y", "utilization": 0.14895546762133902, "limitedBy": "in-plane", "heldHours": null, "cycles": 2196231167.527283, "maxTemperature": 146.9452086343096, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": 811012.7147698966, "cycles": 1483513.0112949584, "maxTemperature": 108.18055325958981, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 11.027320159218743, "safetyFactor": 3.5484990203985327}, "y": {"interlayerStress": 11.864100175341083, "safetyFactor": 3.298221879813463}, "z": {"interlayerStress": 14.348213102555128, "safetyFactor": 2.7271991643085056}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.55x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 2.156818612324718, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 3.235227918487077}, "maxDeflection": {"name": "drop-z", "deflection": 0.09404990242565098}, "t": 5863.7}
+{"stage": "confirm", "volumeFraction": 0.03725222447890354, "method": "tet", "t": 5863.7}
+{"stage": "confirmed", "volumeFraction": 0.03725222447890354, "margin": 2.4604891638327158, "method": "tet", "t": 5863.7}
+{"reading": "constrained", "mass": 15.910395273692606, "ratio": 2.4604891638327158, "t": 5863.7}
+{"stage": "optimize", "limits": {"stress": 220.98475537467797, "deflection": null}, "t": 5863.7}
+{"stage": "optimize", "iteration": 5, "volume": 0.0833787307683408, "beta": 4.0, "change": 0.030008565470943757, "constraints": [-0.8651187095866282, -0.8694048196289323, -0.9577656252701787, -0.9855604044744433, -0.9760359402178739, -0.9907983110914975], "seconds": 105.42965769767761, "cgIterations": 3, "solvedCells": 46373, "stress.drop-z": 29.80675110414903, "stress.drop+z": 28.859585285698653, "stress.squeeze-y": 9.333141825546713, "buckling.drop-z": 11.61764019539624, "buckling.drop+z": 7.000233971544877, "buckling.squeeze-y": 18.230786440515796, "t": 5969.4}
+{"stage": "optimize", "iteration": 10, "volume": 0.08337857377081268, "beta": 4.0, "change": 0.04105118993766324, "constraints": [-0.8651200915157888, -0.8694061599514264, -0.9577656699004405, -0.9855599728757538, -0.9760366185043927, -0.9907964176236704], "seconds": 156.66779685020447, "cgIterations": 1, "solvedCells": 46373, "stress.drop-z": 29.806392023910725, "stress.drop+z": 28.8592337520246, "stress.squeeze-y": 9.333142772665168, "buckling.drop-z": 11.617292955170182, "buckling.drop+z": 7.000432114045447, "buckling.squeeze-y": 18.227035791455886, "t": 6020.6}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.037252137546227526, "mass": 15.910395125315903, "massReduction": 0.47213388223522457, "safetyFactor": 3.23644918659795, "bucklingFactor": 8.11434842623612, "minMember": 0.5103378650133648, "analysis": {"pitch": 0.3402252433422432, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -2.864712141876266e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.3089805964329591, "limitedBy": "in-plane", "heldHours": 813193.7566815158, "cycles": 1489122.6559362987, "maxTemperature": 108.20388071340818, "declared": {}}, {"name": "drop+z", "utilization": 0.29350527448531777, "limitedBy": "in-plane", "heldHours": 1161307.5650375423, "cycles": 2489335.546730687, "maxTemperature": 111.29894510293644, "declared": {}}, {"name": "squeeze-y", "utilization": 0.14917103655587463, "limitedBy": "in-plane", "heldHours": null, "cycles": 2164698754.8058, "maxTemperature": 146.8877235851001, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": 813193.7566815158, "cycles": 1489122.6559362987, "maxTemperature": 108.20388071340818, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 10.997981406966732, "safetyFactor": 3.5579651696648}, "y": {"interlayerStress": 11.889054113617586, "safetyFactor": 3.2912992411893516}, "z": {"interlayerStress": 14.345828853591556, "safetyFactor": 2.727652419526264}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 2.1576327910653, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 3.23644918659795}, "maxDeflection": {"name": "drop-z", "deflection": 0.09405025558692057}, "t": 6368.0}
+{"stage": "confirm", "volumeFraction": 0.037252137546227526, "method": "tet", "t": 6368.0}
+{"stage": "confirmed", "volumeFraction": 0.037252137546227526, "margin": 2.4604523411768686, "method": "tet", "t": 6368.0}
+{"reading": "constrained", "mass": 15.910395125315903, "ratio": 2.4604523411768686, "t": 6368.0}
+{"stage": "optimize", "limits": {"stress": 883.9390214987119, "deflection": null}, "t": 6368.0}
+{"stage": "optimize", "iteration": 5, "volume": 0.037252462425272595, "beta": 32.0, "change": 0.008287184887848627, "constraints": [-0.9673526498654705, -0.9684104329305482, -0.9890890080289578, -0.9963603452869496, -0.9939373581980853, -0.99764830824688], "seconds": 125.03012824058533, "cgIterations": 17, "solvedCells": 33381, "stress.drop-z": 28.870366010041145, "stress.drop+z": 27.919937771231666, "stress.squeeze-y": 9.623005136872969, "bucklingCrispSeconds": 6.00019097328186, "bucklingSeconds": 5.9948039054870605, "bucklingCrispRatio": [1.0835093024252018, 1.0202295048945142, 1.1510780741324185], "buckling.drop-z": 11.594643180553712, "buckling.drop+z": 6.960744024974702, "buckling.squeeze-y": 17.944740267193726, "t": 6493.3}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.037252462425272595, "mass": 15.910396500003285, "massReduction": 0.4721338366266217, "safetyFactor": 3.236910456903835, "bucklingFactor": 8.114349110454597, "minMember": 0.5103378797114075, "analysis": {"pitch": 0.3402252531409384, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -5.972523273936213e-16, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.308936565689407, "limitedBy": "in-plane", "heldHours": 814018.6274551394, "cycles": 1491246.3684702816, "maxTemperature": 108.2126868621186, "declared": {}}, {"name": "drop+z", "utilization": 0.29309760070737206, "limitedBy": "in-plane", "heldHours": 1172260.1261542486, "cycles": 2524177.6069827895, "maxTemperature": 111.38047985852559, "declared": {}}, {"name": "squeeze-y", "utilization": 0.1488066010888911, "limitedBy": "in-plane", "heldHours": null, "cycles": 2218301498.8044505, "maxTemperature": 146.9849063762957, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": 814018.6274551394, "cycles": 1491246.3684702816, "maxTemperature": 108.2126868621186, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 11.029986792538018, "safetyFactor": 3.547641127646783}, "y": {"interlayerStress": 11.863378165603535, "safetyFactor": 3.29842261085993}, "z": {"interlayerStress": 14.343126313610806, "safetyFactor": 2.728166365339484}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.55x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 2.157940304602557, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 3.236910456903835}, "maxDeflection": {"name": "drop-z", "deflection": 0.09404989840933296}, "t": 6792.1}
+{"stage": "confirm", "volumeFraction": 0.037252462425272595, "method": "tet", "t": 6792.1}
+{"stage": "confirmed", "volumeFraction": 0.037252462425272595, "margin": 2.460451800365574, "method": "tet", "t": 6792.1}
+{"reading": "constrained", "mass": 15.910396500003285, "ratio": 2.460451800365574, "t": 6792.1}
+{"stage": "optimize", "limits": {"stress": 3535.7560859948476, "deflection": null}, "t": 6792.1}
+{"stage": "optimize", "iteration": 5, "volume": 0.037252462756261345, "beta": 32.0, "change": 0.00828722710782327, "constraints": [-0.9918381620833799, -0.9921026063713972, -0.9972722522914372, -0.9990902231008479, -0.9984853180263026, -0.9994111621516996], "seconds": 115.7081708908081, "cgIterations": 17, "solvedCells": 33381, "stress.drop-z": 28.870366004338273, "stress.drop+z": 27.91993777269159, "stress.squeeze-y": 9.62300513930562, "bucklingCrispSeconds": 6.09172511100769, "bucklingSeconds": 5.66269588470459, "bucklingCrispRatio": [1.083509052192876, 1.019728461778426, 1.1491155279152874], "buckling.drop-z": 11.594631107165778, "buckling.drop+z": 6.964186356387263, "buckling.squeeze-y": 17.914146595595852, "t": 6908.1}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.037252462756261345, "mass": 15.910396501163808, "massReduction": 0.4721338365881186, "safetyFactor": 3.229620911112173, "bucklingFactor": 8.114349110549476, "minMember": 0.5103378797238157, "analysis": {"pitch": 0.3402252531492105, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -3.379800985677424e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.30963386339223126, "limitedBy": "in-plane", "heldHours": 801053.2118488447, "cycles": 1458001.687452523, "maxTemperature": 108.07322732155374, "declared": {}}, {"name": "drop+z", "utilization": 0.29442440532958036, "limitedBy": "in-plane", "heldHours": 1136988.171803287, "cycles": 2412706.406220764, "maxTemperature": 111.11511893408392, "declared": {}}, {"name": "squeeze-y", "utilization": 0.1485479598928067, "limitedBy": "in-plane", "heldHours": null, "cycles": 2257229022.3590164, "maxTemperature": 147.0538773619182, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": 801053.2118488447, "cycles": 1458001.687452523, "maxTemperature": 108.07322732155374, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 91 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 11.005318564602867, "safetyFactor": 3.55559310281726}, "y": {"interlayerStress": 11.855149344030517, "safetyFactor": 3.3007120911819}, "z": {"interlayerStress": 14.376899567341836, "safetyFactor": 2.721757538843514}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.23 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.72x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 2.1530806074081155, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 3.229620911112173}, "maxDeflection": {"name": "drop-z", "deflection": 0.09404989843278347}, "t": 7209.1}
+{"stage": "confirm", "volumeFraction": 0.037252462756261345, "method": "tet", "t": 7209.1}
+{"stage": "confirmed", "volumeFraction": 0.037252462756261345, "margin": 2.4679058109953034, "method": "tet", "t": 7209.1}
+{"reading": "constrained", "mass": 15.910396501163808, "ratio": 2.4679058109953034, "t": 7209.1}
+{"stage": "optimize", "limits": {"stress": 14143.02434397939, "deflection": null}, "t": 7209.1}
+{"stage": "optimize", "iteration": 5, "volume": 0.03725246275625955, "beta": 32.0, "change": 0.008287227108608259, "constraints": [-0.99795954052078, -0.9980256515929691, -0.9993180630727784, -0.9997724430334152, -0.999621137786805, -0.9998527177158902], "seconds": 117.0149917602539, "cgIterations": 17, "solvedCells": 33381, "stress.drop-z": 28.87036600729805, "stress.drop+z": 27.919937771651025, "stress.squeeze-y": 9.623005139130864, "bucklingCrispSeconds": 5.640665769577026, "bucklingSeconds": 5.709068059921265, "bucklingCrispRatio": [1.0835038090922062, 1.0197310155827939, 1.1491153570095476], "buckling.drop-z": 11.594617723221367, "buckling.drop+z": 6.9641044842035855, "buckling.squeeze-y": 17.914143943073743, "t": 7326.3}
+{"stage": "outcome", "material": "pa12", "volumeFraction": 0.03725246275625955, "mass": 15.910396501163808, "massReduction": 0.4721338365881186, "safetyFactor": 3.229620911112173, "bucklingFactor": 8.114349110549476, "minMember": 0.5103378797238157, "analysis": {"pitch": 0.3402252531492105, "contactBand": 1.6}, "overhangArea": null, "keepOutIntrusion": -3.379800985677424e-15, "preserveMissing": 0.0, "drawn": {"regions": [{"id": "mount-board", "volume": 35.883, "missing": 0.0, "missingShare": 0.0, "ok": true}, {"id": "skin", "volume": 7516.772, "missing": 0.0, "missingShare": 0.0, "ok": true}], "ok": true}, "exterior": {"maxProud": 0.0, "proudShare": 0.0, "coverage": 1.0, "maxGap": 0.0, "tolerance": 0.05, "samples": 31657, "untouched": true}, "bodies": 1, "boundaryCutArea": 0.0, "sound": {"ok": true, "nonManifoldEdges": 0, "crossingFaces": 0, "selfCrossings": 0, "openLoops": 0}, "serviceEnvelope": {"cases": [{"name": "drop-z", "utilization": 0.30963386339223126, "limitedBy": "in-plane", "heldHours": 801053.2118488447, "cycles": 1458001.687452523, "maxTemperature": 108.07322732155374, "declared": {}}, {"name": "drop+z", "utilization": 0.29442440532958036, "limitedBy": "in-plane", "heldHours": 1136988.171803287, "cycles": 2412706.406220764, "maxTemperature": 111.11511893408392, "declared": {}}, {"name": "squeeze-y", "utilization": 0.1485479598928067, "limitedBy": "in-plane", "heldHours": null, "cycles": 2257229022.3590164, "maxTemperature": 147.0538773619182, "declared": {}}], "data": {"fatigueStrength": 0.3, "fatigueSlope": 10.0, "creepRatio": 0.8, "creepExponent": 0.2, "rupturePerDecade": 0.1, "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry", "quality": "measured"}, "undeclared": ["drop-z", "drop+z", "squeeze-y"], "heldHours": 801053.2118488447, "cycles": 1458001.687452523, "maxTemperature": 108.07322732155374, "trade": [{"cycles": 1000.0, "allowed": 0.6415407599947128, "staticSafetyFactor": 1.5587474130377021, "met": true, "stressTo": 1.0}, {"cycles": 10000.0, "allowed": 0.5095939393902742, "staticSafetyFactor": 1.9623467288415821, "met": true, "stressTo": 1.0}, {"cycles": 100000.0, "allowed": 0.404784854302069, "staticSafetyFactor": 2.4704481636898254, "met": true, "stressTo": 1.0}, {"cycles": 1000000.0, "allowed": 0.32153203876088793, "staticSafetyFactor": 3.1101099717893583, "met": true, "stressTo": 1.0}, {"hours": 720.0, "label": "a month", "allowed": 0.6142667503568731, "staticSafetyFactor": 1.6279572342455877, "met": true, "stressTo": 1.0}, {"hours": 8760.0, "label": "a year", "allowed": 0.5057495893831918, "staticSafetyFactor": 1.9772630981660155, "met": true, "stressTo": 1.0}, {"hours": 87600.0, "label": "ten years", "allowed": 0.40574958938319183, "staticSafetyFactor": 2.4645742747889643, "met": true, "stressTo": 1.0}], "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 91 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."}, "failure": {"criterion": "pressure-modified von Mises", "compressionRatio": 1.15, "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts", "compressionQuality": "assumed", "layers": {"checked": false, "process": "sls", "interlayer": 0.9, "ifBuiltAlong": {"x": {"interlayerStress": 11.005318564602867, "safetyFactor": 3.55559310281726}, "y": {"interlayerStress": 11.855149344030517, "safetyFactor": 3.3007120911819}, "z": {"interlayerStress": 14.376899567341836, "safetyFactor": 2.721757538843514}}, "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.23 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.72x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."}}, "warnings": ["load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor", "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"], "margin": 2.1530806074081155, "passes": true, "start": null, "alternative": null, "governingCase": {"name": "drop-z", "safetyFactor": 3.229620911112173}, "maxDeflection": {"name": "drop-z", "deflection": 0.09404989843278347}, "t": 7623.1}
+{"stage": "confirm", "volumeFraction": 0.03725246275625955, "method": "tet", "t": 7623.1}
+{"stage": "confirmed", "volumeFraction": 0.03725246275625955, "margin": 2.4679058109953034, "method": "tet", "t": 7623.2}
+{"reading": "constrained", "mass": 15.910396501163808, "ratio": 2.4679058109953034, "t": 7623.2}
+{"stage": "process", "process": "sls", "t": 7624.7}
+{"stage": "bundle", "message": "fields for the results bundle", "t": 7636.5}
+{
+  "name": "desk-hub",
+  "domain": {
+    "pitch": 0.8,
+    "cells": 59949,
+    "dims": [
+      88,
+      43,
+      23
+    ],
+    "preservedCells": 32617,
+    "filterRadius": 2.6,
+    "loadCases": [
+      "drop-z",
+      "drop+z",
+      "squeeze-y"
+    ]
+  },
+  "outcomes": [
+    {
+      "material": "pa12",
+      "volumeFraction": 0.039086302171733374,
+      "mass": 17.001251978705312,
+      "massReduction": 0.4359420486760732,
+      "safetyFactor": 5.449216919442605,
+      "voxelSafetyFactor": 6.71925179421305,
+      "bucklingFactor": 11.349203397203825,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 5.449216919442605,
+        "margin": 3.632811279628403,
+        "voxelSafetyFactor": 6.71925179421305,
+        "tetOverVoxel": 0.8109856701806797,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 124728,
+        "elements": 533926,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 117.8926751613617,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 7.510828541584424,
+            "peakAt": [
+              -29.870187490343895,
+              -3.3441094990702904,
+              3.34410949907029
+            ],
+            "deflection": 0.014587406117390355,
+            "maxDisplacement": 0.1027828212944771
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 7.978808976100106,
+            "peakAt": [
+              -29.870187490343895,
+              -3.3441094990702904,
+              3.34410949907029
+            ],
+            "deflection": 0.03703360773653054,
+            "maxDisplacement": 0.22352825039503174
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.199939948574698,
+            "peakAt": [
+              -7.249000576250287,
+              -12.750999423749713,
+              -4.967181606909561
+            ],
+            "deflection": 0.10958847675156032,
+            "maxDisplacement": 0.24211930155363404
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 4.5702547347365075,
+          "peakAt": [
+            -29.217684764690976,
+            11.130546577025136,
+            0.0
+          ],
+          "globalPeakStress": 4.5702547347365075,
+          "refined": [],
+          "p99Stress": 3.404645139670867,
+          "contactPeakStress": 19.019128071498773,
+          "safetyFactor": 9.513312362898718,
+          "interlayerStress": null,
+          "deflection": 0.09763048962491941,
+          "maxDisplacement": 0.4579850445750997,
+          "compliance": 26.761794942074445
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 5.019549534820767,
+          "peakAt": [
+            -29.217684764690976,
+            10.434887415961065,
+            1.7391479026601768
+          ],
+          "globalPeakStress": 5.019549534820767,
+          "refined": [],
+          "p99Stress": 3.4958548819382274,
+          "contactPeakStress": 19.47413371951756,
+          "safetyFactor": 8.66178539886004,
+          "interlayerStress": null,
+          "deflection": 0.03703360773653054,
+          "maxDisplacement": 0.22352825039503174,
+          "compliance": 23.871724952540305,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.470699744726167,
+          "peakAt": [
+            -8.000080352236814,
+            -12.869694479685311,
+            -4.8696141274484965
+          ],
+          "globalPeakStress": 6.470699744726167,
+          "refined": [],
+          "p99Stress": 3.1130918920880464,
+          "contactPeakStress": 12.130952382891644,
+          "safetyFactor": 6.71925179421305,
+          "interlayerStress": null,
+          "deflection": 0.10958847675156032,
+          "maxDisplacement": 0.24211930155363404,
+          "compliance": 14.23909887108044,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5217443707980531,
+      "analysis": {
+        "pitch": 0.34782958053203544,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": -2.4119511056406228e-15,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "rounds": [
+        {
+          "at": [
+            -30.98,
+            -2.72,
+            3.57
+          ],
+          "radius": 4.88
+        },
+        {
+          "at": [
+            -30.36,
+            8.92,
+            3.6
+          ],
+          "radius": 6.42
+        }
+      ],
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.10511585889893967,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 71706761721.34444,
+            "maxTemperature": 158.63577096028277,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.11544963930087762,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 28074804386.58548,
+            "maxTemperature": 155.88009618643264,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.14882609412870182,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2215397709.525522,
+            "maxTemperature": 146.97970823234618,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": null,
+        "cycles": 2215397709.525522,
+        "maxTemperature": 146.97970823234618,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 2.2e+09 times; up to about 147 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 6.986134605285608,
+              "safetyFactor": 5.601156718767368
+            },
+            "y": {
+              "interlayerStress": 5.21784223528186,
+              "safetyFactor": 7.499351842801535
+            },
+            "z": {
+              "interlayerStress": 5.731544557081589,
+              "safetyFactor": 6.8272058941356795
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 6.72 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 5.60x the loads, along y 7.50x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1144 N against 0.00187 N applied (6176% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6065 N against 0.0007467 N applied (81114% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 3.632811279628403,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 43,
+        "converged": true,
+        "seconds": 614.3784291744232,
+        "achievedVolumeFraction": 0.039086302171733374,
+        "method": "constrained",
+        "limits": {
+          "stress": 28.985507246376812,
+          "deflection": null,
+          "buckling": 1.7999999999999998
+        },
+        "bucklingFactor": 11.14926549122281
+      },
+      "reconstruction": {
+        "isoTriangles": 440876,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.13563434461945187,
+        "droppedFragments": [
+          {
+            "stage": "organic",
+            "volume": 0.13358736576953018,
+            "bboxMin": [
+              -27.949992920653848,
+              -1.4383535345493639,
+              -5.980788092715304
+            ],
+            "bboxMax": [
+              -27.689126002122926,
+              4.85054392465278,
+              -5.719606226461384
+            ],
+            "connectedInField": false
+          },
+          {
+            "stage": "organic",
+            "volume": 0.0014737003065764683,
+            "bboxMin": [
+              -27.099301471384827,
+              1.2324805765395306,
+              -6.16763672618239
+            ],
+            "bboxMax": [
+              -27.030582849174394,
+              3.0254500061479725,
+              -6.09891837725518
+            ],
+            "connectedInField": false
+          },
+          {
+            "stage": "organic",
+            "volume": 0.0005732785433452264,
+            "bboxMin": [
+              -27.104450451937794,
+              4.634342693296582,
+              -6.177938435911111
+            ],
+            "bboxMax": [
+              -27.01419234887236,
+              4.904159636498319,
+              -6.087676281304304
+            ],
+            "connectedInField": false
+          }
+        ],
+        "triangles": 109058,
+        "volume": 16832.922751193375,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04.png"
+    },
+    {
+      "material": "pa12",
+      "volumeFraction": 0.03725222447890354,
+      "mass": 15.910395273692606,
+      "massReduction": 0.47213387731246603,
+      "safetyFactor": 3.690733745749074,
+      "voxelSafetyFactor": 3.235227918487077,
+      "bucklingFactor": 8.114348499833007,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 3.690733745749074,
+        "margin": 2.4604891638327158,
+        "voxelSafetyFactor": 3.235227918487077,
+        "tetOverVoxel": 1.1407955911418475,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 120976,
+        "elements": 508616,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 109.80125093460083,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 11.780384027875966,
+            "peakAt": [
+              -32.27078060600697,
+              -4.7825762018864095,
+              3.982576201886409
+            ],
+            "deflection": 0.006901355704548311,
+            "maxDisplacement": 0.2465978739080724
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 10.938376520696309,
+            "peakAt": [
+              -30.90340923673554,
+              0.29659076326445827,
+              6.6
+            ],
+            "deflection": 0.03672395242339453,
+            "maxDisplacement": 0.26693127561148355
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.344478051369544,
+            "peakAt": [
+              -7.248961010478268,
+              -12.751038989521733,
+              -4.967151746722463
+            ],
+            "deflection": 0.1144038373832515,
+            "maxDisplacement": 0.24227023394334052
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 13.43901016095874,
+          "peakAt": [
+            -31.981172973587224,
+            -5.10337866599796,
+            4.2528155549983016
+          ],
+          "globalPeakStress": 13.43901016095874,
+          "refined": [],
+          "p99Stress": 7.831406330440833,
+          "contactPeakStress": 25.55758033634901,
+          "safetyFactor": 3.235227918487077,
+          "interlayerStress": null,
+          "deflection": 0.09404990242565098,
+          "maxDisplacement": 0.44070906344816896,
+          "compliance": 48.10976710078821
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 12.756879481809797,
+          "peakAt": [
+            -31.981172973587224,
+            -5.443603910397824,
+            4.2528155549983016
+          ],
+          "globalPeakStress": 12.756879481809797,
+          "refined": [],
+          "p99Stress": 8.119055504598853,
+          "contactPeakStress": 24.944139171725958,
+          "safetyFactor": 3.4082207119351913,
+          "interlayerStress": null,
+          "deflection": 0.03672395242339453,
+          "maxDisplacement": 0.26693127561148355,
+          "compliance": 46.23284626215515,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.476324679188653,
+          "peakAt": [
+            -8.165405865596739,
+            -12.928559287194833,
+            -4.933266043798029
+          ],
+          "globalPeakStress": 6.476324679188653,
+          "refined": [],
+          "p99Stress": 3.1516467871027354,
+          "contactPeakStress": 11.703190960041447,
+          "safetyFactor": 6.713415868305746,
+          "interlayerStress": null,
+          "deflection": 0.1144038373832515,
+          "maxDisplacement": 0.24227023394334052,
+          "compliance": 14.414325476308155,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5103378665997961,
+      "analysis": {
+        "pitch": 0.34022524439986407,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": 4.656469135288783e-16,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.30909723370205094,
+            "limitedBy": "in-plane",
+            "heldHours": 811012.7147698966,
+            "cycles": 1483513.0112949584,
+            "maxTemperature": 108.18055325958981,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.2934082280816253,
+            "limitedBy": "in-plane",
+            "heldHours": 1163905.4966364927,
+            "cycles": 2497581.42826463,
+            "maxTemperature": 111.31835438367494,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.14895546762133902,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2196231167.527283,
+            "maxTemperature": 146.9452086343096,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": 811012.7147698966,
+        "cycles": 1483513.0112949584,
+        "maxTemperature": 108.18055325958981,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 11.027320159218743,
+              "safetyFactor": 3.5484990203985327
+            },
+            "y": {
+              "interlayerStress": 11.864100175341083,
+              "safetyFactor": 3.298221879813463
+            },
+            "z": {
+              "interlayerStress": 14.348213102555128,
+              "safetyFactor": 2.7271991643085056
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.55x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 2.4604891638327158,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 14,
+        "converged": true,
+        "seconds": 208.32697296142578,
+        "achievedVolumeFraction": 0.03725222447890354,
+        "method": "constrained",
+        "limits": {
+          "stress": 55.24618884366949,
+          "deflection": null,
+          "buckling": 0.7731267823555475
+        },
+        "bucklingFactor": 6.918576657086158
+      },
+      "reconstruction": {
+        "isoTriangles": 440930,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.0,
+        "triangles": 110278,
+        "volume": 15752.866607616446,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-3p7.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-3p7.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-3p7.png"
+    },
+    {
+      "material": "pa12",
+      "volumeFraction": 0.037252137546227526,
+      "mass": 15.910395125315903,
+      "massReduction": 0.47213388223522457,
+      "safetyFactor": 3.690678511765303,
+      "voxelSafetyFactor": 3.23644918659795,
+      "bucklingFactor": 8.11434842623612,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 3.690678511765303,
+        "margin": 2.4604523411768686,
+        "voxelSafetyFactor": 3.23644918659795,
+        "tetOverVoxel": 1.1403480478075494,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 120972,
+        "elements": 508600,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 109.76618790626526,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 11.780560330834387,
+            "peakAt": [
+              -32.270780527922724,
+              -4.782576239735118,
+              3.9825762397351174
+            ],
+            "deflection": 0.00690110962952804,
+            "maxDisplacement": 0.24660244540619503
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 10.938713907974762,
+            "peakAt": [
+              -30.90342714385465,
+              0.2965728561453484,
+              6.6
+            ],
+            "deflection": 0.03672412999618332,
+            "maxDisplacement": 0.26693587164929466
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.3445175188201715,
+            "peakAt": [
+              -7.248960966584548,
+              -12.751039033415452,
+              -4.967151734174852
+            ],
+            "deflection": 0.11440428288720225,
+            "maxDisplacement": 0.2422695157876234
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 13.43393897534605,
+          "peakAt": [
+            -31.98117287417086,
+            -5.103378650133649,
+            4.252815541778039
+          ],
+          "globalPeakStress": 13.43393897534605,
+          "refined": [],
+          "p99Stress": 7.850630232096275,
+          "contactPeakStress": 25.541735486210765,
+          "safetyFactor": 3.23644918659795,
+          "interlayerStress": null,
+          "deflection": 0.09405025558692057,
+          "maxDisplacement": 0.4407106157129516,
+          "compliance": 48.10978483870012
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 12.76109889066599,
+          "peakAt": [
+            -31.98117287417086,
+            -5.443603893475892,
+            4.252815541778039
+          ],
+          "globalPeakStress": 12.76109889066599,
+          "refined": [],
+          "p99Stress": 8.144945748945219,
+          "contactPeakStress": 24.877236371958567,
+          "safetyFactor": 3.4070937967079833,
+          "interlayerStress": null,
+          "deflection": 0.03672412999618332,
+          "maxDisplacement": 0.26693587164929466,
+          "compliance": 46.23284750006994,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.485697241559768,
+          "peakAt": [
+            -8.165405840213833,
+            -12.928559247005243,
+            -4.933266028462526
+          ],
+          "globalPeakStress": 6.485697241559768,
+          "refined": [],
+          "p99Stress": 3.151498751520615,
+          "contactPeakStress": 11.643799216796332,
+          "safetyFactor": 6.70371422689305,
+          "interlayerStress": null,
+          "deflection": 0.11440428288720225,
+          "maxDisplacement": 0.2422695157876234,
+          "compliance": 14.41435671589608,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5103378650133648,
+      "analysis": {
+        "pitch": 0.3402252433422432,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": -2.864712141876266e-15,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.3089805964329591,
+            "limitedBy": "in-plane",
+            "heldHours": 813193.7566815158,
+            "cycles": 1489122.6559362987,
+            "maxTemperature": 108.20388071340818,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.29350527448531777,
+            "limitedBy": "in-plane",
+            "heldHours": 1161307.5650375423,
+            "cycles": 2489335.546730687,
+            "maxTemperature": 111.29894510293644,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.14917103655587463,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2164698754.8058,
+            "maxTemperature": 146.8877235851001,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": 813193.7566815158,
+        "cycles": 1489122.6559362987,
+        "maxTemperature": 108.20388071340818,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 10.997981406966732,
+              "safetyFactor": 3.5579651696648
+            },
+            "y": {
+              "interlayerStress": 11.889054113617586,
+              "safetyFactor": 3.2912992411893516
+            },
+            "z": {
+              "interlayerStress": 14.345828853591556,
+              "safetyFactor": 2.727652419526264
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "process": {
+        "process": "sls",
+        "rules": {
+          "minWall": 0.8,
+          "escapeHole": 4.0,
+          "escapeHoles": 2,
+          "minClearance": 0.5,
+          "warpThickness": 2.0,
+          "warpSpan": 100.0,
+          "note": "SLS nylon: no supports; leave >= 2 escape holes of >= 4 mm in hollow parts; long flat panels under 2 mm warp",
+          "process": "sls",
+          "materialize": {
+            "minWall": 0.8,
+            "minDetail": 0.3,
+            "accessed": "2026-11-08"
+          }
+        },
+        "pitch": 0.32,
+        "volumeMm3": 16011.0,
+        "buildDirection": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "material": "pa12",
+        "materialize": {
+          "reference": "Materialize",
+          "process": "sls",
+          "materialize": "SLS",
+          "minWall": 0.8,
+          "minDetail": 0.3,
+          "material": {
+            "id": "03a417a3-d9c9-5717-ab7f-3966a8ad4555",
+            "name": "SLS Nylon PA12",
+            "buildVolume": [
+              700,
+              380,
+              580
+            ],
+            "accuracy": 0.3
+          },
+          "accessed": "2026-11-08",
+          "extents": [
+            70.0,
+            34.0,
+            18.0
+          ],
+          "fitsBuildVolume": true,
+          "wallFloor": 0.8,
+          "warnings": []
+        },
+        "walls": {
+          "minWallMm": 0.47999998927116394,
+          "p1WallMm": 1.7599999904632568,
+          "thinAreaMm2": 2.9696,
+          "thinSpots": [
+            {
+              "at": [
+                -30.72,
+                -9.92,
+                0.0
+              ],
+              "mm": 0.48
+            },
+            {
+              "at": [
+                8.64,
+                11.52,
+                -7.04
+              ],
+              "mm": 0.48
+            }
+          ],
+          "toleranceMm": 0.32,
+          "unformedWallMm": null,
+          "unformed": [],
+          "unformedVolumeMm3": 0.0,
+          "roundedEdgeVolumeMm3": 0.56,
+          "ok": true,
+          "basis": "ok: no material the process cannot form reaches more than the minimum wall plus a cell from what it does form (unformed); thinner material nearer than that only rounds an edge (roundedEdgeVolumeMm3). minWallMm and p1WallMm are the ridge readings, for reference",
+          "judgedWallMm": 0.8
+        },
+        "escape": {
+          "escapeHoleMm": 4.0,
+          "enclosedVoids": [],
+          "enclosedCount": 0,
+          "enclosedVolumeMm3": 0.0,
+          "narrowExitChambers": [],
+          "narrowExitCount": 0,
+          "narrowExitVolumeMm3": 0.0
+        },
+        "trappedVolumeMm3": 0.0,
+        "warp": {
+          "warpThicknessMm": 2.0,
+          "panels": [],
+          "maxSpan": 0.0,
+          "ok": true
+        },
+        "warnings": [],
+        "probesRan": true,
+        "ok": true
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 2.4604523411768686,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 14,
+        "converged": true,
+        "seconds": 205.65724277496338,
+        "achievedVolumeFraction": 0.037252137546227526,
+        "method": "constrained",
+        "limits": {
+          "stress": 220.98475537467797,
+          "deflection": null,
+          "buckling": 0.16775402538297163
+        },
+        "bucklingFactor": 6.961797190327511
+      },
+      "reconstruction": {
+        "isoTriangles": 440930,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.0,
+        "triangles": 110104,
+        "volume": 15752.866460708812,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-2.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-2.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-2.png"
+    },
+    {
+      "material": "pa12",
+      "volumeFraction": 0.037252462425272595,
+      "mass": 15.910396500003285,
+      "massReduction": 0.4721338366266217,
+      "safetyFactor": 3.6906777005483615,
+      "voxelSafetyFactor": 3.236910456903835,
+      "bucklingFactor": 8.114349110454597,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 3.6906777005483615,
+        "margin": 2.460451800365574,
+        "voxelSafetyFactor": 3.236910456903835,
+        "tetOverVoxel": 1.1401852938738883,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 120972,
+        "elements": 508600,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 109.63875603675842,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 11.780562920220646,
+            "peakAt": [
+              -32.27078052660513,
+              -4.7825762403745316,
+              3.982576240374531
+            ],
+            "deflection": 0.006900966766664889,
+            "maxDisplacement": 0.24660237166205667
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 10.938696919231868,
+            "peakAt": [
+              -30.903416601906567,
+              0.29658339809343354,
+              6.6
+            ],
+            "deflection": 0.036724230564819924,
+            "maxDisplacement": 0.26693586728482394
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.344513893177847,
+            "peakAt": [
+              -7.248960950631136,
+              -12.751039049368863,
+              -4.967151586856406
+            ],
+            "deflection": 0.11440458359235736,
+            "maxDisplacement": 0.24226828536788314
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 13.432024595191608,
+          "peakAt": [
+            -31.98117379524821,
+            -5.103378797114077,
+            4.252815664261728
+          ],
+          "globalPeakStress": 13.432024595191608,
+          "refined": [],
+          "p99Stress": 7.842171198385387,
+          "contactPeakStress": 25.534858215934374,
+          "safetyFactor": 3.236910456903835,
+          "interlayerStress": null,
+          "deflection": 0.09404989840933296,
+          "maxDisplacement": 0.4407095202562253,
+          "compliance": 48.109766656292294
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 12.743373943798787,
+          "peakAt": [
+            -31.98117379524821,
+            -5.443604050255015,
+            4.252815664261728
+          ],
+          "globalPeakStress": 12.743373943798787,
+          "refined": [],
+          "p99Stress": 8.133475008473509,
+          "contactPeakStress": 24.859840632653487,
+          "safetyFactor": 3.411832773746918,
+          "interlayerStress": null,
+          "deflection": 0.036724230564819924,
+          "maxDisplacement": 0.26693586728482394,
+          "compliance": 46.232839789457145,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.469852221256136,
+          "peakAt": [
+            -8.165406075382524,
+            -12.92855961935566,
+            -4.933266170543607
+          ],
+          "globalPeakStress": 6.469852221256136,
+          "refined": [],
+          "p99Stress": 3.1503087310156404,
+          "contactPeakStress": 11.649935660714915,
+          "safetyFactor": 6.720131987979754,
+          "interlayerStress": null,
+          "deflection": 0.11440458359235736,
+          "maxDisplacement": 0.24226828536788314,
+          "compliance": 14.414321464366823,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5103378797114075,
+      "analysis": {
+        "pitch": 0.3402252531409384,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": -5.972523273936213e-16,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.308936565689407,
+            "limitedBy": "in-plane",
+            "heldHours": 814018.6274551394,
+            "cycles": 1491246.3684702816,
+            "maxTemperature": 108.2126868621186,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.29309760070737206,
+            "limitedBy": "in-plane",
+            "heldHours": 1172260.1261542486,
+            "cycles": 2524177.6069827895,
+            "maxTemperature": 111.38047985852559,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.1488066010888911,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2218301498.8044505,
+            "maxTemperature": 146.9849063762957,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": 814018.6274551394,
+        "cycles": 1491246.3684702816,
+        "maxTemperature": 108.2126868621186,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 11.029986792538018,
+              "safetyFactor": 3.547641127646783
+            },
+            "y": {
+              "interlayerStress": 11.863378165603535,
+              "safetyFactor": 3.29842261085993
+            },
+            "z": {
+              "interlayerStress": 14.343126313610806,
+              "safetyFactor": 2.728166365339484
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.55x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 2.460451800365574,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 5,
+        "converged": true,
+        "seconds": 125.03407621383667,
+        "achievedVolumeFraction": 0.037252462425272595,
+        "method": "constrained",
+        "limits": {
+          "stress": 883.9390214987119,
+          "deflection": null,
+          "buckling": 0.042200497698239865
+        },
+        "bucklingFactor": 6.960744024974702
+      },
+      "reconstruction": {
+        "isoTriangles": 440930,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.0,
+        "triangles": 110292,
+        "volume": 15752.867821785438,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-3.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-3.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-3.png"
+    },
+    {
+      "material": "pa12",
+      "volumeFraction": 0.037252462756261345,
+      "mass": 15.910396501163808,
+      "massReduction": 0.4721338365881186,
+      "safetyFactor": 3.701858716492955,
+      "voxelSafetyFactor": 3.229620911112173,
+      "bucklingFactor": 8.114349110549476,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 3.701858716492955,
+        "margin": 2.4679058109953034,
+        "voxelSafetyFactor": 3.229620911112173,
+        "tetOverVoxel": 1.14622081611992,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 120972,
+        "elements": 508600,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 114.79116082191467,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 11.744981156589196,
+            "peakAt": [
+              -32.27078052660513,
+              -4.7825762403745316,
+              3.982576240374531
+            ],
+            "deflection": 0.008051211610238324,
+            "maxDisplacement": 0.24264813221105486
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 10.754962113310151,
+            "peakAt": [
+              -30.903416832491363,
+              -0.2965831675086392,
+              6.6
+            ],
+            "deflection": 0.03696599822401673,
+            "maxDisplacement": 0.26323580955513
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.3444692265485125,
+            "peakAt": [
+              -7.248960954904552,
+              -12.75103904509545,
+              -4.9671515877797265
+            ],
+            "deflection": 0.11440407332003115,
+            "maxDisplacement": 0.24226990332995194
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 13.46234188661875,
+          "peakAt": [
+            -31.981173796025786,
+            -5.1033787972381575,
+            4.252815664365132
+          ],
+          "globalPeakStress": 13.46234188661875,
+          "refined": [],
+          "p99Stress": 7.846557861512607,
+          "contactPeakStress": 25.518965665021483,
+          "safetyFactor": 3.229620911112173,
+          "interlayerStress": null,
+          "deflection": 0.09404989843278347,
+          "maxDisplacement": 0.440709520366059,
+          "compliance": 48.10976665383427
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 12.801061101286104,
+          "peakAt": [
+            -31.981173796025786,
+            5.443604050387368,
+            4.252815664365132
+          ],
+          "globalPeakStress": 12.801061101286104,
+          "refined": [],
+          "p99Stress": 8.127643452449385,
+          "contactPeakStress": 24.633553247870907,
+          "safetyFactor": 3.3964575690680063,
+          "interlayerStress": null,
+          "deflection": 0.03696599822401673,
+          "maxDisplacement": 0.26323580955513,
+          "compliance": 46.23283978615373,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.458606951861161,
+          "peakAt": [
+            -8.165406075581053,
+            -12.928559619669997,
+            -4.933266170663551
+          ],
+          "globalPeakStress": 6.458606951861161,
+          "refined": [],
+          "p99Stress": 3.151721443662573,
+          "contactPeakStress": 11.652462142416434,
+          "safetyFactor": 6.731832606261355,
+          "interlayerStress": null,
+          "deflection": 0.11440407332003115,
+          "maxDisplacement": 0.24226990332995194,
+          "compliance": 14.414321464134051,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5103378797238157,
+      "analysis": {
+        "pitch": 0.3402252531492105,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": -3.379800985677424e-15,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.30963386339223126,
+            "limitedBy": "in-plane",
+            "heldHours": 801053.2118488447,
+            "cycles": 1458001.687452523,
+            "maxTemperature": 108.07322732155374,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.29442440532958036,
+            "limitedBy": "in-plane",
+            "heldHours": 1136988.171803287,
+            "cycles": 2412706.406220764,
+            "maxTemperature": 111.11511893408392,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.1485479598928067,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2257229022.3590164,
+            "maxTemperature": 147.0538773619182,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": 801053.2118488447,
+        "cycles": 1458001.687452523,
+        "maxTemperature": 108.07322732155374,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 91 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 11.005318564602867,
+              "safetyFactor": 3.55559310281726
+            },
+            "y": {
+              "interlayerStress": 11.855149344030517,
+              "safetyFactor": 3.3007120911819
+            },
+            "z": {
+              "interlayerStress": 14.376899567341836,
+              "safetyFactor": 2.721757538843514
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.23 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.72x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 2.4679058109953034,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 5,
+        "converged": true,
+        "seconds": 115.7115318775177,
+        "achievedVolumeFraction": 0.037252462756261345,
+        "method": "constrained",
+        "limits": {
+          "stress": 3535.7560859948476,
+          "deflection": null,
+          "buckling": 0.01054852753548929
+        },
+        "bucklingFactor": 6.964186356387263
+      },
+      "reconstruction": {
+        "isoTriangles": 440930,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.0,
+        "triangles": 110226,
+        "volume": 15752.867822934459,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-4.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-4.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-4.png"
+    },
+    {
+      "material": "pa12",
+      "volumeFraction": 0.03725246275625955,
+      "mass": 15.910396501163808,
+      "massReduction": 0.4721338365881186,
+      "safetyFactor": 3.701858716492955,
+      "voxelSafetyFactor": 3.229620911112173,
+      "bucklingFactor": 8.114349110549476,
+      "confirm": {
+        "method": "tet",
+        "safetyFactor": 3.701858716492955,
+        "margin": 2.4679058109953034,
+        "voxelSafetyFactor": 3.229620911112173,
+        "tetOverVoxel": 1.14622081611992,
+        "elementSize": 0.8,
+        "contactBand": 1.6,
+        "nodes": 120972,
+        "elements": 508600,
+        "stressReading": {
+          "materialLength": 0.86,
+          "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+          "quality": "measured (PA 12)",
+          "thinnestMember": 1.6,
+          "radius": 0.7111111111111111,
+          "of": "section"
+        },
+        "seconds": 108.73161220550537,
+        "cases": [
+          {
+            "name": "drop-z",
+            "peakStress": 11.744981156589196,
+            "peakAt": [
+              -32.27078052660513,
+              -4.7825762403745316,
+              3.982576240374531
+            ],
+            "deflection": 0.008051211610238324,
+            "maxDisplacement": 0.24264813221105486
+          },
+          {
+            "name": "drop+z",
+            "peakStress": 10.754962113310151,
+            "peakAt": [
+              -30.903416832491363,
+              -0.2965831675086392,
+              6.6
+            ],
+            "deflection": 0.03696599822401673,
+            "maxDisplacement": 0.26323580955513
+          },
+          {
+            "name": "squeeze-y",
+            "peakStress": 5.3444692265485125,
+            "peakAt": [
+              -7.248960954904552,
+              -12.75103904509545,
+              -4.9671515877797265
+            ],
+            "deflection": 0.11440407332003115,
+            "maxDisplacement": 0.24226990332995194
+          }
+        ]
+      },
+      "cases": [
+        {
+          "name": "drop-z",
+          "peakStress": 13.46234188661875,
+          "peakAt": [
+            -31.981173796025786,
+            -5.1033787972381575,
+            4.252815664365132
+          ],
+          "globalPeakStress": 13.46234188661875,
+          "refined": [],
+          "p99Stress": 7.846557861512607,
+          "contactPeakStress": 25.518965665021483,
+          "safetyFactor": 3.229620911112173,
+          "interlayerStress": null,
+          "deflection": 0.09404989843278347,
+          "maxDisplacement": 0.440709520366059,
+          "compliance": 48.10976665383427
+        },
+        {
+          "name": "drop+z",
+          "peakStress": 12.801061101286104,
+          "peakAt": [
+            -31.981173796025786,
+            5.443604050387368,
+            4.252815664365132
+          ],
+          "globalPeakStress": 12.801061101286104,
+          "refined": [],
+          "p99Stress": 8.127643452449385,
+          "contactPeakStress": 24.633553247870907,
+          "safetyFactor": 3.3964575690680063,
+          "interlayerStress": null,
+          "deflection": 0.03696599822401673,
+          "maxDisplacement": 0.26323580955513,
+          "compliance": 46.23283978615373,
+          "deflectionMethod": "tet"
+        },
+        {
+          "name": "squeeze-y",
+          "peakStress": 6.458606951861161,
+          "peakAt": [
+            -8.165406075581053,
+            -12.928559619669997,
+            -4.933266170663551
+          ],
+          "globalPeakStress": 6.458606951861161,
+          "refined": [],
+          "p99Stress": 3.151721443662573,
+          "contactPeakStress": 11.652462142416434,
+          "safetyFactor": 6.731832606261355,
+          "interlayerStress": null,
+          "deflection": 0.11440407332003115,
+          "maxDisplacement": 0.24226990332995194,
+          "compliance": 14.414321464134051,
+          "deflectionMethod": "tet"
+        }
+      ],
+      "minMember": 0.5103378797238157,
+      "analysis": {
+        "pitch": 0.3402252531492105,
+        "contactBand": 1.6
+      },
+      "overhangArea": null,
+      "keepOutIntrusion": -3.379800985677424e-15,
+      "preserveMissing": 0.0,
+      "drawn": {
+        "regions": [
+          {
+            "id": "mount-board",
+            "volume": 35.883,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          },
+          {
+            "id": "skin",
+            "volume": 7516.772,
+            "missing": 0.0,
+            "missingShare": 0.0,
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "exterior": {
+        "maxProud": 0.0,
+        "proudShare": 0.0,
+        "coverage": 1.0,
+        "maxGap": 0.0,
+        "tolerance": 0.05,
+        "samples": 31657,
+        "untouched": true
+      },
+      "bodies": 1,
+      "boundaryCutArea": 0.0,
+      "sound": {
+        "ok": true,
+        "nonManifoldEdges": 0,
+        "crossingFaces": 0,
+        "selfCrossings": 0,
+        "openLoops": 0
+      },
+      "serviceEnvelope": {
+        "cases": [
+          {
+            "name": "drop-z",
+            "utilization": 0.30963386339223126,
+            "limitedBy": "in-plane",
+            "heldHours": 801053.2118488447,
+            "cycles": 1458001.687452523,
+            "maxTemperature": 108.07322732155374,
+            "declared": {}
+          },
+          {
+            "name": "drop+z",
+            "utilization": 0.29442440532958036,
+            "limitedBy": "in-plane",
+            "heldHours": 1136988.171803287,
+            "cycles": 2412706.406220764,
+            "maxTemperature": 111.11511893408392,
+            "declared": {}
+          },
+          {
+            "name": "squeeze-y",
+            "utilization": 0.1485479598928067,
+            "limitedBy": "in-plane",
+            "heldHours": null,
+            "cycles": 2257229022.3590164,
+            "maxTemperature": 147.0538773619182,
+            "declared": {}
+          }
+        ],
+        "data": {
+          "fatigueStrength": 0.3,
+          "fatigueSlope": 10.0,
+          "creepRatio": 0.8,
+          "creepExponent": 0.2,
+          "rupturePerDecade": 0.1,
+          "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+          "quality": "measured"
+        },
+        "undeclared": [
+          "drop-z",
+          "drop+z",
+          "squeeze-y"
+        ],
+        "heldHours": 801053.2118488447,
+        "cycles": 1458001.687452523,
+        "maxTemperature": 108.07322732155374,
+        "trade": [
+          {
+            "cycles": 1000.0,
+            "allowed": 0.6415407599947128,
+            "staticSafetyFactor": 1.5587474130377021,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 10000.0,
+            "allowed": 0.5095939393902742,
+            "staticSafetyFactor": 1.9623467288415821,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 100000.0,
+            "allowed": 0.404784854302069,
+            "staticSafetyFactor": 2.4704481636898254,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "cycles": 1000000.0,
+            "allowed": 0.32153203876088793,
+            "staticSafetyFactor": 3.1101099717893583,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 720.0,
+            "label": "a month",
+            "allowed": 0.6142667503568731,
+            "staticSafetyFactor": 1.6279572342455877,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 8760.0,
+            "label": "a year",
+            "allowed": 0.5057495893831918,
+            "staticSafetyFactor": 1.9772630981660155,
+            "met": true,
+            "stressTo": 1.0
+          },
+          {
+            "hours": 87600.0,
+            "label": "ten years",
+            "allowed": 0.40574958938319183,
+            "staticSafetyFactor": 2.4645742747889643,
+            "met": true,
+            "stressTo": 1.0
+          }
+        ],
+        "note": "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 91 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+      },
+      "failure": {
+        "criterion": "pressure-modified von Mises",
+        "compressionRatio": 1.15,
+        "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+        "compressionQuality": "assumed",
+        "layers": {
+          "checked": false,
+          "process": "sls",
+          "interlayer": 0.9,
+          "ifBuiltAlong": {
+            "x": {
+              "interlayerStress": 11.005318564602867,
+              "safetyFactor": 3.55559310281726
+            },
+            "y": {
+              "interlayerStress": 11.855149344030517,
+              "safetyFactor": 3.3007120911819
+            },
+            "z": {
+              "interlayerStress": 14.376899567341836,
+              "safetyFactor": 2.721757538843514
+            }
+          },
+          "note": "no build direction given, so the layer bonds were not checked and the safety factor 3.23 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.72x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it."
+        }
+      },
+      "warnings": [
+        "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+        "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor"
+      ],
+      "margin": 2.4679058109953034,
+      "passes": true,
+      "start": null,
+      "alternative": null,
+      "optimizer": {
+        "iterations": 5,
+        "converged": true,
+        "seconds": 117.0193600654602,
+        "achievedVolumeFraction": 0.03725246275625955,
+        "method": "constrained",
+        "limits": {
+          "stress": 14143.02434397939,
+          "deflection": null,
+          "buckling": 0.0026384360378069603
+        },
+        "bucklingFactor": 6.9641044842035855
+      },
+      "reconstruction": {
+        "isoTriangles": 440930,
+        "bodies": 1,
+        "droppedFragmentVolume": 0.0,
+        "triangles": 110226,
+        "volume": 15752.867822934459,
+        "watertight": true
+      },
+      "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-5.stl",
+      "field": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-5.field.npz",
+      "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-5.png"
+    }
+  ],
+  "best": 2,
+  "seconds": 7429.053615093231,
+  "warnings": [],
+  "methodChoice": {
+    "method": "constrained",
+    "stressUtilization": 0.09260870477331559,
+    "searchMass": 17.87375292655705,
+    "constrainedMass": 15.910395125315903,
+    "reason": "stress utilization 0.09: constrained 15.9 g against search 17.9 g"
+  },
+  "bestStl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/best.stl",
+  "deliver": {
+    "outcome": 2,
+    "passes": true,
+    "stl": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-2.stl",
+    "render": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/desk-hub-04-2.png",
+    "material": "pa12",
+    "mass": 15.910395125315903,
+    "volumeFraction": 0.037252137546227526,
+    "safetyFactor": 3.690678511765303,
+    "safetyFactorMethod": "tet",
+    "target": {
+      "safetyFactor": 1.5
+    },
+    "governedBy": "safetyFactor",
+    "maxDeflection": 0.11440428288720225,
+    "cases": [
+      {
+        "name": "drop-z",
+        "safetyFactor": 3.23644918659795,
+        "deflection": 0.09405025558692057,
+        "peakStress": 13.43393897534605,
+        "maxDisplacement": 0.4407106157129516,
+        "peakAt": [
+          -31.98117287417086,
+          -5.103378650133649,
+          4.252815541778039
+        ]
+      },
+      {
+        "name": "drop+z",
+        "safetyFactor": 3.4070937967079833,
+        "deflection": 0.03672412999618332,
+        "peakStress": 12.76109889066599,
+        "maxDisplacement": 0.26693587164929466,
+        "peakAt": [
+          -31.98117287417086,
+          -5.443603893475892,
+          4.252815541778039
+        ]
+      },
+      {
+        "name": "squeeze-y",
+        "safetyFactor": 6.70371422689305,
+        "deflection": 0.11440428288720225,
+        "peakStress": 6.485697241559768,
+        "maxDisplacement": 0.2422695157876234,
+        "peakAt": [
+          -8.165405840213833,
+          -12.928559247005243,
+          -4.933266028462526
+        ]
+      }
+    ],
+    "p5Member": null,
+    "bodies": 1,
+    "keepOutIntrusion": -2.864712141876266e-15,
+    "preserveMissing": 0.0,
+    "sound": {
+      "ok": true,
+      "nonManifoldEdges": 0,
+      "crossingFaces": 0,
+      "selfCrossings": 0,
+      "openLoops": 0
+    },
+    "process": {
+      "process": "sls",
+      "rules": {
+        "minWall": 0.8,
+        "escapeHole": 4.0,
+        "escapeHoles": 2,
+        "minClearance": 0.5,
+        "warpThickness": 2.0,
+        "warpSpan": 100.0,
+        "note": "SLS nylon: no supports; leave >= 2 escape holes of >= 4 mm in hollow parts; long flat panels under 2 mm warp",
+        "process": "sls",
+        "materialize": {
+          "minWall": 0.8,
+          "minDetail": 0.3,
+          "accessed": "2026-11-08"
+        }
+      },
+      "pitch": 0.32,
+      "volumeMm3": 16011.0,
+      "buildDirection": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "material": "pa12",
+      "materialize": {
+        "reference": "Materialize",
+        "process": "sls",
+        "materialize": "SLS",
+        "minWall": 0.8,
+        "minDetail": 0.3,
+        "material": {
+          "id": "03a417a3-d9c9-5717-ab7f-3966a8ad4555",
+          "name": "SLS Nylon PA12",
+          "buildVolume": [
+            700,
+            380,
+            580
+          ],
+          "accuracy": 0.3
+        },
+        "accessed": "2026-11-08",
+        "extents": [
+          70.0,
+          34.0,
+          18.0
+        ],
+        "fitsBuildVolume": true,
+        "wallFloor": 0.8,
+        "warnings": []
+      },
+      "walls": {
+        "minWallMm": 0.47999998927116394,
+        "p1WallMm": 1.7599999904632568,
+        "thinAreaMm2": 2.9696,
+        "thinSpots": [
+          {
+            "at": [
+              -30.72,
+              -9.92,
+              0.0
+            ],
+            "mm": 0.48
+          },
+          {
+            "at": [
+              8.64,
+              11.52,
+              -7.04
+            ],
+            "mm": 0.48
+          }
+        ],
+        "toleranceMm": 0.32,
+        "unformedWallMm": null,
+        "unformed": [],
+        "unformedVolumeMm3": 0.0,
+        "roundedEdgeVolumeMm3": 0.56,
+        "ok": true,
+        "basis": "ok: no material the process cannot form reaches more than the minimum wall plus a cell from what it does form (unformed); thinner material nearer than that only rounds an edge (roundedEdgeVolumeMm3). minWallMm and p1WallMm are the ridge readings, for reference",
+        "judgedWallMm": 0.8
+      },
+      "escape": {
+        "escapeHoleMm": 4.0,
+        "enclosedVoids": [],
+        "enclosedCount": 0,
+        "enclosedVolumeMm3": 0.0,
+        "narrowExitChambers": [],
+        "narrowExitCount": 0,
+        "narrowExitVolumeMm3": 0.0
+      },
+      "trappedVolumeMm3": 0.0,
+      "warp": {
+        "warpThicknessMm": 2.0,
+        "panels": [],
+        "maxSpan": 0.0,
+        "ok": true
+      },
+      "warnings": [],
+      "probesRan": true,
+      "ok": true
+    },
+    "warnings": [
+      "load case 'drop-z': the supports react 0.1169 N against 0.00187 N applied (6311% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+      "load case 'drop+z': the supports react 0.6093 N against 0.0007467 N applied (81498% apart, over 2%): a load off the part, a support that is not holding, or a load the summary missed; check where each region sits before trusting the safety factor",
+      "no build direction given, so the layer bonds were not checked and the safety factor 3.24 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.73x the loads, along x 3.56x. Give the study process.buildDirection (or 'auto') to design for it.",
+      "drop-z, drop+z, squeeze-y: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 93 years; applied about 1.5e+06 times; up to about 108 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+    ],
+    "confirmation": {
+      "limits": {
+        "safetyFactor": {
+          "method": "tet",
+          "margin": 2.46
+        },
+        "buckling": {
+          "method": "voxel",
+          "margin": 5.41
+        }
+      },
+      "unconfirmed": []
+    },
+    "governingSafetyFactor": 3.690678511765303,
+    "makeIt": "To have it made: any print service that takes an STL or 3MF works. With the Materialize MCP server connected, materialize_import_model then materialize_check_printability and materialize_get_quote price it across materials and services (deliver.materialize.materialId is the material it was designed for; set it as metadata.recommendedMaterialId when publishing), or materialize_create_project hosts it as a page. Show the price and lead time and never order without the user's go-ahead."
+  },
+  "bundle": {
+    "dir": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/bundle",
+    "manifest": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/bundle/manifest.json",
+    "files": [
+      "analysis.vtu",
+      "part.glb",
+      "surface.vtp",
+      "part.stl",
+      "tradeoff.csv"
+    ]
+  },
+  "checkpoint": {
+    "folder": "~/speed-base/suite-79774ad/enclosure-desk-hub/enclosure-desk-hub/enclosure/design/checkpoint",
+    "finishedCalls": 16,
+    "callsInProgress": 0,
+    "restored": 0,
+    "replayed": 0,
+    "written": 35
+  }
+}
+{"stage": "check", "message": "exterior against the delivered surface", "case": "enclosure-desk-hub", "t": 7686}
+{"stage": "check", "message": "load cases on the delivered part", "case": "enclosure-desk-hub", "t": 7694}
+{"case": "enclosure-desk-hub", "pass": true, "best": {"mass": 15.91, "placed": 3, "blocked": []}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+Products from the outside in (loadpath enclosure)
+
+| Product | Pass | Checks passed | Parts | Mass g | Worst SF | Exterior untouched | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| enclosure-desk-hub | yes | 9/9 | whole | 15.9 | 3.24 | yes | 7759 |  |
+
+time: command terminated abnormally
+time: signal: Invalid argument

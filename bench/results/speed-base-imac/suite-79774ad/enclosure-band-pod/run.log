@@ -1,0 +1,208 @@
+== enclosure-band-pod (full)
+{"stage": "placement", "message": "cavity grid (145, 104, 54) at 0.30 mm", "case": "enclosure-band-pod", "t": 146}
+{"stage": "placement", "message": "placing cell (1/3)", "case": "enclosure-band-pod", "t": 147}
+{"stage": "placement", "message": "placing board (2/3)", "case": "enclosure-band-pod", "t": 149}
+{"stage": "placement", "message": "placing motor (3/3)", "case": "enclosure-band-pod", "t": 150}
+{"stage": "assembly", "message": "a way in for cell", "case": "enclosure-band-pod", "t": 159}
+{"stage": "assembly", "message": "a way in for motor", "case": "enclosure-band-pod", "t": 159}
+{"stage": "assembly", "message": "a way in for board", "case": "enclosure-band-pod", "t": 159}
+{"stage": "assembly", "message": "a way in for cell", "case": "enclosure-band-pod", "t": 171}
+{"stage": "assembly", "message": "a way in for motor", "case": "enclosure-band-pod", "t": 171}
+{"stage": "assembly", "message": "a way in for board", "case": "enclosure-band-pod", "t": 171}
+{"stage": "mesh", "case": "enclosure-band-pod", "t": 505}
+{"stage": "verify", "check": "exterior and drawn geometry", "case": "enclosure-band-pod", "t": 516}
+{"stage": "verify", "check": "delivered mesh fire force", "case": "enclosure-band-pod", "t": 525}
+{"stage": "verify", "check": "feel targets", "case": "enclosure-band-pod", "t": 526}
+{"stage": "verify", "check": "feel targets on the delivered mesh at 0.4 mm", "case": "enclosure-band-pod", "t": 529}
+{"stage": "verify", "check": "feel targets on cut cells at 0.4 mm", "case": "enclosure-band-pod", "t": 577}
+{
+  "ok": true,
+  "name": "band-pod",
+  "pitches": [
+    0.8
+  ],
+  "levels": [
+    {
+      "pitch": 0.8,
+      "cells": 23218,
+      "iterations": 80,
+      "volume": 0.26243651129116763,
+      "forces": [],
+      "seconds": 310.9
+    }
+  ],
+  "volume": 0.26243651129116763,
+  "iterations": 80,
+  "presses": [],
+  "mesh": "~/speed-base/suite-79774ad/enclosure-band-pod/enclosure-band-pod/enclosure/design/band-pod.stl",
+  "mass": 3.750931236080222,
+  "watertight": true,
+  "exterior": {
+    "maxProud": 0.0,
+    "proudShare": 0.0,
+    "coverage": 1.0,
+    "maxGap": 0.0,
+    "tolerance": 0.05,
+    "samples": 32630,
+    "untouched": true
+  },
+  "drawn": {
+    "regions": [
+      {
+        "id": "mount-board",
+        "volume": 31.2,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      },
+      {
+        "id": "mount-cell",
+        "volume": 64.0,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      },
+      {
+        "id": "skin",
+        "volume": 2973.46,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      }
+    ],
+    "ok": true
+  },
+  "verifyPitch": 0.4,
+  "cutCells": {
+    "pitch": 0.5,
+    "cells": 32019,
+    "cutCells": 17109,
+    "seconds": 8.7
+  },
+  "feel": [
+    {
+      "name": "pinch",
+      "kind": "squeeze",
+      "minStiffness": 12.5,
+      "maxStiffness": 50.0,
+      "params": {
+        "force": 10,
+        "travel": [
+          0.2,
+          0.8
+        ]
+      },
+      "directions": [
+        {
+          "direction": "-y",
+          "stiffness": 33.106477238045024,
+          "ok": true,
+          "travel": 0.30205569526764037
+        }
+      ],
+      "ok": true,
+      "thresholded": [
+        {
+          "direction": "-y",
+          "stiffness": 33.11084876256686,
+          "ok": true,
+          "travel": 0.3020158157741157
+        }
+      ],
+      "delivered": [
+        {
+          "direction": "-y",
+          "stiffness": 30.648301324262743,
+          "ok": true,
+          "travel": 0.32628235719163645
+        }
+      ],
+      "deliveredOk": true,
+      "deliveredDensity": [
+        {
+          "direction": "-y",
+          "stiffness": 24.036607715913057,
+          "ok": true,
+          "travel": 0.4160320839857805
+        }
+      ],
+      "deliveredDensityOk": true
+    },
+    {
+      "name": "face-drop",
+      "kind": "drop",
+      "minStiffness": 55.16240624999998,
+      "maxStiffness": 98.0665,
+      "params": {
+        "kg": 0.006,
+        "height": 1.2,
+        "maxG": 2000,
+        "maxTravel": 1.6
+      },
+      "directions": [
+        {
+          "direction": "+z",
+          "stiffness": 66.9816055095685,
+          "ok": true,
+          "peakForce": 97.25666212683788,
+          "peakG": 1652.9032531808837,
+          "travel": 1.4519906082714682,
+          "seconds": 0.0009402594811183143
+        }
+      ],
+      "ok": true,
+      "thresholded": [
+        {
+          "direction": "+z",
+          "stiffness": 67.31002457564387,
+          "ok": true,
+          "peakForce": 97.49480127713592,
+          "peakG": 1656.9504923892787,
+          "travel": 1.4484440006045463,
+          "seconds": 0.0009379628192352185
+        }
+      ],
+      "delivered": [
+        {
+          "direction": "+z",
+          "stiffness": 365.0391053731354,
+          "ok": false,
+          "peakForce": 227.04465352654177,
+          "peakG": 3858.6852378495164,
+          "travel": 0.6219735096448404,
+          "seconds": 0.0004027687824676726
+        }
+      ],
+      "deliveredOk": false,
+      "deliveredDensity": [
+        {
+          "direction": "+z",
+          "stiffness": 358.1128370118368,
+          "ok": false,
+          "peakForce": 224.8803602904946,
+          "peakG": 3821.902489475587,
+          "travel": 0.6279595061906746,
+          "seconds": 0.00040664510919740434
+        }
+      ],
+      "deliveredDensityOk": false
+    }
+  ],
+  "feelOk": true,
+  "feelDeliveredOk": false,
+  "inWindow": 0,
+  "deliveredInWindow": 0,
+  "seconds": 310.9,
+  "passes": true
+}
+{"stage": "check", "message": "exterior against the delivered surface", "case": "enclosure-band-pod", "t": 590}
+{"case": "enclosure-band-pod", "pass": true, "best": {"mass": 3.75, "placed": 4, "blocked": []}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+Products from the outside in (loadpath enclosure)
+
+| Product | Pass | Checks passed | Parts | Mass g | Worst SF | Exterior untouched | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| enclosure-band-pod | yes | 7/7 | whole | 3.8 | - | yes | 615 |  |
+
