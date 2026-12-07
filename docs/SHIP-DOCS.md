@@ -20,3 +20,25 @@ voltages. Printed mass is the study report's, else mesh volume times density (la
 Step pictures are black-and-white line art (hidden lines removed, new parts lightly filled with heavier lines), drawn by the built-in matplotlib renderer; `overview.png`, `finished.png` and the `"render": true` step insets are shaded renders (three.js in headless Chromium when this is a repo checkout with Node and Playwright, else the plain shaded renderer).
 From a STEP assembly dump (`[{file, name, R, T}]`), build the
 parts list with `docpack.parts_from_index`; from KiCad, the wiring with `docpack.from_kicad_netlist`.
+
+
+## Do the parts touch, seat and clear? (`loadpath contacts`)
+
+```
+loadpath contacts arm.docs.json            # the contact graph, then every error and warning
+loadpath docpack arm.docs.json --check     # the same lint, when the manifest has a `mates` list
+```
+
+Every pair of parts with meshes gets its least gap, the volume they share
+and the area they touch over. The lint reports parts that interfere (unless a
+`press` mate allows it), `mates` that are not met (`contact`, `seat` over at
+least `minArea` mm2, `clear` by `min` mm or by a `fit` from the same table
+the hole was drawn from, `press`), parts nothing joins to the first step,
+steps that add a part to nothing built so far, and a part whose travel along
+its step `axis` is blocked by what is already built. The tolerance is the
+mesh's own stand-off (0.05 mm, `contactTolerance` to change). Details and
+rules: `loadpath/contacts.py`.
+
+The idea of an assembly lint with a contact graph comes from
+[forma](https://github.com/wrong-nebula/forma); this one is written from the
+meshes and fit tables, no code taken.

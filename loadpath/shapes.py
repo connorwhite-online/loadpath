@@ -1298,6 +1298,16 @@ def rotation_about(axis, degrees) -> np.ndarray:
     return np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * (K @ K)
 
 
+def _inside_study(path, base_dir, what):
+    """A CAD path must stay inside the study's folder."""
+    import os
+    if base_dir is not None:
+        root = os.path.realpath(base_dir)
+        full = os.path.realpath(os.path.join(root, str(path).split(".py:")[0] + (".py" if ".py:" in str(path) else "")))
+        if os.path.commonpath([root, full]) != root:
+            raise ValueError(f"{what} path {path!r} must stay inside the study's folder")
+
+
 def shape_from_spec(spec, base_dir=None) -> Shape:
     """Build a Shape from its JSON dict. Raises ValueError with a message an
     agent can act on."""
@@ -1409,14 +1419,21 @@ def _shape(spec, base_dir):
         path = spec.get("path")
         if not path:
             raise ValueError("brep shape needs 'path' ('file.py:name', a STEP file or a mesh file)")
-        if base_dir is not None:
-            root = os.path.realpath(base_dir)
-            full = os.path.realpath(os.path.join(root, str(path).split(".py:")[0] + (".py" if ".py:" in str(path) else "")))
-            if os.path.commonpath([root, full]) != root:
-                raise ValueError(f"brep path {path!r} must stay inside the study's folder")
+        _inside_study(path, base_dir, "brep")
         shape = MeshShape(load_brep(path, base_dir, tolerance=float(spec.get("tolerance", 0.005))).mesh, None)
         shape.brep = dict(spec)
         return shape
+    if kind == "faces":
+        # the faces of a CAD solid chosen by a named selector (select.py), thickened by pad
+        from .brepio import load_brep
+        from .select import FaceWindow, select
+        path = spec.get("path")
+        if not path or "select" not in spec:
+            raise ValueError("faces shape needs 'path' (as a brep shape) and 'select' (a selector, `loadpath faces`)")
+        _inside_study(path, base_dir, "faces")
+        brep = load_brep(path, base_dir, tolerance=float(spec.get("tolerance", 0.005)))
+        return FaceWindow(brep, select(brep, spec["select"]), float(spec["pad"]), bool(spec.get("rim", False)),
+                          dict(spec))
     if kind == "sdf":
         import os
         if spec.get("shroud") is not None:
@@ -1436,7 +1453,7 @@ def _shape(spec, base_dir):
         if not os.path.isfile(full):
             raise ValueError(f"sdf file {path!r} not found")
         return GridSDF.load(full, path)
-    raise ValueError(f"unknown shape type {kind!r} (box, cylinder, tube, sphere, mesh, brep, sdf, union, intersect, "
+    raise ValueError(f"unknown shape type {kind!r} (box, cylinder, tube, sphere, mesh, brep, faces, sdf, union, intersect, "
                      "subtract)")
 
 

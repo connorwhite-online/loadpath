@@ -39,7 +39,8 @@ Manifest (mm; every path relative to the manifest's folder):
      "wiring": {"nodes": [{"id": "psu", "label": "12 V supply", "ports": [{"id": "out", "volts": 12, "kind": "power"}]}],
                 "links": [{"a": "psu.out", "b": "adapter.dc", "kind": "power", "wire": "18 AWG", "length_mm": 300}],
                 "root": "psu"},
-     "closeups": [{"part": "base", "name": "Servo pocket", "at": [x, y, z], "normal": [0, 0, 1], "span": 40}]}
+     "closeups": [{"part": "base", "name": "Servo pocket", "at": [x, y, z], "normal": [0, 0, 1], "span": 40}],
+     "mates": [{"a": "servo", "b": "base", "kind": "seat", "minArea": 150}]}      # optional; `loadpath contacts` lints them
 """
 from __future__ import annotations
 
@@ -186,6 +187,12 @@ def check(m) -> dict:
     for row in _fastener_use(m).values():
         if row["declared"] is not None and row["declared"] != row["used"]:
             err.append(f"fastener {row['id']}: BOM says {row['declared']}, steps use {row['used']}")
+    if m.get("mates") is not None:     # a manifest that declares its mates is held to them (contacts.py)
+        from . import contacts
+
+        rep = contacts.lint(m)
+        err += rep["errors"]
+        warn += rep["warnings"]
     w = m.get("wiring")
     if w:
         wr = wiring_report(w)

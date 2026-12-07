@@ -121,6 +121,26 @@ _SHAPES = {
         "required": ["type", "path"],
         "additionalProperties": False,
     },
+    "faces": {
+        "type": "object",
+        "description": "The faces of a CAD solid chosen by a named selector, thickened by `pad` mm: a region "
+                       "(a load's patch, a support, an assert's `near`) that says what it is, not where. "
+                       "`select` is a string of tokens ANDed: a kind (plane, cylinder, hole, boss, curved...), "
+                       "a facing (top, bottom, left, right, front, back or +x..-z), axis:z, r<3, area>20, "
+                       "max:z, min:z, largest, smallest, name:top (a list of strings is a union). "
+                       "`loadpath faces cad.py:part` lists a solid's faces with their names. `rim` takes "
+                       "the edges round those faces instead of their surface (a mouth's lip). Not a solid: "
+                       "it cannot be cut or added. docs/SELECTORS.md.",
+        "properties": {"type": {"const": "faces"}, "path": {"type": "string"},
+                       "select": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"},
+                                                                 "minItems": 1}]},
+                       "pad": {**_POS, "description": "mm each side of the selected faces the region reaches"},
+                       "rim": {"type": "boolean"},
+                       "tolerance": {**_POS, "description": "mm the tessellation may stray from a curved face "
+                                                            "(default 0.005)"}},
+        "required": ["type", "path", "select", "pad"],
+        "additionalProperties": False,
+    },
     "sdf": {
         "type": "object",
         "description": "A sampled signed distance field: an .npz (distance, origin, pitch; mm, negative "
@@ -170,11 +190,11 @@ _SHAPES = {
     },
 }
 _SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "sphere": "sphere",
-                "mesh": "mesh", "brep": "brep", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
+                "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, sdf, union, turned, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},

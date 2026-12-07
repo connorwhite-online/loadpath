@@ -1195,6 +1195,14 @@ def main(argv=None):
     dp.add_argument("--no-pdf", action="store_true", help="HTML guide only")
     dp.add_argument("--stats", help="after a Blender run: overlay these comma-separated lines lower right on "
                                     "<out>/hero-raw.png, e.g. '9.0 g,SF 2.95,PET-CF'")
+    fc = sub.add_parser("faces", help="list a CAD solid's faces by stable name (top, hole-1, boss-1...) and test a "
+                                      "selector against them (docs/SELECTORS.md)")
+    fc.add_argument("solid", help="file.py:name (build123d / CadQuery), or a STEP file")
+    fc.add_argument("--select", help="a selector, e.g. 'hole r<3 axis:z': print only the faces it picks")
+    ct = sub.add_parser("contacts", help="lint an assembly: which parts touch, seat, clear or interfere, and whether "
+                                         "the guide's order and insertion paths work (docpack manifest)")
+    ct.add_argument("manifest", help="a docpack manifest with part meshes, steps and optional `mates`")
+    ct.add_argument("--json", action="store_true", help="the whole graph as JSON")
     im = sub.add_parser("import", help="a STEP/STL part as a draft study: bores, bolt patterns and mounting "
                                        "faces found, interfaces preserved, a support and load suggested")
     im.add_argument("part", help="STEP (.step/.stp, needs loadpath[step]), STL, 3MF or OBJ, in mm")
@@ -1525,6 +1533,31 @@ def main(argv=None):
         return _slices(args)
     if args.cmd == "buildsim":
         return _buildsim(args)
+    if args.cmd == "faces":
+        from . import select as _sel
+        from .brepio import load_brep
+        brep = load_brep(args.solid, os.getcwd())
+        rows = _sel.describe(brep)
+        if args.select:
+            keep = set(_sel.select(brep, args.select))
+            rows = [r for r in rows if r["index"] in keep]
+        print(json.dumps(rows, indent=1))
+        return 0
+    if args.cmd == "contacts":
+        from . import contacts, docpack
+        rep = contacts.lint(docpack.load(args.manifest))
+        if args.json:
+            print(json.dumps(rep, indent=1))
+        else:
+            for r in rep["pairs"]:
+                print(f"{r['a']:>14} {r['b']:<14} {r['relation']:<8} gap {r['gap']:.3f}"
+                      + (f"  depth {r['overlapDepth']:.3f}" if r["relation"] == "overlap" else "")
+                      + (f"  area {r['area']:.1f} mm2" if r["area"] else ""))
+            for line in rep["errors"]:
+                print("ERROR  ", line)
+            for line in rep["warnings"]:
+                print("warning", line)
+        return 1 if rep["errors"] else 0
     if args.cmd == "docpack":
         from . import docpack
         man = docpack.load(args.manifest)
