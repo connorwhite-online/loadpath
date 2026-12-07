@@ -49,7 +49,7 @@ def test_pipe_network_matches_hagen_poiseuille():
     r = flow.network_flow(fluid, h, {"point": [0, 0, 0], "axis": [0, 0, -1], "radius": d / 2},
                           {"point": [0, 0, length - h], "axis": [0, 0, 1], "radius": d / 2},
                           medium="water", flow_lpm=q, regions=reg, region_names=["entry", "middle", "exit"],
-                          origin=np.array([ax[0], ax[0], 0.0]))
+                          origin=np.array([ax[0], ax[0], 0.0]), cs=0.0)    # resolved laminar flow: no subgrid viscosity
     assert r["converged"]
     dpdx = r["pressureDropByRegion"]["middle"] / (length / 2 * 1e-3)
     assert dpdx == pytest.approx(32 * 0.89e-3 * u / (d * 1e-3) ** 2, rel=0.03)
@@ -122,3 +122,30 @@ def test_generated_kernels_match_the_cell_by_cell_ones(periodic):
     assert np.abs(a[2]).max() > 0.01 and np.ptp(a[5]) > 0.5          # something is moving
     for p, q in zip(a, b):
         assert np.abs(p.astype(float) - q).max() < 2e-6
+
+
+def _pipe(re, h=0.25, d=4.0, length=20.0, **kw):
+    n, nz = int(d / h) + 2, int(length / h)
+    ax = (np.arange(n) - (n - 1) / 2) * h
+    X, Y = np.meshgrid(ax, ax, indexing="ij")
+    disk = X ** 2 + Y ** 2 < (d / 2) ** 2
+    fluid = np.repeat(disk[:, :, None], nz, 2)
+    u = re * 0.89e-3 / 997.0 / (d * 1e-3)
+    q = u * disk.sum() * (h * 1e-3) ** 2 * 60000.0
+    return flow.network_flow(fluid, h, {"point": [0, 0, 0], "axis": [0, 0, -1], "radius": d / 2},
+                             {"point": [0, 0, length - h], "axis": [0, 0, 1], "radius": d / 2},
+                             medium="water", flow_lpm=q, origin=np.array([ax[0], ax[0], 0.0]), max_steps=40000, **kw)
+
+
+@pytest.mark.parametrize("re", [1000, 10000])
+def test_network_holds_at_rated_reynolds_numbers(re):
+    # a straight pipe blew up to NaN past Re ~500 (lattice viscosity under ~2e-3 with Smagorinsky 0.1),
+    # at any lattice speed; the weakly compressible cap keeps the density swing small
+    r = _pipe(re)
+    assert r["converged"] and np.isfinite(r["pressureDrop"]) and r["pressureDrop"] > 0
+    assert r["mach"] <= 0.11 and r["maxMach"] < 0.3
+
+
+def test_diverged_run_raises_instead_of_returning_nan():
+    with pytest.raises(flow.FlowDiverged):
+        _pipe(3000, cs=0.0)

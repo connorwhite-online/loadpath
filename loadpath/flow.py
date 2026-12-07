@@ -57,7 +57,13 @@ import time
 
 import numpy as np
 
-__all__ = ["cell_flow", "tpms_cell", "wetted_area", "network_flow", "exchanger_flow", "available"]
+__all__ = ["cell_flow", "tpms_cell", "wetted_area", "network_flow", "exchanger_flow", "available", "FlowDiverged"]
+
+
+class FlowDiverged(FloatingPointError):
+    """The lattice blew up (a population went non-finite). Nothing it had
+    averaged before that is a result: a run that ends this way raises rather
+    than report the last finite window or a NaN."""
 
 try:
     import numba as nb
@@ -66,6 +72,13 @@ try:
 except ImportError:      # pragma: no cover
     nb = None
     _HAVE_NUMBA = False
+
+
+def _diverged_message(where, u, nu, cs, re_scale=1.0):
+    return (f"{where}: the lattice diverged (lattice speed {u:.3g}, viscosity {nu:.3g}, Smagorinsky {cs:g}"
+            f"{', Re scaled by %.3g' % re_scale if re_scale != 1.0 else ''}). The flow is under-resolved for its "
+            "Reynolds number: use a finer voxel, a larger cs (0.17 is Lilly's), or a lower speed (u_cap / u_port); "
+            "a result averaged before the blow-up is not a result, so none is returned.")
 
 
 def available() -> bool:
@@ -769,10 +782,15 @@ def _settled(hist, w, tol):
     return abs(a - b) < tol * abs(a)
 
 
-def _estimate_force(re, nu, dh):
+def _estimate_force(re, nu, dh, u_cap=None):
     """Body force (lattice) that drives a gyroid side to about `re`: Darcy
-    friction from the LBM cells' trend, f_D ~ 2.4 + 64/Re (laminar onset)."""
+    friction from the LBM cells' trend, f_D ~ 2.4 + 64/Re (laminar onset).
+    The interstitial speed stops at u_cap (the weakly compressible limit):
+    a Re that would need more is run at the viscosity's Re at u_cap."""
     u = re * nu / dh
+    if u_cap is not None:
+        u = min(u, u_cap)
+        re = u * dh / nu
     fd = 2.3 + 75.0 / max(re, 1.0)
     return fd * u * u / (2.0 * dh), u
 
@@ -789,9 +807,30 @@ def _disturb(f, fluid, amp, rng):
                 f[..., i] += np.float32(3.0 * W19[i] * C19[i, k]) * du
 
 
-def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, pr: float = 0.71,
+def cell_flow(fluid: np.ndarray, *args, cs: float | None = None, **kw) -> dict:
+    """Fully developed flow and heat transfer in one periodic cell (see _cell_flow
+    for the arguments). cs: Smagorinsky constant; by default the smallest that
+    holds: 0.1 (what the porous closures were fitted on), and where that
+    diverges (a lattice viscosity under ~1e-3: Re ~1,300 on a 48-voxel cell,
+    rated air flow) Lilly's isotropic-turbulence 0.17, run again from the
+    start. The one used is returned as "cs". A cs given is used as it is and
+    raises FlowDiverged if it diverges."""
+    if cs is not None:
+        out = _cell_flow(fluid, *args, cs=cs, **kw)
+        out["cs"] = cs
+        return out
+    try:
+        out = _cell_flow(fluid, *args, cs=0.1, **kw)
+        out["cs"] = 0.1
+    except FlowDiverged:
+        out = _cell_flow(fluid, *args, cs=0.17, **kw)
+        out["cs"] = 0.17
+    return out
+
+
+def _cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, pr: float = 0.71,
               sdf: np.ndarray | None = None, wall: np.ndarray | None = None, k_ratio: float = 0.0,
-              u_max: float = 0.06, nu_min: float = 0.0008, nu_max: float = 0.05, cs: float = 0.1,
+              u_max: float = 0.06, nu_min: float = 0.0008, nu_max: float = 0.05, cs: float | None = None,
               heat: bool = True, heating: str = "uniform", prt: float | None = None, tol: float = 5e-3,
               passes: float = 4.0, develop: float = 15.0, max_steps: int = 300000, chunk: int = 250,
               forces=None, nu=None, disturbance: float = 1e-4, verbose: bool = False) -> dict:
@@ -847,7 +886,14 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
     digits. 0 turns it off.
 
     The lattice viscosity is chosen so the interstitial velocity stays
-    under u_max (Mach), never below nu_min (the LES carries the rest).
+    under u_max (Mach), never below nu_min (the LES carries the rest). A
+    target Re that would need a faster flow than u_max runs at the Re u_max
+    allows at nu_min (about u_max * Dh / nu_min: 1,600-2,600 on 48-64 voxel
+    gyroid cells), and the achieved Re is what is reported; past Re ~1,200
+    a gyroid's f has stopped moving, so that is the plateau, not a cut.
+    cs 0.17 is Lilly's isotropic value. It reads a 64-voxel gyroid cell's f
+    1.5% (Re 195), 14% (Re 565-605) and 22% (Re 995-1,100) above cs 0.1, which
+    is why it is only the fallback. A diverged run raises FlowDiverged.
     Returns {"phi", "areaDensity" (1/h), "dh" (h), "points": [{re, f, nu,
     j (Colburn), ...}]}."""
     K = _kernels()
@@ -880,7 +926,7 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
             # the fastest flow Mach allows, unless that needs a viscosity under nu_min (then the
             # flow runs faster) or over nu_max (then slower)
             nu_lu = float(np.clip(u_max * dh_lu / float(r), nu_min, nu_max))
-            g, _ = _estimate_force(float(r), nu_lu, dh_lu)
+            g, _ = _estimate_force(float(r), nu_lu, dh_lu, u_max)
             runs.append((g, nu_lu, float(r)))
 
     out = []
@@ -901,9 +947,12 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
             f, fn, rho, u = prev
 
         def run(n_steps, f, fn):
-            for _ in range(n_steps):
-                K["step"](f, fn, ntype, tau0, cs * cs, g3[0], g3[1], g3[2], uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
-                f, fn = fn, f
+            try:
+                for _ in range(n_steps):
+                    K["step"](f, fn, ntype, tau0, cs * cs, g3[0], g3[1], g3[2], uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
+                    f, fn = fn, f
+            except (ZeroDivisionError, SystemError, FloatingPointError) as e:
+                raise FlowDiverged(_diverged_message("cell_flow", u_max, nu_lu, cs)) from e
             return f, fn
 
         hist = []
@@ -914,7 +963,7 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
             it += chunk
             m = float(u[axis].mean())
             if not np.isfinite(m):
-                break
+                raise FlowDiverged(_diverged_message("cell_flow", u_max, nu_lu, cs))
             if disturbance and it == chunk:
                 _disturb(f, fluid, disturbance * abs(m) / phi, noise)
             hist.append(m)
@@ -927,12 +976,6 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
                 flow_ok = True
                 break
         rec = {"force": g, "nuLattice": nu_lu, "reTarget": r_target}
-        if not np.isfinite(hist[-1] if hist else np.nan):
-            rec.update({"re": float("nan"), "f": float("nan"), "nu": float("nan"), "ok": False,
-                        "error": "the lattice went unstable"})
-            out.append(rec)
-            prev = None
-            continue
         nu_v = float("nan")
         if heat:
             alpha = np.where(fluid, alpha_f, alpha_f * k_ratio).astype(np.float32)
@@ -954,28 +997,26 @@ def cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *, 
             heat_ok = False
             n_t = 0
             while n_t < max_steps:
-                for _ in range(chunk):
-                    K["step"](f, fn, ntype, tau0, cs * cs, g3[0], g3[1], g3[2], uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
-                    f, fn = fn, f
-                    K["step_t"](gt, gtn, tnode, u[0], u[1], u[2], alpha, tfix, qsrc, qvel, per, T, nut, prt_inv)
-                    gt, gtn = gtn, gt
+                try:
+                    for _ in range(chunk):
+                        K["step"](f, fn, ntype, tau0, cs * cs, g3[0], g3[1], g3[2], uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
+                        f, fn = fn, f
+                        K["step_t"](gt, gtn, tnode, u[0], u[1], u[2], alpha, tfix, qsrc, qvel, per, T, nut, prt_inv)
+                        gt, gtn = gtn, gt
+                except (ZeroDivisionError, SystemError, FloatingPointError) as e:
+                    raise FlowDiverged(_diverged_message("cell_flow (heat on)", u_max, nu_lu, cs)) from e
                 n_t += chunk
                 ua = u[axis]
                 tb_hist.append(float((T * ua)[fluid].sum() / ua[fluid].sum()))
                 u_hist.append(float(ua.mean()))
                 if not (np.isfinite(tb_hist[-1]) and np.isfinite(u_hist[-1])):
-                    break
+                    raise FlowDiverged(_diverged_message("cell_flow (heat on: the temperature lattice needs prt "
+                                                         "past Re ~2,000)", u_max, nu_lu, cs))
                 w = _window(u_hist[-1] / phi, shape[axis], chunk, passes)
                 if _settled(tb_hist, w, tol) and _settled(u_hist, w, tol):
                     heat_ok = True
                     break
             it += n_t
-            if not (np.isfinite(tb_hist[-1]) and np.isfinite(u_hist[-1])):
-                rec.update({"re": float("nan"), "f": float("nan"), "nu": float("nan"), "ok": False,
-                            "error": "the lattice went unstable with heat on"})
-                out.append(rec)
-                prev = None
-                continue
             tb = float(np.mean(tb_hist[-w:]))
             hc = q * nfl / (beta * h * np.prod(shape) * tb)     # per wetted area, lattice units
             nu_v = hc * dh_lu / alpha_f
@@ -1049,8 +1090,8 @@ def _boundary_flux_mean(mask_a, mask_b, value, weight):
 def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medium="water", flow_lpm=None,
                  mass_flow=None, regions: np.ndarray | None = None, region_names=None, core: np.ndarray | None = None,
                  core_axis=None, cell: float | None = None, heat: bool = False, prt: float | None = None, u_port: float = 0.05,
-                 nu_min: float = 0.0003, cs: float = 0.1, tol: float = 1e-2, max_steps: int = 300000,
-                 chunk: int = 500, ramp_steps: int = 4000, develop: float = 3.0, origin=(0.0, 0.0, 0.0),
+                 nu_min: float = 1e-4, cs: float = 0.17, tol: float = 1e-2, max_steps: int = 300000,
+                 chunk: int = 500, ramp_steps: int = 4000, u_cap: float = 0.06, develop: float = 3.0, origin=(0.0, 0.0, 0.0),
                  fields: bool = False, verbose: bool = False) -> dict:
     """Steady flow through one channel network, port to port.
 
@@ -1064,7 +1105,20 @@ def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medi
     The lattice runs at the physical Reynolds number when it can: the
     viscosity is set from the port velocity u_port (lattice, Mach ~0.09);
     where that would need a viscosity under nu_min the port runs faster
-    (reported as "mach") and, past Mach 0.3, at a lower Re ("reScale").
+    (reported as "mach") and, past u_cap (lattice, Mach 0.1), at a lower Re
+    ("reScale"). The cap is the weakly compressible limit, not a stability
+    patch: the lattice fluid's density moves by ~3 x (pressure drop / rho u^2
+    x u^2), so a port at Mach 0.3 through a core worth ten velocity heads
+    (an intercooler at rated flow) swings its density 40% where the
+    incompressible flow it stands for swings none.
+    cs: Smagorinsky constant. The default is Lilly's isotropic-turbulence
+    value (0.17, from the Kolmogorov constant). 0.1 holds only where the
+    lattice viscosity stays above ~2e-3; below that (rated air flow, Re_voxel
+    of a thousand) the lattice blows up at the inlet within a thousand steps,
+    at any speed, even in a straight pipe at Re 500. The cost is eddy
+    viscosity where the flow is laminar (a Re 100 pipe reads 5% high): pass
+    cs=0 for a resolved laminar flow.
+    A run that diverges raises FlowDiverged.
 
     regions: optional int labels (one per voxel, e.g. port in, plenum in,
     core, plenum out, port out, in path order) with `region_names`; the
@@ -1111,9 +1165,9 @@ def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medi
         nu_lu = nu_min
         u_lu = nu_lu * re_h
     re_scale = 1.0
-    if u_lu > 0.17:                                          # Mach 0.3
-        re_scale = 0.17 / u_lu
-        u_lu = 0.17
+    if u_lu > u_cap:                                         # Mach 0.1: density moves as Mach^2 x the pressure coefficient
+        re_scale = u_cap / u_lu
+        u_lu = u_cap
     dt = nu_lu * (h * 1e-3) ** 2 / (nu_phys / re_scale)      # s per step at the simulated Re
     vel = (h * 1e-3) / dt                                    # m/s per lattice velocity
 
@@ -1134,9 +1188,14 @@ def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medi
     fn = f.copy()
 
     def run(n, f, fn):
-        for _ in range(n):
-            K["step"](f, fn, ntype, tau0, cs * cs, 0.0, 0.0, 0.0, uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
-            f, fn = fn, f
+        try:
+            for _ in range(n):
+                K["step"](f, fn, ntype, tau0, cs * cs, 0.0, 0.0, 0.0, uin, 1.0, per, rho, u[0], u[1], u[2], LAMBDA, nut)
+                f, fn = fn, f
+        except (ZeroDivisionError, SystemError, FloatingPointError) as e:     # a blown-up port divides by its density
+            raise FlowDiverged(_diverged_message("network_flow", u_lu, nu_lu, cs, re_scale)) from e
+        if not np.isfinite(rho[m_in].mean()):
+            raise FlowDiverged(_diverged_message("network_flow", u_lu, nu_lu, cs, re_scale))
         return f, fn
 
     t0 = time.time()
@@ -1161,8 +1220,6 @@ def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medi
         f, fn = run(chunk, f, fn)
         it += chunk
         dp = float(rho[m_in].mean() - 1.0) / 3.0
-        if not np.isfinite(dp):
-            break
         hist.append(dp)
         if verbose and len(hist) % 20 == 0:
             print(f"  {it} steps  dp {dp:.3e}", flush=True)
@@ -1187,6 +1244,8 @@ def network_flow(fluid: np.ndarray, h: float, inlet: dict, outlet: dict, *, medi
     p = (R - 1.0) / 3.0
     pt = p + 0.5 * R * speed ** 2
     dp = float(np.mean(hist[-w:])) if hist else float("nan")
+    if not hist:
+        raise ValueError("max_steps ends before the inlet ramp does: nothing was measured")
     out = {"pressureDrop": dp * p_unit,
            "steps": it, "residenceSteps": residence, "seconds": round(time.time() - t0, 1), "converged": ok,
            "voxel": h, "voxels": int(fluid.sum()), "inletVoxels": a_in, "portVelocity": u_phys,
