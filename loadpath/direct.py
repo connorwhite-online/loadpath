@@ -347,6 +347,15 @@ def solve_many(k, fs, node_ijk=None, limit=None):
             # time; solve_many measures the residual itself and refines once
             # where it is over RTOL (a verify box of 127k dofs: 2e-15 without
             # them, 0.33 -> 0.14 s)
-            return DirectSolver(node_ijk, refine=False).solve_many(k, fs)
+            ds = DirectSolver(node_ijk, refine=False)
+            if limit:
+                # a check's grid past the usual size: the verify allowance (VERIFY_SHARE,
+                # VERIFY_BYTES_PER_DOF), as _memo_solve gives it. The wrist link MJF's 440k-dof
+                # grid was refused at 4.4 GB needed / 4.1 allowed and ran 862 s of multigrid
+                # (2593 iterations)
+                make_room()
+                ds.share = VERIFY_SHARE
+                ds.bytes_per_dof = VERIFY_BYTES_PER_DOF
+            return ds.solve_many(k, fs)
         except (RuntimeError, MemoryError):
             return None

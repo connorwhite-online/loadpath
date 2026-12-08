@@ -1083,7 +1083,7 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
         if memo is not None:
             memo.update(stiff=stiff, k=k, hm=hm)
             return stiff, _memo_solve(memo, rhs)
-        us = direct.solve_many(k, rhs, hm.node_ijk)
+        us = direct.solve_many(k, rhs, hm.node_ijk, limit=direct.verify_dofs())
         if us is None:
             us = Solver(hm, rtol=1e-6, maxiter=3000, rebuild_after_iters=10_000).solve_many(k, rhs)
         return stiff, us
@@ -1791,7 +1791,7 @@ def _solve_grid(study: Study, g, nu, moduli, rhs, memo=None):
     # multigrid hierarchy and run on threads.
     from . import direct
 
-    us = direct.solve_many(k, rhs, hm.node_ijk)
+    us = direct.solve_many(k, rhs, hm.node_ijk, limit=direct.verify_dofs())
     if us is None:
         us = Solver(hm, rtol=1e-6, maxiter=3000, rebuild_after_iters=10_000).solve_many(k, rhs)
     return stiff, us
