@@ -126,3 +126,12 @@ def test_no_fraction_passes_when_every_confirm_fails():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_mass_floor_stops_a_relaxation_that_repeats_the_part():
+    from loadpath.study import _mass_floor
+
+    assert not _mass_floor([40.0], [1.0])
+    assert not _mass_floor([40.0, 36.0], [1.0, 2.0])             # still lightening
+    assert _mass_floor([34.212, 34.212], [2.0, 4.0])             # the tool-grip cover's rounds
+    assert not _mass_floor([34.212, 34.212], [2.0, 2.0])         # no looser limit: not a floor

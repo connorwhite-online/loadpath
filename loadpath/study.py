@@ -2497,6 +2497,19 @@ def _near_miss(ratio: float, report: dict) -> bool:
     return bool(np.isfinite(ratio)) and _NEAR_MISS <= ratio < 1.0 and _whole(report)
 
 
+# A relaxed limit that leaves the part's mass alone (within this fraction) has found a floor the
+# stress limit does not set (a minimum member, the keep-outs, the process): another round only
+# repeats the part. The tool-grip's cover ran six rounds of 40-50 min on one 34.212 g design.
+_MASS_FLOOR_TOL = 0.005
+
+
+def _mass_floor(masses: list, ts: list) -> bool:
+    """Whether the last two passing runs, at a looser limit scale t the second time, gave the same
+    mass (_MASS_FLOOR_TOL): relaxing further cannot lighten the part."""
+    return len(masses) >= 2 and ts[-1] > ts[-2] * 1.0001 \
+        and abs(masses[-1] - masses[-2]) <= _MASS_FLOOR_TOL * max(masses[-2], 1e-12)
+
+
 def _relax_step(reads: list) -> float:
     """The factor the constrained method's limit scale t is relaxed by next,
     from the runs so far that all passed: reads = [(t, ratio)], ratio the
@@ -3873,6 +3886,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         t, t_pass, t_fail, x_pass = 1.0, None, None, None
         x_near = None   # a near miss's design (_NEAR_MISS), the next run's start while none has passed
         relaxed = []    # (t, ratio) of the passing runs while none has failed (_relax_step)
+        pass_mass, pass_t = [], []   # the passing runs' masses and limit scales (_mass_floor)
         for _ in range(_MAX_CONSTRAINED_RUNS):
             if should_stop is not None and should_stop() or no_room():
                 break
@@ -3934,6 +3948,10 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                     break
                 if t_pass is None or t > t_pass:
                     t_pass, x_pass = t, o.x
+                pass_mass.append(_weigh(r))
+                pass_t.append(t)
+                if t_fail is None and _mass_floor(pass_mass, pass_t):
+                    break
             elif t_fail is None or t < t_fail:
                 t_fail = t
             near = ratio < 1.0 and _near_miss(ratio, r)
