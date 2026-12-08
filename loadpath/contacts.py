@@ -125,20 +125,31 @@ def _touch_area(a, b, tol: float) -> float:
     return float((d <= tol).mean() * area.sum())
 
 
-def _touch_points(a, b, tol: float, n: int = 400):
+def _touch_points(a, b, tol: float, n: int = 400, want: int = 120):
     """Points on a's surface within `tol` of b, with a's outward face normal there, and the
-    area each stands for (mm2)."""
+    area each stands for (mm2). A small patch on a big part is found by sampling more, up to
+    `want` points or 200 000 samples."""
     import trimesh
 
     rng = np.random.default_rng(0)
     area = np.asarray(a.area_faces)
-    t = rng.choice(len(area), size=n, p=area / area.sum())
-    r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
-    V = np.asarray(a.vertices)[np.asarray(a.faces)[t]]
-    P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
-    _, d, _ = trimesh.proximity.closest_point(b, P)
-    hit = d <= tol
-    return P[hit], np.asarray(a.face_normals)[t][hit], area.sum() / n
+    out_p, out_n = [], []
+    drawn = 0
+    while True:
+        t = rng.choice(len(area), size=n, p=area / area.sum())
+        r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
+        V = np.asarray(a.vertices)[np.asarray(a.faces)[t]]
+        P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
+        _, d, _ = trimesh.proximity.closest_point(b, P)
+        hit = d <= tol
+        out_p.append(P[hit])
+        out_n.append(np.asarray(a.face_normals)[t][hit])
+        drawn += n
+        if sum(len(x) for x in out_p) >= want or drawn >= 200_000:
+            break
+        n = min(n * 4, 50_000)
+    P, N = np.concatenate(out_p), np.concatenate(out_n)
+    return P, N, area.sum() / max(drawn, 1)
 
 
 def _closure(points, normals, centre, scale, mu: float = 0.0):
