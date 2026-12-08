@@ -110,6 +110,17 @@ def test_a_chain_of_loose_parts_fails_at_its_first_link():
         assert "floating: gap" in errs and "floating: top" in errs
 
 
+def test_a_part_resting_on_a_later_part_is_judged_again_once_that_part_is_held():
+    with tempfile.TemporaryDirectory() as tmp:
+        _box(tmp, "base", (0, 0, 0), (60, 40, 10))
+        _box(tmp, "a_top", (10, 10, 20), (30, 30, 30))          # judged before b_mid, which it rests on
+        _box(tmp, "b_mid", (10, 10, 10), (30, 30, 20))
+        rep = contacts.lint(_doc(tmp, ["base", "a_top", "b_mid"],
+                                 [{"title": "b", "parts": ["base"]}, {"title": "m", "parts": ["b_mid"]}, {"title": "t", "parts": ["a_top"]}]))
+        assert rep["errors"] == [], rep["errors"]
+        assert rep["held"]["a_top"]["held"] and rep["held"]["b_mid"]["held"]
+
+
 def test_walls_hold_what_a_floor_cannot_and_a_fastener_ties_the_rest():
     with tempfile.TemporaryDirectory() as tmp:
         _box(tmp, "base", (0, 0, 0), (40, 40, 10))

@@ -100,6 +100,17 @@ def _manifold(mesh):
     return manifold_from_trimesh(m)
 
 
+def _distances(mesh, P, chunk: int = 1500):
+    """Distance from each point of P to `mesh`, in chunks (trimesh's candidate-face table for
+    thousands of points on a fine mesh outgrows memory)."""
+    import trimesh
+
+    out = np.empty(len(P))
+    for i in range(0, len(P), chunk):
+        out[i:i + chunk] = trimesh.proximity.closest_point(mesh, P[i:i + chunk])[1]
+    return out
+
+
 def _boxes_gap(a, b) -> float:
     lo = np.maximum(a.bounds[0] - b.bounds[1], b.bounds[0] - a.bounds[1])
     return float(np.linalg.norm(np.maximum(lo, 0.0)))
@@ -121,7 +132,7 @@ def _touch_area(a, b, tol: float) -> float:
     r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
     V = np.asarray(a.vertices)[np.asarray(a.faces)[t]]
     P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
-    _, d, _ = trimesh.proximity.closest_point(b, P)
+    d = _distances(b, P)
     return float((d <= tol).mean() * area.sum())
 
 
@@ -140,7 +151,7 @@ def _touch_points(a, b, tol: float, n: int = 400, want: int = 120):
         r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
         V = np.asarray(a.vertices)[np.asarray(a.faces)[t]]
         P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
-        _, d, _ = trimesh.proximity.closest_point(b, P)
+        d = _distances(b, P)
         hit = d <= tol
         out_p.append(P[hit])
         out_n.append(np.asarray(a.face_normals)[t][hit])
@@ -230,20 +241,24 @@ def held(meshes: dict, pairs, ground, bilateral=(), gravity=((0.0, 0.0, -1.0),),
     out = {k: {"held": k in ground, "free": [], "bilateral": False} for k in ids}
     holders = set(ground)
     cache = {}
+    seen_nb = {}                        # part -> the holders it was last judged against
     changed = True
     while changed:
         changed = False
         for k in ids:
-            if k in holders:
+            if k in ground:
                 continue
-            if tie[k] & holders:
+            if k in holders and out[k]["bilateral"]:
+                continue
+            if tie[k] & holders and not out[k]["bilateral"]:
                 out[k].update(held=True, free=[], bilateral=True)
                 holders.add(k)
                 changed = True
                 continue
             nb = sorted(contact.get(k, set()) & holders)
-            if not nb:
+            if not nb or seen_nb.get(k) == nb:
                 continue
+            seen_nb[k] = nb
             pts, nrm = [], []
             for q in nb:
                 if (k, q) not in cache:
@@ -261,7 +276,8 @@ def held(meshes: dict, pairs, ground, bilateral=(), gravity=((0.0, 0.0, -1.0),),
             g_free = [g for g in gravity if not _rests(W, g, 2.0 * tol / scale)]
             out[k].update(held=not g_free, free=names)
             if len(free) < 12:          # it resists something, so it can be a neighbour's holder
-                holders.add(k)
+                if k not in holders:
+                    holders.add(k)
                 changed = True
     return out
 
