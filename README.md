@@ -1,4 +1,9 @@
-# loadpath
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/loadpath-logo-dark.svg">
+    <img src="docs/images/loadpath-logo.svg" alt="loadpath" width="296">
+  </picture>
+</h1>
 
 **Generative design for 3D printed parts, driven by your coding agent.**
 Describe the part. loadpath grows it from the loads, cuts its mounts and holes
