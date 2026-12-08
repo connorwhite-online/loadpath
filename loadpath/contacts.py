@@ -152,11 +152,7 @@ def _touch_points(a, b, tol: float, n: int = 400, want: int = 120):
     return P, N, area.sum() / max(drawn, 1)
 
 
-def _closure(points, normals, centre, scale, mu: float = 0.0):
-    """Which of the twelve unit wrenches (+-fx, fy, fz, +-mx, my, mz) the contacts can balance:
-    forces along the inward normals (and a mu-pyramid of friction), non-negative."""
-    from scipy.optimize import linprog
-
+def _wrenches(points, normals, centre, scale, mu: float = 0.0):
     cols = []
     for p, n in zip(points, normals):
         n = -np.asarray(n, float)                    # the neighbour pushes into the surface
@@ -166,7 +162,15 @@ def _closure(points, normals, centre, scale, mu: float = 0.0):
         dirs = [n] if mu <= 0 else [n + mu * s for s in (t1, -t1, t2, -t2)]
         r = (np.asarray(p, float) - centre) / scale
         cols += [np.concatenate([f, np.cross(r, f)]) for f in dirs]
-    W = np.array(cols).T if cols else np.zeros((6, 0))
+    return np.array(cols).T if cols else np.zeros((6, 0))
+
+
+def _closure(points, normals, centre, scale, mu: float = 0.0):
+    """Which of the twelve unit wrenches (+-fx, fy, fz, +-mx, my, mz) the contacts can balance:
+    forces along the inward normals (and a mu-pyramid of friction), non-negative."""
+    from scipy.optimize import linprog
+
+    W = _wrenches(points, normals, centre, scale, mu)
     free = []
     for i in range(6):
         for sg in (1.0, -1.0):
@@ -179,6 +183,29 @@ def _closure(points, normals, centre, scale, mu: float = 0.0):
             if res.status != 0:
                 free.append((i, sg))
     return free
+
+
+def _rests(W, g, eps: float):
+    """True when contact forces balance the weight `g` (unit force) and still balance it with a
+    torque of eps (weight times part size) about either way of every axis across g. eps is twice the
+    mesh's stand-off over the part's size: a contact narrower than the stand-off is a line, which
+    balances a weight exactly and falls at the first nudge."""
+    from scipy.optimize import linprog
+
+    if W.shape[1] == 0:
+        return False
+    g = np.asarray(g, float)
+    base = np.concatenate([-g, np.zeros(3)])     # the contacts push against the weight
+    tests = [base]
+    for ax in np.eye(3):
+        if abs(np.dot(ax, g)) < 0.5:
+            for sg in (1.0, -1.0):
+                tests.append(base + eps * sg * np.concatenate([np.zeros(3), ax]))
+    for w in tests:
+        res = linprog(np.zeros(W.shape[1]), A_eq=W, b_eq=w, bounds=(0, None), method="highs")
+        if res.status != 0:
+            return False
+    return True
 
 
 def _dir_name(i, sg):
@@ -230,7 +257,8 @@ def held(meshes: dict, pairs, ground, bilateral=(), gravity=((0.0, 0.0, -1.0),),
             scale = max(float(np.max(m.extents)), 1.0)
             free = _closure(np.array(pts), np.array(nrm), np.asarray(m.bounds).mean(0), scale, mu)
             names = [_dir_name(i, -s) for i, s in free]       # the load is minus what the contacts must supply
-            g_free = [g for g in gravity if any(i < 3 and np.dot(np.eye(3)[i] * -s, g) > 0.5 for i, s in free)]
+            W = _wrenches(np.array(pts), np.array(nrm), np.asarray(m.bounds).mean(0), scale, mu)
+            g_free = [g for g in gravity if not _rests(W, g, 2.0 * tol / scale)]
             out[k].update(held=not g_free, free=names)
             if len(free) < 12:          # it resists something, so it can be a neighbour's holder
                 holders.add(k)
