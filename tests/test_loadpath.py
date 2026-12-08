@@ -1005,7 +1005,13 @@ def test_fasteners_expand_to_rings_keepouts_and_preload():
                                                              "max": [30.5, 11, 11]}, "fix": "x"}],
                              "fasteners": [{"id": "a", "size": "M4", "seat": [30, 0, 0], "direction": "-x",
                                             "grip": 20}]})
-    assert any("glued" in n for n in _glued_faces(glued))
+    # ...and is written as what it is: a plate that pushes (away from it), the bolt bores held
+    # across, the screw head holding the part along its axis (no glued face left to name)
+    assert not _glued_faces(glued)
+    sup = {(x.region, x.push is not None): x for x in glued.supports}
+    slab = [x for x in glued.supports if x.region is None][0]
+    assert tuple(slab.push) == (-1.0, 0.0, 0.0) and not any(slab.fix)
+    assert (None, True) in sup and ("a-bore", False) in sup and ("a-seat", True) in sup
     assert not _glued_faces(study_from_dict(base))
     try:
         study_from_dict({**base, "fasteners": [

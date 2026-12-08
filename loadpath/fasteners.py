@@ -188,6 +188,54 @@ def _screw_holds(d: dict, fs, preloads=None) -> list:
     return out
 
 
+def _seat_slabs(d: dict, fs) -> None:
+    """A thin box support over the whole face a screw goes through, fixed along the screw, is the
+    plate the part is bolted to, and a plate pushes: it cannot pull. Written as a fix it holds the
+    part down everywhere, so a load that lifts or tips it reads far too strong (a stepper bracket
+    read SF 3.5, and 0.98 held under its two bolts; brief evals 2026-11-01). It becomes a seat
+    (push away from the plate) and the screws hold the part along their axes, as they do. Only
+    for inline boxes against inline box design spaces; the thickness limit is the one `check`
+    used to warn on (1.5 mm), the face cover 40% of the design space's."""
+    ds = d.get("designSpace")
+    ds = [ds] if isinstance(ds, dict) else list(ds or [])
+    if not ds or not all(isinstance(b, dict) and b.get("type") == "box" and "min" in b and "max" in b for b in ds):
+        return
+    lo = np.min([np.asarray(b["min"], float) for b in ds], axis=0)
+    hi = np.max([np.asarray(b["max"], float) for b in ds], axis=0)
+    ext = np.maximum(hi - lo, 1e-9)
+    for sp in d.get("supports") or []:
+        sh = sp.get("shape") if isinstance(sp, dict) else None
+        if not isinstance(sh, dict) or sh.get("type") != "box" or sp.get("push") is not None or sp.get("fix") == "pin":
+            continue
+        slo, shi = np.asarray(sh["min"], float), np.asarray(sh["max"], float)
+        size = np.minimum(shi, hi) - np.maximum(slo, lo)
+        thin = int(np.argmin(size))
+        fix = sp.get("fix", "all")
+        held = True if fix == "all" else ("xyz"[thin] in fix if isinstance(fix, str) else bool(fix[thin]))
+        if size[thin] > 1.5 or not held:
+            continue
+        others = [a for a in range(3) if a != thin]
+        if np.prod(np.clip(size[others], 0, None)) < 0.4 * np.prod(ext[others]):
+            continue
+        if not any(abs(np.asarray(_direction(f["direction"], "fasteners"), float)[thin]) > 0.9 for f in fs):
+            continue
+        sign = 1.0 if shi[thin] - lo[thin] < hi[thin] - slo[thin] else -1.0
+        sp.pop("fix", None)
+        sp["push"] = ("+" if sign > 0 else "-") + "xyz"[thin]
+        # the screws now hold the part along their axes: each bore (or tap) that nothing names yet
+        # is held across the screw, which is what _screw_holds builds the along-screw hold on
+        named = {x.get("region") for x in d.get("supports") or [] if isinstance(x, dict)}
+        across = "".join(c for k, c in enumerate("xyz") if k != thin)
+        for i, f in enumerate(fs):
+            fid = f.get("id") or f"fastener-{i}"
+            if abs(np.asarray(_direction(f["direction"], "fasteners"), float)[thin]) <= 0.9:
+                continue
+            tap = str(f.get("headOn", "this")) == "mating" and str(f.get("end", "face")) == "thread"
+            reg = f"{fid}-tap" if tap else f"{fid}-bore"
+            if reg not in named and f"{fid}-bore" not in named and f"{fid}-tap" not in named:
+                d["supports"].append({"region": reg, "fix": across})
+
+
 def expand_fasteners(d: dict) -> dict:
     """The study with each `fasteners` entry turned into regions and a
     preload case. Returns d itself when there are none."""
@@ -197,6 +245,7 @@ def expand_fasteners(d: dict) -> dict:
     from .materials import material_from_spec
 
     d = copy.deepcopy(d)
+    _seat_slabs(d, fs)
     preserve = list(d.get("preserve") or [])
     keep_out = list(d.get("keepOut") or [])
     mat_in = d.get("material", "pla")

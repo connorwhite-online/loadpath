@@ -554,7 +554,7 @@ def _glued_faces(s, warnings_=None) -> list[str]:
         ext = np.maximum(hi - lo, 1e-9)
         for sp in s.supports:
             sh = sp.shape
-            if getattr(sh, "kind", None) != "box" or sp.pin:
+            if getattr(sh, "kind", None) != "box" or sp.pin or sp.push is not None:
                 continue
             size = np.minimum(sh.hi, hi) - np.maximum(sh.lo, lo)
             thin = int(np.argmin(size))
