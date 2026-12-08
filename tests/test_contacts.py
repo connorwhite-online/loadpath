@@ -43,8 +43,10 @@ def test_graph_reads_gap_contact_and_area():
         assert rows[("arm", "servo")]["relation"] == "near" and abs(rows[("arm", "servo")]["gap"] - 0.3) < 1e-6
         assert ("arm", "base") not in rows
         # the arm touches nothing: the guide adds it to nothing built, and it floats
-        assert any("floating: arm" in w for w in rep["warnings"]) and any("step 3: arm" in w for w in rep["warnings"])
-        assert rep["errors"] == []
+        assert any("floating: arm" in e for e in rep["errors"]) and any("step 3: arm" in w for w in rep["warnings"])
+        assert len(rep["errors"]) == 1          # the servo rests on the base: held against its weight, loose sideways
+        assert rep["held"]["servo"]["held"] and rep["held"]["servo"]["free"]
+        assert any(w.startswith("loose: servo") for w in rep["warnings"])
 
 
 def test_mates_are_judged_by_number():
@@ -74,6 +76,52 @@ def test_interference_unless_a_press_mate_allows_it():
         assert rep["errors"] == [] and rep["mates"][0]["ok"], rep
         doc["mates"][0].update(min=0.15, max=0.3)               # the fit wants more interference than there is
         assert contacts.lint(docpack.load(doc, tmp))["mates"][0]["ok"] is False
+
+
+def _doc(tmp, ids, steps, **extra):
+    doc = {"name": "t", "parts": [{"id": k, "name": k, "kind": "printed", "mesh": k + ".stl", "material": "pla"} for k in ids],
+           "steps": steps}
+    doc.update(extra)
+    return docpack.load(doc, tmp)
+
+
+def test_a_part_touching_only_along_an_edge_is_not_held():
+    """Proximity is not a load path: a ring that meets its neighbour along a line passes a
+    touch tolerance but cannot resist its own weight."""
+    with tempfile.TemporaryDirectory() as tmp:
+        _box(tmp, "base", (0, 0, 0), (40, 40, 10))
+        ring = trimesh.creation.box((10, 10, 10))
+        ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 4, [0, 1, 0]))   # diamond: an edge down
+        ring.apply_translation((20, 20, 10 + 10 * np.sqrt(2) / 2))
+        ring.export(os.path.join(tmp, "ring.stl"))
+        rep = contacts.lint(_doc(tmp, ["base", "ring"], [{"title": "b", "parts": ["base"]}, {"title": "r", "parts": ["ring"]}]))
+        assert any(r["relation"] == "contact" for r in rep["pairs"])        # within the tolerance...
+        assert any("unsupported: ring" in e for e in rep["errors"]), rep   # ...yet no load path
+
+
+def test_a_chain_of_loose_parts_fails_at_its_first_link():
+    with tempfile.TemporaryDirectory() as tmp:
+        _box(tmp, "base", (0, 0, 0), (60, 40, 10))
+        _box(tmp, "gap", (10, 10, 10.5), (30, 30, 20))                   # 0.5 mm off the base
+        _box(tmp, "top", (10, 10, 20), (30, 30, 30))                     # sits on `gap`
+        rep = contacts.lint(_doc(tmp, ["base", "gap", "top"],
+                                 [{"title": "b", "parts": ["base"]}, {"title": "g", "parts": ["gap"]}, {"title": "t", "parts": ["top"]}]))
+        errs = "\n".join(rep["errors"])
+        assert "floating: gap" in errs and "floating: top" in errs
+
+
+def test_walls_hold_what_a_floor_cannot_and_a_fastener_ties_the_rest():
+    with tempfile.TemporaryDirectory() as tmp:
+        _box(tmp, "base", (0, 0, 0), (40, 40, 10))
+        _box(tmp, "lid", (0, 0, 20), (40, 40, 25))                       # a lid, 10 mm up, tied by a screw
+        _box(tmp, "post", (0, 0, 10), (5, 5, 20))                        # post under the lid, on the base
+        _box(tmp, "pcb", (5, 5, 10), (35, 35, 12))                       # on the base, pinned between post and lid? no: just rests
+        steps = [{"title": "b", "parts": ["base"]}, {"title": "p", "parts": ["post", "pcb"]},
+                 {"title": "l", "parts": ["lid"], "fasteners": [{"into": "post"}]}]
+        rep = contacts.lint(_doc(tmp, ["base", "post", "pcb", "lid"], steps))
+        assert rep["errors"] == [], rep["errors"]
+        assert rep["held"]["lid"]["held"] and rep["held"]["lid"]["free"] == []      # screw: bilateral
+        assert any(w.startswith("loose: pcb") for w in rep["warnings"])             # rests: free to lift
 
 
 def test_fit_sets_the_radial_gap_from_the_same_table_as_the_hole():

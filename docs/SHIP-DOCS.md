@@ -34,7 +34,10 @@ and the area they touch over. The lint reports parts that interfere (unless a
 `press` mate allows it), `mates` that are not met (`contact`, `seat` over at
 least `minArea` mm2, `clear` by `min` mm or by a `fit` from the same table
 the hole was drawn from, `press`), parts nothing joins to the first step,
-steps that add a part to nothing built so far, and a part whose travel along
+parts no load path holds (`unsupported`: the contacts, as push-only forces
+plus fasteners and press fits as ties, cannot balance the part's weight along
+`gravity`, default -z; a part held only in some directions is a `loose`
+warning; `friction` sets mu, default 0), steps that add a part to nothing built so far, and a part whose travel along
 its step `axis` is blocked by what is already built. The tolerance is the
 mesh's own stand-off (0.05 mm, `contactTolerance` to change). Details and
 rules: `loadpath/contacts.py`.

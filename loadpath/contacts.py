@@ -35,10 +35,28 @@ The rules (`lint`):
                    interfere by what its fit allows
     floating       a part with a mesh that no chain of contacts, mates and
                    fasteners joins to the first step's parts
+    unsupported    a part no load path holds: its touching parts cannot (as
+                   unilateral contacts, plus fasteners and press fits as
+                   bilateral ties) balance its own weight, `gravity` (default
+                   -z) in the manifest, or any force or torque at all (`held`
+                   below); a part held in some directions only is a warning
     order          the guide adds a part to nothing built so far
     path           a step's part, travelling in along its `axis` from
                    `distance` mm out, hits a part built earlier before it
                    reaches its seat
+
+Connection is a load path, not proximity. A ring that touches its neighbour
+along an edge, or that sits against a part which is itself loose, is within
+the tolerance of everything and carries nothing. `held` takes every contact
+patch as points (surface samples within the tolerance of the neighbour, each
+pushing along the inward normal, `friction` mu in the manifest, default 0:
+frictionless is the safe side) and asks, for each of the twelve unit forces
+and torques, whether non-negative contact forces balance it (a linear
+programme; all twelve balanced is force closure). A fastener into a part and
+a `press` mate are bilateral and hold all twelve. A part only counts as held
+through neighbours that are held, so a chain of loose parts resting on each
+other fails at its first link. `contacts` reports each part's `held` flag and
+the directions it cannot resist.
 
 Where the numbers come from. A `fit` names an ISO/process fit and the
 mating `diameter`; the radial gap it allows is half the diameter clearance
@@ -105,6 +123,108 @@ def _touch_area(a, b, tol: float) -> float:
     P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
     _, d, _ = trimesh.proximity.closest_point(b, P)
     return float((d <= tol).mean() * area.sum())
+
+
+def _touch_points(a, b, tol: float, n: int = 400):
+    """Points on a's surface within `tol` of b, with a's outward face normal there, and the
+    area each stands for (mm2)."""
+    import trimesh
+
+    rng = np.random.default_rng(0)
+    area = np.asarray(a.area_faces)
+    t = rng.choice(len(area), size=n, p=area / area.sum())
+    r1, r2 = np.sqrt(rng.random(n)), rng.random(n)
+    V = np.asarray(a.vertices)[np.asarray(a.faces)[t]]
+    P = (1 - r1)[:, None] * V[:, 0] + (r1 * (1 - r2))[:, None] * V[:, 1] + (r1 * r2)[:, None] * V[:, 2]
+    _, d, _ = trimesh.proximity.closest_point(b, P)
+    hit = d <= tol
+    return P[hit], np.asarray(a.face_normals)[t][hit], area.sum() / n
+
+
+def _closure(points, normals, centre, scale, mu: float = 0.0):
+    """Which of the twelve unit wrenches (+-fx, fy, fz, +-mx, my, mz) the contacts can balance:
+    forces along the inward normals (and a mu-pyramid of friction), non-negative."""
+    from scipy.optimize import linprog
+
+    cols = []
+    for p, n in zip(points, normals):
+        n = -np.asarray(n, float)                    # the neighbour pushes into the surface
+        t1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+        t1 /= np.linalg.norm(t1)
+        t2 = np.cross(n, t1)
+        dirs = [n] if mu <= 0 else [n + mu * s for s in (t1, -t1, t2, -t2)]
+        r = (np.asarray(p, float) - centre) / scale
+        cols += [np.concatenate([f, np.cross(r, f)]) for f in dirs]
+    W = np.array(cols).T if cols else np.zeros((6, 0))
+    free = []
+    for i in range(6):
+        for sg in (1.0, -1.0):
+            if W.shape[1] == 0:
+                free.append((i, sg))
+                continue
+            w = np.zeros(6)
+            w[i] = sg
+            res = linprog(np.zeros(W.shape[1]), A_eq=W, b_eq=w, bounds=(0, None), method="highs")
+            if res.status != 0:
+                free.append((i, sg))
+    return free
+
+
+def _dir_name(i, sg):
+    return ("+" if sg > 0 else "-") + ("force " if i < 3 else "torque ") + "xyz"[i % 3]
+
+
+def held(meshes: dict, pairs, ground, bilateral=(), gravity=((0.0, 0.0, -1.0),), tol: float = TOUCH, mu: float = 0.0):
+    """{id: {"held", "free", "bilateral"}}: whether a chain of contacts from `ground` carries each part.
+    `free` lists the unit forces and torques its held neighbours cannot resist; `held` is true when the
+    part resists its own weight along each `gravity` direction. `bilateral` pairs (fasteners, press fits) hold all twelve."""
+    ids = list(meshes)
+    contact = {}
+    for r in pairs:
+        if r["relation"] in ("contact", "overlap"):
+            contact.setdefault(r["a"], set()).add(r["b"])
+            contact.setdefault(r["b"], set()).add(r["a"])
+    tie = {k: set() for k in ids}
+    for a, b in bilateral:
+        if a in tie and b in tie:
+            tie[a].add(b)
+            tie[b].add(a)
+    out = {k: {"held": k in ground, "free": [], "bilateral": False} for k in ids}
+    holders = set(ground)
+    cache = {}
+    changed = True
+    while changed:
+        changed = False
+        for k in ids:
+            if k in holders:
+                continue
+            if tie[k] & holders:
+                out[k].update(held=True, free=[], bilateral=True)
+                holders.add(k)
+                changed = True
+                continue
+            nb = sorted(contact.get(k, set()) & holders)
+            if not nb:
+                continue
+            pts, nrm = [], []
+            for q in nb:
+                if (k, q) not in cache:
+                    cache[(k, q)] = _touch_points(meshes[k], meshes[q], tol)[:2]
+                P, N = cache[(k, q)]
+                pts += list(P)
+                nrm += list(N)
+            if not pts:
+                continue
+            m = meshes[k]
+            scale = max(float(np.max(m.extents)), 1.0)
+            free = _closure(np.array(pts), np.array(nrm), np.asarray(m.bounds).mean(0), scale, mu)
+            names = [_dir_name(i, -s) for i, s in free]       # the load is minus what the contacts must supply
+            g_free = [g for g in gravity if any(i < 3 and np.dot(np.eye(3)[i] * -s, g) > 0.5 for i, s in free)]
+            out[k].update(held=not g_free, free=names)
+            if len(free) < 12:          # it resists something, so it can be a neighbour's holder
+                holders.add(k)
+                changed = True
+    return out
 
 
 def contact_graph(meshes: dict, tol: float = TOUCH, reach: float | None = None, areas: bool = True):
@@ -267,6 +387,7 @@ def lint(m, tol: float | None = None) -> dict:
                     adj[pid].add(into)
                     adj[into].add(pid)
     islands = []
+    heldmap = {}
     if steps and steps[0].get("parts"):
         ground = [p for p in steps[0]["parts"] if p in adj]
         seen = set(ground)
@@ -278,7 +399,23 @@ def lint(m, tol: float | None = None) -> dict:
                     todo.append(q)
         islands = sorted(set(adj) - seen)
         for k in islands:
-            warnings.append(f"floating: {k} touches nothing that joins it to {', '.join(ground) or 'the first step'}")
+            errors.append(f"floating: {k} touches nothing that joins it to {', '.join(ground) or 'the first step'}")
+        press = [(x["a"], x["b"]) for x in (m.get("mates") or []) if x.get("kind") == "press"]
+        ties = press + [(pid, f["into"]) for st in steps for f in st.get("fasteners", []) for pid in st.get("parts", [])
+                        if f.get("into") in meshes and pid != f.get("into")]
+        grav = [tuple(float(c) for c in g) for g in m.get("gravity", [[0, 0, -1]])]
+        grav = [tuple(np.asarray(g) / np.linalg.norm(g)) for g in grav]
+        heldmap = held(meshes, pairs, set(ground), ties, grav, tol, float(m.get("friction", 0.0)))
+        for k, h in heldmap.items():
+            if k in islands:
+                continue
+            if not h["held"]:
+                if len(h["free"]) == 12:
+                    errors.append(f"unsupported: {k} touches only parts that are loose themselves, or only along lines: no load path holds it")
+                else:
+                    errors.append(f"unsupported: {k} rests on its neighbours but they cannot hold its weight ({', '.join(h['free'][:6])} unresisted)")
+            elif h["free"]:
+                warnings.append(f"loose: {k} is held against its weight but free to move under {', '.join(h['free'][:6])}")
     # order and path, step by step
     built = set()
     for n, st in enumerate(steps, 1):
@@ -302,7 +439,7 @@ def lint(m, tol: float | None = None) -> dict:
                                   f"{[round(x, 3) for x in _unit(st['axis'])]} by what is already built")
         built |= set(new)
     return {"errors": errors, "warnings": warnings, "pairs": pairs, "mates": mates, "islands": islands,
-            "tolerance": tol}
+            "held": {k: {"held": v["held"], "free": v["free"]} for k, v in heldmap.items()}, "tolerance": tol}
 
 
 def _manifold_union(meshes):
