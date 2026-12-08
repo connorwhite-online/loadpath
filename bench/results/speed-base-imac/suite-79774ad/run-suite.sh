@@ -8,8 +8,8 @@ OUT=$HOME/speed-base/suite-$SHA
 mkdir -p "$OUT"
 export LOADPATH_EVAL_INPROCESS=1 PYTHONUNBUFFERED=1 LOADPATH_TET_CACHE="$HOME/speed-base/tetcache-suite-$SHA"
 unset LOADPATH_FACTOR_BUDGET_GB
-for f in loadpath/evals/cases/*.json; do
-  c=$(basename "$f" .json); C=$OUT/$c
+for c in ${CASES:?}; do
+  C=$OUT/$c
   [ -f "$C/info" ] && grep -q '^end' "$C/info" && continue
   mkdir -p "$C"; export PROF_LOG="$C/run.log"
   echo "commit $(git rev-parse HEAD) start $(date -u +%FT%TZ) epoch $(date +%s)" > "$C/info"
@@ -20,5 +20,6 @@ for f in loadpath/evals/cases/*.json; do
   wait $t; code=$?
   kill $w 2>/dev/null
   echo "end $(date -u +%FT%TZ) epoch $(date +%s) exit $code" >> "$C/info"
+  bash "$D/push.sh" >> "$D/push.log" 2>&1
 done
-echo done > "$OUT/DONE"
+echo done > "$OUT/DONE2"

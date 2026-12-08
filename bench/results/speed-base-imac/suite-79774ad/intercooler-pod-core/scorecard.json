@@ -3,7 +3,7 @@
     "case": "intercooler-pod-core",
     "kind": "heatExchanger",
     "pass": false,
-    "seconds": 0.026456832885742188,
+    "seconds": 0.02945113182067871,
     "error": "ValueError: the design grid is 37.2M points at 0.500 mm, about 10.3 GB at its peak, and 10.3 GB is free: set a coarser \"step\" (at most wall / 2 = 0.50 mm), a lower --max-points, or a smaller core; or --force to run anyway",
     "traceback": "Traceback (most recent call last):\n  File \"~/Documents/GitHub/loadpath/loadpath/evals/run.py\", line 483, in run_hx_case\n    res = heat_exchanger(spec, out, base_dir=os.path.dirname(path), render=tier == \"full\", viewer=False)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"~/Documents/GitHub/loadpath/loadpath/tasks.py\", line 934, in heat_exchanger\n    plan = _hx_memory(hx, force)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"~/Documents/GitHub/loadpath/loadpath/tasks.py\", line 907, in _hx_memory\n    raise ValueError(f\"the design grid is {plan['points'] / 1e6:.1f}M points at {plan['step']:.3f} mm, about \"\nValueError: the design grid is 37.2M points at 0.500 mm, about 10.3 GB at its peak, and 10.3 GB is free: set a coarser \"step\" (at most wall / 2 = 0.50 mm), a lower --max-points, or a smaller core; or --force to run anyway\n"
   }

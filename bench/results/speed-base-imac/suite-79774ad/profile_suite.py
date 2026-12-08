@@ -89,8 +89,25 @@ def install():
     note(ev="armed", interval=45)
 
 
+def reach_children():
+    """Enclosure cases work in `python -c "...loadpath.enclosure..."` children: install there too."""
+    import subprocess
+
+    init = subprocess.Popen.__init__
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    def patched(self, args, *a, **k):
+        if isinstance(args, list) and len(args) > 2 and args[1] == "-c" and "loadpath.enclosure" in args[2]:
+            pre = f"import sys; sys.path.insert(0, {here!r}); import profile_suite as P; P.install(); P.reach_children(); "
+            args = [args[0], "-c", pre + args[2], *args[3:]]
+        init(self, args, *a, **k)
+
+    subprocess.Popen.__init__ = patched
+
+
 def main():
     install()
+    reach_children()
     from loadpath.evals import run
 
     return run.main(sys.argv[1:])

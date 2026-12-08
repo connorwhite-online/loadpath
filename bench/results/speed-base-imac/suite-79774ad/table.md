@@ -7,11 +7,10 @@
 | bell-crank | done | 743 | yes | direct, 205770, 1, -, 9.83 | 14 | 0 |  |
 | enclosure-band-pod | done | 616 | yes | - | - | 0 |  |
 | enclosure-desk-hub | done | 7759 | yes | direct, 399873, 3, -, 27.51 | 33 | 0 |  |
-| enclosure-remote | stopped (memory) | 9975 | - | - | - | 0 |  |
 | enclosure-smart-button | done | 433 | yes | - | - | 0 |  |
 | enclosure-speaker | done | 8377 | NO | - | - | 0 |  |
 | enclosure-tool-grip | done | 50991 | NO | - | - | 0 |  |
-| intercooler-pod-core | done | 0 | NO | - | - | 0 |  |
+| intercooler-pod-core | done | 1 | NO | - | - | 0 |  |
 | lpbf-intercooler-core | done | 19 | yes | - | - | 0 |  |
 | mbb-beam | done | 393 | yes | direct, 254898, 1, -, 10.15 | - | 0 |  |
 | motor-mount | done | 321 | yes | direct, 104454, 2, -, 3.5 | - | 0 |  |
@@ -82,10 +81,6 @@ Top (solver, dofs, rhs, iters, s):
 - direct, 393609, 3, -, 22.83
 - direct, 369906, 3, -, 20.42
 - mg, 1458630, 3, 20, 17.05
-
-### enclosure-remote
-0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
-Top (solver, dofs, rhs, iters, s):
 
 ### enclosure-smart-button
 0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
