@@ -1,0 +1,17 @@
+== motor-mount (full)
+{"stage": "orient", "chosen": "+y", "selfSupporting": false, "case": "motor-mount", "t": 28}
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 29.626122896126144, "safetyFactor": 4.220994682727789, "bucklingFactor": 53.38786916100952, "margin": 1.0972536545752258, "case": "motor-mount", "t": 56}
+{"stage": "confirmed", "volumeFraction": 0.3, "margin": 1.0972536545752258, "method": "tet", "case": "motor-mount", "t": 70}
+{"stage": "outcome", "volumeFraction": 0.28161218576175223, "mass": 28.10839260921815, "safetyFactor": 4.239183698368323, "bucklingFactor": 67.7666410813243, "margin": 1.0881003386243484, "case": "motor-mount", "t": 89}
+{"stage": "confirmed", "volumeFraction": 0.28161218576175223, "margin": 1.0881003386243484, "method": "tet", "case": "motor-mount", "t": 103}
+{"stage": "outcome", "volumeFraction": 0.2665751870836833, "mass": 27.133852547318185, "safetyFactor": 4.234498691100768, "bucklingFactor": 37.95053138512717, "margin": 1.0611691563961196, "case": "motor-mount", "t": 122}
+{"stage": "confirmed", "volumeFraction": 0.2665751870836833, "margin": 1.0611691563961196, "method": "tet", "case": "motor-mount", "t": 135}
+{"stage": "orient", "chosen": "+y", "selfSupporting": true, "case": "motor-mount", "t": 263}
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 29.165913630685363, "safetyFactor": 3.9256915663579717, "bucklingFactor": 52.84248207231817, "margin": 1.071508567836409, "case": "motor-mount", "t": 301}
+{"stage": "confirmed", "volumeFraction": 0.3, "margin": 1.071508567836409, "method": "tet", "case": "motor-mount", "t": 314}
+{"stage": "orient", "supports": "on supports", "direction": "+y", "case": "motor-mount", "t": 316}
+{"case": "motor-mount", "pass": true, "best": {"volumeFraction": 0.2665751870836833, "mass": 27.133852547318185, "massReduction": 0.6947811974644258, "safetyFactor": 4.426665844763637, "p5Member": 3.4125000000000005, "minMember": 1.4625000000000001, "creaseLength": 3.2213939143981496, "p5Thickness": 2.9353910160637913, "p1Thickness": 2.478010498431482, "deflection": 0.47117841390911763, "iterations": 56, "optimizerSeconds": 7.938536882400513, "bucklingFactor": 37.95053138512717}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| motor-mount | yes | 27.1 | 69% | 4.43 | ~27.1 | 0.471 | 3.41 | 2.94 | 3.2 | - | 316 |  |
+

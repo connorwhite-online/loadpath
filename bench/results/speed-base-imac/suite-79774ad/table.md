@@ -7,7 +7,23 @@
 | bell-crank | done | 743 | yes | direct, 205770, 1, -, 9.83 | 14 | 0 |  |
 | enclosure-band-pod | done | 616 | yes | - | - | 0 |  |
 | enclosure-desk-hub | done | 7759 | yes | direct, 399873, 3, -, 27.51 | 33 | 0 |  |
-| enclosure-remote | running | 16 | - | - | - | 0 |  |
+| enclosure-remote | stopped (memory) | 9975 | - | - | - | 0 |  |
+| enclosure-smart-button | done | 433 | yes | - | - | 0 |  |
+| enclosure-speaker | done | 8377 | NO | - | - | 0 |  |
+| enclosure-tool-grip | done | 50991 | NO | - | - | 0 |  |
+| intercooler-pod-core | done | 0 | NO | - | - | 0 |  |
+| lpbf-intercooler-core | done | 19 | yes | - | - | 0 |  |
+| mbb-beam | done | 393 | yes | direct, 254898, 1, -, 10.15 | - | 0 |  |
+| motor-mount | done | 321 | yes | direct, 104454, 2, -, 3.5 | - | 0 |  |
+| printed-hook | done | 560 | yes | direct, 218049, 1, -, 12.02 | - | 0 |  |
+| robot-turret | done | 1427 | NO | direct, 240900, 3, -, 16.07 | 55 | 0 |  |
+| robot-upper-arm | done | 534 | yes | direct, 276048, 3, -, 13.82 | - | 0 |  |
+| robot-wrist-link-mjf | done | 1347 | yes | mg, 440361, 3, 2593, 862.19 | 2593 | 1 | **1** (>300 it: 1, >100 s: 1) |
+| robot-wrist-yoke | done | 1604 | yes | direct, 289272, 3, -, 14.13 | 188 | 0 |  |
+| touch-mic-feel | done | 0 | skipped | - | - | 0 |  |
+| touch-mic-pad | done | 1 | skipped | - | - | 0 |  |
+| wall-bracket-fasteners | done | 884 | yes | direct, 220257, 2, -, 5.85 | 21 | 0 |  |
+| wall-bracket | done | 760 | yes | direct, 236478, 1, -, 6.71 | 18 | 0 |  |
 
 ### arm-link-cast
 307 solves, 234 s in them (summed over processes). mg solve_many: 0 calls
@@ -70,3 +86,113 @@ Top (solver, dofs, rhs, iters, s):
 ### enclosure-remote
 0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
 Top (solver, dofs, rhs, iters, s):
+
+### enclosure-smart-button
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### enclosure-speaker
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### enclosure-tool-grip
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### intercooler-pod-core
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### lpbf-intercooler-core
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### mbb-beam
+852 solves, 392 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+- direct, 254898, 1, -, 10.15
+- direct, 254049, 1, -, 10.04
+- direct, 254862, 1, -, 9.96
+- direct, 249963, 1, -, 9.75
+- direct, 257307, 1, -, 9.31
+
+### motor-mount
+600 solves, 180 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+- direct, 104454, 2, -, 3.5
+- direct, 113652, 2, -, 3.31
+- direct, 104559, 2, -, 3.18
+- direct, 112026, 2, -, 3.05
+- direct, 109173, 2, -, 2.9
+
+### printed-hook
+679 solves, 407 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+- direct, 218049, 1, -, 12.02
+- direct, 201789, 1, -, 10.57
+- direct, 201792, 1, -, 8.79
+- direct, 145482, 1, -, 5.21
+- direct, 144246, 1, -, 5.19
+
+### robot-turret
+920 solves, 599 s in them (summed over processes). mg solve_many: 6 calls, iters min/median/max 23/48/55, per call: [55, 29, 51, 26, 48, 23]
+Top (solver, dofs, rhs, iters, s):
+- direct, 240900, 3, -, 16.07
+- direct, 230553, 3, -, 15.36
+- direct, 238854, 3, -, 14.67
+- direct, 236130, 3, -, 9.33
+- direct, 237747, 3, -, 9.28
+
+### robot-upper-arm
+385 solves, 269 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+- direct, 276048, 3, -, 13.82
+- direct, 274452, 3, -, 13.61
+- direct, 281838, 3, -, 10.03
+- direct, 273219, 3, -, 8.64
+- direct, 58995, 1, -, 3.32
+
+### robot-wrist-link-mjf
+571 solves, 1056 s in them (summed over processes). mg solve_many: 1 calls, iters min/median/max 2593/2593/2593, per call: [2593]
+Top (solver, dofs, rhs, iters, s):
+- mg, 440361, 3, 2593, 862.19
+- direct, 284916, 3, -, 7.49
+- direct, 172878, 3, -, 3.6
+- direct, 162585, 3, -, 3.6
+- direct, 141216, 3, -, 2.36
+- over 60 s: mg, 440361, 3, 2593, 862.19
+
+### robot-wrist-yoke
+1420 solves, 435 s in them (summed over processes). mg solve_many: 7 calls, iters min/median/max 35/149/188, per call: [79, 35, 179, 171, 82, 149, 188]
+Top (solver, dofs, rhs, iters, s):
+- direct, 289272, 3, -, 14.13
+- direct, 289272, 3, -, 14.02
+- direct, 289272, 3, -, 13.65
+- mg, 289272, 3, 188, 7.53
+- mg, 289272, 3, 171, 7.52
+
+### touch-mic-feel
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### touch-mic-pad
+0 solves, 0 s in them (summed over processes). mg solve_many: 0 calls
+Top (solver, dofs, rhs, iters, s):
+
+### wall-bracket-fasteners
+1166 solves, 368 s in them (summed over processes). mg solve_many: 26 calls, iters min/median/max 8/13/21, per call: [11, 8, 12, 8, 13, 9, 15, 12, 16, 11, 15, 10, 15, 10, 15, 11, 16, 10, 16, 10, 21, 13, 19, 14, 15, 11]
+Top (solver, dofs, rhs, iters, s):
+- direct, 220257, 2, -, 5.85
+- direct, 218454, 2, -, 5.77
+- direct, 211521, 2, -, 5.55
+- direct, 213030, 2, -, 5.54
+- direct, 215031, 2, -, 5.32
+
+### wall-bracket
+1080 solves, 320 s in them (summed over processes). mg solve_many: 22 calls, iters min/median/max 7/12/18, per call: [11, 8, 12, 7, 13, 8, 15, 12, 15, 11, 14, 10, 14, 10, 14, 9, 15, 11, 14, 9, 18, 10]
+Top (solver, dofs, rhs, iters, s):
+- direct, 236478, 1, -, 6.71
+- direct, 235935, 1, -, 6.14
+- direct, 207204, 1, -, 5.72
+- direct, 205818, 1, -, 5.29
+- direct, 207357, 1, -, 5.28

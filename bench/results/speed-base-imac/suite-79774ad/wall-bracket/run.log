@@ -1,0 +1,30 @@
+== wall-bracket (full)
+{"stage": "orient", "chosen": "-z", "selfSupporting": false, "case": "wall-bracket", "t": 36}
+{"stage": "outcome", "volumeFraction": 0.15, "mass": 87.6192737010688, "safetyFactor": 9.129215317957735, "bucklingFactor": 162.51396718536614, "margin": 3.651686127183094, "case": "wall-bracket", "t": 73}
+{"stage": "outcome", "volumeFraction": 0.075, "mass": 56.847787087822134, "safetyFactor": 5.244743036149015, "bucklingFactor": 36.38483063472251, "margin": 2.097897214459606, "case": "wall-bracket", "t": 140}
+{"stage": "outcome", "volumeFraction": 0.03753758737902947, "mass": 40.96523309046687, "safetyFactor": 2.9473697462989734, "bucklingFactor": 9.324159295725051, "margin": 1.1789478985195894, "case": "wall-bracket", "t": 177}
+{"stage": "confirmed", "volumeFraction": 0.03753758737902947, "margin": 1.192417104672862, "method": "tet", "case": "wall-bracket", "t": 184}
+{"stage": "outcome", "volumeFraction": 0.032424656480424856, "mass": 37.38976365168238, "safetyFactor": 2.3272878024477914, "bucklingFactor": 5.656457400089499, "margin": 0.9309151209791166, "case": "wall-bracket", "t": 213}
+{"stage": "confirmed", "volumeFraction": 0.032424656480424856, "margin": 0.9531845478208819, "method": "tet", "case": "wall-bracket", "t": 219}
+{"stage": "outcome", "volumeFraction": 0.03498112192972716, "mass": 38.54771668610901, "safetyFactor": 2.343176257033634, "bucklingFactor": 6.691271138216314, "margin": 0.9372705028134536, "case": "wall-bracket", "t": 248}
+{"stage": "confirmed", "volumeFraction": 0.03498112192972716, "margin": 0.9709202660121893, "method": "tet", "case": "wall-bracket", "t": 253}
+{"stage": "outcome", "volumeFraction": 0.03498112192972716, "mass": 36.519464230377054, "safetyFactor": 1.1065240655281137, "bucklingFactor": 36.36602634913513, "margin": 0.4476663384784697, "case": "wall-bracket", "t": 269}
+{"stage": "outcome", "volumeFraction": 0.029655006070984057, "mass": 35.99504525984847, "safetyFactor": 2.166524876838728, "bucklingFactor": 5.34133667194878, "margin": 0.8765107683166509, "case": "wall-bracket", "t": 294}
+{"stage": "outcome", "volumeFraction": 0.031494259901938895, "mass": 37.81771705357784, "safetyFactor": 2.384735481232452, "bucklingFactor": 6.550056979002548, "margin": 0.9647922122809895, "case": "wall-bracket", "t": 329}
+{"stage": "outcome", "volumeFraction": 0.03557196386027717, "mass": 39.4097232080993, "safetyFactor": 2.659698116330945, "bucklingFactor": 7.970883392450297, "margin": 1.076033820039593, "case": "wall-bracket", "t": 360}
+{"stage": "outcome", "volumeFraction": 0.04928006869260815, "mass": 39.46701681076049, "safetyFactor": 0.8851610811514569, "bucklingFactor": 12.442307117006045, "margin": 0.35810953643705323, "case": "wall-bracket", "t": 378}
+{"stage": "outcome", "volumeFraction": 0.04455473439935518, "mass": 41.57174641060132, "safetyFactor": 3.075210127636712, "bucklingFactor": 11.538678712213226, "margin": 1.2441374758839867, "case": "wall-bracket", "t": 410}
+{"stage": "confirmed", "volumeFraction": 0.03557196386027717, "margin": 1.1821298282217536, "method": "tet", "case": "wall-bracket", "t": 410}
+{"stage": "outcome", "volumeFraction": 0.03557196386027717, "mass": 39.4097232080993, "safetyFactor": 2.659698116330945, "bucklingFactor": 7.970883392450297, "margin": 1.1821298282217536, "case": "wall-bracket", "t": 442}
+{"stage": "method", "method": "constrained", "case": "wall-bracket", "t": 442}
+{"stage": "outcome", "volumeFraction": 0.03728380158506323, "mass": 35.202711345067726, "safetyFactor": 2.9114078925372953, "bucklingFactor": 16.55608944208396, "margin": 1.1645631570149182, "case": "wall-bracket", "t": 573}
+{"stage": "confirmed", "volumeFraction": 0.03728380158506323, "margin": 1.2472777628054499, "method": "tet", "case": "wall-bracket", "t": 573}
+{"stage": "outcome", "volumeFraction": 0.02637503862556713, "mass": 30.767577467507905, "safetyFactor": 2.306415919579122, "bucklingFactor": 6.143473390373642, "margin": 0.9225663678316488, "case": "wall-bracket", "t": 686}
+{"stage": "confirmed", "volumeFraction": 0.02637503862556713, "margin": 1.0936092815207823, "method": "tet", "case": "wall-bracket", "t": 691}
+{"stage": "orient", "chosen": "+y", "selfSupporting": false, "case": "wall-bracket", "t": 756}
+{"stage": "orient", "supports": "on supports", "direction": "-z", "case": "wall-bracket", "t": 756}
+{"case": "wall-bracket", "pass": true, "best": {"volumeFraction": 0.02637503862556713, "mass": 30.767577467507905, "massReduction": 0.9263574098340347, "safetyFactor": 2.734023203801956, "p5Member": 4.4, "minMember": 2.8000000000000003, "creaseLength": 0.3819137302209236, "p5Thickness": 4.348169372740576, "p1Thickness": 4.1020474354646215, "deflection": 0.36360462136261695, "iterations": 56, "optimizerSeconds": 52.760783195495605, "bucklingFactor": 6.143473390373642}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wall-bracket | yes | 30.8 | 93% | 2.73 | ~30.8 | 0.364 | 4.40 | 4.35 | 0.4 | - | 756 |  |
+

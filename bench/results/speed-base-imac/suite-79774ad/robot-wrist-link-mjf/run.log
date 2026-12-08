@@ -1,0 +1,13 @@
+== robot-wrist-link-mjf (full)
+{"stage": "outcome", "volumeFraction": 0.12, "mass": 110.71975895861765, "safetyFactor": 45.490030417158984, "bucklingFactor": 204.66987322688618, "margin": 5.445341430054368, "case": "robot-wrist-link-mjf", "t": 88}
+{"stage": "outcome", "volumeFraction": 0.06, "mass": 56.34312828143745, "safetyFactor": 7.8554199010884, "bucklingFactor": 47.06081376977153, "margin": 2.2917081907584205, "case": "robot-wrist-link-mjf", "t": 220}
+{"stage": "outcome", "volumeFraction": 0.03, "mass": 28.110447331836227, "safetyFactor": 3.490142420555942, "bucklingFactor": 5.466929766951403, "margin": 0.6385107268278062, "case": "robot-wrist-link-mjf", "t": 267}
+{"stage": "outcome", "volumeFraction": 0.045, "mass": 41.69303781665988, "safetyFactor": 6.023346017942815, "bucklingFactor": 15.726719156452896, "margin": 1.365881139083065, "case": "robot-wrist-link-mjf", "t": 317}
+{"stage": "outcome", "volumeFraction": 0.0375, "mass": 34.66647328820855, "safetyFactor": 3.754348032689306, "bucklingFactor": 11.461432399210143, "margin": 1.0205071125077154, "case": "robot-wrist-link-mjf", "t": 360}
+{"stage": "confirmed", "volumeFraction": 0.0375, "margin": 0.8387725938188825, "method": "tet", "case": "robot-wrist-link-mjf", "t": 436}
+{"stage": "confirmed", "volumeFraction": 0.0375, "margin": 1.0160767882624149, "case": "robot-wrist-link-mjf", "t": 1332}
+{"case": "robot-wrist-link-mjf", "pass": true, "best": {"volumeFraction": 0.0375, "mass": 34.66647328820855, "massReduction": 0.9551557354181639, "safetyFactor": 3.647443720263152, "p5Member": 1.833360074363167, "minMember": 1.833360074363167, "creaseLength": 25.829858844758242, "p5Thickness": 3.285135280159091, "p1Thickness": 2.298523118933372, "deflection": 0.6585415148007913, "iterations": 64, "optimizerSeconds": 18.20736575126648, "bucklingFactor": 11.461432399210143}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| robot-wrist-link-mjf | yes | 34.7 | 96% | 3.65 | ~28.1 | 0.659 | 1.83 | 3.29 | 25.8 | - | 1337 |  |
+

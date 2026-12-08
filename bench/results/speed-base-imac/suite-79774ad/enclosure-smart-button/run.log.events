@@ -1,0 +1,2 @@
+{"s": 0.96, "pid": 93370, "thread": "MainThread", "ev": "backend", "backend": "accelerate", "sizes": [110000, 300000], "rescue": 450000}
+{"s": 0.96, "pid": 93370, "thread": "MainThread", "ev": "armed", "interval": 45}

@@ -1,0 +1,6 @@
+== touch-mic-pad (full)
+== touch-mic-pad (skipped: needs LOADPATH_TOUCH_MIC_STL (a directory with touch-mic-outer.stl, touch-mic-base.stl, touch-mic-bay.stl, touch-mic-seat.stl, touch-mic-port.stl, touch-mic-opening.stl, touch-mic-boardspace.stl, touch-mic-flap.stl, touch-mic-switch.stl, touch-mic-pcb.stl, touch-mic-receptacle.stl, touch-mic-chip.stl; python examples/switch/touch_mic.py --touch-mic <touch-mic checkout> --out <dir> --stl-only))
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| touch-mic-pad | skipped | - | - | - | - | - | - | - | - | - | - | 0 | needs LOADPATH_TOUCH_MIC_STL (a directory with touch-mic-outer.stl, touch-mic-base.stl, touch-mic-bay.stl, touch-mic-seat.stl, touch-mic-port.stl, touch-mic-opening.stl, touch-mic-boardspace.stl, touch-mic-flap.stl, touch-mic-switch.stl, touch-mic-pcb.stl, touch-mic-receptacle.stl, touch-mic-chip.stl; python examples/switch/touch_mic.py --touch-mic <touch-mic checkout> --out <dir> --stl-only) |
+

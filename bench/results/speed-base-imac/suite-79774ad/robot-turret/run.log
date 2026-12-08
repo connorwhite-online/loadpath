@@ -1,0 +1,18 @@
+== robot-turret (full)
+{"stage": "outcome", "volumeFraction": 0.12, "mass": 310.2458518483771, "safetyFactor": 10.563281773085754, "bucklingFactor": 110.29973658535864, "margin": 5.281640886542877, "case": "robot-turret", "t": 199}
+{"stage": "outcome", "volumeFraction": 0.06, "mass": 217.28809969852776, "safetyFactor": 8.885531698122893, "bucklingFactor": 67.76914769038245, "margin": 4.442765849061447, "case": "robot-turret", "t": 380}
+{"stage": "outcome", "volumeFraction": 0.03, "mass": 162.10879850555446, "safetyFactor": 6.3458661759248525, "bucklingFactor": 39.02752563659586, "margin": 3.1729330879624262, "case": "robot-turret", "t": 464}
+{"stage": "outcome", "volumeFraction": 0.02, "mass": 144.63810571566344, "safetyFactor": 4.350764765047555, "bucklingFactor": 26.82371198335758, "margin": 2.1753823825237775, "case": "robot-turret", "t": 545}
+{"stage": "confirmed", "volumeFraction": 0.02, "margin": 1.788064026242712, "method": "tet", "case": "robot-turret", "t": 603}
+{"stage": "method", "method": "constrained", "case": "robot-turret", "t": 603}
+{"stage": "outcome", "volumeFraction": 0.007237715887230762, "mass": 115.68703367946593, "safetyFactor": 1.303292563437321, "bucklingFactor": 1.9874151423595245, "margin": 0.6516462817186605, "case": "robot-turret", "t": 867}
+{"stage": "confirmed", "volumeFraction": 0.007237715887230762, "margin": 0.672388507855256, "method": "tet", "case": "robot-turret", "t": 913}
+{"stage": "outcome", "volumeFraction": 0.012083721690592401, "mass": 123.10938575361268, "safetyFactor": 2.1444509761294945, "bucklingFactor": 8.156732891991332, "margin": 1.0722254880647473, "case": "robot-turret", "t": 1090}
+{"stage": "confirmed", "volumeFraction": 0.012083721690592401, "margin": 0.9800018767135003, "method": "tet", "case": "robot-turret", "t": 1104}
+{"stage": "outcome", "volumeFraction": 0.012469544504321273, "mass": 126.82282641330143, "safetyFactor": 2.9878409766965204, "bucklingFactor": 9.929869163196779, "margin": 1.4939204883482602, "case": "robot-turret", "t": 1357}
+{"stage": "confirmed", "volumeFraction": 0.012469544504321273, "margin": 1.2090001340594265, "method": "tet", "case": "robot-turret", "t": 1409}
+{"case": "robot-turret", "pass": false, "best": {"volumeFraction": 0.012469544504321273, "mass": 126.82282641330143, "massReduction": 0.9231108206332395, "safetyFactor": 2.418000268118853, "p5Member": 4.380651336042947, "minMember": 2.914293541399439, "creaseLength": 118.72723041461708, "p5Thickness": 5.286826222489982, "p1Thickness": 4.364383477222609, "deflection": 1.379253837170441, "iterations": 54, "optimizerSeconds": 102.72332215309143, "bucklingFactor": 9.929869163196779}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| robot-turret | NO | 126.8 | 92% | 2.42 | 123.4 | 1.379 | 4.38 | 5.29 | 118.7 | - | 1417 | crease 119 (limit <= 60) |
+

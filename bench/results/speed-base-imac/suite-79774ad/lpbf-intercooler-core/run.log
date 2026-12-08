@@ -1,0 +1,9 @@
+== lpbf-intercooler-core (full)
+{"case": "lpbf-intercooler-core", "pass": true, "exchanger": {"mass": 131.79688193888106, "solidVolume": 49362.12806699666, "minWallBetweenFluids": 1.00623060464859, "internalFlatArea": 406.7910679672103, "internalOverhangArea": 1592.409415084893, "unbuildableCeiling": 2.2316376294739646, "widestCeilingSpan": 6.58, "trappedVolume": 0.0, "effectiveness": 0.7939367391815506, "duty": 529.9506605601418, "pressureDrop": {"air": 8813.479176682202, "coolant": 1230.6783466016766}, "cleanouts": 2}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+| Exchanger | Pass | Mass g | Wall mm | Unheld ceiling mm² | Flat ceiling mm² | Trapped mm³ | Effectiveness | Pressure drop Pa | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| lpbf-intercooler-core | yes | 131.8 | 1.01 | 2 | 407 | 0.0 | 0.79 | air 8813, coolant 1231 | 18 |  |
+

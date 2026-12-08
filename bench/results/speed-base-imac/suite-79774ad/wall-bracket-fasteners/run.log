@@ -1,0 +1,30 @@
+== wall-bracket-fasteners (full)
+{"stage": "orient", "chosen": "-z", "selfSupporting": false, "case": "wall-bracket-fasteners", "t": 38}
+{"stage": "outcome", "volumeFraction": 0.15, "mass": 89.00623526087611, "safetyFactor": 11.776972427192415, "bucklingFactor": 145.7638992238884, "margin": 4.710788970876966, "case": "wall-bracket-fasteners", "t": 79}
+{"stage": "outcome", "volumeFraction": 0.075, "mass": 60.80405136073683, "safetyFactor": 6.901717751239503, "bucklingFactor": 52.864368328131626, "margin": 2.7606871004958013, "case": "wall-bracket-fasteners", "t": 174}
+{"stage": "outcome", "volumeFraction": 0.0375, "mass": 38.65152964924684, "safetyFactor": 2.138516750224615, "bucklingFactor": 17.398328695882736, "margin": 0.855406700089846, "case": "wall-bracket-fasteners", "t": 198}
+{"stage": "outcome", "volumeFraction": 0.056249999999999994, "mass": 53.01631413784871, "safetyFactor": 5.533453396892972, "bucklingFactor": 35.49395354406242, "margin": 2.213381358757189, "case": "wall-bracket-fasteners", "t": 244}
+{"stage": "outcome", "volumeFraction": 0.046875, "mass": 47.12780456605914, "safetyFactor": 5.123242083701744, "bucklingFactor": 22.02598318577314, "margin": 2.0492968334806974, "case": "wall-bracket-fasteners", "t": 279}
+{"stage": "outcome", "volumeFraction": 0.0421875, "mass": 40.65133525916064, "safetyFactor": 0.8892211807811303, "bucklingFactor": 17.29984293627204, "margin": 0.35568847231245215, "case": "wall-bracket-fasteners", "t": 299}
+{"stage": "confirmed", "volumeFraction": 0.046875, "margin": 2.4108336668926107, "method": "tet", "case": "wall-bracket-fasteners", "t": 299}
+{"stage": "confirmed", "volumeFraction": 0.0375, "margin": 0.9533719692190731, "method": "tet", "case": "wall-bracket-fasteners", "t": 306}
+{"stage": "confirmed", "volumeFraction": 0.0421875, "margin": 0.4947672814923152, "method": "tet", "case": "wall-bracket-fasteners", "t": 314}
+{"stage": "outcome", "volumeFraction": 0.0421875, "mass": 39.23939963345304, "safetyFactor": 1.6079254407196129, "bucklingFactor": 46.92717628714359, "margin": 0.7168291029823792, "case": "wall-bracket-fasteners", "t": 331}
+{"stage": "outcome", "volumeFraction": 0.03597406370700936, "mass": 35.046105722771784, "safetyFactor": 0.6541484386188741, "bucklingFactor": 10.681851350681768, "margin": 0.3078213079144877, "case": "wall-bracket-fasteners", "t": 345}
+{"stage": "outcome", "volumeFraction": 0.038242426646784705, "mass": 37.21395880044589, "safetyFactor": 0.7430844364699936, "bucklingFactor": 13.650583561937523, "margin": 0.34967174057318584, "case": "wall-bracket-fasteners", "t": 359}
+{"stage": "outcome", "volumeFraction": 0.03965261773488054, "mass": 37.63539232821859, "safetyFactor": 0.7254145057068404, "bucklingFactor": 13.567613709807565, "margin": 0.34135683698684355, "case": "wall-bracket-fasteners", "t": 372}
+{"stage": "outcome", "volumeFraction": 0.042093960135739183, "mass": 39.31832315208611, "safetyFactor": 0.8857300305415452, "bucklingFactor": 15.465486565418534, "margin": 0.4167961893115355, "case": "wall-bracket-fasteners", "t": 384}
+{"stage": "method", "method": "constrained", "case": "wall-bracket-fasteners", "t": 384}
+{"stage": "outcome", "volumeFraction": 0.030312845560810847, "mass": 32.7289915375283, "safetyFactor": 2.3588684934123827, "bucklingFactor": 7.33089159843729, "margin": 0.9435473973649531, "case": "wall-bracket-fasteners", "t": 566}
+{"stage": "confirmed", "volumeFraction": 0.030312845560810847, "margin": 1.1792606505145395, "method": "tet", "case": "wall-bracket-fasteners", "t": 566}
+{"stage": "outcome", "volumeFraction": 0.027596640074856786, "mass": 31.78959185332464, "safetyFactor": 2.430460160131553, "bucklingFactor": 6.265522540321082, "margin": 0.9721840640526211, "case": "wall-bracket-fasteners", "t": 693}
+{"stage": "confirmed", "volumeFraction": 0.027596640074856786, "margin": 1.1272382566370442, "method": "tet", "case": "wall-bracket-fasteners", "t": 698}
+{"stage": "outcome", "volumeFraction": 0.024036243798572682, "mass": 30.510366190617813, "safetyFactor": 2.153474651822643, "bucklingFactor": 5.20255533148046, "margin": 0.8613898607290572, "case": "wall-bracket-fasteners", "t": 804}
+{"stage": "confirmed", "volumeFraction": 0.024036243798572682, "margin": 0.9922059208372742, "method": "tet", "case": "wall-bracket-fasteners", "t": 810}
+{"stage": "orient", "chosen": "-y", "selfSupporting": false, "case": "wall-bracket-fasteners", "t": 879}
+{"stage": "orient", "supports": "on supports", "direction": "-z", "case": "wall-bracket-fasteners", "t": 879}
+{"case": "wall-bracket-fasteners", "pass": true, "best": {"volumeFraction": 0.027596640074856786, "mass": 31.78959185332464, "massReduction": 0.9245874072602682, "safetyFactor": 2.8180956415926106, "p5Member": 4.4, "minMember": 3.519183588453085, "creaseLength": 0.0, "p5Thickness": 4.249347543328404, "p1Thickness": 3.8250168691424906, "deflection": 0.37225950855272616, "iterations": 40, "optimizerSeconds": 64.00553011894226, "bucklingFactor": 6.265522540321082}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wall-bracket-fasteners | yes | 31.8 | 92% | 2.82 | 30.6 | 0.372 | 4.40 | 4.25 | 0.0 | - | 879 |  |
+

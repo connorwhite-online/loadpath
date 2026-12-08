@@ -1,0 +1,25 @@
+== robot-wrist-yoke (full)
+{"stage": "outcome", "volumeFraction": 0.12, "mass": 38.71126753583329, "safetyFactor": 15.453207661523445, "bucklingFactor": 93.34982917009118, "margin": 7.726603830761722, "case": "robot-wrist-yoke", "t": 66}
+{"stage": "outcome", "volumeFraction": 0.06, "mass": 22.906829535149537, "safetyFactor": 10.469464532724073, "bucklingFactor": 25.679318189368065, "margin": 5.234732266362037, "case": "robot-wrist-yoke", "t": 199}
+{"stage": "outcome", "volumeFraction": 0.03, "mass": 13.385930901800904, "safetyFactor": 2.9661579307350174, "bucklingFactor": 5.130856070852284, "margin": 1.4830789653675087, "case": "robot-wrist-yoke", "t": 259}
+{"stage": "outcome", "volumeFraction": 0.021239597307749734, "mass": 11.422795974680662, "safetyFactor": 1.5443523038720521, "bucklingFactor": 3.0212551428499914, "margin": 0.7721761519360261, "case": "robot-wrist-yoke", "t": 293}
+{"stage": "outcome", "volumeFraction": 0.025619798653874867, "mass": 12.260001040497457, "safetyFactor": 2.377157431418818, "bucklingFactor": 3.813324959845314, "margin": 1.188578715709409, "case": "robot-wrist-yoke", "t": 366}
+{"stage": "confirmed", "volumeFraction": 0.025619798653874867, "margin": 1.0779892368119686, "method": "tet", "case": "robot-wrist-yoke", "t": 607}
+{"stage": "method", "method": "constrained", "case": "robot-wrist-yoke", "t": 607}
+{"stage": "outcome", "volumeFraction": 0.029912222416845588, "mass": 14.48148943884121, "safetyFactor": 3.4324871253543674, "bucklingFactor": 10.249829095590295, "margin": 1.7162435626771837, "case": "robot-wrist-yoke", "t": 814}
+{"stage": "confirmed", "volumeFraction": 0.029912222416845588, "margin": 1.72019596415695, "method": "tet", "case": "robot-wrist-yoke", "t": 820}
+{"stage": "outcome", "volumeFraction": 0.02449326515015006, "mass": 12.86783423943356, "safetyFactor": 2.269725324935671, "bucklingFactor": 6.35454777648919, "margin": 1.1348626624678355, "case": "robot-wrist-yoke", "t": 991}
+{"stage": "confirmed", "volumeFraction": 0.02449326515015006, "margin": 1.1802060763104345, "method": "tet", "case": "robot-wrist-yoke", "t": 996}
+{"stage": "outcome", "volumeFraction": 0.02415104540802904, "mass": 12.760501693782357, "safetyFactor": 2.2719416321641663, "bucklingFactor": 6.282264448619105, "margin": 1.1359708160820832, "case": "robot-wrist-yoke", "t": 1154}
+{"stage": "confirmed", "volumeFraction": 0.02415104540802904, "margin": 1.1837843287045968, "method": "tet", "case": "robot-wrist-yoke", "t": 1159}
+{"stage": "outcome", "volumeFraction": 0.023399023732826776, "mass": 12.505514988099389, "safetyFactor": 2.2328473445939068, "bucklingFactor": 5.891818238200546, "margin": 1.1164236722969534, "case": "robot-wrist-yoke", "t": 1309}
+{"stage": "confirmed", "volumeFraction": 0.023399023732826776, "margin": 1.1893662352356438, "method": "tet", "case": "robot-wrist-yoke", "t": 1314}
+{"stage": "outcome", "volumeFraction": 0.022257362302609388, "mass": 11.70365402872555, "safetyFactor": 1.7741437005738552, "bucklingFactor": 4.9638809993861255, "margin": 0.8870718502869276, "case": "robot-wrist-yoke", "t": 1429}
+{"stage": "confirmed", "volumeFraction": 0.022257362302609388, "margin": 1.1694702252072855, "method": "tet", "case": "robot-wrist-yoke", "t": 1434}
+{"stage": "outcome", "volumeFraction": 0.021675599904249925, "mass": 11.855666917327593, "safetyFactor": 1.8979224369761718, "bucklingFactor": 4.809198584205099, "margin": 0.9489612184880859, "case": "robot-wrist-yoke", "t": 1582}
+{"stage": "confirmed", "volumeFraction": 0.021675599904249925, "margin": 1.2562261390352034, "method": "tet", "case": "robot-wrist-yoke", "t": 1587}
+{"case": "robot-wrist-yoke", "pass": true, "best": {"volumeFraction": 0.022257362302609388, "mass": 11.70365402872555, "massReduction": 0.9527979008660346, "safetyFactor": 2.338940450414571, "p5Member": 2.329666410142284, "minMember": 0.9984284614895502, "creaseLength": 11.798159532477714, "p5Thickness": 2.8317825304272253, "p1Thickness": 1.115684659974951, "deflection": 0.6798423560983475, "iterations": 60, "optimizerSeconds": 66.41641783714294, "bucklingFactor": 4.9638809993861255}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| robot-wrist-yoke | yes | 11.7 | 95% | 2.34 | ~11.7 | 0.680 | 2.33 | 2.83 | 11.8 | - | 1593 |  |
+

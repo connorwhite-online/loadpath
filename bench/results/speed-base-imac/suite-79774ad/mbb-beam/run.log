@@ -1,0 +1,17 @@
+== mbb-beam (full)
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 21.49201373555941, "safetyFactor": 2.923542482267103, "bucklingFactor": 0.9324626496015402, "margin": 1.9111489235698516, "case": "mbb-beam", "t": 203}
+{"stage": "outcome", "volumeFraction": 0.16161899574436597, "mass": 11.881876522760207, "safetyFactor": 1.5345939522507115, "bucklingFactor": 0.2789119036779392, "margin": 1.0230626348338077, "case": "mbb-beam", "t": 203}
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 21.418236209802533, "safetyFactor": 2.606528337503282, "bucklingFactor": 0.9436930724304793, "margin": 1.739265149822928, "case": "mbb-beam", "t": 291}
+{"stage": "outcome", "volumeFraction": 0.1812756044895311, "mass": 12.943587680463263, "safetyFactor": 1.6959738604186205, "bucklingFactor": 0.24317641977205826, "margin": 1.1316770234166107, "case": "mbb-beam", "t": 291}
+{"stage": "outcome", "volumeFraction": 0.1683452108162438, "mass": 12.170825431224733, "safetyFactor": 1.7129162771493442, "bucklingFactor": 0.21837872067004896, "margin": 1.1419441847662295, "case": "mbb-beam", "t": 291}
+{"stage": "outcome", "volumeFraction": 0.15493152327061507, "mass": 11.125470702597688, "safetyFactor": 1.5062967540191639, "bucklingFactor": 0.2549751158969693, "margin": 1.004197836012776, "case": "mbb-beam", "t": 291}
+{"stage": "outcome", "volumeFraction": 0.3, "mass": 21.47997892528273, "safetyFactor": 3.0075102455824627, "bucklingFactor": 0.9248381684158554, "margin": 2.0797714520261414, "case": "mbb-beam", "t": 343}
+{"stage": "outcome", "volumeFraction": 0.15710669670835692, "mass": 12.08546646684313, "safetyFactor": 1.5755242975794035, "bucklingFactor": 0.2660341304152238, "margin": 1.0503495317196023, "case": "mbb-beam", "t": 343}
+{"stage": "method", "method": "constrained", "case": "mbb-beam", "t": 343}
+{"stage": "outcome", "volumeFraction": 0.12985676580949335, "mass": 8.636707869203162, "safetyFactor": 1.1391535221454216, "bucklingFactor": 0.11553198402841933, "margin": 0.7594356814302811, "case": "mbb-beam", "t": 388}
+{"stage": "confirmed", "volumeFraction": 0.12985676580949335, "margin": 0.8110136228832386, "method": "tet", "case": "mbb-beam", "t": 388}
+{"case": "mbb-beam", "pass": true, "best": {"volumeFraction": 0.15493152327061507, "mass": 11.125470702597688, "massReduction": 0.8300105319857339, "safetyFactor": 1.5062967540191639, "p5Member": 2.340290426435586, "minMember": 1.002981611329537, "creaseLength": 0.0, "p5Thickness": 2.184123011654103, "p1Thickness": 1.8705952701574011, "deflection": 3.8929917958289972, "iterations": 40, "optimizerSeconds": 14.242419242858887, "bucklingFactor": 0.2549751158969693}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mbb-beam | yes | 11.1 | 83% | 1.51 | ~11.1 | 3.893 | 2.34 | 2.18 | 0.0 | - | 388 |  |
+

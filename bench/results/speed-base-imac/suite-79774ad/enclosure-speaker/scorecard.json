@@ -1,0 +1,206 @@
+[
+  {
+    "case": "enclosure-speaker",
+    "kind": "enclosure",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "components placed",
+        "value": 5,
+        "op": ">=",
+        "limit": 5,
+        "pass": true
+      },
+      {
+        "check": "ways in blocked",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "ways in into the skin mm^3",
+        "value": 0.66,
+        "op": "<=",
+        "limit": 0.05,
+        "pass": false
+      },
+      {
+        "check": "study lint errors",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched",
+        "value": false,
+        "op": "==",
+        "limit": true,
+        "pass": false
+      },
+      {
+        "check": "watertight",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "safety factor",
+        "value": 0.36525433310791755,
+        "op": ">=",
+        "limit": 1.5,
+        "pass": false
+      },
+      {
+        "check": "keep-out intrusion mm^3",
+        "value": 7.1042869241752875,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": false
+      },
+      {
+        "check": "switch/feel/cooling targets",
+        "value": false,
+        "op": "==",
+        "limit": true,
+        "pass": false
+      }
+    ],
+    "placement": {
+      "driver": {
+        "centre": [
+          0.154,
+          0.14,
+          36.954
+        ],
+        "roomToSkin": 4.371,
+        "roomToParts": {
+          "cover": 0.521,
+          "cell": 3.577,
+          "usbc": 61.349,
+          "amp": 61.757
+        },
+        "auto": true
+      },
+      "amp": {
+        "centre": [
+          0.101,
+          -16.751,
+          -35.303
+        ],
+        "roomToSkin": 0.315,
+        "roomToParts": {
+          "cell": 18.822,
+          "driver": 61.757,
+          "cover": 80.303
+        },
+        "auto": true
+      },
+      "usbc": {
+        "centre": [
+          0.101,
+          -28.601,
+          -33.603
+        ],
+        "roomToSkin": 4.48,
+        "roomToParts": {
+          "cell": 39.922,
+          "driver": 60.032,
+          "cover": 78.503
+        },
+        "auto": true
+      },
+      "cell": {
+        "centre": [
+          0.037,
+          24.271,
+          -6.598
+        ],
+        "roomToSkin": 0.508,
+        "roomToParts": {
+          "driver": 2.052,
+          "amp": 18.825,
+          "cover": 20.598,
+          "usbc": 39.923
+        },
+        "auto": true
+      },
+      "cover": {
+        "centre": [
+          0.0,
+          0.0,
+          47.25
+        ],
+        "roomToSkin": -2.2,
+        "roomToParts": {
+          "driver": 0.471,
+          "cell": 20.598,
+          "usbc": 78.503,
+          "amp": 80.303
+        },
+        "auto": false
+      }
+    },
+    "assembly": {
+      "amp": [
+        {
+          "toward": "+y",
+          "length": 22.9
+        },
+        "+z"
+      ],
+      "cell": [
+        {
+          "toward": "-y",
+          "length": 9.19
+        },
+        "+z"
+      ],
+      "driver": "+z"
+    },
+    "warnings": [
+      "driver: sits 1.93 mm behind its opening, 1 asked: it could not get further in (the opening narrower than the part, or something in the way). Check the part's shape against the opening's",
+      "usbc: sits 3.58 mm behind its opening, 0.3 asked: it could not get further in (the opening narrower than the part, or something in the way). Check the part's shape against the opening's",
+      "ways in cut into the skin (mm^3, the keep-out wins): {'driver': 0.66, 'cell': 0.57, 'amp': 0.639}"
+    ],
+    "steps": [
+      "Hold amp (with usbc on it) as it will sit, outside the +z side.",
+      "Bring it in toward -z.",
+      "Slide it 22.9 mm toward -y: it is home.",
+      "Hold cell as it will sit, outside the +z side.",
+      "Bring it in toward -z.",
+      "Slide it 9.2 mm toward +y: it is home.",
+      "Hold driver as it will sit, outside the +z side.",
+      "Bring it in toward -z: it is home.",
+      "Fit cover from outside."
+    ],
+    "parts": {
+      "whole": {
+        "mass": 69.15,
+        "exterior": {
+          "maxProud": 0.1138,
+          "proudShare": 0.00017,
+          "coverage": 0.99992,
+          "maxGap": 0.1253,
+          "tolerance": 0.05,
+          "samples": 37247,
+          "untouched": false
+        },
+        "watertight": true,
+        "safetyFactor": 0.36525433310791755,
+        "keepOutIntrusion": 7.1042869241752875,
+        "designPasses": false,
+        "seconds": 7750.9
+      }
+    },
+    "best": {
+      "mass": 69.15,
+      "placed": 5,
+      "blocked": []
+    },
+    "seconds": 8374.744482755661,
+    "pass": false
+  }
+]

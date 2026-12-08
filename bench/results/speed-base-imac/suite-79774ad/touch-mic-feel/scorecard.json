@@ -1,0 +1,11 @@
+[
+  {
+    "case": "touch-mic-feel",
+    "kind": "switch",
+    "tier": "full",
+    "skipped": "needs LOADPATH_TOUCH_MIC_STL (a directory with touch-mic-outer.stl, touch-mic-base.stl, touch-mic-bay.stl, touch-mic-seat.stl, touch-mic-port.stl, touch-mic-opening.stl, touch-mic-boardspace.stl, touch-mic-flap.stl, touch-mic-switch.stl, touch-mic-pcb.stl, touch-mic-receptacle.stl, touch-mic-chip.stl; python examples/switch/touch_mic.py --touch-mic <touch-mic checkout> --out <dir> --stl-only)",
+    "pass": true,
+    "seconds": 0.0,
+    "checks": []
+  }
+]

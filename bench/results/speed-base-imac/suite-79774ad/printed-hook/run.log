@@ -1,0 +1,22 @@
+== printed-hook (full)
+{"stage": "outcome", "volumeFraction": 0.2, "mass": 37.97880872778565, "safetyFactor": 2.5668552024152183, "bucklingFactor": 4.9227044271947324, "margin": 1.0267420809660872, "case": "printed-hook", "t": 131}
+{"stage": "outcome", "volumeFraction": 0.2, "mass": 37.74201961130435, "safetyFactor": 2.623998557932021, "bucklingFactor": 5.443113517531786, "margin": 1.0495994231728083, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.1732122382621367, "mass": 31.653842479884105, "safetyFactor": 2.070526969636474, "bucklingFactor": 3.4805541188424516, "margin": 0.8545035812952351, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.19020990168606744, "mass": 35.16379052106607, "safetyFactor": 2.751787524551715, "bucklingFactor": 4.075794090069618, "margin": 1.1007150098206862, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.21800644739243558, "mass": 39.38412006688065, "safetyFactor": 2.9562390883144842, "bucklingFactor": 6.013433397319277, "margin": 1.2200357325329612, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.18526180484423432, "mass": 33.71758247707382, "safetyFactor": 2.7233863270120775, "bucklingFactor": 3.5645272599749345, "margin": 1.089354530804831, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.18526180484423432, "mass": 33.71758247707382, "safetyFactor": 2.4569274379895676, "bucklingFactor": 3.5645272599749345, "margin": 1.0822618664014112, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.18526180484423432, "mass": 33.71758247707382, "safetyFactor": 2.4569274379895676, "bucklingFactor": 3.5645272599749345, "margin": 1.089354530804831, "case": "printed-hook", "t": 328}
+{"stage": "outcome", "volumeFraction": 0.2, "mass": 38.663579834593904, "safetyFactor": 2.4366482433128756, "bucklingFactor": 4.9094633603746685, "margin": 0.9746592973251502, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.23087589898734726, "mass": 44.08942497387071, "safetyFactor": 2.8080242032957736, "bucklingFactor": 6.528554969746263, "margin": 1.1232096813183094, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.21543794949367362, "mass": 40.196378395334335, "safetyFactor": 2.86629087000904, "bucklingFactor": 5.469042499764262, "margin": 1.146516348003616, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.20449085609195305, "mass": 38.78683516794095, "safetyFactor": 2.928787609266952, "bucklingFactor": 5.008101197540115, "margin": 1.1715150437067807, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.17276619711149768, "mass": 31.78282865460083, "safetyFactor": 2.2332173637095725, "bucklingFactor": 3.7558870871740426, "margin": 0.9158562508086341, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.1862788248743419, "mass": 34.33292374697318, "safetyFactor": 2.8083574050346156, "bucklingFactor": 3.4849655209284074, "margin": 1.1233429620138462, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.20832679960322373, "mass": 38.65426277661435, "safetyFactor": 2.966951801441971, "bucklingFactor": 4.936943130576274, "margin": 1.2167652810494396, "case": "printed-hook", "t": 555}
+{"stage": "outcome", "volumeFraction": 0.1862788248743419, "mass": 34.33292374697318, "safetyFactor": 2.554653647619779, "bucklingFactor": 3.4849655209284074, "margin": 1.1233429620138462, "case": "printed-hook", "t": 555}
+{"case": "printed-hook", "pass": true, "best": {"volumeFraction": 0.18526180484423432, "mass": 33.71758247707382, "massReduction": 0.777181477614997, "safetyFactor": 2.7233863270120775, "p5Member": 3.4125000000000005, "minMember": 3.4125000000000005, "creaseLength": 6.755772137727492, "p5Thickness": 4.603993884873061, "p1Thickness": 3.9939168032720254, "deflection": 0.8418080684216811, "iterations": 5, "optimizerSeconds": 2.4158592224121094, "bucklingFactor": 3.5645272599749345}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| printed-hook | yes | 33.7 | 78% | 2.72 | 33.0 | 0.842 | 3.41 | 4.60 | 6.8 | - | 555 |  |
+

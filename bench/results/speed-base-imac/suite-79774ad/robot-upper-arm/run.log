@@ -1,0 +1,10 @@
+== robot-upper-arm (full)
+{"stage": "outcome", "volumeFraction": 0.15, "mass": 352.07993532259303, "safetyFactor": 23.86875762306451, "bucklingFactor": 223.35228078056446, "margin": 2.6183457524013933, "case": "robot-upper-arm", "t": 101}
+{"stage": "outcome", "volumeFraction": 0.075, "mass": 230.3374764589141, "safetyFactor": 12.173700528450146, "bucklingFactor": 63.16229648331067, "margin": 1.4309680657641308, "case": "robot-upper-arm", "t": 326}
+{"stage": "outcome", "volumeFraction": 0.0550326746515813, "mass": 194.52678131312953, "safetyFactor": 10.393367799909626, "bucklingFactor": 38.70746696996998, "margin": 1.1480819806942717, "case": "robot-upper-arm", "t": 410}
+{"stage": "confirmed", "volumeFraction": 0.0550326746515813, "margin": 1.0378484282991345, "method": "tet", "case": "robot-upper-arm", "t": 520}
+{"case": "robot-upper-arm", "pass": true, "best": {"volumeFraction": 0.0550326746515813, "mass": 194.52678131312953, "massReduction": 0.8849118031949711, "safetyFactor": 12.652172615685863, "p5Member": 4.8713167993540925, "minMember": 2.0877071997231824, "creaseLength": 94.25270059215083, "p5Thickness": 5.060352641236196, "p1Thickness": 4.216856745500711, "deflection": 0.5203071906029405, "iterations": 68, "optimizerSeconds": 34.24759793281555, "bucklingFactor": 38.70746696996998}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| robot-upper-arm | yes | 194.5 | 88% | 12.65 | ~194.5 | 0.520 | 4.87 | 5.06 | 94.3 | - | 524 |  |
+

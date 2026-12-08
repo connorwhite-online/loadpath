@@ -1,0 +1,204 @@
+[
+  {
+    "case": "enclosure-tool-grip",
+    "kind": "enclosure",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "components placed",
+        "value": 4,
+        "op": ">=",
+        "limit": 4,
+        "pass": true
+      },
+      {
+        "check": "ways in blocked",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "ways in into the skin mm^3",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 0.05,
+        "pass": true
+      },
+      {
+        "check": "study lint errors",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched (base)",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "watertight (base)",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "safety factor (base)",
+        "value": 2.032627380971377,
+        "op": ">=",
+        "limit": 1.5,
+        "pass": true
+      },
+      {
+        "check": "keep-out intrusion mm^3 (base)",
+        "value": 2.9013830329683304e-05,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched (cover)",
+        "value": false,
+        "op": "==",
+        "limit": true,
+        "pass": false
+      },
+      {
+        "check": "watertight (cover)",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "safety factor (cover)",
+        "value": 6.20754537924389,
+        "op": ">=",
+        "limit": 1.5,
+        "pass": true
+      },
+      {
+        "check": "keep-out intrusion mm^3 (cover)",
+        "value": 0.021414572562335976,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      }
+    ],
+    "placement": {
+      "motor": {
+        "centre": [
+          34.109,
+          -0.003,
+          -0.046
+        ],
+        "roomToSkin": 0.507,
+        "roomToParts": {
+          "board": 0.622,
+          "trigger": 33.771,
+          "cell": 41.069
+        },
+        "auto": true
+      },
+      "trigger": {
+        "centre": [
+          -28.131,
+          0.0,
+          -21.0
+        ],
+        "roomToSkin": 0.479,
+        "roomToParts": {
+          "board": 0.665,
+          "cell": 0.668,
+          "motor": 33.771
+        },
+        "auto": true
+      },
+      "cell": {
+        "centre": [
+          -38.657,
+          -0.097,
+          -60.168
+        ],
+        "roomToSkin": 0.506,
+        "roomToParts": {
+          "trigger": 0.668,
+          "board": 13.333,
+          "motor": 41.069
+        },
+        "auto": true
+      },
+      "board": {
+        "centre": [
+          -11.514,
+          0.332,
+          -6.335
+        ],
+        "roomToSkin": 0.868,
+        "roomToParts": {
+          "motor": 0.622,
+          "trigger": 0.665,
+          "cell": 13.333
+        },
+        "auto": true
+      }
+    },
+    "assembly": {
+      "cell": null,
+      "board": null,
+      "trigger": null,
+      "motor": null
+    },
+    "warnings": [
+      "motor: sits 5.86 mm behind its opening, 0.5 asked: it could not get further in (the opening narrower than the part, or something in the way). Check the part's shape against the opening's"
+    ],
+    "steps": [],
+    "parts": {
+      "base": {
+        "mass": 60.82,
+        "exterior": {
+          "maxProud": 0.0,
+          "proudShare": 0.0,
+          "coverage": 1.0,
+          "maxGap": 0.0,
+          "tolerance": 0.05,
+          "samples": 19427,
+          "untouched": true
+        },
+        "watertight": true,
+        "safetyFactor": 2.032627380971377,
+        "keepOutIntrusion": 2.9013830329683304e-05,
+        "designPasses": null,
+        "seconds": 8782.6
+      },
+      "cover": {
+        "mass": 34.21,
+        "exterior": {
+          "maxProud": 0.075,
+          "proudShare": 7e-05,
+          "coverage": 1.0,
+          "maxGap": 0.0,
+          "tolerance": 0.05,
+          "samples": 19339,
+          "untouched": false
+        },
+        "watertight": true,
+        "safetyFactor": 6.20754537924389,
+        "keepOutIntrusion": 0.021414572562335976,
+        "designPasses": null,
+        "seconds": 41769.0
+      }
+    },
+    "best": {
+      "mass": 95.03,
+      "placed": 4,
+      "blocked": []
+    },
+    "seconds": 50988.6302652359,
+    "pass": false
+  }
+]

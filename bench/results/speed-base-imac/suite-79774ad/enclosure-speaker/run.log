@@ -1,0 +1,322 @@
+== enclosure-speaker (full)
+{"stage": "placement", "message": "cavity grid (101, 101, 133) at 0.75 mm", "case": "enclosure-speaker", "t": 312}
+{"stage": "placement", "message": "placing driver (1/3)", "case": "enclosure-speaker", "t": 315}
+{"stage": "placement", "message": "placing amp (2/3)", "case": "enclosure-speaker", "t": 318}
+{"stage": "placement", "message": "placing cell (3/3)", "case": "enclosure-speaker", "t": 338}
+{"stage": "assembly", "message": "a way in for amp", "case": "enclosure-speaker", "t": 377}
+{"stage": "assembly", "message": "a way in for cell", "case": "enclosure-speaker", "t": 408}
+{"stage": "assembly", "message": "a way in for driver", "case": "enclosure-speaker", "t": 431}
+{"stage": "assembly", "message": "a way in for amp", "case": "enclosure-speaker", "t": 461}
+{"stage": "assembly", "message": "a way in for cell", "case": "enclosure-speaker", "t": 517}
+{"stage": "assembly", "message": "a way in for driver", "case": "enclosure-speaker", "t": 548}
+{"stage": "mesh", "case": "enclosure-speaker", "t": 5771}
+only got 1307/2000 samples!
+only got 1401/2000 samples!
+only got 1689/2000 samples!
+{"stage": "verify", "check": "exterior and drawn geometry", "case": "enclosure-speaker", "t": 6067}
+{"stage": "verify", "check": "delivered mesh fire force", "case": "enclosure-speaker", "t": 6186}
+{"stage": "verify", "check": "feel targets", "case": "enclosure-speaker", "t": 6188}
+{"stage": "verify", "check": "temperatures of the design", "case": "enclosure-speaker", "t": 6188}
+{"stage": "verify", "check": "temperatures of the delivered mesh at [0.84, 0.6] mm", "case": "enclosure-speaker", "t": 6193}
+{
+  "ok": false,
+  "name": "speaker",
+  "pitches": [
+    1.2
+  ],
+  "levels": [
+    {
+      "pitch": 1.2,
+      "cells": 161543,
+      "iterations": 80,
+      "volume": 0.1791902574301899,
+      "forces": [],
+      "seconds": 5172.8
+    }
+  ],
+  "volume": 0.1791902574301899,
+  "iterations": 80,
+  "presses": [],
+  "mesh": "~/speed-base/suite-79774ad/enclosure-speaker/enclosure-speaker/enclosure/design/speaker.stl",
+  "mass": 69.14707316579855,
+  "watertight": true,
+  "exterior": {
+    "maxProud": 0.1138,
+    "proudShare": 0.00018,
+    "coverage": 0.99992,
+    "maxGap": 0.1253,
+    "tolerance": 0.05,
+    "samples": 37247,
+    "untouched": false,
+    "why": "the part stands proud of the exterior"
+  },
+  "drawn": {
+    "regions": [
+      {
+        "id": "mount-driver",
+        "volume": 454.042,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      },
+      {
+        "id": "mount-cell",
+        "volume": 1263.289,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      },
+      {
+        "id": "mount-amp",
+        "volume": 64.922,
+        "missing": 0.0,
+        "missingShare": 0.0,
+        "ok": true
+      },
+      {
+        "id": "skin",
+        "volume": 41169.768,
+        "missing": 0.633,
+        "missingShare": 0.0,
+        "ok": true
+      }
+    ],
+    "ok": true
+  },
+  "cooling": {
+    "design": {
+      "components": [
+        {
+          "component": "driver",
+          "watts": 0.5,
+          "maxTemp": null,
+          "temperature": 42.76,
+          "mean": 42.59,
+          "ok": true
+        },
+        {
+          "component": "cell",
+          "watts": 0.0,
+          "maxTemp": 45.0,
+          "temperature": 27.71,
+          "mean": 27.62,
+          "ok": true
+        },
+        {
+          "component": "amp",
+          "watts": 1.0,
+          "maxTemp": 85.0,
+          "temperature": 84.97,
+          "mean": 83.45,
+          "ok": true
+        }
+      ],
+      "ambient": 25.0,
+      "watts": 1.5,
+      "heatOut": {
+        "skin": 1.5
+      },
+      "airRise": 8.71,
+      "cells": 216677,
+      "pitch": 1.2,
+      "skin": {
+        "maxTemp": 60.0,
+        "temperature": 59.97,
+        "mean": 29.47,
+        "hotSpot": [
+          -17.41,
+          -30.6,
+          -35.45
+        ],
+        "ok": true
+      },
+      "ok": true
+    },
+    "thresholded": {
+      "components": [
+        {
+          "component": "driver",
+          "watts": 0.5,
+          "maxTemp": null,
+          "temperature": 42.73,
+          "mean": 42.57,
+          "ok": true
+        },
+        {
+          "component": "cell",
+          "watts": 0.0,
+          "maxTemp": 45.0,
+          "temperature": 27.68,
+          "mean": 27.58,
+          "ok": true
+        },
+        {
+          "component": "amp",
+          "watts": 1.0,
+          "maxTemp": 85.0,
+          "temperature": 82.73,
+          "mean": 81.23,
+          "ok": true
+        }
+      ],
+      "ambient": 25.0,
+      "watts": 1.5,
+      "heatOut": {
+        "skin": 1.5
+      },
+      "airRise": 8.55,
+      "cells": 216677,
+      "pitch": 1.2,
+      "skin": {
+        "maxTemp": 60.0,
+        "temperature": 59.46,
+        "mean": 29.48,
+        "hotSpot": [
+          -17.41,
+          -30.6,
+          -35.45
+        ],
+        "ok": true
+      },
+      "ok": true
+    },
+    "delivered": [
+      {
+        "components": [
+          {
+            "component": "driver",
+            "watts": 0.5,
+            "maxTemp": null,
+            "temperature": 43.27,
+            "mean": 43.09,
+            "ok": true
+          },
+          {
+            "component": "cell",
+            "watts": 0.0,
+            "maxTemp": 45.0,
+            "temperature": 27.59,
+            "mean": 27.5,
+            "ok": true
+          },
+          {
+            "component": "amp",
+            "watts": 1.0,
+            "maxTemp": 85.0,
+            "temperature": 79.8,
+            "mean": 78.77,
+            "ok": true
+          }
+        ],
+        "ambient": 25.0,
+        "watts": 1.5,
+        "heatOut": {
+          "skin": 1.5
+        },
+        "airRise": 8.63,
+        "cells": 629342,
+        "pitch": 0.84,
+        "skin": {
+          "maxTemp": 60.0,
+          "temperature": 61.16,
+          "mean": 29.48,
+          "hotSpot": [
+            16.79,
+            -31.08,
+            -34.91
+          ],
+          "ok": false
+        },
+        "ok": false
+      },
+      {
+        "components": [
+          {
+            "component": "driver",
+            "watts": 0.5,
+            "maxTemp": null,
+            "temperature": 42.63,
+            "mean": 42.45,
+            "ok": true
+          },
+          {
+            "component": "cell",
+            "watts": 0.0,
+            "maxTemp": 45.0,
+            "temperature": 27.54,
+            "mean": 27.43,
+            "ok": true
+          },
+          {
+            "component": "amp",
+            "watts": 1.0,
+            "maxTemp": 85.0,
+            "temperature": 79.11,
+            "mean": 78.13,
+            "ok": true
+          }
+        ],
+        "ambient": 25.0,
+        "watts": 1.5,
+        "heatOut": {
+          "skin": 1.5
+        },
+        "airRise": 8.36,
+        "cells": 1722711,
+        "pitch": 0.6,
+        "skin": {
+          "maxTemp": 60.0,
+          "temperature": 62.1,
+          "mean": 29.37,
+          "hotSpot": [
+            -16.51,
+            -31.5,
+            -35.75
+          ],
+          "ok": false
+        },
+        "ok": false
+      }
+    ],
+    "deliveredOk": false,
+    "gridChange": {
+      "driver": 0.0363,
+      "cell": 0.0197,
+      "amp": 0.0128,
+      "skin": 0.0253
+    },
+    "ok": true
+  },
+  "inWindow": 0,
+  "deliveredInWindow": 0,
+  "seconds": 5172.8,
+  "passes": false
+}
+{"stage": "check", "message": "exterior against the delivered surface", "case": "enclosure-speaker", "t": 6338}
+{"stage": "check", "message": "load cases on the delivered part", "case": "enclosure-speaker", "t": 6453}
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:302: RuntimeWarning: divide by zero encountered in divide
+  center_mass = integrated[1:4] / volume
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:302: RuntimeWarning: invalid value encountered in divide
+  center_mass = integrated[1:4] / volume
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:316: RuntimeWarning: invalid value encountered in scalar multiply
+  integrated[5] + integrated[6] - (volume * (center_mass[[1, 2]] ** 2).sum())
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:325: RuntimeWarning: invalid value encountered in scalar multiply
+  inertia[1, 2] = -(integrated[8] - (volume * np.prod(center_mass[[1, 2]])))
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:319: RuntimeWarning: invalid value encountered in scalar multiply
+  integrated[4] + integrated[6] - (volume * (center_mass[[0, 2]] ** 2).sum())
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:322: RuntimeWarning: invalid value encountered in scalar multiply
+  integrated[4] + integrated[5] - (volume * (center_mass[[0, 1]] ** 2).sum())
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:324: RuntimeWarning: invalid value encountered in scalar multiply
+  inertia[0, 1] = -(integrated[7] - (volume * np.prod(center_mass[[0, 1]])))
+~/Documents/GitHub/loadpath-evals/.venv/lib/python3.12/site-packages/trimesh/triangles.py:326: RuntimeWarning: invalid value encountered in scalar multiply
+  inertia[0, 2] = -(integrated[9] - (volume * np.prod(center_mass[[0, 2]])))
+{"case": "enclosure-speaker", "pass": false, "best": {"mass": 69.15, "placed": 5, "blocked": []}, "error": null}
+| Case | Pass | Mass g | Lighter | SF | Mass at target SF g | Defl. mm | p5 member mm | p5 ray mm | Crease mm | Critic | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+Products from the outside in (loadpath enclosure)
+
+| Product | Pass | Checks passed | Parts | Mass g | Worst SF | Exterior untouched | Time s | Failed checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| enclosure-speaker | NO | 4/9 | whole | 69.2 | 0.37 | NO | 8375 | ways in into the skin mm^3 0.66 (limit <= 0.05), exterior untouched False, safety factor 0.36525433310791755 (limit >= 1.5), keep-out intrusion mm^3 7.1042869241752875 (limit <= 1.0), switch/feel/cooling targets False |
+

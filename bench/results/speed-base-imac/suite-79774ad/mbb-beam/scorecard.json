@@ -1,0 +1,806 @@
+[
+  {
+    "case": "mbb-beam",
+    "seconds": 388.4314203262329,
+    "checks": [
+      {
+        "check": "massReduction",
+        "value": 0.8300105319857339,
+        "op": ">=",
+        "limit": 0.4,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 1.5062967540191639,
+        "op": ">=",
+        "limit": 1.5,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      }
+    ],
+    "outcomes": 4,
+    "tier": "full",
+    "pareto": {
+      "points": 4,
+      "front": [
+        [
+          11.125470702597688,
+          1.5062967540191639
+        ],
+        [
+          12.170825431224733,
+          1.7129162771493442
+        ],
+        [
+          21.418236209802533,
+          2.606528337503282
+        ]
+      ],
+      "solidMass": 65.44800000000001,
+      "target": 1.5,
+      "massAtTarget": 11.125470702597688,
+      "bracketed": false,
+      "hypervolume": 1.346407141459554
+    },
+    "best": {
+      "volumeFraction": 0.15493152327061507,
+      "mass": 11.125470702597688,
+      "massReduction": 0.8300105319857339,
+      "safetyFactor": 1.5062967540191639,
+      "p5Member": 2.340290426435586,
+      "minMember": 1.002981611329537,
+      "creaseLength": 0.0,
+      "p5Thickness": 2.184123011654103,
+      "p1Thickness": 1.8705952701574011,
+      "deflection": 3.8929917958289972,
+      "iterations": 40,
+      "optimizerSeconds": 14.242419242858887,
+      "bucklingFactor": 0.2549751158969693
+    },
+    "pass": true,
+    "methodChoice": {
+      "method": "search",
+      "stressUtilization": 0.2820385949576741,
+      "searchMass": 11.125470702597688,
+      "constrainedMass": null,
+      "probe": true,
+      "reason": "stress utilization 0.28: constrained found no passing part against search 11.1 g",
+      "probeOuter": true
+    },
+    "trace": [
+      {
+        "material": "pa12",
+        "volumeFraction": 0.3,
+        "mass": 21.418236209802533,
+        "massReduction": 0.6727442212168052,
+        "safetyFactor": 2.606528337503282,
+        "bucklingFactor": 0.9436930724304793,
+        "calibration": {
+          "tetOverVoxel": 1.00090902032294,
+          "safetyFactor": 2.608897724734392
+        },
+        "minMember": 2.4746003551054274,
+        "analysis": {
+          "pitch": 0.707028672887265,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.0,
+        "preserveMissing": 0.0,
+        "bodies": 1,
+        "boundaryCutArea": 365.4568465491311,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "rounds": [
+          {
+            "at": [
+              179.64,
+              11.65,
+              4.06
+            ],
+            "radius": 6.34
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "centre",
+              "utilization": 0.3836520729937166,
+              "limitedBy": "in-plane",
+              "heldHours": 145706.61537414909,
+              "cycles": 170949.19148831442,
+              "maxTemperature": 93.26958540125668,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "centre"
+          ],
+          "heldHours": 145706.61537414909,
+          "cycles": 170949.19148831442,
+          "maxTemperature": 93.26958540125668,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": false,
+              "stressTo": 0.8380823704454581
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "centre: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 17 years; applied about 1.7e+05 times; up to about 93 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 16.6879649691952,
+                "safetyFactor": 2.3448296335017904
+              },
+              "y": {
+                "interlayerStress": 5.855191801074515,
+                "safetyFactor": 6.6830321041622724
+              },
+              "z": {
+                "interlayerStress": 17.739022387249975,
+                "safetyFactor": 2.2058957888645505
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 2.61 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 2.21x the loads, along y 6.68x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "centre: buckles at 0.94x its loads (linear buckling), under the safety factor 1.5; the mode is largest near (180.1, -0.0, -0.1). Thicken or brace the slender member carrying compression there."
+        ],
+        "margin": 1.739265149822928,
+        "passes": false,
+        "start": "cold",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 40,
+          "converged": true,
+          "seconds": 25.299644947052002,
+          "compliance": 1478599.5983072266,
+          "caseCompliance": [
+            1478599.5983072266
+          ],
+          "achievedVolumeFraction": 0.2998372466410614
+        },
+        "reconstruction": {
+          "isoTriangles": 153664,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 139774,
+          "volume": 21206.174465151027,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.1812756044895311,
+        "mass": 12.943587680463263,
+        "massReduction": 0.8022309668673868,
+        "safetyFactor": 1.6959738604186205,
+        "bucklingFactor": 0.24317641977205826,
+        "calibration": {
+          "tetOverVoxel": 1.00090902032294,
+          "safetyFactor": 1.697515535124916
+        },
+        "minMember": 1.002981611329537,
+        "analysis": {
+          "pitch": 0.6686544075530245,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.0,
+        "preserveMissing": 0.0,
+        "bodies": 1,
+        "boundaryCutArea": 270.1762769599378,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "centre",
+              "utilization": 0.5896317292019867,
+              "limitedBy": "in-plane",
+              "heldHours": 1269.6461731017016,
+              "cycles": 2325.059578568822,
+              "maxTemperature": 63.709631593101555,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "centre"
+          ],
+          "heldHours": 1269.6461731017016,
+          "cycles": 2325.059578568822,
+          "maxTemperature": 63.709631593101555,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": false,
+              "stressTo": 0.8642580006336559
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": false,
+              "stressTo": 0.6865045319896688
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": false,
+              "stressTo": 0.5453099330255726
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": false,
+              "stressTo": 0.857738083511344
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.6881406974694819
+            }
+          ],
+          "note": "centre: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 1.3e+03 h; applied about 2.3e+03 times; up to about 64 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 23.960429797010626,
+                "safetyFactor": 1.6331274152473978
+              },
+              "y": {
+                "interlayerStress": 10.974115053039588,
+                "safetyFactor": 3.565702983200493
+              },
+              "z": {
+                "interlayerStress": 26.32248904967064,
+                "safetyFactor": 1.4865780629168244
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 1.70 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 1.49x the loads, along y 3.57x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "centre: buckles at 0.24x its loads (linear buckling), under the safety factor 1.5; the mode is largest near (180.5, 12.1, -0.3). Thicken or brace the slender member carrying compression there."
+        ],
+        "margin": 1.1316770234166107,
+        "passes": false,
+        "start": "warm from 0.300",
+        "alternative": {
+          "start": "cold",
+          "mass": 13.15424650152251,
+          "safetyFactor": 1.4950734826787244,
+          "margin": 0.9967156551191496,
+          "passes": false
+        },
+        "optimizer": {
+          "iterations": 40,
+          "converged": true,
+          "seconds": 17.92220902442932,
+          "compliance": 2387341.9389314074,
+          "caseCompliance": [
+            2387341.9389314074
+          ],
+          "achievedVolumeFraction": 0.18046485226990788
+        },
+        "reconstruction": {
+          "isoTriangles": 129040,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 115914,
+          "volume": 12815.433346993332,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.1683452108162438,
+        "mass": 12.170825431224733,
+        "massReduction": 0.8140382375133735,
+        "safetyFactor": 1.7129162771493442,
+        "voxelSafetyFactor": 1.7113606155699121,
+        "bucklingFactor": 0.21837872067004896,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 1.7129162771493442,
+          "margin": 1.1419441847662295,
+          "voxelSafetyFactor": 1.7113606155699121,
+          "tetOverVoxel": 1.00090902032294,
+          "elementSize": 1.5,
+          "contactBand": 3.0,
+          "nodes": 13182,
+          "elements": 51069,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 5.725198030471802,
+          "cases": [
+            {
+              "name": "centre",
+              "peakStress": 25.382595430713206,
+              "peakAt": [
+                179.94972757222277,
+                6.0,
+                3.3
+              ],
+              "deflection": 3.528463147172259,
+              "maxDisplacement": 3.5820861995699045
+            }
+          ]
+        },
+        "minMember": 1.002981611329537,
+        "analysis": {
+          "pitch": 0.6686544075530245,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.0,
+        "preserveMissing": 0.0,
+        "bodies": 1,
+        "boundaryCutArea": 264.17193923504385,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "centre",
+              "utilization": 0.5843303806935998,
+              "limitedBy": "in-plane",
+              "heldHours": 1434.4856003300408,
+              "cycles": 2544.8247159960883,
+              "maxTemperature": 64.32812225241337,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "centre"
+          ],
+          "heldHours": 1434.4856003300408,
+          "cycles": 2544.8247159960883,
+          "maxTemperature": 64.32812225241337,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": false,
+              "stressTo": 0.8720989978056362
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": false,
+              "stressTo": 0.692732857431766
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": false,
+              "stressTo": 0.550257267779282
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": false,
+              "stressTo": 0.8655199286110494
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.6943838670540583
+            }
+          ],
+          "note": "centre: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 1.4e+03 h; applied about 2.5e+03 times; up to about 64 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 24.616512034548148,
+                "safetyFactor": 1.5896011070817395
+              },
+              "y": {
+                "interlayerStress": 12.171992856335347,
+                "safetyFactor": 3.2147927824523714
+              },
+              "z": {
+                "interlayerStress": 26.040684244775353,
+                "safetyFactor": 1.5026653837047157
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 1.71 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along z the bonds would hold 1.50x the loads, along y 3.21x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "centre: buckles at 0.22x its loads (linear buckling), under the safety factor 1.5; the mode is largest near (180.1, 12.0, -0.0). Thicken or brace the slender member carrying compression there."
+        ],
+        "margin": 1.1419441847662295,
+        "passes": true,
+        "start": "warm from 0.181",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 40,
+          "converged": true,
+          "seconds": 15.38322901725769,
+          "compliance": 2524703.966134647,
+          "caseCompliance": [
+            2524703.966134647
+          ],
+          "achievedVolumeFraction": 0.16699563512752819
+        },
+        "reconstruction": {
+          "isoTriangles": 124560,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 111502,
+          "volume": 12050.322209133397,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.15493152327061507,
+        "mass": 11.125470702597688,
+        "massReduction": 0.8300105319857339,
+        "safetyFactor": 1.5062967540191639,
+        "voxelSafetyFactor": 1.4853265803627234,
+        "bucklingFactor": 0.2549751158969693,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 1.5062967540191639,
+          "margin": 1.004197836012776,
+          "voxelSafetyFactor": 1.4853265803627234,
+          "tetOverVoxel": 1.0141182241896725,
+          "elementSize": 1.5,
+          "contactBand": 3.0,
+          "nodes": 12227,
+          "elements": 46741,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 5.242486000061035,
+          "cases": [
+            {
+              "name": "centre",
+              "peakStress": 28.86433948261172,
+              "peakAt": [
+                108.75,
+                5.25,
+                0.1027054517152215
+              ],
+              "deflection": 3.8929917958289972,
+              "maxDisplacement": 3.94895136435765
+            }
+          ]
+        },
+        "minMember": 1.002981611329537,
+        "analysis": {
+          "pitch": 0.6686544075530245,
+          "contactBand": 3.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 0.0,
+        "preserveMissing": 0.0,
+        "bodies": 1,
+        "boundaryCutArea": 254.60853013982208,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "centre",
+              "utilization": 0.673252612065823,
+              "limitedBy": "in-plane",
+              "heldHours": 185.12875450965277,
+              "cycles": 617.2513839752006,
+              "maxTemperature": 53.95386192565398,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "centre"
+          ],
+          "heldHours": 185.12875450965277,
+          "cycles": 617.2513839752006,
+          "maxTemperature": 53.95386192565398,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": false,
+              "stressTo": 0.9528975432062494
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": false,
+              "stressTo": 0.7569134233681248
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": false,
+              "stressTo": 0.6012377034231153
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": false,
+              "stressTo": 0.4775800836097643
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": false,
+              "stressTo": 0.9123867317380969
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": false,
+              "stressTo": 0.7512033081183878
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.6026706500821155
+            }
+          ],
+          "note": "centre: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 1.9e+02 h; applied about 6.2e+02 times; up to about 54 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed",
+          "layers": {
+            "checked": false,
+            "process": "sls",
+            "interlayer": 0.9,
+            "ifBuiltAlong": {
+              "x": {
+                "interlayerStress": 29.527381937530166,
+                "safetyFactor": 1.3252253405125893
+              },
+              "y": {
+                "interlayerStress": 16.78126632780412,
+                "safetyFactor": 2.331792727571176
+              },
+              "z": {
+                "interlayerStress": 28.89818063648106,
+                "safetyFactor": 1.354079527526049
+              }
+            },
+            "note": "no build direction given, so the layer bonds were not checked and the safety factor 1.49 is the solid material's. pa12 is printed in layers (sls: bonds about 90% of the in-plane strength): built along x the bonds would hold 1.33x the loads, along y 2.33x. Give the study process.buildDirection (or 'auto') to design for it."
+          }
+        },
+        "warnings": [
+          "centre: buckles at 0.25x its loads (linear buckling), under the safety factor 1.5; the mode is largest near (180.4, 12.3, 1.9). Thicken or brace the slender member carrying compression there."
+        ],
+        "margin": 1.004197836012776,
+        "passes": true,
+        "start": "warm from 0.168",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 40,
+          "converged": true,
+          "seconds": 14.242419242858887,
+          "compliance": 2741808.509855924,
+          "caseCompliance": [
+            2741808.509855924
+          ],
+          "achievedVolumeFraction": 0.1541706117651249
+        },
+        "reconstruction": {
+          "isoTriangles": 122680,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 109994,
+          "volume": 11015.317527324441,
+          "watertight": true
+        }
+      }
+    ]
+  }
+]

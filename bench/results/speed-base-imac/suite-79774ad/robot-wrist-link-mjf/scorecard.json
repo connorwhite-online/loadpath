@@ -1,0 +1,5502 @@
+[
+  {
+    "case": "robot-wrist-link-mjf",
+    "seconds": 1337.1855580806732,
+    "checks": [
+      {
+        "check": "mass",
+        "value": 34.66647328820855,
+        "op": "<=",
+        "limit": 46.0,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 3.647443720263152,
+        "op": ">=",
+        "limit": 2.0,
+        "pass": true
+      },
+      {
+        "check": "clearanceUse",
+        "value": 0.9841775853477495,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "keepOutIntrusion",
+        "value": -7.133077477614698e-15,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "preserveMissing",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      },
+      {
+        "check": "member",
+        "value": 3.285135280159091,
+        "op": ">=",
+        "limit": 2.4,
+        "pass": true
+      },
+      {
+        "check": "processWall",
+        "value": 0.8,
+        "op": ">=",
+        "limit": 0.8,
+        "pass": true
+      },
+      {
+        "check": "trappedVolume",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "warpSpan",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 100,
+        "pass": true
+      },
+      {
+        "check": "buckling",
+        "value": 11.461432399210143,
+        "op": ">=",
+        "limit": 2.0,
+        "pass": true
+      }
+    ],
+    "outcomes": 5,
+    "tier": "full",
+    "pareto": {
+      "points": 5,
+      "front": [
+        [
+          28.110447331836227,
+          3.490142420555942
+        ],
+        [
+          34.66647328820855,
+          3.647443720263152
+        ],
+        [
+          41.69303781665988,
+          6.023346017942815
+        ],
+        [
+          56.34312828143745,
+          7.8554199010884
+        ],
+        [
+          110.71975895861765,
+          45.490030417158984
+        ]
+      ],
+      "solidMass": 773.0414047697421,
+      "target": 2.0,
+      "massAtTarget": 28.110447331836227,
+      "bracketed": false,
+      "hypervolume": 1.9235088265828784
+    },
+    "best": {
+      "volumeFraction": 0.0375,
+      "mass": 34.66647328820855,
+      "massReduction": 0.9551557354181639,
+      "safetyFactor": 3.647443720263152,
+      "p5Member": 1.833360074363167,
+      "minMember": 1.833360074363167,
+      "creaseLength": 25.829858844758242,
+      "p5Thickness": 3.285135280159091,
+      "p1Thickness": 2.298523118933372,
+      "deflection": 0.6585415148007913,
+      "iterations": 64,
+      "optimizerSeconds": 18.20736575126648,
+      "bucklingFactor": 11.461432399210143
+    },
+    "pass": true,
+    "methodChoice": {
+      "method": "search",
+      "stressUtilization": 0.20409047531396432,
+      "reason": "the constrained method does not apply"
+    },
+    "process": {
+      "type": "mjf",
+      "inferred": false,
+      "overhangControl": false,
+      "buildDirection": "+z",
+      "supports": [
+        {
+          "region": "j5-horn-hub"
+        },
+        {
+          "region": "j5-idler-bearing",
+          "fix": "pin"
+        }
+      ]
+    },
+    "trace": [
+      {
+        "material": "pa12",
+        "volumeFraction": 0.12,
+        "mass": 110.71975895861765,
+        "massReduction": 0.8567738309028912,
+        "safetyFactor": 45.490030417158984,
+        "bucklingFactor": 204.66987322688618,
+        "minMember": 1.8337583097519685,
+        "analysis": {
+          "pitch": 1.2225055398346456,
+          "contactBand": 3.666720148726334
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 1.652579685986735e-13,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "j5-horn-hub",
+              "volume": 2367.687,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-hub",
+              "volume": 711.682,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-shoulder",
+              "volume": 463.99,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j6-mount",
+              "volume": 985.5,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 0.0,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "j5-horn-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-0: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 6.946,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              6.636,
+              6.956
+            ],
+            "clearanceAsBuilt": [
+              -0.164,
+              0.156
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-0: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-horn-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-1: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 6.946,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              6.636,
+              6.956
+            ],
+            "clearanceAsBuilt": [
+              -0.164,
+              0.156
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-1: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-horn-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-2: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 6.946,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              6.636,
+              6.956
+            ],
+            "clearanceAsBuilt": [
+              -0.164,
+              0.156
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-2: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-horn-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-3: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 6.946,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              6.636,
+              6.956
+            ],
+            "clearanceAsBuilt": [
+              -0.164,
+              0.156
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-3: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-idler-insert",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 21.2,
+            "drawn": 21.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 21.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1818,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 21.35,
+            "measured": 21.346,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              21.014,
+              21.378
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "j5-idler-insert: prints to fit as drawn (21.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-0: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-0: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-1: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-1: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-2: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 5,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-2: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-3: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 5,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-3: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-4: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-4: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-5: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-5: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-6: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 8,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-6: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-7: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 8,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-7: prints to fit as drawn (5.35 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.019294414762568532,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1.6516820225990157e+18,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j6-rated-torque",
+              "utilization": 0.021982838675412203,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 4.481308217984739e+17,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "lateral",
+              "utilization": 0.007975933798567451,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1.1335146480815665e+22,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "reach",
+            "j6-rated-torque",
+            "lateral"
+          ],
+          "heldHours": null,
+          "cycles": 4.481308217984739e+17,
+          "maxTemperature": 160.0,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j6-rated-torque, lateral: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 4.5e+17 times; up to about 160 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed"
+        },
+        "print": {
+          "pitch": 0.7761918758496124,
+          "height": 141.57031117782162,
+          "volume": 109623.52372140363,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "supportArea": 734.4155964964918,
+          "supportVolume": 53257.11272922821,
+          "islands": 2,
+          "islandArea": 9.63958125015904,
+          "bridges": 1,
+          "bridgedArea": 24.0989531253976,
+          "maxBridgeSpan": 3.8809593792480617,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 41.57069414131086,
+            "contactFraction": 0.018148947225638316,
+            "feet": 2,
+            "smallestFoot": 20.48411015658796,
+            "comMargin": 21.477150798809948,
+            "comMarginUnsupported": 2.487542407223493,
+            "baseWidth": 6.209535006796898,
+            "aspect": 22.798858694388567,
+            "footprint": [
+              60.06696802256906,
+              82.48797458336301
+            ]
+          },
+          "warnings": [
+            "stands 22.8x taller than its narrowest base: it will wobble late in the print; a brim or a lower orientation helps",
+            "2 region(s) start in mid-air (10 mm^2): they need support"
+          ]
+        },
+        "warnings": [
+          "preserve 'j5-idler-shoulder' is about 1.68 mm thick, 1.38 analysis cells of 1.22 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)"
+        ],
+        "margin": 5.445341430054368,
+        "passes": true,
+        "start": "cold",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 59,
+          "converged": true,
+          "seconds": 33.87336492538452,
+          "compliance": 24593.338937951776,
+          "caseCompliance": [
+            13054.20944345195,
+            10952.905367268293,
+            586.224127231535
+          ],
+          "achievedVolumeFraction": 0.1257350647735634,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 183664,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 179632,
+          "volume": 109623.52372140363,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.06,
+        "mass": 56.34312828143745,
+        "massReduction": 0.9271149928919787,
+        "safetyFactor": 7.8554199010884,
+        "bucklingFactor": 47.06081376977153,
+        "minMember": 1.833360074363167,
+        "analysis": {
+          "pitch": 1.2222400495754446,
+          "contactBand": 3.666720148726334
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": -1.1568161047679527e-14,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "j5-horn-hub",
+              "volume": 2367.687,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-hub",
+              "volume": 711.682,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-shoulder",
+              "volume": 463.99,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j6-mount",
+              "volume": 985.5,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 0.0,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "j5-horn-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-0: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 12.8317,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              12.521,
+              12.842
+            ],
+            "clearanceAsBuilt": [
+              5.721,
+              6.042
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-0: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-horn-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 22,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-1: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": 10.8185,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              10.508,
+              10.829
+            ],
+            "clearanceAsBuilt": [
+              3.708,
+              4.029
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-driver-1: prints to fit as drawn (6.95 mm in the file)"
+          },
+          {
+            "id": "j5-horn-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 20,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-2: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-2: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 21,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-3: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-3: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-idler-insert",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 21.2,
+            "drawn": 21.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 21.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1818,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 21.35,
+            "measured": 21.346,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              21.014,
+              21.378
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "j5-idler-insert: prints to fit as drawn (21.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-0: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-0: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-1: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-2: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-2: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-3: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-3: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-4: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-4: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-5: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-5: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-6: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-6: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-7: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-7: prints to fit as drawn (5.35 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.05256128576563104,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 73380849987102.12,
+              "maxTemperature": 160.0,
+              "declared": {}
+            },
+            {
+              "name": "j6-rated-torque",
+              "utilization": 0.12730064243433328,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 10566632158.623705,
+              "maxTemperature": 152.7198286841778,
+              "declared": {}
+            },
+            {
+              "name": "lateral",
+              "utilization": 0.017354770015583543,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 4.764901363128408e+18,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "reach",
+            "j6-rated-torque",
+            "lateral"
+          ],
+          "heldHours": null,
+          "cycles": 10566632158.623705,
+          "maxTemperature": 152.7198286841778,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j6-rated-torque, lateral: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 1.1e+10 times; up to about 153 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed"
+        },
+        "print": {
+          "pitch": 0.7756612080935286,
+          "height": 141.4334060494641,
+          "volume": 55785.275526175705,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "supportArea": 706.9391139458069,
+          "supportVolume": 58134.86308994224,
+          "islands": 5,
+          "islandArea": 73.40133778841569,
+          "bridges": 1,
+          "bridgedArea": 27.67591424809116,
+          "maxBridgeSpan": 4.653967248561171,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 42.71717199161897,
+            "contactFraction": 0.02925877269829053,
+            "feet": 2,
+            "smallestFoot": 21.05776084093893,
+            "comMargin": 20.812060887300163,
+            "comMarginUnsupported": 2.4949980354689316,
+            "baseWidth": 6.205289664748233,
+            "aspect": 22.792393859215995,
+            "footprint": [
+              60.02385392771119,
+              82.45777258121066
+            ]
+          },
+          "warnings": [
+            "stands 22.8x taller than its narrowest base: it will wobble late in the print; a brim or a lower orientation helps",
+            "5 region(s) start in mid-air (73 mm^2): they need support"
+          ]
+        },
+        "warnings": [
+          "preserve 'j5-idler-shoulder' is about 1.68 mm thick, 1.38 analysis cells of 1.22 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 14% of the optimized solid cells (11% of the surface cells, 18% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold."
+        ],
+        "margin": 2.2917081907584205,
+        "passes": true,
+        "start": "warm from 0.120",
+        "alternative": {
+          "start": "cold",
+          "mass": 56.099743376692224,
+          "safetyFactor": 6.734483186885994,
+          "margin": 1.4848402856680225,
+          "passes": true
+        },
+        "optimizer": {
+          "iterations": 68,
+          "converged": true,
+          "seconds": 28.55156707763672,
+          "compliance": 79964.62444959828,
+          "caseCompliance": [
+            33522.09518628208,
+            45265.22525373291,
+            1177.3040095832873
+          ],
+          "achievedVolumeFraction": 0.06161331857493372,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 142700,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 138770,
+          "volume": 55785.275526175705,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.03,
+        "mass": 28.110447331836227,
+        "massReduction": 0.9636365566470412,
+        "safetyFactor": 3.490142420555942,
+        "bucklingFactor": 5.466929766951403,
+        "minMember": 1.833360074363167,
+        "analysis": {
+          "pitch": 1.2222400495754446,
+          "contactBand": 3.666720148726334
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": -3.5656548175752416e-14,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "j5-horn-hub",
+              "volume": 2367.687,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-hub",
+              "volume": 711.682,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-shoulder",
+              "volume": 463.99,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j6-mount",
+              "volume": 985.5,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 0.0,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "j5-horn-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-0: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-1: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-2: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-2: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-3: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-3: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-idler-insert",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 21.2,
+            "drawn": 21.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 21.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1818,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 21.35,
+            "measured": 21.346,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              21.014,
+              21.378
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "j5-idler-insert: prints to fit as drawn (21.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-0: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-1: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-2: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-2: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-3: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-3: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-4: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-4: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-5: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-5: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-6: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-6: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-7: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-7: prints to fit as drawn (5.35 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.23224536425187403,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 25868545.050498098,
+              "maxTemperature": 124.73456953283359,
+              "declared": {}
+            },
+            {
+              "name": "j6-rated-torque",
+              "utilization": 0.28652125887765656,
+              "limitedBy": "in-plane",
+              "heldHours": 1363915.3314891844,
+              "cycles": 3167189.409312744,
+              "maxTemperature": 112.69574822446869,
+              "declared": {}
+            },
+            {
+              "name": "lateral",
+              "utilization": 0.04294248767923966,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 553822436144346.4,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "reach",
+            "j6-rated-torque",
+            "lateral"
+          ],
+          "heldHours": 1363915.3314891844,
+          "cycles": 3167189.409312744,
+          "maxTemperature": 112.69574822446869,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j6-rated-torque, lateral: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 1.6e+02 years; applied about 3.2e+06 times; up to about 113 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed"
+        },
+        "print": {
+          "pitch": 0.7690023763475362,
+          "height": 141.48879033614526,
+          "volume": 27832.126071124978,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "supportArea": 493.19812212668353,
+          "supportVolume": 41458.27059752262,
+          "islands": 8,
+          "islandArea": 118.27293096563153,
+          "bridges": 1,
+          "bridgedArea": 33.11642067037683,
+          "maxBridgeSpan": 5.383016634432753,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 40.80416118314288,
+            "contactFraction": 0.04442971551562407,
+            "feet": 2,
+            "smallestFoot": 20.106398264157363,
+            "comMargin": 20.832151283209388,
+            "comMarginUnsupported": 2.5348580516978627,
+            "baseWidth": 6.15201901078029,
+            "aspect": 22.99875700777452,
+            "footprint": [
+              59.55606464908488,
+              80.95175683039197
+            ]
+          },
+          "warnings": [
+            "stands 23.0x taller than its narrowest base: it will wobble late in the print; a brim or a lower orientation helps",
+            "8 region(s) start in mid-air (118 mm^2): they need support"
+          ]
+        },
+        "warnings": [
+          "preserve 'j5-idler-shoulder' is about 1.68 mm thick, 1.38 analysis cells of 1.22 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 25% of the optimized solid cells (27% of the surface cells, 25% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold."
+        ],
+        "margin": 0.6385107268278062,
+        "passes": false,
+        "start": "warm from 0.060",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 106,
+          "converged": true,
+          "seconds": 24.075847864151,
+          "compliance": 315629.00620126846,
+          "caseCompliance": [
+            101577.95360711298,
+            209715.85166034417,
+            4335.200933811336
+          ],
+          "achievedVolumeFraction": 0.03042548454489493,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 111828,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 106722,
+          "volume": 27832.126071124978,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.045,
+        "mass": 41.69303781665988,
+        "massReduction": 0.9460662293644173,
+        "safetyFactor": 6.023346017942815,
+        "bucklingFactor": 15.726719156452896,
+        "minMember": 1.833360074363167,
+        "analysis": {
+          "pitch": 1.2222400495754446,
+          "contactBand": 3.666720148726334
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": -5.968198212111947e-14,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "j5-horn-hub",
+              "volume": 2367.687,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-hub",
+              "volume": 711.682,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-shoulder",
+              "volume": 463.99,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j6-mount",
+              "volume": 985.5,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 0.0,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "j5-horn-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-0: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-1: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-2: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-2: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-3: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-3: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-idler-insert",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 21.2,
+            "drawn": 21.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 21.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1818,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 21.35,
+            "measured": 21.346,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              21.014,
+              21.378
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "j5-idler-insert: prints to fit as drawn (21.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-0: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-1: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-2: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-2: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-3: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-3: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-4: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-4: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-5: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-5: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-6: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-6: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-7: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-7: prints to fit as drawn (5.35 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.10055098724166589,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 111783873069.71136,
+              "maxTemperature": 159.8530700688891,
+              "declared": {}
+            },
+            {
+              "name": "j6-rated-torque",
+              "utilization": 0.16602067970545303,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 742370433.9786171,
+              "maxTemperature": 142.3944854118792,
+              "declared": {}
+            },
+            {
+              "name": "lateral",
+              "utilization": 0.0231597050415729,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 2.6601878345268758e+17,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "reach",
+            "j6-rated-torque",
+            "lateral"
+          ],
+          "heldHours": null,
+          "cycles": 742370433.9786171,
+          "maxTemperature": 142.3944854118792,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j6-rated-torque, lateral: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held indefinitely; applied about 7.4e+08 times; up to about 142 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed"
+        },
+        "print": {
+          "pitch": 0.7729021327542586,
+          "height": 141.20185616160484,
+          "volume": 41280.23546203948,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "supportArea": 607.5331278319549,
+          "supportVolume": 49572.439399744566,
+          "islands": 7,
+          "islandArea": 106.3332318132625,
+          "bridges": 3,
+          "bridgedArea": 71.68532481792978,
+          "maxBridgeSpan": 8.501923460296844,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 42.41381718394179,
+            "contactFraction": 0.03550961112208689,
+            "feet": 2,
+            "smallestFoot": 20.908219738562853,
+            "comMargin": 20.63499989387439,
+            "comMarginUnsupported": 2.525302918666073,
+            "baseWidth": 6.1832170620340685,
+            "aspect": 22.836309116270005,
+            "footprint": [
+              59.940972562472325,
+              81.82774538690416
+            ]
+          },
+          "warnings": [
+            "stands 22.8x taller than its narrowest base: it will wobble late in the print; a brim or a lower orientation helps",
+            "7 region(s) start in mid-air (106 mm^2): they need support"
+          ]
+        },
+        "warnings": [
+          "preserve 'j5-idler-shoulder' is about 1.68 mm thick, 1.38 analysis cells of 1.22 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 19% of the optimized solid cells (14% of the surface cells, 21% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold."
+        ],
+        "margin": 1.365881139083065,
+        "passes": true,
+        "start": "warm from 0.060",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 62,
+          "converged": true,
+          "seconds": 21.407564163208008,
+          "compliance": 133034.29868649034,
+          "caseCompliance": [
+            51988.74817983757,
+            79278.42350483073,
+            1767.127001822047
+          ],
+          "achievedVolumeFraction": 0.04588270697814475,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 129136,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "pinchesFilled": 2,
+          "triangles": 124184,
+          "volume": 41280.23546203948,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pa12",
+        "volumeFraction": 0.0375,
+        "mass": 34.66647328820855,
+        "massReduction": 0.9551557354181639,
+        "safetyFactor": 3.647443720263152,
+        "bucklingFactor": 11.461432399210143,
+        "confirm": {
+          "safetyFactor": 3.647443720263152,
+          "margin": 1.0160767882624149,
+          "designGridMargin": 1.0205071125077154,
+          "analysisPitch": 0.7333440297452668,
+          "analysisCells": 110705,
+          "cases": [
+            {
+              "name": "reach",
+              "peakStress": 6.200596762570958,
+              "peakAt": [
+                -11.73349221898049,
+                10.068804330658587,
+                687.4942396526895
+              ],
+              "deflection": 0.6585415148007913,
+              "maxDisplacement": 0.8861340556549482,
+              "clearances": [
+                {
+                  "name": "j6-mount-reach",
+                  "travel": 0.875918050959497,
+                  "maxTravel": 0.89,
+                  "at": [
+                    -16.134,
+                    -28.798,
+                    697.028
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "j6-rated-torque",
+              "peakStress": 11.920200612835885,
+              "peakAt": [
+                -29.333748932866893,
+                -11.931516561699418,
+                639.0935336895019
+              ],
+              "deflection": 0.2035841430033244,
+              "maxDisplacement": 1.051905639271304,
+              "clearances": [
+                {
+                  "name": "j6-mount-j6-rated-torque",
+                  "travel": 0.7688956527807157,
+                  "maxTravel": 3.37,
+                  "at": [
+                    -8.8,
+                    7.135,
+                    664.761
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "lateral",
+              "peakStress": 1.3784816828071598,
+              "peakAt": [
+                -16.13355639745209,
+                -0.19801208577514728,
+                584.8260754883522
+              ],
+              "deflection": 0.09551623262705633,
+              "maxDisplacement": 0.12230466803411037,
+              "clearances": [
+                {
+                  "name": "j6-mount-lateral",
+                  "travel": 0.12030505522656762,
+                  "maxTravel": 0.14,
+                  "at": [
+                    12.467,
+                    4.202,
+                    697.028
+                  ]
+                }
+              ]
+            }
+          ],
+          "p5Member": 2.566704104108434,
+          "minMember": 1.1000160446179001
+        },
+        "tetCheck": {
+          "method": "tet",
+          "safetyFactor": 4.078497888948137,
+          "margin": 0.8387725938188825,
+          "voxelSafetyFactor": 3.754348032689306,
+          "tetOverVoxel": 1.086339852735133,
+          "elementSize": 1.5,
+          "contactBand": 3.666720148726334,
+          "nodes": 35635,
+          "elements": 138781,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches)",
+            "quality": "measured (PA 12)",
+            "radius": 0.86,
+            "of": "material"
+          },
+          "seconds": 74.77927780151367,
+          "cases": [
+            {
+              "name": "reach",
+              "peakStress": 6.746160309818459,
+              "peakAt": [
+                -11.40028462537214,
+                9.90028462537214,
+                684.5997153746279
+              ],
+              "deflection": 0.7574016538851087,
+              "maxDisplacement": 1.061074248918747,
+              "clearances": [
+                {
+                  "name": "j6-mount-reach",
+                  "travel": 1.061074248918747,
+                  "maxTravel": 0.89,
+                  "at": [
+                    -16.35,
+                    -30.146,
+                    697.48
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "j6-rated-torque",
+              "peakStress": 10.660361253926862,
+              "peakAt": [
+                -28.492480236209357,
+                -12.007519763790643,
+                638.9924802362093
+              ],
+              "deflection": 0.12651063372010157,
+              "maxDisplacement": 1.0707780107818636,
+              "clearances": [
+                {
+                  "name": "j6-mount-j6-rated-torque",
+                  "travel": 0.8020262069626325,
+                  "maxTravel": 3.37,
+                  "at": [
+                    -9.75,
+                    6.75,
+                    663.75
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "lateral",
+              "peakStress": 1.1625923062323613,
+              "peakAt": [
+                -15.819038714509166,
+                -0.6809612854908339,
+                585.6809612854909
+              ],
+              "deflection": 0.08147523407636059,
+              "maxDisplacement": 0.10847882564914242,
+              "clearances": [
+                {
+                  "name": "j6-mount-lateral",
+                  "travel": 0.09838645514668429,
+                  "maxTravel": 0.14,
+                  "at": [
+                    -12.75,
+                    1.5,
+                    697.5
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "minMember": 1.833360074363167,
+        "analysis": {
+          "pitch": 1.2222400495754446,
+          "contactBand": 3.666720148726334
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": -7.133077477614698e-15,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "j5-horn-hub",
+              "volume": 2367.687,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-hub",
+              "volume": 711.682,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j5-idler-shoulder",
+              "volume": 463.99,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "j6-mount",
+              "volume": 985.5,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 0.0,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "j5-horn-bolt-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-0: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-1: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-2: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-2: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-horn-bolt-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.6,
+            "drawn": 2.6,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.6,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1539,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.75,
+            "measured": 2.7461,
+            "walled": true,
+            "walledSlices": 18,
+            "asBuilt": [
+              2.442,
+              2.75
+            ],
+            "clearanceAsBuilt": [
+              -0.158,
+              0.15
+            ],
+            "verdict": "holds",
+            "instruction": "j5-horn-bolt-3: prints to fit as drawn (2.75 mm in the file)"
+          },
+          {
+            "id": "j5-horn-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 6.8,
+            "drawn": 6.8,
+            "window": [
+              null,
+              null
+            ],
+            "target": 6.8,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1602,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 6.95,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j5-horn-driver-3: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j5-idler-insert",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 21.2,
+            "drawn": 21.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 21.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1818,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 21.35,
+            "measured": 21.346,
+            "walled": true,
+            "walledSlices": 2,
+            "asBuilt": [
+              21.014,
+              21.378
+            ],
+            "clearanceAsBuilt": [
+              -0.186,
+              0.178
+            ],
+            "verdict": "holds",
+            "instruction": "j5-idler-insert: prints to fit as drawn (21.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-0: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-0",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-0: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-1: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-1",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": null,
+            "walled": false,
+            "verdict": "not-walled",
+            "instruction": "j6-driver-1: the part does not wrap this hole: nothing to fit against"
+          },
+          {
+            "id": "j6-screw-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-2: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-2",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-2: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-3: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-3",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 3,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-3: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-4: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-4",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-4: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1533,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.3,
+            "measured": 2.2961,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-5: prints to fit as drawn (2.30 mm in the file)"
+          },
+          {
+            "id": "j6-driver-5",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.1,
+            "tolerance": 0.1578,
+            "orientation": "along",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.3,
+            "measured": 5.296,
+            "walled": true,
+            "walledSlices": 1,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-5: prints to fit as drawn (5.30 mm in the file)"
+          },
+          {
+            "id": "j6-screw-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-6: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-6",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-6: prints to fit as drawn (5.35 mm in the file)"
+          },
+          {
+            "id": "j6-screw-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 2.2,
+            "drawn": 2.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 2.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1533,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 2.35,
+            "measured": 2.346,
+            "walled": true,
+            "walledSlices": 9,
+            "asBuilt": [
+              2.043,
+              2.349
+            ],
+            "clearanceAsBuilt": [
+              -0.157,
+              0.149
+            ],
+            "verdict": "holds",
+            "instruction": "j6-screw-7: prints to fit as drawn (2.35 mm in the file)"
+          },
+          {
+            "id": "j6-driver-7",
+            "fit": "nominal",
+            "standard": "as drawn",
+            "mate": 5.2,
+            "drawn": 5.2,
+            "window": [
+              null,
+              null
+            ],
+            "target": 5.2,
+            "process": "mjf",
+            "bias": -0.15,
+            "tolerance": 0.1578,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.35,
+            "measured": 5.3461,
+            "walled": true,
+            "walledSlices": 4,
+            "asBuilt": [
+              5.038,
+              5.354
+            ],
+            "clearanceAsBuilt": [
+              -0.162,
+              0.154
+            ],
+            "verdict": "holds",
+            "instruction": "j6-driver-7: prints to fit as drawn (5.35 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "reach",
+              "utilization": 0.13565609714667176,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 5595634783.603287,
+              "maxTemperature": 150.4917074275542,
+              "declared": {}
+            },
+            {
+              "name": "j6-rated-torque",
+              "utilization": 0.26635783131796714,
+              "limitedBy": "in-plane",
+              "heldHours": 2169809.9021786978,
+              "cycles": 6570339.952033136,
+              "maxTemperature": 116.72843373640657,
+              "declared": {}
+            },
+            {
+              "name": "lateral",
+              "utilization": 0.030906175727690045,
+              "limitedBy": "in-plane",
+              "heldHours": null,
+              "cycles": 1.4852167786149118e+16,
+              "maxTemperature": 160.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.3,
+            "fatigueSlope": 10.0,
+            "creepRatio": 0.8,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "reach",
+            "j6-rated-torque",
+            "lateral"
+          ],
+          "heldHours": 2169809.9021786978,
+          "cycles": 6570339.952033136,
+          "maxTemperature": 116.72843373640657,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.6415407599947128,
+              "staticSafetyFactor": 1.5587474130377021,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.5095939393902742,
+              "staticSafetyFactor": 1.9623467288415821,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.404784854302069,
+              "staticSafetyFactor": 2.4704481636898254,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.32153203876088793,
+              "staticSafetyFactor": 3.1101099717893583,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": true,
+              "stressTo": 1.0
+            }
+          ],
+          "note": "reach, j6-rated-torque, lateral: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 2.5e+02 years; applied about 6.6e+06 times; up to about 117 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.15,
+          "compressionSource": "nylons and polypropylene yield 1.1-1.3x higher in compression (pressure-dependent yield); low end for printed parts",
+          "compressionQuality": "assumed"
+        },
+        "print": {
+          "pitch": 0.7687345940473294,
+          "height": 141.19067921931492,
+          "volume": 34323.24087941441,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "supportArea": 592.7257347133676,
+          "supportVolume": 51636.86330297086,
+          "islands": 13,
+          "islandArea": 124.10010397787356,
+          "bridges": 1,
+          "bridgedArea": 29.547643804255614,
+          "maxBridgeSpan": 5.381142158331306,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 40.775748449872744,
+            "contactFraction": 0.03860792100053527,
+            "feet": 2,
+            "smallestFoot": 20.092397786893816,
+            "comMargin": 23.442498752248362,
+            "comMarginUnsupported": 2.414361908168162,
+            "baseWidth": 6.149876752378633,
+            "aspect": 22.95829410966741,
+            "footprint": [
+              59.806269611496845,
+              80.69893312648219
+            ]
+          },
+          "warnings": [
+            "stands 23.0x taller than its narrowest base: it will wobble late in the print; a brim or a lower orientation helps",
+            "13 region(s) start in mid-air (124 mm^2): they need support"
+          ]
+        },
+        "process": {
+          "process": "mjf",
+          "rules": {
+            "minWall": 0.8,
+            "escapeHole": 5.0,
+            "escapeHoles": 2,
+            "minClearance": 0.4,
+            "warpThickness": 2.0,
+            "warpSpan": 100.0,
+            "note": "HP Multi Jet Fusion: as SLS; HP asks for >= 2 escape holes of >= 5 mm",
+            "process": "mjf",
+            "materialize": {
+              "minWall": 0.8,
+              "minDetail": 0.25,
+              "accessed": "2026-11-08"
+            }
+          },
+          "pitch": 0.3903,
+          "volumeMm3": 34267.0,
+          "buildDirection": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "material": "pa12",
+          "materialize": {
+            "reference": "Materialize",
+            "process": "mjf",
+            "materialize": "MJF",
+            "minWall": 0.8,
+            "minDetail": 0.25,
+            "material": {
+              "id": "67f126d6-a917-5f87-8d26-b87161656539",
+              "name": "HP MJF Nylon PA12",
+              "buildVolume": [
+                400,
+                400,
+                400
+              ],
+              "accuracy": 0.3
+            },
+            "accessed": "2026-11-08",
+            "extents": [
+              59.8,
+              80.7,
+              141.2
+            ],
+            "fitsBuildVolume": true,
+            "wallFloor": 0.8,
+            "warnings": []
+          },
+          "walls": {
+            "minWallMm": 0.5854474902153015,
+            "p1WallMm": 2.9272375106811523,
+            "thinAreaMm2": 66.26476578459767,
+            "thinSpots": [
+              {
+                "at": [
+                  -17.76,
+                  5.39,
+                  693.44
+                ],
+                "mm": 0.585
+              },
+              {
+                "at": [
+                  -17.37,
+                  1.88,
+                  696.57
+                ],
+                "mm": 0.585
+              },
+              {
+                "at": [
+                  -11.9,
+                  -5.14,
+                  577.53
+                ],
+                "mm": 0.585
+              },
+              {
+                "at": [
+                  -11.12,
+                  -46.12,
+                  567.38
+                ],
+                "mm": 0.585
+              },
+              {
+                "at": [
+                  -11.12,
+                  -32.07,
+                  660.27
+                ],
+                "mm": 0.585
+              }
+            ],
+            "toleranceMm": 0.3902983408972181,
+            "unformedWallMm": null,
+            "unformed": [],
+            "unformedVolumeMm3": 0.0,
+            "roundedEdgeVolumeMm3": 23.43,
+            "ok": true,
+            "basis": "ok: no material the process cannot form reaches more than the minimum wall plus a cell from what it does form (unformed); thinner material nearer than that only rounds an edge (roundedEdgeVolumeMm3). minWallMm and p1WallMm are the ridge readings, for reference",
+            "judgedWallMm": 0.8
+          },
+          "escape": {
+            "escapeHoleMm": 5.0,
+            "enclosedVoids": [],
+            "enclosedCount": 0,
+            "enclosedVolumeMm3": 0.0,
+            "narrowExitChambers": [],
+            "narrowExitCount": 0,
+            "narrowExitVolumeMm3": 0.0
+          },
+          "trappedVolumeMm3": 0.0,
+          "warp": {
+            "warpThicknessMm": 2.0,
+            "panels": [],
+            "maxSpan": 0.0,
+            "ok": true
+          },
+          "warnings": [],
+          "probesRan": true,
+          "ok": true
+        },
+        "warnings": [
+          "preserve 'j5-idler-shoulder' is about 1.68 mm thick, 1.38 analysis cells of 1.22 mm: a wall or deck under 3 cells reads stiff in bending (a 3 mm deck at 2 cells sagged 0.6x what tets read), so its deflection and travel read low. Check it on a finer grid (`loadpath verify --cells`) or on tets (`loadpath crosscheck`)",
+          "the mesh lost 22% of the optimized solid cells (17% of the surface cells, 24% of the thin members): the meshed part is softer and weaker than the design the optimizer found, so the outcome search goes heavier than the design needs. The verified numbers are the ones that hold.",
+          "the tetrahedral cross-check reads SF 4.08 (voxel 3.75), its peak 10.7 MPa in 'j6-rated-torque' at (-28.5, -12.0, 639.0): a stress the voxel grid does not resolve. Check it there (a fillet, a thicker wall, or how the part is really held)."
+        ],
+        "margin": 1.0160767882624149,
+        "passes": true,
+        "start": "warm from 0.045",
+        "alternative": null,
+        "optimizer": {
+          "iterations": 64,
+          "converged": true,
+          "seconds": 18.20736575126648,
+          "compliance": 184416.28990477038,
+          "caseCompliance": [
+            64915.84060471387,
+            117017.61772660131,
+            2482.831573455181
+          ],
+          "achievedVolumeFraction": 0.03793298320285629,
+          "escape": {
+            "holes": [],
+            "filled": 0.0,
+            "rounds": 0,
+            "left": 0,
+            "sealed": 0,
+            "unopened": 0
+          }
+        },
+        "reconstruction": {
+          "isoTriangles": 121960,
+          "bodies": 1,
+          "droppedFragmentVolume": 29.112798677905563,
+          "droppedFragments": [
+            {
+              "stage": "organic",
+              "volume": 29.112798677905563,
+              "bboxMin": [
+                -2.454435377205607,
+                14.219253944426432,
+                638.1800819151846
+              ],
+              "bboxMax": [
+                2.4574972173728256,
+                17.841596550232186,
+                641.8644938120467
+              ],
+              "connectedInField": true
+            }
+          ],
+          "severedFragmentVolume": 29.112798677905563,
+          "triangles": 116816,
+          "volume": 34323.24087941441,
+          "watertight": true
+        }
+      }
+    ]
+  }
+]

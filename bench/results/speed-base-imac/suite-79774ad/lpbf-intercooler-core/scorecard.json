@@ -1,0 +1,104 @@
+[
+  {
+    "case": "lpbf-intercooler-core",
+    "kind": "heatExchanger",
+    "seconds": 18.162203073501587,
+    "checks": [
+      {
+        "check": "isolated",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "connected",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "watertight",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "mass",
+        "value": 131.79688193888106,
+        "op": "<=",
+        "limit": 140,
+        "pass": true
+      },
+      {
+        "check": "wallBetweenFluids",
+        "value": 1.00623060464859,
+        "op": ">=",
+        "limit": 0.9,
+        "pass": true
+      },
+      {
+        "check": "unbuildableCeiling",
+        "value": 2.2316376294739646,
+        "op": "<=",
+        "limit": 50,
+        "pass": true
+      },
+      {
+        "check": "trappedVolume",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 5,
+        "pass": true
+      },
+      {
+        "check": "effectiveness",
+        "value": 0.7939367391815506,
+        "op": ">=",
+        "limit": 0.7,
+        "pass": true
+      },
+      {
+        "check": "pressureDrop air",
+        "value": 8813.479176682202,
+        "op": "<=",
+        "limit": 20000,
+        "pass": true
+      },
+      {
+        "check": "pressureDrop coolant",
+        "value": 1230.6783466016766,
+        "op": "<=",
+        "limit": 2000,
+        "pass": true
+      },
+      {
+        "check": "seconds",
+        "value": 18.162203073501587,
+        "op": "<=",
+        "limit": 300,
+        "pass": true
+      }
+    ],
+    "pass": true,
+    "exchanger": {
+      "mass": 131.79688193888106,
+      "solidVolume": 49362.12806699666,
+      "minWallBetweenFluids": 1.00623060464859,
+      "internalFlatArea": 406.7910679672103,
+      "internalOverhangArea": 1592.409415084893,
+      "unbuildableCeiling": 2.2316376294739646,
+      "widestCeilingSpan": 6.58,
+      "trappedVolume": 0.0,
+      "effectiveness": 0.7939367391815506,
+      "duty": 529.9506605601418,
+      "pressureDrop": {
+        "air": 8813.479176682202,
+        "coolant": 1230.6783466016766
+      },
+      "cleanouts": 2
+    }
+  }
+]

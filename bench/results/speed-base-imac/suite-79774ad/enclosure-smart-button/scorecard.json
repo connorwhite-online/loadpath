@@ -1,0 +1,159 @@
+[
+  {
+    "case": "enclosure-smart-button",
+    "kind": "enclosure",
+    "tier": "full",
+    "checks": [
+      {
+        "check": "components placed",
+        "value": 4,
+        "op": ">=",
+        "limit": 4,
+        "pass": true
+      },
+      {
+        "check": "ways in blocked",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "ways in into the skin mm^3",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 0.05,
+        "pass": true
+      },
+      {
+        "check": "study lint errors",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "exterior untouched",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "watertight",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      },
+      {
+        "check": "keep-out intrusion mm^3",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "switch/feel/cooling targets",
+        "value": true,
+        "op": "==",
+        "limit": true,
+        "pass": true
+      }
+    ],
+    "placement": {
+      "cell": {
+        "centre": [
+          0.063,
+          13.521,
+          5.319
+        ],
+        "roomToSkin": 1.746,
+        "roomToParts": {
+          "board": 0.519,
+          "switch": 0.521,
+          "back": 1.719
+        },
+        "auto": true
+      },
+      "back": {
+        "centre": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "roomToSkin": null,
+        "roomToParts": {
+          "cell": 1.719
+        },
+        "auto": false
+      },
+      "switch": {
+        "centre": [
+          0.0,
+          0.0,
+          4.5
+        ],
+        "roomToSkin": 2.348,
+        "roomToParts": {
+          "cell": 0.521
+        },
+        "auto": false
+      },
+      "board": {
+        "centre": [
+          0.0,
+          0.0,
+          2.6
+        ],
+        "roomToSkin": null,
+        "roomToParts": {
+          "cell": 0.519
+        },
+        "auto": false
+      }
+    },
+    "assembly": {
+      "cell": [
+        {
+          "toward": "-y",
+          "length": 11.98
+        },
+        "-z"
+      ]
+    },
+    "warnings": [],
+    "steps": [
+      "Hold cell as it will sit, outside the -z side.",
+      "Bring it in toward +z.",
+      "Slide it 12 mm toward +y: it is home.",
+      "Fit back from outside."
+    ],
+    "parts": {
+      "whole": {
+        "mass": 6.02,
+        "exterior": {
+          "maxProud": 0.0,
+          "proudShare": 0.0,
+          "coverage": 1.0,
+          "maxGap": 0.0471,
+          "tolerance": 0.05,
+          "samples": 30515,
+          "untouched": true
+        },
+        "watertight": true,
+        "safetyFactor": 2.742163106566603,
+        "keepOutIntrusion": 0.0,
+        "designPasses": true,
+        "seconds": 230.7
+      }
+    },
+    "best": {
+      "mass": 6.02,
+      "placed": 4,
+      "blocked": []
+    },
+    "seconds": 431.45326113700867,
+    "pass": true
+  }
+]

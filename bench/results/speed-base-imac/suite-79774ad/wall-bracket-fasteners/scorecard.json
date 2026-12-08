@@ -1,0 +1,1191 @@
+[
+  {
+    "case": "wall-bracket-fasteners",
+    "seconds": 879.2644538879395,
+    "checks": [
+      {
+        "check": "massReduction",
+        "value": 0.9245874072602682,
+        "op": ">=",
+        "limit": 0.6,
+        "pass": true
+      },
+      {
+        "check": "safetyFactor",
+        "value": 2.8180956415926106,
+        "op": ">=",
+        "limit": 2.5,
+        "pass": true
+      },
+      {
+        "check": "deflection",
+        "value": 0.37225950855272616,
+        "op": "<=",
+        "limit": 1.5,
+        "pass": true
+      },
+      {
+        "check": "keepOutIntrusion",
+        "value": 2.8167572441173405e-15,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "preserveMissing",
+        "value": 0.0,
+        "op": "<=",
+        "limit": 1.0,
+        "pass": true
+      },
+      {
+        "check": "bodies",
+        "value": 1,
+        "op": "==",
+        "limit": 1,
+        "pass": true
+      },
+      {
+        "check": "member",
+        "value": 4.249347543328404,
+        "op": ">=",
+        "limit": 3.0,
+        "pass": true
+      },
+      {
+        "check": "closedBores",
+        "value": 0,
+        "op": "<=",
+        "limit": 0,
+        "pass": true
+      },
+      {
+        "check": "buckling",
+        "value": 6.265522540321082,
+        "op": ">=",
+        "limit": 2.5,
+        "pass": true
+      }
+    ],
+    "outcomes": 3,
+    "tier": "full",
+    "pareto": {
+      "points": 3,
+      "front": [
+        [
+          30.510366190617813,
+          2.4805148020931855
+        ],
+        [
+          31.78959185332464,
+          2.8180956415926106
+        ],
+        [
+          32.7289915375283,
+          2.9481516262863487
+        ]
+      ],
+      "solidMass": 421.54222124464945,
+      "target": 2.5,
+      "massAtTarget": 30.58420321656478,
+      "bracketed": true,
+      "hypervolume": 1.0932245965097618
+    },
+    "best": {
+      "volumeFraction": 0.027596640074856786,
+      "mass": 31.78959185332464,
+      "massReduction": 0.9245874072602682,
+      "safetyFactor": 2.8180956415926106,
+      "p5Member": 4.4,
+      "minMember": 3.519183588453085,
+      "creaseLength": 0.0,
+      "p5Thickness": 4.249347543328404,
+      "p1Thickness": 3.8250168691424906,
+      "deflection": 0.37225950855272616,
+      "iterations": 40,
+      "optimizerSeconds": 64.00553011894226,
+      "bucklingFactor": 6.265522540321082
+    },
+    "pass": true,
+    "methodChoice": {
+      "method": "constrained",
+      "stressUtilization": 0.3134987281938431,
+      "searchMass": 47.12780456605914,
+      "constrainedMass": 31.78959185332464,
+      "probe": true,
+      "probeOuter": true,
+      "reason": "stress utilization 0.31: constrained 31.8 g against search 47.1 g"
+    },
+    "process": {
+      "type": "fdm",
+      "inferred": true,
+      "overhangControl": false,
+      "buildDirection": "-z",
+      "supports": [
+        {
+          "region": "top-bore",
+          "fix": "yz"
+        },
+        {
+          "region": "bottom-bore",
+          "fix": "yz"
+        },
+        {
+          "shape": {
+            "type": "box",
+            "min": [
+              -1,
+              -16,
+              -101
+            ],
+            "max": [
+              0.3,
+              16,
+              1
+            ]
+          },
+          "fix": "x"
+        }
+      ]
+    },
+    "trace": [
+      {
+        "material": "pla",
+        "volumeFraction": 0.030312845560810847,
+        "mass": 32.7289915375283,
+        "massReduction": 0.9223589242356498,
+        "safetyFactor": 2.9481516262863487,
+        "voxelSafetyFactor": 2.3588684934123827,
+        "bucklingFactor": 7.33089159843729,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 2.9481516262863487,
+          "margin": 1.1792606505145395,
+          "voxelSafetyFactor": 2.3588684934123827,
+          "tetOverVoxel": 1.2498160175184239,
+          "elementSize": 2.0,
+          "contactBand": 4.0,
+          "nodes": 11451,
+          "elements": 45847,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches); printed PLA's is longer (Ahmed & Susmel 2018: 4.6 mm), so this is the conservative one",
+            "quality": "assumed",
+            "radius": 1.0,
+            "of": "mesh"
+          },
+          "seconds": 6.9624810218811035,
+          "cases": [
+            {
+              "name": "shelf",
+              "peakStress": 4.274743673227283,
+              "peakAt": [
+                4.300000000000001,
+                -3.3603357160493266,
+                -0.3086970578709093
+              ],
+              "deflection": 0.36530547444336414,
+              "maxDisplacement": 0.6507193770904964
+            },
+            {
+              "name": "preload",
+              "peakStress": 0.5223845386833357,
+              "peakAt": [
+                4.531358431983111,
+                3.468641568016889,
+                -76.4286222157433
+              ],
+              "deflection": 0.0076565921722668165,
+              "maxDisplacement": 0.033538010397467954
+            }
+          ]
+        },
+        "minMember": 3.519183588453085,
+        "analysis": {
+          "pitch": 0.8,
+          "contactBand": 4.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 1.3877787807814457e-17,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "top-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "top-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 4398.955555442468,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "top-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "top-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          },
+          {
+            "id": "bottom-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "bottom-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "shelf",
+              "utilization": 0.4239320686137028,
+              "limitedBy": "layer bond",
+              "heldHours": 57634.07321307237,
+              "cycles": 709.4152319578228,
+              "maxTemperature": 57.200849142328714,
+              "declared": {}
+            },
+            {
+              "name": "preload",
+              "utilization": 0.03650890343271524,
+              "limitedBy": "layer bond",
+              "heldHours": null,
+              "cycles": 510313029.47366047,
+              "maxTemperature": 65.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.1,
+            "fatigueSlope": 5.5,
+            "creepRatio": 0.3,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "shelf",
+            "preload"
+          ],
+          "heldHours": 57634.07321307237,
+          "cycles": 709.4152319578228,
+          "maxTemperature": 57.200849142328714,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.39827887519494265,
+              "staticSafetyFactor": 2.5108035155280013,
+              "met": false,
+              "stressTo": 0.9394874902890727
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.26204090466999763,
+              "staticSafetyFactor": 3.8161980903681982,
+              "met": false,
+              "stressTo": 0.6181200340113351
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.17240541740171794,
+              "staticSafetyFactor": 5.800281772294444,
+              "met": false,
+              "stressTo": 0.4066817072025234
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.11343125221954627,
+              "staticSafetyFactor": 8.815912549960212,
+              "met": false,
+              "stressTo": 0.2675694070290011
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.9571099226110227
+            }
+          ],
+          "note": "shelf, preload: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 6.6 years; applied about 7.1e+02 times; up to about 57 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.2,
+          "compressionSource": "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers; printed parts taken at the low end",
+          "compressionQuality": "assumed",
+          "bond": {
+            "criterion": "tension and shear on the layer plane, quadratic",
+            "tensile": 0.3333333333333333,
+            "shear": 0.19245008972987526,
+            "shearQuality": "assumed",
+            "shearSource": "the bond taken as much weaker in shear as in tension: interlayer / sqrt(3) of the in-plane tensile strength"
+          }
+        },
+        "print": {
+          "pitch": 0.6042957166760972,
+          "height": 91.94694541958162,
+          "volume": 26394.348014135725,
+          "buildDirection": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "supportArea": 10.22485276940618,
+          "supportVolume": 432.518431253712,
+          "islands": 0,
+          "islandArea": 0.0,
+          "bridges": 0,
+          "bridgedArea": 0.0,
+          "maxBridgeSpan": 0.0,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 3421.3087713059467,
+            "contactFraction": 3.8593868406811365,
+            "feet": 1,
+            "smallestFoot": 3421.3087713059467,
+            "comMargin": 14.697548167926307,
+            "comMarginUnsupported": 14.697548167926307,
+            "baseWidth": 30.214785833804864,
+            "aspect": 3.0431109432756487,
+            "footprint": [
+              120.0,
+              30.0
+            ]
+          },
+          "warnings": [
+            "needs build supports under 10 mm^2 of downward faces (433 mm^3 of support; spans over 15 mm count as unbridgeable, set process.bridgeSpan for your printer): reorient, chamfer the overhangs, or accept the supports"
+          ]
+        },
+        "warnings": [],
+        "margin": 1.1792606505145395,
+        "passes": true,
+        "start": null,
+        "alternative": null,
+        "optimizer": {
+          "iterations": 79,
+          "converged": true,
+          "seconds": 124.02948188781738,
+          "achievedVolumeFraction": 0.030312845560810847,
+          "method": "constrained",
+          "limits": {
+            "stress": 17.73913043478261,
+            "deflection": null,
+            "buckling": 3.0
+          },
+          "bucklingFactor": 6.1839854667238665
+        },
+        "reconstruction": {
+          "isoTriangles": 143240,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 87746,
+          "volume": 26394.348014135725,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pla",
+        "volumeFraction": 0.027596640074856786,
+        "mass": 31.78959185332464,
+        "massReduction": 0.9245874072602682,
+        "safetyFactor": 2.8180956415926106,
+        "voxelSafetyFactor": 2.430460160131553,
+        "bucklingFactor": 6.265522540321082,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 2.8180956415926106,
+          "margin": 1.1272382566370442,
+          "voxelSafetyFactor": 2.430460160131553,
+          "tetOverVoxel": 1.1594905721228017,
+          "elementSize": 2.0,
+          "contactBand": 4.0,
+          "nodes": 11171,
+          "elements": 44521,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches); printed PLA's is longer (Ahmed & Susmel 2018: 4.6 mm), so this is the conservative one",
+            "quality": "assumed",
+            "radius": 1.0,
+            "of": "mesh"
+          },
+          "seconds": 5.599033832550049,
+          "cases": [
+            {
+              "name": "shelf",
+              "peakStress": 4.913481066883989,
+              "peakAt": [
+                4.300000000000001,
+                -0.3000000000000004,
+                0.0
+              ],
+              "deflection": 0.37225950855272616,
+              "maxDisplacement": 0.6520377249085177
+            },
+            {
+              "name": "preload",
+              "peakStress": 0.520383026958594,
+              "peakAt": [
+                4.590649783632102,
+                3.4093502163678973,
+                -76.40724767610676
+              ],
+              "deflection": 0.0076150397453691315,
+              "maxDisplacement": 0.03225991866236299
+            }
+          ]
+        },
+        "minMember": 3.519183588453085,
+        "analysis": {
+          "pitch": 0.8,
+          "contactBand": 4.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": 2.8167572441173405e-15,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "top-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "top-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 4407.721181035911,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "top-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "top-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          },
+          {
+            "id": "bottom-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "bottom-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          }
+        ],
+        "rounds": [
+          {
+            "at": [
+              4.0,
+              3.2,
+              0.03
+            ],
+            "radius": 8.07
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "shelf",
+              "utilization": 0.4114447199767608,
+              "limitedBy": "layer bond",
+              "heldHours": 76833.88623564904,
+              "cycles": 836.2127435113434,
+              "maxTemperature": 57.35694100029049,
+              "declared": {}
+            },
+            {
+              "name": "preload",
+              "utilization": 0.03438839739586198,
+              "limitedBy": "layer bond",
+              "heldHours": null,
+              "cycles": 709192841.1185832,
+              "maxTemperature": 65.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.1,
+            "fatigueSlope": 5.5,
+            "creepRatio": 0.3,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "shelf",
+            "preload"
+          ],
+          "heldHours": 76833.88623564904,
+          "cycles": 836.2127435113434,
+          "maxTemperature": 57.35694100029049,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.39827887519494265,
+              "staticSafetyFactor": 2.5108035155280013,
+              "met": false,
+              "stressTo": 0.9680009387833151
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.26204090466999763,
+              "staticSafetyFactor": 3.8161980903681982,
+              "met": false,
+              "stressTo": 0.6368799791252594
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.17240541740171794,
+              "staticSafetyFactor": 5.800281772294444,
+              "met": false,
+              "stressTo": 0.4190244983857266
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.11343125221954627,
+              "staticSafetyFactor": 8.815912549960212,
+              "met": false,
+              "stressTo": 0.275690139433441
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.9861582119855843
+            }
+          ],
+          "note": "shelf, preload: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 8.8 years; applied about 8.4e+02 times; up to about 57 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.2,
+          "compressionSource": "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers; printed parts taken at the low end",
+          "compressionQuality": "assumed",
+          "bond": {
+            "criterion": "tension and shear on the layer plane, quadratic",
+            "tensile": 0.3333333333333333,
+            "shear": 0.19245008972987526,
+            "shearQuality": "assumed",
+            "shearSource": "the bond taken as much weaker in shear as in tension: interlayer / sqrt(3) of the in-plane tensile strength"
+          }
+        },
+        "print": {
+          "pitch": 0.6042950314553966,
+          "height": 91.94663263954442,
+          "volume": 25636.767623648902,
+          "buildDirection": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "supportArea": 8.398967155958612,
+          "supportVolume": 355.2817885191997,
+          "islands": 0,
+          "islandArea": 0.0,
+          "bridges": 0,
+          "bridgedArea": 0.0,
+          "maxBridgeSpan": 0.0,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 3431.160669451614,
+            "contactFraction": 3.9463797786968113,
+            "feet": 1,
+            "smallestFoot": 3431.160669451614,
+            "comMargin": 14.697944830089037,
+            "comMarginUnsupported": 14.697944830089037,
+            "baseWidth": 30.21475157276984,
+            "aspect": 3.0431040420139888,
+            "footprint": [
+              120.0,
+              30.0
+            ]
+          },
+          "warnings": [
+            "needs build supports under 8 mm^2 of downward faces (355 mm^3 of support; spans over 15 mm count as unbridgeable, set process.bridgeSpan for your printer): reorient, chamfer the overhangs, or accept the supports"
+          ]
+        },
+        "warnings": [],
+        "margin": 1.1272382566370442,
+        "passes": true,
+        "start": null,
+        "alternative": null,
+        "optimizer": {
+          "iterations": 40,
+          "converged": true,
+          "seconds": 64.00553011894226,
+          "achievedVolumeFraction": 0.027596640074856786,
+          "method": "constrained",
+          "limits": {
+            "stress": 19.26359019588201,
+            "deflection": null,
+            "buckling": 1.9419890090469298
+          },
+          "bucklingFactor": 4.544108707112424
+        },
+        "reconstruction": {
+          "isoTriangles": 141772,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 85632,
+          "volume": 25636.767623648902,
+          "watertight": true
+        }
+      },
+      {
+        "material": "pla",
+        "volumeFraction": 0.024036243798572682,
+        "mass": 30.510366190617813,
+        "massReduction": 0.9276220396131789,
+        "safetyFactor": 2.4805148020931855,
+        "voxelSafetyFactor": 2.153474651822643,
+        "bucklingFactor": 5.20255533148046,
+        "confirm": {
+          "method": "tet",
+          "safetyFactor": 2.4805148020931855,
+          "margin": 0.9922059208372742,
+          "voxelSafetyFactor": 2.153474651822643,
+          "tetOverVoxel": 1.1518662641298074,
+          "elementSize": 2.0,
+          "contactBand": 4.0,
+          "nodes": 10841,
+          "elements": 42900,
+          "stressReading": {
+            "materialLength": 0.86,
+            "source": "Avanzini, Tomasoni, Xu, Berto & Razavi, Eng. Fract. Mech. 303 (2024) 110118: notched and cracked MJF PA 12 breaks when the strain energy averaged over a control volume of radius 0.86 mm round the notch reaches the plain material's (1.33 mm from K_Ic = 101 MPa mm^0.5 and the tensile strength; 0.86 mm fitted to the sharp notches); printed PLA's is longer (Ahmed & Susmel 2018: 4.6 mm), so this is the conservative one",
+            "quality": "assumed",
+            "radius": 1.0,
+            "of": "mesh"
+          },
+          "seconds": 5.3623669147491455,
+          "cases": [
+            {
+              "name": "shelf",
+              "peakStress": 6.194984225664504,
+              "peakAt": [
+                4.300000000000001,
+                0.3000000000000004,
+                -0.12965985803492464
+              ],
+              "deflection": 0.4104827568462702,
+              "maxDisplacement": 0.7077914553142879
+            },
+            {
+              "name": "preload",
+              "peakStress": 0.5528829812101305,
+              "peakAt": [
+                4.782638601176017,
+                -3.217361398823983,
+                -76.33991767606062
+              ],
+              "deflection": 0.0076259767784383845,
+              "maxDisplacement": 0.032177427473788295
+            }
+          ]
+        },
+        "minMember": 3.519183588453085,
+        "analysis": {
+          "pitch": 0.8,
+          "contactBand": 4.0
+        },
+        "overhangArea": null,
+        "keepOutIntrusion": -8.238852308717348e-16,
+        "preserveMissing": 0.0,
+        "drawn": {
+          "regions": [
+            {
+              "id": "top-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "top-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-seat",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            },
+            {
+              "id": "bottom-face",
+              "volume": 120.753,
+              "missing": 0.0,
+              "missingShare": 0.0,
+              "ok": true
+            }
+          ],
+          "ok": true
+        },
+        "bodies": 1,
+        "boundaryCutArea": 4373.913079013973,
+        "sound": {
+          "ok": true,
+          "nonManifoldEdges": 0,
+          "crossingFaces": 0,
+          "selfCrossings": 0,
+          "openLoops": 0
+        },
+        "fits": [
+          {
+            "id": "top-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "top-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          },
+          {
+            "id": "bottom-bore",
+            "fit": "normal",
+            "standard": "ISO 273 medium",
+            "mate": 5.0,
+            "drawn": 5.5,
+            "window": [
+              5.3,
+              5.8
+            ],
+            "target": 5.5,
+            "process": "fdm",
+            "size": "M5",
+            "bias": -0.35,
+            "tolerance": 0.111,
+            "orientation": "across",
+            "verdictAsBuilt": "holds",
+            "finish": "as-built",
+            "designed": 5.775,
+            "measured": 5.7711,
+            "walled": true,
+            "walledSlices": 19,
+            "asBuilt": [
+              5.31,
+              5.532
+            ],
+            "clearanceAsBuilt": [
+              0.31,
+              0.532
+            ],
+            "verdict": "holds",
+            "instruction": "bottom-bore (normal, mate 5.00 mm): prints to fit as drawn (5.78 mm in the file)"
+          }
+        ],
+        "rounds": [
+          {
+            "at": [
+              4.0,
+              0.8,
+              0.03
+            ],
+            "radius": 6.93
+          }
+        ],
+        "serviceEnvelope": {
+          "cases": [
+            {
+              "name": "shelf",
+              "utilization": 0.46436580953187767,
+              "limitedBy": "layer bond",
+              "heldHours": 22716.525397782905,
+              "cycles": 429.8319542380372,
+              "maxTemperature": 56.69542738085153,
+              "declared": {}
+            },
+            {
+              "name": "preload",
+              "utilization": 0.03660029365868308,
+              "limitedBy": "layer bond",
+              "heldHours": null,
+              "cycles": 503343959.44298375,
+              "maxTemperature": 65.0,
+              "declared": {}
+            }
+          ],
+          "data": {
+            "fatigueStrength": 0.1,
+            "fatigueSlope": 5.5,
+            "creepRatio": 0.3,
+            "creepExponent": 0.2,
+            "rupturePerDecade": 0.1,
+            "source": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+            "quality": "measured"
+          },
+          "undeclared": [
+            "shelf",
+            "preload"
+          ],
+          "heldHours": 22716.525397782905,
+          "cycles": 429.8319542380372,
+          "maxTemperature": 56.69542738085153,
+          "trade": [
+            {
+              "cycles": 1000.0,
+              "allowed": 0.39827887519494265,
+              "staticSafetyFactor": 2.5108035155280013,
+              "met": false,
+              "stressTo": 0.857683462088743
+            },
+            {
+              "cycles": 10000.0,
+              "allowed": 0.26204090466999763,
+              "staticSafetyFactor": 3.8161980903681982,
+              "met": false,
+              "stressTo": 0.5642984459475135
+            },
+            {
+              "cycles": 100000.0,
+              "allowed": 0.17240541740171794,
+              "staticSafetyFactor": 5.800281772294444,
+              "met": false,
+              "stressTo": 0.371270696211502
+            },
+            {
+              "cycles": 1000000.0,
+              "allowed": 0.11343125221954627,
+              "staticSafetyFactor": 8.815912549960212,
+              "met": false,
+              "stressTo": 0.2442713263792938
+            },
+            {
+              "hours": 720.0,
+              "label": "a month",
+              "allowed": 0.6142667503568731,
+              "staticSafetyFactor": 1.6279572342455877,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 8760.0,
+              "label": "a year",
+              "allowed": 0.5057495893831918,
+              "staticSafetyFactor": 1.9772630981660155,
+              "met": true,
+              "stressTo": 1.0
+            },
+            {
+              "hours": 87600.0,
+              "label": "ten years",
+              "allowed": 0.40574958938319183,
+              "staticSafetyFactor": 2.4645742747889643,
+              "met": false,
+              "stressTo": 0.8737714557241494
+            }
+          ],
+          "note": "shelf, preload: no duration or repeat count given, so checked as applied once, briefly, at room temperature. As delivered the material data puts the limits at: held about 2.6 years; applied about 4.3e+02 times; up to about 57 C (each alone, at a safety factor of 1; measured data). Give the case `hours`, `cycles` or `temperature` to design for its real service; serviceEnvelope.trade lists what each life costs."
+        },
+        "failure": {
+          "criterion": "pressure-modified von Mises",
+          "compressionRatio": 1.2,
+          "compressionSource": "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers; printed parts taken at the low end",
+          "compressionQuality": "assumed",
+          "bond": {
+            "criterion": "tension and shear on the layer plane, quadratic",
+            "tensile": 0.3333333333333333,
+            "shear": 0.19245008972987526,
+            "shearQuality": "assumed",
+            "shearSource": "the bond taken as much weaker in shear as in tension: interlayer / sqrt(3) of the in-plane tensile strength"
+          }
+        },
+        "print": {
+          "pitch": 0.6042950331002201,
+          "height": 91.9466333903498,
+          "volume": 24605.134024691783,
+          "buildDirection": [
+            0.0,
+            0.0,
+            -1.0
+          ],
+          "supportArea": 10.590002123858289,
+          "supportVolume": 447.9639978777842,
+          "islands": 0,
+          "islandArea": 0.0,
+          "bridges": 0,
+          "bridgedArea": 0.0,
+          "maxBridgeSpan": 0.0,
+          "supportFree": false,
+          "trappedSupportArea": 0.0,
+          "sealedVoidVolume": 0.0,
+          "bed": {
+            "contactArea": 3393.9130944530666,
+            "contactFraction": 4.011901183655093,
+            "feet": 1,
+            "smallestFoot": 3393.9130944530666,
+            "comMargin": 14.69761203163651,
+            "comMarginUnsupported": 14.69761203163651,
+            "baseWidth": 30.214751655011014,
+            "aspect": 3.0431040585799676,
+            "footprint": [
+              120.0,
+              30.0
+            ]
+          },
+          "warnings": [
+            "needs build supports under 11 mm^2 of downward faces (448 mm^3 of support; spans over 15 mm count as unbridgeable, set process.bridgeSpan for your printer): reorient, chamfer the overhangs, or accept the supports"
+          ]
+        },
+        "warnings": [],
+        "margin": 0.9922059208372742,
+        "passes": false,
+        "start": null,
+        "alternative": null,
+        "optimizer": {
+          "iterations": 55,
+          "converged": true,
+          "seconds": 65.22577619552612,
+          "achievedVolumeFraction": 0.024036243798572682,
+          "method": "constrained",
+          "limits": {
+            "stress": 21.55484988122698,
+            "deflection": null,
+            "buckling": 1.492171527272392
+          },
+          "bucklingFactor": 3.832370060031864
+        },
+        "reconstruction": {
+          "isoTriangles": 139536,
+          "bodies": 1,
+          "droppedFragmentVolume": 0.0,
+          "triangles": 83682,
+          "volume": 24605.134024691783,
+          "watertight": true
+        }
+      }
+    ]
+  }
+]
