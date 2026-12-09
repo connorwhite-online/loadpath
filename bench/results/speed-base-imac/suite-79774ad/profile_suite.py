@@ -100,6 +100,9 @@ def reach_children():
         if isinstance(args, list) and len(args) > 2 and args[1] == "-c" and "loadpath.enclosure" in args[2]:
             pre = f"import sys; sys.path.insert(0, {here!r}); import profile_suite as P; P.install(); P.reach_children(); "
             args = [args[0], "-c", pre + args[2], *args[3:]]
+        elif isinstance(args, list) and args[1:3] == ["-m", "loadpath"]:
+            pre = f"import sys, runpy; sys.path.insert(0, {here!r}); import profile_suite as P; P.install(); P.reach_children(); "
+            args = [args[0], "-c", pre + "runpy.run_module('loadpath', run_name='__main__', alter_sys=True)", *args[3:]]
         init(self, args, *a, **k)
 
     subprocess.Popen.__init__ = patched

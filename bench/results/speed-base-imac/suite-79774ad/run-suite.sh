@@ -20,6 +20,6 @@ for c in ${CASES:?}; do
   wait $t; code=$?
   kill $w 2>/dev/null
   echo "end $(date -u +%FT%TZ) epoch $(date +%s) exit $code" >> "$C/info"
-  bash "$D/push.sh" >> "$D/push.log" 2>&1
+  bash "$D/push.sh" "$SHA" >> "$D/push.log" 2>&1
 done
 echo done > "$OUT/DONE2"
