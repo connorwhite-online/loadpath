@@ -1822,6 +1822,39 @@ def _peak_reading(read, stiff, u, moduli, eps, ratio, body, g_node=None) -> floa
     return float(np.max(np.where(body, vm, 0.0))) if body.any() else float(vm.max())
 
 
+def _solve_seated(study, g, nu, moduli, rhs, layout=None, spreads=None):
+    """`_solve_grid` for a grid whose supports include seats (supports[].push, pushseat.py): their
+    forces are solved with the cases, on springs that hold the seat for the solves and are taken out
+    again; bearing rings (insert.py) are solved with them as one contact. Returns (stiffness,
+    displacements, per-direction cases of a force of unknown direction)."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import scipy.sparse as _sp
+
+    from . import pushseat
+
+    mat = study.material
+    hm, bc = g.hm, g.bc
+    ps = pushseat.patches(bc.seats, hm.node_xyz, hm.n_dof)
+    ks, held = pushseat.hold(ps, hm.node_xyz, g.pitch)
+    sprung = held if bc.springs is None else (bc.springs + held).tocsr()
+    gs = SimpleNamespace(**{**vars(g), "bc": replace(bc, springs=sprung),
+                            "lowrank": (bc.springs, _sp.vstack([_sp.csr_matrix(p) for p in ps]).tocsr(), ks)})
+    # one matrix for the cases, the patches and the patches cut finer: factored once
+    memo = {}
+    ringset = None
+    if bc.inserts and layout is not None:
+        from .insert import Rings
+
+        ringset = Rings(bc.inserts, hm.node_xyz, hm.n_dof)
+    stiff, us, _, cases = pushseat.solve_cases(
+        lambda r: _solve_grid(study, gs, nu, moduli, r, memo), rhs, ps, mat.E * ks,
+        xyz=hm.node_xyz, layout=layout, spreads=spreads if layout is not None else None, rings=ringset,
+        pushed=rhs if ringset is not None else None)
+    return stiff, us, cases
+
+
 def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min_pitch: float | None = None,
                         contact_band: float | None = None, cut_cells: bool | None = None) -> list[dict]:
     """The across-layer bond check verify_part makes for the study's own
@@ -1899,7 +1932,12 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
                 c0 = g.cg
                 cg = CutGrid(c0._fine, c0.n, c0.origin, c0.pitch, nu).restrict(g.keep_el)
                 gg = SimpleNamespace(**{**vars(g), "cg": cg})
-            solved[key] = _solve_grid(study, gg, nu, mat.E, rhs)
+            if bc.seats:
+                # seats only push: their contact is solved with the cases (as verify_part does), not
+                # read as a linear support that is not there
+                solved[key] = _solve_seated(study, gg, nu, mat.E, rhs, layout, spreads)[:2]
+            else:
+                solved[key] = _solve_grid(study, gg, nu, mat.E, rhs)
         stiff, disp = solved[key]
         cases, worst = [], 0.0
         for ci, case in enumerate(study.load_cases):
@@ -2315,35 +2353,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
 
     def solve(moduli, rhs, layout=None, into=None):
         if bc.seats:
-            # supports that only push (pushseat.py): their forces are solved with the cases,
-            # on springs that hold the seat for the solves and are taken out again
-            from dataclasses import replace
-            from types import SimpleNamespace
-
-            from . import pushseat
-
-            ps = pushseat.patches(bc.seats, hm.node_xyz, hm.n_dof)
-            ks, held = pushseat.hold(ps, hm.node_xyz, g.pitch)
-            sprung = held if bc.springs is None else (bc.springs + held).tocsr()
-            import scipy.sparse as _sp
-
-            gs = SimpleNamespace(**{**vars(g), "bc": replace(bc, springs=sprung),
-                                    "lowrank": (bc.springs, _sp.vstack([_sp.csr_matrix(p) for p in ps]).tocsr(), ks)})
-            # one matrix for the cases, the patches and the patches cut finer: factored once
-            memo = {}
-            # bearing loads through a rigid ring (insert.py) solved with the
-            # seats as one contact (insert.SeatedRings), per direction for a
-            # force of unknown direction; the cases' right-hand sides take the
-            # ring's pressures in place, for what reads them after
-            ringset = None
-            if bc.inserts and layout is not None:
-                from .insert import Rings
-
-                ringset = Rings(bc.inserts, hm.node_xyz, hm.n_dof)
-            stiff, us, _, cases = pushseat.solve_cases(
-                lambda r: _solve_grid(study, gs, study.elastic(mat), moduli, r, memo), rhs, ps, mat.E * ks,
-                xyz=hm.node_xyz, layout=layout, spreads=spreads if layout is not None else None, rings=ringset,
-                pushed=rhs if ringset is not None else None)
+            stiff, us, cases = _solve_seated(study, g, study.elastic(mat), moduli, rhs, layout,
+                                             spreads if layout is not None else None)
             if into is not None:
                 into.clear()
                 into.update(cases)

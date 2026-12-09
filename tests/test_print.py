@@ -233,6 +233,30 @@ def test_rank_orientations_reads_interlayer_tension():
     assert rows[0]["direction"] == "+z"
 
 
+def test_rank_orientations_reads_a_seated_part_as_verify_does():
+    """A support that only pushes (supports[].push) is a contact solved with the cases: orient's
+    across-layer reading used to solve it as no support at all (a bolted bracket read 13.9 MPa
+    across the layers for a part verify read well under half that)."""
+    from loadpath.domain import choose_pitch
+    from loadpath.orient import rank_orientations
+    from loadpath.verify import verify_part
+
+    study = study_from_dict({
+        "designSpace": {"type": "box", "min": [0, 0, 0], "max": [60, 10, 10]},
+        "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.1, 11, 11]}, "push": "+x"},
+                     {"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.1, 11, 11]}, "fix": "yz"}],
+        "loadCases": [{"name": "press", "loads": [{"shape": {"type": "box", "min": [59.9, -1, -1],
+                                                             "max": [61, 11, 11]}, "force": [-40, 0, 0]}]}],
+        "material": "petg", "process": {"type": "fdm", "buildDirection": "+y"}, "goal": {"safetyFactor": 2}})
+    mesh = _box((0, 0, 0), (60, 10, 10))
+    design = choose_pitch(study)
+    rep = verify_part(study, mesh, max_cells=6000, min_pitch=0.5 * design, contact_band=design, refine=0)
+    want = max(c["interlayerStress"] for c in rep["cases"])
+    rows = rank_orientations(mesh, study, candidates=["+y"], stress_cells=6000)
+    got = rows[0]["interlayerStress"]
+    assert want > 0 and abs(got - want) <= 1e-6 * want, (got, want)
+
+
 def test_rank_orientations_reads_what_verify_reads():
     """orient's across-layer reading for the direction a part was verified
     in is verify's own (same grid, cut cells, contact band, layered
