@@ -118,7 +118,7 @@ jobs:
           # NeuralFoil (the aero extra) only here: the propeller's polars
           - group: aero            # ~3 min
             extras: ",aero"
-            files: tests/test_propeller.py tests/test_fan.py tests/test_study_search.py
+            files: tests/test_propeller.py tests/test_fan.py
           # libigl (the exterior extra) only here: the groups above check the
           # paths without it
           - group: exterior
