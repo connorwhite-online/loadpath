@@ -271,7 +271,7 @@ report makes with numbers. The study is written by `loadpath handoff` from
 the product's CAD alone.
 It runs in the eval suite as `touch-mic-pad`. ([docs/SWITCH.md](SWITCH.md))
 
-<img src="images/switch/touch-mic-forces.png" width="760">
+<img src="images/capabilities/touch-pad.jpg" width="760">
 
 **Designed for feel.** Beyond the click: how much a grip gives, how hard a
 fall hits what is inside, and how much handling noise reaches a microphone
@@ -284,7 +284,7 @@ from 500 Hz up reaches it at under a third, and a 20 N grip gives 0.37 mm,
 all read on the delivered mesh's own cut cells, modes included.
 ([docs/FEEL.md](FEEL.md))
 
-<img src="images/feel/mic-body-sections.png" width="760">
+<img src="images/capabilities/mic-cradle.jpg" width="760">
 
 **Soft here, firm there.** A designer marks places on the surfacing and how
 each should feel under a fingertip, and how distinct they must be. On a
@@ -296,7 +296,7 @@ minimum wall, and growing posts and buttresses that hold the rim up
 without touching the pad. All 67 presses were read on the delivered
 mesh. ([docs/FEEL.md](FEEL.md#touch-zones-pliable-here-firm-there))
 
-<img src="images/feel/soft-top.png" width="760">
+<img src="images/capabilities/soft-top.jpg" width="760">
 
 **Designed around the heat.** A processor has a temperature it must stay
 under, a battery a lower one, and the surface a hand holds a touch limit
@@ -305,13 +305,16 @@ watts and limit and designs the interior to meet all of them with the least
 material, together with any feel target. A generic 120 x 64 x 16 mm
 handheld in MJF PA 12 with a 1.5 W processor: bare, the processor reads
 93 C and the skin over it 51 C; designed on 0.7 mm cells, pads off the
-chips spread into a thin liner under the skin over the board, 43.5 g in
-all, and the delivered mesh reads 65 C and 48.0 C. A `cycle` designs for
+chips spread into a thin liner under the skin over the board, 44.3 g in
+all. The delivered mesh reads the processor at 62-64 C and the skin hot
+spot at 48.0 C on a 0.49 mm read and 48.5 C on a finer 0.35 mm one, so it
+misses the 48 C limit by half a degree at the finer read (the image shows
+that one). A `cycle` designs for
 how it is used (an idle, a five-minute burst at twice the power) instead
 of a steady load.
 ([docs/COOLING.md](COOLING.md))
 
-<img src="images/cooling/handheld-sections.png" width="760">
+<img src="images/capabilities/handheld.jpg" width="760">
 
 ## How much to trust it
 
