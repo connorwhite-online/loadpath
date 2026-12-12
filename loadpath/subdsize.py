@@ -62,7 +62,9 @@ def size_field(mesh, tol, ripple, hmax=None, grade=GRADE):
     from .surfacequality import mesh_curvature
 
     k = np.maximum(np.abs(mesh_curvature(mesh)["max"]), 1e-12)
-    h = np.minimum((384.0 * 0.9 * tol / k ** 3) ** 0.25, span_angle(ripple) / k)
+    h = (384.0 * 0.9 * tol / k ** 3) ** 0.25
+    if ripple:
+        h = np.minimum(h, span_angle(ripple) / k)
     h = np.minimum(h, np.sqrt(float(mesh.area) / 96.0) if hmax is None else hmax)
     return graded(mesh, h, grade)
 
