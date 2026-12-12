@@ -223,7 +223,8 @@ def curvature_variation(H, C=None, X=None):
 
 # ------------------------------------------------------------------ exact curvature variation
 
-_GAUSS = 0.5 + np.array([-0.5, 0.5]) / np.sqrt(3.0)       # two-point Gauss rule on [0, 1]
+_GAUSS = {1: np.array([0.5]), 2: 0.5 + np.array([-0.5, 0.5]) / np.sqrt(3.0)}       # Gauss rules on [0, 1]
+ORDER = 1      # midpoint of each fine span (sixteen a cage face at level 2); two-point Gauss moves the energy of a fitted mouse by 1.3%
 _DERIVS = ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3))
 
 
@@ -283,31 +284,50 @@ class _Exact:
     derivative of the second fundamental form in an orthonormal frame,
     the residual whose square is the curvature-variation energy."""
 
-    def __init__(self, H):
+    def __init__(self, H, order=ORDER):
         sp = _sp()
         c = H.fine
         self.faces, S = _stencils(c)
         k = len(S)
-        uu, vv = np.meshgrid(_GAUSS, _GAUSS, indexing="ij")
+        nodes = _GAUSS[order]
+        uu, vv = np.meshgrid(nodes, nodes, indexing="ij")
         uu, vv = uu.ravel(), vv.ravel()
         g = len(uu)
-        self.n_pts = k * g
+        self.n_pts, self.n = k * g, H.Pm.shape[1]
         self.face_of = np.repeat(self.faces, g)
         rows = np.repeat(np.arange(k * g), 16)
         cols = np.repeat(S, g, axis=0).ravel()
-        self.B = {}
-        for du, dv in ((0, 0),) + _DERIVS:
+        B = []
+        for du, dv in _DERIVS:
             w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
             Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, c.n))
-            self.B[(du, dv)] = (Bf @ H.Pm).tocsr()
+            B.append((Bf @ H.Pm).tocoo())
+        # every point's control points once (a regular face away from a star point has sixteen) and its
+        # nine derivative stencils on them, dense: a point's rows of the Jacobian are one small product
+        U = sp.csr_matrix((np.ones(sum(len(b.data) for b in B)), (np.concatenate([b.row for b in B]),
+                                                                 np.concatenate([b.col for b in B]))),
+                          shape=(k * g, self.n))
+        U.sum_duplicates()
+        U.sort_indices()
+        count = np.diff(U.indptr)
+        m = int(count.max()) if k else 0
+        slot = np.arange(U.nnz) - np.repeat(U.indptr[:-1], count)
+        row = np.repeat(np.arange(k * g), count)
+        self.cols = np.zeros((k * g, m), np.int64)
+        self.cols[row, slot] = U.indices
+        key = row * self.n + U.indices
+        self.W = np.zeros((k * g, len(_DERIVS), m))
+        for d, b in enumerate(B):
+            at = np.searchsorted(key, b.row.astype(np.int64) * self.n + b.col)
+            np.add.at(self.W[:, d, :], (row[at], slot[at]), b.data)
         self.w = np.full(k * g, 1.0 / g)
 
     def derivs(self, C):
-        return np.stack([self.B[d] @ C for d in _DERIVS], 1)          # (p, 9, 3)
+        return np.einsum("pdj,pjx->pdx", self.W, C[self.cols])          # (p, 9, 3)
 
     @staticmethod
     def _dot(a, b):
-        return (a * b).sum(-1)
+        return np.einsum("ij,ij->i", a, b)
 
     def tensor(self, D):
         """(the four independent components of grad A in an orthonormal
@@ -369,22 +389,23 @@ class _Exact:
         r0 = self.residual(D, energy, qw)
         p, K = r0.shape
         h = 1e-30
-        blocks = [None, None, None]
+        dr = np.empty((p, K, len(_DERIVS), 3))
         Dc = D.astype(complex)
         for x in range(3):
-            acc = None
-            for d, key in enumerate(_DERIVS):
+            for d in range(len(_DERIVS)):
                 Dc[:, d, x] += 1j * h
-                dr = self.residual(Dc, energy, qw).imag / h            # (p, K)
+                dr[:, :, d, x] = self.residual(Dc, energy, qw).imag / h
                 Dc[:, d, x] -= 1j * h
-                Bd = self.B[key]
-                for kk in range(K):
-                    term = sp.diags(dr[:, kk]) @ Bd
-                    if acc is None:
-                        acc = [None] * K
-                    acc[kk] = term if acc[kk] is None else acc[kk] + term
-            blocks[x] = sp.vstack(acc)
-        return r0.T.ravel(), sp.hstack(blocks).tocsr()
+        Jv = np.einsum("pkdx,pdj->kpxj", dr, self.W)                  # row k p + point, column x n + control point
+        m = self.cols.shape[1]
+        rows = np.broadcast_to((np.arange(K)[:, None] * p + np.arange(p))[:, :, None, None], Jv.shape)
+        cols = np.broadcast_to(np.arange(3)[None, None, :, None] * self.n + self.cols[None, :, None, :], Jv.shape)
+        J = sp.csr_matrix((Jv.ravel(), (rows.ravel(), cols.ravel())), shape=(K * p, 3 * self.n))
+        return r0.T.ravel(), J
+
+    def energy(self, C, energy="variation", qw=None):
+        """The energy itself at C (with `qw`: the reweighted one a round minimises)."""
+        return float((self.residual(self.derivs(C), energy, qw) ** 2).sum())
 
     def measures(self, C):
         """RMS over the area of |grad A| and |grad H| (1/mm^2) and of H (1/mm)."""
@@ -1124,6 +1145,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     X = _Exact(H) if energy in ("variation", "mcv") else None
     before = curvature_variation(H, C, X)
     R, coupled, f = fairness_matrix(H, C, energy, X=X)
+    qw = None
     scale = None
     s = None if weight is None else float(weight)
     sigma_in, wavelength_in = sigma, wavelength
@@ -1210,20 +1232,35 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                     lo, hi = (mid, hi) if at(mid)["J"] <= 0 else (lo, mid)
                 ev = at(lo)
         factors += S.factors
+        step = 1.0
+        if X is not None:
+            # the round solved a model of the energy about C; the step is kept as far as the round's own
+            # objective (the data's quadratic and the energy itself, not its model) falls along it
+            def objective(Cx, lam=ev["lam"]):
+                v = _v(Cx)
+                return float(v @ (S.Kd3 @ v) - 2.0 * (b @ v)) + lam * X.energy(Cx, energy, qw)
+            o0 = objective(C)
+            while objective(C + step * (ev["C"] - C)) > o0:
+                step *= 0.5
+                if step < 1.0 / 16:
+                    step = 0.0
+                    break
+            ev["C"] = C + step * (ev["C"] - C)
         move = float(np.abs(M @ (ev["C"] - C)).max())
         ds = np.inf if s is None or weight is not None else abs(ev["s"] - s)
         s, C = ev["s"], ev["C"]
         trail.append(dict(round=rnd, weight=s, residual=float(np.sqrt(ev["rho2"])), move=move, sigma=float(sigma),
-                          wavelength=float(wavelength)))
+                          wavelength=float(wavelength), step=step))
+        if X is not None:
+            trail[-1]["energy"] = X.energy(C, energy)
         if progress:
-            progress(f"fair_fit round {rnd}: weight 1e{s:+.2f}, residual {np.sqrt(ev['rho2']):.3f} mm, moved {move:.3f} mm, sigma {sigma:.3f} wavelength {wavelength:.2f}")
+            progress(f"fair_fit round {rnd}: weight 1e{s:+.2f}, residual {np.sqrt(ev['rho2']):.3f} mm, moved {move:.3f} mm (step {step:g}), sigma {sigma:.3f} wavelength {wavelength:.2f}")
         # settled: the weight to the search's own step and the surface to a tenth of the lumps
         if rnd >= 1 and (ds <= 0.1 or weight is not None) and move < 0.1 * sigma:
             break
         if X is not None:
             # the next round's model: the energy linearised about the surface as it now is, each Gauss
             # point's rows weighted by 1 / |its curvature variation| when robust (the L1 norm, reweighted)
-            qw = None
             if robust:
                 va, vh, _, _ = X.measures(C)
                 x = np.sqrt(vh if energy == "mcv" else va)
