@@ -66,6 +66,53 @@ bench forms):
   fits are at level 2 with four samples a limit point; the cage handed
   over is fitted once more at subd.LEVEL and its numbers are from that
   fit;
+- which of the cages the search fitted is kept: mirror cross-validation
+  (with a symmetry; without, the search's last as before). The rows above
+  estimate the form error from the fit's own residual, which a denser
+  cage lowers by following the lumps (the optimism of a training error:
+  mouse typical, six seeds, the search's choice read 0.16 to 0.23 mm to
+  truth and the denser the worse). The symmetry gives a held-out
+  measurement instead: the two sides of a mirror plane (of the group's
+  planes the one the mesh crosses least: a lump across the plane is in
+  both halves, and every further plane between them would add its own)
+  are two halves of the mesh with independent lumps. Every cage the search
+  visits is fitted to each half completed by its own image (one
+  least-squares step of subd.fit_cage's own rows from the fit to both
+  halves, with that half's closest-point pairs: 0.1 to 0.2 s a cage where
+  two more fits were 0.8 s, and the same choices), and scored at
+  20 000 fixed samples of the mesh against the half that was held out
+  (signed distance off the fine limit surface, level 3 or 4: the limit points
+  of a sparse cage sit on its own loops and read an edge it rounds off as
+  met). For a linear fit S the score's expectation is
+  |(I - S) f|^2 + V_half + sigma^2: the squared distance to the truth
+  plus the held-out lumps, nothing assumed of their size or wavelength.
+  The half fit has twice the variance of the fit to both halves
+  (V_half = 2 V), which alone would favour a cage sparser than the whole
+  data can carry; the two half fits differ by noise only,
+  E |S y_A - S y_B|^2 = 4 V, so a quarter of their squared distance is
+  taken off and the score estimates bias^2 + V + sigma^2 of the fit kept
+  (measured, exact for a linear fit; the closest-point fit is linear to
+  first order). Kept: the cage of least score, or the sparsest whose
+  score is above it by no more than one standard error of the difference
+  (the one-standard-error rule: the smallest model the held-out half
+  cannot tell from the best; the difference is taken sample by sample,
+  where the held-out lumps both scores carry cancel, its error from the
+  scatter between the best cage's faces taken with their images, a face
+  being wider than a lump). The cage's control points are the mean of
+  the two half fits (the fit to both, one step further on).
+  Checked against the truth (mouse typical pitch 1.0, seeds 0-5, every
+  cage the search visited, the truth distance of each read on a level 4
+  limit mesh; measured with the halves fitted in full and scored at the
+  limit points): rank correlation of score and truth 0.99 0.99 1.00 0.57
+  0.67 0.94 (the two low ones: six cages within 0.02 mm of each other);
+  the least score was the cage nearest the truth in five seeds of six.
+  Two folds are used whatever the group. The cells of two mirrors or of
+  an axis are more folds in name only: taken alternately (measured: the
+  bottle's eight sectors, four and four) the halves share the lumps
+  across every plane, the score reads a cage that follows them as
+  confirmed, and denser cages farther from the truth were kept (bottle
+  seeds 1 and 2: 208 and 176 quads, 0.138 and 0.156 mm for 0.124 and
+  0.149);
 - the form is the largest shell; smaller ones (a generator's floating
   debris) are named in `report["dropped"]`, and the route is left if one
   is larger than a face of the cage.
@@ -86,7 +133,10 @@ What the cage declares (attributes on the returned subd.Cage):
   worstFace, facesOver, converged, unaligned (indices of lines no loop
   runs along), creaseEdges, flats, loopAxis, frame, origin, group,
   dropped, fits, tolerance, seconds, fallback (why the box route was
-  left).
+  left), cv (the kept cage's cross-validation score, mm^2), cvError,
+  cvRaw (before the variance correction), halfVar, cvSeconds, visited
+  ([{quads, n, formError, facesOver, folds, cv, cvError, cvOver,
+  cvOverError, chosen}], every cage the search fitted).
 
 Checked against benchmarks.generated (tests/test_sparsecage.py at pitch
 1.0). Measured 2026-12-12 at pitch 0.5 (150-370k faces), tolerance = the
@@ -124,7 +174,9 @@ Assumed: one cube is enough (no handles, the diagonals see the form); a
 line is "along" a cube edge when it is nearer to it than to the middle of
 the faces beside it; the star points sit half way into a flat; a 5 x 5
 limit grid a face splits form error from lumps (the estimate's own noise
-sets the test); shells smaller than a face of the cage are debris.
+sets the test); shells smaller than a face of the cage are debris; the lumps of the two
+halves are independent (what symmetry.py reads sigma from; a lump across
+the plane is in both, and is counted as form).
 """
 import itertools
 import time
@@ -137,7 +189,13 @@ __all__ = ["sparse_cage"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
+LEVEL_CV = 4           # highest subdivision level the cross-validation scores at (16 x 16 limit points a face)
+FINE = 8_000           # fine limit points at least on the surface a cage is scored on
+SCORE = 20_000         # samples of the mesh every cage is scored at (the standard error of the score is set by the lumps' count, not by this)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
+CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
+_keep = False         # experiments: the score fields stay in report["visited"]
+_probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
@@ -746,6 +804,42 @@ def _form_error(H, C, mesh, G, sigma):
     return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
 
 
+def _block_error(e, blocks):
+    """Standard error of the mean of the field `e` from its scatter
+    between blocks (`blocks`: for each value the cage face it lies on,
+    taken with the face's images under the group: a face is wider than a
+    lump, and what its images hold is not independent of it)."""
+    n = np.bincount(blocks).astype(float)
+    m = np.bincount(blocks, weights=e) / np.maximum(n, 1.0)
+    w = n / n.sum()
+    return float(np.sqrt((w ** 2 * (m - float(w @ m)) ** 2).sum()))
+
+
+def _select(visited):
+    """The one-standard-error rule over the cages the search fitted
+    (records with "cv", "quads", the score field "_e" at the scoring
+    samples, the same samples for every cage, and their "_blocks"): the
+    cage of least cross-validation score, or the sparsest one whose score
+    is not above the best's by more than one standard error of the
+    difference (taken sample by sample: both scores carry the same
+    held-out lumps, which leave the difference). That is the smallest
+    model the held-out half cannot tell from the best; among equally
+    sparse ones the least score. None if there is none."""
+    if not visited:
+        return None
+    best = min(visited, key=lambda v: v["cv"])
+    keep = [best]
+    for v in visited:
+        if v is best or v["quads"] >= best["quads"]:
+            continue
+        d = v["_e"] - best["_e"]
+        v["cvOver"] = float(d.mean())
+        v["cvOverError"] = _block_error(d, best["_blocks"])
+        if v["cvOver"] <= v["cvOverError"]:
+            keep.append(v)
+    return min(keep, key=lambda v: (v["quads"], v["cv"]))
+
+
 def span_ripple(theta):
     """The curvature ripple of a uniform cubic B-spline round a circle,
     each span turning `theta` (rad), as classa.face_metrics weighs it: the
@@ -924,6 +1018,110 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
                     C[ring, c] *= rad.mean() / rad
         return C
 
+    # mirror cross-validation (module docstring): the mesh in two halves
+    # (the cells of the group with det +1 and -1), each completed by its own image
+    dets = np.array([np.linalg.det(_matrix(g)) for g in G])
+    cv_on = bool((dets < 0).any())
+    if cv_on:
+        seeds = np.stack([_matrix(g) @ CELL for g in G])            # the images of a point in general position
+        # the two halves: the sides of ONE mirror plane, the one the mesh crosses least (a lump across the
+        # plane is in both halves; every further plane between the halves would add its own)
+        cut = None
+        for g in G:
+            w, U = np.linalg.eigh(_matrix(g)) if np.allclose(_matrix(g), _matrix(g).T) else (np.ones(3), None)
+            if U is not None and (w < 0).sum() == 1:
+                crossing = int((np.abs(np.asarray(mf.vertices) @ U[:, 0]) < step).sum())
+                if cut is None or crossing < cut[0]:
+                    cut = (crossing, U[:, 0], _matrix(g))
+        if cut is not None:
+            Mc = cut[2]
+
+            def side(X, n=cut[1]):
+                return np.where(X @ n >= 0, 1, -1)
+        else:
+            # no plane in the group (an inversion): its cells with det +1 and -1
+            Mc = _matrix(G[int(np.flatnonzero(dets < 0)[0])])
+
+            def side(X):
+                return dets[np.argmax(X @ seeds.T, axis=1)]
+        ps = side(pool[0])
+        kcv = order[:SCORE]
+        Xcv = pool[0][kcv]
+        scv = ps[kcv]
+        # every scoring sample's image in one cell of the group: a lump and its images are one block
+        Mg = np.stack([_matrix(g) for g in G])
+        Xfold = np.einsum("nji,nj->ni", Mg[np.argmax(Xcv @ seeds.T, axis=1)], Xcv)
+
+    def crossval(box, H, C):
+        """Each half's fit (its data completed by its own image) against
+        the samples of the other half: the score, its parts and its field
+        at the scoring samples. A half's fit is one least-squares step of
+        subd.fit_cage's own rows (two ways, the membrane) from the fit to
+        both halves, with that half's closest-point pairs: no further
+        closest-point search, and the fit is the linear one the score's
+        derivation is for."""
+        from scipy.spatial import cKDTree
+
+        sp = subd._sp()
+        cage = subd.Cage(C.copy(), box.Q, sharp=sharp_of(box))
+        M = H.M
+        P = M @ C
+        NP = subd._limit_normals(H, P)
+        q, nq = subd._closest(mf, P, subd._edge_for(mf))
+        ok1 = np.einsum("ij,ij->i", nq, NP) > 0.3
+        d1 = -np.where(ok1, np.einsum("ij,ij->i", P - q, nq), 0.0)[:, None] * nq       # each limit point's pull
+        if cage.crease.any():
+            cf = np.unique(H.fine.sharp)
+            d1[cf] = np.where(ok1[cf, None], q[cf] - P[cf], 0.0)
+        tree = cKDTree(P)
+        sP = side(P)
+        twin = tree.query(P @ Mc)[1]                # the limit point at Mc^-1 P (the cage is symmetric)
+        k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
+        X, NX, sX = pool[0][k], pool[1][k], ps[k]
+        rows = []
+        for Y, NY in ((X, NX), (X @ Mc.T, NX @ Mc.T)):
+            jy = tree.query(Y)[1]
+            ok2 = np.einsum("ij,ij->i", NY, NP[jy]) > 0.3
+            rows.append((jy, (np.einsum("ij,ij->i", Y - P[jy], NP[jy]) * ok2)[:, None] * NP[jy]))
+        Lap = subd.cage_laplacian(cage)
+        Reg = (subd.SMOOTH * M.shape[0] / cage.n) * (Lap.T @ Lap)
+        # scoring: every sample off the fine limit surface of the fit to both halves, then each half's move
+        # (FINE limit points at least: a 60 mm form's are then 1 mm apart, a tenth of its shortest lump)
+        H4 = subd.Hierarchy(cage, int(np.clip(np.ceil(np.log(FINE / len(box.Q)) / np.log(4.0)), LEVEL_S, LEVEL_CV)))
+        P4 = H4.M @ C
+        N4 = subd._limit_normals(H4, P4)
+        tree4 = cKDTree(P4)
+        jn = tree4.query(Xcv)[1]
+        r0 = np.einsum("ij,ij->i", Xcv - P4[jn], N4[jn])
+        face = np.zeros(len(P4), int)
+        face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
+        blocks = face[tree4.query(Xfold)[1]]
+        Cs, r = {}, {}
+        for s in (1, -1):
+            # limit points of the half pull to their own closest points, the others as their twins do
+            own = (sP * s > 0)[:, None]
+            pull = np.where(own, d1, d1[twin] @ Mc.T)
+            use = sX * s > 0
+            jj = np.concatenate([rows[0][0][use], rows[1][0][use]])
+            dd = np.concatenate([rows[0][1][use], rows[1][1][use]])
+            w2 = 0.5 * len(P) / max(len(jj), 1)
+            cnt = 1.0 + w2 * np.bincount(jj, minlength=len(P))
+            acc = np.stack([np.bincount(jj, weights=dd[:, a], minlength=len(P)) for a in range(3)], 1)
+            # (K) D = M^T (pull + w2 sum of the samples' pulls) - Reg C: the step from C
+            K = (M.T @ sp.diags(cnt) @ M + Reg).toarray()
+            D = np.linalg.solve(K, M.T @ (pull + w2 * acc) - Reg @ C)
+            Cs[s] = sym(C + D, box)
+            D4 = H4.M @ (Cs[s] - C)
+            r[s] = r0 - np.einsum("ij,ij->i", D4[jn], N4[jn])
+        held = np.where(scv > 0, r[-1], r[1]) ** 2                # a sample is held out of its own half's fit
+        d2 = (r[1] - r[-1]) ** 2                                  # E = 2 x the half fit's variance = 4 x the full fit's
+        e = held - 0.25 * d2
+        Cm = 0.5 * (Cs[1] + Cs[-1])
+        if _probe is not None:
+            report["_probe2"] = _probe(H, Cm @ A + o)
+        return dict(cv=float(e.mean()), cvRaw=float(held.mean()), halfVar=float(d2.mean()) / 4.0,
+                    cvError=_block_error(e, blocks), _e=e, _blocks=blocks, _C=Cm)
+
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
@@ -939,7 +1137,20 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         C = sym(cage.V, box)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
-        return (box, C, sg, worst, mean, failing, int(H.folds)), new, score
+        folds = int(H.folds)
+        rec = dict(quads=int(len(box.Q)), n=[int(x) for x in box.n], formError=mean, facesOver=failing, folds=folds)
+        if _probe is not None:
+            rec["probe"] = _probe(H, C @ A + o)
+        if cv_on and not folds:
+            tc = time.time()
+            report["cvSeconds"] = report.get("cvSeconds", 0.0) - tc
+            rec.update(crossval(box, H, C))
+            report["cvSeconds"] += time.time()
+            rec["probe2"] = report.pop("_probe2", None)
+        got = (box, C, sg, worst, mean, failing, folds)
+        rec["_got"] = got
+        report.setdefault("visited", []).append(rec)
+        return got, new, score
 
     # the search starts with a loop in the middle of every family; only `start` has to stay
     knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
@@ -980,6 +1191,16 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             # (where the search ended short of tolerance: no more faces over and no more form error)
             if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
                 best = trial
+    pick = _select([v for v in report.get("visited", []) if "cv" in v])
+    if pick is not None:
+        # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the
+        # mean of the two half fits (the fit to both halves, a fit's worth of closest-point rounds further on)
+        best = pick["_got"][:1] + (pick["_C"],) + pick["_got"][2:]
+        report.update(cv=pick["cv"], cvError=pick["cvError"], cvRaw=pick["cvRaw"], halfVar=pick["halfVar"])
+    for v in report.get("visited", []):
+        v["chosen"] = v is pick
+        for k in [k for k in v if k.startswith("_") and not _keep]:
+            del v[k]
     box, C, sg, worst, mean, failing, folds = best
     if not folds:
         # the cage handed over: one fit at the level the patches are sampled at, from the search's

@@ -72,6 +72,40 @@ the same cage with
    sqrt(2 / N_eff), N_eff = area / correlation area (the effective sample
    count: a few hundred lumps, not 10^5 samples); `rule="morozov"` is the
    plain rho = sigma.
+   With a symmetry the weight is set by the one measurement that needs
+   no model of the lumps (`rule="cv"`, the default then; "risk" without
+   a symmetry): mirror cross-validation. The symmetry cuts the mesh in
+   two halves (`_sides`: the sides of one mirror plane, the one the
+   mesh crosses least, or of a plane through the axis), two independent
+   noisy copies of one form. Each half's data, completed by its own
+   images, is fitted (the same rows and weights as the whole data's, so
+   the round's factor serves: two more right-hand sides a weight) and
+   scored against every pair of the other half. For a linear fit S:
+
+       E |y_B - S y_A|^2 = |(I - S) f|^2 + V_half + sigma^2,
+
+   the squared distance to the truth plus the held-out lumps, with no
+   sigma, wavelength or threshold assumed. The half fit carries twice
+   the variance of the fit to both halves, V_half = 2 V, which would
+   set the weight too high for the whole data; but the two half fits
+   differ by noise alone, E |S y_A - S y_B|^2 = 2 V_half = 4 V, so
+
+       cv = |y_B - S y_A|^2 - |S y_A - S y_B|^2 / 4
+
+   estimates bias^2 + V + sigma^2 of the fit that is kept (the
+   correction is measured, not bounded; it holds as far as the round is
+   linear). The weight taken is the least one whose score the held-out
+   half cannot tell from the least score (their difference pair by
+   pair, within one standard error of it, read between the cage's faces
+   taken with their images: a face is wider than a lump): the cage was
+   chosen by the same score (`sparsecage`), and fairing is a prior that
+   has to show in the held-out half before it is laid on. Checked
+   against the truth, mouse typical pitch 1.0, seed 0, one cage, weights
+   1e-8 1e-4 1e-2 1e-1 1 1e1 1e2 1e3: cv above its least by 0.000 0.000
+   0.000 0.002 0.013 0.123 0.82 4.2 mm^2, truth^2 above its least by
+   0.000 0.000 0.001 0.004 0.022 0.176 1.05 5.0: the same order; differences under about 0.005 mm^2 are inside
+   the standard error (a realisation's cross term of bias and lumps)
+   and not resolved, by this or any estimate from one mesh.
    With sigma None both sigma and the wavelength are read from the data:
    see `_estimate_noise`.
 
@@ -140,7 +174,7 @@ from . import subd
 __all__ = ["fair_fit", "fairness_matrix", "curvature_variation", "limit_mesh"]
 
 ENERGIES = ("variation", "mcv", "plate", "bending")
-RULES = ("risk", "discrepancy", "morozov")
+RULES = ("cv", "risk", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
 LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
                     # many times its area weight (1e2 gives the same fit to 0.001 mm on the remote: not a tuning)
@@ -622,7 +656,7 @@ class _Round:
         NP = subd._limit_normals(H, P)
         nf = len(P)
         gap, cnt = np.zeros(nf), np.zeros(nf)
-        self.Qm, self.okm = [], []
+        self.Qm, self.okm, self.gaps = [], [], []
         for k, (R, t) in enumerate(data.images):
             qm, nm = subd._closest(data.mesh, P @ R.T + t, data.edge)
             exact = None
@@ -637,7 +671,8 @@ class _Round:
                 self.exact1 = exact if exact is not None else np.zeros(nf, bool)
             # a point whose own region is ideal takes that target alone: its images' lumps are not wanted
             ok &= ~self.exact1 if k else True
-            gap += np.einsum("ij,ij->i", q - P, NP) * ok
+            self.gaps.append(np.einsum("ij,ij->i", q - P, NP))
+            gap += self.gaps[-1] * ok
             cnt += ok
             self.Qm.append(qm)
             self.okm.append(ok)
@@ -667,7 +702,8 @@ class _Round:
         j = cKDTree(P).query(data.X, workers=2)[1]
         Nj = NP[j]
         self.ok2 = np.einsum("ij,ij->i", data.NX, Nj) > 0.3
-        self.g2 = np.einsum("ij,ij->i", data.X - P[j], Nj) * self.ok2
+        self.g2all = np.einsum("ij,ij->i", data.X - P[j], Nj)
+        self.g2 = self.g2all * self.ok2
         self.P, self.NP, self.j, self.Nj = P, NP, j, Nj
         self.aX = data.aX
         self.G1, self.G2 = G1, self.g2[:, None] * Nj
@@ -690,6 +726,37 @@ class _Round:
         z1 *= (self.ok1 & ~self.exact1)[:, None]
         z2 = f[-1] * (self.ok2 & ~self.data.exactX)[:, None]
         return z1, z2
+
+    def folds(self, side):
+        """The data in two halves (`side`: +1 or -1 at points of the mesh,
+        `_sides`), each completed by its own images: for either half the
+        right-hand side of its fit (same rows and weights as the whole
+        data's, so the same factors serve), and what scores a fit against
+        that half: (gap at the fine points, which of them count, which
+        samples are the half's own)."""
+        d = self.data
+        sk = [side(q) for q in self.Qm]
+        sx = side(d.Xm)
+        free = ~d.exactX
+        g, has, score = {}, {}, {}
+        for s in (1, -1):
+            n = sum(ok & (k == s) for k, ok in zip(sk, self.okm))
+            g[s] = sum(gk * ok * (k == s) for k, gk, ok in zip(sk, self.gaps, self.okm)) / np.maximum(n, 1)
+            has[s] = n > 0
+            # what a fit is scored against: every pair of the half, also those the fit's rows leave out (a
+            # closest point whose normal is turned from the surface's, at an edge the surface rounds off)
+            ns = sum(k == s for k in sk)
+            score[s] = sum(gk * (k == s) for k, gk in zip(sk, self.gaps)) / np.maximum(ns, 1)
+            has[s] = has[s] & (ns > 0)
+        both = (sum(k == 1 for k in sk) > 0) & (sum(k == -1 for k in sk) > 0) & ~self.exact1 & (self.H.fine.sharpness < 2)
+        out = {}
+        for s in (1, -1):
+            # where the half says nothing (a point of an ideal region, a crease point): the whole data's target
+            d1 = np.where(has[s] & self.ok1, g[s] - self.g1, 0.0)
+            mult = np.where(d.exactX, 1.0, 2.0 * (sx == s))
+            out[s] = dict(load=self.load(self.G1 + d1[:, None] * self.NP, self.G2 * mult[:, None]), g1=score[s],
+                          own=free & (sx == s))
+        return out, both, free
 
     def load(self, G1, G2):
         """Right-hand side (n, 3) of offsets G1 at the fine points, G2 at the samples."""
@@ -760,6 +827,42 @@ class _Solver:
 
 
 # ------------------------------------------------------------------ symmetry
+
+def _sides(symmetry, turns=1, points=None):
+    """A function giving +1 or -1 at points: the two halves the symmetry
+    cuts a form into, the sides of one plane: of the mirror planes the one
+    `points` (the mesh's vertices) cross least (a lump across the plane is
+    in both halves, and every further plane between the halves would add
+    its own), else a plane through the axis. None without a symmetry."""
+    axes = [s for s in (symmetry or []) if _get(s, "kind") == "axis"]
+    mirrors = [s for s in (symmetry or []) if _get(s, "kind") == "mirror"]
+    planes = []
+    for s in mirrors:
+        n = np.asarray(_get(s, "normal"), float)
+        planes.append((np.asarray(_get(s, "point"), float), n / np.linalg.norm(n)))
+    if not planes and axes and turns > 1:
+        d = np.asarray(_get(axes[0], "normal"), float)
+        u = np.cross(d, np.eye(3)[int(np.argmin(np.abs(d)))])
+        planes.append((np.asarray(_get(axes[0], "point"), float), u / np.linalg.norm(u)))
+    if not planes:
+        return None
+    if len(planes) > 1 and points is not None:
+        P = np.asarray(points, float)
+        near = [np.sort(np.abs((P - p) @ n))[len(P) // 100] for p, n in planes]      # how thin the mesh's nearest 1% lie
+        planes = [planes[int(np.argmax(near))]]
+    p, n = planes[0]
+    return lambda X: np.where((np.asarray(X) - p) @ n >= 0, 1, -1)
+
+
+def _block_error(e, w, blocks):
+    """Standard error of the weighted mean of `e` (weights `w` summing to
+    1) from its scatter between blocks (the cage face each value lies on,
+    taken with the face's images: a face is wider than a lump, and what
+    its images hold is not independent of it)."""
+    n = np.bincount(blocks, weights=w)
+    m = np.bincount(blocks, weights=w * e) / np.maximum(n, 1e-300)
+    return float(np.sqrt((n ** 2 * (m - float(n @ m)) ** 2).sum()))
+
 
 def _cage_planes(cage, symmetry):
     """The mirror planes a cage declares, as [(pair, point, normal, k)]:
@@ -1060,7 +1163,7 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
 # ------------------------------------------------------------------ the fit
 
 def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *, wavelength=None,
-             energy="variation", rule="risk", robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
+             energy="variation", rule=None, robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
              planes=True, seed=0, progress=None):
     """Fit `cage` (a `subd.Cage`, its control points near `mesh`) so its
     limit surface is the fairest the mesh's lumps allow.
@@ -1088,7 +1191,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 "freeform" is moved onto the ideal surface and counted
                 as free of lumps
     energy      "variation" | "mcv" | "plate" | "bending" (module docstring)
-    rule        "risk" | "discrepancy" | "morozov" (module docstring)
+    rule        "cv" | "risk" | "discrepancy" | "morozov" (module
+                docstring); None: "cv" with a symmetry, "risk" without
     robust      the energy as an L1 norm of the curvature variation
                 (reweighted each round): a designed form's curvature
                 changes at a few lines and hardly elsewhere, a heavy-
@@ -1116,7 +1220,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     rounds, factorizations, repaired, trail (per round), curvatureVariation
     {before, after}, level, seconds, note (when something was not held)."""
     t0 = time.time()
-    if energy not in ENERGIES or rule not in RULES:
+    if energy not in ENERGIES or rule not in RULES + (None,):
         raise ValueError(f"energy in {ENERGIES}, rule in {RULES}")
     sp = _sp()
     rng = np.random.default_rng(seed)
@@ -1142,6 +1246,10 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     # twice over, and the mismatch between the images is what the lumps are read from
     images = _isometries(symmetry, (), turns or 1)
     data = _Data(mesh, images, families, creases, max(min(4 * nf, 400_000) // len(images), nf), seed)
+    side = _sides(symmetry, turns or 1, mesh.vertices) if len(images) > 1 else None
+    if rule in (None, "cv"):
+        # the held-out half decides where there is one (module docstring)
+        rule = "cv" if side is not None else "risk"
     C = np.array(cage.V, float)
     flat = 0
     if planes:
@@ -1205,6 +1313,18 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 res = rd.left(rd.g1, rd.g2, _m(S.solve(b if f is None else b + S.lam * f)) - C)[0]
             sigma, wavelength, how, _ = _estimate_noise(rd, rng, probe_left, res, sigma_in, wavelength_in)
         z1, z2 = rd.probes(wavelength, rng, PROBES)
+        if rule == "cv":
+            half, both, free = rd.folds(side)
+            base = rd.Kd @ C
+            cvw = np.concatenate([rd.w1 * both, rd.aX * free])
+            cvw /= cvw.sum()
+            # a block: a cage face with its images (the lowest fine point among a point's images names it)
+            from scipy.spatial import cKDTree
+            tree = cKDTree(rd.P)
+            first = np.min([tree.query(rd.P @ Ri.T + ti)[1] for Ri, ti in images], axis=0)
+            face = np.zeros(nf, int)
+            face[H.G.reshape(len(H.G), -1)] = np.arange(len(H.G))[:, None]
+            blocks = np.concatenate([face[first], face[first][rd.j]])
         n_eff = area / (2.0 * np.pi * (wavelength / (2.0 * np.pi)) ** 2)       # area / integral of the squared correlation
         cache = {}
 
@@ -1215,24 +1335,40 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 Cn = _m(S.solve(b if f is None else b + S.lam * f))
                 rho2 = rd.mean_square(*rd.left(rd.g1, rd.g2, Cn - C))
                 phi = psi = 0.0
-                for k in range(z1.shape[1]):
+                extra = {}
+                if rule == "cv":
+                    # each half's fit against the other half, less a quarter of the two fits' squared
+                    # distance (the half fit's variance over the whole fit's: module docstring)
+                    m = {}
+                    for h in (1, -1):
+                        MD = M @ (_m(S.solve(_v(base + half[h]["load"]) + (0.0 if f is None else S.lam * f))) - C)
+                        m[h] = (np.einsum("ij,ij->i", MD, rd.NP), np.einsum("ij,ij->i", MD[rd.j], rd.Nj))
+                    # at a fine point both halves are held out in turn; a sample of one half is held out of its own
+                    held = np.concatenate([0.5 * ((half[-1]["g1"] - m[1][0]) ** 2 + (half[1]["g1"] - m[-1][0]) ** 2),
+                                           (rd.g2all - np.where(half[1]["own"], m[-1][1], m[1][1])) ** 2])
+                    apart = np.concatenate([m[1][0] - m[-1][0], m[1][1] - m[-1][1]]) ** 2
+                    J = float(cvw @ (held - 0.25 * apart))
+                    extra = dict(cvRaw=float(cvw @ held), halfVariance=0.5 * float(cvw @ apart), field=held - 0.25 * apart)
+                for k in range(z1.shape[1] if rule != "cv" else 0):
                     e1, e2 = probe_left(z1[:, k], z2[:, k])
                     phi += rd.mean_square(e1, e2) / z1.shape[1]
                     psi += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
-                if rule == "risk":
+                if rule == "cv":
+                    pass
+                elif rule == "risk":
                     J = rho2 + sigma ** 2 * (psi - phi)
                 elif rule == "discrepancy":
                     J = rho2 - sigma ** 2 * phi * (1.0 + 2.0 * np.sqrt(2.0 / n_eff))
                 else:
                     J = rho2 - sigma ** 2
-                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam)
+                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam, **extra)
             return cache[sv]
 
         if weight is not None:
             ev = at(s)
         else:
             grid = np.arange(-5.0, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
-            if rule == "risk":
+            if rule in ("risk", "cv"):
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
                 while k in (grid[0], grid[-1]) and abs(k) < 9:
@@ -1250,6 +1386,18 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                         lo, x1 = x1, x2
                         x2 = lo + g * (hi - lo)
                 ev = min(cache.values(), key=lambda e: e["J"])
+                if rule == "cv":
+                    # fairing is a prior the cage (chosen by the same held-out score) does not need: the
+                    # least weight whose score the held-out half cannot tell from the best's (their
+                    # difference, pair by pair, within one standard error of it between the cage's faces)
+                    at(-5.0)
+                    for e in sorted(cache.values(), key=lambda e: e["s"]):
+                        if e["s"] >= ev["s"]:
+                            break
+                        d = e["field"] - ev["field"]
+                        if float(cvw @ d) <= _block_error(d, cvw, blocks):
+                            ev = e
+                            break
             else:
                 # the smoothest fit the residual allows: the largest weight with J <= 0, bisected to 0.1
                 lo, hi = (-5.0, 5.0) if s is None else (s - 1.0, s + 1.0)
@@ -1299,6 +1447,13 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
+    if rule == "cv" and weight is None:
+        # what the lumps' model says of the weight the held-out half chose (reported, not used)
+        S.factor(ev["s"])
+        for k in range(z1.shape[1]):
+            e1, e2 = probe_left(z1[:, k], z2[:, k])
+            ev["phi"] += rd.mean_square(e1, e2) / z1.shape[1]
+            ev["psi"] += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
     cage.V = C
     H.folds = int(len(subd._folds(H, C)))
     after = curvature_variation(H, C, X)
@@ -1312,6 +1467,10 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
         repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
+    if "cvRaw" in ev:
+        report.update(cv=float(ev["J"]), cvRaw=float(ev["cvRaw"]), halfVariance=float(ev["halfVariance"]))
+    for e in trail:
+        e.pop("field", None)
     if note:
         report["note"] = note
     elif symmetry and not exact:
