@@ -265,6 +265,65 @@ def test_a_fitted_corner_does_not_leak_into_its_capped_neighbours():
     assert rep["caps"]["outsideCaps"] < 2e-6, rep["caps"]
 
 
+def _trapezohedron(n):
+    """Kites round two n-valent apexes: every cage vertex a star point, the
+    apexes' neighbours 3-valent, each line one edge from star to star."""
+    a = 2 * np.pi * np.arange(n) / n
+    V = np.r_[[[0, 0, 1.0], [0, 0, -1.0]], np.c_[np.cos(a), np.sin(a), np.full(n, 0.3)],
+              np.c_[np.cos(a + np.pi / n), np.sin(a + np.pi / n), np.full(n, -0.3)]]
+    F = [[0, 2 + i, 2 + n + i, 2 + (i + 1) % n] for i in range(n)] + \
+        [[1, 2 + n + (i + 1) % n, 2 + (i + 1) % n, 2 + n + i] for i in range(n)]
+    return _cage(V, F, (20.0, 20.0, 14.0), 0)
+
+
+def test_a_line_into_a_cap_asks_no_slope_at_its_star_point():
+    # a fitted 3-valent point one edge from a capped 10-valent apex: the
+    # line between them used to be asked for the limit's tangent plane at
+    # the apex too, which its last knot span (the limit's C2 continuation
+    # into the cap's cell) cannot meet; with the rows round the cap held
+    # that bent the fitted half of the line, and its two rectangles met at
+    # 0.35 deg (1.18 on a water bottle's 10-valent point)
+    from loadpath.subdlines import _g1_limit
+    cage = _trapezohedron(10)
+    star = int(np.flatnonzero(cage.valence == 3)[0])
+    shape, free, rep, _ = _solid(cage, _fitted=frozenset([star]))
+    assert rep["caps"]["fitted"] == 1 and rep["caps"]["keptFitted"] == 1 and not free, (rep["caps"], free)
+    assert rep["edgeAngle"]["max"] < _g1_limit(), rep["edgeAngle"]
+
+
+def test_capped_neighbours_of_a_kinked_fitted_corner_keep_fitted_corners():
+    # where a fitted corner still kinks against its capped neighbours'
+    # rectangles, those neighbours keep fitted corners too (only the
+    # patches round them fall back) and the layout is laid again, until
+    # they meet as well as with no caps at all: here the 10-valent apex
+    # fitted meets at 0.012 deg, so a limit of 0.005 sets it off
+    from loadpath import subdlines
+    cage = _trapezohedron(10)
+    _, _, plain, _ = _solid(cage, g2=False)
+    keep = subdlines._g1_limit
+    subdlines._g1_limit = lambda: 0.005
+    try:
+        shape, free, rep, _ = _solid(cage, _fitted=frozenset([0]))
+    finally:
+        subdlines._g1_limit = keep
+    assert rep["caps"]["keptFitted"] > 1 and not free, (rep["caps"], free)
+    assert rep["caps"]["faces"] > 0 and rep["edgeAngle"]["max"] <= plain["edgeAngle"]["max"], \
+        (rep["edgeAngle"], plain["edgeAngle"])
+
+
+def test_a_layout_that_misses_comes_back_when_asked():
+    # a fitted 16-valent apex: the rectangles miss the limit by more than
+    # a third of the tolerance there; with `misses` the layout still comes
+    # back, saying where, for export_surface to weigh against the
+    # face-by-face patches
+    cage = _trapezohedron(16)
+    H = subd.Hierarchy(cage, subd.LEVEL + 1)
+    b, rep = lay_out(H, cage.V, 0.1, _fitted=frozenset([0]))
+    assert b is None and "misses" in rep["layout"], rep["layout"]
+    b, rep = lay_out(H, cage.V, 0.1, _fitted=frozenset([0]), misses=True)
+    assert b is not None and rep["layout"] == "lines" and "misses" in rep["missed"], rep.get("missed")
+
+
 def test_outline_cuts_capped_corners():
     bu, bv = np.array([0.0, 1.0, 2.0]), np.array([0.0, 1.0])
     assert subdg2.outline(bu, bv, {}) == [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)]

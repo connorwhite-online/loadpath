@@ -74,6 +74,7 @@ class _Mesh:
         keep = [i for i, a in enumerate(self.alive) if a]
         Q = np.array([self.Q[i] for i in keep], np.int64)
         used = np.unique(Q)
+        self.used = used                # new vertex -> its number before this call
         remap = np.full(len(self.V), -1)
         remap[used] = np.arange(len(used))
         return np.array([self.V[i] for i in used]), remap[Q], remap
@@ -129,6 +130,14 @@ def collapses(m, qi):
     return out
 
 
+def _regular(m, qi):
+    """A quad whose four corners all have four edges: no rotation of its
+    edges or collapse of it takes a star point away or leaves the count
+    as it was (its three corners u, w, x go 4 -> 3, 3, 5 at best, +11
+    against at most -3 at the far corner), so it is not looked at."""
+    return all(len(m.vq[v]) == 4 for v in m.Q[qi])
+
+
 def _gain(m, new, extra=()):
     old = sum(_star(m.val(v)) for v in new) + sum(_star(m.val(v)) for v in extra)
     return sum(_star(n) for n in new.values()) - old
@@ -160,13 +169,14 @@ def _collapse(m, qi, mv):
     return all(np.dot(m.normal(m.Q[i]), n) > 0.0 for i, n in n0)
 
 
-def cancel(V, Q, frozen=(), rounds=6, near=None):
+def cancel(V, Q, frozen=(), rounds=6, near=None, ids_out=None):
     """Edge rotations and diagonal collapses that take star points away,
     greedily, away from `frozen` vertices (holes just punched, say).
     `near`: only moves round these vertices are looked for (elsewhere an
     earlier pass found none), and after the first round only round the
     vertices the last round moved. Returns (V, Q, touched vertices in the
-    new numbering, moves taken)."""
+    new numbering, moves taken). `ids_out`, a list: the vertex numbers
+    the result's vertices had on the way in are appended to it."""
     m = _Mesh(V, Q)
     frozen = set(int(v) for v in frozen)
     touched = set()
@@ -185,7 +195,7 @@ def cancel(V, Q, frozen=(), rounds=6, near=None):
         # single moves that gain, best first
         moves = []
         for qi in scan:
-            if not m.alive[qi]:
+            if not m.alive[qi] or _regular(m, qi):
                 continue
             for k in range(4):
                 for mv in rotations(m, qi, k):
@@ -220,7 +230,7 @@ def cancel(V, Q, frozen=(), rounds=6, near=None):
         # move it makes possible next to it
         pairs = 0
         for qi in scan:
-            if not m.alive[qi]:
+            if not m.alive[qi] or _regular(m, qi):
                 continue
             for k in range(4):
                 for mv in rotations(m, qi, k):
@@ -267,6 +277,8 @@ def cancel(V, Q, frozen=(), rounds=6, near=None):
             break
         scan = around(v for v in moved if v not in m.dead_v)
     Vn, Qn, remap = m.arrays()
+    if ids_out is not None:
+        ids_out.append(m.used)
     t = np.array(sorted(v for v in touched if v not in m.dead_v), np.int64)
     return Vn, Qn, remap[t][remap[t] >= 0] if len(t) else t, taken
 
@@ -293,7 +305,7 @@ def _gains_near(m, verts):
     for _ in range(2):
         ring |= set().union(*(m.nbrs(v) for v in ring))
     for qi in set().union(*(m.vq[v] for v in ring)):
-        if not m.alive[qi]:
+        if not m.alive[qi] or _regular(m, qi):
             continue
         for k in range(4):
             if any(_gain(m, mv[0]) < 0 for mv in rotations(m, qi, k)):
@@ -322,7 +334,7 @@ def _pair_moves(m, a, b, busy):
     return out
 
 
-def glide(V, Q, frozen=(), depth=8):
+def glide(V, Q, frozen=(), depth=8, ids_out=None):
     """3-5 pairs slid across the cage until they meet star points they
     cancel with. A pair is a dislocation: no single move takes it away,
     but an edge rotation that takes an edge from its five and gives one to
@@ -389,33 +401,85 @@ def glide(V, Q, frozen=(), depth=8):
         touched |= verts
         moved += 1
     Vn, Qn, remap = m.arrays()
+    if ids_out is not None:
+        ids_out.append(m.used)
     t = np.array(sorted(touched), np.int64)
     return Vn, Qn, remap[t][remap[t] >= 0] if len(t) else t, moved
 
 
-def simplify(V, Q, frozen=(), depth=24, rounds=6):
+def simplify(V, Q, frozen=(), depth=24, rounds=6, ids=False):
     """`cancel`, then pairs slid together (`glide`) and cancelled again
     while that takes star points away. Vertices are renumbered by each
     collapse, so the touched and frozen ones are carried by position.
-    Returns (V, Q, touched vertices, moves taken)."""
+    Returns (V, Q, touched vertices, moves taken); with `ids` also the
+    number each result vertex had in the V that came in (a collapse keeps
+    one of its two ends; no vertex is new)."""
     from scipy.spatial import cKDTree
 
     V0 = np.asarray(V, float)
     fz = V0[np.asarray(list(frozen), np.int64)] if len(frozen) else np.zeros((0, 3))
-    V, Q, t, taken = cancel(V, Q, frozen=frozen, rounds=rounds)
+    step = []
+    V, Q, t, taken = cancel(V, Q, frozen=frozen, rounds=rounds, ids_out=step)
+    who = step[0]
     hit = [V[t]]
     for _ in range(rounds):
         tree = cKDTree(V)
         fr = tree.query(fz)[1] if len(fz) else ()
-        Vg, Qg, tg, moved = glide(V, Q, frozen=fr, depth=depth)
+        g = []
+        Vg, Qg, tg, moved = glide(V, Q, frozen=fr, depth=depth, ids_out=g)
         if not moved:
             break
         hit.append(Vg[tg])
         fr = cKDTree(Vg).query(fz)[1] if len(fz) else ()
-        V, Q, tc, n = cancel(Vg, Qg, frozen=fr, rounds=rounds, near=tg)
+        c = []
+        V, Q, tc, n = cancel(Vg, Qg, frozen=fr, rounds=rounds, near=tg, ids_out=c)
+        who = who[g[0][c[0]]]
         hit.append(V[tc])
         taken += moved + n
     P = np.concatenate(hit) if hit else np.zeros((0, 3))
     if not len(P):
-        return V, Q, np.zeros(0, np.int64), taken
-    return V, Q, np.unique(cKDTree(V).query(P)[1]), taken
+        out = (V, Q, np.zeros(0, np.int64), taken)
+    else:
+        out = (V, Q, np.unique(cKDTree(V).query(P)[1]), taken)
+    return out + (who,) if ids else out
+
+
+def moves(V0, Q0, Q1, who):
+    """The simplified cage's moves as groups that can be undone one by one.
+    `Q1` (the result's quads, in its own numbering) and `who` (simplify's
+    ids) give the quads the moves changed: those of the cage that are no
+    longer there and those that came in their place; a group is the
+    changed quads that share vertices (the moves are held apart by a ring
+    of quads, so two groups never lean on each other). Returns a list of
+    (quads of Q0 it removed, quads of Q1 it made, vertices of V0 it
+    touched)."""
+    def key(q):
+        k = int(np.argmin(q))
+        return tuple(int(x) for x in np.roll(q, -k))
+    Q1o = who[np.asarray(Q1, np.int64)]
+    old = {key(q): i for i, q in enumerate(Q0)}
+    new = {key(q): i for i, q in enumerate(Q1o)}
+    gone = [i for k, i in old.items() if k not in new]
+    made = [i for k, i in new.items() if k not in old]
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for q in [Q0[i] for i in gone] + [Q1o[i] for i in made]:
+        r = find(int(q[0]))
+        for v in q[1:]:
+            parent[find(int(v))] = r
+    groups = {}
+    for i in gone:
+        groups.setdefault(find(int(Q0[i][0])), ([], [], set()))[0].append(i)
+    for i in made:
+        groups.setdefault(find(int(Q1o[i][0])), ([], [], set()))[1].append(i)
+    out = []
+    for a, b, vs in groups.values():
+        vs.update(int(v) for i in a for v in Q0[i])
+        vs.update(int(v) for i in b for v in Q1o[i])
+        out.append((np.array(a, np.int64), np.array(b, np.int64), np.array(sorted(vs), np.int64)))
+    return out

@@ -301,9 +301,13 @@ def motorcycles(cage):
 
 
 def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=True, finer=True, g2=True,
-            _floor={}, cuts=None):
+            _floor={}, cuts=None, misses=False, _fitted=frozenset()):
     """The cage's limit surface as rectangles along its lines: (surfaces,
-    report) or (None, report) when the layout does not come out. A
+    report) or (None, report) when the layout does not come out (with
+    `misses`, a layout whose only fault is a rectangle farther from the
+    limit than a third of the tolerance still comes back, its report's
+    "missed" saying where, for the caller to weigh against the face-by-face
+    patches, which miss too where the limit is that hard to follow). A
     surface is ("nurbs", poles (nu, nv, 3), u breakpoints, v breakpoints,
     corners cut out for caps) or, for a band with no corner (round a tube,
     no star point on it), subd.pack's exact pieces; with `g2`, also
@@ -351,6 +355,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     if g2:
         g2v = evv & (cage.sharpness == 0)
         g2v[Q[cq.any(axis=1)]] = False
+        g2v[list(_fitted)] = False
         pts = {}
         for q, k in np.argwhere(g2v[Q]):
             r = _oriented(G, q, k)
@@ -388,18 +393,9 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                     break
             if v not in star:
                 g2v[v] = False
-    old = irr & ~g2v
-    # corners whose knots halve down to the finer samples' spacing: the
-    # fitted ones and the smallest caps'
-    deep = old.copy()
-    deep[[v for v, st in star.items() if subdg2.halvings(st[2]) > np.log2(s)]] = True
-    oldf = deep[Q].any(axis=1)
     cut = motorcycles(cage)
     if cuts is not None:
         cut |= np.asarray(cuts, bool)
-    # the limit one level finer than H round irregular vertices, and the
-    # knots halved toward them down to its spacing (`finer_grids`)
-    fine = finer_grids(H, C, np.flatnonzero(oldf)) if finer and oldf.any() else {}
     depth_arg = depth
     if depth is None:
         depth = int(np.log2(2 * s if finer else s))
@@ -600,6 +596,15 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         if not _cut_seam(ring, cut, seams, cage, evv, cont, keep):
             return None, {"layout": "a line closes on itself"}
         line_of, lines = {}, []
+    old = irr & ~g2v
+    # corners whose knots halve down to the finer samples' spacing: the
+    # fitted ones and the smallest caps'
+    deep = old.copy()
+    deep[[v for v, st in star.items() if subdg2.halvings(st[2]) > np.log2(s)]] = True
+    oldf = deep[Q].any(axis=1)
+    # the limit one level finer than H round irregular vertices, and the
+    # knots halved toward them down to its spacing (`finer_grids`)
+    fine = finer_grids(H, C, np.flatnonzero(oldf)) if finer and oldf.any() else {}
     # ---- fit every line once
     curves = []
     for hs in lines:
@@ -636,6 +641,18 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             inside |= (t < n - 1e-9) & (t > n - subdg2.cell(star[v1][2]) + 1e-9)
         if inside.any():
             t, P, N, near = t[~inside], P[~inside], N[~inside], near[~inside]
+        # and no tangent-plane row at a capped star point itself: the curve's
+        # last span there is the C2 continuation of the exact limit outside
+        # the cell with one coefficient left, which its limit point takes;
+        # a slope asked for too cannot be met there and, with the rows round
+        # the cap held, was met by bending the line's fitted half instead
+        # (a line from a fitted 5-valent point to a capped 10-valent one on
+        # a water bottle's cage: 8.5 um off the limit mid-line, its two
+        # rectangles 1.2 deg apart; the cap replaces the cell anyway)
+        if g2v[v0]:
+            near &= t > 1e-9
+        if g2v[v1]:
+            near &= t < n - 1e-9
         B, D = basis(br, t, der=True)
         nb = B.shape[1]
         pin = np.isclose(t, np.round(t))                       # the cage's vertices
@@ -670,7 +687,11 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     refloor = {}          # star points whose cap failed this pass -> the level to try next
     worst_at = None
     side_normals = {}
-    angles = []
+    angles, angle_at = [], []
+    side_rect = {}                # fine vertex on a rectangle's side -> the first rectangle there
+    kinked = set()                # (rectangle, rectangle) meeting at more than the gate's G1 limit
+    corners_of = []               # per rectangle: its corner vertices, and those capped
+    g1_limit = _g1_limit()
     for comp in pieces:
         R = rect(comp)
         if R is None:
@@ -951,26 +972,56 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             pairs += list(zip(Gc[1:, 0], n0)) + list(zip(Gc[0, 1:], n1))
             # the same way round as the rectangle
             caps.append(("cap", Pc if key in ("00", "ab") else Pc.transpose(1, 0, 2)))
+        ri = len(corners_of)
+        corners_of.append((list(cv.values()), [cv[k] for k in capped]))
         for vid, nn in pairs:
             if int(vid) < 0 or int(vid) in crease_fine:
                 continue            # a crease: the surfaces meet at its corner, not smoothly
             o = side_normals.get(int(vid))
             if o is None:
                 side_normals[int(vid)] = nn
+                side_rect[int(vid)] = ri
             else:
                 angles.append(np.degrees(np.arccos(np.clip(abs(nn @ o), -1, 1))))
+                angle_at.append(int(vid))
+                if angles[-1] > g1_limit and side_rect[int(vid)] != ri:
+                    kinked.add((side_rect[int(vid)], ri))
         if subdg2.outline(bu, bv, capped) is not None:
             out.append(("nurbs", poles, bu, bv, tuple(capped.items())))
         if progress and len(out) % 200 == 0:
             progress(f"lines: {len(out)} rectangles")
-    if refloor:
+    # Two rectangles that meet at more than the gate's G1 limit where one
+    # has a fitted corner (a star point no cap fits) and the other's caps
+    # hold their sides to the limit: the fitted corner's misfit (its last
+    # knot span cannot both pass through the limit point and lie in the
+    # tangent plane there, and at a high valence the limit's own slope at
+    # the star point is degrees out of that plane) has only that corner's
+    # part of the rectangle to go to. Measured: a fitted 11-valent point on
+    # a water bottle's shoulder, 0.72 deg between two one-face rectangles
+    # with three capped corners each, 0.05 deg with every star point
+    # fitted. The capped star points of those two rectangles keep fitted
+    # corners too (the patches round them fall back, not the whole part's
+    # caps), and the layout is laid once more.
+    demote = set()
+    for r1, r2 in kinked:
+        (c1, k1), (c2, k2) = corners_of[r1], corners_of[r2]
+        if any(old[v] for v in c1 + c2) and (k1 or k2):
+            demote |= {int(v) for v in k1 + k2}
+    if refloor or demote:
+        if demote and progress:
+            progress(f"lines: {len(demote)} star points beside fitted ones keep a fitted corner "
+                     f"(rectangles met at more than {g1_limit} deg)")
         return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
-                       finer=finer, g2=g2, _floor={**_floor, **refloor}, cuts=cuts)
+                       finer=finer, g2=g2, _floor={**_floor, **refloor}, cuts=cuts, misses=misses,
+                       _fitted=frozenset(_fitted | demote))
     # the limit's own change of mean curvature round each star point, along
     # the edge of its caps' cells (half the range): the cell has one
     # curvature tensor, so the caps change the curvature by at least this
     # much there whatever the blend (`curvatureAdded` is read against it)
     ripple = [0.5 * (hi - lo) for lo, hi in cap_limit.values()]
+    worst_angle_at = None
+    if angles:
+        worst_angle_at = np.round((H.M @ C)[angle_at[int(np.argmax(angles))]], 3).tolist()
     rep = {"layout": "lines", "lines": len(lines), "rectangles": len(out), "merged": merged,
            "bandFaces": int(band.sum()),
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
@@ -986,19 +1037,27 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                                         "p99": float(np.percentile(ripple, 99)) if ripple else 0.0,
                                         "max": float(max(ripple, default=0.0))},
                     "levels": np.bincount([st[2] for st in star.values()], minlength=subdg2.LEVELS + 1)[1:].tolist(),
-                    "over": len(over), "fitted": int((evv & ~g2v).sum())},
-           "edgeAngle": {"max": round(float(max(angles)) if angles else 0.0, 4),
+                    "over": len(over), "fitted": int((evv & ~g2v).sum()), "keptFitted": len(_fitted)},
+           "edgeAngle": {"max": round(float(max(angles)) if angles else 0.0, 4), "at": worst_angle_at,
                          "p99": round(float(np.percentile(angles, 99)) if angles else 0.0, 4)}}
     if worst > tolerance / 3:
-        rep["layout"] = (f"a rectangle misses the limit surface by {worst:.4f} mm"
-                         f" at {np.round(worst_at, 2).tolist()}")
-        return None, rep
+        why = f"a rectangle misses the limit surface by {worst:.4f} mm at {np.round(worst_at, 2).tolist()}"
+        if not misses:
+            rep["layout"] = why
+            return None, rep
+        rep["missed"] = why
     worst = max(worst, cap_off)
     rep["patchToLimit"]["max"] = round(worst, 5)
     out += caps
     if band.any():
         out += [("band", np.flatnonzero(band))]
     return out, rep
+
+
+def _g1_limit():
+    """The Class-A gate's tangent break limit, degrees (`classa`)."""
+    from .classa import CLASSES
+    return CLASSES["A"]["G1"]
 
 
 def _merge(cage, cut, find_pieces, rect, evv, keep=None):

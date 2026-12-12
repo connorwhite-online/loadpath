@@ -490,6 +490,21 @@ kink (the crumpled spot, where one cap is 0.045 mm off the limit and adds
 not sew is laid without caps (`capsDropped` in the report), not face by
 face.
 
+Real product meshes (2026-12-12, a 260 mm water bottle, 12,000-face cages):
+a few star points whose limit surface folds over cannot be capped, and the
+whole part then lost its caps (1410 of 2211 edges kinked) or its lines
+(face by face: 413 tangent breaks). Two causes. A one-face line from a
+fitted star point to a capped one also asked for the tangent plane at the
+capped end, where its last knot span has one free coefficient, already
+used by the limit point: the fitted half bent 1.19 degrees. No tangent row
+at a capped end now. And where two rectangles still meet over the gate's
+tangent limit beside a fitted corner, only the capped star points of those
+two become fitted (`caps.keptFitted`) and the layout is laid once more.
+A layout that misses the limit is kept unless face-by-face patches come
+closer. The same cages: 0 and 1 tangent breaks, 29 and 80 kinked edges,
+all at the folded neck, which is the cage's fault (a 20-valent fan closing
+the neck).
+
 The cap's blend and the bump beside a star point (same day): the 2-jet of
 the difference is now carried to zero by the one degree-6 polynomial that
 also has no third derivative at the cap's outer edge, so the cap adds no

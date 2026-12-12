@@ -1119,27 +1119,33 @@ def pick_tolerance(accuracy=None, noise=None):
 
 
 def _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, progress=None, over=None, fair=0.0,
-                 attempts=2):
+                 attempts=2, devx=None):
     """Star points cancelled in pairs (subdcoarse.simplify: edge rotations
     and diagonal collapses, and 3-5 pairs slid together first) where the surface can do without them: the
     moved neighbourhoods are fitted again (subdedit.refit) and the moves
     stand only if the 99th percentile holds and no place misses by more
     than twice the bound or closes a printable hole that did not before;
-    where a new place misses, the vertices round it are frozen and the
-    rest tried once more. `over`: the miss a surface place may not newly
-    exceed (twice the bound; the bound's aim once the worst points are
-    pulled in), `fair`: the bending the refit keeps. Returns (cage,
-    hierarchy, deviation, report)."""
+    where a new place misses, the moves within three faces of it are
+    undone (subdcoarse.moves: each on its own, the neighbourhood fitted
+    again) and the rest stands, up to `attempts` tries. (It used to
+    simplify the cage again from the start with the vertices round the
+    misses held, a whole fit and measure per try; the moves are held
+    apart, so undoing one leaves the others as they were.) `over`: the
+    miss a surface place may not newly exceed (twice the bound; the
+    bound's aim once the worst points are pulled in), `fair`: the bending
+    the refit keeps. `devx`: the (d1, d2, X) of `deviation(H, cage.V,
+    mesh, data=check)` when the caller has it. Returns (cage, hierarchy,
+    deviation, report, (d1, d2, X) of the cage returned)."""
     from scipy.spatial import cKDTree
 
-    from .subdcoarse import simplify
+    from .subdcoarse import moves, simplify
     from .subdedit import refit
 
     def bad(H, C, d1, d2, X):
         pl, _ = misses(H, C, mesh, d1, d2, X, min(bound, lim), min_hole)
         return [p for p in pl if p.get("printable") or (p["kind"] == "surface" and p["miss"] > lim)]
     lim = 2.0 * bound if over is None else float(over)
-    d1, d2, X = deviation(H, cage.V, mesh, data=check)[1]
+    d1, d2, X = devx if devx is not None else deviation(H, cage.V, mesh, data=check)[1]
     h = float(np.sqrt(mesh.area / len(cage.Q)))
     # a place that already missed is the same place when it is within a
     # face of where it was (a closed hole's or a miss's middle moves a
@@ -1150,32 +1156,79 @@ def _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, p
     def is_new(p):
         return before is None or before.query(np.asarray(p["at"], float))[0] > h
     stars = int((cage.valence != 4).sum())
-    frozen = np.zeros(0, np.int64)
     rep = {"moves": 0, "starPoints": [stars, stars]}
+    # a crease stays as it was laid: its vertices are not moved or rotated
+    Vn, Qn, touched, taken, who = simplify(cage.V, cage.Q, frozen=np.unique(cage.sharp), ids=True)
+    if not taken:
+        return cage, H, dev, rep, (d1, d2, X)
+    groups = moves(cage.V, cage.Q, Qn, who)
+    undone = np.zeros(len(groups), bool)
+    # the state in the old cage's numbering: positions (the fitted ones for
+    # the vertices that are still there) and quads (made by the moves not undone)
+    pos = cage.V.copy()
+    pos[who] = Vn
+    quads = who[Qn]
+    sharp = cage.sharp
     for attempt in range(attempts):
-        # a crease stays as it was laid: its vertices are not moved or rotated
-        Vn, Qn, touched, taken = simplify(cage.V, cage.Q, frozen=np.union1d(frozen, np.unique(cage.sharp)))
-        if not taken:
-            break
-        c2 = Cage(Vn, Qn, sharp=carry(cage.V, cage.sharp, Vn))
+        used = np.unique(quads)
+        remap = np.full(len(cage.V), -1)
+        remap[used] = np.arange(len(used))
+        c2 = Cage(pos[used], remap[quads], sharp=remap[sharp][(remap[sharp] >= 0).all(axis=1)] if len(sharp) else sharp)
         H2 = Hierarchy(c2, level)
-        refit(c2, H2, mesh, touched, data, fair=fair, settle=tol / 50)
-        d2v, (e1, e2, X2) = deviation(H2, c2.V, mesh, data=check)
+        if not attempt:
+            refit(c2, H2, mesh, touched, data, fair=fair, settle=tol / 50)
+        pos = pos.copy()
+        pos[used] = c2.V
+        d2v, devx2 = deviation(H2, c2.V, mesh, data=check)
+        e1, e2, X2 = devx2
         new = [p for p in bad(H2, c2.V, e1, e2, X2) if is_new(p)]
         if progress:
-            progress(f"star points {stars} -> {int((c2.valence != 4).sum())} ({taken} moves): "
+            progress(f"star points {stars} -> {int((c2.valence != 4).sum())} ({taken} moves, "
+                     f"{int(undone.sum())} of {len(groups)} groups undone): "
                      f"p99 {d2v['p99']:.4f} mm, {len(new)} new places over {lim:.2f}")
         if d2v["p99"] <= tol and not new:
-            rep = {"moves": int(taken), "starPoints": [stars, int((c2.valence != 4).sum())]}
-            return c2, H2, d2v, rep
+            rep = {"moves": int(round(taken * (1.0 - undone.mean()))), "starPoints": [stars, int((c2.valence != 4).sum())]}
+            return c2, H2, d2v, rep, devx2
         if not new:
             break
-        near = cKDTree(cage.V).query_ball_point(np.array([p["at"] for p in new]), 3.0 * h)
-        grown = np.unique(np.r_[frozen, np.concatenate([np.asarray(x, np.int64) for x in near])])
-        if len(grown) == len(frozen):
-            break               # the same places miss with them held: another try is the same try
-        frozen = grown
-    return cage, H, dev, rep
+        # the moves within a face of a new place are undone, each whole (then within two, three: the
+        # nearest ones first, as few as will do)
+        P0 = cage.V
+        at = np.array([p["at"] for p in new])
+        near = cKDTree(at)
+        hit = [g for g, (a, b, vs) in enumerate(groups)
+               if not undone[g] and (near.query(P0[vs])[0] <= (attempt + 1) * h).any()]
+        if not hit:
+            break               # the same places miss with nothing left to undo near them
+        undone[hit] = True
+        fresh = np.unique(np.concatenate([groups[g][2] for g in hit]))
+        quads, pos = _undo(cage, who, Qn, groups, undone, pos, hit)
+    return cage, H, dev, rep, (d1, d2, X)
+
+
+def _undo(cage, who, Qn, groups, undone, pos, hit):
+    """The quads with every undone group as the cage had it, the
+    positions with the groups `hit` just now put back."""
+    Q1o = who[Qn]
+    drop = np.zeros(len(Qn), bool)
+    add = []
+    P = pos.copy()
+    for g in np.flatnonzero(undone):
+        a, b, vs = groups[g]
+        drop[b] = True
+        add.append(cage.Q[a])
+    # the fit round an undone group goes back to what it was too (a refit
+    # of the simplified neighbourhood would carry its own bends over),
+    # except the vertices of the groups that stand
+    keep = np.concatenate([Q1o[~drop]] + add) if add else Q1o
+    free = np.zeros(len(P), bool)
+    free[np.concatenate([groups[g][2] for g in hit])] = True
+    for _ in range(2):
+        free[keep[free[keep].any(axis=1)]] = True
+    stand = np.concatenate([groups[g][2] for g in np.flatnonzero(~undone)] + [np.zeros(0, np.int64)])
+    free[stand] = False
+    P[free] = cage.V[free]
+    return keep, P
 
 
 def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, level=LEVEL, progress=None,
@@ -1451,8 +1504,8 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             n = int(min(max_faces, max(n, len(cage.Q) * grow)))
     cage, H, dev = best[:3]
     if not faces and dev["p99"] <= tol:
-        cage, H, dev, cancelled = _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev,
-                                               progress)
+        cage, H, dev, cancelled, _ = _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev,
+                                                  progress)
     else:
         cancelled = {"moves": 0}
     # the smoothest surface the tolerance allows: raise the bending weight
@@ -1566,11 +1619,11 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
         # as there, now held to the aim the pulls brought every place
         # within: where a place would miss again the star points round it
         # stay (they are the inset's finer faces), up to four tries
-        c2, H2, d2v, again = _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, progress,
-                                          over=aim, fair=fair, attempts=4)
+        c2, H2, d2v, again, (e1, e2, X2) = _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev,
+                                                        progress, over=aim, fair=fair, attempts=4,
+                                                        devx=(d1, d2, Xc))
         if again["moves"]:
-            cage, H, dev = c2, H2, d2v
-            dev, (d1, d2, Xc) = deviation(H, cage.V, mesh, data=check)
+            cage, H, dev, d1, d2, Xc = c2, H2, d2v, e1, e2, X2
             places, kind = misses(H, cage.V, mesh, d1, d2, Xc, aim, min_hole)
             cancelled = {"moves": cancelled.get("moves", 0) + again["moves"],
                          "starPoints": cancelled.get("starPoints", again["starPoints"])[:1]
@@ -2321,19 +2374,34 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
     Hp = Hierarchy(Cage(cage.V, cage.Q, sharp=cage.sharp), LEVEL + 1)
     b = None
     kinked = None
+    by_faces = None
+
+    def faces_patches():
+        # a star point's faces whole, as degree-7 patches; split once toward it
+        # (quintic corners) where that misses the limit surface by more than a
+        # third of the tolerance
+        bs, lay = patches(Hp, cage.V, degree, irregular=7, refine=0)
+        fq = patch_quality(Hp, cage.V, bs, lay)
+        if fq["patchToLimit"]["max"] > rep["tolerance"] / 3:
+            bs, lay = patches(Hp, cage.V, degree, irregular=5, refine=1)
+            fq = patch_quality(Hp, cage.V, bs, lay)
+            fq["starPointsSplit"] = True
+        return bs, lay, fq
+
     if layout == "lines":
         # rectangles along the cage's own lines, star points at their corners
         from .subdlines import lay_out
-        b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=g2)
+        b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=g2, misses=True)
         if g2 and b is not None and q.get("caps", {}).get("fitted"):
             # star points no cap fits (a crumpled spot of the cage: the
             # limit is no graph over the tangent plane there, or the cap
-            # folds) keep a fitted corner, and beside capped neighbours
-            # that corner has been seen not to sew, or to kink (an arm
-            # link's fresh cage: 3 of 252 star points, 44 free edges, 1.35
-            # deg, where the same cage without caps sews and meets at 0.05
-            # deg). Until that is understood the part then gets the
-            # rectangles without caps: no worse than before the caps.
+            # folds) keep a fitted corner. Beside capped neighbours that
+            # corner was seen not to sew (an arm link's fresh cage: 44 free
+            # edges; the rows round the caps are held now) and to kink (1.35
+            # deg there, 1.18 on a water bottle: a line's slope asked at its
+            # capped end; lay_out keeps the capped neighbours of a fitted
+            # corner that still kinks fitted too). Should the caps still not
+            # sew or kink, the part gets the rectangles without caps.
             why = (f"meets at up to {q['edgeAngle']['max']:.2f} deg" if q["edgeAngle"]["max"] > KINK else None)
             if why is None and not any(x[0] == "band" for x in b):
                 free0 = to_brep([x for x in b if x[0] != "band"])[1]
@@ -2342,7 +2410,7 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
                 if progress:
                     progress(f"lines layout with caps {why} ({q['caps']['fitted']} star points without a cap); "
                              "laid without caps")
-                b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=False)
+                b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=False, misses=True)
                 if q is not None:
                     q["capsDropped"] = why
         if b is not None and q["edgeAngle"]["max"] > KINK:
@@ -2351,6 +2419,21 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
             # and a kink of a degree or two at a point beats no solid
             kinked = (b, dict(q))
             b, q["layout"] = None, f"rectangles meet at up to {q['edgeAngle']['max']:.2f} deg"
+        if b is not None and q.get("missed"):
+            # a rectangle misses the limit by more than a third of the
+            # tolerance: where the limit is that hard to follow (a 20-valent
+            # star point closing a water bottle's neck, the limit folded
+            # over: 0.047 mm) the face-by-face patches miss too, by more
+            # (0.72 mm there, and 413 tangent breaks where the rectangles
+            # have one), so they are taken only where they come closer
+            by_faces = faces_patches()
+            if by_faces[2]["patchToLimit"]["max"] < q["patchToLimit"]["max"]:
+                b, q["layout"] = None, q["missed"]
+            else:
+                q["facesPatchToLimit"] = by_faces[2]["patchToLimit"]["max"]
+                if progress:
+                    progress(f"lines layout: {q['missed']}; kept, face-by-face patches miss by "
+                             f"{by_faces[2]['patchToLimit']['max']:.4f} mm")
         if b is not None:
             band = [x for x in b if x[0] == "band"]
             b = [x for x in b if x[0] != "band"]
@@ -2364,15 +2447,7 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
         elif progress:
             progress(f"lines layout: {q.get('layout')}; patches face by face")
     if b is None:
-        # a star point's faces whole, as degree-7 patches; split once toward it
-        # (quintic corners) where that misses the limit surface by more than a
-        # third of the tolerance
-        b, lay = patches(Hp, cage.V, degree, irregular=7, refine=0)
-        q = patch_quality(Hp, cage.V, b, lay)
-        if q["patchToLimit"]["max"] > rep["tolerance"] / 3:
-            b, lay = patches(Hp, cage.V, degree, irregular=5, refine=1)
-            q = patch_quality(Hp, cage.V, b, lay)
-            q["starPointsSplit"] = True
+        b, lay, q = by_faces or faces_patches()
         q["layout"] = "faces"
         rep["patches"] = q
         if packed:

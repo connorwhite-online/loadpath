@@ -235,6 +235,60 @@ def test_star_points_cancelled_in_pairs():
     assert c2.valence.min() >= 3 and len(touched) > 0
 
 
+def test_star_point_moves_can_be_undone_one_group_at_a_time():
+    """subdcoarse.moves splits a simplification into groups of changed
+    quads: all undone gives the cage back, any subset undone is still a
+    closed manifold of the same genus with more star points."""
+    import trimesh
+
+    from loadpath import subdcoarse
+
+    m = trimesh.creation.icosphere(5, radius=10.0)
+    c = subd.quad_cage(m, 3000)
+    V, Q, _, taken, who = subdcoarse.simplify(c.V, c.Q, ids=True)
+    assert len(who) == len(V)
+    groups = subdcoarse.moves(c.V, c.Q, Q, who)
+    assert len(groups) > 1
+    key = lambda q: tuple(np.roll(q, -int(np.argmin(q))))  # noqa: E731
+    stars = lambda k: int((k.valence != 4).sum())  # noqa: E731
+    seen = []
+    for undo in (np.ones(len(groups), bool), np.arange(len(groups)) % 2 == 0):
+        drop = np.zeros(len(Q), bool)
+        add = []
+        for g, (a, b, vs) in enumerate(groups):
+            if undo[g]:
+                drop[b] = True
+                add.append(c.Q[a])
+        quads = np.concatenate([who[Q][~drop]] + add)
+        used = np.unique(quads)
+        remap = np.full(len(c.V), -1)
+        remap[used] = np.arange(len(used))
+        k = subd.Cage(c.V[used], remap[quads])            # raises unless closed and manifold
+        assert k.n - len(k.E) + len(k.Q) == 2
+        seen.append((k, quads))
+    assert {key(q) for q in seen[0][1]} == {key(q) for q in c.Q}
+    assert stars(subd.Cage(V, Q)) < stars(seen[1][0]) < stars(c)
+
+
+def test_fewer_stars_keeps_the_fit_and_undoes_only_what_misses():
+    """_fewer_stars on a fitted sphere cage: fewer star points, the 99th
+    percentile within the tolerance, the cage closed, and the deviation it
+    hands back is the one of the cage it returns."""
+    import trimesh
+
+    m = trimesh.creation.icosphere(4, radius=10.0)
+    c = subd.quad_cage(m, 1500)
+    data, check = subd._samples(m, 20_000), subd._samples(m, 10_000, seed=1)
+    c, H = subd.fit_cage(c, m, iterations=6, data=data)
+    dev, devx = subd.deviation(H, c.V, m, data=check)
+    tol = max(0.1, 1.5 * dev["p99"])
+    c2, H2, d2, rep, (e1, e2, X) = subd._fewer_stars(c, H, m, data, check, tol, 3.0 * tol, 1.0, subd.LEVEL, dev,
+                                                     devx=devx)
+    assert d2["p99"] <= tol and c2.n - len(c2.E) + len(c2.Q) == 2
+    assert int((c2.valence != 4).sum()) <= int((c.valence != 4).sum()) and rep["starPoints"][1] <= rep["starPoints"][0]
+    assert np.isclose(np.percentile(e1, 99), subd.deviation(H2, c2.V, m, data=check)[0]["surfaceToMesh"]["p99"], atol=1e-4)
+
+
 def test_rectangles_side_by_side_merge():
     """Two rectangles of the lines layout that together make one rectangle
     become one B-spline: fewer faces, still on the limit surface, every
