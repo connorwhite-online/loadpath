@@ -138,6 +138,8 @@ __all__ = ["sparse_cage"]
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
+CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
+_probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
@@ -924,6 +926,58 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
                     C[ring, c] *= rad.mean() / rad
         return C
 
+    # mirror cross-validation (module docstring): the mesh in two halves
+    # (the cells of the group with det +1 and -1), each completed by its own image
+    dets = np.array([np.linalg.det(_matrix(g)) for g in G])
+    cv_on = bool((dets < 0).any())
+    if cv_on:
+        Mc = _matrix(G[int(np.flatnonzero(dets < 0)[0])])
+        seeds = np.stack([_matrix(g) @ CELL for g in G])            # the images of a point in general position
+
+        def side(X):
+            return dets[np.argmax(X @ seeds.T, axis=1)]
+        Vf, Ff = np.asarray(mf.vertices, float), np.asarray(mf.faces)
+        fs = side(mf.triangles_center)
+        ps = side(pool[0])
+        half = {}
+        for s in (1, -1):
+            F = Ff[fs * s > 0]
+            half[s] = trimesh.Trimesh(np.concatenate([Vf, Vf @ Mc.T]), np.concatenate([F, F[:, ::-1] + len(Vf)]),
+                                      process=False)
+
+    def crossval(box, H, C):
+        """(score, its standard error, raw two-fold score, half-fit variance):
+        each half's fit against the other half's mesh."""
+        Pf, Cs = [], []
+        r2 = []
+        for s in (1, -1):
+            k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
+            k = k[ps[k] * s > 0]
+            data = (np.concatenate([pool[0][k], pool[0][k] @ Mc.T]), np.concatenate([pool[1][k], pool[1][k] @ Mc.T]))
+            cg, _ = subd.fit_cage(subd.Cage(C.copy(), box.Q, sharp=sharp_of(box)), half[s], level=LEVEL_S, data=data,
+                                  settle=0.05 * tol, H=H)
+            report["fits"] = report.get("fits", 0) + 1
+            Cs.append(sym(cg.V, box))
+            P = H.M @ Cs[-1]
+            q, nq = subd._closest(half[-s], P, subd._edge_for(mf))
+            r = np.einsum("ij,ij->i", P - q, nq)
+            far = np.linalg.norm(P - q, axis=1)
+            r2.append(np.where(np.abs(r) < 0.5 * far, far, r) ** 2)
+            Pf.append((P, nq))
+        Q4 = H.fine.Q
+        P0 = H.M @ C
+        # how far the two half fits stand apart, as surfaces (a limit point may slide along its own surface)
+        lm = trimesh.Trimesh(Pf[1][0], np.concatenate([Q4[:, [0, 1, 2]], Q4[:, [0, 2, 3]]]), process=False)
+        d2 = ((Pf[0][0] - subd._closest(lm, Pf[0][0], subd._edge_for(mf))[0]) ** 2).sum(axis=1)
+        qa = 0.5 * np.linalg.norm(np.cross(P0[Q4[:, 2]] - P0[Q4[:, 0]], P0[Q4[:, 3]] - P0[Q4[:, 1]]), axis=1)
+        w = np.bincount(Q4.ravel(), weights=np.repeat(qa / 4.0, 4), minlength=len(P0))
+        w /= w.sum()
+        e = 0.5 * (r2[0] + r2[1]) - 0.25 * d2
+        raw, var = float(w @ (0.5 * (r2[0] + r2[1]))), float(w @ d2) / 4.0
+        if _probe is not None:
+            report["_probe2"] = _probe(H, 0.5 * (Cs[0] + Cs[1]) @ A + o)
+        return float(w @ e), e, w, raw, var
+
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
@@ -939,7 +993,18 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         C = sym(cage.V, box)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
-        return (box, C, sg, worst, mean, failing, int(H.folds)), new, score
+        folds = int(H.folds)
+        rec = dict(quads=int(len(box.Q)), n=[int(x) for x in box.n], formError=mean, facesOver=failing, folds=folds)
+        if _probe is not None:
+            rec["probe"] = _probe(H, C @ A + o)
+        if cv_on and not folds:
+            tc = time.time()
+            report["cvSeconds"] = report.get("cvSeconds", 0.0) - tc
+            rec["cv"], rec["_e"], rec["_w"], rec["cvRaw"], rec["halfVar"] = crossval(box, H, C)
+            report["cvSeconds"] += time.time()
+            rec["probe2"] = report.pop("_probe2", None)
+        report.setdefault("visited", []).append(rec)
+        return (box, C, sg, worst, mean, failing, folds), new, score
 
     # the search starts with a loop in the middle of every family; only `start` has to stay
     knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
