@@ -484,6 +484,30 @@ def _cage_from_quads(mesh, v, f):
     return Cage(v, f)
 
 
+def _curvature_edge(mesh, tol):
+    """The cage edge at which a bicubic surface follows the mesh's bends to
+    `tol` over all but a hundredth of its area, mm: a cubic spline through
+    a curve of radius r at spacing h is off by h^4 / (384 r^3) at most
+    between its knots (the leading term of cubic spline interpolation,
+    h^4 / 384 times the fourth derivative, on a circle by arc length), so
+    h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the area
+    exceeds (the fit is held to the 99th percentile of the deviation; 0.9
+    as the density search aims). Checked on a holed pebble (predicted
+    3.5 mm; laid at 4.5, 3.2 and 2.5 mm it missed, met and met a 0.1 mm
+    tolerance) and an arm link (1.8 mm against the 2.0 mm its members'
+    thickness gives and its measured 2.0-2.3 mm). Assumed: an organic
+    mesh (no feature lines: a sharp edge's curvature is its
+    tessellation's, not the shape's).
+    """
+    from .surfacequality import mesh_curvature
+
+    k = mesh_curvature(mesh)["max"]
+    area = np.zeros(len(k))
+    np.add.at(area, np.asarray(mesh.faces).ravel(), np.repeat(np.asarray(mesh.area_faces) / 3.0, 3))
+    o = np.argsort(k)
+    k99 = float(k[o][min(np.searchsorted(np.cumsum(area[o]), 0.99 * area.sum()), len(k) - 1)])
+    return float((384.0 * 0.9 * tol / max(k99, 1e-12) ** 3) ** 0.25)
+
 def _thickness(mesh, n=4000, q=10):
     """The part's thin walls and members, mm: the `q`th percentile of the
     distance straight through it from points on its surface (inward
@@ -1166,6 +1190,8 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             if e2 > 0.95 * edge:
                 break
             edge = e2
+        if not lines0:
+            edge = min(edge, _curvature_edge(mesh, tol))
     n = int(faces) if faces else min(max_faces, max(96, int(area / edge ** 2)))
     data = _samples(mesh, 300_000)
     check = _samples(mesh, 200_000, seed=1)
@@ -2224,6 +2250,26 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
         # rectangles along the cage's own lines, star points at their corners
         from .subdlines import lay_out
         b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=g2)
+        if g2 and b is not None and q.get("caps", {}).get("fitted"):
+            # star points no cap fits (a crumpled spot of the cage: the
+            # limit is no graph over the tangent plane there, or the cap
+            # folds) keep a fitted corner, and beside capped neighbours
+            # that corner has been seen not to sew, or to kink (an arm
+            # link's fresh cage: 3 of 252 star points, 44 free edges, 1.35
+            # deg, where the same cage without caps sews and meets at 0.05
+            # deg). Until that is understood the part then gets the
+            # rectangles without caps: no worse than before the caps.
+            why = (f"meets at up to {q['edgeAngle']['max']:.2f} deg" if q["edgeAngle"]["max"] > KINK else None)
+            if why is None and not any(x[0] == "band" for x in b):
+                free0 = to_brep([x for x in b if x[0] != "band"])[1]
+                why = f"sews with {free0} free edges" if free0 else None
+            if why:
+                if progress:
+                    progress(f"lines layout with caps {why} ({q['caps']['fitted']} star points without a cap); "
+                             "laid without caps")
+                b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=False)
+                if q is not None:
+                    q["capsDropped"] = why
         if b is not None and q["edgeAngle"]["max"] > KINK:
             # kept: face-by-face patches round many star points on creases
             # can fail to sew (an optimized lid: 66 free edges, 9,905 faces),

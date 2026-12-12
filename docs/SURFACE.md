@@ -463,6 +463,26 @@ hexagonal-prism cages (tests/test_subdg2.py). Files: project files
 the edit tools that re-check (match, fair, move) in
 [SURFACE-EDIT.md](SURFACE-EDIT.md).
 
+First cage from curvature (same day): the first cage's edge is now the one
+at which a cubic follows the mesh's bends to the tolerance over 99% of its
+area, h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the
+area exceeds (`subd._curvature_edge`; organic parts only), no longer just
+the members' thickness. The stand-in pebble (a superellipsoid with three
+rounded holes, not the generated one of the tables above) went from two
+lays (174, then 2792 faces) to one of 756: whole run 139 s -> 48 s, 39 star
+points, 278 STEP faces (was 520), p99 0.082 mm, every place within the
+bound, valid. The closest-point grid of a fine mesh is also built 5x
+faster (`brep._reps`: four points a triangle).
+
+Open: on a fresh arm link cage (8958 faces, 252 star points, a crumpled
+spot of 3- to 10-valent points 0.3 mm apart left by an inset) three star
+points take no cap, and beside them the capped layout kinks 1.35 deg and
+leaves 44 free edges, where the same cage without caps sews at 0.05 deg.
+Such a part is now laid without caps (577 faces, valid; `capsDropped` in
+the report) instead of face by face (3810 faces); the cause is not found
+(isolated fitted corners sew on the small test cages), and that run takes
+9 min.
+
 ## Not yet
 
 - Adaptive density for the first cage: measured, and not a lever on
