@@ -91,6 +91,41 @@ def _inner_centre(exterior, lo, hi, n: int = 28):
     return deep[int(np.argmin(np.linalg.norm(deep - c, axis=1)))]
 
 
+def _check_cavity_reachable(exterior, skin_shape, lo, hi, needing, split, pitch: float = 0.7):
+    """Raise when the skin closes the cavity all round (no opening, no
+    split) and a component still has to be assembled into it. Read on a
+    grid: the cells that are not skin, joined face to face; the cavity is
+    reachable when one such region holds both cavity cells and cells outside
+    the exterior's box. A gap narrower than the grid admits no part."""
+    if not needing or split:
+        return
+    from scipy import ndimage
+    lo, hi = np.asarray(lo, float) - 2 * pitch, np.asarray(hi, float) + 2 * pitch
+    n = np.ceil((hi - lo) / pitch).astype(int) + 1
+    ax = [lo[i] + pitch * np.arange(n[i]) for i in range(3)]
+    free = np.empty(tuple(n), bool)
+    inside = np.empty(tuple(n), bool)
+    for i, x in enumerate(ax[0]):
+        P = np.stack(np.meshgrid([x], ax[1], ax[2], indexing="ij"), -1).reshape(-1, 3)
+        free[i] = (skin_shape.sdf(P) > 0).reshape(n[1], n[2])
+        inside[i] = (exterior.sdf(P) < -pitch).reshape(n[1], n[2])
+    lab, _ = ndimage.label(free)
+    cavity = np.unique(lab[free & inside])
+    cavity = cavity[cavity > 0]
+    if not len(cavity):
+        return  # no cavity at this grid: the placement step reports it
+    border = np.zeros(free.shape, bool)
+    border[0] = border[-1] = True
+    border[:, 0] = border[:, -1] = True
+    border[:, :, 0] = border[:, :, -1] = True
+    reach = np.unique(lab[border & free])
+    if np.isin(cavity, reach).any():
+        return
+    raise ValueError(
+        f"the exterior's skin closes the cavity all round, so {', '.join(needing)} cannot be assembled into it: "
+        "add an `openings` entry (a back plate, a door, a port), a `split`, or mark the part `external`.")
+
+
 def _surface_point(exterior, centre, d, reach=None):
     """Where a ray from `centre` along d leaves the exterior."""
     lo, hi = exterior.bounds()
@@ -429,6 +464,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     unknown = [i for i in order if i not in byid]
     if unknown:
         raise ValueError(f"enclosure.assembly names {unknown}, which are not components ({list(byid)})")
+    # no part can be assembled into a cavity the skin closes all round: say so
+    # now, not after the way-in search has flooded every position for hours
+    _check_cavity_reachable(exterior, skin_shape, lo, hi, [i for i in order if not (
+        byid[i].get("external") or (byid[i].get("fixed") and byid[i].get("insertFrom")))], b.get("split"))
     skin_grid = _GridShape(skin_shape)
     fixed_grids = [(f, _GridShape(sh)) for f, sh in fixed]
     tol = float(b.get("pathTolerance", 0.25))

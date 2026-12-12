@@ -83,6 +83,25 @@ def test_landing_slab_leaves_an_opening_for_the_skin_around_it():
                              indexing="ij"), -1).reshape(-1, 3)
     assert (skin.sdf(g) <= 0).any(), "the landing patch must hold skin"
 
+def test_a_cavity_the_skin_closes_all_round_fails_fast():
+    import pytest
+    from loadpath.enclosure import _check_cavity_reachable
+    lo, hi = np.array([-29, -29, 0.0]), np.array([29, 29, 8.0])
+    shell = {"type": "subtract", "shapes": [
+        {"type": "cylinder", "center": [0, 0, 4], "axis": "z", "length": 8, "r": 29},
+        {"type": "cylinder", "center": [0, 0, 4], "axis": "z", "length": 5.6, "r": 26.6}]}
+    closed = shape_from_spec(shell, None)
+    with pytest.raises(ValueError, match="closes the cavity"):
+        _check_cavity_reachable(EXT, closed, lo, hi, ["board"], None)
+    # a split, a part that is external, or nothing to assemble: no check
+    _check_cavity_reachable(EXT, closed, lo, hi, ["board"], {"normal": "z"})
+    _check_cavity_reachable(EXT, closed, lo, hi, [], None)
+    # a 10 mm window through the floor opens it
+    door = shape_from_spec({"type": "subtract", "shapes": [shell, {
+        "type": "box", "min": [-5, -5, -1], "max": [5, 5, 2]}]}, None)
+    _check_cavity_reachable(EXT, door, lo, hi, ["board"], None)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
 if __name__ == "__main__":
