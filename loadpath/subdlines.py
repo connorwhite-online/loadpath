@@ -301,7 +301,7 @@ def motorcycles(cage):
 
 
 def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=True, finer=True, g2=True,
-            _floor={}):
+            _floor={}, cuts=None):
     """The cage's limit surface as rectangles along its lines: (surfaces,
     report) or (None, report) when the layout does not come out. A
     surface is ("nurbs", poles (nu, nv, 3), u breakpoints, v breakpoints,
@@ -395,6 +395,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     deep[[v for v, st in star.items() if subdg2.halvings(st[2]) > np.log2(s)]] = True
     oldf = deep[Q].any(axis=1)
     cut = motorcycles(cage)
+    if cuts is not None:
+        cut |= np.asarray(cuts, bool)
     # the limit one level finer than H round irregular vertices, and the
     # knots halved toward them down to its spacing (`finer_grids`)
     fine = finer_grids(H, C, np.flatnonzero(oldf)) if finer and oldf.any() else {}
@@ -490,6 +492,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     # a corner there and none runs across the seam.
     seams = set()
     keep = np.zeros(len(cut), bool)                # lines drawn from stops
+    if cuts is not None:
+        keep |= np.asarray(cuts, bool)             # and the lines asked for
     # ---- lines: maximal straight runs of drawn edges
     # A line that meets a crease stops there: the surface turns a corner
     # at the crease, and one C2 curve laid on through it misses the turn
@@ -959,7 +963,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             progress(f"lines: {len(out)} rectangles")
     if refloor:
         return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
-                       finer=finer, g2=g2, _floor={**_floor, **refloor})
+                       finer=finer, g2=g2, _floor={**_floor, **refloor}, cuts=cuts)
     rep = {"layout": "lines", "lines": len(lines), "rectangles": len(out), "merged": merged,
            "bandFaces": int(band.sum()),
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
