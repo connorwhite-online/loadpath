@@ -751,18 +751,18 @@ def _form_error(H, C, mesh, G, sigma):
     return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
 
 
-def _block_error(e, blocks, g):
+def _block_error(e, blocks):
     """Standard error of the mean of the field `e` from its scatter
-    between blocks (`blocks`: for each value the cage face it lies on: a
-    face is wider than a lump); the group lays every block `g` times
-    over, so one in `g` is independent."""
+    between blocks (`blocks`: for each value the cage face it lies on,
+    taken with the face's images under the group: a face is wider than a
+    lump, and what its images hold is not independent of it)."""
     n = np.bincount(blocks).astype(float)
     m = np.bincount(blocks, weights=e) / np.maximum(n, 1.0)
     w = n / n.sum()
-    return float(np.sqrt(g * (w ** 2 * (m - float(w @ m)) ** 2).sum()))
+    return float(np.sqrt((w ** 2 * (m - float(w @ m)) ** 2).sum()))
 
 
-def _select(visited, g):
+def _select(visited):
     """The one-standard-error rule over the cages the search fitted
     (records with "cv", "quads", the score field "_e" at the scoring
     samples, the same samples for every cage, and their "_blocks"): the
@@ -781,7 +781,7 @@ def _select(visited, g):
             continue
         d = v["_e"] - best["_e"]
         v["cvOver"] = float(d.mean())
-        v["cvOverError"] = _block_error(d, best["_blocks"], g)
+        v["cvOverError"] = _block_error(d, best["_blocks"])
         if v["cvOver"] <= v["cvOverError"]:
             keep.append(v)
     return min(keep, key=lambda v: (v["quads"], v["cv"]))
@@ -980,6 +980,9 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         ps = side(pool[0])
         kcv = order[:SCORE]
         Xcv, scv = pool[0][kcv], ps[kcv]
+        # every scoring sample's image in one cell of the group: a lump and its images are one block
+        Mg = np.stack([_matrix(g) for g in G])
+        Xfold = np.einsum("nji,nj->ni", Mg[np.argmax(Xcv @ seeds.T, axis=1)], Xcv)
         half = {}
         for s in (1, -1):
             F = Ff[fs * s > 0]
@@ -1009,7 +1012,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             if s == 1:
                 face = np.zeros(len(P), int)
                 face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
-                blocks = face[jn]
+                blocks = face[cKDTree(P).query(Xfold)[1]]
         held = np.where(scv > 0, r[-1], r[1]) ** 2                # a sample is held out of its own half's fit
         d2 = (r[1] - r[-1]) ** 2                                  # E = 2 x the half fit's variance = 4 x the full fit's
         e = held - 0.25 * d2
@@ -1017,7 +1020,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         if _probe is not None:
             report["_probe2"] = _probe(H, Cm @ A + o)
         return dict(cv=float(e.mean()), cvRaw=float(held.mean()), halfVar=float(d2.mean()) / 4.0,
-                    cvError=_block_error(e, blocks, len(G)), _e=e, _blocks=blocks, _C=Cm)
+                    cvError=_block_error(e, blocks), _e=e, _blocks=blocks, _C=Cm)
 
     def measure(knots, warm=None):
         box = _Box(knots)
@@ -1088,7 +1091,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             # (where the search ended short of tolerance: no more faces over and no more form error)
             if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
                 best = trial
-    pick = _select([v for v in report.get("visited", []) if "cv" in v], len(G))
+    pick = _select([v for v in report.get("visited", []) if "cv" in v])
     if pick is not None:
         # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the
         # mean of the two half fits (the fit to both halves, a fit's worth of closest-point rounds further on)

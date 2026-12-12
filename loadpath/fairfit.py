@@ -826,14 +826,14 @@ def _sides(symmetry, turns=1):
     return None
 
 
-def _block_error(e, w, blocks, g):
+def _block_error(e, w, blocks):
     """Standard error of the weighted mean of `e` (weights `w` summing to
-    1) from its scatter between blocks (the cage face each value lies on:
-    wider than a lump); the images lay every lump `g` times over, so one
-    block in `g` is independent."""
+    1) from its scatter between blocks (the cage face each value lies on,
+    taken with the face's images: a face is wider than a lump, and what
+    its images hold is not independent of it)."""
     n = np.bincount(blocks, weights=w)
     m = np.bincount(blocks, weights=w * e) / np.maximum(n, 1e-300)
-    return float(np.sqrt(g * (n ** 2 * (m - float(n @ m)) ** 2).sum()))
+    return float(np.sqrt((n ** 2 * (m - float(n @ m)) ** 2).sum()))
 
 
 def _cage_planes(cage, symmetry):
@@ -1289,9 +1289,13 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             base = rd.Kd @ C
             cvw = np.concatenate([rd.w1 * both, rd.aX * free])
             cvw /= cvw.sum()
+            # a block: a cage face with its images (the lowest fine point among a point's images names it)
+            from scipy.spatial import cKDTree
+            tree = cKDTree(rd.P)
+            first = np.min([tree.query(rd.P @ Ri.T + ti)[1] for Ri, ti in images], axis=0)
             face = np.zeros(nf, int)
             face[H.G.reshape(len(H.G), -1)] = np.arange(len(H.G))[:, None]
-            blocks = np.concatenate([face, face[rd.j]])
+            blocks = np.concatenate([face[first], face[first][rd.j]])
         n_eff = area / (2.0 * np.pi * (wavelength / (2.0 * np.pi)) ** 2)       # area / integral of the squared correlation
         cache = {}
 
@@ -1362,7 +1366,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                         if e["s"] >= ev["s"]:
                             break
                         d = e["field"] - ev["field"]
-                        if float(cvw @ d) <= _block_error(d, cvw, blocks, len(images)):
+                        if float(cvw @ d) <= _block_error(d, cvw, blocks):
                             ev = e
                             break
             else:
