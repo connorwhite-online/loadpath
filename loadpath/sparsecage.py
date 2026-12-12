@@ -825,6 +825,25 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         ks = [int(np.argmin(np.abs(box.t[axis] - t))) for t in crease_t]
         return np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
 
+    revolved = any(_get(s, "kind") == "axis" for s in symmetry or [])
+
+    def sym(C, box):
+        C = _symmetrize(C, box, G)
+        if revolved:
+            # a surface of revolution: every loop round the axis in one
+            # plane square to it, and where its eight control points stand
+            # at equal angles (corners and middles of the cube's sides) at
+            # one radius, the control polygon of a parallel
+            b, c = (axis + 1) % 3, (axis + 2) % 3
+            for k in range(1, box.n[axis]):
+                ring = box.ijk[:, axis] == k
+                C[ring, axis] = C[ring, axis].mean()
+                if box.n[b] == 2 and box.n[c] == 2:
+                    rad = np.hypot(C[ring, b], C[ring, c])
+                    C[ring, b] *= rad.mean() / rad
+                    C[ring, c] *= rad.mean() / rad
+        return C
+
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
@@ -838,7 +857,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         t1 = time.time()
         cage, H = subd.fit_cage(cage, mf, level=LEVEL_S, data=data_for(box, LEVEL_S), settle=0.05 * tol)
         TIMES.append((len(box.Q), time.time() - t1))
-        C = _symmetrize(cage.V, box, G)
+        C = sym(cage.V, box)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
         return (box, C, sg, worst, mean, failing, int(H.folds)), new, score
@@ -888,7 +907,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         data = data_for(box, subd.LEVEL) if full is mf else subd._samples(full, 4 * len(box.Q) * 4 ** subd.LEVEL)
         cage, H = subd.fit_cage(subd.Cage(C, box.Q, sharp=sharp_of(box)), full, data=data, settle=0.05 * tol)
         if not H.folds:             # (if that one folds, the search's own fit and numbers stand)
-            C = _symmetrize(cage.V, box, G)
+            C = sym(cage.V, box)
             _, b2, sg = _form_error(H, C, full, G, sigma)
             _, failing, worst, mean, _ = _refine(box, H, b2, tol, G, lengths, min_len)
     if folds:
@@ -933,7 +952,8 @@ def _quad_route(mesh, tol, sigma, report, progress):
 
     ext = float(np.linalg.norm(mesh.extents))
     n = max(24, int(mesh.area / (ext / 8.0) ** 2))          # a first guess, only to be measured
-    data = subd._samples(mesh, 60_000)
+    pool = subd._samples(mesh, POOL)
+    order = np.random.default_rng(0).permutation(len(pool[0]))
     cage = None
     for rnd in range(4):
         c0 = subd.quad_cage(mesh, n)
@@ -942,7 +962,8 @@ def _quad_route(mesh, tol, sigma, report, progress):
             c0 = subd.Cage(V, Q)
         except Exception:
             pass
-        c0, H = subd.fit_cage(c0, mesh, data=data)
+        k = order[:4 * len(c0.Q) * 4 ** LEVEL_S]
+        c0, H = subd.fit_cage(c0, mesh, level=LEVEL_S, data=(pool[0][k], pool[1][k]))
         r, b2, _ = _form_error(H, c0.V, mesh, [((0, 1, 2), (1, 1, 1))], sigma)
         D = b2[H.G].mean(axis=(1, 2))
         e = float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE

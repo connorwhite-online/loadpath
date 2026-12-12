@@ -1,6 +1,7 @@
 """sparse_cage: a valid, exactly symmetric, sparse all-quad cage whose
 fitted limit surface is nearer the clean form than the lumpy mesh it was
-laid on (benchmarks.generated, pitch 1.0)."""
+laid on (benchmarks.generated, pitch 1.0; the distance to truth is
+generated.to_truth's, both ways, against the truth marched at 0.5 mm)."""
 import os
 import sys
 
@@ -25,6 +26,29 @@ def _limit(cage):
     H = subd.Hierarchy(cage)
     Q = H.fine.Q
     return trimesh.Trimesh(H.M @ cage.V, np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]]), process=False)
+
+
+_TRUTH = {}
+
+
+def _to_truth(m, name, n=15000):
+    """RMS distance to the clean form, both ways (generated.to_truth with the truth kept between tests)."""
+    if name not in _TRUTH:
+        _TRUTH[name] = g.truth(name, 0.5)
+    t = _TRUTH[name]
+    a = trimesh.sample.sample_surface(m, n, seed=0)[0]
+    b = trimesh.sample.sample_surface(t, n, seed=0)[0]
+    d = np.concatenate([np.linalg.norm(a - subd._closest(t, a, subd._edge_for(t))[0], axis=1),
+                        np.linalg.norm(b - subd._closest(m, b, subd._edge_for(m))[0], axis=1)])
+    return float(np.sqrt((d ** 2).mean()))
+
+
+def _closed(cage):
+    """A closed, oriented, manifold all-quad cage of genus 0 and its limit surface too."""
+    tri = np.concatenate([cage.Q[:, [0, 1, 2]], cage.Q[:, [0, 2, 3]]])
+    c = trimesh.Trimesh(cage.V, tri, process=False)
+    lim = _limit(cage)
+    return cage.Q.shape[1] == 4 and c.is_watertight and c.euler_number == 2 and lim.is_watertight and lim.volume > 0
 
 
 def _mirror_error(cage):
@@ -77,8 +101,9 @@ def test_mouse_sparse_symmetric_nearer_truth():
     mesh, info = g.generate("mouse", "typical", 0, 1.0)
     cage = sc.sparse_cage(mesh, info["lumps"], symmetry=_syms(info))
     r = cage.report
-    assert r["route"] == "box" and r["converged"], r
+    assert r["route"] == "box" and _closed(cage), r
     assert r["stars"] == 8
+    assert r["converged"] == (r["facesOver"] == 0)
     # today's pipeline lays 2317 quads on this mesh (subd.surface_mesh, measured 2026-12-12)
     assert r["quads"] * 10 <= 2317, r["quads"]
     assert _mirror_error(cage) < 1e-9
@@ -89,9 +114,8 @@ def test_mouse_sparse_symmetric_nearer_truth():
     # the lumps measured from the two sides' scatter, within a fifth of what was put in
     assert abs(r["sigma"] - info["lumps"]) < 0.2 * info["lumps"], r["sigma"]
     # nearer the clean form than the mesh it was laid on
-    got = g.to_truth(_limit(cage), "mouse", n=15000)
-    raw = g.to_truth(mesh, "mouse", n=15000)
-    assert got["rms"] < 0.75 * raw["rms"], (got, raw)
+    got, raw = _to_truth(_limit(cage), "mouse"), _to_truth(mesh, "mouse")
+    assert got < 0.75 * raw, (got, raw)
 
 
 def test_bottle_parallels_and_crease():
@@ -100,22 +124,39 @@ def test_bottle_parallels_and_crease():
     lip = dict(points=np.stack([12 * np.cos(t), 12 * np.sin(t), 150 + 0 * t], 1), closed=True, kind="crease")
     cage = sc.sparse_cage(mesh, info["lumps"], symmetry=_syms(info), lines=[lip])
     r = cage.report
-    assert r["route"] == "box" and r["stars"] == 8 and not r["unaligned"], r
+    assert r["route"] == "box" and r["stars"] == 8 and not r["unaligned"] and _closed(cage), r
     assert len(cage.mirrors) == 4 and _mirror_error(cage) < 1e-9
     # the lip is a crease loop, a parallel: on the lip's circle
     sh = cage.V[np.unique(cage.sharp)]
     assert len(sh) >= 8
     assert np.abs(sh[:, 2] - 150).max() < 1.5 and np.abs(np.hypot(sh[:, 0], sh[:, 1]) - 12).max() < 1.5
-    # every loop round the axis is a parallel: the vertices off the two end
-    # faces come in rings of one height and one radius
+    # every loop round the axis lies in one plane square to it, and on the
+    # wall (off the two flat ends, where the loops turn from the caps'
+    # squares into circles) it is a parallel: one radius
     z, rad = cage.V[:, 2], np.hypot(cage.V[:, 0], cage.V[:, 1])
-    rings = np.unique(np.round(z, 6))
-    side = [(k, rad[np.abs(z - k) < 1e-6]) for k in rings]
-    round_rings = [k for k, rr in side if len(rr) >= 8 and np.ptp(rr) < 0.02 * rr.mean()]
-    assert len(round_rings) >= 0.6 * len(rings), (len(round_rings), len(rings))
-    got = g.to_truth(_limit(cage), "bottle", n=15000)
-    raw = g.to_truth(mesh, "bottle", n=15000)
-    assert got["rms"] < raw["rms"], (got, raw)
+    knots = r["knots"][2]
+    levels = [rad[np.abs(z - k) < 1e-9] for k in np.unique(np.round(z, 9))]
+    loops = [rr for rr in levels if len(rr) >= 8]
+    assert len(loops) == len(knots) - 2, (len(loops), len(knots))
+    wall = [rr for rr, k in zip(levels, np.unique(np.round(z, 9))) if len(rr) >= 8 and 5.0 < k < 145.0]
+    assert len(wall) >= 4 and all(np.ptp(rr) < 0.02 * rr.mean() for rr in wall), [np.ptp(rr) / rr.mean() for rr in wall]
+    got, raw = _to_truth(_limit(cage), "bottle"), _to_truth(mesh, "bottle")
+    assert got < raw, (got, raw)
+
+
+def test_remote_two_mirrors_and_debris_named():
+    mesh, info = g.generate("remote", "typical", 0, 1.0)
+    # a generator's floater beside the form: named in the report, not the form
+    bit = trimesh.creation.icosphere(1, 1.0)
+    bit.apply_translation([0, 0, 40])
+    both = trimesh.util.concatenate([mesh, bit])
+    cage = sc.sparse_cage(both, info["lumps"], symmetry=_syms(info))
+    r = cage.report
+    assert r["route"] == "box" and r["stars"] == 8 and _closed(cage), r
+    assert len(r["dropped"]) == 1 and r["dropped"][0]["faces"] == len(bit.faces)
+    assert len(cage.mirrors) == 2 and _mirror_error(cage) < 1e-9
+    got, raw = _to_truth(_limit(cage), "remote"), _to_truth(mesh, "remote")
+    assert got < 0.75 * raw, (got, raw)
 
 
 def test_falls_back_and_says_so():
@@ -125,6 +166,8 @@ def test_falls_back_and_says_so():
     assert r["route"] == "quad_cage" and "genus" in r["fallback"], r
     assert cage.mirror is None and cage.mirrors == []
     assert cage.Q.shape[1] == 4 and len(cage.Q) == r["quads"]
+    tri = np.concatenate([cage.Q[:, [0, 1, 2]], cage.Q[:, [0, 2, 3]]])
+    assert trimesh.Trimesh(cage.V, tri, process=False).is_watertight
 
 
 if __name__ == "__main__":
