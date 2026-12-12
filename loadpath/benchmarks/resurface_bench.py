@@ -129,7 +129,7 @@ def symmetry_error(surface, info, n=20000):
     return float(np.sqrt((np.concatenate(ds) ** 2).mean())) if ds else None
 
 
-def metrics(surface, noisy, info, step=None, shape=None, n=40000):
+def metrics(surface, noisy, info, step=None, shape=None, n=20000):
     """All metrics of one result (see the module docstring)."""
     from . import generated as g
     from ..surfacequality import fairness
@@ -186,7 +186,7 @@ def _alarm(sec):
 
 
 def run(methods, forms=("mouse", "bottle", "remote"), levels=("typical",), seeds=(0, 1), pitch=1.0,
-        timeout=300, progress=print):
+        timeout=300, progress=print, on_row=None):
     """Every method on every (form, level, seed). Returns rows (dicts):
     method, form, level, seed, pitch, status ("ok" | "skipped" | "error" |
     "timeout"), message, seconds, faces, and the metrics."""
@@ -233,6 +233,8 @@ def run(methods, forms=("mouse", "bottle", "remote"), levels=("typical",), seeds
                         progress(f"{form}/{level}/{seed} {name}: {row['status']} {row.get('to_truth_rms', '')} "
                                  f"{row.get('seconds', '')} {row['message']}")
                     rows.append(row)
+                    if on_row:
+                        on_row(row)
     return rows
 
 
@@ -549,9 +551,14 @@ def main(argv=None):
     ap.add_argument("--timeout", type=int, default=300)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    rows = run(a.methods.split(","), a.forms.split(","), a.levels.split(","),
-               [int(s) for s in a.seeds.split(",")], a.pitch, a.timeout)
     os.makedirs(a.out, exist_ok=True)
+    log = open(os.path.join(a.out, "rows.jsonl"), "a")            # a row at a time: a killed run keeps what it measured
+
+    def keep(row):
+        log.write(json.dumps(row, default=float) + "\n")
+        log.flush()
+    rows = run(a.methods.split(","), a.forms.split(","), a.levels.split(","),
+               [int(s) for s in a.seeds.split(",")], a.pitch, a.timeout, on_row=keep)
     with open(os.path.join(a.out, "results.json"), "w") as f:
         json.dump(rows, f, indent=1, default=float)
     with open(os.path.join(a.out, "results.md"), "w") as f:
