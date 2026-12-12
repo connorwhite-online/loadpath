@@ -50,21 +50,60 @@ the same cage with
    With sigma None both sigma and the wavelength are read from the data:
    see `_estimate_noise`.
 
-3. the structure, held hard: see `_symmetry_basis` (exact symmetry by
-   reduced unknowns when the cage declares it), creases (`cage.sharp`
-   and `lines`), families (targets on the ideal surface).
+3. the structure, held hard: exact symmetry by reduced unknowns for the
+   planes the cage declares (`cage.mirrors`, `cage.mirror`: see
+   `_cage_planes`), the mesh fitted together with its images under every
+   symmetry given whether the cage declares it or not; creases
+   (`cage.sharp`), a crease point on a given line held there as a
+   constraint; families (targets on the ideal surface).
 
-Checked against (loadpath/benchmarks/generated.py, truth known; pitch 1,
-cages of about 1000 quads from `subd.quad_cage`; tests/test_fairfit.py
-holds the claims that are asserted): see `MEASURED` at the end of this
-docstring's module for the table as measured on 2026-12-12.
+MEASURED (2026-12-12; loadpath/benchmarks/generated.py, seed 0, pitch 0.5:
+170-370k faces; cage `subd.quad_cage(mesh, 600)`, which declares no
+symmetry and follows no line; level 2; two runs side by side on a 4-core
+machine shared with other jobs, 2 numba threads each). to_truth RMS mm
+(pitch 0.5, n 20000) / `surfacequality.fairness` wobbleRMS 1/mm / seconds;
+fair_fit's seconds are with the mesh's closest-point grid already built,
+as it is in the pipeline (3-4 s more on a mesh nobody has queried):
+
+    form   level    input        subd.fit_cage     fair_fit, symmetry given           fair_fit(cage, mesh)
+                                                   sigma given        sigma None      alone
+    mouse  typical  0.376/0.124  0.342/0.049/5.3   0.202/0.023/ 6.6   0.203/0.027/ 9.3  0.267/0.021/14.5
+    bottle typical  0.400/0.118  0.332/0.023/6.4   0.115/0.017/16.5   0.114/0.016/14.5  0.270/0.014/13.9
+    remote typical  0.388/0.121  0.359/0.055/3.0   0.205/0.044/ 5.2   0.206/0.043/ 6.7  0.352/0.034/11.5
+    mouse  rough    0.872/0.296  0.758/0.088/6.0   0.367/0.016/ 9.3   0.457/0.034/ 8.6  0.653/0.049/14.2
+    bottle rough    0.827/0.270  0.614/0.030/8.1   0.181/0.014/16.3   0.195/0.016/18.2  0.518/0.018/13.0
+    remote rough    0.871/0.280  0.737/0.077/5.5   0.368/0.032/ 8.4   0.360/0.043/ 6.7  0.660/0.053/10.0
+
+What the table says: the distance to the truth comes from the redundancy
+(2, 4, 12 images: 0.6, 0.55, 0.3 of the least-squares fit's), the
+fairness from the energy; alone, on one copy of the lumps, the fit is two
+to three times fairer than least squares but only 0-25% closer, because
+lumps as long as the form's own features cannot be told from it (the
+remote alone: no closer at all). The lumps read from the images' mismatch
+are 0.34-0.36 mm for 0.4 in the field (on the surface the mesh without
+warp is 0.35 off) and 0.61 for 0.9 at rough: an under-reading there that
+costs the rough mouse a quarter (0.457 for 0.367). The bottle's twelve
+images take 13 s alone on the machine and 14-18 s shared: the
+closest-point queries, one set per image per round. At 600 faces asked
+`quad_cage` returned a cage with faces of no area on the rough mouse
+(700 asked above): that cage is fitted with the cage's bending energy and
+the report's note says so. The floor of to_truth is the warp, which no
+fit removes (0.09 mm at typical on the mouse).
+tests/test_fairfit.py holds the claims that are asserted (pitch 1, box
+cages): closer than the mesh and than `subd.fit_cage`, the skin a cage
+edge off the base 0.30 -> 0.21 mm, curvature variation a tenth, the
+residual within 0.7-1.4 of what lumps of that size leave of themselves,
+sigma and wavelength read to 25% / 40% from the mirror, exact symmetry
+to 1e-9, a crease on its line to 0.06 mm RMS where the mesh's own edge
+leaves it 0.79 off, a plane region flat.
 
 Assumed: the lumps' covariance is Gaussian in distance (a band-limited
 field with its knee at `wavelength`); the closest-point pairs and the
-metric are lagged one round (fixed-point rounds, not an exact Newton
-step of the nonlinear variation-of-curvature energy: the metric's own
-derivative is left out, so the fixed point is the nonlinear minimum only
-where the curvature variation is zero).
+metric are lagged (the pairs one round, the metric the start's: fixed-
+point rounds, not an exact Newton step of the nonlinear variation-of-
+curvature energy, so the fixed point is the nonlinear minimum only where
+the curvature variation is zero); the rounds stop at ROUNDS, the surface
+still moving about 0.1 mm a round at the last.
 """
 from __future__ import annotations
 
@@ -697,16 +736,18 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     wavelength  the lumps' wavelength, mm (their spectrum's knee); None:
                 estimated here
     symmetry    objects (or dicts) with kind "mirror" | "axis", point,
-                normal (the axis' direction). Held exactly where the cage
-                declares it (`cage.mirror`, see `_symmetry_basis`);
-                otherwise the mesh is fitted together with its images
-                (independent lumps average: m images, sigma / sqrt(m)),
-                the report says the surface is symmetric only as far as
-                the cage allows, and how far that is
+                normal (the axis' direction). The mesh is fitted together
+                with its images (independent lumps average: m images,
+                sigma / sqrt(m)). Held exactly where the cage declares
+                planes (`cage.mirrors` / `cage.mirror`, `_cage_planes`);
+                where it declares none the report's note says the surface
+                is symmetric only as far as the cage's layout allows.
+                None with a cage that declares planes: those planes
     lines       feature lines (points, closed, kind, radius). The cage's
                 creases (`cage.sharp`) stay creases; with a "crease"
-                line, crease points within a cage edge of it go to the
-                line instead of the mesh's melted edge, and mesh within
+                line, crease points within a cage edge of it are held on
+                the line (a constraint, `LINE`) instead of drawn to the
+                mesh's melted edge, and mesh within
                 the line's `radius` (its melt) is not fitted
     families    regions with kind and params, labels per mesh face,
                 project(points, region): data in a region that is not
@@ -725,8 +766,19 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     turns       images about an axis (default: as many as are a
                 correlation length apart at the median radius, 12 at most)
 
+    level       subdivisions of the cage the limit surface is sampled at
+    rounds      closest-point / reweighting rounds at most
+    seed        of the mesh's samples and of the probes
+    progress    called with a line of text each round
+
     Returns (cage, H, report): cage.V fitted (the same object), the
-    `subd.Hierarchy` at `level`, and what was chosen and why."""
+    `subd.Hierarchy` at `level`, and what was chosen and why: energy, rule,
+    robust, sigma, wavelength, noise (how they were read), weight, lam,
+    residual, expectedResidual, lumpsPassed, lumpsLeft, effectiveSamples,
+    risk (the estimated RMS distance to the truth), images, symmetric
+    ("exact" | "images" | "none"), unknowns (when exact), creases, folds,
+    rounds, factorizations, repaired, trail (per round), curvatureVariation
+    {before, after}, level, seconds, note (when something was not held)."""
     t0 = time.time()
     if energy not in ENERGIES or rule not in RULES:
         raise ValueError(f"energy in {ENERGIES}, rule in {RULES}")

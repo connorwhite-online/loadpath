@@ -178,6 +178,7 @@ def test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat():
         out[key] = (float(np.sqrt((ff._on_lines(P[on], [line])[1] ** 2).mean())), float(np.abs(P[inside, 2] - 16.0).max()),
                     truth_rms(H, "remote"))
     # the lumps (0.4 mm) and the warp move the bare fit's edge and top; held, both are the design's
+    print("  crease off its line, top off flat, truth:", {k: tuple(round(x, 3) for x in v) for k, v in out.items()})
     assert out["held"][0] < 0.5 * out["bare"][0] and out["held"][0] < 0.25, out
     assert out["held"][1] < 0.25 * out["bare"][1] and out["held"][1] < 0.1, out
     assert out["held"][2] < out["bare"][2], out
