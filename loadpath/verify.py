@@ -2229,8 +2229,9 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             # it prints to, and whether the fit holds (fits.py)
             from .fits import fits_report
             report["fits"] = fits_report(study, mesh)
-        # decompose() lists each enclosed cavity too, as a negative volume
-        pieces = [b.volume() for b in part.decompose()]
+        # each enclosed cavity is a shell of negative volume (m3dcompat.shell_volumes)
+        from .m3dcompat import shell_volumes
+        pieces = shell_volumes(part)
         report["bodies"] = sum(1 for v in pieces if v > 0)
         if stock_on:
             # printed pieces that only the bought members join (two nodes on one tube) are one assembly:

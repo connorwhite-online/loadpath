@@ -125,10 +125,14 @@ def _cellular_failures(c, spec):
 
 
 def enclosed_volume(mesh) -> float:
-    """mm^3 sealed inside the part (manifold's negative-volume pieces)."""
-    from ...shapes import manifold_from_trimesh
+    """mm^3 sealed inside the part: each connected shell's signed volume, the
+    inward-facing (negative) ones summed. Split by mesh connectivity, not by
+    manifold's decompose, which from manifold3d 4.0 keeps a cavity with its
+    outer shell."""
+    import trimesh
 
-    return float(-sum(v for v in (b.volume() for b in manifold_from_trimesh(mesh).decompose()) if v < 0))
+    parts = trimesh.Trimesh(mesh.vertices, mesh.faces, process=False).split(only_watertight=False)
+    return float(-sum(v for v in (float(p.volume) for p in parts) if v < 0))
 
 
 def _print(mesh, spec, material):
