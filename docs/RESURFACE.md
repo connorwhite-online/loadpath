@@ -53,6 +53,13 @@ loop, which is the melted mesh's own floor.
 
 ## Not there yet
 
+- REAL MESHES (2026-12-12, /mnt/project-files/resurface/real/, seven free artist meshes wrapped to one skin): the
+  one genus-0 mesh, a water bottle, gives a valid 30-face solid but 2.4 mm RMS (8.9 max) off its mesh in 99 s: the
+  box cage search stops at 52 quads when the next loop's fit folds on the waist and cap steps, with the form
+  error still 1.9 mm against a 0.1 mm tolerance. The other six are not genus 0 after the wrap (open cabins,
+  triggers, handles: Euler 0 to -2328) and take the Instant Meshes fallback. The bench's three forms are too
+  simple a picture of a product.
+
 - Time: typical lumps 36-67 s with three runs sharing the machine (alone: about 30-45 s); rough 45-61 s
   before the tighter cage tolerance, not re-measured. Symmetry and families still read the full mesh in turn.
 - Class A: no bench case passes the check's ripple count (three or more curvature extrema along one iso-curve

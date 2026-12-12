@@ -345,8 +345,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     g_img = 1
     for s_ in syms:
         g_img *= 8 if s_.kind == "axis" else 2
-    tol = float(tolerance) if tolerance else (sigma / np.sqrt(min(g_img, 8)) if sigma
-                                             else subd.pick_tolerance(noise=subd.noise(mesh))[0])
+    # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
+    # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
+    # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
+    floor = subd.pick_tolerance(noise=subd.noise(mesh))[0]
+    tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
     cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
     crep = dict(getattr(cage, "report", {}) or {})
     stage("cage", t)
