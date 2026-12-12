@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -1294,6 +1295,49 @@ def cancel(job_id: str) -> dict:
     return {"ok": False, "error": f"job {job_id} is not running: nothing to cancel (loadpath_status reads it)"}
 
 
+def rebuild_job(job_id: str, study=None, edits=None, base_dir: str | None = None, policy: str = "auto",
+                dry_run: bool = False, time_limit: float | None = None) -> dict:
+    """Change one input of a finished study job (rebuild.py): the previous part is verified under the edited
+    study and kept if it still passes inside the accepted margin band; otherwise the edited study starts as a
+    new job. Either way the answer says what changed, which stages it reaches and why."""
+    from .rebuild import rebuild
+
+    d = _job_dir(job_id)
+    meta = _meta(d)
+    prev = os.path.join(d, "out")
+    if meta.get("kind") != "study" or not os.path.exists(os.path.join(prev, "report.json")):
+        return {"ok": False, "error": "give the jobId of a finished study job (loadpath_jobs lists them)"}
+    if isinstance(study, str):
+        from .tasks import read_doc
+        study, base_dir = read_doc(study, base_dir)
+    if (study is None) == (not edits):
+        return {"ok": False, "error": "give an edited `study`, or `edits` [{path, value}], not both"}
+    new_study = study
+    out = os.path.join(d, f"rebuild-{int(time.time())}")
+    shutil.copy(os.path.join(d, "study.json"), os.path.join(prev, "study.json")) if os.path.exists(
+        os.path.join(d, "study.json")) and not os.path.exists(os.path.join(prev, "study.json")) else None
+    tmp = None
+    if new_study is not None:
+        tmp = os.path.join(d, "rebuild-study.json")
+        with open(tmp, "w") as fh:
+            json.dump(new_study, fh)
+    try:
+        rec = rebuild(prev, tmp, out, edits=edits, policy=policy, dry_run=dry_run, run_cold=False)
+    except (ValueError, KeyError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if rec.pop("needsRun", False):
+        edited = rec.pop("editedStudy")
+        started = start(edited, rec.pop("baseDir", None) or meta.get("base_dir"), None, time_limit)
+        rec["job"] = started
+        rec["next"] = "The previous part did not suit the edited study: it runs as a new job. " + _POLL_HINT
+    else:
+        rec["next"] = ("Show the user inputsChanged, the policy tier and why, and the before/after safety factors; "
+                       "the kept part is at `" + os.path.join(out, "best.stl") + "`." if not dry_run else
+                       "Dry run: nothing was computed.")
+    rec["ok"] = True
+    return rec
+
+
 def resume(job_id: str) -> dict:
     """Continue a study job whose process died partway (a machine restart,
     an out-of-memory kill): `loadpath run --resume` in the job's folder, from
@@ -1338,6 +1382,7 @@ TOOLS = {
     "loadpath_jobs": ("List jobs", "read"),
     "loadpath_cancel": ("Cancel a job", "stop"),
     "loadpath_resume": ("Resume a died study job", "job"),
+    "loadpath_rebuild": ("Re-edit a finished study", "job"),
     "loadpath_explore": ("Outcomes per manufacturing route", "job"),
     "loadpath_verify": ("Verify a mesh against a study", "read"),
     "loadpath_lattice": ("Fill an outcome with a lattice", "job"),
@@ -1951,6 +1996,20 @@ def build_server():
         last checkpoint (every 8 iterations), delivering what the uninterrupted run would have. Poll
         loadpath_status as before."""
         return resume(job_id)
+
+    @tool
+    def loadpath_rebuild(job_id: str, study: dict | str | None = None, edits: list | None = None,
+                         base_dir: str | None = None, policy: str = "auto", dry_run: bool = False,
+                         time_limit: float | None = None) -> dict:
+        """Change one input of a study that already ran (a load, a hole position, the material, a keep-out)
+        and get the part back without searching again where the edit did not call for it. Give the finished
+        jobId and either `edits` [{path, value}] (path like "loadCases[push].loads[0].force"; list items by
+        id or name) or a whole edited `study`. The previous part is checked under the edited study: if it
+        still passes with a margin inside the band a search accepts, it is returned unchanged (seconds, not
+        minutes) with the new safety factors; if it fails or could be lighter, the edited study starts as a
+        new job (poll loadpath_status). The answer lists inputsChanged, the pipeline stages they reach, the
+        tier chosen and why. policy: auto, keep (never search) or cold. dry_run: only report what changed."""
+        return rebuild_job(job_id, study, edits, base_dir, policy, dry_run, time_limit)
 
     @tool
     def loadpath_materials(name: str | None = None, stock: bool = False) -> dict:

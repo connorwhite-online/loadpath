@@ -352,6 +352,20 @@
    "threemf"
   ]
  },
+ "loadpath_rebuild": {
+  "effect": "job",
+  "required": [
+   "job_id"
+  ],
+  "optional": [
+   "base_dir",
+   "dry_run",
+   "edits",
+   "policy",
+   "study",
+   "time_limit"
+  ]
+ },
  "loadpath_resume": {
   "effect": "job",
   "required": [

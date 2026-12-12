@@ -1,0 +1,93 @@
+{
+  "build123d": "0.14.0",
+  "python": "3.13.18",
+  "cpu_count": 4,
+  "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+  "freecad": "not measured: no apt/pip candidate installed in this sandbox",
+  "cases": [
+    {
+      "features": 10,
+      "volume_mm3": 36299.49540849354,
+      "volume_edited_mm3": 36299.495408493545,
+      "faces": 36,
+      "valid": true,
+      "edited_valid": true,
+      "import_cold_s": 1.518932221,
+      "build_cold_process_s": 0.1497733349999919,
+      "regen_warm": {
+        "median_s": 0.1360575510000217,
+        "min_s": 0.1357303990000105,
+        "max_s": 0.1471304160000102,
+        "reps": 3
+      },
+      "edit_rerun_all": {
+        "median_s": 0.14836602400001198,
+        "min_s": 0.14387852999999495,
+        "max_s": 0.14950253599999996,
+        "reps": 3
+      },
+      "last_feature_only_prefix_cached": {
+        "median_s": 0.030350117000011778,
+        "min_s": 0.029020519999988892,
+        "max_s": 0.030364456999990352,
+        "reps": 3
+      }
+    },
+    {
+      "features": 50,
+      "volume_mm3": 144505.47704246794,
+      "volume_edited_mm3": 144505.47704246794,
+      "faces": 156,
+      "valid": true,
+      "edited_valid": true,
+      "import_cold_s": 1.5268275450000033,
+      "build_cold_process_s": 1.8410826699999916,
+      "regen_warm": {
+        "median_s": 1.959360504999978,
+        "min_s": 1.901674904999993,
+        "max_s": 2.2449260669999944,
+        "reps": 3
+      },
+      "edit_rerun_all": {
+        "median_s": 1.9870035069999972,
+        "min_s": 1.831767181999993,
+        "max_s": 2.1254620390000127,
+        "reps": 3
+      },
+      "last_feature_only_prefix_cached": {
+        "median_s": 0.08642641800000206,
+        "min_s": 0.0847412120000115,
+        "max_s": 0.09442851000000019,
+        "reps": 3
+      }
+    },
+    {
+      "features": 200,
+      "volume_mm3": 507269.9081698809,
+      "volume_edited_mm3": 507269.90816988086,
+      "faces": 606,
+      "valid": true,
+      "edited_valid": true,
+      "import_cold_s": 1.6790739770000016,
+      "build_cold_process_s": 25.047532828000016,
+      "regen_warm": {
+        "median_s": 25.69250199000004,
+        "min_s": 25.277108663999996,
+        "max_s": 26.856517766000024,
+        "reps": 3
+      },
+      "edit_rerun_all": {
+        "median_s": 27.94928646300002,
+        "min_s": 26.855727991000037,
+        "max_s": 28.088768120000054,
+        "reps": 3
+      },
+      "last_feature_only_prefix_cached": {
+        "median_s": 0.26855374300004087,
+        "min_s": 0.2594606089999729,
+        "max_s": 0.2856343509999988,
+        "reps": 3
+      }
+    }
+  ]
+}
