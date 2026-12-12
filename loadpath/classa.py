@@ -518,7 +518,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
     (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
     circle), "extrema" (most significant curvature extrema on one iso-curve),
     "inflections" (most sign changes of k on one iso-curve), "wiggle" (bool),
-    "point" (where the rate peaks)}. k is the normal curvature of the
+    "point" (where the rate peaks), "turn" (the middle curvature extremum
+    of the iso-curve with the most, None with none)}. k is the normal curvature of the
     iso-curve (u or v = const), dk/ds along it, from the derivatives of the
     surface up to third order."""
     from .surfacequality import _as_face
@@ -563,7 +564,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
             dn = (dN - n * _dot(n, dN)[:, None]) / Nl
             dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
             res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea))
-        ext_max, infl_max, rate, cv, wpt = 0, 0, 0.0, 0.0, 0
+        ext_max, infl_max, rate, cv, wpt, wig_at = 0, 0, 0.0, 0.0, 0, None
         med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
         sing = bool(min(res["u"][2][inside].min(), res["v"][2][inside].min()) < SINGULAR * med)
         for tag in ("u", "v"):
@@ -588,7 +589,11 @@ def face_metrics(shape, grid=12, size=None, info=None):
                     continue
                 kr, sr = K[r][v], seg[r][v][:-1]
                 if (kr.max() - kr.min()) * sr.sum() >= eps:
-                    ext_max = max(ext_max, _significant_extrema(kr, sr, eps))
+                    tn = _turns(kr, sr, eps)
+                    if len(tn) > ext_max:
+                        ext_max = len(tn)
+                        j = v.start + tn[len(tn) // 2]            # the middle turn, as a sample of the grid
+                        wig_at = (r * g + j) if tag == "v" else (j * g + r)
                 sc = np.sign(kr[1:]) * np.sign(kr[:-1]) < 0
                 amp = np.maximum(np.abs(kr[1:]), np.abs(kr[:-1])) * sr >= eps
                 infl_max = max(infl_max, int((sc & amp).sum()))
@@ -596,7 +601,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
         kmax = float(kk.max()) if len(kk) else 0.0
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext_max), "singular": sing, "inflections": int(infl_max), "wiggle": bool(ext_max >= 3),
-                    "point": np.round(D[(0, 0)][wpt], 2).tolist()})
+                    "point": np.round(D[(0, 0)][wpt], 2).tolist(),
+                    "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
 
 
@@ -623,13 +629,14 @@ def _longest_run(mask):
     return best
 
 
-def _significant_extrema(k, ds, eps):
-    """Curvature extrema of one iso-curve that matter: walk the samples,
-    and call a turn only once the curvature has moved back by an amount
-    whose turning (change in k times the arclength it took) is at least eps."""
-    cnt = 0
+def _turns(k, ds, eps):
+    """Samples of one iso-curve where its curvature turns and it matters:
+    walk the samples, and call a turn only once the curvature has moved
+    back by an amount whose turning (change in k times the arclength it
+    took) is at least eps. The index is the extreme sample turned from."""
+    out = []
     direction = 0
-    ref_k, ref_s = k[0], 0.0
+    ref_k, ref_s, ref_i = k[0], 0.0, 0
     s = 0.0
     for i in range(1, len(k)):
         s += ds[i - 1]
@@ -637,15 +644,20 @@ def _significant_extrema(k, ds, eps):
         if direction == 0:
             if abs(dk) * s >= eps:
                 direction = 1 if dk > 0 else -1
-                ref_k, ref_s = k[i], s
+                ref_k, ref_s, ref_i = k[i], s, i
             continue
         if (k[i] - ref_k) * direction > 0:
-            ref_k, ref_s = k[i], s
+            ref_k, ref_s, ref_i = k[i], s, i
         elif abs(k[i] - ref_k) * max(s - ref_s, 1e-12) >= eps:
-            cnt += 1
+            out.append(ref_i)
             direction = -direction
-            ref_k, ref_s = k[i], s
-    return cnt
+            ref_k, ref_s, ref_i = k[i], s, i
+    return out
+
+
+def _significant_extrema(k, ds, eps):
+    """How many curvature extrema of one iso-curve matter (`_turns`)."""
+    return len(_turns(k, ds, eps))
 
 
 # ---- the grade ---------------------------------------------------------------

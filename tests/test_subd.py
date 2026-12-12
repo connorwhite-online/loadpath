@@ -353,6 +353,19 @@ def test_first_cage_edge_from_curvature():
         assert abs(h / (384 * 0.09 * r ** 3) ** 0.25 - 1) < 0.03, (r, h)
 
 
+def test_cage_edge_for_the_bicubics_own_curvature_ripple():
+    # control points on a circle: the cubic B-spline's curvature swings by theta^2 / 8 of the circle's
+    # over a span turning theta, a turning of theta^3 / 16, to leading order
+    sw, turn = subd.span_ripple(0.2)
+    assert abs(sw / (0.2 ** 2 / 8) - 1) < 0.02 and abs(turn / (0.2 ** 3 / 16) - 1) < 0.02, (sw, turn)
+    th = subd.span_angle(1.0)
+    assert abs(np.degrees(subd.span_ripple(th)[1]) - 1.0) < 1e-6 and 0.6 < th < 0.66, th
+    # on a sphere the edge asked for turns through that angle, where the distance rule alone allows more
+    m = trimesh.creation.icosphere(subdivisions=4, radius=4.0)
+    h = subd._curvature_edge(m, 0.1, ripple=1.0)
+    assert abs(h / (th * 4.0) - 1) < 0.03 and h < subd._curvature_edge(m, 0.1), h
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

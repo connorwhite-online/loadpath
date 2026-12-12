@@ -484,7 +484,7 @@ def _cage_from_quads(mesh, v, f):
     return Cage(v, f)
 
 
-def _curvature_edge(mesh, tol):
+def _curvature_edge(mesh, tol, ripple=None):
     """The cage edge at which a bicubic surface follows the mesh's bends to
     `tol` over all but a hundredth of its area, mm: a cubic spline through
     a curve of radius r at spacing h is off by h^4 / (384 r^3) at most
@@ -495,7 +495,10 @@ def _curvature_edge(mesh, tol):
     as the density search aims). Checked on a holed pebble (predicted
     3.5 mm; laid at 4.5, 3.2 and 2.5 mm it missed, met and met a 0.1 mm
     tolerance) and an arm link (1.8 mm against the 2.0 mm its members'
-    thickness gives and its measured 2.0-2.3 mm). Assumed: an organic
+    thickness gives and its measured 2.0-2.3 mm). `ripple` (degrees): the
+    edge also turns through no more than span_angle(ripple) at that
+    curvature, so the bicubic's own curvature ripple stays under what a
+    Class-A check counts as a wiggle. Assumed: an organic
     mesh (no feature lines: a sharp edge's curvature is its
     tessellation's, not the shape's).
     """
@@ -506,7 +509,40 @@ def _curvature_edge(mesh, tol):
     np.add.at(area, np.asarray(mesh.faces).ravel(), np.repeat(np.asarray(mesh.area_faces) / 3.0, 3))
     o = np.argsort(k)
     k99 = float(k[o][min(np.searchsorted(np.cumsum(area[o]), 0.99 * area.sum()), len(k) - 1)])
-    return float((384.0 * 0.9 * tol / max(k99, 1e-12) ** 3) ** 0.25)
+    h = float((384.0 * 0.9 * tol / max(k99, 1e-12) ** 3) ** 0.25)
+    if ripple:
+        h = min(h, span_angle(ripple) / max(k99, 1e-12))
+    return h
+
+
+def span_ripple(theta):
+    """A uniform cubic B-spline whose control points lie on a circle,
+    each span turning `theta` radians: (the swing of its curvature over
+    one span against the circle's curvature, the turning that swing makes:
+    swing x the half span of arc from its largest to its least). To
+    leading order theta^2 / 8 and theta^3 / 16. No choice of control
+    points removes it: it is the bicubic's own."""
+    a = np.array([-1.5, -0.5, 0.5, 1.5]) * theta
+    P = np.stack([np.cos(a), np.sin(a)], 1)
+    t = np.linspace(0.0, 1.0, 513)[:, None]
+    B = np.hstack([(1 - t) ** 3, 3 * t ** 3 - 6 * t ** 2 + 4, -3 * t ** 3 + 3 * t ** 2 + 3 * t + 1, t ** 3]) / 6
+    B1 = np.hstack([-3 * (1 - t) ** 2, 9 * t ** 2 - 12 * t, -9 * t ** 2 + 6 * t + 3, 3 * t ** 2]) / 6
+    B2 = np.hstack([6 * (1 - t), 18 * t - 12, -18 * t + 6, 6 * t]) / 6
+    S, S1, S2 = B @ P, B1 @ P, B2 @ P
+    sp = np.linalg.norm(S1, axis=1)
+    r = float(np.linalg.norm(S, axis=1).mean())
+    k = (S1[:, 0] * S2[:, 1] - S1[:, 1] * S2[:, 0]) / sp ** 3 * r
+    swing = float(k.max() - k.min())
+    return swing, swing * 0.5 * float(sp.mean()) / r
+
+
+def span_angle(turn_deg):
+    """The angle a cage edge may turn through (radians) for the bicubic
+    surface's own curvature ripple over it to stay under `turn_deg` of
+    turning, the measure classa.py's `wiggle` counts (`span_ripple`
+    solved): 0.64 rad at 1 degree."""
+    from scipy.optimize import brentq
+    return float(brentq(lambda x: np.degrees(span_ripple(x)[1]) - turn_deg, 1e-3, 3.0))
 
 def _thickness(mesh, n=4000, q=10):
     """The part's thin walls and members, mm: the `q`th percentile of the
@@ -1143,7 +1179,7 @@ def _fewer_stars(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, p
 
 
 def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, level=LEVEL, progress=None,
-                 crease=None, accuracy=None, source=None, min_hole=None, creases=True):
+                 crease=None, accuracy=None, source=None, min_hole=None, creases=True, ripple=None):
     """Fit a Catmull-Clark surface to a closed mesh. The cage gets denser
     until the two-way deviation's 99th percentile is within `tolerance` mm
     (default `pick_tolerance`: from the process `accuracy` and the noise
@@ -1154,7 +1190,14 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
     is off there by at most sqrt(2) of what the process gives anyway)
     pulls harder until it is within (`misses`). Holes under `min_hole`
     the cage closed are reported, not chased: the printer would not have
-    left them open. Returns (cage, hierarchy, report)."""
+    left them open. Returns (cage, hierarchy, report).`ripple` (degrees, organic parts): the first cage is also fine
+    enough that the bicubic surface's own curvature ripple over one cage
+    edge stays under that much turning at the curvature 1% of the area
+    exceeds (`span_angle`; 1 is what classa.py counts as a wiggle). On a
+    holed pebble with 1.6 mm rims at ripple 1: edge 3.6 -> 1.0 mm, 749 ->
+    8555 cage faces, faces failing the Class-A check 17% -> 4%, 48 ->
+    169 s.
+    """
     from .subdcrease import feature_gap, feature_lines, lay_creases
 
     t0 = time.time()
@@ -1191,7 +1234,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                 break
             edge = e2
         if not lines0:
-            edge = min(edge, _curvature_edge(mesh, tol))
+            edge = min(edge, _curvature_edge(mesh, tol, ripple))
     n = int(faces) if faces else min(max_faces, max(96, int(area / edge ** 2)))
     data = _samples(mesh, 300_000)
     check = _samples(mesh, 200_000, seed=1)
@@ -2406,7 +2449,7 @@ def tessellate(shape, deflection=0.01, angle=0.1):
 
 
 def surface_file(source, out, size=None, scale=None, up=None, tolerance=None, accuracy=None, faces=None,
-                 progress=None):
+                 progress=None, ripple=None):
     """`loadpath surface`: any mesh in (repaired by exterior.load_exterior
     when it is open, self-intersecting or carries debris), `out` (.step),
     `out` .cage.obj and .json beside it. Returns the report (no shape)."""
@@ -2429,7 +2472,7 @@ def surface_file(source, out, size=None, scale=None, up=None, tolerance=None, ac
     # a folder named in --out that is not there yet: made, not found missing after the whole fit
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     rep = export_surface(ext.mesh, out, tolerance=tolerance, accuracy=accuracy, faces=faces, source=src,
-                         cage_path=stem + ".cage.obj", progress=progress)
+                         ripple=ripple, cage_path=stem + ".cage.obj", progress=progress)
     rep.pop("shape", None)
     rep["intake"] = {"kind": ext.report.get("kind"), "wrapped": "wrap" in ext.report,
                      "warnings": ext.report.get("warnings", [])}

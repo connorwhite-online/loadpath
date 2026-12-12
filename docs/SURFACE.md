@@ -505,6 +505,50 @@ sphere but doubles it on fitted cages. The lever left is the surface the
 cage defines at the star point (the subdivision rule or the cage's fit
 there), not the cap.
 
+## Curvature ripple away from star points (2026-12-12)
+
+What still fails the Class-A check (`loadpath surface-check`, `wiggle`: an
+iso-curve whose curvature turns three times, each by a degree of turning)
+is not at the star points. On a holed pebble's 278 faces 47 fail; the
+turn in the curvature is within half a cage edge of a star point on 10 of
+them and more than 1.5 edges away on 24 (`turn` in each face's metrics
+now names the place).
+
+The cause is the bicubic itself. A uniform cubic B-spline with its control
+points on a circle, each span turning theta, has a curvature that swings
+by theta^2 / 8 of the circle's over the span, a turning of theta^3 / 16
+(`subd.span_ripple`, to leading order). No control points remove it. It
+reaches the check's 1 degree at theta = 0.64 rad (`subd.span_angle`). The
+cage sized for distance alone (0.1 mm) has 3.6 mm edges on that pebble,
+whose hole rims bend at 1.6 mm: 2 rad an edge.
+
+`--ripple 1` (`surface_mesh(ripple=)`) sizes the first cage for that angle
+at the curvature 1% of the area exceeds as well. Same pebble, same
+tolerance:
+
+| | cage edge mm | cage faces | STEP faces | faces failing | within 0.5 edge of a star point | s |
+|---|---|---|---|---|---|---|
+| default | 3.6 | 749 | 278 | 47 (17%) | 10 | 48 |
+| `--ripple 1` | 1.0 | 8555 | 843 | 36 (4%) | 0 | 169 |
+
+What is left at that density are a few hundredths /mm of ripple where a
+flat runs into a rim (the curvature steps there in the input, and the
+bending fairing overshoots a step). A uniform cage pays for the tightest
+1% of the part everywhere: the lever is density by curvature, which
+Instant Meshes does not give (below), or fewer, larger faired patches with
+their own blends at rims (`loadpath resurface`).
+
+Tried and dropped: the fairest cage inside the tolerance as a quadratic
+program (least change of curvature along the limit surface's parameter
+lines, every limit point and mesh sample held within the tolerance, each
+control point moving along its normal; multiplier method, then an
+interior-point method, checked against SCS). At the default density the
+ripple is the bicubic's own and the program takes 47 failing faces to 45.
+At the fine density the tolerance is a tenth of a cage edge, the frozen
+normals no longer hold (energy predicted 191, measured 309 after the
+move), it took 7 minutes, and it left 68 failing faces where the bending
+ladder leaves 36.
+
 ## Not yet
 
 - Adaptive density for the first cage: measured, and not a lever on

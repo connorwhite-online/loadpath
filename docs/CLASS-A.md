@@ -59,7 +59,8 @@ answers for what it keeps, an iso-curve for its longest unbroken stretch): `kmax
 size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
 `extrema` (significant curvature extrema on one iso-curve: the change in
 curvature times the arclength between them is over 1 degree of turning),
-`inflections`, `wiggle` (three or more extrema, the comb has two bumps) and
+`inflections`, `wiggle` (three or more extrema, the comb has two bumps),
+`turn` (where: the middle extremum of the iso-curve with the most) and
 `singular` (an iso-curve whose speed collapses near a corner, a star point;
 those samples are left out of the comb numbers and the faces are counted).
 
