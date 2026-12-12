@@ -751,8 +751,9 @@ def span_ripple(theta):
     each span turning `theta` (rad), as classa.face_metrics weighs it: the
     change of curvature from a knot to mid-span times the arc between
     them, rad (the turning the ripple adds; exact, from the basis: the
-    control points on a regular polygon). Leading order
-    theta^3 (2 pi)^2 / 768; a third more at 45 degrees."""
+    control points on a regular polygon, which is what a symmetric fit of
+    a circle gives). Leading order theta^3 / 16 (a curvature
+    ripple of theta^2 / 8, peak to peak, over half a span)."""
     t = np.linspace(0.0, 1.0, 65)
     b1 = np.stack([-(1 - t) ** 2, 3 * t ** 2 - 4 * t, -3 * t ** 2 + 2 * t + 1, t ** 2]) / 2.0
     b2 = np.stack([1 - t, 3 * t - 2, -3 * t + 1, t])
@@ -763,44 +764,25 @@ def span_ripple(theta):
 
 
 def span_turn_limit():
-    """The most a span may turn where the section is round over two spans
-    or more, rad: where `span_ripple` reaches the stripe kink the Class-A
-    check calls a wiggle (classa.KINK_DEG; three such extrema fail a
-    face). 36.6 degrees: ten spans round a circle pass, nine do not."""
+    """The most a span may turn where a section is round over several
+    spans, rad: where `span_ripple` reaches the stripe kink the Class-A
+    check counts as a curvature extremum (classa.KINK_DEG; three on one
+    face's iso-curve fail it). 36.5 degrees: ten spans round a circle
+    pass, nine do not, and the eight of a 2 x 2 box section do not.
+    NOT yet used by the search: refining every face whose spans turn more
+    (2026-12-12, typical, seed 0, pitch 0.5) took the mouse off the box
+    route (213 quads, 14 failing faces for 3, 0.169 mm to truth for
+    0.130) and the bottle to 240 quads for 184 (17 failing faces for 12,
+    0.179 mm for 0.140, 24 s for 20): the failing faces there are not
+    this ripple alone (see fairfit's MEASURED note on the ripple count)."""
     from scipy.optimize import brentq
 
     from .classa import KINK_DEG
     return float(brentq(lambda th: span_ripple(th) - np.radians(KINK_DEG), 0.05, 1.5))
 
 
-def _turning(H, C):
-    """Per cage face, how far the normal turns along its u rows and along
-    its v rows (rad; the normal curvature's share: the normal's change
-    along the row's own direction, summed; the median row), and for each
-    of its four edges the same for the face across it, in the direction
-    that crosses the edge."""
-    P = H.M @ C
-    g = H.G
-    Pg, Ng = P[g], subd._limit_normals(H, P)[g]
-
-    def along(ax):
-        d = np.diff(Pg, axis=ax)
-        d /= np.maximum(np.linalg.norm(d, axis=-1, keepdims=True), 1e-300)
-        a = np.abs((np.diff(Ng, axis=ax) * d).sum(-1)).sum(axis=ax)
-        return np.median(a, axis=1)
-    tu, tv = along(1), along(2)
-    QE = H.cage.QE
-    two = np.argsort(QE.ravel(), kind="stable").reshape(-1, 2)
-    other = np.empty(QE.size, np.int64)
-    other[two[:, 0]], other[two[:, 1]] = two[:, 1], two[:, 0]
-    h = np.arange(QE.size)
-    cross = np.where((h % 4) % 2 == 0, tv[h // 4], tu[h // 4])          # edges 0 and 2 are crossed going along v
-    return tu, tv, cross[other].reshape(-1, 4)
-
-
-def _refine(box, H, b2, tol, G, lengths, min_len, C=None, turn=None):
-    """New knots where the form error fails `tol` or a round section's
-    spans turn more than `turn` (`span_turn_limit`): {family: [t]} and the
+def _refine(box, H, b2, tol, G, lengths, min_len):
+    """New knots where the form error fails `tol`: {family: [t]} and the
     number of failing faces, the worst face's estimate."""
     g = H.G                                   # (faces, s+1, s+1)
     B = b2[g]
@@ -851,18 +833,6 @@ def _refine(box, H, b2, tol, G, lengths, min_len, C=None, turn=None):
         if not room(a, i):
             continue            # a loop the other way would not shorten the span the error is peaked along
         vote(a, i, Bu[f] if along_u else Bv[f], top[f])
-    rounds = 0
-    if C is not None and turn:
-        # a cubic spline round a circle ripples in curvature once a span (`span_ripple`): where a span and
-        # the one beside it both turn more than the limit, the ripple is a wiggle the eye sees whatever the
-        # fit; one span alone (a blend between two flats) has one curvature peak and is left
-        tu, tv, nb = _turning(H, C)
-        for k, (t_, ends) in enumerate(((tu, (1, 3)), (tv, (0, 2)))):
-            for f in np.flatnonzero((t_ > turn) & (np.maximum(nb[:, ends[0]], nb[:, ends[1]]) > turn)):
-                a, i = int(box.fam[f, k]), int(box.span[f, k])
-                if room(a, i):
-                    rounds += 1
-                    vote(a, i, np.ones(s + 1), max(top[f], tol ** 2))
     # a strip of faces between two loops, its rows averaged round the form:
     # a miss that runs along the loops (a fillet, a shoulder) shows there
     # under a noise smaller by the square root of the faces in the strip
@@ -889,7 +859,7 @@ def _refine(box, H, b2, tol, G, lengths, min_len, C=None, turn=None):
             phi = 0.5
         lo = min_len / L
         new[a].append(float(t0 + np.clip(phi, lo, 1 - lo) * (t1 - t0)))
-    return new, int(fail.sum()) + strips + rounds, float(np.sqrt(max(top.max(), 0.0))), float(np.sqrt(max(D.mean(), 0.0))), score
+    return new, int(fail.sum()) + strips, float(np.sqrt(max(top.max(), 0.0))), float(np.sqrt(max(D.mean(), 0.0))), score
 
 
 # ------------------------------------------------------------------ routes
@@ -936,7 +906,6 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         return np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
 
     revolved = any(_get(s, "kind") == "axis" for s in symmetry or [])
-    turn = span_turn_limit()
 
     def sym(C, box):
         C = _symmetrize(C, box, G)
@@ -949,14 +918,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             for k in range(1, box.n[axis]):
                 ring = box.ijk[:, axis] == k
                 C[ring, axis] = C[ring, axis].mean()
-                m = 4 * box.n[b]
-                if box.n[b] == box.n[c] and m % 8 == 0 and all(np.allclose(np.diff(box.t[x]), 1.0 / box.n[x]) for x in (b, c)):
-                    # as many spans each side, evenly: the points of a regular polygon (the cube's corners on
-                    # its diagonals), the control polygon of a circle with the least ripple
+                if box.n[b] == 2 and box.n[c] == 2:
                     rad = np.hypot(C[ring, b], C[ring, c])
-                    ang = np.round(np.arctan2(C[ring, c], C[ring, b]) / (2 * np.pi / m)) * (2 * np.pi / m)
-                    if len(np.unique(np.round(ang / (2 * np.pi / m)).astype(int) % m)) == m:
-                        C[ring, b], C[ring, c] = rad.mean() * np.cos(ang), rad.mean() * np.sin(ang)
+                    C[ring, b] *= rad.mean() / rad
+                    C[ring, c] *= rad.mean() / rad
         return C
 
     def measure(knots, warm=None):
@@ -973,7 +938,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         report["fits"] = report.get("fits", 0) + 1
         C = sym(cage.V, box)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
-        new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len, C, turn)
+        new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
         return (box, C, sg, worst, mean, failing, int(H.folds)), new, score
 
     # the search starts with a loop in the middle of every family; only `start` has to stay
@@ -1023,7 +988,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         if not H.folds:             # (if that one folds, the search's own fit and numbers stand)
             C = sym(cage.V, box)
             _, b2, sg = _form_error(H, C, full, G, sigma)
-            _, failing, worst, mean, _ = _refine(box, H, b2, tol, G, lengths, min_len, C, turn)
+            _, failing, worst, mean, _ = _refine(box, H, b2, tol, G, lengths, min_len)
     if folds:
         raise _NoLayout(f"the fitted surface folds ({folds} places)")
     big = [c for c in rest if float(c.area) > float(mesh.area) / len(box.Q)]

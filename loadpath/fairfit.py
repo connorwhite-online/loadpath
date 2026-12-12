@@ -116,7 +116,7 @@ from . import subd
 __all__ = ["fair_fit", "fairness_matrix", "curvature_variation", "limit_mesh"]
 
 ENERGIES = ("variation", "mcv", "plate", "bending")
-RULES = ("risk", "discrepancy", "morozov")
+RULES = ("risk", "fair", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
 LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
                     # many times its area weight (1e2 gives the same fit to 0.001 mm on the remote: not a tuning)
@@ -1064,7 +1064,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 "freeform" is moved onto the ideal surface and counted
                 as free of lumps
     energy      "variation" | "mcv" | "plate" | "bending" (module docstring)
-    rule        "risk" | "discrepancy" | "morozov" (module docstring)
+    rule        "risk" | "fair" | "discrepancy" | "morozov" (module
+                docstring); "fair": the heaviest weight whose estimated
+                risk is within the estimate's own scatter of the least
     robust      the energy as an L1 norm of the curvature variation
                 (reweighted each round): a designed form's curvature
                 changes at a few lines and hardly elsewhere, a heavy-
@@ -1152,6 +1154,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     before = curvature_variation(H, C, X)
     R, coupled, f = fairness_matrix(H, C, energy, X=X)
     qw = None
+    s_min = None
     scale = None
     s = None if weight is None else float(weight)
     sigma_in, wavelength_in = sigma, wavelength
@@ -1189,26 +1192,29 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             if sv not in cache:
                 S.factor(sv)
                 Cn = _m(S.solve(b if f is None else b + S.lam * f))
-                rho2 = rd.mean_square(*rd.left(rd.g1, rd.g2, Cn - C))
+                left = rd.left(rd.g1, rd.g2, Cn - C)
+                rho2 = rd.mean_square(*left)
                 phi = psi = 0.0
                 for k in range(z1.shape[1]):
                     e1, e2 = probe_left(z1[:, k], z2[:, k])
                     phi += rd.mean_square(e1, e2) / z1.shape[1]
                     psi += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
-                if rule == "risk":
+                if rule in ("risk", "fair"):
                     J = rho2 + sigma ** 2 * (psi - phi)
                 elif rule == "discrepancy":
                     J = rho2 - sigma ** 2 * phi * (1.0 + 2.0 * np.sqrt(2.0 / n_eff))
                 else:
                     J = rho2 - sigma ** 2
-                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam)
+                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam, left=left)
             return cache[sv]
 
         if weight is not None:
             ev = at(s)
         else:
             grid = np.arange(-5.0, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
-            if rule == "risk":
+            if rule in ("risk", "fair"):
+                if rule == "fair" and s_min is not None:
+                    grid = np.array([s_min - 0.5, s_min, s_min + 0.5])
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
                 while k in (grid[0], grid[-1]) and abs(k) < 9:
@@ -1226,6 +1232,35 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                         lo, x1 = x1, x2
                         x2 = lo + g * (hi - lo)
                 ev = min(cache.values(), key=lambda e: e["J"])
+                if rule == "fair":
+                    # on a sparse cage the estimate is flat below its minimum (bottle: 0.124 mm at 1e-2,
+                    # 0.126 at 1, the minimum at 1e-13 and the surface there 2.4 times less fair). The
+                    # heaviest weight the data cannot tell from the minimum (Breiman's one-standard-error
+                    # rule, paired): the two fits' squared residuals differ sample by sample by d, and
+                    # the mean of d over n_eff independent patches of lump is known to sd(d) / sqrt(n_eff)
+                    s_min, base = ev["s"], ev
+
+                    def same(sv):
+                        e = at(sv)
+                        d1, d2 = e["left"][0] ** 2 - base["left"][0] ** 2, e["left"][1] ** 2 - base["left"][1] ** 2
+                        var = rd.mean_square(d1, d2) - (e["rho2"] - base["rho2"]) ** 2
+                        return e["J"] - base["J"] <= np.sqrt(max(var, 0.0) / n_eff)
+                    # (searched from the heavy end: far below the minimum two fits differ by nothing, and
+                    # the test there is between two rounding errors)
+                    if s is not None and s > s_min:
+                        at(s)
+                    above = sorted(c for c in cache if c > s_min)
+                    lo = next((sv for sv in reversed(above) if same(sv)), s_min)
+                    hi = next((sv for sv in above if sv > lo), None)
+                    while hi is None:
+                        if same(lo + 0.5):
+                            lo += 0.5
+                        else:
+                            hi = lo + 0.5
+                    while hi - lo > 0.1:
+                        mid = 0.5 * (lo + hi)
+                        lo, hi = (mid, hi) if same(mid) else (lo, mid)
+                    ev = at(lo)
             else:
                 # the smoothest fit the residual allows: the largest weight with J <= 0, bisected to 0.1
                 lo, hi = (-5.0, 5.0) if s is None else (s - 1.0, s + 1.0)

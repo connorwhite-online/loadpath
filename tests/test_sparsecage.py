@@ -159,6 +159,27 @@ def test_remote_two_mirrors_and_debris_named():
     assert got < 0.75 * raw, (got, raw)
 
 
+def test_span_ripple_is_the_splines_own_and_sets_ten_spans_round_a_circle():
+    from loadpath.classa import KINK_DEG
+
+    # leading order theta^3 / 16; measured on the curve itself: a closed uniform cubic spline on a regular polygon
+    assert abs(sc.span_ripple(0.05) / (0.05 ** 3 / 16) - 1) < 1e-3
+    for n in (8, 10):
+        th = 2 * np.pi / n
+        c = np.exp(1j * th * np.arange(n))
+        t = np.linspace(0, 1, 201)
+        b1 = np.stack([-(1 - t) ** 2, 3 * t ** 2 - 4 * t, -3 * t ** 2 + 2 * t + 1, t ** 2]) / 2.0
+        b2 = np.stack([1 - t, 3 * t - 2, -3 * t + 1, t])
+        w = c[[n - 1, 0, 1, 2]]
+        d1, d2 = w @ b1, w @ b2
+        k = (d1.real * d2.imag - d1.imag * d2.real) / np.abs(d1) ** 3
+        arc = np.abs(d1).mean()
+        assert abs((k.max() - k.min()) * arc / 2 - sc.span_ripple(th)) < 1e-6
+        assert (sc.span_ripple(th) < np.radians(KINK_DEG)) == (n == 10)
+    lim = sc.span_turn_limit()
+    assert 2 * np.pi / 10 < lim < 2 * np.pi / 9
+
+
 def test_falls_back_and_says_so():
     torus = trimesh.creation.torus(20.0, 6.0, major_sections=48, minor_sections=24)
     cage = sc.sparse_cage(torus, 0.5)

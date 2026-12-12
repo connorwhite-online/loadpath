@@ -290,6 +290,14 @@ def test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_
         e = [t["energy"] for t in trail]
         assert all(t["step"] == 1.0 for t in trail) and all(b < a for a, b in zip(e, e[1:])), trail
     print("  variation by weight 1, 1e2, 1e4:", np.round(v, 4))
+    # rule="fair": the heaviest weight the data cannot tell from the least-risk one is no lighter, and fairer
+    fits = {}
+    for rule in ("risk", "fair"):
+        fits[rule] = ff.fair_fit(subd.Cage(V0, cage.Q), m["mesh"], sigma=m["info"]["lumps"], rule=rule, rounds=2)[2]
+    vr, vf = (fits[k]["curvatureVariation"]["after"]["variation"] for k in ("risk", "fair"))
+    assert fits["fair"]["weight"] > fits["risk"]["weight"] and vf < vr, (fits["risk"]["weight"], fits["fair"]["weight"], vr, vf)
+    assert fits["fair"]["risk"] < 1.1 * fits["risk"]["risk"]
+    print("  risk rule: weight 1e%.2f variation %.4f; fair rule: 1e%.2f, %.4f" % (fits["risk"]["weight"], vr, fits["fair"]["weight"], vf))
 
 
 if __name__ == "__main__":
