@@ -104,6 +104,9 @@ def _curvature(V, VN, tree, Q, rho):
     direction at points Q, from Gaussian-weighted quadrics over rho."""
     n = len(Q)
     dist, idx = tree.query(Q, k=300, distance_upper_bound=rho, workers=1)
+    # the columns past the fullest neighbourhood hold only padding (weight 0): leave them out
+    cols = max(int(np.isfinite(dist).sum(axis=1).max()), 1)
+    dist, idx = dist[:, :cols], idx[:, :cols]
     kmax = np.zeros(n)
     e1 = np.zeros((n, 3))
     N = np.zeros((n, 3))
@@ -178,13 +181,20 @@ def _along_mean(Q, k, e1, N, rho, d):
     e2 = np.cross(N, e1)
     num = k.copy()
     den = np.ones(len(Q))
-    for a, b in ((pr[:, 0], pr[:, 1]), (pr[:, 1], pr[:, 0])):     # i = a sees j = b
-        u = Q[b] - Q[a]
-        w = (np.exp(-0.5 * (np.einsum("ij,ij->i", u, e2[a]) / (3 * rho)) ** 2)
-             * (np.abs(np.einsum("ij,ij->i", u, e1[a])) <= 1.5 * d)
-             * (np.abs(np.einsum("ij,ij->i", e1[b], e1[a])) > 0.8))
-        num += np.bincount(a, w * k[b], len(Q))
-        den += np.bincount(a, w, len(Q))
+    n = len(Q)
+    # in chunks (the arrays of 8M pairs fall out of cache), the pair's offset and the two directions' e1
+    # agreement shared; the cheap tests first: the slab across the line keeps about one pair in seven, and
+    # a pair outside any of the three tests has weight 0
+    for s0 in range(0, len(pr), 400000):
+        a0, b0 = pr[s0:s0 + 400000, 0], pr[s0:s0 + 400000, 1]
+        u0 = Q[b0] - Q[a0]
+        agree = np.abs(np.einsum("ij,ij->i", e1[b0], e1[a0])) > 0.8      # the same both ways
+        for a, b, u in ((a0, b0, u0), (b0, a0, -u0)):                    # i = a sees j = b
+            m = (np.abs(np.einsum("ij,ij->i", u, e1[a])) <= 1.5 * d) & agree
+            a_, b_, u_ = a[m], b[m], u[m]
+            w = np.exp(-0.5 * (np.einsum("ij,ij->i", u_, e2[a_]) / (3 * rho)) ** 2)
+            num += np.bincount(a_, w * k[b_], n)
+            den += np.bincount(a_, w, n)
     return num / den
 
 
@@ -398,9 +408,11 @@ def _fit_sides(V, VN, tree, P, T, t0, W, a, h):
 
 # ------------------------------------------------------------------ pipeline
 
-def _detect(mesh, noise=None, s_known=None):
+def _detect(mesh, noise=None, s_known=None, memo=None):
     """(lines as dicts, diagnostics). `s_known` re-runs the side fits with the
-    measured melt scale (second pass)."""
+    measured melt scale (second pass). `memo`: a dict that keeps the scale
+    search (it does not depend on `s_known`), so the second pass reads
+    curvature once, not twice."""
     from scipy.spatial import cKDTree
     V = np.asarray(mesh.vertices, float)
     VN = np.asarray(mesh.vertex_normals, float)
@@ -408,8 +420,8 @@ def _detect(mesh, noise=None, s_known=None):
     h = float(np.mean(mesh.edges_unique_length))
     # scale: the rho at which the strongest crest line is most significant
     # (mean strength in sigma units times sqrt(independent samples along it))
-    best = None
-    for f in (2.5, 3.5, 5.0, 7.0):
+    best = memo.get("best") if memo is not None else None
+    for f in (2.5, 3.5, 5.0, 7.0) if best is None else ():
         rho = f * h
         if best is not None and rho > 0.25 * float(np.max(mesh.extents)):
             break
@@ -435,6 +447,8 @@ def _detect(mesh, noise=None, s_known=None):
             print('rho', round(rho, 1), 'sigma', round(sigma, 3), 'mu', round(mu, 3), 'ell', round(ell, 1), 'ncand', len(cand), 'chains', len(chains), 'scores', sorted([round(x[0], 1) for x in scored])[-4:], 'zb', round(zb, 1))
         if best is None or top > best[0] * 1.05:
             best = (top, rho, d, Q, k, e1, mu, sigma, sd, sd_pred, zb, cand, chains, scored, ell)
+    if memo is not None:
+        memo["best"] = best
     top, rho, d, Q, k, e1, mu, sigma, sd, sd_pred, zb, cand, chains, scored, ell = best
     diag = dict(rho=rho, sigma_k=sigma, sigma_k_measured=sd, sigma_k_noise=sd_pred, z=zb, h=h, corr=ell,
                 n_crest=int(len(cand)))
@@ -493,10 +507,11 @@ def _analyse(mesh, noise=None):
     cache = mesh.metadata.setdefault("_featurelines", {})
     key = None if noise is None else float(noise)
     if key not in cache:
-        lines, diag = _detect(mesh, noise)
+        memo = {}
+        lines, diag = _detect(mesh, noise, memo=memo)
         s0 = _melt_from(lines, diag["h"])
         if lines:
-            lines, d2 = _detect(mesh, noise, s_known=s0)
+            lines, d2 = _detect(mesh, noise, s_known=s0, memo=memo)
             diag.update(d2)
             s0 = _melt_from(lines, diag["h"])
         cache[key] = (lines, s0, diag)

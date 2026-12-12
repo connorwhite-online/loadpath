@@ -69,17 +69,28 @@ def marked_lines(lines):
     return out
 
 
-def _coarse(mesh, sigma):
+def _coarse(mesh, sigma, floor=0.0):
     """The mesh at the edge length the lumps leave readable, for the line
     read: a crest's place is known no better than the lumps (featurelines
     measures about 2.5 sigma of position error at typical lumps), and its
     curvature fits cost with the vertex count (a 310k-face bottle: 50 s on
     the mesh as given, 12 s at 2.5 sigma edges, the same lines). The mesh
     as given when it is already that coarse, sigma is not known, or
-    fast_simplification (the render extra) is not installed."""
-    if not sigma:
+    fast_simplification (the render extra) is not installed.
+
+    `floor`: the closest the surface will be laid to the mesh
+    (subd.pick_tolerance). A clean mesh has a mirror mismatch of 0.01-0.04
+    mm, so sigma alone decimates nothing and a 350k-face car skin reads
+    for 65 s; a crest's position is no better needed than the surface is
+    laid, so the read scale follows max(sigma, floor). Measured: on the
+    car skin the floor (0.28 mm, so 0.7 mm edges) is below the mesh's own
+    1.3 mm edge, nothing is decimated there; decimating it to 2.5 / 4 mm
+    edges reads 18 / 7 lines instead of 110 (a different, coarser answer),
+    so the car's speed comes from featurelines' cost, not from here."""
+    s = max(float(sigma or 0.0), float(floor or 0.0))
+    if not s:
         return mesh
-    h = 2.5 * float(sigma)
+    h = 2.5 * s
     n = int(mesh.area / (np.sqrt(3.0) / 4.0 * h * h))
     if n >= 0.7 * len(mesh.faces):
         return mesh
@@ -294,13 +305,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     sigma = float(min(s.noise for s in syms)) if syms else None
     stage("symmetry", t)
 
+    # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
+    # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
+    # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
+    floor = subd.pick_tolerance(noise=subd.noise(mesh))[0]
+
     t = time.time()
     given = marked_lines(lines)
     found = []
     if find_lines:
         from .featurelines import feature_lines
         try:
-            found = feature_lines(_coarse(mesh, sigma), noise=sigma, symmetry=syms or None)
+            found = feature_lines(_coarse(mesh, sigma, floor), noise=sigma, symmetry=syms or None)
         except Exception as e:
             if progress:
                 progress(f"feature lines not read ({type(e).__name__}: {e})")
@@ -345,10 +361,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     g_img = 1
     for s_ in syms:
         g_img *= 8 if s_.kind == "axis" else 2
-    # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
-    # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
-    # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
-    floor = subd.pick_tolerance(noise=subd.noise(mesh))[0]
     tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
     cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
     crep = dict(getattr(cage, "report", {}) or {})

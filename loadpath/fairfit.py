@@ -165,6 +165,7 @@ the last.
 """
 from __future__ import annotations
 
+import os
 import time
 
 import numpy as np
@@ -181,6 +182,21 @@ LINE = 1e4          # a crease point on a given line is a constraint, not data w
 READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
                     # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
+
+
+def _threads():
+    """Cores this process may use (LOADPATH_THREADS caps it, as for PARDISO)."""
+    env = os.environ.get("LOADPATH_THREADS")
+    try:
+        return max(1, int(env)) if env else len(os.sched_getaffinity(0))
+    except (ValueError, AttributeError):
+        return os.cpu_count() or 1
+
+
+def _pardiso():
+    from .nonlinear import _have_pardiso
+
+    return _have_pardiso()
 
 
 def _sp():
@@ -430,7 +446,7 @@ class _Exact:
             out.append(x)
         return np.stack(out, 1), np.sqrt(det)
 
-    def residual(self, D, energy, qw=None):
+    def residual(self, D, energy, qw=None, rows=slice(None)):
         """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA
         (components 111, 112 x 3, 122 x 3, 222), "mcv" |grad H|^2 dA."""
         t, da = self.tensor(D)
@@ -438,7 +454,7 @@ class _Exact:
             r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
         else:
             r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
-        w = self.w if qw is None else self.w * qw
+        w = self.w[rows] if qw is None else self.w[rows] * qw
         return r * np.sqrt(w * da)[:, None]
 
     def linearise(self, C, energy, qw=None):
@@ -446,16 +462,41 @@ class _Exact:
         points ([x; y; z] columns), by a complex step in the derivatives."""
         sp = _sp()
         D = self.derivs(C)
-        r0 = self.residual(D, energy, qw)
-        p, K = r0.shape
+        p = len(D)
         h = 1e-30
-        dr = np.empty((p, K, len(_DERIVS), 3))
-        Dc = D.astype(complex)
-        for x in range(3):
-            for d in range(len(_DERIVS)):
-                Dc[:, d, x] += 1j * h
-                dr[:, :, d, x] = self.residual(Dc, energy, qw).imag / h
-                Dc[:, d, x] -= 1j * h
+        nd = len(_DERIVS)
+        wq = None if qw is None else np.asarray(qw)
+        r0 = None
+        dr = None
+
+        def chunk(sl):
+            # the points are independent: a chunk small enough for the cache, each thread its own
+            q = None if wq is None else wq[sl]
+            Dk = D[sl]
+            r = self.residual(Dk, energy, q, sl)
+            out = np.empty((len(Dk), r.shape[1], nd, 3))
+            Dc = Dk.astype(complex)
+            for x in range(3):
+                for d in range(nd):
+                    Dc[:, d, x] += 1j * h
+                    out[:, :, d, x] = self.residual(Dc, energy, q, sl).imag / h
+                    Dc[:, d, x] -= 1j * h
+            return sl, r, out
+
+        step = 4096
+        slices = [slice(a, min(a + step, p)) for a in range(0, p, step)]
+        workers = min(len(slices), _threads())
+        if workers > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(workers) as ex:
+                parts = list(ex.map(chunk, slices))
+        else:
+            parts = [chunk(sl) for sl in slices]
+        K = parts[0][1].shape[1]
+        r0 = np.empty((p, K))
+        dr = np.empty((p, K, nd, 3))
+        for sl, r, out in parts:
+            r0[sl], dr[sl] = r, out
         Jv = np.einsum("pkdx,pdj->kpxj", dr, self.W)                  # row k p + point, column x n + control point
         m = self.cols.shape[1]
         rows = np.broadcast_to((np.arange(K)[:, None] * p + np.arange(p))[:, :, None, None], Jv.shape)
@@ -812,9 +853,28 @@ class _Solver:
         from scipy.sparse.linalg import splu
 
         self.lam = 10.0 ** s * self.scale
-        K = (self.Kdz + self.lam * self.Rz).tocsc()
-        self.lu = splu(K, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+        K = self.Kdz + self.lam * self.Rz
         self.factors += 1
+        if _pardiso() and not os.environ.get("LOADPATH_NO_PARDISO"):
+            # PARDISO (the `fast` extra) on the Cholesky of K: the same symmetric system as the LU below, in a
+            # nested-dissection order and on 4 cores, and across the weights of a round the layout is the one
+            # (only lambda moves), so the analysis is made once and each weight is the numbers alone
+            # (nonlinear._Pardiso.refactor). Measured on a 4270-quad cage (Z: 12.8k unknowns): 1.5 s a
+            # factorization with SuperLU
+            from .nonlinear import _Pardiso
+
+            K = K.tocsr()
+            K.sort_indices()
+            try:
+                prev = getattr(self, "_pd", None)
+                if prev is not None and prev.refactor(K):
+                    self.lu = prev
+                else:
+                    self.lu = self._pd = _Pardiso(K)
+                return
+            except (RuntimeError, MemoryError):
+                self._pd = None
+        self.lu = splu(K.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
 
     def solve(self, b3, affine=True):
         """C (as [x; y; z]) minimising the quadratic with right-hand side b3."""
