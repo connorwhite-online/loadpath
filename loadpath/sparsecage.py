@@ -90,6 +90,8 @@ from . import subd
 __all__ = ["sparse_cage"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
+LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
+TIMES = []
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
@@ -468,7 +470,21 @@ def _layout(mesh, G, tol, lines, min_len):
         cv2[e] = C + (1 - t) * (c2[lo] - C[0]) + t * (c2[hi] - C[-1])
         sh2[e] = any_sharp
     return dict(axis=a, corners=c2, curves=cv2, edge_sharp=sh2, unaligned=unaligned, knots=T, knot_crease=crease_T,
+                knot_line={round(float(mean[k]), 9): lines[k[1]][0] for k in keep if k[0] == "line"},
                 caps=[sd for sd in (-1, 1) if cap[sd]])
+
+
+def _along_line(L, p1, p2, n=CURVE):
+    """The closed polyline L (first point repeated last) from its point
+    nearest p1 to its point nearest p2, the short way round."""
+    i1 = int(np.argmin(np.linalg.norm(L - p1, axis=1)))
+    i2 = int(np.argmin(np.linalg.norm(L - p2, axis=1)))
+    m = len(L) - 1
+    fwd = np.arange(i1, i1 + (i2 - i1) % m + 1) % m
+    back = np.arange(i1, i1 - (i1 - i2) % m - 1, -1) % m
+    seg = np.linalg.norm(np.diff(L, axis=0), axis=1)
+    way = fwd if seg[fwd[:-1]].sum() <= seg[back[1:]].sum() else back
+    return _resample(L[way], n)
 
 
 # ------------------------------------------------------------------ the lattice
@@ -523,11 +539,14 @@ class _Box:
             out[:, perm[a]] = self.n[a] - self.ijk[:, a] if sg[a] < 0 else self.ijk[:, a]
         return self.idx[out[:, 0], out[:, 1], out[:, 2]]
 
-    def positions(self, mesh, curves, axis, cache=None):
+    def positions(self, mesh, curves, axis, cache=None, knot_line=None):
         """Vertices on the mesh: the two faces across `axis` by a Coons
         blend of their edge curves set on the mesh; round the axis each
         loop is the mesh's section between the points it has on the four
-        edge curves along the axis (parallels on a form of revolution)."""
+        edge curves along the axis, by the plane through the two points
+        and the mesh's normal there (parallels on a form of revolution);
+        a loop on a feature line (`knot_line`: knot -> closed polyline) is
+        the line itself between its points nearest the edge curves."""
         def on_curve(e, t):
             C = curves[e]
             x = np.atleast_1d(np.asarray(t, float)) * (len(C) - 1)
@@ -570,10 +589,14 @@ class _Box:
                     key = (round(tk, 9), f, sh)
                     if key not in cache:
                         p1, p2 = on_curve(akey(-1), tk)[0], on_curve(akey(1), tk)[0]
-                        nn = subd._closest(mesh, np.stack([p1, p2]), edge)[1].sum(0)
-                        if np.linalg.norm(np.cross(p2 - p1, nn)) < 1e-6 * np.linalg.norm(p2 - p1) * max(np.linalg.norm(nn), 1e-300):
-                            nn = np.eye(3)[h] * sh
-                        cache[key] = _section_path(mesh, p1, p2, nn)
+                        L = (knot_line or {}).get(round(tk, 9))
+                        if L is not None:
+                            cache[key] = _along_line(L, p1, p2)
+                        else:
+                            nn = subd._closest(mesh, np.stack([p1, p2]), edge)[1].sum(0)
+                            if np.linalg.norm(np.cross(p2 - p1, nn)) < 1e-6 * np.linalg.norm(p2 - p1) * max(np.linalg.norm(nn), 1e-300):
+                                nn = np.eye(3)[h] * sh
+                            cache[key] = _section_path(mesh, p1, p2, nn)
                     x[h] = n[h] if sh > 0 else 0
                     for j in range(n[f] + 1):
                         x[f] = j
@@ -783,8 +806,14 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
                         for a in range(3)], G)
     crease_t = _sym_knots([np.asarray([t for t, cr in zip(lay["knots"], lay["knot_crease"]) if cr]) if a == axis
                            else np.zeros(0) for a in range(3)], G)[axis] if any(lay["knot_crease"]) else np.zeros(0)
-    data = subd._samples(mf, 60_000)
+    pool = subd._samples(mf, 60_000)
+    order = np.random.default_rng(0).permutation(len(pool[0]))
     cache = {}
+
+    def data_for(box, level):
+        # as many samples as subd.fit_cage draws for itself: four to a limit point
+        k = order[:4 * len(box.Q) * 4 ** level]
+        return pool[0][k], pool[1][k]
 
     def sharp_of(box):
         ks = [int(np.argmin(np.abs(box.t[axis] - t))) for t in crease_t]
@@ -792,8 +821,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
 
     def measure(knots):
         box = _Box(knots)
-        cage = subd.Cage(box.positions(mf, curves, axis, cache), box.Q, sharp=sharp_of(box))
-        cage, H = subd.fit_cage(cage, mf, data=data, settle=0.05 * tol)
+        cage = subd.Cage(box.positions(mf, curves, axis, cache, lay["knot_line"]), box.Q, sharp=sharp_of(box))
+        t1 = time.time()
+        cage, H = subd.fit_cage(cage, mf, level=LEVEL_S, data=data_for(box, LEVEL_S), settle=0.05 * tol)
+        TIMES.append((len(box.Q), time.time() - t1))
         C = _symmetrize(cage.V, box, G)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
@@ -835,6 +866,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             if not trial[5] and not trial[6]:
                 best = trial
     box, C, sg, worst, mean, failing, folds = best
+    if not folds:
+        # the cage handed over: one fit at the level the patches are sampled at, from the search's
+        cage, H = subd.fit_cage(subd.Cage(C, box.Q, sharp=sharp_of(box)), mf, data=data_for(box, subd.LEVEL), settle=0.05 * tol)
+        C, folds = _symmetrize(cage.V, box, G), int(H.folds)
     if folds:
         raise _NoLayout(f"the fitted surface folds ({folds} places)")
     Vw = C @ A + o
