@@ -181,48 +181,220 @@ def _fine_operators(H, P, qw=None, density=None):
     return stiff(slice(None)), stiff(keep, None if qw is None else np.tile(qw, 4)), A, smooth
 
 
-def fairness_matrix(H, C, energy="variation", qw=None, P=None):
-    """The fairness energy as a quadratic form in the control points:
-    (R, coupled). `coupled` False: R is (n, n) and the energy is
-    sum over x, y, z of c^T R c; True: R is (3n, 3n) on [x; y; z].
-    `qw`: a weight per fine quad on the energy's density; `P`: the fine
-    points whose metric the operators are written in (default: C's)."""
+def fairness_matrix(H, C, energy="variation", qw=None, X=None):
+    """The fairness energy about C as (R, coupled, f): the energy of
+    control points c is c^T R c - 2 f^T c + const. `coupled` False: R is
+    (n, n), one copy per coordinate, and f is None; True: R is (3n, 3n) on
+    [x; y; z]. "variation" and "mcv" are a Gauss-Newton model of the
+    nonlinear energy about C (|r0 + J (c - C)|^2, exact first variation);
+    "plate" and "bending" are fixed quadratics. `qw`: a weight per Gauss
+    point (variation, mcv); `X`: the `_Exact` of H when already made."""
     sp = _sp()
     cage = H.cage
     if energy == "bending":
         LL = subd.cage_bending(cage, subd.cage_laplacian(cage))
-        return (LL.T @ LL).tocsr(), False
-    P = H.M @ C if P is None else P
-    Lc, Ls, A, smooth = _fine_operators(H, P, qw)
-    T = (sp.diags(1.0 / np.maximum(A, 1e-300)) @ Lc @ H.M).tocsr()       # curvature vector of each fine point
+        return (LL.T @ LL).tocsr(), False, None
     if energy == "plate":
-        return (T.T @ sp.diags(A * smooth) @ T).tocsr(), False
-    if energy == "variation":
-        return (T.T @ Ls @ T).tocsr(), False
-    if energy == "mcv":
-        N = subd._limit_normals(H, P)
-        B = [(sp.diags(N[:, k]) @ T).tocsr() for k in range(3)]
-        LB = [Ls @ b for b in B]
-        return sp.bmat([[(B[a].T @ LB[b]) for b in range(3)] for a in range(3)]).tocsr(), True
+        P = H.M @ C
+        Lc, Ls, A, smooth = _fine_operators(H, P)
+        T = (sp.diags(1.0 / np.maximum(A, 1e-300)) @ Lc @ H.M).tocsr()       # curvature vector of each fine point
+        return (T.T @ sp.diags(A * smooth) @ T).tocsr(), False, None
+    if energy in ("variation", "mcv"):
+        X = X or _Exact(H)
+        r0, J = X.linearise(C, energy, qw)
+        return (J.T @ J).tocsr(), True, J.T @ (J @ _v(C) - r0)
     raise ValueError(f"energy must be one of {ENERGIES}")
 
 
-def curvature_variation(H, C=None):
-    """What the energy measures, on a fitted surface: {"variation": the
-    RMS over the smooth area of |grad Y| (Y = 2 H n the curvature vector),
-    1/mm^2; "meanCurvatureVariation": the same of |grad H|; "bending":
-    RMS mean curvature, 1/mm}. A highlight line's wiggle goes with the
-    first two."""
+def curvature_variation(H, C=None, X=None):
+    """What the energy measures, on a fitted surface, exactly (the limit
+    surface's own derivatives at the Gauss points of its bicubic spans):
+    {"variation": the RMS over the area of |grad A| (A the second
+    fundamental form: zero on a plane, a sphere, a cylinder), 1/mm^2;
+    "meanCurvatureVariation": the same of |grad H|; "energy": the integral
+    of |grad A|^2 dA, 1/mm^2 (what `energy="variation"` minimises)}. A
+    highlight line's wiggle goes with all three."""
     C = H.cage.V if C is None else C
-    P = H.M @ C
-    Lc, Ls, A, smooth = _fine_operators(H, P)
-    Y = (Lc @ P) / np.maximum(A, 1e-300)[:, None]
-    N = subd._limit_normals(H, P)
-    h = 0.5 * np.einsum("ij,ij->i", Y, N)
-    area = float(A[smooth].sum())
-    return {"variation": float(np.sqrt(max(np.einsum("ij,ij->", Y, Ls @ Y), 0.0) / area)),
-            "meanCurvatureVariation": float(np.sqrt(max(h @ (Ls @ h), 0.0) / area)),
-            "bending": float(np.sqrt((A[smooth] * h[smooth] ** 2).sum() / area))}
+    X = X or _Exact(H)
+    va, vh, w, area = X.measures(C)
+    return {"variation": float(np.sqrt((w * va).sum() / area)),
+            "meanCurvatureVariation": float(np.sqrt((w * vh).sum() / area)),
+            "energy": float((w * va).sum())}
+
+# ------------------------------------------------------------------ exact curvature variation
+
+_GAUSS = 0.5 + np.array([-0.5, 0.5]) / np.sqrt(3.0)       # two-point Gauss rule on [0, 1]
+_DERIVS = ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3))
+
+
+def _cubic(t, d):
+    """The four uniform cubic B-spline basis functions on one span, d-th derivative at t in [0, 1]."""
+    t = np.asarray(t, float)
+    if d == 0:
+        return np.stack([(1 - t) ** 3, 3 * t ** 3 - 6 * t ** 2 + 4, -3 * t ** 3 + 3 * t ** 2 + 3 * t + 1, t ** 3], -1) / 6.0
+    if d == 1:
+        return np.stack([-(1 - t) ** 2, 3 * t ** 2 - 4 * t, -3 * t ** 2 + 2 * t + 1, t ** 2], -1) / 2.0
+    if d == 2:
+        return np.stack([1 - t, 3 * t - 2, -3 * t + 1, t], -1)
+    return np.stack([-np.ones_like(t), 3 * np.ones_like(t), -3 * np.ones_like(t), np.ones_like(t)], -1)
+
+
+def _stencils(c):
+    """For a closed quad mesh `c` (a `subd.Cage`): the faces on which the
+    limit surface is one bicubic B-spline span, and their 4 x 4 control
+    points (k, 16), index 4 i + j at (u, v) = (i - 1, j - 1) with the
+    face's corners 0..3 at (0, 0), (1, 0), (1, 1), (0, 1). A face qualifies
+    when its corners have four edges each and no control point of its
+    sixteen lies on a crease (a crease changes the rules that refine them)."""
+    Q = c.Q
+    m, n = len(Q), c.n
+    a, b = Q.ravel(), np.roll(Q, -1, axis=1).ravel()
+    order = np.argsort(a * n + b)
+    keys = (a * n + b)[order]
+    twin = order[np.searchsorted(keys, b * n + a)]            # half-edge (f, k) = 4 f + k -> its twin
+    tf, tk = twin // 4, twin % 4
+    reg = (c.valence[Q] == 4).all(1)
+    f = np.flatnonzero(reg)
+    S = np.full((len(f), 4, 4), -1, np.int64)
+    pos = {0: (1, 1), 1: (2, 1), 2: (2, 2), 3: (1, 2)}
+    for k in range(4):
+        S[:, pos[k][0], pos[k][1]] = Q[f, k]
+    # across edge k (from corner k to k + 1): the neighbour's far edge, then the diagonal face at corner k
+    out = {0: ((1, 0), (2, 0), (0, 0)), 1: ((3, 1), (3, 2), (3, 0)), 2: ((2, 3), (1, 3), (3, 3)), 3: ((0, 2), (0, 1), (0, 3))}
+    for k in range(4):
+        g, j = tf[4 * f + k], tk[4 * f + k]
+        beyond_k, beyond_k1 = Q[g, (j + 2) % 4], Q[g, (j + 3) % 4]
+        S[:, out[k][0][0], out[k][0][1]] = beyond_k
+        S[:, out[k][1][0], out[k][1][1]] = beyond_k1
+        d, i = tf[4 * g + (j + 1) % 4], tk[4 * g + (j + 1) % 4]
+        S[:, out[k][2][0], out[k][2][1]] = Q[d, (i + 3) % 4]
+    S = S.reshape(len(f), 16)
+    if c.crease.any():
+        keep = (c.sharpness[S] == 0).all(1)
+        f, S = f[keep], S[keep]
+    return f, S
+
+
+class _Exact:
+    """The limit surface's derivatives up to the third, exactly, at the
+    Gauss points of every fine face that is one bicubic span (all but the
+    faces at a star point or within a fine ring of a crease), as sparse
+    matrices of the cage's control points; and from them the covariant
+    derivative of the second fundamental form in an orthonormal frame,
+    the residual whose square is the curvature-variation energy."""
+
+    def __init__(self, H):
+        sp = _sp()
+        c = H.fine
+        self.faces, S = _stencils(c)
+        k = len(S)
+        uu, vv = np.meshgrid(_GAUSS, _GAUSS, indexing="ij")
+        uu, vv = uu.ravel(), vv.ravel()
+        g = len(uu)
+        self.n_pts = k * g
+        self.face_of = np.repeat(self.faces, g)
+        rows = np.repeat(np.arange(k * g), 16)
+        cols = np.repeat(S, g, axis=0).ravel()
+        self.B = {}
+        for du, dv in ((0, 0),) + _DERIVS:
+            w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
+            Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, c.n))
+            self.B[(du, dv)] = (Bf @ H.Pm).tocsr()
+        self.w = np.full(k * g, 1.0 / g)
+
+    def derivs(self, C):
+        return np.stack([self.B[d] @ C for d in _DERIVS], 1)          # (p, 9, 3)
+
+    @staticmethod
+    def _dot(a, b):
+        return (a * b).sum(-1)
+
+    def tensor(self, D):
+        """(the four independent components of grad A in an orthonormal
+        frame: 111, 112, 122, 222; the area element). Analytic in D, so a
+        complex step differentiates it to rounding."""
+        dot = self._dot
+        Su, Sv = D[:, 0], D[:, 1]
+        S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
+        S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
+        E, F, G = dot(Su, Su), dot(Su, Sv), dot(Sv, Sv)
+        det = E * G - F * F
+        N = np.cross(Su, Sv)
+        n = N / np.sqrt(dot(N, N))[:, None]
+        gi = {(0, 0): G / det, (0, 1): -F / det, (1, 0): -F / det, (1, 1): E / det}
+        T1 = (Su, Sv)
+        b = {ij: dot(n, S2[ij]) for ij in S2}
+        Gam = {}                                                     # Gam[(l, i, j)]
+        for ij in S2:
+            p0, p1 = dot(S2[ij], Su), dot(S2[ij], Sv)
+            Gam[(0,) + ij] = gi[(0, 0)] * p0 + gi[(0, 1)] * p1
+            Gam[(1,) + ij] = gi[(1, 0)] * p0 + gi[(1, 1)] * p1
+        nab = {}
+        for i in range(2):
+            for j in range(2):
+                for k in range(2):
+                    x = dot(n, S3[i + j + k])
+                    for l in range(2):
+                        x = x - b[(k, l)] * Gam[(l, i, j)] - Gam[(l, k, i)] * b[(l, j)] - Gam[(l, k, j)] * b[(i, l)]
+                    nab[(i, j, k)] = x
+        sE = np.sqrt(E)
+        q = np.sqrt(det) / sE
+        T = {(0, 0): 1.0 / sE, (1, 0): 0.0 * sE, (0, 1): -(F / E) / q, (1, 1): 1.0 / q}      # T[(i, a)]: e_a = T^i_a S_i
+        out = []
+        for a_, b_, c_ in ((0, 0, 0), (0, 0, 1), (0, 1, 1), (1, 1, 1)):
+            x = 0.0
+            for i in range(2):
+                for j in range(2):
+                    for k in range(2):
+                        x = x + T[(i, a_)] * T[(j, b_)] * T[(k, c_)] * nab[(i, j, k)]
+            out.append(x)
+        return np.stack(out, 1), np.sqrt(det)
+
+    def residual(self, D, energy, qw=None):
+        """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA
+        (components 111, 112 x 3, 122 x 3, 222), "mcv" |grad H|^2 dA."""
+        t, da = self.tensor(D)
+        if energy == "mcv":
+            r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
+        else:
+            r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
+        w = self.w if qw is None else self.w * qw
+        return r * np.sqrt(w * da)[:, None]
+
+    def linearise(self, C, energy, qw=None):
+        """(r0, J): the residual at C and its exact Jacobian in the control
+        points ([x; y; z] columns), by a complex step in the derivatives."""
+        sp = _sp()
+        D = self.derivs(C)
+        r0 = self.residual(D, energy, qw)
+        p, K = r0.shape
+        h = 1e-30
+        blocks = [None, None, None]
+        Dc = D.astype(complex)
+        for x in range(3):
+            acc = None
+            for d, key in enumerate(_DERIVS):
+                Dc[:, d, x] += 1j * h
+                dr = self.residual(Dc, energy, qw).imag / h            # (p, K)
+                Dc[:, d, x] -= 1j * h
+                Bd = self.B[key]
+                for kk in range(K):
+                    term = sp.diags(dr[:, kk]) @ Bd
+                    if acc is None:
+                        acc = [None] * K
+                    acc[kk] = term if acc[kk] is None else acc[kk] + term
+            blocks[x] = sp.vstack(acc)
+        return r0.T.ravel(), sp.hstack(blocks).tocsr()
+
+    def measures(self, C):
+        """RMS over the area of |grad A| and |grad H| (1/mm^2) and of H (1/mm)."""
+        D = self.derivs(C)
+        t, da = self.tensor(D)
+        w = self.w * da
+        area = w.sum()
+        va = (t ** 2 * np.array([1.0, 3.0, 3.0, 1.0])).sum(1)
+        vh = 0.25 * ((t[:, 0] + t[:, 2]) ** 2 + (t[:, 1] + t[:, 3]) ** 2)
+        return va, vh, w, area
 
 
 # ------------------------------------------------------------------ data
@@ -942,15 +1114,16 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     while repaired < 2 and len(subd._folds(H, C)):
         # a start folded over is first laid on the data with the energy that needs no metric, at equal traces
         rd = _Round(H, C, data, A)
-        S = _Solver(rd.Kd, *fairness_matrix(H, C, "bending"), Z, c0)
+        S = _Solver(rd.Kd, *fairness_matrix(H, C, "bending")[:2], Z, c0)
         S.factor(0.0)
         C = _m(S.solve(_v(rd.Kd @ C + rd.load(rd.G1, rd.G2))))
         P0 = M @ C
         Lc, Ls, A, smooth = _fine_operators(H, P0)
         repaired += 1
     area = float(A.sum())
-    before = curvature_variation(H, C)
-    R, coupled = fairness_matrix(H, C, energy)
+    X = _Exact(H) if energy in ("variation", "mcv") else None
+    before = curvature_variation(H, C, X)
+    R, coupled, f = fairness_matrix(H, C, energy, X=X)
     scale = None
     s = None if weight is None else float(weight)
     sigma_in, wavelength_in = sigma, wavelength
@@ -977,7 +1150,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             res = None
             if len(images) == 1:
                 S.factor(0.0 if s is None else s)
-                res = rd.left(rd.g1, rd.g2, _m(S.solve(b)) - C)[0]
+                res = rd.left(rd.g1, rd.g2, _m(S.solve(b if f is None else b + S.lam * f)) - C)[0]
             sigma, wavelength, how, _ = _estimate_noise(rd, rng, probe_left, res, sigma_in, wavelength_in)
         z1, z2 = rd.probes(wavelength, rng, PROBES)
         n_eff = area / (2.0 * np.pi * (wavelength / (2.0 * np.pi)) ** 2)       # area / integral of the squared correlation
@@ -987,7 +1160,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             sv = round(float(sv), 3)
             if sv not in cache:
                 S.factor(sv)
-                Cn = _m(S.solve(b))
+                Cn = _m(S.solve(b if f is None else b + S.lam * f))
                 rho2 = rd.mean_square(*rd.left(rd.g1, rd.g2, Cn - C))
                 phi = psi = 0.0
                 for k in range(z1.shape[1]):
@@ -1047,19 +1220,21 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         # settled: the weight to the search's own step and the surface to a tenth of the lumps
         if rnd >= 1 and (ds <= 0.1 or weight is not None) and move < 0.1 * sigma:
             break
-        if robust and energy != "bending":
-            Y = (Lc @ (M @ C)) / np.maximum(A, 1e-300)[:, None]
-            if energy == "mcv":
-                Y = 0.5 * np.einsum("ij,ij->i", Y, subd._limit_normals(H, M @ C))[:, None]
-            dens, ok = _fine_operators(H, P0, density=Y)
-            x = np.sqrt(dens) / max(float(np.median(np.sqrt(dens[ok]))), 1e-300)
-            qw = 1.0 / np.maximum(x, 1e-3)
-            R, coupled = fairness_matrix(H, C, energy, qw / qw[ok].mean(), P0)
+        if X is not None:
+            # the next round's model: the energy linearised about the surface as it now is, each Gauss
+            # point's rows weighted by 1 / |its curvature variation| when robust (the L1 norm, reweighted)
+            qw = None
+            if robust:
+                va, vh, _, _ = X.measures(C)
+                x = np.sqrt(vh if energy == "mcv" else va)
+                qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
+                qw /= qw.mean()
+            R, coupled, f = fairness_matrix(H, C, energy, qw, X)
     cage.V = C
     H.folds = int(len(subd._folds(H, C)))
-    after = curvature_variation(H, C)
+    after = curvature_variation(H, C, X)
     report = dict(
-        energy=energy, rule=rule if weight is None else "given", robust=bool(robust and energy != "bending"),
+        energy=energy, rule=rule if weight is None else "given", robust=bool(robust and X is not None),
         sigma=float(sigma), wavelength=float(wavelength), noise=how, weight=float(s), lam=float(ev["lam"]),
         residual=float(np.sqrt(ev["rho2"])), expectedResidual=float(sigma * np.sqrt(ev["phi"])),
         lumpsPassed=float(ev["psi"]), lumpsLeft=float(ev["phi"]), effectiveSamples=float(n_eff),
