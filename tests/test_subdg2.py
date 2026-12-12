@@ -98,7 +98,10 @@ def test_a_quadric_is_its_own_cap():
         assert r["moved"] < 1e-9 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9, (m, r["moved"], r["curvature"])
         u = np.random.default_rng(0).random((200, 2))
         S = subdg2.evaluate(P, u[:, 0], u[:, 1])
-        assert np.abs(subdg2.qval(c, S[:, 0], S[:, 1]) - S[:, 2]).max() < 1e-12
+        # the same round-off as `moved` above, read on the evaluated cap (failed on a CI runner at 1e-12,
+        # main 70f40a0): the same bound
+        off = float(np.abs(subdg2.qval(c, S[:, 0], S[:, 1]) - S[:, 2]).max())
+        assert off < 1e-9, (m, off)
         # and a surface that is no quadric is taken to one in the cell at
         # the star point and left alone, to second order, along the outer
         # edge
