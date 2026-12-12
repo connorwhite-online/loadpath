@@ -38,6 +38,24 @@ def test_a_patch_of_side_changes_that_makes_a_handle_is_flagged_and_a_harmless_o
     assert not _unsafe(F0, G, nr, np.ones(len(nr), bool)).any()
 
 
+def test_the_cli_passes_seal_as_auto_true_or_false(monkeypatch=None):
+    import json
+    from loadpath import __main__ as cli, resurface as rs
+
+    seen = []
+    keep = rs.resurface_file
+    rs.resurface_file = lambda *a, **k: seen.append(k["seal"]) or dict(valid=True, freeEdges=0)
+    try:
+        for flag in ([], ["--seal"], ["--no-seal"]):
+            import contextlib
+            import io
+            with contextlib.redirect_stdout(io.StringIO()):
+                cli.main(["resurface", "x.stl", *flag])
+    finally:
+        rs.resurface_file = keep
+    assert seen == ["auto", True, False]
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):

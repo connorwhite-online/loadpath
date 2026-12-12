@@ -1023,6 +1023,11 @@ def main(argv=None):
     rs.add_argument("--sharpen", action="store_true", help="make the creases found on the mesh sharp too "
                                                            "(default: only marked lines are sharp)")
     rs.add_argument("--heatmap", help="a .png of the deviation to the input mesh, six views")
+    rs.add_argument("--seal", action=argparse.BooleanOptionalAction, default="auto",
+                    help="seal the input first into one closed skin (the outer envelope: panels, glass and parts with "
+                         "gaps, a cabin behind them; the smallest ball rolled round the outside that closes it). "
+                         "Default: only when the mesh is not one closed body of genus 0; --no-seal never "
+                         "(an open mesh is then wrapped as before)")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "
@@ -2659,7 +2664,7 @@ def _resurface(args):
     try:
         rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
                              heatmap=args.heatmap, sharpen=args.sharpen,
-                             view_lines=args.marks, image=args.image)
+                             view_lines=args.marks, image=args.image, seal=args.seal)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

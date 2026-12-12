@@ -51,6 +51,26 @@ Marks on a concept image (`--image concept.png --marks marks.json`, viewlines.py
 silhouette (remote, orthographic: 3.5 degrees, 1.7 px) and a marked top edge lands 0.9 mm RMS from the true
 loop, which is the melted mesh's own floor.
 
+## Real meshes: sealing the outer skin
+
+A car or a product from a mesh library is not one closed skin: panels and glass with gaps between them, an open
+underside, a cabin behind the glass, a kettle's handle. `loadpath resurface` seals such an input first
+(`resurface(seal="auto")`, CLI `--seal` / `--no-seal`): `envelope.envelope_mesh` returns the skin a ball rolled
+round the outside cannot enter, exact on the source panels where the ball touches them from one side and the
+ball's own surface across a gap. `auto` seals when the mesh is not watertight, has more than one shell or an Euler
+number other than 2; `--seal` always; `--no-seal` never (the CLI then wraps an open mesh as before). The probe is the
+smallest ball on a ladder (1.5 to 32 pitches, pitch 1/300 of the longest extent) that makes one closed shell of
+genus 0; if none does, the run stops with that reason. The result's `seal` is `{probe, closed, seconds, pitch,
+faces, buried, toSource}`; `toSource` is the output's distance to the input's own triangles, so the gaps the skin
+bridged count in it, and the report's `deviation` is to the sealed skin.
+
+Speed: the concept car (145k source triangles, 372 x 244 x 145 grid at 1.45 mm) took 38 s; it takes 8-11 s on
+the shared 4 cores (probe found on a grid three times coarser, then confirmed on the fine grid cropped to the
+ball's reach; a compiled distance transform, edtjit.py, equal to scipy's). A rung closed on the fine grid is taken
+as the probe without rerunning the one below it. Side changes at a one-sided sheet are reverted patch by patch,
+only where a patch breaks the skin's topology on its own box: the share of the car's skin within 0.15 mm of its
+panels went from 58% to 71% (`/tmp/seal-products/chk.py CarConcept`).
+
 ## Not there yet
 
 - REAL MESHES (2026-12-12, /mnt/project-files/resurface/real/, seven free artist meshes wrapped to one skin): the

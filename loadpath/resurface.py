@@ -264,7 +264,7 @@ def deviation(surface, mesh, n=30000, seed=0):
 
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
-              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None):
+              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto"):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
@@ -274,7 +274,13 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     (OpenCascade), "step", "faces", "valid", "freeEdges", "quads", "stars",
     "symmetry", "sigma", "lines", "regions", "deviation", "quality" (the
     Class-A check), "fit", "cage", "stages" (seconds each), "seconds",
-    "withinTime"."""
+    "withinTime", "seal" (None, or what sealing the input did, see below).
+    `seal`: an input that is not one closed skin of genus 0 (panels and parts with gaps, a cabin behind
+    glass: a car's mesh) is sealed first by envelope.envelope_mesh, the skin a ball rolled round the
+    outside cannot enter, and the skin is what is resurfaced. "auto": when the mesh is not watertight, has
+    more than one shell or an Euler number other than 2; True: always; False: never. "seal" in the result:
+    {probe (mm), closed, seconds, pitch, faces, buried, toSource: the output's distance to the input's own
+    triangles, rms / p99 / max in mm: the gaps the skin bridged count in it}."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -284,6 +290,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         stages[name] = round(time.time() - t, 2)
         if progress:
             progress(f"{name}: {stages[name]} s")
+
+    sealed, source = None, mesh
+    if seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2)):
+        from .envelope import envelope_mesh
+        t = time.time()
+        mesh, srep = envelope_mesh(source.vertices, source.faces, progress=progress)
+        stage("seal", t)
+        sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), seconds=stages["seal"],
+                      pitch=round(srep["pitch"], 4), faces=srep["faces"], buried=round(srep["buried"], 3))
+        if not srep["closed"]:
+            raise ValueError(f"seal: no ball on the ladder closes the skin (best {srep['tried'][-1]}): the input has a gap "
+                             "wider than the largest probe; close it or give a larger mesh to seal")
 
     t = time.time()
     if symmetry == "auto":
@@ -386,6 +404,14 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         draw(surface, mesh, str(heatmap))
     stage("gates", t)
 
+    if sealed is not None:
+        from .brep import _closest
+        import trimesh
+        pts = trimesh.sample.sample_surface(surface, 30000, seed=0)[0]
+        src = trimesh.Trimesh(source.vertices, source.faces, process=False)
+        dd = np.linalg.norm(pts - _closest(src, pts, subd._edge_for(src))[0], axis=1)
+        sealed["toSource"] = dict(rms=round(float(np.sqrt((dd ** 2).mean())), 4), p99=round(float(np.percentile(dd, 99)), 4),
+                                  max=round(float(dd.max()), 4))
     sec = round(time.time() - t0, 2)
     val = np.bincount(np.asarray(cage.Q).ravel(), minlength=len(cage.V))
     return {
@@ -401,21 +427,45 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                     for r in (fam.regions if fam is not None else [])],
         "deviation": {k: round(v, 4) for k, v in dev.items()}, "quality": quality,
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
-        "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE),
+        "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
     }
 
 
+def _raw_mesh(source, size, scale, up):
+    """The file's triangles as they are (all bodies, gaps and all), scaled and turned up as
+    exterior.load_exterior would: what `seal` takes."""
+    from . import exterior as ex
+
+    m, _, _, sdf = ex._from_source(source)
+    if sdf is not None or m is None:
+        raise ValueError("resurface: a distance grid is meshed by load_exterior; give it a mesh to seal")
+    ext = ".glb" if str(source).lower().endswith((".glb", ".gltf")) else ""
+    T = ex._up_matrix(up or ("+y" if ext else "+z"))
+    s = float(scale) if scale else (float(size) / float(np.ptp(m.vertices, axis=0).max()) if size else 1.0)
+    S = np.eye(4)
+    S[:3, :3] *= s
+    m.apply_transform(T @ S)
+    return m
+
+
 def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None,
-                   view_lines=None, image=None, **kw):
+                   view_lines=None, image=None, seal="auto", **kw):
     """`loadpath resurface`: any mesh file in (exterior.load_exterior
-    closes and scales it), `out` (.step) and a .json report beside it."""
+    closes and scales it), `out` (.step) and a .json report beside it.
+    `seal` (see `resurface`): unless False, a file that is not one clean closed body is not wrapped by
+    load_exterior but handed over as it is to be sealed by the envelope."""
     import json
     import os
 
     from .exterior import load_exterior
 
-    ext = load_exterior(source, size=size, scale=scale, up=up)
-    mesh = ext.mesh if hasattr(ext, "mesh") else ext
+    try:
+        ext = load_exterior(source, size=size, scale=scale, up=up, wrap="never" if seal is not False else "auto")
+        mesh = ext.mesh if hasattr(ext, "mesh") else ext
+    except ValueError as exc:
+        if seal is False or "not one clean closed body" not in str(exc):
+            raise
+        mesh = _raw_mesh(source, size, scale, up)
     if isinstance(lines, (str, os.PathLike)):
         with open(lines) as f:
             lines = json.load(f)
@@ -440,7 +490,7 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
         got = [viewlines.snap_to_crest(mesh, g) for g in got]
         lines = (list(lines) if lines else []) + got
         view_rep = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}))
-    r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, **kw)
+    r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, seal=seal, **kw)
     rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
     if view_rep is not None:
         rep["view"] = view_rep
