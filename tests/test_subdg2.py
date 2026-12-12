@@ -109,6 +109,87 @@ def test_a_quadric_is_its_own_cap():
         assert np.abs(edge - Xg[-1]).max() < 1e-12
 
 
+def test_a_cap_adds_no_third_derivative_across_its_outer_edge():
+    """The blend's functions meet their seven conditions, and a cap of a
+    bicubic that is no quadric leaves its third derivative across the outer
+    edge alone (the rectangle's own 0.3 here): no break in the slope of the
+    curvature comb there. The quintic Hermite functions used before leave
+    -60, -24 and -3 times the jet."""
+    from numpy.polynomial import polynomial as Pn
+    for third, last in ((True, (0.0, 0.0, 0.0)), (False, (-60.0, -24.0, -3.0))):
+        for k, h in enumerate(subdg2._blend(third)):
+            assert len(h) == (7 if third else 6)
+            at0 = [Pn.polyval(0.0, Pn.polyder(h, j)) for j in range(3)]
+            at1 = [Pn.polyval(1.0, Pn.polyder(h, j)) for j in range(4)]
+            assert np.allclose(at0, np.eye(3)[k], atol=1e-12) and np.allclose(at1[:3], 0.0, atol=1e-9)
+            assert abs(at1[3] - last[k]) < 1e-9, (third, k, at1)
+    c = np.array([0.01, 0.02, -0.03, 0.4, 0.1, -0.2])
+    for m in (1, 2, 3):
+        T = subdg2.tables(m)
+        U, V = np.meshgrid(T.t, T.t, indexing="ij")
+        Xg = np.stack([U, V, subdg2.qval(c, U, V) + 0.05 * U ** 3 - 0.04 * U * V * V], -1)
+        P, r = subdg2.cap(Xg, (np.zeros(3), np.eye(3)), c, m)
+        assert 1e-7 < r["moved"] < 0.05
+        one = np.ones(len(T.t))
+        for nu, want in ((1, c[1] + 2 * c[3] + c[4] * T.t + 0.15 - 0.04 * T.t ** 2), (2, 2 * c[3] + 0.3 + 0 * T.t), (3, 0.3 + 0 * T.t)):
+            got = np.einsum("ia,ab,ib->i", subdg2._design(one, m, nu=nu), P[..., 2], subdg2._design(T.t, m))
+            assert np.abs(got - want).max() < 1e-7, (m, nu, np.abs(got - want).max())
+
+
+def _on_sphere(cage, R):
+    """The cage moved so its limit points lie on the sphere of radius R."""
+    L = subd.limit_matrix(cage)
+    V = cage.V / np.linalg.norm(cage.V, axis=1, keepdims=True) * R
+    for _ in range(60):
+        P = L @ V
+        V += P / np.linalg.norm(P, axis=1, keepdims=True) * R - P
+    assert np.abs(np.linalg.norm(L @ V, axis=1) - R).max() < 1e-5 * R
+    return subd.Cage(V, cage.Q)
+
+
+def test_caps_on_a_sphere_keep_the_limits_curvature_error():
+    """A surface whose curvature is known: cages with their limit points on
+    a sphere, 3-valent (cube) and 3- and 5-valent (icosahedron) star points.
+    The limit's own mean curvature is off 1/R on the rings round a star
+    point (17% and 18% here) and swings round it (`curvatureRipple`); the
+    cap's is no further off than the limit's there, and what the cap adds
+    is at least the swing (no cap with one curvature in its cell adds less)
+    and under three times it."""
+    R = 20.0
+    cube = _cage(np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float),
+                 [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]], (1, 1, 1), 3)
+    import trimesh
+    m = trimesh.creation.icosahedron()
+    ico = _cage(m.vertices, m.faces.tolist(), (1, 1, 1), 2)
+    for cage in (cube, ico):
+        cage = _on_sphere(cage, R)
+        err = []
+        inner = subdg2.cap
+
+        def measured(Xg, fr, c, m):
+            P, r = inner(Xg, fr, c, m)
+            T = subdg2.tables(m)
+            n, nb = len(T.t), T.N3[0].shape[1]
+            Lp = (T.ring_fit @ Xg.reshape(n * n, 3)[T.ring]).reshape(nb, nb, 3)
+            err.append((np.abs(np.abs(subdg2._mean_curvature(T.B6, P)) - 1 / R).max(),
+                        np.abs(np.abs(subdg2._mean_curvature(T.N3, Lp)) - 1 / R)[T.outside].max()))
+            return P, r
+        subdg2.cap = measured
+        try:
+            H = subd.Hierarchy(cage, subd.LEVEL + 1)
+            b, rep = lay_out(H, cage.V, 0.1)
+        finally:
+            subdg2.cap = inner
+        caps = rep["caps"]
+        err = np.array(err) * R
+        assert len(err) == caps["faces"] and not caps["fitted"] and caps["offLimit"] < 0.001, caps
+        assert 0.1 < err[:, 1].max() < 0.2, err[:, 1].max()                      # the limit's own error
+        assert err[:, 0].max() < err[:, 1].max(), err.max(axis=0)                # the caps': no larger
+        added, swing = caps["curvatureAdded"], caps["curvatureRipple"]
+        assert 0.02 / R < swing["median"] <= swing["max"] < 0.06 / R, swing
+        assert swing["median"] < added["median"] and swing["max"] < added["max"] < 3 * swing["max"], (added, swing)
+
+
 def test_star_points_are_curvature_continuous():
     """3-, 5- and 6-valent star points: every edge of the solid G1 and G2
     as OpenCascade evaluates the faces (the fitted corners: hundredths of a

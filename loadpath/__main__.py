@@ -1039,6 +1039,37 @@ def main(argv=None):
                                                                    "listed and not graded")
     sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
     sq.add_argument("--detail", action="store_true", help="every edge and face in the report")
+    se = sub.add_parser("surface-edit", help="edit one B-spline face of a STEP by intent and write the new STEP: match "
+                                             "a face's edge to its neighbour (G0/G1/G2), fair it within a bound, move "
+                                             "points, match a grid of faces; every result measured and graded Class A "
+                                             "(docs/SURFACE-EDIT.md). Faces and edges are numbered as surface-check "
+                                             "reports them. Exit 1 when the edit did not hold")
+    se.add_argument("op", choices=["info", "match", "match-all", "fair", "move"],
+                    help="info: which faces can be edited and why not; the rest edit")
+    se.add_argument("source", help="a .step/.stp file")
+    se.add_argument("--out", help="the edited STEP (default <source>-edit.step; the input is never overwritten "
+                                  "unless --overwrite)")
+    se.add_argument("--overwrite", action="store_true", help="allow --out to be the input file")
+    se.add_argument("--face", type=int, help="the face to change (the index surface-check reports)")
+    se.add_argument("--edge", type=int, help="match: the edge to make continuous (the index surface-check reports); "
+                                             "gives the side of --face and the neighbour")
+    se.add_argument("--side", choices=["u0", "u1", "v0", "v1"], help="match: the side of --face, instead of --edge")
+    se.add_argument("--to-face", type=int, help="match: the face to match to (default: the one across --edge)")
+    se.add_argument("--to-side", choices=["u0", "u1", "v0", "v1"], help="match: which side of --to-face")
+    se.add_argument("--continuity", default="G1", help="match, match-all: G0, G1 or G2 (default G1)")
+    se.add_argument("--max-move", type=float, help="fair: how far, mm, any point may move (required)")
+    se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
+                                      "[u, v] are 0..1 on the face")
+    se.add_argument("--keep", help="move: JSON [[u, v], ...] points that must not move")
+    se.add_argument("--hold", default="auto", help="the rows of the other sides that stay: auto (the continuity the "
+                                                   "file has there), none, G0, G1, G2, or u1=G1,v0=G0")
+    se.add_argument("--faces", help="match-all: a rectangular grid of face indices, rows split by ';' and entries by "
+                                    "',' (e.g. 3,4;7,8): row i, column j meets i+1 across u and j+1 across v")
+    se.add_argument("--class", dest="target", default="A", choices=["A", "A+"], help="the class the result is graded to")
+    se.add_argument("--crease-deg", type=float, default=10.0)
+    se.add_argument("--creases", help="edge indices meant to be sharp, comma separated")
+    se.add_argument("--max-poles", type=int, default=48, help="match: refine the face up to this many poles along the edge")
+    se.add_argument("--list", action="store_true", help="info: one row per face")
     sd = sub.add_parser("sdf", help="a part (STL/STEP/GLB) or an SDF as a signed distance grid (.npz: distance, "
                                     "origin, pitch; mm, negative inside) for SDF tools; loads back as a study "
                                     "shape {type: sdf}")
@@ -1517,6 +1548,8 @@ def main(argv=None):
         return _joins(args)
     if args.cmd == "surface-check":
         return _surface_check(args)
+    if args.cmd == "surface-edit":
+        return _surface_edit(args)
     if args.cmd == "split":
         return _split(args)
     if args.cmd == "shroud":
@@ -2668,6 +2701,26 @@ def _surface_check(args):
         return 2
     print(json.dumps({"ok": True, **rep}, indent=1, default=float))
     return 0 if rep["pass"] else 1
+
+
+def _surface_edit(args):
+    from . import stepedit
+    try:
+        if args.op == "info":
+            rep = stepedit.info(args.source, faces=args.list)
+        else:
+            rep = stepedit.edit(
+                args.source, args.op, out=args.out, face=args.face, edge=args.edge, side=args.side,
+                to_face=args.to_face, to_side=args.to_side, continuity=args.continuity, max_move=args.max_move,
+                targets=stepedit.load_json(args.targets), keep=stepedit.load_json(args.keep) or (), hold=args.hold,
+                faces=stepedit.parse_grid(args.faces), target=args.target, crease_deg=args.crease_deg,
+                creases=[int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None,
+                overwrite=args.overwrite, max_poles=args.max_poles)
+    except (ValueError, RuntimeError, OSError, NotImplementedError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(json.dumps(rep, indent=1, default=float))
+    return 0 if rep["ok"] else 1
 
 
 def _joins(args):

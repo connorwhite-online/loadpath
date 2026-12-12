@@ -859,6 +859,22 @@ def check_surface(path: str, target: str = "A", crease_deg: float = 10.0, crease
     return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases)}
 
 
+def edit_surface(op: str, path: str, out: str | None = None, base_dir: str | None = None, **kw) -> dict:
+    """Edit one B-spline face of a STEP by intent and write the new STEP (stepedit.edit); op "info" says
+    which faces can be edited. `out` defaults to <path>-edit.step beside the input and never overwrites it."""
+    from . import stepedit
+    full = _resolve(path, base_dir)
+    if op == "info":
+        return stepedit.info(full, faces=bool(kw.get("list_faces")))
+    if op not in stepedit.OPS:
+        raise ValueError(f"op is one of {list(stepedit.OPS)}, got {op!r}")
+    dst = None if out is None else (out if os.path.isabs(out) else os.path.join(base_dir or os.getcwd(), out))
+    kw["hold"] = kw.get("hold") or "auto"
+    kw["faces"] = stepedit.parse_grid(kw.get("faces"))
+    kw.pop("list_faces", None)
+    return stepedit.edit(full, op, out=dst, **kw)
+
+
 def _direction(build):
     if build is None:
         return (0.0, 0.0, 1.0)
@@ -1395,6 +1411,7 @@ TOOLS = {
     "loadpath_freeform": ("Build freeform surfaces from a document", "write"),
     "loadpath_check_joins": ("Grade every join of an exterior", "write"),
     "loadpath_check_surface": ("Grade a STEP's surface quality as Class A", "write"),
+    "loadpath_edit_surface": ("Edit a STEP's B-spline face by intent", "write"),
     "loadpath_kicad": ("Read a KiCad board", "read"),
     "loadpath_enclosure": ("Design a product inside its exterior", "job"),
     "loadpath_build": ("Build a part from a spec in one run", "job"),
@@ -1910,6 +1927,35 @@ def build_server():
         listed in creases (edge indices as the report numbers them), are design creases: listed, not graded.
         sheet: a PNG path for a zebra close-up of each failing edge. Reads only. Seconds."""
         return check_surface(path, target, crease_deg, creases, sheet, base_dir)
+
+    @tool
+    def loadpath_edit_surface(op: str, path: str, out: str | None = None, face: int | None = None,
+                              edge: int | None = None, side: str | None = None, to_face: int | None = None,
+                              to_side: str | None = None, continuity: str = "G1", max_move: float | None = None,
+                              targets: list[dict] | None = None, keep: list[list[float]] | None = None,
+                              hold: str | None = None, faces: list[list[int]] | None = None, target: str = "A",
+                              creases: list[int] | None = None, list_faces: bool = False, overwrite: bool = False,
+                              max_poles: int = 48, base_dir: str | None = None) -> dict:
+        """Fix a surface the Class A check failed, by saying what you want, and get the measured proof. Reads a STEP,
+        changes ONE B-spline face (or a grid of them), writes a new STEP (out, default <path>-edit.step; never
+        the input unless overwrite) and grades it again. Faces and edges are numbered as loadpath_check_surface
+        reports them ("faces": [a, b], "edge": e), so a failure feeds straight in. op: 'info' (which faces can
+        be edited, and why not: only an untrimmed, non-rational, non-periodic B-spline face of uniform knots
+        can; anything else is refused with the reason, never approximated; list_faces=true one row per face);
+        'match' (face, edge: make that edge meet the face across it to continuity G0 | G1 | G2, moving as
+        little as possible; or side u0|u1|v0|v1 with to_face / to_side); 'fair' (face, max_move in mm,
+        REQUIRED: remove wobble, no point moves further); 'move' (face, targets [{"at": [u, v] in 0..1 or [x,
+        y, z], "to": [x, y, z]}], keep [[u, v]]: pull points there exactly); 'match-all' (faces: a grid of
+        face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). hold: which
+        rows of the face's other sides stay: 'auto' (the continuity the file has there), 'none', 'G0' | 'G1'
+        | 'G2', or 'u1=G1,v0=G0'. Returns ok (the edit held, the shell is as closed as before), edit
+        (before, after: G0 mm, G1 degrees, G2 1/mm; moved: max and rms mm), file (valid, openEdges), gate
+        (Class A pass and class before and after, each neighbour's G0/G1/G2 before and after, the gate's
+        failures at the edited face; target 'A' or 'A+'). STEP names and colours are not kept. Seconds."""
+        return edit_surface(op, path, out, base_dir, face=face, edge=edge, side=side, to_face=to_face,
+                            to_side=to_side, continuity=continuity, max_move=max_move, targets=targets,
+                            keep=keep or (), hold=hold, faces=faces, target=target, creases=creases, list_faces=list_faces,
+                            overwrite=overwrite, max_poles=max_poles)
 
     @tool
     def loadpath_exterior(path: str, out_dir: str | None = None, base_dir: str | None = None,

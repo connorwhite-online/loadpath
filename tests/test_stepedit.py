@@ -1,0 +1,228 @@
+"""Surface edits on STEP files (stepedit.py, `loadpath surface-edit`,
+`loadpath_edit_surface`): the numbering is classa's, the edit is surfaceedit's,
+the file comes back sewn and graded. Two bicubic patches with a 2 degree kink
+are the file; every case reads the result back from disk.
+
+Run: `python3 tests/test_stepedit.py` (about 20 s).
+"""
+import contextlib
+import io
+import json
+import math
+import os
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from loadpath import classa                      # noqa: E402
+from loadpath import stepedit as X               # noqa: E402
+from loadpath import surfacing as S              # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix="stepedit-")
+
+
+def _plane(x0, x1, tilt_deg=0.0, n=4, ripple=0.0):
+    P = np.zeros((n, n, 3))
+    for i in range(n):
+        for j in range(n):
+            x = x0 + (x1 - x0) * i / (n - 1)
+            P[i, j] = (x, 10.0 * j / (n - 1), math.tan(math.radians(tilt_deg)) * max(x, 0.0))
+    if ripple:
+        for i in range(2, n - 2):
+            for j in range(1, n - 1):
+                P[i, j, 2] += ripple * (-1) ** (i + j)
+    return S.Surface(P)
+
+
+def _file(name, *surfaces):
+    path = os.path.join(TMP, name)
+    with X._quiet():
+        S.write_step(S.sew([s.face() if isinstance(s, S.Surface) else s for s in surfaces], 1e-3), path)
+    return path
+
+
+def _cli(*argv):
+    from loadpath.__main__ import main
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = main(list(argv))
+    return code, json.loads(buf.getvalue())
+
+
+def _kink_file():
+    """face order is the file's: find which face is the tilted one."""
+    return _file("kink.step", _plane(-10, 0), _plane(0, 10, 2.0))
+
+
+def _poles(path, i):
+    s, why = X.to_surface(X.Model.read(path).faces[i])
+    assert s is not None, why
+    return s.poles
+
+
+def test_a_surface_check_failure_feeds_straight_into_match_and_the_gate_passes():
+    src = _kink_file()
+    code, rep = _cli("surface-check", src)
+    assert code == 1 and not rep["pass"]
+    fail = next(f for f in rep["failures"] if f["metric"] == "G1")
+    assert abs(fail["value"] - 2.0) < 1e-6
+    a, b = fail["faces"]
+    out = os.path.join(TMP, "kink-fixed.step")
+    code, r = _cli("surface-edit", "match", src, "--face", str(b), "--edge", str(fail["edge"]), "--continuity", "G1",
+                   "--out", out)
+    assert code == 0 and r["ok"], r
+    assert r["side"] == "u0" and r["to"]["face"] == a and r["edit"]["after"]["G1"] < 1e-6
+    # the file as written: other face bit-identical, shell valid and closed as it was, the gate passes
+    assert np.array_equal(_poles(out, a), _poles(src, a)) and not np.array_equal(_poles(out, b), _poles(src, b))
+    assert r["file"]["valid"] and r["file"]["openEdges"] == r["file"]["openEdgesBefore"] and r["file"]["faceOrderKept"]
+    rows, _ = classa.edge_metrics(X.Model.read(out).shape)
+    assert len(rows) == 1 and rows[0]["G1"] < 1e-6 and rows[0]["G0"] < 1e-8
+    assert r["gate"]["before"]["pass"] is False and r["gate"]["after"]["pass"] is True
+    t = r["gate"]["touched"][0]
+    assert t["before"]["G1"] > 1.9 and t["after"]["G1"] < 1e-6
+    assert os.path.exists(src) and os.path.getsize(src) > 0 and r["source"] == os.path.abspath(src)
+    code, again = _cli("surface-check", out)
+    assert code == 0 and again["pass"]
+
+
+def test_the_input_is_never_overwritten_without_asking():
+    src = _kink_file()
+    code, r = _cli("surface-edit", "match", src, "--face", "1", "--side", "u0", "--out", src)
+    assert code == 2 and "overwrite" in r["error"]
+    code, r = _cli("surface-edit", "match", src, "--face", "1", "--side", "u0")          # default name beside it
+    assert code == 0 and r["out"] == os.path.splitext(os.path.abspath(src))[0] + "-edit.step" and os.path.exists(r["out"])
+
+
+def _rippled(n=24):
+    x = 60 * S._greville(n, 3)
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    win = np.exp(-(((X - 30) / 12) ** 2 + ((Y - 30) / 12) ** 2))
+    ripple = 0.04 * win * np.sin(2 * np.pi * X / 15) * np.cos(2 * np.pi * Y / 20)
+    flat = S.Surface(np.stack([X - 60, Y, 0.01 * (X - 60)], -1))
+    return flat, S.Surface(np.stack([X, Y, 0.01 * X + ripple], -1))
+
+
+def test_fair_with_a_bound_takes_the_ripple_out_and_keeps_the_neighbour_edge():
+    flat, rip = _rippled()
+    src = _file("ripple.step", flat, rip)
+    m = X.Model.read(src)
+    i = next(k for k, f in enumerate(m.faces) if X.to_surface(f)[0].poles[:, :, 0].mean() > 0)
+    out = os.path.join(TMP, "ripple-fair.step")
+    r = X.edit(src, "fair", out=out, face=i, max_move=0.04)
+    assert r["ok"] and r["edit"]["reduction"]["rms"] > 20, r["edit"]["reduction"]
+    assert r["edit"]["moved"]["max"] <= 0.04 * (1 + 1e-9) and r["edit"]["bound"]["pole_max"] <= 0.04 * (1 + 1e-9)
+    assert r["hold"]["u0"] == 3 and r["file"]["valid"]                # the join to the neighbour held to G2 (3 rows)
+    t = r["gate"]["touched"][0]
+    assert t["after"]["G0"] < 1e-8 and t["after"]["G1"] <= t["before"]["G1"] + 1e-9     # the join with the neighbour kept
+    assert np.array_equal(_poles(out, 1 - i), _poles(src, 1 - i))
+    try:
+        X.edit(src, "fair", out=out, face=i)
+    except ValueError as exc:
+        assert "max_move" in str(exc)
+    else:
+        raise AssertionError("fair without max_move should be refused")
+
+
+def test_move_pulls_a_point_exactly_and_holds_the_edges():
+    src = _file("move.step", _plane(-10, 0, n=7), _plane(0, 10, n=7))
+    m = X.Model.read(src)
+    i = next(k for k, f in enumerate(m.faces) if X.to_surface(f)[0].poles[:, :, 0].mean() > 0)
+    out = os.path.join(TMP, "move-out.step")
+    r = X.edit(src, "move", out=out, face=i, targets=[{"at": [0.5, 0.5], "to": [5.0, 5.0, 0.4]}])
+    assert r["ok"] and r["edit"]["miss"] < 1e-9 and r["edit"]["moved"]["max"] >= 0.4 - 1e-9
+    s = X.to_surface(X.Model.read(out).faces[i])[0]
+    assert np.linalg.norm(s(np.array([0.5]), np.array([0.5]))[0, 0] - [5.0, 5.0, 0.4]) < 1e-9
+
+
+def test_a_trimmed_face_and_a_non_uniform_one_are_refused_with_the_reason():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.gp import gp_Pnt
+    from OCP.OCP.collections import Array2_gp_Pnt
+    base = _plane(0, 10, 2.0)
+    trimmed = BRepBuilderAPI_MakeFace(base.geom, 0.2, 0.8, 0.1, 0.9, 1e-7).Face()
+    s, why = X.to_surface(trimmed)
+    assert s is None and why[0].startswith("trimmed"), why
+    # 5 x 4 poles, degree 3, knots 0, 0.7, 1: two spans but not evenly spaced
+    P = Array2_gp_Pnt(1, 5, 1, 4)
+    for i in range(5):
+        for j in range(4):
+            P.SetValue(i + 1, j + 1, gp_Pnt(i * 2.0, j * 3.0, 0.0))
+    ku, kv = S._arr1([0.0, 0.7, 1.0]), S._arr1([0.0, 1.0])
+    g = Geom_BSplineSurface(P, ku, kv, S._arr1([4, 1, 4], "int"), S._arr1([4, 4], "int"), 3, 3)
+    s, why = X.to_surface(BRepBuilderAPI_MakeFace(g, 1e-7).Face())
+    assert s is None and why[0].startswith("non-uniform knots in u"), why
+    # and through the CLI: the face is named, the reason given, exit 2
+    src = _file("trim.step", _plane(-10, 0), trimmed)
+    info = X.info(src, faces=True)
+    assert info["faces"] == 2 and info["editable"] == 1 and info["reasons"] == {"trimmed": 1}, info
+    bad = next(r["face"] for r in info["list"] if not r["editable"])
+    code, r = _cli("surface-edit", "match", src, "--face", str(bad), "--side", "u0", "--to-face", str(1 - bad))
+    assert code == 2 and not r["ok"] and f"face {bad} cannot be edited: trimmed" in r["error"], r
+    code, r = _cli("surface-edit", "info", src)
+    assert code == 0 and r["editable"] == 1
+
+
+def test_a_side_with_two_neighbours_and_a_wrong_edge_are_refused_plainly():
+    src = _kink_file()
+    m = X.Model.read(src)
+    try:
+        X.edit(src, "match", out=os.path.join(TMP, "x.step"), face=1, edge=999)
+    except ValueError as exc:
+        assert "not a shared edge of face 1" in str(exc) and str(m.edges[0][0]) in str(exc)
+    else:
+        raise AssertionError("an edge of another face should be refused")
+    try:
+        X.edit(src, "match", out=os.path.join(TMP, "x.step"), face=1, edge=m.edges[0][0], continuity="G3")
+    except (ValueError, NotImplementedError) as exc:
+        assert "G3" in str(exc)
+    else:
+        raise AssertionError("G3 should be refused")
+
+
+def test_match_all_grid_and_a_turned_grid_is_refused():
+    a, b = _plane(-10, 0), _plane(0, 10, 2.0)
+    src = _file("grid.step", a, b)
+    m = X.Model.read(src)
+    fa = next(k for k, f in enumerate(m.faces) if X.to_surface(f)[0].poles[:, :, 0].mean() < 0)
+    fb = 1 - fa
+    out = os.path.join(TMP, "grid-out.step")
+    r = X.edit(src, "match-all", out=out, faces=[[fa], [fb]], continuity="G1")
+    assert r["ok"] and r["edit"]["after"]["worst"]["G1"] < 1e-6 and r["file"]["valid"]
+    # the same two faces the wrong way round: u1 of the second would have to meet u0 of the first
+    try:
+        X.edit(src, "match-all", out=out, faces=[[fb], [fa]])
+    except ValueError as exc:
+        assert "match-all needs" in str(exc)
+    else:
+        raise AssertionError("a grid whose parametrisations are turned should be refused")
+
+
+def test_the_mcp_tool_is_the_same_edit():
+    from loadpath import mcp_server
+    src = _kink_file()
+    r = mcp_server.edit_surface("match", src, os.path.join(TMP, "mcp.step"), face=1, edge=X.Model.read(src).edges[0][0])
+    assert r["ok"] and r["edit"]["after"]["G1"] < 1e-6
+    assert mcp_server.edit_surface("info", src)["editable"] == 2
+    try:
+        import asyncio
+        server = mcp_server.build_server()
+    except ImportError:
+        return                                                       # no mcp extra here: the function above is the tool's body
+    res = asyncio.run(server.call_tool("loadpath_edit_surface", {"op": "info", "path": src, "list_faces": True}))
+    got = json.loads(res.content[0].text)
+    assert got["editable"] == 2 and len(got["list"]) == 2
+    res = asyncio.run(server.call_tool("loadpath_edit_surface", {"op": "fair", "path": src, "face": 1}))
+    assert json.loads(res.content[0].text)["ok"] is False and "max_move" in json.loads(res.content[0].text)["error"]
+
+
+TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+
+if __name__ == "__main__":
+    for fn in TESTS:
+        fn()
+        print("PASS", fn.__name__)
+    print("all stepedit tests passed")

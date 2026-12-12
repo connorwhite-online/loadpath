@@ -141,6 +141,33 @@
    "pitches"
   ]
  },
+ "loadpath_edit_surface": {
+  "effect": "write",
+  "required": [
+   "op",
+   "path"
+  ],
+  "optional": [
+   "base_dir",
+   "continuity",
+   "creases",
+   "edge",
+   "face",
+   "faces",
+   "hold",
+   "keep",
+   "list_faces",
+   "max_move",
+   "max_poles",
+   "out",
+   "overwrite",
+   "side",
+   "target",
+   "targets",
+   "to_face",
+   "to_side"
+  ]
+ },
  "loadpath_enclosure": {
   "effect": "job",
   "required": [

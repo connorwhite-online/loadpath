@@ -662,7 +662,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     out, caps, over = [], [], set()
     band = np.zeros(m, bool)
     worst = exact = outside = cap_off = cap_moved = 0.0
-    cap_curv, cap_offs = [], []
+    cap_curv, cap_offs, cap_limit = [], [], {}
     refloor = {}          # star points whose cap failed this pass -> the level to try next
     worst_at = None
     side_normals = {}
@@ -934,6 +934,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                 refloor[int(v)] = lev + 1
                 continue
             cap_curv.append(cr["curvature"])
+            lo, hi = cap_limit.get(int(v), (np.inf, -np.inf))
+            cap_limit[int(v)] = (min(lo, cr["limit"][0]), max(hi, cr["limit"][1]))
             cap_offs.append(off)
             cap_off = max(cap_off, off)
             cap_moved = max(cap_moved, moved)
@@ -960,6 +962,11 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     if refloor:
         return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
                        finer=finer, g2=g2, _floor={**_floor, **refloor})
+    # the limit's own change of mean curvature round each star point, along
+    # the edge of its caps' cells (half the range): the cell has one
+    # curvature tensor, so the caps change the curvature by at least this
+    # much there whatever the blend (`curvatureAdded` is read against it)
+    ripple = [0.5 * (hi - lo) for lo, hi in cap_limit.values()]
     rep = {"layout": "lines", "lines": len(lines), "rectangles": len(out), "merged": merged,
            "bandFaces": int(band.sum()),
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
@@ -971,6 +978,9 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                     "curvatureAdded": {"median": float(np.median(cap_curv)) if cap_curv else 0.0,
                                        "p99": float(np.percentile(cap_curv, 99)) if cap_curv else 0.0,
                                        "max": float(max(cap_curv, default=0.0))},
+                    "curvatureRipple": {"median": float(np.median(ripple)) if ripple else 0.0,
+                                        "p99": float(np.percentile(ripple, 99)) if ripple else 0.0,
+                                        "max": float(max(ripple, default=0.0))},
                     "levels": np.bincount([st[2] for st in star.values()], minlength=subdg2.LEVELS + 1)[1:].tolist(),
                     "over": len(over), "fitted": int((evv & ~g2v).sum())},
            "edgeAngle": {"max": round(float(max(angles)) if angles else 0.0, 4),

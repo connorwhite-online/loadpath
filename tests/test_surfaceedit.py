@@ -175,6 +175,18 @@ def test_blend_is_measured_on_the_sewn_faces_and_check_hooks_in():
     assert not bad["ok"]                                  # a check that says no turns ok off
 
 
+def test_match_with_the_other_sides_held_is_not_singular():
+    """A sample whose jets depend only on held poles (a corner, with the next side held) is an all-zero row
+    of the constraint Jacobian: it used to make the factorisation exactly singular. Here the held side edges
+    kink at the corner, so G1 there is infeasible: the answer is a measured not-ok, not an exception."""
+    b, a = _plane(-10, 0, n=7), _plane(0, 10, 2.0, n=7)
+    r = E.match(a, "u0", b, "u1", "G1", hold="G0")
+    assert not r["ok"] and r["after"]["G0"] < 1e-8
+    assert np.array_equal(r["surface"].poles[:, 0], a.poles[:, 0]) and np.array_equal(r["surface"].poles[:, -1], a.poles[:, -1])
+    r = E.match(a, "u0", b, "u1", "G1", hold={"u1": "G2"})            # the far side only: feasible
+    assert r["ok"] and r["after"]["G1"] < 1e-6 and np.array_equal(r["surface"].poles[4:], a.poles[4:])
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -12,7 +12,8 @@ loadpath surface-check part.step [--class A|A+] [--sheet fails.png] [--crease-de
 
 Exit code 0 passes, 1 fails, 2 is an error. `loadpath surface` adds the same
 grade to its report as `quality` (and to the `.json` beside the STEP). MCP:
-`loadpath_check_surface`. Python: `classa.check(shape, target="A")`,
+`loadpath_check_surface`. A failure it names (face, edge) can be fixed with
+`loadpath surface-edit` (docs/SURFACE-EDIT.md). Python: `classa.check(shape, target="A")`,
 `classa.check_file(path, sheet=...)`, `classa.edge_metrics(shape)` (every
 edge), `classa.face_metrics(shape)` (every face). `surfacequality.edge_continuity`
 now runs on the same batched engine (the old per-sample loop stays as

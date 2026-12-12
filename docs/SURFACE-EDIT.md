@@ -154,22 +154,103 @@ order-2 curve constraints driven directly (the filling is built on it).
   its own 24; between samples a spline cannot do worse than its
   interpolation error.
 
-## The surface to expose
+## From the command line and MCP
 
-Not wired (the CLI, MCP server and freeform document are other agents'
-files). Operation names and arguments proposed:
+The tools above take `surfacing.Surface` objects; an agent holds STEP files.
+`loadpath/stepedit.py` is the round trip: read the STEP, take one face by
+index, edit it, write a STEP with that face replaced and every other face as
+it was, sew again, read the result back and grade it Class A.
 
-- MCP / CLI `surface_match`: `part` (a built face or surface by name),
-  `side` ("u0".."v1"), `to` (face or surface name) and `to_side`,
-  `continuity` ("G0" | "G1" | "G2"), `tol` ({g0, g1, g2}), `hold` (side ->
-  continuity), `max_poles`. Returns `ok`, `before`, `after`, `moved`,
-  `alpha`, `occt`, `seconds`; the new surface replaces `part`.
-- `surface_match_all`: `grid` (rows of names), `continuity`, `tol`.
-- `surface_fair`: `part`, `max_move` (mm, required), `hold_edges`,
-  `region`, `neighbours`. Returns `reduction` and `bound` as well.
-- `surface_move`: `part`, `targets` ([{"at": [u, v] or [x, y, z], "to":
-  [x, y, z]}]), `hold`, `keep`, `neighbours`. Returns `miss`.
-- `surface_blend`: the two (face, edge) pairs and `continuity`.
-- Freeform document: the same five as an `edit` list on a surface node,
-  each entry `{"op": "match" | "fair" | "move" | "blend", ...}` applied in
-  order, with the audit keeping every result's `ok`, `after` and `moved`.
+```
+loadpath surface-edit info  part.step [--list]
+loadpath surface-edit match part.step --face 12 --edge 628 [--continuity G0|G1|G2] [--to-face N --to-side u1] [--hold auto]
+loadpath surface-edit fair  part.step --face 12 --max-move 0.02 [--hold G1]
+loadpath surface-edit move  part.step --face 12 --targets targets.json [--keep '[[0.5, 0.9]]']
+loadpath surface-edit match-all part.step --faces "12,13;20,21" [--continuity G2]
+```
+
+Each writes `--out` (default `<part>-edit.step`; the input is overwritten only
+with `--overwrite`), prints the report as JSON and exits 0 when `ok`, 1 when
+the edit did not hold, 2 when it was refused. MCP: `loadpath_edit_surface`
+(one tool, `op` = info | match | fair | move | match-all, the same
+arguments; `list_faces` for `info --list`). Python: `stepedit.edit(path, op,
+...)`.
+
+Numbering is `surface-check`'s: a face is the 0-based index in a failure's
+`faces` (or `face`), an edge the `edge` it names. With `--edge` the side of the
+face the edge runs along (`u0`, `u1`, `v0`, `v1`) and the neighbour across it
+are read off the B-rep. `move` targets are `{"at": [u, v] (0..1 on the face) or
+[x, y, z] (a point on it), "to": [x, y, z]}`.
+
+The report: `ok` (the edit's own measured verdict, the shell as closed as it
+was and valid), `edit` (the `surfaceedit` result: `before`, `after`, `moved`),
+`file` (valid, open edges, sewing tolerance, whether face order was kept) and
+`gate`: `classa.check` on the input and on the file as read back (pass and
+class), each neighbour of the edited face with its worst G0 / G1 / G2 before and
+after, and the gate's failures at the edited face. The other sides of the
+face stay as they are (`hold auto`: three pole rows where the file has G2 with
+the neighbour, two for G1, one, the edge curve, otherwise; relaxed one
+level at a time when the face has too few poles, and said in `note`), so an
+edit does not undo a join, and `gate.touched` shows when it did anyway.
+
+Worked example, two bicubic patches with a 2 degree kink (the file of
+`tests/test_stepedit.py`):
+
+```
+$ loadpath surface-check kink.step          # exit 1
+  failures: [{"metric": "G1", "value": 2.0, "limit": 0.1, "edge": 3, "faces": [0, 1]}]
+$ loadpath surface-edit match kink.step --face 1 --edge 3 --continuity G1 --out kink-fixed.step      # exit 0
+  ok: true   side: u0   to: {"face": 0, "edge": 3}
+  edit.before.G1 2.0 deg  ->  edit.after.G1 0.0     edit.moved.max 0.052 mm (rows 0 and 1 of face 1 only)
+  gate.before: pass false, class none   gate.after: pass true, class A
+  gate.touched: face 1 / face 0, G1 2.0 -> 3e-13 deg, G2 6e-14 -> 0.014 /mm   (G2 opened: ask for G2 to close it)
+$ loadpath surface-check kink-fixed.step    # exit 0, class A
+```
+
+### Which faces can be edited
+
+Only a face that is a B-spline surface of uniform clamped knots, not
+rational, not periodic and untrimmed (its boundary is the four sides of the
+parameter rectangle). Anything else is refused with the reason, never
+approximated, and `info` counts them. The face a `match` is matched *to* can be
+any face (a plane, a cone, a trimmed B-spline): it is only read. A side that
+meets several faces (a T-junction) is refused for `match`; `match-all` needs
+the faces' parameter directions to agree across the grid (face a's `u1` meets
+face c's `u0`) and says which sides it found if they do not; it does not turn
+faces.
+
+On `pebble-after.step` (`loadpath surface`'s class-A example, 508 faces,
+measured with `surface-edit info`): **1 of 508** can be edited (face 18, a
+bicubic 7 x 9 with uniform knots). The other 507:
+
+| Faces | Why |
+|---|---|
+| 312 | the bi-6 cap faces: degree 6 with interior knots of multiplicity 4 (a C2 piecewise surface); not one uniform-knot span set, and no exact re-expression as one (it would be C5) |
+| 192 | trimmed (a rectangle with a corner cut out, an L) and also graded knots (1/16, 1/8, 1/4, 1/2, ... toward the edges) |
+| 1 | trimmed, uniform knots |
+| 2 | untrimmed bicubic with graded knots (exactly re-expressible with uniform knots by knot insertion; not done, two faces) |
+
+So on a part from `loadpath surface` the intent tools reach the plain bicubic
+patches and not its caps or trimmed faces; they are made for a part whose
+faces came from `surfacing.Surface` (a fitted, lofted or blended skin) or from
+a designer's CAD of uniform-knot patches. Supporting non-uniform knots means
+`surfaceedit` carrying a knot vector through its basis and refinement code;
+not done. Further limits of this layer:
+
+- STEP names, colours and assembly structure are not carried (the file is read
+  as one shape, as everywhere in loadpath); the shape type (a solid, a shell)
+  and the face order are kept, so indices stay valid (`file.faceOrderKept`).
+- The whole shape is sewn again and graded twice (5 to 11 s for the pebble's
+  508 faces, 1 s for two patches); other faces keep their surfaces exactly.
+- A face with few poles cannot keep every side's G2 and also match an edge:
+  `hold auto` relaxes, and when even the edge curves cannot be kept it says so.
+  Where the held sides' own edges meet the matched edge at a kink (the corner
+  of two kinked patches), G1 at that corner is infeasible with those sides
+  held and the report says `ok: false` with the numbers.
+- `ok` is the tolerance of the `--class` asked (G0, G1 as the class limits,
+  G2 as `surfacequality.joins`), not 1e-9; the report carries the measured
+  values.
+
+Not exposed yet: `blend` (it takes a face and an edge on each side, which the
+file route would need a second face-and-edge addressing for) and the
+freeform document's `edit` list.

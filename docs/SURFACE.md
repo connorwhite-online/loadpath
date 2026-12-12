@@ -490,6 +490,21 @@ kink (the crumpled spot, where one cap is 0.045 mm off the limit and adds
 not sew is laid without caps (`capsDropped` in the report), not face by
 face.
 
+The cap's blend and the bump beside a star point (same day): the 2-jet of
+the difference is now carried to zero by the one degree-6 polynomial that
+also has no third derivative at the cap's outer edge, so the cap adds no
+break in the slope of the curvature comb there (median 0.7 -> 0.05 /mm^2
+on a pebble's cap-to-rectangle edges; 0.1 between two rectangles). The
+curvature a cap adds has a floor: the limit's own mean curvature swings
+with direction round a star point at every scale (`caps.curvatureRipple`,
+the same at cells of 1/8, 1/16 and 1/32 of an edge), a cell has one
+curvature tensor, and the caps sit at about 1.5 times that swing. A
+quadric chosen for least added curvature gains 1%, a wider blend lowers
+the rate and not the amount, and a degree 3-6 guide halves the error on a
+sphere but doubles it on fitted cages. The lever left is the surface the
+cage defines at the star point (the subdivision rule or the cage's fit
+there), not the cap.
+
 ## Not yet
 
 - Adaptive density for the first cage: measured, and not a lever on

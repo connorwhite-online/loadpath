@@ -502,7 +502,10 @@ def _newton(patches, edges, free, level, max_it=30, tol_step=1e-11):
             d0 = (Xk - X0).T.ravel()[colsel]
             # each row's own give (a hair, relative to its size) so redundant rows at shared corners do not
             # make the system singular, and no row is softened by another's scale
-            give = 1e-13 * np.asarray(J.multiply(J).sum(1)).ravel() / Wf.diagonal().mean()
+            # (a sample whose jets depend only on held poles is an all-zero row: it gets the give of the
+            # smallest rows that count, or the factorisation is exactly singular)
+            rs = np.asarray(J.multiply(J).sum(1)).ravel()
+            give = 1e-13 * np.maximum(rs, 1e-6 * rs.max()) / Wf.diagonal().mean()
             dnew = S._solve_sparse(None, np.zeros((0, 1)), Wf, (J, (J @ d0 - r)[:, None]), eps=give)[:, 0]
             gamma, r0, took = 1.0, np.abs(r).max(), False
             for _ in range(8):

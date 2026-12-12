@@ -35,12 +35,19 @@ Levin 2006 and Zorin 2006 blend a subdivision surface with a polynomial):
   parameters do, so the n caps are one smooth surface at the star point
   and across the lines into it, where the parameters are only C0. q of a
   bicubic is bi-6: the cap's degree.
-- from a to b the difference D = q(x, y) - z is taken to zero by quintic
-  Hermite interpolation of its 2-jet at a (value, first and second
-  derivative; all three zero at b), in u, in v, and their product in the
-  corner: C2 to the quadric inside, C2 to the rectangle outside, and C2
-  across the lines, since there both rectangles are the limit surface in
-  parameters that carry on C2 and D's jets do too.
+- from a to b the difference D = q(x, y) - z is taken to zero by Hermite
+  interpolation of its 2-jet at a (value, first and second derivative),
+  in u, in v, and their product in the corner: C2 to the quadric inside,
+  C2 to the rectangle outside, and C2 across the lines, since there both
+  rectangles are the limit surface in parameters that carry on C2 and D's
+  jets do too. The interpolant (`_blend`) also has no third derivative at
+  b, so the cap adds no break in the slope of the curvature comb across
+  its outer edge (G3 there is the limit's own, a bicubic's across a knot).
+  That is seven conditions, one polynomial of degree 6, the cap's degree:
+  nothing to choose. (The quintic Hermite functions used before are the
+  least-jerk interpolant of the two 2-jets and leave that break: median
+  0.7 /mm^2 on a pebble's 624 cap-to-rectangle edges, 0.05 now, against
+  0.1 between two rectangles.)
 
 So each face round a star point gives one bi-6 B-spline face (knots 0, a,
 .. b, each C2: 7 + 4m poles a side) and the rectangle is trimmed along its
@@ -58,13 +65,41 @@ micron and the stripes run through.
 The surface moves off the limit by |D| (`caps.offLimit`; it counts
 against the patches' third of the tolerance like any patch error).
 
+What the cap adds to the curvature (`caps.curvatureAdded`) has a floor
+that no cap of this kind gets under, and the caps sit at 1.5 times it.
+The limit's curvature near a star point depends on the direction and
+keeps doing so at every scale (the second-order eigenfunctions are not
+quadrics of the first-order ones): its mean curvature along the cell's
+edge swings by `caps.curvatureRipple` (half the range) round the star
+point, the cell has one curvature tensor, so along that edge the cap is
+off the limit's curvature by at least the swing. Measured: the swing is
+the same at cells of 1/8, 1/16 and 1/32 of an edge (median 0.06 /mm of
+added curvature on a pebble at all three), and a quadric chosen to make
+the added curvature least (a least-squares problem in its six
+coefficients) lowers the median by 1%. A wider blend lowers the rate of
+change and not the amount. So the dimple a curvature map shows at a star
+point is the limit's own, a face wide (on a cage whose limit points lie
+on a sphere the limit's mean curvature is 5 to 10% off at half an edge
+from a 3- or 5-valent point and 12 to 25% at an eighth), and the lever
+is the surface the cage defines there, not the cap. Tried and dropped
+for that reason (docs/SURFACE.md): a guide of degree 3 to 6 through the
+limit's points round a cap half a face wide, with only the 2-jet's
+misfit blended at the cap's edge. On the sphere it halves the cap's
+curvature error at a 5-valent point; on fitted cages the limit's swing at
+the cap's edge is more than a polynomial follows and the misfit's blend
+doubles the added curvature and the distance moved.
+
 Assumed: no crease at the star point or on its faces (those keep the
 fitted corner), and the cap's piece of the surface is a graph over the
 tangent plane with the parameters not folded (checked; else a smaller
 cell, and past the smallest the fitted corner).
 
 Checked against: a quadric's own graph (the cap reproduces it to
-round-off), cages of cube, icosahedron and hexagonal-prism connectivity
+round-off), a cubic's (the cap leaves it with no third derivative across
+the outer edge), a sphere (cages of cube and icosahedron connectivity
+with their limit points on it: the caps' mean curvature is as close to
+1/R as the limit's own on the rings, and what they add is between 1 and
+2 times the limit's swing), cages of cube, icosahedron and hexagonal-prism connectivity
 with 3-, 5- and 6-valent points (the n faces at each star point have one
 normal and one curvature tensor, and every edge of the solid is G1 and G2
 to 1e-6 degrees and 1e-6 /mm as OpenCascade evaluates the faces:
@@ -123,6 +158,26 @@ def _design(t, m, degree=DEGREE, nu=0):
     return bs(np.clip(np.asarray(t, float), 0.0, 1.0), nu=nu)
 
 
+def _blend(third=True):
+    """The functions that carry a 2-jet at 0 to nothing at 1: h_k (k = 0, 1,
+    2; coefficients by rising power) has k-th derivative 1 at 0, its other
+    derivatives up to the second zero there, and its derivatives up to the
+    third zero at 1: seven conditions, so one polynomial of degree 6 each,
+    the cap's own degree. Without `third` the quintic Hermite functions
+    (derivatives up to the second zero at 1), which have the least integral
+    of the third derivative squared among all functions with those end
+    jets but leave a third derivative at 1: a break in the slope of the
+    curvature comb across the cap's outer edge."""
+    from math import factorial
+    n = 7 if third else 6
+    A = np.zeros((n, n))
+    for j in range(3):                                           # derivatives at 0
+        A[j, j] = factorial(j)
+    for j in range(n - 3):                                       # derivatives at 1
+        A[3 + j] = [factorial(k) / factorial(k - j) if k >= j else 0.0 for k in range(n)]
+    return np.linalg.solve(A, np.eye(n)[:, :3]).T
+
+
 class _Tables:
     """What every cap of m rings shares in its own parameter: the
     collocation points, the map from the rectangle's samples on the rings
@@ -151,6 +206,8 @@ class _Tables:
         self.ring = ring.ravel()
         K = np.einsum("ia,jb->ijab", N3, N3).reshape(n * n, N3.shape[1] ** 2)
         self.ring_fit = np.linalg.pinv(K[self.ring])
+        far = np.maximum(self.t[:, None], self.t[None, :])
+        self.cell_edge = np.abs(far - a) < 1e-12                 # samples along the cell's two outer sides
         d = DEGREE
         # Bernstein polynomials on the cell in powers of x = t / a
         bern = np.zeros((d + 1, d + 1))
@@ -161,14 +218,13 @@ class _Tables:
         self.to_poly = np.linalg.pinv(V)                                                 # (7, 9)
         jets = np.stack([[Pn.polyval(1.0, Pn.polyder(bern[i], k)) / a ** k if k else Pn.polyval(1.0, bern[i])
                           for k in range(3)] for i in range(d + 1)])                     # (7, 3)
-        # quintic Hermite functions on [a, 1]: h_k has k-th derivative 1 at a
-        # and every other derivative up to the second zero at a and at 1
+        # Hermite functions on [a, 1]: h_k has k-th derivative 1 at a, every
+        # other derivative up to the second zero at a, and every derivative up
+        # to the third zero at 1 (`_blend`)
         out = self.t > a
         w = 1.0 - a
         x = (self.t[out] - a) / w
-        herm = np.stack([1 - 10 * x ** 3 + 15 * x ** 4 - 6 * x ** 5,
-                         w * (x - 6 * x ** 3 + 8 * x ** 4 - 3 * x ** 5),
-                         w * w * (0.5 * x ** 2 - 1.5 * x ** 3 + 1.5 * x ** 4 - 0.5 * x ** 5)], -1)
+        herm = np.stack([Pn.polyval(x, h) * w ** k for k, h in enumerate(_blend())], -1)
         ext = np.zeros((n, d + 1))
         ext[~out] = V
         ext[out] = herm @ jets.T
@@ -208,16 +264,19 @@ def frame(o, n):
     return o, np.stack([x, np.cross(n, x), n])
 
 
-def _mean_curvature(Bs, P):
+def _mean_curvature(Bs, P, up=None):
     """Mean curvature of the tensor surface with poles P on the grid of
-    the design matrices Bs = [values, first, second derivatives]."""
+    the design matrices Bs = [values, first, second derivatives]; with
+    `up`, signed for the normal on up's side (the same for every face round
+    a star point, whichever way its parameters run)."""
     e = lambda a, b: np.einsum("ia,abk,jb->ijk", Bs[a], P, Bs[b])          # noqa: E731
     Su, Sv, Suu, Suv, Svv = e(1, 0), e(0, 1), e(2, 0), e(1, 1), e(0, 2)
     N = np.cross(Su, Sv)
     N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-300)
     E, F, G = (Su * Su).sum(2), (Su * Sv).sum(2), (Sv * Sv).sum(2)
     L, M, Nn = (Suu * N).sum(2), (Suv * N).sum(2), (Svv * N).sum(2)
-    return (E * Nn - 2 * F * M + G * L) / np.maximum(2 * (E * G - F * F), 1e-300)
+    H = (E * Nn - 2 * F * M + G * L) / np.maximum(2 * (E * G - F * F), 1e-300)
+    return H if up is None else H * np.sign((N @ up).sum())
 
 
 def cap(Xg, fr, c, m):
@@ -228,7 +287,9 @@ def cap(Xg, fr, c, m):
     trimmed away and may be anything. Also {"moved": the largest |D|,
     "jacobian": of (x, y) over the samples (one sign: the parameters do
     not fold and the piece is a graph), "curvature": the largest change
-    of mean curvature on the rings against the rectangle's own, 1/mm}."""
+    of mean curvature on the rings against the rectangle's own, 1/mm,
+    "limit": the rectangle's own mean curvature along the cell's edge
+    (least, largest; signed for the frame's side)}."""
     T = tables(m)
     o, R = fr
     n = len(T.t)
@@ -245,9 +306,10 @@ def cap(Xg, fr, c, m):
     Ju = np.einsum("ia,abk,jb->ijk", T.N3[1], Lp, T.N3[0]) @ R.T
     Jv = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[1]) @ R.T
     moved = T.extend @ Dc @ T.extend.T
-    dH = np.abs(_mean_curvature(T.B6, P) - _mean_curvature(T.N3, Lp))[T.outside]
+    Hl = _mean_curvature(T.N3, Lp, R[2])
+    dH = np.abs(_mean_curvature(T.B6, P, R[2]) - Hl)[T.outside]
     return P, {"moved": float(np.abs(moved).max()), "jacobian": Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0],
-               "curvature": float(dH.max())}
+               "curvature": float(dH.max()), "limit": (float(Hl[T.cell_edge].min()), float(Hl[T.cell_edge].max()))}
 
 
 def evaluate(P, u, v):
