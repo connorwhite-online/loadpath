@@ -1003,12 +1003,14 @@ def _regions_from_models(S, prims, sigma, ell, rng, lab_edge_w):
     return prims, lab
 
 
-def surface_families(mesh, noise=None, lines=None, symmetry=None, n_samples=20000, seed=0, max_iter=4, verbose=False):
+def surface_families(mesh, noise=None, lines=None, symmetry=None, n_samples=20000, seed=0, max_iter=4, verbose=False, start=None):
     t0 = time.time()
     rng = np.random.default_rng(seed)
     diag = float(np.linalg.norm(np.ptp(np.asarray(mesh.vertices), axis=0)))
     ell = 0.025 * diag     # start of the iteration only; measured below
     sigma = noise if noise else 0.004 * diag
+    if start is not None:   # (sigma0, ell0): tests start the iteration elsewhere
+        sigma, ell = (noise if noise else start[0]), start[1]
     S = _Sample(mesh, n_samples, rng, ell)
     symaxes = _symaxes(symmetry)
     lt, lrho, lconf = _lines_index(lines, S.h)
