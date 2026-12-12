@@ -19,7 +19,11 @@ def test_closer_to_the_form_than_the_mesh_that_came_in():
     off_in = g.to_truth(m, "mouse", 0.5, n=10000)["rms"]
     off = g.to_truth(r["surface"], "mouse", 0.5, n=10000)["rms"]
     # the lumps are 0.4 mm; a surface that fitted them would sit at off_in
-    assert off < 0.6 * off_in, (off, off_in)
+    why = dict(quads=r["quads"], lines=r["lines"], regions=[x["kind"] for x in r["regions"]], sigma=r["sigma"],
+               tolerance=r["tolerance"], cage={k: r["cage"].get(k) for k in ("route", "knots", "converged", "formError",
+                                                                             "facesOver", "fallback")},
+               fit={k: r["fit"].get(k) for k in ("weight", "residual", "symmetric", "note", "planePoints")})
+    assert off < 0.6 * off_in, (off, off_in, why)
     # and it stands off the input by about the lumps it did not follow
     assert 0.5 * r["sigma"] < r["deviation"]["rms"] < 1.5 * r["sigma"], r["deviation"]
 
