@@ -125,6 +125,23 @@ def _reps(tri, s):
     R, t = _reps(tri[big], s) if small.any() else (None, None)
     if small.any():
         return np.vstack([cen[small], R]), np.concatenate([np.flatnonzero(small), big[t]])
+    # a triangle within 2 s of its centroid: its four halves (cut through
+    # the side midpoints, each the triangle at half size) are within s of
+    # theirs, so four points do where the lattice below lays a dozen (a
+    # limit mesh's triangles are all of this size: its grid, rebuilt at
+    # every deviation reading, was a third of a surfacing run)
+    half = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1) <= 2.0 * s
+    if half.any():
+        hv = tri[half]
+        mid = 0.5 * (hv + np.roll(hv, -1, axis=1))                       # midpoints of sides 01, 12, 20
+        four = np.concatenate([(hv[:, k] + mid[:, k] + mid[:, k - 1])[:, None] / 3.0 for k in range(3)]
+                              + [mid.mean(axis=1)[:, None]], axis=1)      # (n, 4, 3)
+        Rh, th = four.reshape(-1, 3), np.repeat(np.flatnonzero(half), 4)
+        if half.all():
+            return Rh, th
+        rest = np.flatnonzero(~half)
+        R, t = _reps(tri[rest], s)
+        return np.vstack([Rh, R]), np.concatenate([th, rest[t]])
     a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
     # the frame along the longest side
     sides = np.stack([b - a, c - b, a - c], 1)

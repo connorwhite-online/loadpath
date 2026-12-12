@@ -178,3 +178,31 @@ def test_closest_is_exact_on_slivers_and_files_them_along_their_length():
     assert (np.abs((n * m.face_normals[fi]).sum(1)) > 0.999).mean() > 0.99      # ties at edges aside
     grid = m._loadpath_closest[3]
     assert len(grid.items) < 3 * m.area / grid.cell ** 2          # about one filing per cell of surface
+
+
+def test_closest_files_a_fine_meshes_triangles_by_four_points_and_stays_exact():
+    # a limit mesh's triangles are about a grid cell across: each is filed
+    # through the centroids of its four halves (every point of it within
+    # half a cell of one), and the closest points are the brute-force ones
+    import trimesh
+
+    from loadpath import closestjit
+    from loadpath.brep import _closest, _reps
+
+    m = trimesh.creation.icosphere(subdivisions=4, radius=5.0)      # edges about 0.38 mm
+    tri = np.asarray(m.vertices, float)[np.asarray(m.faces)]
+    s = 0.15
+    far = np.linalg.norm(tri - tri.mean(1)[:, None], axis=2).max(1)
+    assert (far > s).all() and (far <= 2 * s).all()
+    R, owner = _reps(tri, s)
+    assert len(R) == 4 * len(tri) and (np.bincount(owner) == 4).all()
+    # the guarantee: random points of each triangle are within s of one of its four
+    rng = np.random.default_rng(0)
+    w = rng.dirichlet([1, 1, 1], (len(tri), 8))
+    X = np.einsum("tkc,tcd->tkd", w, tri)
+    d = np.linalg.norm(X[:, :, None] - R.reshape(len(tri), 1, 4, 3), axis=3).min(2)
+    assert d.max() <= s
+    P = m.sample(3000) + rng.normal(0, 0.3, (3000, 3))
+    q, _ = _closest(m, P, edge=2 * s)
+    cp, _ = closestjit.closest_k(P, tri, np.broadcast_to(np.arange(len(tri)), (len(P), len(tri))))
+    assert np.abs(np.linalg.norm(P - q, axis=1) - np.linalg.norm(P - cp, axis=1)).max() < 1e-9
