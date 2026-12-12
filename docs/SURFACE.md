@@ -474,14 +474,21 @@ points, 278 STEP faces (was 520), p99 0.082 mm, every place within the
 bound, valid. The closest-point grid of a fine mesh is also built 5x
 faster (`brep._reps`: four points a triangle).
 
-Open: on a fresh arm link cage (8958 faces, 252 star points, a crumpled
-spot of 3- to 10-valent points 0.3 mm apart left by an inset) three star
-points take no cap, and beside them the capped layout kinks 1.35 deg and
-leaves 44 free edges, where the same cage without caps sews at 0.05 deg.
-Such a part is now laid without caps (577 faces, valid; `capsDropped` in
-the report) instead of face by face (3810 faces); the cause is not found
-(isolated fitted corners sew on the small test cages), and that run takes
-9 min.
+A fitted corner beside capped ones (fixed, same day): on a fresh arm link
+cage (8958 faces, 252 star points, a crumpled spot of 3- to 10-valent
+points 0.3 mm apart left by an inset) the capped layout kinked 1.35 deg and
+left 44 free edges. A star point no cap fits keeps a corner fitted to the
+limit, and that fit's residual spread through the least-squares fit of the
+rectangle into the rings round its other, capped corners (7e-5 mm), so the
+caps of one star point, which take their sides' 2-jets from different
+rectangles, met 0.008 mm apart. The rows round a capped corner's cell, out
+to twice the cap, are now held hard (rectangles and lines). The whole arm
+link run then caps 251 of 252 star points: 1672 STEP faces, valid, 0 free
+edges, 6.9 min; the gate fails 3 of 4717 edges on tangent and 20 on stripe
+kink (the crumpled spot, where one cap is 0.045 mm off the limit and adds
+60 /mm) and 425 faces on ripple. A capped layout that still kinks or does
+not sew is laid without caps (`capsDropped` in the report), not face by
+face.
 
 ## Not yet
 

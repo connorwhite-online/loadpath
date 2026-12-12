@@ -168,6 +168,19 @@ def test_a_cap_too_far_from_the_limit_is_made_smaller():
     assert g1 < 1e-6 and g2 < 1e-6, (g1, g2)
 
 
+def test_a_fitted_corner_does_not_leak_into_its_capped_neighbours():
+    # one star point left with its fitted corner (as where no cap fits):
+    # the rectangles it shares with capped star points are still the limit
+    # round their caps, so those caps meet and the solid sews (the fitted
+    # corner's residual used to spread there: 7e-5 mm on this cage, and on
+    # an arm link caps 0.008 mm apart and 44 free edges)
+    cage = _icosahedron()
+    star = int(np.flatnonzero(np.bincount(cage.Q.ravel(), minlength=cage.n) != 4)[0])
+    shape, free, rep, _ = _solid(cage, _floor={star: subdg2.LEVELS + 1})
+    assert rep["caps"]["fitted"] == 1 and not free, (rep["caps"], free)
+    assert rep["caps"]["outsideCaps"] < 2e-6, rep["caps"]
+
+
 def test_outline_cuts_capped_corners():
     bu, bv = np.array([0.0, 1.0, 2.0]), np.array([0.0, 1.0])
     assert subdg2.outline(bu, bv, {}) == [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)]

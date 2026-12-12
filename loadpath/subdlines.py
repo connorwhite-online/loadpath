@@ -635,6 +635,13 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         B, D = basis(br, t, der=True)
         nb = B.shape[1]
         pin = np.isclose(t, np.round(t))                       # the cage's vertices
+        # and the limit's points round a capped end's cell, out to twice
+        # its cap (cubic cell by cell there: the line is the limit exactly,
+        # whatever its other end is fitted to; see the rectangles' rows)
+        if g2v[v0]:
+            pin |= t < 2 * subdg2.size(*star[v0][2:]) + 1e-9
+        if g2v[v1]:
+            pin |= t > n - 2 * subdg2.size(*star[v1][2:]) - 1e-9
         w = np.where(pin, PIN, 1.0)
         rows = [sp.kron(sp.identity(3), sp.csr_matrix(w[:, None] * B))]
         rhs = [(w[:, None] * P).T.ravel()]
@@ -785,7 +792,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                 # knots run through it): weak rows, as H's own there
                 ec = in_cell(np.arange(X2.shape[0]) / (2 * s), np.arange(X2.shape[1]) / (2 * s), share)[pi, pj]
                 extra = (pi / (2 * s), pj / (2 * s), X2[pi, pj], N2[pi, pj],
-                         (pi == 0) | (pi == 2 * a * s) | (pj == 0) | (pj == 2 * b * s), ec)
+                         (pi == 0) | (pi == 2 * a * s) | (pj == 0) | (pj == 2 * b * s), ec,
+                         in_cell(np.arange(X2.shape[0]) / (2 * s), np.arange(X2.shape[1]) / (2 * s), 2.0)[pi, pj] & ~ec)
         # rows: every sample in a face at a star point corner, four a face
         # elsewhere (a cubic span is fixed by four points; the fit there is exact)
         gap = max(1, s // 4)
@@ -811,8 +819,17 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         # (it is the limit, exactly) and these only settle what is left
         # free inside the cell (knots another corner's cap runs through it)
         rows_in = ~in_cell(tu, tv, share).ravel()
-        if not rows_in.all():
-            wrow = np.where(rows_in, 1.0, subdg2.WEAK)
+        # and round the cell, out to twice the cap, the rows are held hard:
+        # there the limit is a bicubic cell by cell and the rectangle must
+        # be it exactly, since the caps of one star point take their sides'
+        # 2-jets from different rectangles. A corner of the rectangle fitted
+        # to the limit (a star point no cap fits) leaves a residual that a
+        # plain least-squares fit spreads into these rows too: 7e-5 mm on an
+        # arm link, caps 0.008 mm apart along their shared sides, 44 free
+        # edges
+        hold = in_cell(tu, tv, 2.0).ravel() & rows_in
+        if not rows_in.all() or hold.any():
+            wrow = np.where(rows_in, np.where(hold, PIN, 1.0), subdg2.WEAK)
             Au, y = sp.diags(wrow) @ Au, y * wrow[:, None]
         # the tangent planes at every sample too: met exactly where the limit
         # is a bicubic, and where it is not (round a star point) they hold the
@@ -837,13 +854,13 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                     blocks.append(sp.diags(wgt) @ sp.hstack([sp.diags(Nn[:, c]) @ Di for c in range(3)]))
                     rhs.append(-wgt * np.einsum("ij,ij->i", Nn, Dk @ pk))
             if extra is not None:
-                eu, ev, Xe, Ne, ee, ec = extra
+                eu, ev, Xe, Ne, ee, ec, eh = extra
                 Bue, Due = basis(bu, eu, der=True)
                 Bve, Dve = basis(bv, ev, der=True)
                 rk = _rowkron
                 Ae = rk(Bue, Bve)
                 pk = poles.reshape(-1, 3)[kidx]
-                wp = np.where(ec, subdg2.WEAK, 1.0)
+                wp = np.where(ec, subdg2.WEAK, np.where(eh, PIN, 1.0))
                 blocks.append(sp.kron(sp.identity(3), sp.diags(wp) @ Ae[:, ~kidx]))
                 rhs.append((wp[:, None] * (Xe - Ae[:, kidx] @ pk)).T.ravel())
                 we = tangent * np.where(ee, 1.0, 0.3) * ~ec
