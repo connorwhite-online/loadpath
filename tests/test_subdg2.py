@@ -92,7 +92,7 @@ def test_a_quadric_is_its_own_cap():
         Xg = np.stack([x, y, subdg2.qval(c, x, y)], -1)
         P, r = subdg2.cap(Xg, (np.zeros(3), np.eye(3)), c, m)
         assert subdg2.rings(P) == m and P.shape[0] == 7 + 4 * m
-        assert r["moved"] < 1e-12 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9
+        assert r["moved"] < 1e-12 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9, (m, r["moved"], r["curvature"])
         u = np.random.default_rng(0).random((200, 2))
         S = subdg2.evaluate(P, u[:, 0], u[:, 1])
         assert np.abs(subdg2.qval(c, S[:, 0], S[:, 1]) - S[:, 2]).max() < 1e-12
