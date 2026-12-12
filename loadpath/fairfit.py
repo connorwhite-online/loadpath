@@ -637,8 +637,8 @@ class _Round:
                 self.exact1 = exact if exact is not None else np.zeros(nf, bool)
             # a point whose own region is ideal takes that target alone: its images' lumps are not wanted
             ok &= ~self.exact1 if k else True
-            self.gaps.append(np.einsum("ij,ij->i", q - P, NP) * ok)
-            gap += self.gaps[-1]
+            self.gaps.append(np.einsum("ij,ij->i", q - P, NP))
+            gap += self.gaps[-1] * ok
             cnt += ok
             self.Qm.append(qm)
             self.okm.append(ok)
@@ -668,7 +668,8 @@ class _Round:
         j = cKDTree(P).query(data.X, workers=2)[1]
         Nj = NP[j]
         self.ok2 = np.einsum("ij,ij->i", data.NX, Nj) > 0.3
-        self.g2 = np.einsum("ij,ij->i", data.X - P[j], Nj) * self.ok2
+        self.g2all = np.einsum("ij,ij->i", data.X - P[j], Nj)
+        self.g2 = self.g2all * self.ok2
         self.P, self.NP, self.j, self.Nj = P, NP, j, Nj
         self.aX = data.aX
         self.G1, self.G2 = G1, self.g2[:, None] * Nj
@@ -702,19 +703,24 @@ class _Round:
         d = self.data
         sk = [side(q) for q in self.Qm]
         sx = side(d.Xm)
-        free = self.ok2 & ~d.exactX
-        g, has = {}, {}
+        free = ~d.exactX
+        g, has, score = {}, {}, {}
         for s in (1, -1):
             n = sum(ok & (k == s) for k, ok in zip(sk, self.okm))
-            g[s] = sum(gk * (k == s) for k, gk in zip(sk, self.gaps)) / np.maximum(n, 1)
+            g[s] = sum(gk * ok * (k == s) for k, gk, ok in zip(sk, self.gaps, self.okm)) / np.maximum(n, 1)
             has[s] = n > 0
-        both = has[1] & has[-1] & self.ok1 & ~self.exact1
+            # what a fit is scored against: every pair of the half, also those the fit's rows leave out (a
+            # closest point whose normal is turned from the surface's, at an edge the surface rounds off)
+            ns = sum(k == s for k in sk)
+            score[s] = sum(gk * (k == s) for k, gk in zip(sk, self.gaps)) / np.maximum(ns, 1)
+            has[s] = has[s] & (ns > 0)
+        both = (sum(k == 1 for k in sk) > 0) & (sum(k == -1 for k in sk) > 0) & ~self.exact1 & (self.H.fine.sharpness < 2)
         out = {}
         for s in (1, -1):
             # where the half says nothing (a point of an ideal region, a crease point): the whole data's target
             d1 = np.where(has[s] & self.ok1, g[s] - self.g1, 0.0)
             mult = np.where(d.exactX, 1.0, 2.0 * (sx == s))
-            out[s] = dict(load=self.load(self.G1 + d1[:, None] * self.NP, self.G2 * mult[:, None]), g1=g[s],
+            out[s] = dict(load=self.load(self.G1 + d1[:, None] * self.NP, self.G2 * mult[:, None]), g1=score[s],
                           own=free & (sx == s))
         return out, both, free
 
@@ -1292,7 +1298,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                     for h in (1, -1):
                         own = half[-h]["own"]
                         num += float((rd.w1 * both * (half[-h]["g1"] - m[h][0]) ** 2).sum()
-                                     + (rd.aX * own * (rd.g2 - m[h][1]) ** 2).sum())
+                                     + (rd.aX * own * (rd.g2all - m[h][1]) ** 2).sum())
                         den += float((rd.w1 * both).sum() + (rd.aX * own).sum())
                     apart = float((rd.w1 * both * (m[1][0] - m[-1][0]) ** 2).sum()
                                   + (rd.aX * free * (m[1][1] - m[-1][1]) ** 2).sum()) \
