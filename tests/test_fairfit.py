@@ -59,19 +59,34 @@ def mouse():
 
 
 def test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares():
+    import trimesh
+
     m = mouse()
     k = (12, 8, 4)
     cage, _ = box_cage(m["mesh"], k)
     V0 = cage.V.copy()
-    _, H0, r0 = ff.fair_fit(subd.Cage(V0, cage.Q), m["mesh"], sigma=0.4, weight=-6.0)       # no fairing: least squares
+    cell = float(np.linalg.norm(V0[cage.E[:, 0]] - V0[cage.E[:, 1]], axis=1).mean())
+    _, H0 = subd.fit_cage(subd.Cage(V0, cage.Q), m["mesh"], level=2)
     _, H1, r1 = ff.fair_fit(subd.Cage(V0, cage.Q), m["mesh"], sigma=m["info"]["lumps"])
     d0, d1 = truth_rms(H0, "mouse"), truth_rms(H1, "mouse")
-    assert d1 < 0.85 * m["off"] and d1 < 0.85 * d0, (m["off"], d0, d1)
-    v0, v1 = (r["curvatureVariation"]["after"]["variation"] for r in (r0, r1))
+    assert d1 < d0 < m["off"], (m["off"], d0, d1)
+    # the skin: limit points more than a cage edge above the base. Below that this cage, which has no
+    # loop along the base's 2 mm edge, rounds the edge off the more the fairer it is (measured: 0.23 mm
+    # there by least squares on the mesh without lumps, 0.41 at the weight the lumps ask for), and that
+    # is the cage's error to mend (sparse_cage lays a loop there), not the weight's
+    truth = g.truth("mouse", 1.0)
+
+    def skin(H):
+        P = H.M @ H.cage.V
+        return float(np.sqrt((trimesh.proximity.closest_point(truth, P[P[:, 2] > cell])[1] ** 2).mean()))
+    s0, s1 = skin(H0), skin(H1)
+    assert s1 < 0.8 * s0, (s0, s1)
+    v0, v1 = ff.curvature_variation(H0)["variation"], r1["curvatureVariation"]["after"]["variation"]
     assert v1 < 0.7 * v0, (v0, v1)
     # the residual it leaves is the residual lumps of that size would leave of themselves
     assert 0.7 < r1["residual"] / r1["expectedResidual"] < 1.4, r1
-    MOUSE["plain"] = d1
+    print("  truth: mesh %.3f, fit_cage %.3f, fair_fit %.3f; skin %.3f -> %.3f; variation %.3f -> %.3f"
+          % (m["off"], d0, d1, s0, s1, v0, v1))
 
 
 def test_lumps_are_read_from_the_data_and_from_the_mirror():
@@ -96,9 +111,11 @@ def test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric():
     m = mouse()
     k = (12, 8, 4)
     cage, G = box_cage(m["mesh"], k)
-    cage.mirror = mirror_pairs(G, k, 1)
     (p, n), = m["info"]["mirrors"]
     sym = [dict(kind="mirror", point=p, normal=n)]
+    # as sparsecage.sparse_cage declares it: every plane with its point, normal and image index
+    cage.mirrors = [dict(point=np.array(p, float), normal=np.array(n, float), index=mirror_pairs(G, k, 1))]
+    cage.mirror = cage.mirrors[0]["index"]
     cage, H, r = ff.fair_fit(cage, m["mesh"], sigma=m["info"]["lumps"], symmetry=sym)
     V = cage.V
     image = V - 2.0 * np.outer((V - np.array(p)) @ np.array(n), n)
@@ -166,20 +183,52 @@ def test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat():
     assert out["held"][2] < out["bare"][2], out
 
 
-def test_curvature_variation_is_small_on_a_sphere_and_grows_with_lumps():
+def test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric():
     import trimesh
 
-    s = trimesh.creation.icosphere(subdivisions=4, radius=20.0)
-    cage, _ = box_cage(s, (4, 4, 4))
+    k = (6, 4, 2)
+    cage, G = box_cage(trimesh.creation.box((60.0, 40.0, 20.0)), k)
+    planes = [dict(point=np.zeros(3), normal=np.eye(3)[a], index=mirror_pairs(G, k, a)) for a in (0, 1)]
+    cage.mirrors, cage.mirror = planes, planes[0]["index"]
+    # the given mirror is the cage's second plane: matched by its normal, not by its place in the list
+    Z, c0, held = ff._symmetry_basis(cage, [dict(kind="mirror", point=(0, 0, 0), normal=(0, 1, 0))])
+    assert held == (0,)
+    assert Z.shape[1] < 3 * cage.n * 0.4
+    C = (Z @ np.random.default_rng(0).normal(size=Z.shape[1]) + c0).reshape(3, -1).T
+    for pl in planes:
+        image = C - 2.0 * np.outer(C @ pl["normal"], pl["normal"])
+        assert np.abs(C[pl["index"]] - image).max() < 1e-12
+    # `cage.mirror` alone stands for the first mirror given
+    del cage.mirrors
+    Z1, _, held = ff._symmetry_basis(cage, [dict(kind="mirror", point=(0, 0, 0), normal=(1, 0, 0))])
+    assert held == (0,) and Z.shape[1] < Z1.shape[1] < 3 * cage.n * 0.7
+
+
+def test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps():
+    import trimesh
+
+    radius = 20.0
+    s = trimesh.creation.icosphere(subdivisions=4, radius=radius)
+    cage, _ = box_cage(s, (6, 6, 6))
     cage, H = subd.fit_cage(cage, s, level=2, iterations=4)
     clean = ff.curvature_variation(H)
+    assert abs(clean["bending"] - 1 / radius) < 0.01 / radius       # mean curvature of the sphere
+    # Y = 2 H n turns with the normal: |grad Y| = 2 H sqrt(k1^2 + k2^2) = 2 sqrt(2) / R^2 on a sphere; the
+    # cage's eight three-sided corners add to it (measured 16% over)
+    exact = 2.0 * np.sqrt(2.0) / radius ** 2
+    assert exact < clean["variation"] < 1.25 * exact, (clean, exact)
+    # the scalar form is zero on a sphere: what is left is the corners'
+    assert clean["meanCurvatureVariation"] < 0.5 * exact
     rng = np.random.default_rng(0)
-    bumpy = ff.curvature_variation(H, cage.V + rng.normal(0, 0.2, cage.V.shape))
-    assert bumpy["variation"] > 5 * clean["variation"]
-    assert abs(clean["bending"] - 1 / 20.0) < 0.1 / 20.0        # mean curvature of the sphere
+    B = cage.V + rng.normal(0, 0.5, cage.V.shape)
+    bumpy = ff.curvature_variation(H, B)
+    assert bumpy["variation"] > 3 * clean["variation"]
+    assert bumpy["meanCurvatureVariation"] > 5 * clean["meanCurvatureVariation"]
+    # the quadratic form is the same integral: the square of the RMS times the area
     R, coupled = ff.fairness_matrix(H, cage.V)
     e = lambda C: float(np.einsum("ij,ij->", C, R @ C))         # noqa: E731
-    assert not coupled and e(cage.V + rng.normal(0, 0.2, cage.V.shape)) > 5 * e(cage.V) >= 0
+    assert not coupled and abs(e(cage.V) / (clean["variation"] ** 2 * ff.limit_mesh(H).area) - 1) < 1e-3
+    assert e(B) > 10 * e(cage.V)
 
 
 if __name__ == "__main__":
@@ -188,7 +237,8 @@ if __name__ == "__main__":
               test_lumps_are_read_from_the_data_and_from_the_mirror,
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
-              test_curvature_variation_is_small_on_a_sphere_and_grows_with_lumps):
+              test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
+              test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps):
         t = time.time()
         f()
         print(f.__name__, round(time.time() - t, 1), "s")

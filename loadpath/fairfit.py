@@ -79,6 +79,8 @@ __all__ = ["fair_fit", "fairness_matrix", "curvature_variation", "limit_mesh"]
 ENERGIES = ("variation", "mcv", "plate", "bending")
 RULES = ("risk", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
+LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
+                    # many times its area weight (1e2 gives the same fit to 0.001 mm on the remote: not a tuning)
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
 
 
@@ -379,6 +381,7 @@ class _Round:
         self.ok1 = cnt > 0
         self.g1 = gap / self.cnt
         self.w1 = A.copy()
+        held = np.zeros(nf, bool)
         G1 = self.g1[:, None] * NP
         F = H.fine
         if F.crease.any():
@@ -389,6 +392,7 @@ class _Round:
                 edge = np.linalg.norm(P[F.E[:, 0]] - P[F.E[:, 1]], axis=1).mean() * 2 ** H.level   # a cage edge
                 near = ld < edge
                 tq[near] = lq[near]
+                held[cf[near]] = True
             G1[cf] = tq - P[cf]
             self.ok1[cf] = False            # not a normal residual: left out of the statistic
             self.g1[cf] = 0.0
@@ -404,7 +408,12 @@ class _Round:
         self.aX = data.aX
         self.G1, self.G2 = G1, self.g2[:, None] * Nj
         w = self.w1 + np.bincount(j, weights=self.aX, minlength=nf)
-        self.Kd = (self.MT @ sp.diags(w) @ M).tocsr()
+        # the data alone (what the weight's scale is read from), then the lines' penalty
+        self.Kd0 = (self.MT @ sp.diags(w) @ M).tocsr()
+        self.Kd = self.Kd0
+        if held.any():
+            self.w1[held] *= LINE
+            self.Kd = (self.Kd0 + self.MT @ sp.diags(held * (self.w1 - A)) @ M).tocsr()
         self.wsum = float((self.w1 * self.ok1).sum() + (self.aX * self.ok2).sum())
 
     def probes(self, wavelength, rng, count):
@@ -447,7 +456,7 @@ class _Solver:
     sparse factorization (SuperLU in symmetric mode, the fill-reducing
     order of A + A^T) serving the data and every probe."""
 
-    def __init__(self, Kd, R, coupled, Z=None, c0=None):
+    def __init__(self, Kd, R, coupled, Z=None, c0=None, scale=None):
         sp = _sp()
         I3 = sp.identity(3, format="csr")
         self.Kd3 = sp.kron(I3, Kd, format="csr")
@@ -457,7 +466,7 @@ class _Solver:
             self.Kdz, self.Rz = self.Kd3, self.R3
         else:
             self.Kdz, self.Rz = (Z.T @ self.Kd3 @ Z).tocsr(), (Z.T @ self.R3 @ Z).tocsr()
-        self.scale = float(self.Kdz.diagonal().sum() / max(self.Rz.diagonal().sum(), 1e-300))
+        self.scale = scale or float(self.Kdz.diagonal().sum() / max(self.Rz.diagonal().sum(), 1e-300))
         self.factors = 0
 
     def factor(self, s):
@@ -480,37 +489,50 @@ class _Solver:
 
 # ------------------------------------------------------------------ symmetry
 
+def _cage_planes(cage, symmetry):
+    """The mirror planes a cage declares, as [(pair, point, normal, k)]:
+    `cage.mirrors` ([{"point", "normal", "index"}], index[i] the control
+    point that is point i's image in that plane, itself on the plane: what
+    `sparsecage.sparse_cage` sets) read as it stands, each plane with its
+    own point and normal; else `cage.mirror` (one such index array) with
+    the first mirror of `symmetry`. k: the index in `symmetry` of the
+    mirror the plane is (same normal), None when it is the cage's alone."""
+    n = cage.n
+    given = [(k, np.asarray(_get(s, "normal"), float)) for k, s in enumerate(symmetry or [])
+             if _get(s, "kind") == "mirror"]
+    out = []
+    planes = getattr(cage, "mirrors", None)
+    if planes:
+        for pl in planes:
+            d = np.asarray(_get(pl, "normal"), float)
+            d = d / np.linalg.norm(d)
+            # the same plane as a given one: normals parallel to rounding (1 - cos < 2e-4: a degree)
+            k = next((k for k, g in given if abs(g @ d) / np.linalg.norm(g) > 0.9998), None)
+            out.append((np.asarray(_get(pl, "index"), np.int64), np.asarray(_get(pl, "point"), float), d, k))
+    elif getattr(cage, "mirror", None) is not None and given:
+        k, d = given[0]
+        out.append((np.asarray(cage.mirror, np.int64), np.asarray(_get(symmetry[k], "point"), float),
+                    d / np.linalg.norm(d), k))
+    for pr, _, _, _ in out:
+        if len(pr) != n or not (pr[pr] == np.arange(n)).all():
+            raise ValueError("a cage's mirror index must pair every control point with its image (index[index[i]] == i)")
+    return out
+
+
 def _symmetry_basis(cage, symmetry):
-    """Exact symmetry by fewer unknowns. A cage declares its symmetry as
-    `cage.mirror`: for each mirror in `symmetry` (in order) an index
-    array `pair` with pair[i] the control point that is point i's mirror
-    image (pair[pair[i]] == i; a point on the plane is its own); one
-    array alone stands for the first mirror, None for a mirror the cage
-    does not have. The control points are then written C = Z u + c0 with
+    """Exact symmetry by fewer unknowns, for the planes the cage declares
+    (`_cage_planes`). The control points are written C = Z u + c0 with
     one free point per orbit of the group the mirrors generate, a point
     on a plane (or on two) free only within it: every surface the solver
     can return is symmetric to rounding. Returns (Z, c0, held) with `held`
     the indices of the symmetries the cage holds, or (None, None, ())."""
     sp = _sp()
-    pairs = getattr(cage, "mirror", None)
-    mirrors = [k for k, s in enumerate(symmetry or []) if _get(s, "kind") == "mirror"]
-    if pairs is None or not mirrors:
+    planes = _cage_planes(cage, symmetry)
+    if not planes:
         return None, None, ()
-    if not isinstance(pairs, (list, tuple)):
-        pairs = [pairs]
     n = cage.n
-    gens, held = [], []
-    for k, pr in zip(mirrors, pairs):
-        if pr is None:
-            continue
-        pr = np.asarray(pr, np.int64)
-        if len(pr) != n or not (pr[pr] == np.arange(n)).all():
-            raise ValueError("cage.mirror must pair every control point with its image (pair[pair[i]] == i)")
-        R, t = _isometries([symmetry[k]])[1]
-        gens.append((pr, R, t))
-        held.append(k)
-    if not gens:
-        return None, None, ()
+    gens = [(pr, np.eye(3) - 2.0 * np.outer(d, d), 2.0 * (p @ d) * d) for pr, p, d, _ in planes]
+    held = [k for _, _, _, k in planes if k is not None]
     group = [(np.arange(n), np.eye(3), np.zeros(3))]
     seen = {group[0][0].tobytes()}
     grew = True
@@ -705,6 +727,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     nf = M.shape[0]
     creases = [ln for ln in (lines or []) if _get(ln, "kind") == "crease"]
     Z, c0, held = _symmetry_basis(cage, symmetry)
+    if not symmetry and Z is not None:
+        # a cage built symmetric says what the form's mirrors are
+        symmetry = [dict(kind="mirror", point=p, normal=d) for _, p, d, _ in _cage_planes(cage, None)]
     axes = [s for s in (symmetry or []) if _get(s, "kind") == "axis"]
     if axes and turns is None:
         turns = 12
@@ -737,9 +762,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     for rnd in range(rounds):
         rng = np.random.default_rng(seed)       # the same probes every round: the rounds differ by the fit alone
         rd = _Round(H, C, data, A)
-        S = _Solver(rd.Kd, R, coupled, Z, c0)
-        scale = scale or S.scale
-        S.scale = scale
+        if scale is None:           # the trace ratio of the data (no penalty rows) to the energy, once
+            scale = _Solver(rd.Kd0, R, coupled, Z, c0).scale
+        S = _Solver(rd.Kd, R, coupled, Z, c0, scale)
         b = _v(rd.Kd @ C + rd.load(rd.G1, rd.G2))
 
         def probe_left(z1, z2):
