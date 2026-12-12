@@ -568,17 +568,14 @@ def _cage_planes(cage, symmetry):
     return out
 
 
-def _symmetry_basis(cage, symmetry):
-    """Exact symmetry by fewer unknowns, for the planes the cage declares
-    (`_cage_planes`). The control points are written C = Z u + c0 with
-    one free point per orbit of the group the mirrors generate, a point
-    on a plane (or on two) free only within it: every surface the solver
-    can return is symmetric to rounding. Returns (Z, c0, held) with `held`
-    the indices of the symmetries the cage holds, or (None, None, ())."""
-    sp = _sp()
+def _group(cage, symmetry):
+    """The group the cage's declared mirrors generate, as [(index, R, t)]:
+    x -> R x + t sends control point i to control point index[i]. Empty
+    without a declared plane. Also the indices of the given symmetries the
+    cage holds."""
     planes = _cage_planes(cage, symmetry)
     if not planes:
-        return None, None, ()
+        return [], ()
     n = cage.n
     gens = [(pr, np.eye(3) - 2.0 * np.outer(d, d), 2.0 * (p @ d) * d) for pr, p, d, _ in planes]
     held = [k for _, _, _, k in planes if k is not None]
@@ -594,6 +591,21 @@ def _symmetry_basis(cage, symmetry):
                     seen.add(p.tobytes())
                     group.append((p, R2 @ R1, R2 @ t1 + t2))
                     grew = True
+    return group, tuple(held)
+
+
+def _symmetry_basis(cage, symmetry):
+    """Exact symmetry by fewer unknowns, for the planes the cage declares
+    (`_cage_planes`). The control points are written C = Z u + c0 with
+    one free point per orbit of the group the mirrors generate, a point
+    on a plane (or on two) free only within it: every surface the solver
+    can return is symmetric to rounding. Returns (Z, c0, held) with `held`
+    the indices of the symmetries the cage holds, or (None, None, ())."""
+    sp = _sp()
+    group, held = _group(cage, symmetry)
+    if not group:
+        return None, None, ()
+    n = cage.n
     img = np.stack([g[0] for g in group], 1)            # (n, |G|): where each element sends each point
     done = np.zeros(n, bool)
     rows, cols, vals = [], [], []
@@ -621,6 +633,98 @@ def _symmetry_basis(cage, symmetry):
                     vals.append(RB[a, b])
         col += B.shape[1]
     return sp.csr_matrix((vals, (rows, cols)), shape=(3 * n, col)), c0, tuple(held)
+
+
+SAME_PLANE = 0.9998     # normals parallel to a degree (1 - cos 1 deg = 1.5e-4): one plane read twice, as in `_cage_planes`
+
+
+def _plane_basis(cage, H, P, data, Z, c0, symmetry):
+    """Planes held hard. A control point all of whose faces lie in one
+    "plane" region of the families (every limit sample of every cage face
+    round it: `H.G`, labelled by the mesh face nearest) is free only
+    within that plane, so the bicubic faces whose sixteen control points
+    are such points are flat exactly, and the fit's ripple on a flat (a
+    soft target leaves the lumps' share the weight passes, and the
+    fillet's overshoot beside it) is gone rather than damped. The plane is
+    the region's, averaged with its images under the cage's own group
+    where they are the same plane to a degree (a base read 0.1 degree off
+    a mirror would otherwise pin its points to a line). Written as fewer
+    unknowns, like the symmetry: returns (Z, c0, points held) composed
+    with the basis given, or the basis as given when nothing is held."""
+    sp = _sp()
+    n = cage.n
+    regions = _get(data.families, "regions", []) if data.families is not None and data.label is not None else []
+    planes = {k: r for k, r in enumerate(regions) if _get(r, "kind") == "plane"}
+    if not planes:
+        return Z, c0, 0
+    lab = data.label[data.centres.query(P)[1]][H.G].reshape(len(cage.Q), -1)
+    face_reg = np.where((lab == lab[:, :1]).all(axis=1), lab[:, 0], -1)
+    vert_reg = np.full(n, -2)
+    for q, r in zip(cage.Q, face_reg):
+        for v in q:
+            vert_reg[v] = r if vert_reg[v] in (-2, r) else -1
+    plane_of = {}
+    for v in np.flatnonzero(vert_reg >= 0):
+        r = planes.get(int(vert_reg[v]))
+        if r is not None:
+            nn = np.asarray(_get(r, "params")["normal"], float)
+            nn = nn / np.linalg.norm(nn)
+            plane_of[int(v)] = (nn, float(nn @ np.asarray(_get(r, "params")["point"], float)))
+    if not plane_of:
+        return Z, c0, 0
+    group = _group(cage, symmetry)[0] or [(np.arange(n), np.eye(3), np.zeros(3))]
+    if Z is None:
+        Z, c0 = sp.identity(3 * n, format="csr"), np.zeros(3 * n)
+    Zc = Z.tocsr()
+    nu = Z.shape[1]
+    blocks, yp, done, held = {}, np.zeros(nu), set(), 0
+    for v, (nv, dv) in plane_of.items():
+        # the plane at v as every image of v reads it: n'.(R x + t) = d'  ->  (R^T n').x = d' - n'.t
+        ns, ds = [], []
+        for idx, R, t in group:
+            w = plane_of.get(int(idx[v]))
+            if w is not None:
+                m = R.T @ w[0]
+                sg = 1.0 if m @ nv >= 0 else -1.0
+                ns.append(sg * m)
+                ds.append(sg * (w[1] - w[0] @ t))
+        ns = np.asarray(ns)
+        if (ns @ nv).min() < SAME_PLANE:
+            continue                      # images of this point lie in planes that are not one plane: left to the data
+        nb = ns.mean(0)
+        ln = np.linalg.norm(nb)
+        nb, db = nb / ln, float(np.mean(ds)) / ln
+        rows = Zc[[v, n + v, 2 * n + v]]
+        cols = np.unique(rows.indices)
+        key = tuple(cols.tolist())
+        a = nb @ rows[:, cols].toarray()
+        if key in done or np.linalg.norm(a) < 1e-9:
+            held += key in done
+            continue
+        done.add(key)
+        held += 1
+        a2 = a @ a
+        yp[cols] = a * (db - nb @ c0[[v, n + v, 2 * n + v]]) / a2
+        # the directions of the block left free: the null space of the one row a
+        blocks[key] = np.linalg.svd(a[None])[2][1:].T
+    if not blocks:
+        return Z, c0, 0
+    r_, c_, v_ = [], [], []
+    col = 0
+    taken = np.zeros(nu, bool)
+    for key, B in blocks.items():
+        taken[list(key)] = True
+        for j in range(B.shape[1]):
+            r_ += list(key)
+            c_ += [col + j] * len(key)
+            v_ += B[:, j].tolist()
+        col += B.shape[1]
+    free = np.flatnonzero(~taken)
+    r_ += free.tolist()
+    c_ += (col + np.arange(len(free))).tolist()
+    v_ += [1.0] * len(free)
+    N = sp.csr_matrix((v_, (r_, c_)), shape=(nu, col + len(free)))
+    return (Z @ N).tocsr(), c0 + Z @ yp, held
 
 
 # ------------------------------------------------------------------ noise
@@ -727,7 +831,7 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
 
 def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *, wavelength=None,
              energy="variation", rule="risk", robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
-             seed=0, progress=None):
+             planes=True, seed=0, progress=None):
     """Fit `cage` (a `subd.Cage`, its control points near `mesh`) so its
     limit surface is the fairest the mesh's lumps allow.
 
@@ -761,6 +865,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 tailed distribution of which the sum of squares is the
                 wrong likelihood; the L1 norm lets a fillet stay tight
                 while the skin beside it is faired
+    planes      hold the control points inside a "plane" region in its
+                plane (`_plane_basis`); False: the region is a target only
     weight      log10 of the weight relative to the data (trace ratio)
                 to use as given: no search
     turns       images about an axis (default: as many as are a
@@ -789,6 +895,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     nf = M.shape[0]
     creases = [ln for ln in (lines or []) if _get(ln, "kind") == "crease"]
     Z, c0, held = _symmetry_basis(cage, symmetry)
+    exact = Z is not None
     if not symmetry and Z is not None:
         # a cage built symmetric says what the form's mirrors are
         symmetry = [dict(kind="mirror", point=p, normal=d) for _, p, d, _ in _cage_planes(cage, None)]
@@ -806,6 +913,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     images = _isometries(symmetry, (), turns or 1)
     data = _Data(mesh, images, families, creases, max(min(4 * nf, 400_000) // len(images), nf), seed)
     C = np.array(cage.V, float)
+    flat = 0
+    if planes:
+        Z, c0, flat = _plane_basis(cage, H, M @ C, data, Z, c0, symmetry)
     if Z is not None:
         # start symmetric: the least-squares projection of the cage onto the symmetric ones
         u = sp.linalg.lsqr(Z, _v(C) - c0, atol=1e-12, btol=1e-12)[0]
@@ -947,15 +1057,16 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         residual=float(np.sqrt(ev["rho2"])), expectedResidual=float(sigma * np.sqrt(ev["phi"])),
         lumpsPassed=float(ev["psi"]), lumpsLeft=float(ev["phi"]), effectiveSamples=float(n_eff),
         risk=float(np.sqrt(max(ev["rho2"] + sigma ** 2 * (ev["psi"] - ev["phi"]), 0.0))),
-        images=len(images), symmetric="exact" if Z is not None else ("images" if len(images) > 1 else "none"),
+        images=len(images), symmetric="exact" if exact else ("images" if len(images) > 1 else "none"),
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
         repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
     if note:
         report["note"] = note
-    elif symmetry and Z is None:
+    elif symmetry and not exact:
         report["note"] = ("the cage declares no symmetry (cage.mirror): fitted to the mesh and its "
                           f"{len(images) - 1} images, symmetric only as far as the cage's layout allows")
-    elif Z is not None:
+    if Z is not None:
         report["unknowns"] = int(Z.shape[1])
+    report["planePoints"] = int(flat)
     return cage, H, report
