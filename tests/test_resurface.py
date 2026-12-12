@@ -51,15 +51,6 @@ def test_a_marked_line_is_taken_as_given():
     assert ln.kind == "crease" and not ln.closed and ln.confidence == 1.0
 
 
-if __name__ == "__main__":
-    import time
-    for k, f in list(globals().items()):
-        if k.startswith("test_"):
-            t = time.time()
-            f()
-            print("ok", k, f"({time.time() - t:.1f}s)")
-
-
 def test_class_a_gate_no_gap_no_tangent_break_no_stripe_kink_and_the_wiggle_faces_counted():
     m, r = _mouse()
     q = r["quality"]
@@ -76,3 +67,12 @@ def test_class_a_gate_no_gap_no_tangent_break_no_stripe_kink_and_the_wiggle_face
     assert r["fit"]["planePoints"] > 0, r["fit"]
     if "cutEdges" in r["patches"]:
         assert r["patches"]["cutEdges"] > 0 and r["faces"] < 60, (r["patches"], r["faces"])
+
+
+if __name__ == "__main__":
+    import time
+    for k, f in list(globals().items()):
+        if k.startswith("test_"):
+            t = time.time()
+            f()
+            print("ok", k, f"({time.time() - t:.1f}s)")
