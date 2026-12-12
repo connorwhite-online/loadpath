@@ -134,6 +134,20 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
 
+def test_a_trimmed_face_is_graded_on_what_it_keeps():
+    # the rippled surface again, but the face keeps only a strip a sixth of a wave wide: what was cut
+    # away is not the face's to answer for (rectangles under star-point caps are trimmed like this)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    xs = np.linspace(0, 1, 40)
+    P = np.array([[[x, y, 0.03 * np.sin(3 * np.pi * x)] for y in np.linspace(0, 1, 6)] for x in xs])
+    g = SU.Surface(P).geom
+    u0, u1, v0, v1 = g.Bounds()
+    strip = BRepBuilderAPI_MakeFace(g, u0, u0 + (u1 - u0) / 9, v0, v1, 1e-7).Face()
+    m = C.face_metrics(strip, 24, size=1.5)[0]
+    assert not m["wiggle"] and m["extrema"] == 0, m
+    assert C._longest_run(np.array([1, 0, 1, 1, 1, 0, 1, 1], bool)) == slice(2, 5)
+
+
 def test_g3_matches_a_numeric_plane_section():
     rng = np.random.default_rng(3)
     P = np.array([[[i / 3, j / 3, 0.3 * rng.normal()] for j in range(4)] for i in range(4)])
@@ -210,7 +224,8 @@ def test_grade_names_the_place_and_excludes_creases():
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_g3_matches_a_numeric_plane_section,
+         test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_a_trimmed_face_is_graded_on_what_it_keeps,
+         test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases]
 
 if __name__ == "__main__":

@@ -527,19 +527,19 @@ def face_metrics(shape, grid=12, size=None, info=None):
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
+    from OCP.BRepTools import BRepTools
     eps = np.radians(KINK_DEG)
     out = []
     g = grid
     for fi, f in enumerate(faces):
         e = _face_eval(f)
-        if isinstance(e, _AdaptorFace):
-            from OCP.BRepTools import BRepTools
-            u0, u1, v0, v1 = BRepTools.UVBounds_s(f)
-        else:
-            u0, u1, v0, v1 = e.umin, e.umax, e.vmin, e.vmax
-        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
+        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         UU, VV = np.meshgrid(us, vs, indexing="ij")
         uv = np.column_stack([UU.ravel(), VV.ravel()])
+        inside = _inside(f, uv)
+        if inside.sum() < 3:
+            continue
         D = e.derivs(uv)
         Su, Sv = D[(1, 0)], D[(0, 1)]
         N = np.cross(Su, Sv)
@@ -564,11 +564,11 @@ def face_metrics(shape, grid=12, size=None, info=None):
             dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
             res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea))
         ext_max, infl_max, rate, cv, wpt = 0, 0, 0.0, 0.0, 0
-        med = float(np.median(np.concatenate([res["u"][2], res["v"][2]])))
-        sing = bool(min(res["u"][2].min(), res["v"][2].min()) < SINGULAR * med)
+        med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
+        sing = bool(min(res["u"][2][inside].min(), res["v"][2][inside].min()) < SINGULAR * med)
         for tag in ("u", "v"):
             kn, dk, sp = res[tag]
-            ok = sp >= SINGULAR * med            # near a collapsed corner (a star point) the iso-curve's speed
+            ok = (sp >= SINGULAR * med) & inside # off the face nothing is graded; near a collapsed corner (a star point) the iso-curve's speed
             kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)   # vanishes and its curvature with it
             if not ok.any():
                 continue
@@ -583,8 +583,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
             cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
             seg = SP * h
             for r in range(g):
-                v = ~np.isnan(K[r])
-                if v.sum() < 3:
+                v = _longest_run(~np.isnan(K[r]))     # one unbroken stretch: arclength does not jump a cut-out
+                if v.stop - v.start < 3:
                     continue
                 kr, sr = K[r][v], seg[r][v][:-1]
                 if (kr.max() - kr.min()) * sr.sum() >= eps:
@@ -592,12 +592,35 @@ def face_metrics(shape, grid=12, size=None, info=None):
                 sc = np.sign(kr[1:]) * np.sign(kr[:-1]) < 0
                 amp = np.maximum(np.abs(kr[1:]), np.abs(kr[:-1])) * sr >= eps
                 infl_max = max(infl_max, int((sc & amp).sum()))
-        kk = np.concatenate([np.abs(res[t][0])[res[t][2] >= SINGULAR * med] for t in ("u", "v")])
+        kk = np.concatenate([np.abs(res[t][0])[(res[t][2] >= SINGULAR * med) & inside] for t in ("u", "v")])
         kmax = float(kk.max()) if len(kk) else 0.0
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext_max), "singular": sing, "inflections": int(infl_max), "wiggle": bool(ext_max >= 3),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist()})
     return out
+
+
+def _inside(face, uv):
+    """Which (u, v) lie on the face (inside its outline or on it), by
+    OpenCascade's 2D classifier."""
+    from OCP.IntTools import IntTools_FClass2d
+    from OCP.TopAbs import TopAbs_OUT
+    from OCP.gp import gp_Pnt2d
+    c = IntTools_FClass2d(face, 1e-9)
+    return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in uv], bool)
+
+
+def _longest_run(mask):
+    """Slice of the longest unbroken run of True in a 1D mask."""
+    best, start = slice(0, 0), None
+    for i, m in enumerate(list(mask) + [False]):
+        if m and start is None:
+            start = i
+        elif not m and start is not None:
+            if i - start > best.stop - best.start:
+                best = slice(start, i)
+            start = None
+    return best
 
 
 def _significant_extrema(k, ds, eps):

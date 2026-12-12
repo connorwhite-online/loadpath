@@ -53,7 +53,9 @@ independent of c. A stripe is only counted where it is seen: its gradient
 must reach one stripe pitch (2 pi/16, the pitch of the repo's zebra sheets)
 over the part's size.
 
-Per face, on a 12 x 12 grid of iso-curves: `kmax`, `rate` (max |dk/ds| x
+Per face, on a 12 x 12 grid of iso-curves over the box of the face's own
+outline, graded only at the samples that lie on the face (a trimmed face
+answers for what it keeps, an iso-curve for its longest unbroken stretch): `kmax`, `rate` (max |dk/ds| x
 size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
 `extrema` (significant curvature extrema on one iso-curve: the change in
 curvature times the arclength between them is over 1 degree of turning),
