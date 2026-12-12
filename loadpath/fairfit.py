@@ -555,22 +555,24 @@ def _symmetry_basis(cage, symmetry):
 # ------------------------------------------------------------------ noise
 
 def _variogram(P, V, lags, rng, m=1500):
-    """Robust semivariogram (Cressie & Hawkins 1980: fourth power of the
-    mean root absolute difference, so a few large differences, a feature
-    the fit cut, do not set it) of each column of V over the points P, at
-    the lag bins `lags` (edges): (len(lags) - 1, columns)."""
+    """Robust semivariogram of each column of V over the points P at the
+    lag bins `lags` (edges): from the median absolute difference of the
+    pairs in a bin (for Gaussian differences (median / 0.6745)^2 / 2), so
+    the pairs that straddle a feature the fit cut, a minority, do not set
+    it. (len(lags) - 1, columns); nan where a bin has under 30 pairs."""
     idx = rng.choice(len(P), min(m, len(P)), replace=False)
     p, v = P[idx], V[idx]
     i, j = np.triu_indices(len(p), 1)
     b = np.digitize(np.linalg.norm(p[i] - p[j], axis=1), lags) - 1
     ok = (b >= 0) & (b < len(lags) - 1)
-    i, j, b = i[ok], j[ok], b[ok]
-    cnt = np.bincount(b, minlength=len(lags) - 1)
-    full = cnt > 30
+    o = np.argsort(b[ok], kind="stable")
+    i, j, b = i[ok][o], j[ok][o], b[ok][o]
+    cut = np.searchsorted(b, np.arange(len(lags)))
     out = np.full((len(lags) - 1, v.shape[1]), np.nan)
-    for c in range(v.shape[1]):
-        sm = np.bincount(b, weights=np.sqrt(np.abs(v[i, c] - v[j, c])), minlength=len(lags) - 1)
-        out[full, c] = 0.5 * (sm[full] / cnt[full]) ** 4 / (0.457 + 0.494 / cnt[full])
+    d = np.abs(v[i] - v[j])
+    for k in range(len(lags) - 1):
+        if cut[k + 1] - cut[k] >= 30:
+            out[k] = 0.5 * (np.median(d[cut[k]:cut[k + 1]], axis=0) / 0.6745) ** 2
     return out
 
 
@@ -647,7 +649,7 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
     sg, w = _best_wavelength(ws, mis, s2)
     if wavelength is not None:
         w = float(wavelength)
-    return (float(sigma) if sigma is not None else sg), w, how
+    return (float(sigma) if sigma is not None else sg), w, how, float(np.nanmin(mis))
 
 
 # ------------------------------------------------------------------ the fit
@@ -712,7 +714,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             rad = float(np.median(np.linalg.norm(v - np.outer(v @ d, d) / (d @ d), axis=1)))
             # exp(-d^2 / (4 sigma_g^2)) is under 2% at d = 4 sigma_g = 2 wavelength / pi
             turns = int(np.clip(np.floor(2 * np.pi * rad / (2.0 * wavelength / np.pi)), 2, 12))
-    images = _isometries(symmetry, held, turns or 1)
+    # the images are fitted even where the cage holds the symmetry itself: the rows are the same ones
+    # twice over, and the mismatch between the images is what the lumps are read from
+    images = _isometries(symmetry, (), turns or 1)
     data = _Data(mesh, images, families, creases, max(min(4 * nf, 400_000) // len(images), nf), seed)
     C = np.array(cage.V, float)
     if Z is not None:
@@ -742,14 +746,14 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             D = _m(S.solve(_v(rd.load(z1[:, None] * rd.NP, z2[:, None] * rd.Nj)), affine=False))
             return rd.left(z1, z2, D)
 
-        if (sigma_in is None or wavelength_in is None):
+        if sigma_in is None or wavelength_in is None:
             # the noise from the data, at the weight the last round chose (the first: equal traces); every
             # round: the reading falls as the reweighted energy stops cutting the form's tight features
             res = None
             if len(images) == 1:
                 S.factor(0.0 if s is None else s)
                 res = rd.left(rd.g1, rd.g2, _m(S.solve(b)) - C)[0]
-            sigma, wavelength, how = _estimate_noise(rd, rng, probe_left, res, sigma_in, wavelength_in)
+            sigma, wavelength, how, _ = _estimate_noise(rd, rng, probe_left, res, sigma_in, wavelength_in)
         z1, z2 = rd.probes(wavelength, rng, PROBES)
         n_eff = area / (2.0 * np.pi * (wavelength / (2.0 * np.pi)) ** 2)       # area / integral of the squared correlation
         cache = {}
