@@ -362,7 +362,7 @@ class _Data:
                 continue
             sel = lab == k
             if sel.any():
-                out[sel] = np.asarray(self.families.project(Q[sel], reg), float)
+                out[sel] = np.asarray(self.families.project(Q[sel], k), float)
                 exact[sel] = True
         return out, exact
 

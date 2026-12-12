@@ -178,6 +178,8 @@ class Prim:
             v = P - p["c"]
             Q = _poly_closest(p["prof"], np.stack([v @ e1, v @ e2], 1))
             return p["c"] + (v @ d)[:, None] * d + Q[:, 0:1] * e1 + Q[:, 1:2] * e2
+        if k == "freeform":
+            return P
         c, a, t, rho, e = self._axial(P)
         if k == "cylinder":
             return c + t[:, None] * a + p["r"] * e
@@ -1101,8 +1103,14 @@ def _parts(S, regs, grp, f, sigma):
         mem = np.intersect1d(kept, regs[i]["idx"])
         chi2 = 0.0
         if len(mem):
-            r = regs[i]["sel"]["prim"].dist(S.P[mem])
-            chi2 = ne_u * (len(mem) / len(kept)) * float(np.mean(r * r)) / (sigma * sigma)
+            sel = regs[i]["sel"]
+            if sel["prim"].kind == "freeform":
+                # a freeform region has no closed-form surface to measure to: its own fit's residual stands
+                ms = float(sel["rms"]) ** 2 if np.isfinite(sel.get("rms", np.nan)) else 0.0
+            else:
+                r = sel["prim"].dist(S.P[mem])
+                ms = float(np.mean(r * r))
+            chi2 = ne_u * (len(mem) / len(kept)) * ms / (sigma * sigma)
         tot += chi2 + regs[i]["sel"]["prim"].k * np.log(ne_u)
     return tot
 

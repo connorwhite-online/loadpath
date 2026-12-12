@@ -1001,6 +1001,20 @@ def main(argv=None):
                                                     "the process accuracy, or twice the input's noise)")
     su.add_argument("--accuracy", type=float, help="the process's +- mm (default FDM 0.3)")
     su.add_argument("--faces", type=int, help="cage faces, instead of growing the cage to the tolerance")
+    rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
+                                          "feature lines and surface families are read from the mesh, a sparse "
+                                          "symmetric cage is fitted for least curvature variation with the weight "
+                                          "set by the measured lumps, and the STEP is graded as Class A")
+    rs.add_argument("source")
+    rs.add_argument("--out", help="the .step (default <source>.resurface.step); the report goes beside it as .json")
+    rs.add_argument("--size", type=float, help="the real longest extent, mm (generated meshes come at unit scale)")
+    rs.add_argument("--scale", type=float, help="a factor instead of --size")
+    rs.add_argument("--up", help="the source's up axis (default +y for GLB/glTF, else +z)")
+    rs.add_argument("--lines", help="marked character lines, a JSON file: [{points: [[x, y, z], ...], kind: "
+                                    "crease | ridge}] in the mesh's frame after --size/--up; held as given")
+    rs.add_argument("--sharpen", action="store_true", help="make the creases found on the mesh sharp too "
+                                                           "(default: only marked lines are sharp)")
+    rs.add_argument("--heatmap", help="a .png of the deviation to the input mesh, six views")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "
@@ -1493,6 +1507,8 @@ def main(argv=None):
         return _exterior(args)
     if args.cmd == "surface":
         return _surface(args)
+    if args.cmd == "resurface":
+        return _resurface(args)
     if args.cmd == "sdf":
         return _sdf(args)
     if args.cmd == "freeform":
@@ -2593,6 +2609,20 @@ def _surface(args):
         return 2
     rep["quality"] = _surface_quality(out, rep)
     print(json.dumps(rep, indent=1, default=float))
+    return 0 if rep["ok"] else 1
+
+
+def _resurface(args):
+    from .resurface import resurface_file
+    out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
+    try:
+        rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
+                             heatmap=args.heatmap, sharpen=args.sharpen)
+    except (ValueError, RuntimeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    rep["ok"] = bool(rep["valid"] and not rep["freeEdges"])
+    print(json.dumps(rep, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
     return 0 if rep["ok"] else 1
 
 
