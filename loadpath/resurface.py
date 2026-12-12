@@ -69,6 +69,29 @@ def marked_lines(lines):
     return out
 
 
+def _coarse(mesh, sigma):
+    """The mesh at the edge length the lumps leave readable, for the line
+    read: a crest's place is known no better than the lumps (featurelines
+    measures about 2.5 sigma of position error at typical lumps), and its
+    curvature fits cost with the vertex count (a 310k-face bottle: 50 s on
+    the mesh as given, 12 s at 2.5 sigma edges, the same lines). The mesh
+    as given when it is already that coarse, sigma is not known, or
+    fast_simplification (the render extra) is not installed."""
+    if not sigma:
+        return mesh
+    h = 2.5 * float(sigma)
+    n = int(mesh.area / (np.sqrt(3.0) / 4.0 * h * h))
+    if n >= 0.7 * len(mesh.faces):
+        return mesh
+    try:
+        import fast_simplification
+        import trimesh
+    except ImportError:
+        return mesh
+    V, F = fast_simplification.simplify(np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces), target_count=n)
+    return trimesh.Trimesh(V.astype(float), F, process=True)
+
+
 def _brep(cage, tolerance, g2=True, progress=None):
     """The fitted cage as sewn faces: rectangles along its lines, else face
     by face (subd.export_surface's two routes, without its density loop)."""
@@ -158,7 +181,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if find_lines:
         from .featurelines import feature_lines
         try:
-            found = feature_lines(mesh, noise=sigma, symmetry=syms or None)
+            found = feature_lines(_coarse(mesh, sigma), noise=sigma, symmetry=syms or None)
         except Exception as e:
             if progress:
                 progress(f"feature lines not read ({type(e).__name__}: {e})")

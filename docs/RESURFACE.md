@@ -37,10 +37,14 @@ HC-Laplacian), Instant Meshes quad surface, or today's `loadpath surface` gets u
 (they follow the lumps: a low-pass cannot separate lumps from form, the two share a band), and today's fit
 takes 70-180 s for about 100 faces.
 
+After the line read moved to the resolution the lumps allow (same day, seed 0, typical): mouse 0.119 mm in
+34 s, bottle 0.155 mm in 37 s, remote 0.168 mm in 28 s (the table above is before that change; rough was not
+re-run).
+
 ## Not there yet
 
-- Time: only the mouse and remote at typical lumps are inside a minute; the bottle (370k faces) and rough meshes
-  are 60-130 s. The reads (symmetry, lines, families) are run one after another on the full mesh.
+- Time: typical lumps are inside a minute (28-37 s); rough meshes were 60-130 s before the line read was made
+  coarse and have not been re-measured. Symmetry and families still read the full mesh, one after the other.
 - Class A: 3-6 faces of 30 fail the check's ripple count (three or more curvature extrema along one iso-curve).
   The rectangles are as large as the star points allow, so one face crosses a flat, a blend and a flat again.
 - The remote's sharp top edge comes out as a tight blend unless its line is marked: a melted edge cannot be
