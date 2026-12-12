@@ -206,11 +206,6 @@ class _NoLayout(Exception):
     """The box route does not apply to this mesh (reason in the message)."""
 
 
-class _Relay(Exception):
-    """A lattice of plane sections is no start for a fit (reason in the
-    message): the faces are laid by their maps (`_charts`) instead."""
-
-
 def _get(o, k, default=None):
     return o.get(k, default) if isinstance(o, dict) else getattr(o, k, default)
 
@@ -1230,7 +1225,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     pool = subd._samples(mf, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
     cache = {}
-    charts = None
+    charts, no_charts, sections = None, False, None
     if _charts_on:
         charts = _charts(mf, lay)
         report["charts"] = "asked"
@@ -1370,20 +1365,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
-            try:
-                V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
-            except _NoLayout as e:
-                if charts is not None or no_charts:
-                    raise
-                raise _Relay(str(e))
-            if charts is None and not no_charts:
-                # a quad of the lattice turned against the mesh under it: the sections dived into a
-                # concavity or the blend of a face landed inside the form
-                mid = V0[box.Q].mean(1)
-                qn = np.cross(V0[box.Q[:, 2]] - V0[box.Q[:, 0]], V0[box.Q[:, 3]] - V0[box.Q[:, 1]])
-                turned = int((np.einsum("ij,ij->i", qn, subd._closest(mf, mid, subd._edge_for(mf))[1]) <= 0).sum())
-                if turned:
-                    raise _Relay(f"{turned} quads of the section lattice {list(box.n)} face into the form")
+            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
         else:
             # a layout with loops taken out of a fitted one starts from that fit's control points
             wb, wC = warm
@@ -1410,18 +1392,66 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         report.setdefault("visited", []).append(rec)
         return got, new, score
 
+    def by_charts(why):
+        """The faces laid by their maps from here on, if the cube's edges
+        cut the mesh into six discs."""
+        nonlocal charts, cache, no_charts, sections
+        if no_charts:
+            return False
+        try:
+            charts = _charts(mf, lay)
+        except _NoLayout as e:
+            no_charts = True
+            report["charts"] = f"not laid: {e}"
+            return False
+        sections, cache = cache, {}
+        report["charts"] = why
+        return True
+
+    def held_out_better(r1, r0):
+        if "_e" not in r1 or "_e" not in r0:
+            return False
+        d = r1["_e"] - r0["_e"]
+        return float(d.mean()) < -_block_error(d, r0["_blocks"])
+
     def search():
-        nonlocal best
+        nonlocal best, charts, cache, no_charts
         # the search starts with a loop in the middle of every family; only `start` has to stay
         knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
         last = None
         shut = set()                    # families whose loops, laid on the best layout, did not help
         for rnd in range(max_rounds):
-            got, new_, score_ = measure(knots)
+            try:
+                got, new_, score_ = measure(knots)
+            except _NoLayout:
+                if charts is not None or not by_charts("a section in pieces"):
+                    raise
+                got, new_, score_ = measure(knots)
             rec = report["visited"][-1]
-            # with a held-out half the held-out score says whether the loops helped (the fit's own estimate
-            # reads a mesh that is not its own mirror image somewhere, a steered wheel, as lumps there)
-            worse = got[4] > best[4] and not rec.get("cv", np.inf) < last.get("cv", -np.inf) if best is not None else False
+            if got[6] and charts is None and best is not None and by_charts(f"the fit of the section lattice {list(got[0].n)} folds"):
+                # the layout is the held-out half's choice as the cage is: the standing lattice fitted from
+                # its place on the maps against its fit from the sections (without a held-out half: the
+                # fit's own estimate of the form error)
+                trial, _, _ = measure([np.asarray(t) for t in best[0].t])
+                r2 = report["visited"][-1]
+                if not trial[6] and (r2["cv"] < last["cv"] if "cv" in r2 and "cv" in last else trial[4] < best[4]):
+                    report["charts"] = f"the fit of the section lattice {list(got[0].n)} folds"
+                    if progress:
+                        progress(f"sparse cage: {report['charts']}; the faces are laid by their maps from here")
+                    best, last = trial, r2
+                    got, new_, score_ = measure(knots)
+                    rec = report["visited"][-1]
+                else:
+                    charts, cache = None, sections
+                    no_charts = True
+                    report["charts"] = "tried when a fit folded; the sections did no worse and stand"
+            elif got[6] and charts is None and best is None and by_charts("the first fit of the section lattice folds"):
+                got, new_, score_ = measure(knots)
+                rec = report["visited"][-1]
+            # worse by the fit's own estimate, unless the held-out half says better by more than one standard
+            # error of the difference (the estimate reads a mesh that is not its own mirror image somewhere,
+            # a steered wheel, as lumps there, and the noise of its rows as everywhere what it is at worst)
+            worse = best is not None and got[4] > best[4] and not held_out_better(rec, last)
             if best is not None and (got[6] or worse):
                 # the fit folds over, or misses the form by more with these loops: the layout before it
                 # stands, and the next family its faces asked loops of is tried (a real bottle: the loops
@@ -1434,6 +1464,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                 if progress:
                     progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
                              f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
+
             def with_loops(a):
                 return _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
 
@@ -1473,25 +1504,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                 if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
                     best = trial
 
-    best, no_charts = None, False
-    try:
-        search()
-    except _Relay as e:
-        # sections in pieces or diving into a concavity (a wheel arch, a waist under the plane): the
-        # same cube, its faces laid by maps that cannot fold; if the cube's edges do not cut the mesh
-        # into six discs, the sections stand as they are
-        try:
-            charts = _charts(mf, lay)
-        except _NoLayout as e2:
-            no_charts = True
-            report["charts"] = f"not laid: {e2}"
-        else:
-            report["charts"] = str(e)
-        report.pop("visited", None)
-        if progress:
-            progress(f"sparse cage: {e}; faces laid by their maps: {report['charts']}")
-        best, cache = None, {}
-        search()
+    best = None
+    search()
     pick = _select([v for v in report.get("visited", []) if "cv" in v])
     if pick is not None:
         # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the
