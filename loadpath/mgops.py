@@ -535,6 +535,23 @@ def _padded_size(a) -> int:
     return 9 * int(g.nnz)
 
 
+def csr_rows_cached(a):
+    """csr_rows(a), kept on the matrix itself. A level's springs (a held
+    seat, a preserved skin's ties) are the same matrix every optimizer
+    iteration, but each iteration builds new levels, and csr_rows on 100k
+    dofs (a sort of 9 keys an entry) was 81% of an iteration's time on the
+    Flipper One body (profile 2026-12-12). The matrix is not edited after it
+    is built, so the rows stay good for as long as it lives."""
+    hit = a.__dict__.get("_lp_csr_rows")
+    if hit is None:
+        hit = csr_rows(a)
+        try:
+            a._lp_csr_rows = hit
+        except AttributeError:  # a matrix type without a dict: no cache
+            pass
+    return hit
+
+
 def csr_rows(a):
     """(rows with entries, indptr, indices, data) of a scipy sparse matrix, for add_csr."""
     a = a.tocsr()

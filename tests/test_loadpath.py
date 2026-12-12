@@ -259,6 +259,20 @@ def test_unreachable_load_is_refused_helpfully():
     raise AssertionError("expected refusal")
 
 
+def test_a_search_cut_off_by_its_time_limit_says_the_part_is_heavier_than_needed():
+    """One fraction that takes the whole --time-limit leaves a part holding
+    far more than the goal (Flipper One body: 110 g at SF 6.5 for 1.5, one
+    fraction in 56 min). The delivered outcome must say so."""
+    s = study_from_dict({**LUG, "goal": {"safetyFactor": 1.0, "volumeFraction": 0.6}, "maxIterations": 30})
+    seen = {"o": 0}
+
+    def progress(ev, x=None):
+        seen["o"] += ev.get("stage") == "outcome"
+    r = run_study(s, on_progress=progress, should_stop=lambda: seen["o"] >= 1)
+    ws = [w for q in r.outcomes for w in q.report.get("warnings", [])]
+    assert any("heavier than the goal needs" in w for w in ws), ws
+
+
 def test_run_study_end_to_end():
     s = study_from_dict({**LUG, "goal": {"volumeFraction": 0.35, "outcomes": [0.5]}, "maxIterations": 40})
     result = run_study(s)
