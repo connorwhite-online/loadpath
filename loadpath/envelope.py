@@ -50,16 +50,19 @@ def _samples(V, F, spacing, seed=0):
 
 
 def _topology(inside):
-    """(shells, Euler number) of the boundary of a voxel set."""
+    """(shells, Euler number) of the boundary of a voxel set, marched at half a node (a closed manifold with shared
+    vertices, so Euler = V - F / 2)."""
+    from scipy import sparse
     from skimage.measure import marching_cubes
-    import trimesh
 
     if not inside.any():
         return 0, 0             # the ball goes everywhere: nothing is enclosed
     V, T, _, _ = marching_cubes(np.pad(inside, 1).astype(np.float32), 0.5)
-    m = trimesh.Trimesh(V, T, process=False)
-    m.merge_vertices()
-    return int(m.body_count), int(m.euler_number)
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    used = np.bincount(T.ravel(), minlength=len(V)) > 0
+    _, lab = sparse.csgraph.connected_components(sparse.coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(V), len(V))), directed=False)
+    # every edge of the closed surface is shared by two triangles: V - 3F/2 + F
+    return int(len(np.unique(lab[used]))), int(used.sum() - len(T) // 2)
 
 
 class _Grid:
@@ -74,6 +77,24 @@ class _Grid:
         ijk = np.rint((P - self.lo) / pitch).astype(int)
         self.shell[ijk[:, 0], ijk[:, 1], ijk[:, 2]] = True
         self.D = edtjit.distance(self.shell)            # pitches, to the nearest sample's node
+
+
+def _unsafe(F0, F1, near, flip):
+    """Which of the nodes `near` (the changed nodes `flip` among them) lie in a connected patch of side
+    changes that alone changes the topology of the skin around it: the voxel set F < 0 of F0 and of F1 with
+    only that patch changed, on the patch's box and two nodes round it, compared as `_topology`."""
+    from scipy import ndimage
+
+    fl = np.zeros(F0.shape, bool)
+    fl[near[flip, 0], near[flip, 1], near[flip, 2]] = True
+    lab, _ = ndimage.label(fl, np.ones((3, 3, 3), bool))
+    bad = [0]
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        c = tuple(slice(max(s.start - 2, 0), s.stop + 2) for s in sl)
+        before = F0[c] < 0
+        if _topology(before) != _topology(np.where(lab[c] == i, F1[c] < 0, before)):
+            bad.append(i)
+    return np.isin(lab[near[:, 0], near[:, 1], near[:, 2]], bad[1:])
 
 
 def _rung(g, r):
@@ -91,6 +112,7 @@ def _rung(g, r):
     return inside, centres, dc, _topology(inside)
 
 
+COARSE_ABOVE = 2e6   # nodes of the fine grid below which the whole ladder runs on it
 COARSE = 3          # the probe search runs on a grid this many times coarser first (when the fine grid is big)
 
 
@@ -136,7 +158,7 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     P = _samples(V, faces, pitch / 3.0)
     lo0 = P.min(0) - 0.37 * pitch               # no grid node on a flat of the form (generated._field)
     order = list(range(len(ladder)))
-    if len(ladder) > 1 and np.prod(np.ptp(P, axis=0) / pitch + 2.0 * (max(ladder) + 3.0)) > 2e6:
+    if len(ladder) > 1 and np.prod(np.ptp(P, axis=0) / pitch + 2.0 * (max(ladder) + 3.0)) > COARSE_ABOVE:
         small, j = _nominee(P, pitch, lo0, ladder)
         j = max(j - 1, 0 if small is None else small + 1)
         order = ([] if small is None else [small]) + list(range(j, len(ladder)))
@@ -154,10 +176,10 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
         if progress:
             progress(f"envelope probe {r * pitch:.2f} mm: {shells} shells, Euler number {euler}")
         if got is None or (shells == 1, euler) > got[2]:
-            got = (r, inside, (shells == 1, euler), dc, g)               # the smallest probe at the best topology reached
+            got = (r, inside, (shells == 1, euler), dc, g, topo)               # the smallest probe at the best topology reached
         if shells == 1 and euler == 2:
             break
-    r, inside, _, dc, g = got
+    r, inside, _, dc, g, topo = got
     lo = g.lo
     F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
     F -= np.sign(F) * 0.5 * pitch                                       # the boundary is half way between two nodes
@@ -196,11 +218,17 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     free = one & ~other[near[:, 0], near[:, 1], near[:, 2]]
     keep_ = (side[0] | side[1]) & agree
     F0 = F.copy()
-    for on in (free | keep_, keep_):
+    on = free | keep_
+    F = F0.copy()
+    F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
+    if _topology(F < 0) != topo:
+        on = on & ~_unsafe(F0, F, near, on & ~agree)
         F = F0.copy()
         F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
-        if on is keep_ or _topology(F < 0) == _topology(inside):
-            break
+        if _topology(F < 0) != topo:                                    # patches that only break it together
+            on = keep_
+            F = F0.copy()
+            F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
     # no node on the skin itself: a zero at a node marches to a pinched vertex
     tiny = np.abs(F) < 1e-3 * pitch
     F[tiny] = np.where(F0[tiny] < 0, -1e-3, 1e-3) * pitch
