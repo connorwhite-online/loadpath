@@ -72,8 +72,10 @@ bench forms):
   cage lowers by following the lumps (the optimism of a training error:
   mouse typical, six seeds, the search's choice read 0.16 to 0.23 mm to
   truth and the denser the worse). The symmetry gives a held-out
-  measurement instead: the group's cells with det +1 and with det -1 are
-  two halves of the mesh with independent lumps. Every cage the search
+  measurement instead: the two sides of a mirror plane (of the group's
+  planes the one the mesh crosses least: a lump across the plane is in
+  both halves, and every further plane between them would add its own)
+  are two halves of the mesh with independent lumps. Every cage the search
   visits is fitted to each half completed by its own image, and scored at
   20 000 fixed samples of the mesh against the half that was held out
   (signed distance off the fine limit surface, level 4: the limit points
@@ -101,9 +103,13 @@ bench forms):
   limit mesh): rank correlation of score and truth 0.99 0.99 1.00 0.57
   0.67 0.94 (the two low ones: six cages within 0.02 mm of each other);
   the least score was the cage nearest the truth in five seeds of six.
-  Two folds are used whatever the group (four cells of two mirrors go
-  two and two): more folds would cost more fits for a score no steadier
-  than the lumps' count allows;
+  Two folds are used whatever the group. The cells of two mirrors or of
+  an axis are more folds in name only: taken alternately (measured: the
+  bottle's eight sectors, four and four) the halves share the lumps
+  across every plane, the score reads a cage that follows them as
+  confirmed, and denser cages farther from the truth were kept (bottle
+  seeds 1 and 2: 208 and 176 quads, 0.138 and 0.156 mm for 0.124 and
+  0.149);
 - the form is the largest shell; smaller ones (a generator's floating
   debris) are named in `report["dropped"]`, and the route is left if one
   is larger than a face of the cage.
@@ -1013,11 +1019,27 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     dets = np.array([np.linalg.det(_matrix(g)) for g in G])
     cv_on = bool((dets < 0).any())
     if cv_on:
-        Mc = _matrix(G[int(np.flatnonzero(dets < 0)[0])])
         seeds = np.stack([_matrix(g) @ CELL for g in G])            # the images of a point in general position
+        # the two halves: the sides of ONE mirror plane, the one the mesh crosses least (a lump across the
+        # plane is in both halves; every further plane between the halves would add its own)
+        cut = None
+        for g in G:
+            w, U = np.linalg.eigh(_matrix(g)) if np.allclose(_matrix(g), _matrix(g).T) else (np.ones(3), None)
+            if U is not None and (w < 0).sum() == 1:
+                crossing = int((np.abs(np.asarray(mf.vertices) @ U[:, 0]) < step).sum())
+                if cut is None or crossing < cut[0]:
+                    cut = (crossing, U[:, 0], _matrix(g))
+        if cut is not None:
+            Mc = cut[2]
 
-        def side(X):
-            return dets[np.argmax(X @ seeds.T, axis=1)]
+            def side(X, n=cut[1]):
+                return np.where(X @ n >= 0, 1, -1)
+        else:
+            # no plane in the group (an inversion): its cells with det +1 and -1
+            Mc = _matrix(G[int(np.flatnonzero(dets < 0)[0])])
+
+            def side(X):
+                return dets[np.argmax(X @ seeds.T, axis=1)]
         ps = side(pool[0])
         kcv = order[:SCORE]
         Xcv = pool[0][kcv]

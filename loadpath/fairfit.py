@@ -75,8 +75,8 @@ the same cage with
    With a symmetry the weight is set by the one measurement that needs
    no model of the lumps (`rule="cv"`, the default then; "risk" without
    a symmetry): mirror cross-validation. The symmetry cuts the mesh in
-   two halves (`_sides`: the sides of a mirror, the quadrants of two
-   taken alternately, alternate sectors about an axis), two independent
+   two halves (`_sides`: the sides of one mirror plane, the one the
+   mesh crosses least, or of a plane through the axis), two independent
    noisy copies of one form. Each half's data, completed by its own
    images, is fitted (the same rows and weights as the whole data's, so
    the round's factor serves: two more right-hand sides a weight) and
@@ -828,36 +828,30 @@ class _Solver:
 
 # ------------------------------------------------------------------ symmetry
 
-def _sides(symmetry, turns=1):
+def _sides(symmetry, turns=1, points=None):
     """A function giving +1 or -1 at points: the two halves the symmetry
-    cuts a form into, each image of a point of one half in the other for
-    every generating image (`_isometries`): the sectors of 1 / `turns` of
-    a turn about an axis, taken alternately (an odd `turns` leaves one
-    sector beside one of its own half), else the product of the sides of
-    the mirror planes. None without a symmetry."""
+    cuts a form into, the sides of one plane: of the mirror planes the one
+    `points` (the mesh's vertices) cross least (a lump across the plane is
+    in both halves, and every further plane between the halves would add
+    its own), else a plane through the axis. None without a symmetry."""
     axes = [s for s in (symmetry or []) if _get(s, "kind") == "axis"]
     mirrors = [s for s in (symmetry or []) if _get(s, "kind") == "mirror"]
-    if axes and turns > 1:
-        p, d = np.asarray(_get(axes[0], "point"), float), np.asarray(_get(axes[0], "normal"), float)
-        d = d / np.linalg.norm(d)
+    planes = []
+    for s in mirrors:
+        n = np.asarray(_get(s, "normal"), float)
+        planes.append((np.asarray(_get(s, "point"), float), n / np.linalg.norm(n)))
+    if not planes and axes and turns > 1:
+        d = np.asarray(_get(axes[0], "normal"), float)
         u = np.cross(d, np.eye(3)[int(np.argmin(np.abs(d)))])
-        u /= np.linalg.norm(u)
-        v = np.cross(d, u)
-
-        def side(X):
-            a = np.arctan2((X - p) @ v, (X - p) @ u)
-            return np.where(np.sin(0.5 * turns * a) >= 0, 1, -1)
-        return side
-    if mirrors:
-        planes = [(np.asarray(_get(s, "point"), float), np.asarray(_get(s, "normal"), float)) for s in mirrors]
-
-        def side(X):
-            out = np.ones(len(X), int)
-            for p, n in planes:
-                out *= np.where((X - p) @ n >= 0, 1, -1)
-            return out
-        return side
-    return None
+        planes.append((np.asarray(_get(axes[0], "point"), float), u / np.linalg.norm(u)))
+    if not planes:
+        return None
+    if len(planes) > 1 and points is not None:
+        P = np.asarray(points, float)
+        near = [np.sort(np.abs((P - p) @ n))[len(P) // 100] for p, n in planes]      # how thin the mesh's nearest 1% lie
+        planes = [planes[int(np.argmax(near))]]
+    p, n = planes[0]
+    return lambda X: np.where((np.asarray(X) - p) @ n >= 0, 1, -1)
 
 
 def _block_error(e, w, blocks):
@@ -1252,7 +1246,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     # twice over, and the mismatch between the images is what the lumps are read from
     images = _isometries(symmetry, (), turns or 1)
     data = _Data(mesh, images, families, creases, max(min(4 * nf, 400_000) // len(images), nf), seed)
-    side = _sides(symmetry, turns or 1) if len(images) > 1 else None
+    side = _sides(symmetry, turns or 1, mesh.vertices) if len(images) > 1 else None
     if rule in (None, "cv"):
         # the held-out half decides where there is one (module docstring)
         rule = "cv" if side is not None else "risk"
