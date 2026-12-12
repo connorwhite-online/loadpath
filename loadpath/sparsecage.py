@@ -1,0 +1,933 @@
+"""The patch layout a surfacing artist would draw over a generated mesh:
+`sparse_cage(mesh, tolerance, symmetry, lines, families) -> subd.Cage`,
+an all-quad Catmull-Clark control cage with few quads, exactly symmetric,
+its edge loops along the form's feature lines, eight star points.
+
+Why not a remesher and a low-pass. `subd.surface_mesh` grows a uniform
+Instant Meshes cage until it hugs the mesh to its local scatter: it fits
+the lumps of a generated mesh, with thousands of faces (bench mouse,
+typical: 2317 quads, 28 star points, 0.354 mm RMS to truth, the input's
+own 0.358). A low-pass does not take the lumps out first (bi-Laplacian
+smoothing at every strength, same mesh: 0.31 mm at best, then worse as
+the form's own fillets go): lumps and form share a band. What separates
+them is redundancy (the mirror image) and sparsity (a cage of a hundred
+quads cannot follow a 12 mm lump). So the layout is laid sparse from the
+start, and refined only where the SYMMETRIC part of the misfit says the
+form, not the lumps, is missed.
+
+Route "box" (a closed form of genus 0 that one cube maps onto; the three
+bench forms):
+- frame: the mirror normals / the axis of revolution, the rest by the
+  principal axes of the vertices; the symmetry group is the signed
+  permutations of the frame axes the symmetries make (a mirror: 2, two:
+  4, an axis: the 8 of a square);
+- eight star points, the fewest an all-quad genus-0 mesh can have (sum of
+  4 - valence = 8, all of valence 3). On a rounded side they are the
+  support points of the eight diagonals (the Gauss map of a cube's
+  corners). Where the form shows a flat along the loop axis that holds
+  that face at half its size (`_plateau`: the 2 tol band of height with
+  the most projected area, at least a quarter of the Gauss face), they go
+  into the flat, half way from its centre to its rim: on a flat a star
+  point is curvature continuous whatever the fit does, and the rim (a
+  crease, a fillet) becomes a regular edge loop;
+- twelve cube edges: plane sections of the mesh between the star points;
+- three families of edge loops (knots along each frame axis, every loop
+  closed round the form). Round the loop axis each loop is the mesh's
+  section between its points on the four edges along the axis: parallels
+  on a form of revolution, the meridians its other two families. A loop
+  is kept on every closed feature line that winds round the axis ("crease"
+  ones tagged sharp the way subd.Cage holds creases) and on the rim of
+  every flat; a line along a cube edge pulls the edge onto it;
+- density from approximation theory, measured instead of differentiated:
+  the cage is fitted (subd.fit_cage), averaged over the group, and the
+  signed residual at each limit point and at its g images is split into
+  its mean (form missed + lumps / sqrt(g)) and its scatter (lumps only).
+  mean^2 - scatter^2 / g is an unbiased estimate of the squared form
+  error with no lump amplitude or wavelength assumed (with no symmetry:
+  r^2 - sigma^2, sigma given or 0). On each face it is averaged along the
+  rows of the face's 9 x 9 limit grid, each way (a row averages lumps and
+  keeps a miss that runs along it); a face whose worst row passes
+  tolerance^2 by three standard errors of the estimate (read from the
+  negative half of all rows, which only noise fills) gets a new loop
+  across the way its error is peaked, at the error's centre of weight
+  (the middle for the smooth h^4 error of a cubic spline, a support loop
+  beside a fillet), one family a round (halving h takes the h^4 error
+  down 16 times), never a span under the mesh's own edge or `tolerance`.
+  Then every loop the search laid is tried without and dropped if no face
+  fails: the early rounds split on fits far from the form.
+Route "quad_cage" (anything else, said in `cage.report["fallback"]`):
+subd.quad_cage at the face count the h^4 law gives from measured fits
+(error ~ faces^-2; a face's RMS to its max by the profile u^2 (1 - u)^2),
+star points cancelled by subdcoarse.simplify. Not symmetric, no lines.
+
+What the cage declares (attributes on the returned subd.Cage):
+- `cage.mirror`: (n,) int, for each vertex the index of its image in the
+  FIRST plane of `cage.mirrors` (itself on the plane); None without;
+- `cage.mirrors`: [{"point", "normal", "index"}], every plane the cage is
+  exactly symmetric about, the caller's planes first in the caller's
+  order (a form of revolution: the two planes through the axis the cage
+  is laid on and the two diagonal ones);
+- `cage.report`: route, quads, stars, knots, sigma (the per-side lump RMS
+  the group scatter reads), formError (estimated RMS form error, mm),
+  worstFace, converged, unaligned (indices of lines no loop runs along),
+  flats, loopAxis, seconds, fallback (why the box route was left).
+
+Checked against benchmarks.generated at pitch 1.0 (tests/
+test_sparsecage.py; mouse, bottle, remote x mild, typical, rough x seeds
+0, 1): distance of the limit surface to the clean truth, quads and star
+points against subd.surface_mesh and subd.quad_cage. Assumed: one cube is
+enough (no handles, the diagonals see the form); a line is "along" a cube
+edge when it is nearer to it than to the middle of the faces beside it;
+the star points sit half way into a flat.
+"""
+import itertools
+import time
+
+import numpy as np
+
+from . import subd
+
+__all__ = ["sparse_cage"]
+
+CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
+PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
+
+
+class _NoLayout(Exception):
+    """The box route does not apply to this mesh (reason in the message)."""
+
+
+def _get(o, k, default=None):
+    return o.get(k, default) if isinstance(o, dict) else getattr(o, k, default)
+
+
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / max(float(np.linalg.norm(v)), 1e-300)
+
+
+# ------------------------------------------------------------------ frame and group
+
+def _frame(mesh, symmetry):
+    """Frame axes (rows of A), origin, and the generators of the symmetry
+    group as signed permutations of the frame axes: [(perm, signs)] with
+    x'[perm[a]] = signs[a] x[a]."""
+    V = np.asarray(mesh.vertices, float)
+    syms = list(symmetry or [])
+    axes = [s for s in syms if _get(s, "kind") == "axis"]
+    mirrors = [s for s in syms if _get(s, "kind") == "mirror"]
+    c = V.mean(0)
+    cov = np.cov((V - c).T)
+    gens = []
+    flip = lambda a: ((0, 1, 2), tuple(-1 if k == a else 1 for k in range(3)))      # noqa: E731
+    if axes:
+        e2 = _unit(_get(axes[0], "normal"))
+        o = np.asarray(_get(axes[0], "point"), float)
+        e0 = None
+        for m in mirrors:
+            n = _unit(_get(m, "normal"))
+            if abs(n @ e2) < 0.02:
+                e0 = _unit(n - (n @ e2) * e2)
+                break
+        if e0 is None:
+            w, U = np.linalg.eigh(cov)
+            k = int(np.argmin(np.abs(U.T @ e2)))
+            e0 = _unit(U[:, k] - (U[:, k] @ e2) * e2)
+        A = np.stack([e0, np.cross(e2, e0), e2])
+        gens = [flip(0), flip(1), ((1, 0, 2), (1, 1, 1))]
+        if any(abs(_unit(_get(m, "normal")) @ e2) > 0.9998 for m in mirrors):
+            gens.append(flip(2))
+        o = o + ((0.5 * (V.min(0) + V.max(0)) - o) @ e2) * e2 if not gens[-1][1][2] < 0 else o
+        return A, o, gens
+    E, planes = [], []
+    for m in mirrors:
+        n = _unit(_get(m, "normal"))
+        if all(abs(n @ e) < 0.02 for e in E) and len(E) < 3:
+            for e in E:
+                n = _unit(n - (n @ e) * e)
+            E.append(n)
+            planes.append(np.asarray(_get(m, "point"), float))
+    k = len(E)
+    if k < 3:
+        # the rest: principal axes of the vertices in the complement
+        Pm = np.eye(3) - sum(np.outer(e, e) for e in E) if E else np.eye(3)
+        w, U = np.linalg.eigh(Pm @ cov @ Pm)
+        for j in np.argsort(-w)[:3 - k]:
+            n = U[:, j]
+            for e in E:
+                n = n - (n @ e) * e
+            E.append(_unit(n))
+    A = np.stack(E)
+    if np.linalg.det(A) < 0:
+        A[2] = -A[2]
+    F = V @ A.T
+    o = 0.5 * (F.min(0) + F.max(0))
+    for a in range(k):
+        o[a] = planes[a] @ A[a]
+    return A, o @ A, [flip(a) for a in range(k)]
+
+
+def _closure(gens):
+    """All elements of the group the generators make."""
+    def mul(g, h):          # g after h
+        (pg, sg), (ph, sh) = g, h
+        return tuple(pg[ph[a]] for a in range(3)), tuple(sh[a] * sg[ph[a]] for a in range(3))
+    G = {((0, 1, 2), (1, 1, 1))}
+    grew = True
+    while grew:
+        grew = False
+        for g in list(G):
+            for h in gens:
+                x = mul(h, g)
+                if x not in G:
+                    G.add(x)
+                    grew = True
+    return sorted(G)
+
+
+def _matrix(g):
+    perm, sg = g
+    M = np.zeros((3, 3))
+    for a in range(3):
+        M[perm[a], a] = sg[a]
+    return M
+
+
+def _corner_image(g, s):
+    perm, sg = g
+    out = [0, 0, 0]
+    for a in range(3):
+        out[perm[a]] = sg[a] * s[a]
+    return tuple(out)
+
+
+def _edge_image(g, e):
+    """Image of cube edge e = (axis a, sign on a+1, sign on a+2) and
+    whether it runs the other way."""
+    perm, sg = g
+    a, sb, sc = e
+    s = [0, 0, 0]
+    s[(a + 1) % 3], s[(a + 2) % 3] = sb, sc
+    t = _corner_image(g, s)
+    a2 = perm[a]
+    return (a2, t[(a2 + 1) % 3], t[(a2 + 2) % 3]), sg[a] < 0
+
+
+# ------------------------------------------------------------------ corners and edges on the mesh
+
+def _resample(P, n=CURVE):
+    d = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    if d[-1] <= 0:
+        return np.repeat(P[:1], n, axis=0)
+    t = np.linspace(0, d[-1], n)
+    return np.stack([np.interp(t, d, P[:, k]) for k in range(3)], 1)
+
+
+def _section_path(mesh, c0, c1, d_mid, n=CURVE):
+    """The mesh's section by the plane through c0, c1 and direction d_mid,
+    from c0 to c1 the short way."""
+    import trimesh
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+
+    m = np.cross(c1 - c0, d_mid)
+    if np.linalg.norm(m) < 1e-9 * max(np.linalg.norm(c1 - c0), 1e-300):
+        raise _NoLayout("two star points in line with their edge's direction")
+    seg = trimesh.intersections.mesh_plane(mesh, _unit(m), 0.5 * (c0 + c1))
+    if len(seg) < 2:
+        raise _NoLayout("empty section between two star points")
+    P = seg.reshape(-1, 3)
+    scale = float(np.linalg.norm(mesh.extents))
+    key = np.round(P / (1e-9 * scale)).astype(np.int64)
+    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel()
+    N = P[first]
+    a, b = inv[0::2], inv[1::2]
+    w = np.linalg.norm(N[a] - N[b], axis=1) + 1e-12 * scale
+    n = len(N)
+    Gm = coo_matrix((np.r_[w, w], (np.r_[a, b], np.r_[b, a])), (n, n)).tocsr()
+    tree = cKDTree(N)
+    i0, i1 = int(tree.query(c0)[1]), int(tree.query(c1)[1])
+    dist, pred = dijkstra(Gm, indices=i0, return_predecessors=True)
+    if not np.isfinite(dist[i1]):
+        raise _NoLayout("two star points are not on one section curve")
+    path = [i1]
+    while path[-1] != i0:
+        path.append(int(pred[path[-1]]))
+    Pp = N[path[::-1]]
+    return _resample(np.concatenate([c0[None], Pp, c1[None]]), n)
+
+
+def _support(V, d, tol):
+    """The support point of direction d, to within `tol`: the centroid of
+    the vertices within `tol` of the support plane."""
+    h = V @ d
+    return V[h >= h.max() - tol].mean(0)
+
+
+def _line_points(lines, A, o, step):
+    """Feature lines in frame coordinates, densified to `step`: [(points, kind, radius)]."""
+    out = []
+    for ln in lines or []:
+        P = (np.asarray(_get(ln, "points"), float).reshape(-1, 3) - o) @ A.T
+        if len(P) < 2:
+            continue
+        if _get(ln, "closed", False):
+            P = np.concatenate([P, P[:1]])
+        d = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        t = np.linspace(0, d[-1], max(2, int(np.ceil(d[-1] / step)) + 1))
+        out.append((np.stack([np.interp(t, d, P[:, k]) for k in range(3)], 1), _get(ln, "kind", "ridge"),
+                    float(_get(ln, "radius", 0.0) or 0.0)))
+    return out
+
+
+def _plateau(mesh, a, side, tol):
+    """The flat the form shows along frame axis a (side +1 / -1): the
+    2 tol band of height holding the most projected area. Returns (its
+    share of the silhouette, its projected area, face mask, level)."""
+    fn = np.asarray(mesh.face_normals, float)[:, a] * side
+    w = np.asarray(mesh.area_faces, float) * np.maximum(fn, 0.0)
+    h = np.asarray(mesh.triangles_center, float)[:, a] * side
+    o = np.argsort(h)
+    hs, cw = h[o], np.r_[0.0, np.cumsum(w[o])]
+    j = np.searchsorted(hs, hs + 2.0 * tol, side="right")
+    got = cw[j] - cw[np.arange(len(hs))]
+    k = int(np.argmax(got))
+    mask = (h >= hs[k]) & (h <= hs[k] + 2.0 * tol) & (fn > 0)
+    return float(got[k] / max(w.sum(), 1e-300)), float(got[k]), mask, float(hs[k] + tol) * side
+
+
+def _layout(mesh, G, tol, lines, min_len):
+    """The cube laid on the mesh (frame coordinates), symmetric under the
+    group: the loop axis a, the eight corners, the twelve edge curves
+    (uniform in the loop parameter), the knots every lattice must keep
+    (loops on feature lines and on the rims of flats) and which of them
+    are creases, which cube edges are creases, which lines no loop runs
+    along, which sides are flats."""
+    from scipy.spatial import cKDTree
+
+    V = np.asarray(mesh.vertices, float)
+    edge = subd._edge_for(mesh)
+    signs = list(itertools.product((-1, 1), repeat=3))
+    # the loop axis: the one whose two ends show the most flat. A flat that
+    # holds the face the Gauss map lays there at half its size (a quarter
+    # of its area) takes the star points off its rim, where the form turns
+    # hardest, into the flat, where any star point is curvature continuous
+    plat = {(a, sd): _plateau(mesh, a, sd, tol) for a in range(3) for sd in (-1, 1)}
+    a = max(range(3), key=lambda k: plat[(k, -1)][1] + plat[(k, 1)][1])
+    b, c = (a + 1) % 3, (a + 2) % 3
+    X = np.asarray(mesh.triangles_center, float)
+    gauss = {s: _support(V, _unit(s), tol) for s in signs}
+    cap = {}
+    for sd in (-1, 1):
+        # the face the Gauss map would lay there, as a quadrilateral
+        q = [gauss[tuple(np.roll([sd, sb, sc], a))] for sb, sc in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        quad = 0.5 * abs(float(np.cross(q[2] - q[0], q[3] - q[1])[a]))
+        cap[sd] = plat[(a, sd)][1] >= 0.25 * quad
+    corners, out = {}, {}
+    for s in signs:
+        if cap[s[a]]:
+            _, _, mask, _ = plat[(a, s[a])]
+            P = X[mask]
+            w = np.asarray(mesh.area_faces, float)[mask]
+            cen = (P * w[:, None]).sum(0) / w.sum()
+            d = np.zeros(3)
+            d[b], d[c] = s[b], s[c]
+            out[s] = _support(P, _unit(d), tol) - cen
+            p = cen + 0.5 * out[s]
+        else:
+            p = gauss[s]
+        corners[s] = subd._closest(mesh, p[None], edge)[0][0]
+    edges = [(k, sb, sc) for k in range(3) for sb in (-1, 1) for sc in (-1, 1)]
+
+    def ends(e):
+        k, sb, sc = e
+        s = [0, 0, 0]
+        s[(k + 1) % 3], s[(k + 2) % 3] = sb, sc
+        lo, hi = list(s), list(s)
+        lo[k], hi[k] = -1, 1
+        return tuple(lo), tuple(hi), _unit(s)
+
+    for s in signs:
+        if s not in out:
+            out[s] = corners[s] - np.mean([corners[t] for t in signs if t[a] == s[a]], axis=0)
+    dense = 4 * (CURVE - 1) + 1
+    curves = {}
+    for e in edges:
+        lo, hi, d = ends(e)
+        if e[0] == a:
+            # over the rim where the flat's own diagonal meets it
+            d = out[lo] + out[hi]
+            d[a] = 0.0
+        curves[e] = _section_path(mesh, corners[lo], corners[hi], d, dense)
+
+    def reach(e):
+        k, sb, sc = e
+        return 0.25 * min(float(np.linalg.norm(curves[e] - curves[(k, -sb, sc)], axis=1).mean()),
+                          float(np.linalg.norm(curves[e] - curves[(k, sb, -sc)], axis=1).mean()))
+    sharp = {e: False for e in edges}
+    used = [False] * len(lines)
+    trees = [cKDTree(P) for P, _, _ in lines]
+    # loops round the axis: where the four edges along a cross a line, or
+    # leave a flat (its rim), every lattice keeps a knot, at the same
+    # parameter on all four
+    ae = [e for e in edges if e[0] == a]
+    arc = {e: np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(curves[e], axis=0), axis=1))] for e in ae}
+    marks = {}                                   # id -> {edge: arc fraction}
+    for e in ae:
+        C, L = curves[e], arc[e][-1]
+        for sd in (-1, 1):
+            if cap[sd]:
+                lvl = plat[(a, sd)][3]
+                on = np.flatnonzero(np.abs(C[:, a] - lvl) <= tol)
+                half = on[on < len(C) // 2] if sd < 0 else on[on >= len(C) // 2]
+                if not len(half):
+                    continue
+                i = int(half.max() if sd < 0 else half.min())
+                marks.setdefault(("rim", sd), {})[e] = arc[e][i] / L
+        for li, (P, kind, rad) in enumerate(lines):
+            # a closed line that winds once round the axis crosses every
+            # edge along it: at its nearest approach
+            th = np.unwrap(np.arctan2(P[:, c], P[:, b]))
+            if abs(abs(th[-1] - th[0]) - 2 * np.pi) > 1.0 or np.linalg.norm(P[-1] - P[0]) > 2.0 * min_len:
+                continue
+            d, _ = trees[li].query(C)
+            i = int(np.argmin(d))
+            if 0 < i < len(C) - 1:
+                marks.setdefault(("line", li), {})[e] = arc[e][i] / L
+    Lmean = float(np.mean([arc[e][-1] for e in ae]))
+    marks = {k: v for k, v in marks.items() if len(v) == 4}
+    mean = {k: float(np.mean(list(v.values()))) for k, v in marks.items()}
+    keep = []
+    for k in sorted(marks, key=lambda k: (k[0] != "line", mean[k])):      # lines first: a rim beside one is that line
+        if all(abs(mean[k] - mean[j]) * Lmean >= max(min_len, lines[j[1]][2] if j[0] == "line" else 0.0) for j in keep) \
+                and min_len <= mean[k] * Lmean <= Lmean - min_len:
+            keep.append(k)
+    keep.sort(key=lambda k: mean[k])
+    T = [mean[k] for k in keep]
+    crease_T = [k[0] == "line" and lines[k[1]][1] == "crease" for k in keep]
+    for k in keep:
+        if k[0] == "line":
+            used[k[1]] = True
+    for e in ae:
+        # the parameter: piecewise linear in arc length, the marks at their shared values
+        xs = np.r_[0.0, T, 1.0]
+        ys = np.r_[0.0, [marks[k][e] for k in keep], 1.0] * arc[e][-1]
+        t = np.interp(np.linspace(0, 1, CURVE), xs, ys)
+        curves[e] = np.stack([np.interp(t, arc[e], curves[e][:, j]) for j in range(3)], 1)
+    for e in edges:
+        if e[0] != a:
+            curves[e] = _resample(curves[e])
+    # a cube edge with a line along it (nearer than the middle of the faces beside it) lies on the line
+    if lines:
+        R = {e: reach(e) for e in edges}
+        hits = {}
+        for e in edges:
+            best = None
+            for li, (P, kind, rad) in enumerate(lines):
+                d, j = trees[li].query(curves[e])
+                near = d < R[e]
+                if near.mean() >= 0.5 and (best is None or d[near].mean() < best[0]):
+                    best = (float(d[near].mean()), li, near, P[j])
+            if best is not None:
+                hits[e] = best
+        for s in signs:
+            cand = []
+            for e, (_, li, near, Q) in hits.items():
+                lo, hi, _ = ends(e)
+                if s == lo and near[0]:
+                    cand.append(Q[0])
+                if s == hi and near[-1]:
+                    cand.append(Q[-1])
+            if cand:
+                corners[s] = np.mean(cand, axis=0)
+        for e, (_, li, near, Q) in hits.items():
+            C = curves[e].copy()
+            C[near] = Q[near]
+            curves[e] = C
+            sharp[e] = lines[li][1] == "crease"
+            used[li] = True
+    unaligned = [i for i, u in enumerate(used) if not u]
+    # the group's average: corner s from its images, a curve from its images
+    Gm = {g: _matrix(g) for g in G}
+    c2 = {s: np.mean([Gm[g].T @ corners[_corner_image(g, s)] for g in G], axis=0) for s in signs}
+    cv2, sh2 = {}, {}
+    for e in edges:
+        acc = []
+        any_sharp = False
+        for g in G:
+            e2, rev = _edge_image(g, e)
+            C = curves[e2][::-1] if rev else curves[e2]
+            acc.append(C @ Gm[g])          # rows: G^T y
+            any_sharp |= sharp[e2]
+        C = np.mean(acc, axis=0)
+        lo, hi, _ = ends(e)
+        # ends on the corners: the offset blended out along the curve
+        t = np.linspace(0, 1, len(C))[:, None]
+        cv2[e] = C + (1 - t) * (c2[lo] - C[0]) + t * (c2[hi] - C[-1])
+        sh2[e] = any_sharp
+    return dict(axis=a, corners=c2, curves=cv2, edge_sharp=sh2, unaligned=unaligned, knots=T, knot_crease=crease_T,
+                caps=[sd for sd in (-1, 1) if cap[sd]])
+
+
+# ------------------------------------------------------------------ the lattice
+
+def on_curve_arr(C, t):
+    x = float(t) * (len(C) - 1)
+    i = min(max(int(np.floor(x)), 0), len(C) - 2)
+    return C[i] * (1 - (x - i)) + C[i + 1] * (x - i)
+
+
+class _Box:
+    """A box lattice with knots t[a] (0..1 along each frame axis): the
+    vertices on its boundary, the quads, each quad's place (chart, the
+    families its u and v run along, its span in each)."""
+
+    def __init__(self, knots):
+        self.t = [np.asarray(k, float) for k in knots]
+        n = self.n = [len(k) - 1 for k in self.t]
+        idx = -np.ones((n[0] + 1, n[1] + 1, n[2] + 1), np.int64)
+        on = np.zeros_like(idx, bool)
+        on[[0, -1], :, :] = on[:, [0, -1], :] = on[:, :, [0, -1]] = True
+        idx[on] = np.arange(int(on.sum()))
+        self.idx = idx
+        self.ijk = np.argwhere(on)
+        Q, fam, span = [], [], []
+        for a in range(3):
+            b, c = (a + 1) % 3, (a + 2) % 3
+            for side in (0, 1):
+                for i in range(n[b]):
+                    for j in range(n[c]):
+                        def at(di, dj):
+                            x = [0, 0, 0]
+                            x[a], x[b], x[c] = side * n[a], i + di, j + dj
+                            return idx[tuple(x)]
+                        if side:
+                            Q.append([at(0, 0), at(1, 0), at(1, 1), at(0, 1)])
+                            fam.append((b, c))
+                            span.append((i, j))
+                        else:
+                            Q.append([at(0, 0), at(0, 1), at(1, 1), at(1, 0)])
+                            fam.append((c, b))
+                            span.append((j, i))
+        self.Q = np.asarray(Q, np.int64)
+        self.fam = np.asarray(fam, np.int64)
+        self.span = np.asarray(span, np.int64)
+
+    def image(self, g):
+        """Vertex index of each vertex's image under g."""
+        perm, sg = g
+        out = np.zeros_like(self.ijk)
+        for a in range(3):
+            out[:, perm[a]] = self.n[a] - self.ijk[:, a] if sg[a] < 0 else self.ijk[:, a]
+        return self.idx[out[:, 0], out[:, 1], out[:, 2]]
+
+    def positions(self, mesh, curves, axis, cache=None):
+        """Vertices on the mesh: the two faces across `axis` by a Coons
+        blend of their edge curves set on the mesh; round the axis each
+        loop is the mesh's section between the points it has on the four
+        edge curves along the axis (parallels on a form of revolution)."""
+        def on_curve(e, t):
+            C = curves[e]
+            x = np.atleast_1d(np.asarray(t, float)) * (len(C) - 1)
+            i = np.clip(np.floor(x).astype(int), 0, len(C) - 2)
+            f = (x - i)[:, None]
+            return C[i] * (1 - f) + C[i + 1] * f
+        n = self.n
+        edge = subd._edge_for(mesh)
+        cache = {} if cache is None else cache
+        P = np.full((len(self.ijk), 3), np.nan)
+        a = axis
+        b, c = (a + 1) % 3, (a + 2) % 3
+        inner = np.zeros(len(P), bool)
+        for side in (-1, 1):
+            sel = np.flatnonzero(self.ijk[:, a] == (n[a] if side > 0 else 0))
+            u, v = self.t[b][self.ijk[sel, b]], self.t[c][self.ijk[sel, c]]
+            # edges along b at c = -/+ : (b, sign on c, sign on a); along c at b = -/+ : (c, sign on a, sign on b)
+            B0, B1 = on_curve((b, -1, side), u), on_curve((b, 1, side), u)
+            C0, C1 = on_curve((c, side, -1), v), on_curve((c, side, 1), v)
+            k00, k10 = curves[(b, -1, side)][0], curves[(b, -1, side)][-1]
+            k01, k11 = curves[(b, 1, side)][0], curves[(b, 1, side)][-1]
+            U, W = u[:, None], v[:, None]
+            P[sel] = ((1 - W) * B0 + W * B1 + (1 - U) * C0 + U * C1
+                      - ((1 - U) * (1 - W) * k00 + U * (1 - W) * k10 + (1 - U) * W * k01 + U * W * k11))
+            ins = (self.ijk[sel, b] > 0) & (self.ijk[sel, b] < n[b]) & (self.ijk[sel, c] > 0) & (self.ijk[sel, c] < n[c])
+            inner[sel[ins]] = True
+        if inner.any():
+            P[inner] = subd._closest(mesh, P[inner], edge)[0]
+        x = [0, 0, 0]
+        for k in range(1, n[a]):
+            tk = float(self.t[a][k])
+            x[a] = k
+            # the four sides: (free family f, fixed family h at side sh)
+            for f, h in ((c, b), (b, c)):
+                for sh in (-1, 1):
+                    def akey(sf):
+                        s = [0, 0, 0]
+                        s[f], s[h] = sf, sh
+                        return (a, s[b], s[c])
+                    key = (round(tk, 9), f, sh)
+                    if key not in cache:
+                        p1, p2 = on_curve(akey(-1), tk)[0], on_curve(akey(1), tk)[0]
+                        nn = subd._closest(mesh, np.stack([p1, p2]), edge)[1].sum(0)
+                        if np.linalg.norm(np.cross(p2 - p1, nn)) < 1e-6 * np.linalg.norm(p2 - p1) * max(np.linalg.norm(nn), 1e-300):
+                            nn = np.eye(3)[h] * sh
+                        cache[key] = _section_path(mesh, p1, p2, nn)
+                    x[h] = n[h] if sh > 0 else 0
+                    for j in range(n[f] + 1):
+                        x[f] = j
+                        P[self.idx[tuple(x)]] = on_curve_arr(cache[key], self.t[f][j])
+        if np.isnan(P).any():
+            raise RuntimeError("lattice vertex without a position")
+        return P
+
+    def loop_sharp(self, axis, ks):
+        """Vertex pairs of the loops round `axis` at knot indices ks."""
+        a = axis
+        b, c = (a + 1) % 3, (a + 2) % 3
+        n = self.n
+        out = []
+        x = [0, 0, 0]
+        for k in ks:
+            x[a] = k
+            for f, h in ((c, b), (b, c)):
+                for sh in (0, n[h]):
+                    x[h] = sh
+                    for j in range(n[f]):
+                        x[f] = j
+                        p = self.idx[tuple(x)]
+                        x[f] = j + 1
+                        out.append((p, self.idx[tuple(x)]))
+        return np.asarray(out, np.int64).reshape(-1, 2)
+
+    def sharp(self, edge_sharp):
+        """Vertex pairs of the cage edges on the cube edges tagged sharp."""
+        out = []
+        n = self.n
+        for (a, sb, sc), on in edge_sharp.items():
+            if not on:
+                continue
+            b, c = (a + 1) % 3, (a + 2) % 3
+            x = [0, 0, 0]
+            x[b], x[c] = (n[b] if sb > 0 else 0), (n[c] if sc > 0 else 0)
+            for i in range(n[a]):
+                x[a] = i
+                p = self.idx[tuple(x)]
+                x[a] = i + 1
+                out.append((p, self.idx[tuple(x)]))
+        return np.asarray(out, np.int64).reshape(-1, 2)
+
+
+def _sym_knots(knots, G):
+    """The knots closed under the group (a family's knots mirrored, or
+    shared with the family it is swapped with)."""
+    out = [set() for _ in range(3)]
+    for perm, sg in G:
+        for a in range(3):
+            t = np.asarray(knots[a], float)
+            out[perm[a]].update(np.round(1 - t if sg[a] < 0 else t, 12).tolist())
+    res = []
+    for a in range(3):
+        t = np.array(sorted(out[a]))
+        res.append(t[np.r_[True, np.diff(t) > 1e-9]] if len(t) else t)
+    return res
+
+
+def _symmetrize(C, box, G):
+    """Control points averaged over the group, then every vertex set to the
+    exact image of its orbit's first one."""
+    Gm = [_matrix(g) for g in G]
+    img = [box.image(g) for g in G]
+    S = np.mean([C[im] @ M for im, M in zip(img, Gm)], axis=0)      # rows: G^T C[image]
+    rep = np.min(np.stack(img), axis=0)           # the orbit's lowest index
+    out = S.copy()
+    for im, M in zip(img, Gm):
+        # vertex im[v] is the image of v: where v is its orbit's first, set the image from it
+        first = rep == np.arange(len(C))
+        out[im[first]] = S[first] @ M.T
+    # a vertex on a mirror plane is its own image: exactly on the plane
+    for im, M in zip(img, Gm):
+        fixed = im == np.arange(len(C))
+        out[fixed] = 0.5 * (out[fixed] + out[fixed] @ M.T)
+    return out
+
+
+# ------------------------------------------------------------------ the measured form error
+
+def _form_error(H, C, mesh, G, sigma):
+    """At every fine limit point: the signed residual's mean over the
+    group and the unbiased estimate of the squared form error (mean^2 -
+    scatter^2 / g; r^2 - sigma^2 with no group). Also the lump RMS the
+    scatter reads."""
+    from scipy.spatial import cKDTree
+
+    P = H.M @ C
+    q, nq = subd._closest(mesh, P, subd._edge_for(mesh))
+    r = np.einsum("ij,ij->i", P - q, nq)
+    far = np.linalg.norm(P - q, axis=1)
+    r = np.where(np.abs(r) < 0.5 * far, np.sign(r + 1e-300) * far, r)     # off an edge: the distance itself
+    if len(G) == 1:
+        return r, r ** 2 - float(sigma or 0.0) ** 2, float(sigma or 0.0)
+    tree = cKDTree(P)
+    R = np.stack([r[tree.query(P @ _matrix(g).T)[1]] for g in G])
+    m = R.mean(0)
+    s2 = R.var(0, ddof=1)
+    return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
+
+
+def _refine(box, H, b2, tol, G, lengths, min_len):
+    """New knots where the form error fails `tol`: {family: [t]} and the
+    number of failing faces, the worst face's estimate."""
+    g = H.G                                   # (faces, s+1, s+1)
+    B = b2[g]
+    D = B.mean(axis=(1, 2))
+    # the error's profile along u (mean over v) and along v: a row of the
+    # face's grid averages the lumps along it and keeps a miss that runs
+    # along it (a fillet, a shoulder), which the face's mean would dilute
+    Bu, Bv = B.mean(axis=2), B.mean(axis=1)
+    rows = np.concatenate([Bu.ravel(), Bv.ravel()])
+    neg = rows[rows < 0]
+    se = float(np.sqrt((neg ** 2).mean())) if len(neg) else 0.0
+    fu, fv = Bu.max(axis=1), Bv.max(axis=1)
+    top = np.maximum(fu, fv)
+    fail = top > tol ** 2 + 3.0 * se
+    # and in blocks of 3 x 3 grid points: a miss shorter than a row (the
+    # tip of a nose) at the same count of points averaged
+    n3 = (g.shape[1] // 3) * 3
+    Bk = B[:, :n3, :n3].reshape(len(B), n3 // 3, 3, n3 // 3, 3).mean(axis=(2, 4)).reshape(len(B), -1)
+    negk = Bk[Bk < 0]
+    sek = float(np.sqrt((negk ** 2).mean())) if len(negk) else 0.0
+    fail |= Bk.max(axis=1) > tol ** 2 + 3.0 * sek
+    top = np.maximum(top, Bk.max(axis=1))
+    s = g.shape[1] - 1
+    x = np.arange(s + 1) / s
+    acc = {}
+    score = [0.0, 0.0, 0.0]
+
+    def room(a, i):
+        return (box.t[a][i + 1] - box.t[a][i]) * lengths[a] >= 2.0 * min_len
+
+    def vote(a, i, prof, top_):
+        w = np.maximum(prof, 0.0)
+        w0, w1 = float(w.sum()), float((w * x).sum())
+        # the orbit's first span carries the weights of all its images
+        best = None
+        for perm, sg in G:
+            cand = (perm[a], box.n[a] - 1 - i if sg[a] < 0 else i, sg[a] < 0)
+            if best is None or cand[:2] < best[:2]:
+                best = cand
+        a2, i2, flip = best
+        rec = acc.setdefault((a2, i2), [0.0, 0.0])
+        score[a2] = max(score[a2], float(top_))
+        rec[0] += w0
+        rec[1] += (w0 - w1) if flip else w1
+    for f in np.flatnonzero(fail):
+        along_u = fu[f] >= fv[f]
+        a, i = int(box.fam[f, 0 if along_u else 1]), int(box.span[f, 0 if along_u else 1])
+        if not room(a, i):
+            # no room for a loop that way: the other way, if there is
+            along_u = not along_u
+            a, i = int(box.fam[f, 0 if along_u else 1]), int(box.span[f, 0 if along_u else 1])
+            if not room(a, i):
+                continue
+        vote(a, i, Bu[f] if along_u else Bv[f], top[f])
+    # a strip of faces between two loops, its rows averaged round the form:
+    # a miss that runs along the loops (a fillet, a shoulder) shows there
+    # under a noise smaller by the square root of the faces in the strip
+    strips = 0
+    for a in range(3):
+        for i in range(box.n[a]):
+            pu = Bu[(box.fam[:, 0] == a) & (box.span[:, 0] == i)]
+            pv = Bv[(box.fam[:, 1] == a) & (box.span[:, 1] == i)]
+            prof = np.concatenate([pu, pv])
+            mean = prof.mean(axis=0)
+            if mean.max() > tol ** 2 + 3.0 * se / np.sqrt(len(prof)):
+                strips += 1
+                if room(a, i):
+                    vote(a, i, mean, mean.max())
+    new = {0: [], 1: [], 2: []}
+    for (a, i), (w0, w1) in acc.items():
+        t0, t1 = box.t[a][i], box.t[a][i + 1]
+        L = (t1 - t0) * lengths[a]
+        if L < 2.0 * min_len:
+            continue
+        phi = w1 / w0 if w0 > 0 else 0.5
+        # a span its own mirror image splits in the middle
+        if any(sg[a] < 0 and perm[a] == a and box.n[a] - 1 - i == i for perm, sg in G):
+            phi = 0.5
+        lo = min_len / L
+        new[a].append(float(t0 + np.clip(phi, lo, 1 - lo) * (t1 - t0)))
+    return new, int(fail.sum()) + strips, float(np.sqrt(max(top.max(), 0.0))), float(np.sqrt(max(D.mean(), 0.0))), score
+
+
+# ------------------------------------------------------------------ routes
+
+def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
+    import trimesh
+
+    if mesh.euler_number != 2 or not mesh.is_watertight:
+        raise _NoLayout(f"not a closed genus-0 mesh (Euler number {mesh.euler_number})")
+    A, o, gens = _frame(mesh, symmetry)
+    G = _closure(gens)
+    mf = trimesh.Trimesh((np.asarray(mesh.vertices, float) - o) @ A.T, np.asarray(mesh.faces), process=False)
+    step = float(np.median(mf.edges_unique_length))
+    fl = _line_points(lines, A, o, step)
+    min_len = max(tol, step)
+    lay = _layout(mf, G, tol, fl, min_len)
+    curves, edge_sharp, unaligned, axis = lay["curves"], lay["edge_sharp"], lay["unaligned"], lay["axis"]
+    lengths = [float(np.mean([np.linalg.norm(np.diff(curves[e], axis=0), axis=1).sum()
+                              for e in curves if e[0] == a])) for a in range(3)]
+    mirrored = [any(sg[a] < 0 and perm[a] == a for perm, sg in G) for a in range(3)]
+    start = _sym_knots([np.r_[0.0, 1.0, [0.5] if mirrored[a] else [], lay["knots"] if a == axis else []]
+                        for a in range(3)], G)
+    crease_t = _sym_knots([np.asarray([t for t, cr in zip(lay["knots"], lay["knot_crease"]) if cr]) if a == axis
+                           else np.zeros(0) for a in range(3)], G)[axis] if any(lay["knot_crease"]) else np.zeros(0)
+    data = subd._samples(mf, 60_000)
+    cache = {}
+
+    def sharp_of(box):
+        ks = [int(np.argmin(np.abs(box.t[axis] - t))) for t in crease_t]
+        return np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
+
+    def measure(knots):
+        box = _Box(knots)
+        cage = subd.Cage(box.positions(mf, curves, axis, cache), box.Q, sharp=sharp_of(box))
+        cage, H = subd.fit_cage(cage, mf, data=data, settle=0.05 * tol)
+        C = _symmetrize(cage.V, box, G)
+        m, b2, sg = _form_error(H, C, mf, G, sigma)
+        new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
+        return (box, C, sg, worst, mean, failing, int(H.folds)), new, score
+
+    # the search starts with a loop in the middle of every family; only `start` has to stay
+    knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
+    best = None
+    for rnd in range(max_rounds):
+        best, new, score = measure(knots)
+        box, failing = best[0], best[5]
+        if progress:
+            progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
+                     f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
+        if not failing or not any(new.values()):
+            break
+        # one family a round, the one whose faces miss by most: a fit this
+        # far off says little about the other directions yet
+        a = max((a for a in range(3) if new[a]), key=lambda a: score[a])
+        knots = _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
+    # fewest: every loop the search laid is tried without (the early rounds
+    # split on fits far from the form), the first laid first
+    if not best[5] and not best[6]:
+        tried = set()
+        while True:
+            box = best[0]
+            cand = [(a, float(t)) for a in range(3) for t in box.t[a]
+                    if not np.isclose(start[a], t).any() and (a, round(float(t), 9)) not in tried]
+            if not cand:
+                break
+            a, t = cand[0]
+            orbit = _sym_knots([[t] if k == a else [] for k in range(3)], G)
+            for k in range(3):
+                tried.update((k, round(float(x), 9)) for x in orbit[k])
+            less = [np.array([x for x in box.t[k] if not np.isclose(orbit[k], x).any()]) for k in range(3)]
+            trial, _, _ = measure(less)
+            if progress:
+                progress(f"sparse cage without loop {a}@{t:.3f}: {len(trial[0].Q)} quads, {trial[5]} faces or strips over")
+            if not trial[5] and not trial[6]:
+                best = trial
+    box, C, sg, worst, mean, failing, folds = best
+    if folds:
+        raise _NoLayout(f"the fitted surface folds ({folds} places)")
+    Vw = C @ A + o
+    cage = subd.Cage(Vw, box.Q, sharp=sharp_of(box))
+    planes = []
+    for g in G:
+        perm, sgn = g
+        Mg = _matrix(g)
+        if np.linalg.det(Mg) < 0 and np.allclose(Mg @ Mg, np.eye(3)):
+            w, U = np.linalg.eigh(Mg)
+            if (w < 0).sum() == 1:              # a reflection in a plane
+                planes.append(dict(point=o.copy(), normal=_unit(U[:, 0] @ A), index=box.image(g)))
+    # the planes the caller gave first, in the caller's order
+    given = [_unit(_get(s, "normal")) for s in (symmetry or []) if _get(s, "kind") == "mirror"]
+    planes.sort(key=lambda p: min([i for i, n in enumerate(given) if abs(n @ p["normal"]) > 0.9998] or [len(given)]))
+    for p in planes:
+        # exact in world coordinates too: each pair set from its first vertex
+        n, idx = p["normal"], p["index"]
+        Vw = cage.V
+        first = idx > np.arange(len(Vw))
+        Vw[idx[first]] = Vw[first] - 2.0 * ((Vw[first] - p["point"]) @ n)[:, None] * n
+        on = idx == np.arange(len(Vw))
+        Vw[on] -= ((Vw[on] - p["point"]) @ n)[:, None] * n
+    cage.mirrors = planes
+    cage.mirror = planes[0]["index"] if planes else None
+    report.update(route="box", knots=[np.round(k, 6).tolist() for k in box.t], sigma=sg, formError=mean,
+                  worstFace=worst, facesOver=failing, converged=not failing, unaligned=unaligned,
+                  creaseEdges=int(cage.crease.sum()), loopAxis=A[axis].tolist(), flats=lay['caps'], frame=A.tolist(), origin=o.tolist(), group=len(G))
+    return cage
+
+
+def _quad_route(mesh, tol, sigma, report, progress):
+    """subd.quad_cage at the face count the h^4 law gives from one measured
+    fit (error ~ h^4 ~ faces^-2), star points cancelled."""
+    from .subdcoarse import simplify
+
+    ext = float(np.linalg.norm(mesh.extents))
+    n = max(24, int(mesh.area / (ext / 8.0) ** 2))          # a first guess, only to be measured
+    data = subd._samples(mesh, 60_000)
+    cage = None
+    for rnd in range(4):
+        c0 = subd.quad_cage(mesh, n)
+        try:
+            V, Q, _, _ = simplify(c0.V, c0.Q)
+            c0 = subd.Cage(V, Q)
+        except Exception:
+            pass
+        c0, H = subd.fit_cage(c0, mesh, data=data)
+        r, b2, _ = _form_error(H, c0.V, mesh, [((0, 1, 2), (1, 1, 1))], sigma)
+        D = b2[H.G].mean(axis=(1, 2))
+        e = float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
+        cage = c0
+        if progress:
+            progress(f"sparse cage (quad_cage route) round {rnd}: {len(c0.Q)} quads, form error {e:.3f} mm")
+        if e <= tol:
+            break
+        n = int(np.ceil(n * np.sqrt(e / tol)))
+    cage.mirror, cage.mirrors = None, []
+    report.update(route="quad_cage", formError=e, converged=e <= tol)
+    return cage
+
+
+def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma=None, max_rounds=16, progress=None):
+    """An all-quad Catmull-Clark control cage over `mesh` (trimesh, mm)
+    with the fewest quads whose fitted limit surface carries the form
+    within `tolerance` mm (the estimated form error of every face, lumps
+    taken out by the symmetry's redundancy: see the module docstring).
+
+    `symmetry`: objects (or dicts) with kind "mirror" | "axis", point,
+    normal (the axis direction for "axis"). The cage is exactly symmetric
+    in every mirror plane given (mutually perpendicular ones), and for an
+    axis its loops are parallels and meridians, the cage symmetric in four
+    planes through the axis. `lines`: feature polylines (points, closed,
+    kind "crease" | "ridge"); the cube's edge loops are laid on the ones
+    that run along them and "crease" ones tagged sharp. `families` is
+    accepted for the pipeline's sake and not used yet. `sigma`: the lump
+    RMS (mm) when there is no symmetry to measure it from.
+
+    Returns a subd.Cage, its control points fitted to the mesh (group
+    average of a plain subd.fit_cage), with `cage.mirror` ((n,) vertex
+    index of each vertex's image in the first mirror plane, itself on the
+    plane; None without symmetry), `cage.mirrors` ([{point, normal,
+    index}], every plane of symmetry) and `cage.report` (route "box" or
+    "quad_cage" with `fallback` saying why, quads, stars, knots, sigma,
+    formError, converged, unaligned lines, seconds)."""
+    t0 = time.time()
+    report = {}
+    try:
+        cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress)
+    except _NoLayout as e:
+        report["fallback"] = str(e)
+        cage = _quad_route(mesh, float(tolerance), sigma, report, progress)
+    report.update(quads=int(len(cage.Q)), stars=int((cage.valence != 4).sum()), tolerance=float(tolerance),
+                  seconds=round(time.time() - t0, 2))
+    cage.report = report
+    return cage
