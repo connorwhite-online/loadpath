@@ -300,7 +300,7 @@ def _plateau(mesh, a, side, tol):
     return float(got[k] / max(w.sum(), 1e-300)), float(got[k]), mask, float(hs[k] + tol) * side
 
 
-def _layout(mesh, G, tol, lines, min_len):
+def _layout(mesh, G, tol, lines, min_len, axis=None):
     """The cube laid on the mesh (frame coordinates), symmetric under the
     group: the loop axis a, the eight corners, the twelve edge curves
     (uniform in the loop parameter), the knots every lattice must keep
@@ -312,12 +312,12 @@ def _layout(mesh, G, tol, lines, min_len):
     V = np.asarray(mesh.vertices, float)
     edge = subd._edge_for(mesh)
     signs = list(itertools.product((-1, 1), repeat=3))
-    # the loop axis: the one whose two ends show the most flat. A flat that
+    # the loop axis: the axis of revolution, else the one whose two ends show the most flat. A flat that
     # holds the face the Gauss map lays there at half its size (a quarter
     # of its area) takes the star points off its rim, where the form turns
     # hardest, into the flat, where any star point is curvature continuous
     plat = {(a, sd): _plateau(mesh, a, sd, tol) for a in range(3) for sd in (-1, 1)}
-    a = max(range(3), key=lambda k: plat[(k, -1)][1] + plat[(k, 1)][1])
+    a = max(range(3), key=lambda k: plat[(k, -1)][1] + plat[(k, 1)][1]) if axis is None else axis
     b, c = (a + 1) % 3, (a + 2) % 3
     X = np.asarray(mesh.triangles_center, float)
     gauss = {s: _support(V, _unit(s), tol) for s in signs}
@@ -785,6 +785,11 @@ def _refine(box, H, b2, tol, G, lengths, min_len):
 def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     import trimesh
 
+    # the form is the largest shell; the others (a generator's floating
+    # debris) are named in the report, and are form after all if one is
+    # larger than a face of the cage laid (checked below)
+    shells = sorted(mesh.split(only_watertight=False), key=lambda c: -float(c.area)) if mesh.body_count > 1 else [mesh]
+    mesh, rest = shells[0], shells[1:]
     if mesh.euler_number != 2 or not mesh.is_watertight:
         raise _NoLayout(f"not a closed genus-0 mesh (Euler number {mesh.euler_number})")
     A, o, gens = _frame(mesh, symmetry)
@@ -792,8 +797,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     mf = trimesh.Trimesh((np.asarray(mesh.vertices, float) - o) @ A.T, np.asarray(mesh.faces), process=False)
     step = float(np.median(mf.edges_unique_length))
     fl = _line_points(lines, A, o, step)
-    min_len = max(tol, step)
-    lay = _layout(mf, G, tol, fl, min_len)
+    # half the shortest span: a span is sampled at 2^LEVEL_S limit points a
+    # side, and the mesh has nothing to tell points nearer than its edges
+    min_len = max(tol, 2 ** (LEVEL_S - 1) * step)
+    lay = _layout(mf, G, tol, fl, min_len, 2 if any(_get(s, "kind") == "axis" for s in symmetry or []) else None)
     curves, edge_sharp, unaligned, axis = lay["curves"], lay["edge_sharp"], lay["unaligned"], lay["axis"]
     lengths = [float(np.mean([np.linalg.norm(np.diff(curves[e], axis=0), axis=1).sum()
                               for e in curves if e[0] == a])) for a in range(3)]
@@ -830,7 +837,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
     best = None
     for rnd in range(max_rounds):
-        best, new, score = measure(knots)
+        got, new, score = measure(knots)
+        if best is not None and (got[6] or got[4] > best[4]):
+            break                   # the fit folds over, or misses the form by more with more loops: the layout before it stands
+        best = got
         box, failing = best[0], best[5]
         if progress:
             progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
@@ -843,7 +853,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         knots = _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
     # fewest: every loop the search laid is tried without (the early rounds
     # split on fits far from the form), the first laid first
-    if not best[5] and not best[6]:
+    if not best[6]:
         tried = set()
         while True:
             box = best[0]
@@ -859,15 +869,21 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             trial, _, _ = measure(less)
             if progress:
                 progress(f"sparse cage without loop {a}@{t:.3f}: {len(trial[0].Q)} quads, {trial[5]} faces or strips over")
-            if not trial[5] and not trial[6]:
+            # (where the search ended short of tolerance: no more faces over and no more form error)
+            if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
                 best = trial
     box, C, sg, worst, mean, failing, folds = best
     if not folds:
         # the cage handed over: one fit at the level the patches are sampled at, from the search's
         cage, H = subd.fit_cage(subd.Cage(C, box.Q, sharp=sharp_of(box)), mf, data=data_for(box, subd.LEVEL), settle=0.05 * tol)
-        C, folds = _symmetrize(cage.V, box, G), int(H.folds)
+        if not H.folds:             # (if that one folds, the search's own fit stands)
+            C = _symmetrize(cage.V, box, G)
     if folds:
         raise _NoLayout(f"the fitted surface folds ({folds} places)")
+    big = [c for c in rest if float(c.area) > float(mesh.area) / len(box.Q)]
+    if big:
+        raise _NoLayout(f"{len(big)} more shells larger than a face of the cage")
+    report.update(dropped=[dict(faces=int(len(c.faces)), area=float(c.area)) for c in rest])
     Vw = C @ A + o
     cage = subd.Cage(Vw, box.Q, sharp=sharp_of(box))
     planes = []
