@@ -194,6 +194,7 @@ FINE = 8_000           # fine limit points at least on the surface a cage is sco
 SCORE = 20_000         # samples of the mesh every cage is scored at (the standard error of the score is set by the lumps' count, not by this)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
 CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
+_charts_on = False    # experiments
 _keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
@@ -352,18 +353,181 @@ def _section_path(mesh, c0, c1, d_mid, n=CURVE):
     N = P[first]
     a, b = inv[0::2], inv[1::2]
     w = np.linalg.norm(N[a] - N[b], axis=1) + 1e-12 * scale
-    n = len(N)
+    n_out, n = n, len(N)
     Gm = coo_matrix((np.r_[w, w], (np.r_[a, b], np.r_[b, a])), (n, n)).tocsr()
     tree = cKDTree(N)
     i0, i1 = int(tree.query(c0)[1]), int(tree.query(c1)[1])
     dist, pred = dijkstra(Gm, indices=i0, return_predecessors=True)
     if not np.isfinite(dist[i1]):
-        raise _NoLayout("two star points are not on one section curve")
+        # the plane cuts the form in pieces there (a wheel arch, a waist under the plane): the path on the
+        # surface that leaves the plane least
+        V = np.asarray(mesh.vertices, float)
+        E, _, tree = _graph(mesh)
+        h = np.abs((V - 0.5 * (c0 + c1)) @ _unit(m))
+        Pp = V[_slab_path(mesh, int(tree.query(c0)[1]), int(tree.query(c1)[1]), h)]
+        return _resample(np.concatenate([c0[None], Pp, c1[None]]), n_out)
     path = [i1]
     while path[-1] != i0:
         path.append(int(pred[path[-1]]))
     Pp = N[path[::-1]]
-    return _resample(np.concatenate([c0[None], Pp, c1[None]]), n)
+    return _resample(np.concatenate([c0[None], Pp, c1[None]]), n_out)
+
+
+def _graph(mesh):
+    """The mesh's edges, their lengths and a tree of its vertices (kept on the mesh)."""
+    from scipy.spatial import cKDTree
+
+    g = getattr(mesh, "_loadpath_graph", None)
+    if g is None:
+        V = np.asarray(mesh.vertices, float)
+        E = np.asarray(mesh.edges_unique)
+        g = mesh._loadpath_graph = (E, np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1), cKDTree(V))
+    return g
+
+
+def _slab_path(mesh, i0, i1, h, closed=None):
+    """Vertex indices of the path along the mesh's edges from vertex i0 to
+    i1 that stays where `h` (one value a vertex: its distance from a plane
+    or from a guide curve) is least: in the thinnest slab h <= w that joins
+    the two (the minimax path, w found by bisection to half a mesh edge:
+    the mesh resolves no less), and in that slab the shortest. `closed`:
+    vertices the path may not pass (another path's)."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+
+    E, L, _ = _graph(mesh)
+    nv = len(mesh.vertices)
+    he = np.maximum(h[E[:, 0]], h[E[:, 1]])
+    if closed is not None:
+        he = np.where(closed[E[:, 0]] | closed[E[:, 1]], np.inf, he)
+    step = float(np.median(L))
+
+    def graph(w):
+        k = he <= w
+        return coo_matrix((np.r_[L[k], L[k]], (np.r_[E[k, 0], E[k, 1]], np.r_[E[k, 1], E[k, 0]])), (nv, nv)).tocsr()
+
+    def joined(w):
+        lab = connected_components(graph(w), directed=False)[1]
+        return lab[i0] == lab[i1]
+    top = float(he[np.isfinite(he)].max())
+    lo = hi = max(float(h[i0]), float(h[i1]), step)
+    while not joined(hi):
+        if hi > top:
+            raise _NoLayout("two star points are not joined on the mesh")
+        lo, hi = hi, 2.0 * hi
+    while hi - lo > 0.5 * step:
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if joined(mid) else (mid, hi)
+    _, pred = dijkstra(graph(hi), indices=i0, return_predecessors=True)
+    path = [i1]
+    while path[-1] != i0:
+        path.append(int(pred[path[-1]]))
+    return np.asarray(path[::-1], np.int64)
+
+
+def _charts(mesh, lay):
+    """The mesh cut along the cube's twelve edges into its six faces, each
+    mapped onto the unit square: {(axis, side): (uv, xyz)} and the edges as
+    {edge: (t, xyz)}. An edge is the path along mesh edges nearest its
+    curve (`_slab_path`, no two sharing a vertex but the star points);
+    the edge's parameter runs along the path as it does along the curve.
+    Inside a face every vertex is the mean of its neighbours by Floater's
+    mean value weights (positive on any triangulation): with the boundary
+    on a convex polygon that map has no fold whatever the form does
+    (Tutte 1963; Floater 2003), where a plane section between two points
+    on a wheel and beyond it is in pieces and a Coons blend of the edges
+    lands inside the form. Raises _NoLayout when the paths do not cut the
+    mesh into six discs."""
+    from scipy.sparse import coo_matrix, csr_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import splu
+    from scipy.spatial import cKDTree
+
+    V = np.asarray(mesh.vertices, float)
+    F = np.asarray(mesh.faces, np.int64)
+    E, L, tree = _graph(mesh)
+    step = float(np.median(L))
+    corners, curves = lay["corners"], lay["curves"]
+    cv = {s: int(tree.query(p)[1]) for s, p in corners.items()}
+    if len(set(cv.values())) < 8:
+        raise _NoLayout("two star points at one vertex of the mesh")
+    closed = np.zeros(len(V), bool)
+    closed[list(cv.values())] = True
+    paths = {}
+    for e, C in curves.items():
+        k, sb, sc = e
+        s = [0, 0, 0]
+        s[(k + 1) % 3], s[(k + 2) % 3] = sb, sc
+        lo, hi = list(s), list(s)
+        lo[k], hi[k] = -1, 1
+        i0, i1 = cv[tuple(lo)], cv[tuple(hi)]
+        arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))]
+        m = max(2, int(np.ceil(arc[-1] / (0.5 * step))) + 1)
+        x = np.linspace(0, arc[-1], m)
+        guide = np.stack([np.interp(x, arc, C[:, j]) for j in range(3)], 1)
+        closed[[i0, i1]] = False
+        path = _slab_path(mesh, i0, i1, cKDTree(guide).query(V)[0], closed)
+        closed[path] = True
+        pa = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(V[path], axis=0), axis=1))]
+        t = np.interp(pa / pa[-1], arc / arc[-1], np.linspace(0, 1, len(C)))
+        paths[e] = (path, t)
+    # the faces of the mesh either side of the paths
+    key = lambda a, b: np.minimum(a, b) * len(V) + np.maximum(a, b)      # noqa: E731
+    cut = np.concatenate([key(p[:-1], p[1:]) for p, _ in paths.values()])
+    adj = np.asarray(mesh.face_adjacency)
+    ae = np.asarray(mesh.face_adjacency_edges)
+    keep = ~np.isin(key(ae[:, 0], ae[:, 1]), cut)
+    nf = len(F)
+    ncomp, lab = connected_components(coo_matrix((np.ones(keep.sum()), (adj[keep, 0], adj[keep, 1])), (nf, nf)),
+                                      directed=False)
+    if ncomp != 6:
+        raise _NoLayout(f"the cube's edges cut the mesh into {ncomp} pieces, not six")
+    onpath = {}
+    for e, (p, _) in paths.items():
+        for v in p[1:-1]:
+            onpath[int(v)] = e
+    out = {}
+    for comp in range(6):
+        Fc = F[lab == comp]
+        vs = np.unique(Fc)
+        es = {onpath[v] for v in vs.tolist() if v in onpath}
+        face = [(a, sd) for a in range(3) for sd in (-1, 1)
+                if es == {((a + 1) % 3, -1, sd), ((a + 1) % 3, 1, sd), ((a + 2) % 3, sd, -1), ((a + 2) % 3, sd, 1)}]
+        if len(face) != 1 or face[0] in out:
+            raise _NoLayout("a piece of the mesh between the cube's edges is not a face of the cube")
+        a, sd = face[0]
+        b, c = (a + 1) % 3, (a + 2) % 3
+        loc = -np.ones(len(V), np.int64)
+        loc[vs] = np.arange(len(vs))
+        uv = np.full((len(vs), 2), np.nan)
+        for e, col, val in (((b, -1, sd), 1, 0.0), ((b, 1, sd), 1, 1.0), ((c, sd, -1), 0, 0.0), ((c, sd, 1), 0, 1.0)):
+            p, t = paths[e]
+            uv[loc[p], col] = val
+            uv[loc[p], 1 - col] = t
+        fixed = ~np.isnan(uv[:, 0])
+        Fl = loc[Fc]
+        if len(vs) - (len(np.unique(np.sort(np.concatenate([Fl[:, [0, 1]], Fl[:, [1, 2]], Fl[:, [2, 0]]]), axis=1), axis=0))) + len(Fl) != 1:
+            raise _NoLayout("a face of the cube is not a disc on the mesh")
+        # mean value weights: w_ij = (tan(a/2) + tan(b/2)) / |ij|, the angles at i either side of the edge
+        X = V[vs]
+        I, J, W = [], [], []
+        for r in range(3):
+            i, j, k = Fl[:, r], Fl[:, (r + 1) % 3], Fl[:, (r + 2) % 3]
+            e1, e2 = X[j] - X[i], X[k] - X[i]
+            l1, l2 = np.linalg.norm(e1, axis=1), np.linalg.norm(e2, axis=1)
+            th = np.linalg.norm(np.cross(e1, e2), axis=1) / np.maximum(l1 * l2 + np.einsum("ij,ij->i", e1, e2), 1e-300 + 1e-12 * l1 * l2)
+            I += [i, i]
+            J += [j, k]
+            W += [th / np.maximum(l1, 1e-300), th / np.maximum(l2, 1e-300)]
+        Wm = csr_matrix((np.concatenate(W), (np.concatenate(I), np.concatenate(J))), (len(vs), len(vs)))
+        Lm = (Wm - csr_matrix((np.asarray(Wm.sum(1)).ravel(), (np.arange(len(vs)), np.arange(len(vs)))), Wm.shape)).tocsr()
+        free = np.flatnonzero(~fixed)
+        if len(free):
+            lu = splu(Lm[free][:, free].tocsc())
+            rhs = -(Lm[free][:, np.flatnonzero(fixed)] @ uv[fixed])
+            uv[free] = np.stack([lu.solve(rhs[:, 0]), lu.solve(rhs[:, 1])], 1)
+        out[(a, sd)] = (uv, X)
+    return out, {e: (t, V[p]) for e, (p, t) in paths.items()}
 
 
 def _support(V, d, tol):
@@ -644,7 +808,7 @@ class _Box:
             out[:, perm[a]] = self.n[a] - self.ijk[:, a] if sg[a] < 0 else self.ijk[:, a]
         return self.idx[out[:, 0], out[:, 1], out[:, 2]]
 
-    def positions(self, mesh, curves, axis, cache=None, knot_line=None):
+    def positions(self, mesh, curves, axis, cache=None, knot_line=None, charts=None):
         """Vertices on the mesh: the two faces across `axis` by a Coons
         blend of their edge curves set on the mesh; round the axis each
         loop is the mesh's section between the points it has on the four
@@ -664,6 +828,8 @@ class _Box:
         P = np.full((len(self.ijk), 3), np.nan)
         a = axis
         b, c = (a + 1) % 3, (a + 2) % 3
+        if charts is not None:
+            return self._on_charts(charts, P, a, cache, knot_line)
         inner = np.zeros(len(P), bool)
         for side in (-1, 1):
             sel = np.flatnonzero(self.ijk[:, a] == (n[a] if side > 0 else 0))
@@ -706,6 +872,59 @@ class _Box:
                     for j in range(n[f] + 1):
                         x[f] = j
                         P[self.idx[tuple(x)]] = on_curve_arr(cache[key], self.t[f][j])
+        if np.isnan(P).any():
+            raise RuntimeError("lattice vertex without a position")
+        return P
+
+    def _on_charts(self, charts, P, axis, cache, knot_line):
+        """Vertices at the knots of the six faces' maps (`_charts`): a
+        vertex on a cube edge on the edge's path, one inside a face where
+        the face's map takes its (u, v), linear in the map's Delaunay
+        triangles; a loop on a feature line on the line itself."""
+        from scipy.interpolate import LinearNDInterpolator
+        from scipy.spatial import cKDTree
+
+        faces, paths = charts
+        n, ijk = self.n, self.ijk
+        for (a, sd), (uv, X) in faces.items():
+            b, c = (a + 1) % 3, (a + 2) % 3
+            sel = np.flatnonzero((ijk[:, a] == (n[a] if sd > 0 else 0)) & (ijk[:, b] > 0) & (ijk[:, b] < n[b])
+                                 & (ijk[:, c] > 0) & (ijk[:, c] < n[c]))
+            if not len(sel):
+                continue
+            if ("chart", a, sd) not in cache:
+                cache[("chart", a, sd)] = (LinearNDInterpolator(uv, X), cKDTree(uv))
+            f, tree = cache[("chart", a, sd)]
+            q = np.stack([self.t[b][ijk[sel, b]], self.t[c][ijk[sel, c]]], 1)
+            got = f(q)
+            bad = np.isnan(got).any(1)
+            got[bad] = X[tree.query(q[bad])[1]]
+            P[sel] = got
+        for (k, sb, sc), (t, X) in paths.items():
+            x = np.zeros((n[k] + 1, 3), np.int64)
+            x[:, k] = np.arange(n[k] + 1)
+            x[:, (k + 1) % 3] = n[(k + 1) % 3] if sb > 0 else 0
+            x[:, (k + 2) % 3] = n[(k + 2) % 3] if sc > 0 else 0
+            P[self.idx[x[:, 0], x[:, 1], x[:, 2]]] = np.stack([np.interp(self.t[k], t, X[:, j]) for j in range(3)], 1)
+        a = axis
+        b, c = (a + 1) % 3, (a + 2) % 3
+        x = [0, 0, 0]
+        for k in range(1, n[a]):
+            L = (knot_line or {}).get(round(float(self.t[a][k]), 9))
+            if L is None:
+                continue
+            x[a] = k
+            for f, h in ((c, b), (b, c)):
+                for sh in (0, n[h]):
+                    x[h] = sh
+                    x[f] = 0
+                    p1 = P[self.idx[tuple(x)]]
+                    x[f] = n[f]
+                    p2 = P[self.idx[tuple(x)]]
+                    C = _along_line(L, p1, p2)
+                    for j in range(1, n[f]):
+                        x[f] = j
+                        P[self.idx[tuple(x)]] = on_curve_arr(C, self.t[f][j])
         if np.isnan(P).any():
             raise RuntimeError("lattice vertex without a position")
         return P
@@ -989,6 +1208,10 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     pool = subd._samples(mf, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
     cache = {}
+    charts = None
+    if _charts_on:
+        charts = _charts(mf, lay)
+        report["charts"] = True
 
     def data_for(box, level):
         # as many samples as subd.fit_cage draws for itself: four to a limit point
@@ -1125,7 +1348,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
-            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"])
+            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
         else:
             # a layout with loops taken out of a fitted one starts from that fit's control points
             wb, wC = warm
