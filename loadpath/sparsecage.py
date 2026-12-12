@@ -26,7 +26,8 @@ bench forms):
   support points of the eight diagonals (the Gauss map of a cube's
   corners). Where the form shows a flat along the loop axis that holds
   that face at half its size (`_plateau`: the 2 tol band of height with
-  the most projected area, at least a quarter of the Gauss face), they go
+  the most projected area, at least a quarter of the Gauss face; the loop
+  axis is the axis of revolution when one is given), they go
   into the flat, half way from its centre to its rim: on a flat a star
   point is curvature continuous whatever the fit does, and the rim (a
   crease, a fillet) becomes a regular edge loop;
@@ -34,10 +35,12 @@ bench forms):
 - three families of edge loops (knots along each frame axis, every loop
   closed round the form). Round the loop axis each loop is the mesh's
   section between its points on the four edges along the axis: parallels
-  on a form of revolution, the meridians its other two families. A loop
-  is kept on every closed feature line that winds round the axis ("crease"
-  ones tagged sharp the way subd.Cage holds creases) and on the rim of
-  every flat; a line along a cube edge pulls the edge onto it;
+  on a form of revolution (each kept in one plane, its eight control
+  points at one radius), the meridians its other two families. A loop is
+  kept on every closed feature line that winds round the axis and lies on
+  the line itself ("crease" ones tagged sharp the way subd.Cage holds
+  creases), and on the rim of every flat; a line along a cube edge pulls
+  the edge onto it;
 - density from approximation theory, measured instead of differentiated:
   the cage is fitted (subd.fit_cage), averaged over the group, and the
   signed residual at each limit point and at its g images is split into
@@ -52,9 +55,20 @@ bench forms):
   across the way its error is peaked, at the error's centre of weight
   (the middle for the smooth h^4 error of a cubic spline, a support loop
   beside a fillet), one family a round (halving h takes the h^4 error
-  down 16 times), never a span under the mesh's own edge or `tolerance`.
-  Then every loop the search laid is tried without and dropped if no face
-  fails: the early rounds split on fits far from the form.
+  down 16 times), never a span under four mesh edges or 2 `tolerance`
+  (the search samples a span at 2^LEVEL_S = 4 limit points a side, and
+  the mesh tells points nearer than its edges nothing). The search stops
+  when no face fails, when no failing span has room, or when a fit folds
+  or misses the form by more than the one before (`converged` False,
+  `facesOver` says how many). Then every loop the search laid is tried
+  without (from the standing fit's control points) and dropped if no face
+  fails: the early rounds split on fits far from the form. The search's
+  fits are at level 2 with four samples a limit point; the cage handed
+  over is fitted once more at subd.LEVEL and its numbers are from that
+  fit;
+- the form is the largest shell; smaller ones (a generator's floating
+  debris) are named in `report["dropped"]`, and the route is left if one
+  is larger than a face of the cage.
 Route "quad_cage" (anything else, said in `cage.report["fallback"]`):
 subd.quad_cage at the face count the h^4 law gives from measured fits
 (error ~ faces^-2; a face's RMS to its max by the profile u^2 (1 - u)^2),
@@ -69,16 +83,48 @@ What the cage declares (attributes on the returned subd.Cage):
   is laid on and the two diagonal ones);
 - `cage.report`: route, quads, stars, knots, sigma (the per-side lump RMS
   the group scatter reads), formError (estimated RMS form error, mm),
-  worstFace, converged, unaligned (indices of lines no loop runs along),
-  flats, loopAxis, seconds, fallback (why the box route was left).
+  worstFace, facesOver, converged, unaligned (indices of lines no loop
+  runs along), creaseEdges, flats, loopAxis, frame, origin, group,
+  dropped, fits, tolerance, seconds, fallback (why the box route was
+  left).
 
-Checked against benchmarks.generated at pitch 1.0 (tests/
-test_sparsecage.py; mouse, bottle, remote x mild, typical, rough x seeds
-0, 1): distance of the limit surface to the clean truth, quads and star
-points against subd.surface_mesh and subd.quad_cage. Assumed: one cube is
-enough (no handles, the diagonals see the form); a line is "along" a cube
-edge when it is nearer to it than to the middle of the faces beside it;
-the star points sit half way into a flat.
+Checked against benchmarks.generated (tests/test_sparsecage.py at pitch
+1.0). Measured 2026-12-12 at pitch 0.5 (150-370k faces), tolerance = the
+level's lump RMS, true symmetry given, no lines, 2 of 4 cores, the
+machine shared; to_truth is generated.to_truth's RMS (both ways, truth
+marched at 0.5 mm) of the returned cage's limit surface, a plain
+subd.fit_cage averaged over the group; "raw" the input mesh's own.
+quads / star points / to_truth (raw) mm / seconds, seeds 0 and 1:
+
+  mouse  mild     56/8 0.151 (0.142)  6.9 s    40/8 0.121 (0.142)  6.7 s
+  mouse  typical  40/8 0.234 (0.377)  6.0 s    48/8 0.188 (0.376)  7.2 s
+  mouse  rough    fallback 103/8 0.558 (0.871) 18.6 s; fallback 111/10 0.476 (0.861) 13.3 s
+  bottle mild    112/8 0.052 (0.154) 18.1 s   104/8 0.066 (0.150) 18.3 s
+  bottle typical  96/8 0.097 (0.400) 16.3 s   fallback 303/12 0.302 (0.395) 20.7 s
+  bottle rough    56/8 0.330 (0.828) 16.1 s   fallback 326/18 0.594 (0.838) 24.8 s
+  remote mild    fallback 776/12 0.159 (0.147) 12.8 s; 168/8 0.062 (0.143) 12.7 s
+  remote typical 112/8 0.165 (0.390)  7.5 s   112/8 0.194 (0.375)  7.8 s
+  remote rough   fallback 134/8 0.630 (0.872) 18.1 s; fallback 196/10 0.672 (0.845) 19.3 s
+
+Every cage is a closed manifold all-quad mesh. The seven fallbacks: four
+bench meshes are not genus 0 (Euler number 0, 3 or 5: a lump's handle or
+a pinched vertex of the marching), two have star points a plane section
+does not join (rough lumps break the section), which is intake's and this
+module's open work. At pitch 1.0 (36-91k faces) the box route took 3-12
+s and 16 of 18 cases (measured one revision before this table). Not met: the mouse at mild is no nearer the truth
+than the mesh (its 2 mm base radius wants spans the four-edge floor does
+not allow); the bottle and every fallback are over the 10-15 s budget
+(the closest-point grid of a 300k mesh is 2.5 s, the plane sections 3 s,
+Instant Meshes 0.8 s a round). Tried and left out: quadric decimation of
+the search mesh (fast_simplification left the bench meshes non-manifold),
+choosing the family to split by error per quad added (the remote grew
+slivers and the fit folded).
+
+Assumed: one cube is enough (no handles, the diagonals see the form); a
+line is "along" a cube edge when it is nearer to it than to the middle of
+the faces beside it; the star points sit half way into a flat; a 5 x 5
+limit grid a face splits form error from lumps (the estimate's own noise
+sets the test); shells smaller than a face of the cage are debris.
 """
 import itertools
 import time
@@ -92,7 +138,6 @@ __all__ = ["sparse_cage"]
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
-TIMES = []
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
@@ -854,9 +899,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             at = [np.array([int(np.argmin(np.abs(wb.t[a] - t))) for t in box.t[a]]) for a in range(3)]
             V0 = wC[wb.idx[at[0][box.ijk[:, 0]], at[1][box.ijk[:, 1]], at[2][box.ijk[:, 2]]]]
         cage = subd.Cage(V0, box.Q, sharp=sharp_of(box))
-        t1 = time.time()
         cage, H = subd.fit_cage(cage, mf, level=LEVEL_S, data=data_for(box, LEVEL_S), settle=0.05 * tol)
-        TIMES.append((len(box.Q), time.time() - t1))
+        report["fits"] = report.get("fits", 0) + 1
         C = sym(cage.V, box)
         m, b2, sg = _form_error(H, C, mf, G, sigma)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
@@ -1000,7 +1044,8 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     plane; None without symmetry), `cage.mirrors` ([{point, normal,
     index}], every plane of symmetry) and `cage.report` (route "box" or
     "quad_cage" with `fallback` saying why, quads, stars, knots, sigma,
-    formError, converged, unaligned lines, seconds)."""
+    formError, facesOver, converged, unaligned lines, dropped shells,
+    fits, seconds)."""
     t0 = time.time()
     report = {}
     try:
