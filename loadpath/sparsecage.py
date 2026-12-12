@@ -137,8 +137,11 @@ __all__ = ["sparse_cage"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
+LEVEL_CV = 4           # subdivision level the cross-validation scores at (16 x 16 limit points a face: a flat between them sags by 1/256 of the face's own)
+SCORE = 20_000         # samples of the mesh every cage is scored at (the standard error of the score is set by the lumps' count, not by this)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
 CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
+_keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
@@ -748,29 +751,27 @@ def _form_error(H, C, mesh, G, sigma):
     return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
 
 
-def _block_error(e, w, grid, g):
-    """Standard error of the weighted mean of the field `e` (weights `w`
-    summing to 1) from its scatter between the cage's faces (`grid`: the
-    limit points of each face): a face is a block wider than a lump, and
-    the group makes every block `g` times over, so faces / g are
-    independent."""
-    wf = w[grid].sum(axis=(1, 2))
-    mf_ = (w[grid] * e[grid]).sum(axis=(1, 2)) / np.maximum(wf, 1e-300)
-    wf = wf / wf.sum()
-    m = float(wf @ mf_)
-    return float(np.sqrt(g * (wf ** 2 * (mf_ - m) ** 2).sum()))
+def _block_error(e, blocks, g):
+    """Standard error of the mean of the field `e` from its scatter
+    between blocks (`blocks`: for each value the cage face it lies on: a
+    face is wider than a lump); the group lays every block `g` times
+    over, so one in `g` is independent."""
+    n = np.bincount(blocks).astype(float)
+    m = np.bincount(blocks, weights=e) / np.maximum(n, 1.0)
+    w = n / n.sum()
+    return float(np.sqrt(g * (w ** 2 * (m - float(w @ m)) ** 2).sum()))
 
 
 def _select(visited, g):
     """The one-standard-error rule over the cages the search fitted
-    (records with "cv", "quads", the score field "_e" at the limit points
-    "_P" with weights "_w" and face grids "_G"): the cage of least
-    cross-validation score, or the sparsest one whose score, compared with
-    the best's point by point, is within one standard error of that
-    difference (the smallest model the held-out half cannot tell from the
-    best; among equally sparse ones the least score). None if none."""
-    from scipy.spatial import cKDTree
-
+    (records with "cv", "quads", the score field "_e" at the scoring
+    samples, the same samples for every cage, and their "_blocks"): the
+    cage of least cross-validation score, or the sparsest one whose score
+    is not above the best's by more than one standard error of the
+    difference (taken sample by sample: both scores carry the same
+    held-out lumps, which leave the difference). That is the smallest
+    model the held-out half cannot tell from the best; among equally
+    sparse ones the least score. None if there is none."""
     if not visited:
         return None
     best = min(visited, key=lambda v: v["cv"])
@@ -778,10 +779,9 @@ def _select(visited, g):
     for v in visited:
         if v is best or v["quads"] >= best["quads"]:
             continue
-        # paired: both scores carry the same held-out lumps, which leave the difference
-        d = v["_e"][cKDTree(v["_P"]).query(best["_P"])[1]] - best["_e"]
-        v["cvOver"] = float(best["_w"] @ d)
-        v["cvOverError"] = _block_error(d, best["_w"], best["_G"], g)
+        d = v["_e"] - best["_e"]
+        v["cvOver"] = float(d.mean())
+        v["cvOverError"] = _block_error(d, best["_blocks"], g)
         if v["cvOver"] <= v["cvOverError"]:
             keep.append(v)
     return min(keep, key=lambda v: (v["quads"], v["cv"]))
@@ -978,6 +978,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         Vf, Ff = np.asarray(mf.vertices, float), np.asarray(mf.faces)
         fs = side(mf.triangles_center)
         ps = side(pool[0])
+        kcv = order[:SCORE]
+        Xcv, scv = pool[0][kcv], ps[kcv]
         half = {}
         for s in (1, -1):
             F = Ff[fs * s > 0]
@@ -985,10 +987,13 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
                                       process=False)
 
     def crossval(box, H, C):
-        """(score, its standard error, raw two-fold score, half-fit variance):
-        each half's fit against the other half's mesh."""
-        Pf, Cs = [], []
-        r2 = []
+        """Each half's fit (completed by its mirror image) against the
+        samples of the other half: the score, its parts and its field at
+        the scoring samples."""
+        from scipy.spatial import cKDTree
+
+        H4 = subd.Hierarchy(subd.Cage(C.copy(), box.Q, sharp=sharp_of(box)), LEVEL_CV)
+        Cs, r = {}, {}
         for s in (1, -1):
             k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
             k = k[ps[k] * s > 0]
@@ -996,28 +1001,23 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             cg, _ = subd.fit_cage(subd.Cage(C.copy(), box.Q, sharp=sharp_of(box)), half[s], level=LEVEL_S, data=data,
                                   settle=0.05 * tol, H=H)
             report["fits"] = report.get("fits", 0) + 1
-            Cs.append(sym(cg.V, box))
-            P = H.M @ Cs[-1]
-            q, nq = subd._closest(half[-s], P, subd._edge_for(half[-s]))
-            r = np.einsum("ij,ij->i", P - q, nq)
-            far = np.linalg.norm(P - q, axis=1)
-            r2.append(np.where(np.abs(r) < 0.5 * far, far, r) ** 2)
-            Pf.append((P, nq))
-        Q4 = H.fine.Q
-        P0 = H.M @ C
-        # how far the two half fits stand apart, as surfaces (a limit point may slide along its own surface)
-        lm = trimesh.Trimesh(Pf[1][0], np.concatenate([Q4[:, [0, 1, 2]], Q4[:, [0, 2, 3]]]), process=False)
-        d2 = ((Pf[0][0] - subd._closest(lm, Pf[0][0], subd._edge_for(lm))[0]) ** 2).sum(axis=1)
-        qa = 0.5 * np.linalg.norm(np.cross(P0[Q4[:, 2]] - P0[Q4[:, 0]], P0[Q4[:, 3]] - P0[Q4[:, 1]]), axis=1)
-        w = np.bincount(Q4.ravel(), weights=np.repeat(qa / 4.0, 4), minlength=len(P0))
-        w /= w.sum()
-        e = 0.5 * (r2[0] + r2[1]) - 0.25 * d2
-        raw, var = float(w @ (0.5 * (r2[0] + r2[1]))), float(w @ d2) / 4.0
-        Cm = 0.5 * (Cs[0] + Cs[1])
+            Cs[s] = sym(cg.V, box)
+            # every scoring sample against this fit: off the tangent plane of the nearest fine limit point
+            P = H4.M @ Cs[s]
+            jn = cKDTree(P).query(Xcv)[1]
+            r[s] = np.einsum("ij,ij->i", Xcv - P[jn], subd._limit_normals(H4, P)[jn])
+            if s == 1:
+                face = np.zeros(len(P), int)
+                face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
+                blocks = face[jn]
+        held = np.where(scv > 0, r[-1], r[1]) ** 2                # a sample is held out of its own half's fit
+        d2 = (r[1] - r[-1]) ** 2                                  # E = 2 x the half fit's variance = 4 x the full fit's
+        e = held - 0.25 * d2
+        Cm = 0.5 * (Cs[1] + Cs[-1])
         if _probe is not None:
             report["_probe2"] = _probe(H, Cm @ A + o)
-        return dict(cv=float(w @ e), cvRaw=raw, halfVar=var, cvError=_block_error(e, w, H.G, len(G)),
-                    _e=e, _w=w, _P=P0, _G=H.G, _C=Cm)
+        return dict(cv=float(e.mean()), cvRaw=float(held.mean()), halfVar=float(d2.mean()) / 4.0,
+                    cvError=_block_error(e, blocks, len(G)), _e=e, _blocks=blocks, _C=Cm)
 
     def measure(knots, warm=None):
         box = _Box(knots)
@@ -1096,7 +1096,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         report.update(cv=pick["cv"], cvError=pick["cvError"], cvRaw=pick["cvRaw"], halfVar=pick["halfVar"])
     for v in report.get("visited", []):
         v["chosen"] = v is pick
-        for k in [k for k in v if k.startswith("_")]:
+        for k in [k for k in v if k.startswith("_") and not _keep]:
             del v[k]
     box, C, sg, worst, mean, failing, folds = best
     if not folds:
