@@ -640,9 +640,12 @@ SAME_PLANE = 0.9998     # normals parallel to a degree (1 - cos 1 deg = 1.5e-4):
 
 def _plane_basis(cage, H, P, data, Z, c0, symmetry):
     """Planes held hard. A control point all of whose faces lie in one
-    "plane" region of the families (every limit sample of every cage face
-    round it: `H.G`, labelled by the mesh face nearest) is free only
-    within that plane, so the bicubic faces whose sixteen control points
+    "plane" region of the families (a cage face lies in a region when
+    most of its limit samples, `H.G` labelled by the mesh face nearest,
+    carry its label and none carries another region's: with a face that
+    only mostly lies in the plane taken too, the fillet beside a base
+    went rounder and the bench mouse, seed 1, 0.38 -> 0.46 mm off) is
+    free only within that plane, so the bicubic faces whose sixteen control points
     are such points are flat exactly, and the fit's ripple on a flat (a
     soft target leaves the lumps' share the weight passes, and the
     fillet's overshoot beside it) is gone rather than damped. The plane is
@@ -658,7 +661,11 @@ def _plane_basis(cage, H, P, data, Z, c0, symmetry):
     if not planes:
         return Z, c0, 0
     lab = data.label[data.centres.query(P)[1]][H.G].reshape(len(cage.Q), -1)
-    face_reg = np.where((lab == lab[:, :1]).all(axis=1), lab[:, 0], -1)
+    # a face lies in a region when most of its samples carry the region's label and none another region's
+    # (a sample with no region, label < 0, is a gap in the labelling and not a second region)
+    first = np.where(lab >= 0, lab, lab.max(axis=1, keepdims=True)).min(axis=1)
+    one = ((lab == first[:, None]) | (lab < 0)).all(axis=1) & ((lab == first[:, None]).sum(axis=1) > lab.shape[1] // 2)
+    face_reg = np.where(one, first, -1)
     vert_reg = np.full(n, -2)
     for q, r in zip(cage.Q, face_reg):
         for v in q:

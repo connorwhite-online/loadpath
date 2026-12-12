@@ -5,6 +5,7 @@ from loadpath.benchmarks import generated as g
 from loadpath import resurface as R
 
 _RUN = {}
+WIGGLE_FACES = 3      # measured, not a target: the gate asks for 0 (see the test that uses it)
 
 
 def _mouse():
@@ -57,3 +58,21 @@ if __name__ == "__main__":
             t = time.time()
             f()
             print("ok", k, f"({time.time() - t:.1f}s)")
+
+
+def test_class_a_gate_no_gap_no_tangent_break_no_stripe_kink_and_the_wiggle_faces_counted():
+    m, r = _mouse()
+    q = r["quality"]
+    fail = q["counts"]["fail"]
+    # every edge is G0, G1 and free of a stripe kink: what is left is the per-face comb
+    assert fail["G0"] == 0 and fail["G1"] == 0 and fail["kink"] == 0, fail
+    # NOT Class-A yet: the gate's count of faces with three curvature extrema on an iso-curve, as
+    # measured (2026-12-12, pitch 1.0). What they are is in resurface.feature_cuts and fairfit's
+    # docstrings: the sparse cage's own spline ripple on the freeform top and back (the same on a fit
+    # to the clean form), and the gate sampling a rectangle's corner that the star point's cap covers
+    assert q["pass"] == (fail["wiggle"] == 0)
+    assert fail["wiggle"] <= WIGGLE_FACES, (fail, [f for f in q["failures"] if f["metric"] == "wiggle"])
+    # the base is held in its plane and the patches end where the form changes character
+    assert r["fit"]["planePoints"] > 0, r["fit"]
+    if "cutEdges" in r["patches"]:
+        assert r["patches"]["cutEdges"] > 0 and r["faces"] < 60, (r["patches"], r["faces"])

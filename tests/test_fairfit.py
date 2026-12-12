@@ -177,6 +177,12 @@ def test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat():
         inside = (np.abs(P[:, 0]) < 55.0) & (np.abs(P[:, 1]) < 12.0) & (P[:, 2] > 12.0)
         out[key] = (float(np.sqrt((ff._on_lines(P[on], [line])[1] ** 2).mean())), float(np.abs(P[inside, 2] - 16.0).max()),
                     truth_rms(H, "remote"))
+        if key == "held":
+            # held hard, not drawn to: the middle of the top (its faces' control points all inside the
+            # region) is one plane to rounding, where a target leaves the ripple the weight passes
+            deep = (np.abs(P[:, 0]) < 40.0) & (np.abs(P[:, 1]) < 5.0) & (P[:, 2] > 12.0)
+            print("  plane points held:", r["planePoints"], "middle of the top off one plane:", float(np.ptp(P[deep, 2])))
+            assert r["planePoints"] > 0 and deep.sum() > 50 and np.ptp(P[deep, 2]) < 1e-9, (r["planePoints"], np.ptp(P[deep, 2]))
     # the lumps (0.4 mm) and the warp move the bare fit's edge and top; held, both are the design's
     print("  crease off its line, top off flat, truth:", {k: tuple(round(x, 3) for x in v) for k, v in out.items()})
     assert out["held"][0] < 0.5 * out["bare"][0] and out["held"][0] < 0.25, out
