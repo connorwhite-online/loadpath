@@ -4299,6 +4299,21 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         "verified on voxels only (they read 10-40% high near sharp corners); "
                         "`loadpath verify` it, or give the run more time")
                 voxel_confirm = True
+            if should_stop is not None and should_stop() and goal.safety_factor:
+                # a search cut off by --time-limit has not found the lightest
+                # part: the best pass may hold far more than the goal asks
+                ok = [q for q in outcomes if q.passes and q.report.get("safetyFactor")]
+                if ok:
+                    top = min(ok, key=lambda q: q.volume_fraction)
+                    sf = float(top.report["safetyFactor"])
+                    if sf > 1.25 * float(goal.safety_factor):
+                        top.report.setdefault("warnings", []).append(
+                            f"the search stopped at its time limit after {len(outcomes)} volume fraction(s): the "
+                            f"lightest pass ({top.volume_fraction:.3f}) holds safety factor {sf:.2f} against the "
+                            f"goal {float(goal.safety_factor):g}, so it is heavier than the goal needs. Give the "
+                            "run more time (one fraction took "
+                            f"{(time.time() - t0) / 60:.0f} min here) or start it at a lighter "
+                            "`goal.volumeFraction`")
             if not voxel_confirm:
                 # deliver only what the tet mesh confirmed; the rest keep
                 # their calibrated reading, for the record
