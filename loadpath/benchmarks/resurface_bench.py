@@ -8,6 +8,21 @@ filled in by the harness if absent). `mesh.metadata` carries the bench's
 `info` (form, level, seed, mirrors, axis), so an oracle method can look at
 the form. Register with `METHODS[name] = f` or `@method("name")`.
 
+SEAM with the pipeline: method "resurface" imports `loadpath.resurface`
+lazily (a missing module = status "skipped") and calls
+`resurface(mesh, **kw)` with the input trimesh. It must return a dict with
+  "surface": trimesh tessellation of the result (required)
+  "faces":   number of patches (int or None)
+  "step":    path of the written STEP (or None; "shape" may carry an OCP shape)
+  "seconds": end-to-end wall time (the harness times the call if absent).
+The harness scores the surface; the STEP is read for continuity.
+
+Time gate: `seconds` against TIME_GATE_S (60 s, end to end on 4 cores); the
+table shows the share of runs inside it. Deviation to input: the pass gate a
+user sees is the distance from the result to the mesh they gave: `dev_in_rms/
+p99/max` (surface samples to the input, mm) and `dev_in_signed` (mean signed
+distance, + = outside the input); `heatmap(surface, mesh, path)` draws it.
+
 Metrics (every number against the CLEAN truth of `generated.py`, mm):
 - to_truth rms/p99/max: `generated.to_truth`, both ways (the number that
   counts). `s2t_rms`: surface to truth only, so a partial chart is not
@@ -55,6 +70,7 @@ import numpy as np
 
 METHODS: dict = {}
 GATES: dict = {}
+TIME_GATE_S = 60.0
 
 
 class Skip(Exception):
@@ -129,6 +145,63 @@ def symmetry_error(surface, info, n=20000):
     return float(np.sqrt((np.concatenate(ds) ** 2).mean())) if ds else None
 
 
+def signed_deviation(surface, mesh, points=None):
+    """Signed distance (mm) from points on `surface` (default: area samples) to the INPUT `mesh`: positive when the
+    point lies outside it (along the normal of the nearest input face)."""
+    import trimesh
+    P = _samples(surface, 20000) if points is None else np.asarray(points, float)
+    cp, dist, tri = trimesh.proximity.closest_point(mesh, P)
+    sgn = np.sign(((P - cp) * mesh.face_normals[tri]).sum(1))
+    sgn[sgn == 0] = 1.0
+    return dist * sgn
+
+
+def heatmap(surface, mesh, path, limit=None, dpi=110, max_faces=25000):
+    """Write a PNG strip of six views (+x, -x, +y, -y, +z, -z) of `surface`, each vertex coloured by its signed
+    distance to the input `mesh` (blue inside, white 0, red outside), one colourbar, symmetric about 0. `limit`
+    (mm) defaults to the 99th percentile of |deviation|. Returns dict(limit, rms, p99, max) of the vertex values."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import PolyCollection
+
+    d = signed_deviation(surface, mesh, surface.vertices)
+    lim = float(limit or max(np.percentile(np.abs(d), 99), 1e-6))
+    cmap = plt.get_cmap("coolwarm")
+    F = surface.faces
+    if len(F) > max_faces:
+        F = F[np.random.default_rng(0).choice(len(F), max_faces, replace=False)]
+    V = np.asarray(surface.vertices, float)
+    c = V.mean(0)
+    r = 0.5 * np.ptp(V, axis=0).max() * 1.05
+    fcol = cmap(np.clip(d[F].mean(1) / lim * 0.5 + 0.5, 0, 1))
+    views = [("+x", (1, 0, 0), (0, 0, 1)), ("-x", (-1, 0, 0), (0, 0, 1)), ("+y", (0, 1, 0), (0, 0, 1)),
+             ("-y", (0, -1, 0), (0, 0, 1)), ("+z", (0, 0, 1), (0, 1, 0)), ("-z", (0, 0, -1), (0, 1, 0))]
+    fig, axes = plt.subplots(1, 6, figsize=(18, 3.6))
+    for ax, (nm, vd, up) in zip(axes, views):
+        w = np.array(vd, float)                       # toward the viewer
+        u = np.cross(up, w)
+        u /= np.linalg.norm(u)
+        v = np.cross(w, u)
+        Q = (V - c) @ np.stack([u, v, w], 1)           # columns: screen x, screen y, depth
+        tri = Q[F]
+        nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        keep = nrm[:, 2] > -1e-12 * np.abs(nrm).max()  # front-facing (a closed surface shows only these)
+        order = np.argsort(tri[keep][:, :, 2].mean(1))
+        poly = tri[keep][order][:, :, :2]
+        shade = 0.55 + 0.45 * np.abs(nrm[keep][order][:, 2]) / (np.linalg.norm(nrm[keep][order], axis=1) + 1e-12)
+        fc = fcol[keep][order].copy()
+        fc[:, :3] *= shade[:, None]
+        ax.add_collection(PolyCollection(poly, facecolors=fc, edgecolors="none"))
+        ax.set_xlim(-r, r), ax.set_ylim(-r, r), ax.set_aspect("equal"), ax.axis("off"), ax.set_title(nm, fontsize=9)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(-lim, lim))
+    fig.colorbar(sm, ax=axes, shrink=0.8, pad=0.01, label="signed distance to input mesh (mm)")
+    fig.savefig(path, dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    return dict(limit=lim, rms=float(np.sqrt((d ** 2).mean())), p99=float(np.percentile(np.abs(d), 99)),
+                max=float(np.abs(d).max()))
+
+
 def metrics(surface, noisy, info, step=None, shape=None, n=20000):
     """All metrics of one result (see the module docstring)."""
     from . import generated as g
@@ -147,6 +220,9 @@ def metrics(surface, noisy, info, step=None, shape=None, n=20000):
     out["cover"] = float((t2s < 1.0).mean())
     a = _stats(np.concatenate([_dist(noisy, S[: n // 2]), _dist(surface, _samples(noisy, n // 2))]))
     out["to_input_rms"] = a["rms"]
+    d = signed_deviation(surface, noisy, S)
+    out.update(dev_in_rms=float(np.sqrt((d ** 2).mean())), dev_in_p99=float(np.percentile(np.abs(d), 99)),
+               dev_in_max=float(np.abs(d).max()), dev_in_signed=float(d.mean()))
     fr = fairness(surface)
     out["wobbleRMS"] = fr["score"]["wobbleRMS"]
     out["curvVar"] = curvature_variation(surface, fr["curvature"]["mean"])
@@ -186,7 +262,7 @@ def _alarm(sec):
 
 
 def run(methods, forms=("mouse", "bottle", "remote"), levels=("typical",), seeds=(0, 1), pitch=1.0,
-        timeout=300, progress=print, on_row=None):
+        timeout=300, progress=print, on_row=None, heatmap_dir=None):
     """Every method on every (form, level, seed). Returns rows (dicts):
     method, form, level, seed, pitch, status ("ok" | "skipped" | "error" |
     "timeout"), message, seconds, faces, and the metrics."""
@@ -213,12 +289,18 @@ def run(methods, forms=("mouse", "bottle", "remote"), levels=("typical",), seeds
                         r = f(m)
                         signal.alarm(0)
                         row["seconds"] = float(r.get("seconds", time.time() - t0))
+                        row["time_gate"] = float(row["seconds"] <= TIME_GATE_S)
                         row["faces"] = r.get("faces")
                         row["verts"] = int(len(r["surface"].vertices))
                         row.update(metrics(r["surface"], mesh, info, r.get("step"), r.get("shape")))
                         for k, v in r.items():
                             if k not in ("surface", "shape", "step", "seconds", "faces") and np.isscalar(v):
                                 row.setdefault(k, v)
+                        if heatmap_dir:
+                            os.makedirs(heatmap_dir, exist_ok=True)
+                            hp = os.path.join(heatmap_dir, f"{form}_{level}_s{seed}_{name}.png")
+                            heatmap(r["surface"], mesh, hp)
+                            row["heatmap"] = hp
                         if r.get("step"):
                             row["step"] = str(r["step"])
                     except Skip as e:
@@ -240,9 +322,10 @@ def run(methods, forms=("mouse", "bottle", "remote"), levels=("typical",), seeds
 
 COLS = [("faces", "patches", "{:.0f}"), ("seconds", "s", "{:.1f}"), ("to_truth_rms", "truth rms", "{:.3f}"),
         ("to_truth_p99", "p99", "{:.3f}"), ("to_truth_max", "max", "{:.3f}"), ("s2t_rms", "s->t rms", "{:.3f}"),
-        ("to_input_rms", "input rms", "{:.3f}"), ("curvVar", "curvVar", "{:.2e}"),
+        ("to_input_rms", "input rms", "{:.3f}"),
+        ("dev_in_rms", "dev-in rms", "{:.3f}"), ("dev_in_p99", "dev-in p99", "{:.3f}"), ("curvVar", "curvVar", "{:.2e}"),
         ("wobbleRMS", "wobble", "{:.4f}"), ("G1max", "G1 deg", "{:.2f}"), ("G2share", "G2 share", "{:.2f}"),
-        ("sym_rms", "sym rms", "{:.3f}")]
+        ("sym_rms", "sym rms", "{:.3f}"), ("time_gate", f"<{TIME_GATE_S:.0f} s", "{:.0%}")]
 
 
 def table(rows):
@@ -517,26 +600,19 @@ def m_geomdl(mesh, n=40, size=12):
 
 
 @method("resurface")
-def m_resurface(mesh):
-    """The pipeline under test. Plug-in point for the integrator: this calls
-    `loadpath.resurface.resurface(mesh, **kw)`; adapt the few lines below to
-    its return value (a STEP path / report with a shape) when it lands."""
+def m_resurface(mesh, **kw):
+    """The pipeline under test, imported lazily (see the module docstring for the return dict)."""
     try:
         from .. import resurface as R
-    except ImportError as e:
-        raise Skip(f"loadpath.resurface does not exist yet ({e})")
-    d = tempfile.mkdtemp(prefix="rsb_")
-    p = os.path.join(d, "out.step")
+        f = R.resurface
+    except (ImportError, AttributeError) as e:
+        raise Skip(f"loadpath.resurface.resurface does not exist yet ({e})")
     t0 = time.time()
-    rep = R.resurface(mesh, p)
+    r = f(mesh, **kw)
     sec = time.time() - t0
-    from .. import subd
-    shape = rep.get("shape") if isinstance(rep, dict) else None
-    if shape is None:
-        from ..step import read_step
-        shape = read_step(p)
-    return dict(surface=subd.tessellate(shape, deflection=0.05)[0],
-                faces=(rep.get("stepFaces") if isinstance(rep, dict) else None), step=p, shape=shape, seconds=sec)
+    if not isinstance(r, dict) or "surface" not in r:
+        raise TypeError("resurface() must return a dict with 'surface', 'faces', 'step', 'seconds'")
+    return dict(r, seconds=float(r.get("seconds") or sec))
 
 
 # ---------------------------------------------------------------- CLI
@@ -549,6 +625,7 @@ def main(argv=None):
     ap.add_argument("--seeds", default="0,1")
     ap.add_argument("--pitch", type=float, default=1.0)
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--heatmaps", action="store_true", help="write a deviation-to-input PNG per run into OUT/heatmaps")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
@@ -558,7 +635,8 @@ def main(argv=None):
         log.write(json.dumps(row, default=float) + "\n")
         log.flush()
     rows = run(a.methods.split(","), a.forms.split(","), a.levels.split(","),
-               [int(s) for s in a.seeds.split(",")], a.pitch, a.timeout, on_row=keep)
+               [int(s) for s in a.seeds.split(",")], a.pitch, a.timeout, on_row=keep,
+               heatmap_dir=os.path.join(a.out, "heatmaps") if a.heatmaps else None)
     with open(os.path.join(a.out, "results.json"), "w") as f:
         json.dump(rows, f, indent=1, default=float)
     with open(os.path.join(a.out, "results.md"), "w") as f:

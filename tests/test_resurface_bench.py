@@ -41,7 +41,22 @@ def test_truth_scores_zero_and_the_noisy_input_scores_its_lumps():
     assert "remote / typical" in md and "| input |" in md
 
 
+def test_signed_deviation_and_heatmap(tmp_path=None):
+    import os
+    import tempfile
+    s = trimesh.creation.icosphere(subdivisions=3, radius=20.0)
+    big = trimesh.creation.icosphere(subdivisions=3, radius=21.0)
+    d = R.signed_deviation(big, s)
+    assert abs(d.mean() - 1.0) < 0.1 and d.min() > 0.8, (d.mean(), d.min())       # outside the input = positive
+    d = R.signed_deviation(trimesh.creation.icosphere(subdivisions=3, radius=19.0), s)
+    assert abs(d.mean() + 1.0) < 0.1 and d.max() < -0.8
+    p = os.path.join(tempfile.mkdtemp(), "h.png")
+    st = R.heatmap(big, s, p)
+    assert os.path.getsize(p) > 5000 and abs(st["rms"] - 1.0) < 0.1, st
+
+
 if __name__ == "__main__":
+    test_signed_deviation_and_heatmap()
     test_curvature_variation_is_zero_for_a_sphere_and_sees_a_bump()
     test_symmetry_error_reads_a_shift_and_a_perfect_mirror()
     test_truth_scores_zero_and_the_noisy_input_scores_its_lumps()
