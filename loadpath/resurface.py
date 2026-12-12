@@ -340,6 +340,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # The fit averages the mesh with its g images (a mirror: 2, two mirrors: 4, an axis: the 8 of the cage's
     # square), so sigma / sqrt(g) of lump is left; a cage laid only to sigma stops while the form error still
     # leads (mouse, seed 1: 32 quads and 0.39 mm to truth at sigma, 48 quads and 0.18 mm at sigma / sqrt 2).
+    # The tolerance sets which cages the search visits; with a symmetry the one kept is the one the held-out
+    # half of the mesh scores best (sparsecage: mirror cross-validation), and fair_fit's weight likewise.
     g_img = 1
     for s_ in syms:
         g_img *= 8 if s_.kind == "axis" else 2

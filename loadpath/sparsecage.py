@@ -66,6 +66,44 @@ bench forms):
   fits are at level 2 with four samples a limit point; the cage handed
   over is fitted once more at subd.LEVEL and its numbers are from that
   fit;
+- which of the cages the search fitted is kept: mirror cross-validation
+  (with a symmetry; without, the search's last as before). The rows above
+  estimate the form error from the fit's own residual, which a denser
+  cage lowers by following the lumps (the optimism of a training error:
+  mouse typical, six seeds, the search's choice read 0.16 to 0.23 mm to
+  truth and the denser the worse). The symmetry gives a held-out
+  measurement instead: the group's cells with det +1 and with det -1 are
+  two halves of the mesh with independent lumps. Every cage the search
+  visits is fitted to each half completed by its own image, and scored at
+  20 000 fixed samples of the mesh against the half that was held out
+  (signed distance off the fine limit surface, level 4: the limit points
+  of a sparse cage sit on its own loops and read an edge it rounds off as
+  met). For a linear fit S the score's expectation is
+  |(I - S) f|^2 + V_half + sigma^2: the squared distance to the truth
+  plus the held-out lumps, nothing assumed of their size or wavelength.
+  The half fit has twice the variance of the fit to both halves
+  (V_half = 2 V), which alone would favour a cage sparser than the whole
+  data can carry; the two half fits differ by noise only,
+  E |S y_A - S y_B|^2 = 4 V, so a quarter of their squared distance is
+  taken off and the score estimates bias^2 + V + sigma^2 of the fit kept
+  (measured, exact for a linear fit; the closest-point fit is linear to
+  first order). Kept: the cage of least score, or the sparsest whose
+  score is above it by no more than one standard error of the difference
+  (the one-standard-error rule: the smallest model the held-out half
+  cannot tell from the best; the difference is taken sample by sample,
+  where the held-out lumps both scores carry cancel, its error from the
+  scatter between the best cage's faces taken with their images, a face
+  being wider than a lump). The cage's control points are the mean of
+  the two half fits (the fit to both, a fit's worth of closest-point
+  rounds further on: nearer the truth in every case measured).
+  Checked against the truth (mouse typical pitch 1.0, seeds 0-5, every
+  cage the search visited, the truth distance of each read on a level 4
+  limit mesh): rank correlation of score and truth 0.99 0.99 1.00 0.57
+  0.67 0.94 (the two low ones: six cages within 0.02 mm of each other);
+  the least score was the cage nearest the truth in five seeds of six.
+  Two folds are used whatever the group (four cells of two mirrors go
+  two and two): more folds would cost more fits for a score no steadier
+  than the lumps' count allows;
 - the form is the largest shell; smaller ones (a generator's floating
   debris) are named in `report["dropped"]`, and the route is left if one
   is larger than a face of the cage.
@@ -86,7 +124,10 @@ What the cage declares (attributes on the returned subd.Cage):
   worstFace, facesOver, converged, unaligned (indices of lines no loop
   runs along), creaseEdges, flats, loopAxis, frame, origin, group,
   dropped, fits, tolerance, seconds, fallback (why the box route was
-  left).
+  left), cv (the kept cage's cross-validation score, mm^2), cvError,
+  cvRaw (before the variance correction), halfVar, cvSeconds, visited
+  ([{quads, n, formError, facesOver, folds, cv, cvError, cvOver,
+  cvOverError, chosen}], every cage the search fitted).
 
 Checked against benchmarks.generated (tests/test_sparsecage.py at pitch
 1.0). Measured 2026-12-12 at pitch 0.5 (150-370k faces), tolerance = the
@@ -124,7 +165,9 @@ Assumed: one cube is enough (no handles, the diagonals see the form); a
 line is "along" a cube edge when it is nearer to it than to the middle of
 the faces beside it; the star points sit half way into a flat; a 5 x 5
 limit grid a face splits form error from lumps (the estimate's own noise
-sets the test); shells smaller than a face of the cage are debris.
+sets the test); shells smaller than a face of the cage are debris; the lumps of the two
+halves are independent (what symmetry.py reads sigma from; a lump across
+the plane is in both, and is counted as form).
 """
 import itertools
 import time

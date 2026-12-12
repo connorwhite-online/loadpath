@@ -72,6 +72,40 @@ the same cage with
    sqrt(2 / N_eff), N_eff = area / correlation area (the effective sample
    count: a few hundred lumps, not 10^5 samples); `rule="morozov"` is the
    plain rho = sigma.
+   With a symmetry the weight is set by the one measurement that needs
+   no model of the lumps (`rule="cv"`, the default then; "risk" without
+   a symmetry): mirror cross-validation. The symmetry cuts the mesh in
+   two halves (`_sides`: the sides of a mirror, the quadrants of two
+   taken alternately, alternate sectors about an axis), two independent
+   noisy copies of one form. Each half's data, completed by its own
+   images, is fitted (the same rows and weights as the whole data's, so
+   the round's factor serves: two more right-hand sides a weight) and
+   scored against every pair of the other half. For a linear fit S:
+
+       E |y_B - S y_A|^2 = |(I - S) f|^2 + V_half + sigma^2,
+
+   the squared distance to the truth plus the held-out lumps, with no
+   sigma, wavelength or threshold assumed. The half fit carries twice
+   the variance of the fit to both halves, V_half = 2 V, which would
+   set the weight too high for the whole data; but the two half fits
+   differ by noise alone, E |S y_A - S y_B|^2 = 2 V_half = 4 V, so
+
+       cv = |y_B - S y_A|^2 - |S y_A - S y_B|^2 / 4
+
+   estimates bias^2 + V + sigma^2 of the fit that is kept (the
+   correction is measured, not bounded; it holds as far as the round is
+   linear). The weight taken is the least one whose score the held-out
+   half cannot tell from the least score (their difference pair by
+   pair, within one standard error of it, read between the cage's faces
+   taken with their images: a face is wider than a lump): the cage was
+   chosen by the same score (`sparsecage`), and fairing is a prior that
+   has to show in the held-out half before it is laid on. Checked
+   against the truth, mouse typical pitch 1.0, seed 0, one cage, weights
+   1e-8 1e-4 1e-2 1e-1 1 1e1 1e2 1e3: cv above its least by 0.000 0.000
+   0.000 0.002 0.013 0.123 0.82 4.2 mm^2, truth^2 above its least by
+   0.000 0.000 0.001 0.004 0.022 0.176 1.05 5.0: the same order; differences under about 0.005 mm^2 are inside
+   the standard error (a realisation's cross term of bias and lumps)
+   and not resolved, by this or any estimate from one mesh.
    With sigma None both sigma and the wavelength are read from the data:
    see `_estimate_noise`.
 
@@ -1163,7 +1197,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 "freeform" is moved onto the ideal surface and counted
                 as free of lumps
     energy      "variation" | "mcv" | "plate" | "bending" (module docstring)
-    rule        "risk" | "discrepancy" | "morozov" (module docstring)
+    rule        "cv" | "risk" | "discrepancy" | "morozov" (module
+                docstring); None: "cv" with a symmetry, "risk" without
     robust      the energy as an L1 norm of the curvature variation
                 (reweighted each round): a designed form's curvature
                 changes at a few lines and hardly elsewhere, a heavy-
