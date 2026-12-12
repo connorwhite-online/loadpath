@@ -305,11 +305,11 @@ watts and limit and designs the interior to meet all of them with the least
 material, together with any feel target. A generic 120 x 64 x 16 mm
 handheld in MJF PA 12 with a 1.5 W processor: bare, the processor reads
 93 C and the skin over it 51 C; designed on 0.7 mm cells, pads off the
-chips spread into a thin liner under the skin over the board, 44.3 g in
-all. The delivered mesh reads the processor at 62-64 C and the skin hot
-spot at 48.0 C on a 0.49 mm read and 48.5 C on a finer 0.35 mm one, so it
-misses the 48 C limit by half a degree at the finer read (the image shows
-that one). A `cycle` designs for
+chips spread into a thin liner under the skin over the board, 45.4 g in
+all, and the delivered mesh reads the processor at 62.8 C and the skin
+at 47.5 C on its finest grid. When the delivered read misses a limit,
+`loadpath cooling` designs again aiming further under it by the amount
+it measured, so a pass is the delivered part's. A `cycle` designs for
 how it is used (an idle, a five-minute burst at twice the power) instead
 of a steady load.
 ([docs/COOLING.md](COOLING.md))
