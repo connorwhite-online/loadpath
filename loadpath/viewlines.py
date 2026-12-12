@@ -199,12 +199,10 @@ def _coarse_start(model, B0, tg):
 
 def _candidates(hint):
     if hint is None:
-        dirs = [np.asarray(v, float) for v in DIRECTIONS.values()] if False else []
-        for name, (f, u) in DIRECTIONS.items():
-            dirs.append((np.asarray(f, float), None))
+        dirs = [np.asarray(f, float) for f, _ in DIRECTIONS.values()]
         corner = [(sx, sy, sz) for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)]
         out = []
-        for f, _ in [(d, None) for d in [x[0] for x in dirs]] + [(np.asarray(c, float), None) for c in corner]:
+        for f in dirs + [np.asarray(c, float) for c in corner]:
             f = f / np.linalg.norm(f)
             B = _frame(f, (0, 0, 1))
             for roll in np.arange(8) * math.pi / 4:
@@ -326,7 +324,7 @@ def fit_view(mesh, image, hint=None, tolerance_px=2.0, perspective=True, refine=
         fits.append((c, B0, x))
     fits.sort(key=lambda t: t[0])
     # the fine image, from the best two (a coarse cost can swap near ties)
-    k = tc.W / tf.W if False else tf.W / tc.W
+    k = tf.W / tc.W
     fine = []
     for c, B0, x in fits[:2]:
         x0 = x.copy()
@@ -336,11 +334,8 @@ def fit_view(mesh, image, hint=None, tolerance_px=2.0, perspective=True, refine=
         x1, c1 = _nm(lambda q, B0=B0: _cost(model, B0, q, tf, False), x0, step, 400)
         fine.append((c1, B0, x1))
     fine.sort(key=lambda t: t[0])
-    import os
-    if os.environ.get('VL_DEBUG'):
-        print('coarse', [(round(c, 2), round(_angle(B0 @ _rot(x[:3]), B0), 1)) for c, B0, x in fits], 'fine', [round(f[0], 2) for f in fine])
     c_or, B0, x = fine[0]
-    others = [(c, Bx @ _rot(xx[:3]).T if False else Bx @ _rot(xx[:3])) for c, Bx, xx in fits]
+    others = [(c, Bx @ _rot(xx[:3])) for c, Bx, xx in fits]
     best_frame = B0 @ _rot(x[:3])
     runner = {}
     for c, Bf in sorted(others, key=lambda t: t[0]):
@@ -353,15 +348,26 @@ def fit_view(mesh, image, hint=None, tolerance_px=2.0, perspective=True, refine=
     persp = False
     p_best, c_best = x, c_or
     if perspective:
-        s = math.exp(x[3])
-        D0 = 4.0 * extent
-        xp0 = np.array([*x[:3], math.log(D0), math.log(s * D0), x[4], x[5]])
-        step = np.array([0.03, 0.03, 0.03, 0.15, 0.15, 0.01 * tf.W, 0.01 * tf.W])
-        xp, cp = _nm(lambda q: _cost(model, B0, q, tf, True), xp0, step, 700)
+        # from every coarse pose and two distances (an orthographic fit of a strongly foreshortened picture can
+        # pick the wrong pose); the best at the coarse size is then refined at the fine size
+        starts = []
+        for c, Bc, xc in fits:
+            for D0 in (1.5 * extent, 2.5 * extent, 6.0 * extent):
+                s = math.exp(xc[3])
+                xp0 = np.array([*xc[:3], math.log(D0), math.log(s * D0), xc[4], xc[5]])
+                step = np.array([0.08, 0.08, 0.08, 0.15, 0.15, 0.03 * tc.W, 0.03 * tc.W])
+                xp, cp = _nm(lambda q, Bc=Bc: _cost(model, Bc, q, tc, True), xp0, step, 500)
+                starts.append((cp, Bc, xp))
+        cp, Bp, xp = min(starts, key=lambda t: t[0])
+        xp = xp.copy()
+        xp[4] += math.log(k)
+        xp[5:7] *= k
+        step = np.array([0.03, 0.03, 0.03, 0.1, 0.1, 0.01 * tf.W, 0.01 * tf.W])
+        xp, cp = _nm(lambda q: _cost(model, Bp, q, tf, True), xp, step, 500)
         n = max(len(tf.pts), 1) * 2.0
         # chamfer residuals as Gaussian-ish: BIC = n log(RSS/n) + k log n, 3 more parameters
         if n * math.log(max(cp, 1e-6) / max(c_or, 1e-6)) + 3 * math.log(n) < 0:
-            persp, p_best, c_best = True, xp, cp
+            persp, p_best, c_best, B0 = True, xp, cp, Bp
     # the camera in full-picture pixels
     kf = 1.0 / tf.k
     Bf = B0 @ _rot(p_best[:3])
@@ -468,14 +474,12 @@ def lines_from_view(mesh, view, polylines_px, kind="crease", symmetry=None, step
     miss or a depth jump (the mark runs behind an edge) or "closed"/"open"
     at the mark's own ends. `symmetry`: mirror Symmetry objects (or (point,
     normal) pairs); each piece also gets its images, so the hidden side is
-    held too. `step`: mm between points (default the mark's uncertainty)."""
+    held too (an image that lies within 3 marks' uncertainty of a line already there is that line: a mark on a
+    symmetric edge is not doubled). `step`: mm between points (default the mark's uncertainty)."""
     from scipy import ndimage as ndi
-    from scipy.spatial import cKDTree
-
     from .raster import render
 
     cam = view.camera
-    centre = 0.5 * (np.asarray(mesh.bounds[0]) + np.asarray(mesh.bounds[1]))
     foot = view.mm_per_px
     unc = float(math.hypot(UNCERT_PX * foot, view.residual_mm))
     rim_px = UNCERT_PX + view.residual_px if rim_px is None else float(rim_px)
@@ -559,7 +563,7 @@ def lines_from_view(mesh, view, polylines_px, kind="crease", symmetry=None, step
         for pt, nrm in mir:
             for P0, cl, mk, src in list(allp):
                 Q = P0 - 2.0 * ((P0 - pt) @ nrm)[:, None] * nrm
-                if any(_same_line(Q, g[0], unc) for g in allp):
+                if any(_same_line(Q, g[0], 3.0 * unc) for g in allp):
                     continue
                 allp.append((Q, cl, mk, src))
         for Q, cl, mk, src in allp[len(group):]:
@@ -568,8 +572,6 @@ def lines_from_view(mesh, view, polylines_px, kind="crease", symmetry=None, step
             rec.update(points=cp, mirror=True, mode="mirror", mirror_offset_rms_mm=float(np.sqrt((dist ** 2).mean())),
                        ends=src["ends"])
             pieces.append(rec)
-        _ = cKDTree
-    _ = centre
     return pieces
 
 
@@ -582,12 +584,14 @@ def _same_line(A, B, tol):
 
 # ---------------------------------------------------------------- onto the crest
 
-def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None):
+def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None, melt=0.0, corner=True):
     """Move a marked line across the surface onto the curvature crest within
     `reach` mm. `line`: a dict from `lines_from_view` (or {"points", ...}) or
     a FeatureLine; the same kind is returned, moved. `reach` defaults to
     `factor` times the mark's uncertainty (the line's "uncertainty_mm", or
-    from `view`): the mark is believed to within that, the mesh decides the
+    from `view`) with `melt` (mm, featurelines.melt_scale(mesh): a ray
+    through a true edge lands this far off a melted one) added in
+    quadrature: the mark is believed to within that, the mesh decides the
     rest. Curvature is featurelines' (Gaussian quadrics over `rho`, default
     2.5 mean edge lengths); where no crest stands above the surface's
     curvature scatter (a robust one-sided 5% level) the mark stays."""
@@ -604,7 +608,7 @@ def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None):
             unc = math.hypot(UNCERT_PX * view.mm_per_px, view.residual_mm)
         if unc is None:
             raise ValueError("snap_to_crest needs `reach`, or a line from lines_from_view, or a `view`")
-        reach = factor * float(unc)
+        reach = factor * math.hypot(float(unc), float(melt))
     h = float(np.mean(mesh.edges_unique_length))
     rho = 2.5 * h if rho is None else float(rho)
     V = np.asarray(mesh.vertices, float)
@@ -612,7 +616,7 @@ def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None):
     tree = cKDTree(V)
     T = _tangents(P, closed)
     # candidates: the vertices within `reach` of the line
-    near = np.unique(np.concatenate([a for a in tree.query_ball_point(P, reach, workers=1)]))
+    near = np.unique(np.concatenate([np.asarray(a, int) for a in tree.query_ball_point(P, reach, workers=1)]))
     if len(near) < 5:
         return line
     Q = V[near]
@@ -651,7 +655,6 @@ def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None):
     s = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(np.vstack([P, P[:1]]) if closed else P, axis=0),
                                                        axis=1))])[: len(P)]
     L = float(s[-1] + (np.linalg.norm(P[0] - P[-1]) if closed else 0.0))
-    ar = np.arange(len(P))
     O = np.stack([np.interp(s, s[z], off[z, c], period=L if closed else None) for c in range(3)], 1)
     win = max(int(round(rho / max(L / len(P), 1e-6))), 1)
     if closed:
@@ -663,10 +666,23 @@ def snap_to_crest(mesh, line, reach=None, view=None, factor=2.0, rho=None):
     O = np.stack([np.convolve(Oe[:, c], ker, mode="same")[2 * win:2 * win + len(P)] for c in range(3)], 1)
     import trimesh
     out = trimesh.proximity.closest_point(mesh, P + O)[0]
+    if corner:
+        # a melted edge's crest lies inside the corner it was blurred from: where the planes fitted to the two
+        # sides meet is the corner itself (featurelines._fit_sides, as its own detector reads lines)
+        from .featurelines import _fit_sides
+        t0 = max(0.75 * rho, 0.5 * rho)
+        W = t0 + 2.0 * rho
+        try:
+            C, theta, _ = _fit_sides(V, VN, tree, out, _tangents(out, closed), t0, W, rho, h)
+            good = np.isfinite(theta) & np.all(np.isfinite(C), 1) & (np.linalg.norm(C - out, axis=1) <= 2.0 * rho)
+            if good.any():
+                Cg = np.stack([np.interp(np.arange(len(out)), np.nonzero(good)[0], C[good, c]) for c in range(3)], 1)
+                out = Cg
+        except Exception:  # noqa: BLE001
+            pass
     sh = np.linalg.norm(out - P, axis=1)
     info = {"reach_mm": float(reach), "shift_rms_mm": float(np.sqrt((sh ** 2).mean())), "shift_max_mm": float(sh.max()),
             "crest_share": float(z.mean())}
-    _ = ar
     if is_dict:
         r = dict(line)
         r.update(points=out, snapped=info)

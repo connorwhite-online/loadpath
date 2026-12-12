@@ -273,7 +273,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     }
 
 
-def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None, **kw):
+def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None,
+                   view_lines=None, image=None, **kw):
     """`loadpath resurface`: any mesh file in (exterior.load_exterior
     closes and scales it), `out` (.step) and a .json report beside it."""
     import json
@@ -286,8 +287,31 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
     if isinstance(lines, (str, os.PathLike)):
         with open(lines) as f:
             lines = json.load(f)
+    view_rep = None
+    if view_lines is not None:
+        # marks on a concept image (pixels) become 3D lines through the camera the image shows the mesh from
+        from . import viewlines
+        if image is None:
+            raise ValueError("view_lines (marks in pixels) need the image they were marked on")
+        if isinstance(view_lines, (str, os.PathLike)):
+            with open(view_lines) as f:
+                view_lines = json.load(f)
+        marks = [{"points_px": m.get("points_px", m.get("points")), "kind": m.get("kind", "crease"),
+                  **({"closed": m["closed"]} if "closed" in m else {})} for m in view_lines]
+        syms = kw.get("symmetry")
+        if syms is None or syms == "auto":
+            from .symmetry import find_symmetries
+            syms = find_symmetries(mesh)
+            kw["symmetry"] = syms
+        view = viewlines.fit_view(mesh, image)
+        got = viewlines.lines_from_view(mesh, view, marks, symmetry=syms)
+        got = [viewlines.snap_to_crest(mesh, g) for g in got]
+        lines = (list(lines) if lines else []) + got
+        view_rep = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}))
     r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, **kw)
     rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
+    if view_rep is not None:
+        rep["view"] = view_rep
     with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
         json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rep

@@ -1012,6 +1012,10 @@ def main(argv=None):
     rs.add_argument("--up", help="the source's up axis (default +y for GLB/glTF, else +z)")
     rs.add_argument("--lines", help="marked character lines, a JSON file: [{points: [[x, y, z], ...], kind: "
                                     "crease | ridge}] in the mesh's frame after --size/--up; held as given")
+    rs.add_argument("--image", help="the concept image the mesh was made from (a plain background); with --marks")
+    rs.add_argument("--marks", help="character lines marked on --image, a JSON file: [{points_px: [[u, v], ...], "
+                                    "kind: crease | ridge}]; the camera is fitted from the silhouette, the marks "
+                                    "are cast onto the mesh (mirrored across its symmetry) and held")
     rs.add_argument("--sharpen", action="store_true", help="make the creases found on the mesh sharp too "
                                                            "(default: only marked lines are sharp)")
     rs.add_argument("--heatmap", help="a .png of the deviation to the input mesh, six views")
@@ -2617,7 +2621,8 @@ def _resurface(args):
     out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
     try:
         rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
-                             heatmap=args.heatmap, sharpen=args.sharpen)
+                             heatmap=args.heatmap, sharpen=args.sharpen,
+                             view_lines=args.marks, image=args.image)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
