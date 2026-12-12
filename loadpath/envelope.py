@@ -167,13 +167,13 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     # sheet is the skin here and the node is outside, or inside behind it; neither: the sheet is buried or
     # bridged over, and the ball's surface stands.
     Gd = dc - r                                                         # pitches, > 0 where the ball cannot reach
-    # (a node's source within 3 pitches is within 3.5 of a sample, and its node distance g.D within sqrt(3)/2 of that)
-    near = np.argwhere((np.abs(F) < 4.0 * pitch) & (g.D < 3.5 + 0.87))
+    # (a node's source within 3 pitches is within 3.2 of a sample (the samples are a third of a pitch apart), and its node distance g.D within sqrt(3)/2 of that)
+    near = np.argwhere((np.abs(F) < 4.0 * pitch) & (g.D < 3.2 + 0.87))
     X = near * pitch + lo
     import trimesh
     from . import subd
     src = trimesh.Trimesh(V, np.asarray(faces), process=False)
-    q = subd._closest(src, X, subd._edge_for(src))[0]                    # the triangles themselves, not their samples
+    q = subd._closest(src, X, 2.0 * pitch)[0]                    # the triangles themselves, not their samples
     d = np.linalg.norm(X - q, axis=1)
     use = (d < 3.0 * pitch) & (d > 1e-9 * pitch)
     near, X, d, q = near[use], X[use], d[use], q[use]
