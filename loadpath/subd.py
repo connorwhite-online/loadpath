@@ -1217,6 +1217,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
     # each time for the sake of a fifth of an edge.)
     edge = min(ext / 12.0, _thickness(mesh))
     size = None          # the cage's edge place by place (`ripple`), else one edge everywhere
+    organic = False      # no feature lines: the cage gets finer only where it misses (subdsize)
     if creases and crease is None and not faces:
         # a face no wider than the narrowest flat between two creases (a 2 mm
         # pocket wall between its rims): a crease row each side needs a row
@@ -1233,6 +1234,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                 break
             edge = e2
         if not lines0:
+            organic = True
             hmax, edge = edge, min(edge, _curvature_edge(mesh, tol))
             if ripple:
                 # the same two rules place by place (subdsize): the cage is
@@ -1427,6 +1429,22 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
             # step under-shoots and a cap only adds a lay (122, 501, 2045,
             # 5642 faces where 122, 1390, ~4000 do)
             n = int(min(max_faces, len(cage.Q) * max(1.3, grow)))
+            if organic:
+                # finer only where this cage missed (subdsize): one edge
+                # for the whole part has to be the one its tightest place
+                # needs (a 260 mm water bottle's neck grooves put a
+                # 12,000-face even cage at p99 0.22 mm for 0.1). The edge
+                # laid here is the field's, scaled to the faces it got
+                from . import subdsize
+                h_now = (np.full(len(mesh.vertices), np.sqrt(area / len(cage.Q))) if size is None
+                         else size["h"] * np.sqrt(size["faces"] / len(cage.Q)))
+                h_new = subdsize.finer_where_missed(mesh, h_now, np.concatenate([Xc, H.M @ cage.V]),
+                                                    np.concatenate([d2, d1]), 0.9 * tol, rate)
+                size = subdsize.for_field(mesh, h_new, budget=max_faces)
+                n = min(max_faces, max(96, size["faces"]))
+                if progress:
+                    progress(f"finer where it missed: edges {float(size['h'].min()):.2f} to "
+                             f"{float(size['h'].max()):.2f} mm, {size['faces']} faces")
         else:
             # the next cage is laid afresh and its 99th percentile moves a
             # few percent with it: keep it aimed just under the tolerance
@@ -2208,9 +2226,9 @@ def to_brep(b, sew=SEW):
         solid = keep[0]
         if len(keep) > 1:
             from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
-            from OCP.TopTools import TopTools_ListOfShape
+            from OCP.OCP.collections import List_TopoDS_Shape      # as latticestep.py (this OCP has no TopTools_ListOfShape)
 
-            args, tools = TopTools_ListOfShape(), TopTools_ListOfShape()
+            args, tools = List_TopoDS_Shape(), List_TopoDS_Shape()
             args.Append(keep[0])
             for so in keep[1:]:
                 tools.Append(so)
