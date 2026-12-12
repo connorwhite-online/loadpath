@@ -626,12 +626,16 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     material = [sh for _, sh in fixed]
     supports = _abs_paths(b.get("supports"), base_dir)
     if not supports:
-        pts, moved = _support_points(exterior, centre, rest, r_sup, material, lo, hi)
+        # with no fixed parts the part stands on its skin, less the
+        # openings cut through it: a rest point over an opening (a back
+        # plate, a battery door) has nothing under it for verify to hold
+        pts, moved = _support_points(exterior, centre, rest, r_sup, material or [skin_shape], lo, hi)
         supports = [{"shape": {"type": "sphere", "center": _r(q), "r": round(r_sup, 3)}} for q in pts]
         if moved:
-            warnings.append(f"supports: the middle of the {_axis_name(rest)} face has no fixed material under it "
-                            f"(a window or opening), so the part stands on {len(pts)} points of the fixed part "
-                            "around it instead")
+            warnings.append(f"supports: the middle of the {_axis_name(rest)} face has no "
+                            f"{'fixed material' if material else 'skin'} under it "
+                            f"(a window or opening), so the part stands on {len(pts)} points of the "
+                            f"{'fixed part' if material else 'skin'} around it instead")
     if material:
         kept = _mounts_on_material(mounts, material, lay, out_dir, warnings)
         # a cradle that carries nothing now is not material verify should
@@ -686,8 +690,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             # the shell's own mass lands too: its weight goes into the
             # floor's push and its inertia into the spin, slice by slice
             pts += [(f"shell-{j}", sm, sc, {"region": "skin", "shape": box}) for j, (sm, sc, box) in enumerate(shell_slices)]
-            slab = face_slab(f, t_skin + crush)
-            slab = _landing_patch(exterior, slab, pts, d)
+            slab = _slab_on_material(face_slab(f, t_skin + crush), skin_shape, d, t_skin + crush)
+            slab = _landing_patch(exterior, slab, pts, d, skin_shape)
             at_floor = _contact_centre(exterior, slab)
             # G is how hard the floor stops the point it hits. Off the
             # centre of mass, part of the landing goes into spin and the
@@ -1304,7 +1308,43 @@ def _contact_centre(exterior, slab: dict):
     return P.mean(axis=0) if len(P) else 0.5 * (lo + hi)
 
 
-def _landing_patch(exterior, slab: dict, pts, d) -> dict:
+def _slab_on_material(slab: dict, skin, d, depth: float) -> dict:
+    """The landing slab where the skin actually is. An opening cut through a
+    face (a back plate, a battery door) leaves no skin in the slab laid on
+    the exterior's outermost point: the floor's push would act on air and
+    the study has nothing there to hold it. The product lands on the
+    outermost skin it has, so the slab moves in along the landing to that
+    skin (never out: a face with skin in its slab keeps it)."""
+    lo, hi = np.asarray(slab["min"], float), np.asarray(slab["max"], float)
+    d = np.asarray(d, float)
+    k = int(np.argmax(np.abs(d)))
+    n = np.clip(np.ceil((hi - lo) / 1.0).astype(int) + 1, 2, 160)
+    ax = [np.linspace(lo[i], hi[i], n[i]) for i in range(3)]
+    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    if (skin.sdf(P) <= 0).any():
+        return slab
+    # the face's whole extent along the landing, not just the slab
+    a, b = skin.bounds()
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ln = np.arange(a[k], b[k] + 0.5, 0.5)
+    sel = [i for i in range(3) if i != k]
+    G = np.stack(np.meshgrid(np.linspace(lo[sel[0]], hi[sel[0]], n[sel[0]]),
+                             np.linspace(lo[sel[1]], hi[sel[1]], n[sel[1]]), ln, indexing="ij"), -1).reshape(-1, 3)
+    Q = np.empty_like(G)
+    Q[:, sel[0]], Q[:, sel[1]], Q[:, k] = G[:, 0], G[:, 1], G[:, 2]
+    on = Q[skin.sdf(Q) <= 0]
+    if not len(on):
+        return slab
+    out_most = on[:, k].min() if d[k] < 0 else on[:, k].max()
+    nlo, nhi = lo.copy(), hi.copy()
+    if d[k] < 0:
+        nlo[k], nhi[k] = out_most - 0.5, out_most + depth
+    else:
+        nlo[k], nhi[k] = out_most - depth, out_most + 0.5
+    return {"type": "box", "min": _r(nlo), "max": _r(nhi)}
+
+
+def _landing_patch(exterior, slab: dict, pts, d, skin=None) -> dict:
     """The floor's push in a flat landing on a face: where the face rests
     on the floor round the point under the parts' centre of mass. A part
     that lands flat with its centre of mass over the face it lands on does
@@ -1326,6 +1366,9 @@ def _landing_patch(exterior, slab: dict, pts, d) -> dict:
     P = np.stack(np.meshgrid(*[np.linspace(lo[i], hi[i], n[i]) for i in range(3)], indexing="ij"),
                  -1).reshape(-1, 3)
     P = P[exterior.sdf(P) <= 0]
+    if skin is not None and len(P):
+        # the face's material is its skin: not what an opening cut away
+        P = P[skin.sdf(P) <= 0]
     if not len(P):
         return slab
     k = int(np.argmax(np.abs(np.asarray(d, float))))

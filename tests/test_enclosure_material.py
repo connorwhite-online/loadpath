@@ -56,6 +56,33 @@ def test_a_mount_over_the_window_hands_its_mass_to_one_on_material():
     assert set(out) == {"engine", "magnets"} and not warn
 
 
+def test_landing_slab_leaves_an_opening_for_the_skin_around_it():
+    """A back plate cut through the whole rest face leaves no skin in the
+    exterior's outermost layer: the landing slab moves in to the skin."""
+    from loadpath.enclosure import _landing_patch, _slab_on_material
+    slab = {"type": "box", "min": [-30, -30, -0.5], "max": [30, 30, 1.0]}
+    # skin: the 0.85 mm floor with a window cut through its middle, plus a rim 2 mm up
+    skin = shape_from_spec({"type": "union", "shapes": [
+        {"type": "subtract", "shapes": [FLOOR, HOLE]},
+        {"type": "subtract", "shapes": [
+            {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 2, "r": 29},
+            {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 2, "r": 27}]}]}, None)
+    # the floor is in the slab, so it stays put
+    assert _slab_on_material(slab, skin, np.array([0, 0, -1.0]), 1.5) == slab
+    # a slab laid wholly over the window (no floor in it) moves up to the rim
+    over = {"type": "box", "min": [-30, -30, -0.5], "max": [30, 30, 0.2]}
+    skin_rim = shape_from_spec({"type": "subtract", "shapes": [
+        {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 2, "r": 29},
+        {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 2, "r": 27}]}, None)
+    moved = _slab_on_material(over, skin_rim, np.array([0, 0, -1.0]), 1.5)
+    assert moved["min"][2] >= 1.4 and moved["max"][2] > 2.0, moved
+    # and the patch is only ever cut from skin
+    pts = [("m", 1.0, np.array([0.0, 0.0, 4.0]), {"region": "x"})]
+    patch = _landing_patch(EXT, slab, pts, np.array([0, 0, -1.0]), skin)
+    g = np.stack(np.meshgrid(*[np.linspace(patch["min"][i], patch["max"][i], 25) for i in range(3)],
+                             indexing="ij"), -1).reshape(-1, 3)
+    assert (skin.sdf(g) <= 0).any(), "the landing patch must hold skin"
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
 
 if __name__ == "__main__":
