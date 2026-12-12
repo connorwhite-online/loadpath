@@ -118,17 +118,24 @@ def immerse(V, F, s, iterations=ITERATIONS):
 
 
 def sized(mesh, tol, ripple, hmax=None, grade=GRADE, budget=None):
-    """What `lay` needs for `mesh`: {"copy": the immersed mesh, "faces":
-    the quads that tile it at the middle size (the cage's face count as
-    sized), "h": the size field, "floor": None, or the edge the finest
-    places were raised to so that the cage has no more than `budget`
-    faces (the ripple asked for is then met only where the rules ask for
-    that edge or more; coarser everywhere instead would put edges wider
-    than the part's members, and Instant Meshes leaves holes there)}."""
+    """What `lay` needs for `mesh`, its edges from `size_field`: see
+    `for_field`."""
+    return for_field(mesh, size_field(mesh, tol, ripple, hmax, grade), grade, budget)
+
+
+def for_field(mesh, h, grade=GRADE, budget=None):
+    """What `lay` needs for `mesh` and the edge `h` wanted at each of its
+    vertices: {"copy": the immersed mesh, "faces": the quads that tile it
+    at the middle size (the cage's face count as sized), "h": the size
+    field, "floor": None, or the edge the finest places were raised to so
+    that the cage has no more than `budget` faces (the edge asked for is
+    then met only where it is that or more; coarser everywhere instead
+    would put edges wider than the part's members, and Instant Meshes
+    leaves holes there)}."""
     import trimesh
 
     F = np.asarray(mesh.faces)
-    h = size_field(mesh, tol, ripple, hmax, grade)
+    h = graded(mesh, np.asarray(h, float), grade)
 
     def count(h):
         return float((np.asarray(mesh.area_faces) / h[F].mean(axis=1) ** 2).sum())
@@ -144,6 +151,24 @@ def sized(mesh, tol, ripple, hmax=None, grade=GRADE, budget=None):
     X, _ = immerse(mesh.vertices, F, h0 / h)
     copy = trimesh.Trimesh(X, F, process=False)
     return {"copy": copy, "faces": int(copy.area / h0 ** 2), "h": h, "floor": floor}
+
+
+def finer_where_missed(mesh, h, X, d, aim, rate=4.0, most=2.0):
+    """The size field `h` with the edge cut where a cage of that size
+    missed: `d` (mm) is the miss measured at points `X` on or near the
+    mesh, each counted at its nearest vertex (the largest there). A
+    bicubic's error falls as the edge^`rate` (4 on a smooth bend, 2 where
+    a feature is narrower than a face: subd.surface_mesh measures which),
+    so a vertex that missed by m > `aim` takes h (aim / m)^(1 / rate), at
+    most `most` times finer a round (the rate is an estimate, and the
+    next cage is measured again). Vertices within `aim` keep their edge;
+    `graded` (in `for_field`) then carries the finer edge outward."""
+    from scipy.spatial import cKDTree
+
+    m = np.zeros(len(mesh.vertices))
+    np.maximum.at(m, cKDTree(mesh.vertices).query(X)[1], d)
+    cut = np.clip((aim / np.maximum(m, 1e-300)) ** (1.0 / rate), 1.0 / most, 1.0)
+    return np.asarray(h, float) * cut
 
 
 def carry_back(mesh, copy, v, f):

@@ -48,6 +48,21 @@ def test_a_cage_laid_on_a_sized_copy_has_the_edges_asked_where_asked():
     assert len(cage.Q) < 0.6 * m.area / 2.0 ** 2, len(cage.Q)
 
 
+
+def test_the_edge_is_cut_only_where_the_cage_missed_and_by_the_error_rate():
+    m = trimesh.creation.icosphere(subdivisions=4, radius=30.0)
+    top = np.flatnonzero(m.vertices[:, 2] > 29.0)
+    X = np.concatenate([m.vertices[top] * 1.001, m.vertices[m.vertices[:, 2] < 0][::5]])
+    d = np.r_[np.full(len(top), 1.6), np.full(len(X) - len(top), 0.05)]       # 16 times the aim at the pole
+    h = subdsize.finer_where_missed(m, np.full(len(m.vertices), 8.0), X, d, 0.1, rate=4.0)
+    assert np.allclose(h[top], 4.0) and np.allclose(np.delete(h, top), 8.0)     # (1/16)^(1/4)
+    h = subdsize.finer_where_missed(m, np.full(len(m.vertices), 8.0), X, d, 0.1, rate=2.0)
+    assert np.allclose(h[top], 4.0)                                            # at most twice finer a round
+    size = subdsize.for_field(m, h)
+    assert size["h"].min() == 4.0 and size["h"].max() == 8.0 and size["floor"] is None
+    assert size["faces"] < 0.5 * m.area / 4.0 ** 2
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
