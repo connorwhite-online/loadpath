@@ -281,7 +281,11 @@ def _fast(mesh, faces):
     closed result read as torn."""
     import trimesh
 
-    c = mesh.simplify_quadric_decimation(face_count=int(faces))
+    from fast_simplification import simplify
+
+    # fast_simplification 0.2 wants writable arrays; trimesh's are read-only views
+    V, F = simplify(np.array(mesh.vertices, np.float64), np.array(mesh.faces, np.int64), target_count=int(faces))
+    c = trimesh.Trimesh(V, F)
     F = np.asarray(c.faces)
     ok = (F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])
     if ok.all():
@@ -568,7 +572,10 @@ def _keep_topology(mesh, faces, tol=None, limit=25):
         return None
     best = None
     for t in (tol / 16, tol / 8, tol / 4, tol / 2, tol):
-        best = M.simplify(t)
+        c = M.simplify(t)
+        if c.genus() != M.genus() and best is not None:
+            break               # a coarser tolerance closes a tunnel (manifold3d 4.0 does): keep the last that did not
+        best = c
         if best.num_tri() <= faces:
             break
     if best.num_tri() > limit * faces:

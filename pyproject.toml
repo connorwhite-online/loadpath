@@ -16,7 +16,7 @@ dependencies = [
   "pyamg>=5.0",
   "scikit-image>=0.22",
   "trimesh>=4.0",
-  "manifold3d>=3.0",
+  "manifold3d>=3.0,<4",  # 4.0 dropped CrossSection FillRule and keeps a cavity in decompose()'s body; loadpath.m3dcompat adapts the first, the exact-interface split (fields.material_bodies) still needs 3.x
   "rtree>=1.0",
   # compiled kernels for meshing big lattices (selfx.py, meshops.py, struts.py); each has a numpy fallback
   "numba>=0.59",

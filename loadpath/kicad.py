@@ -79,6 +79,8 @@ import re
 
 import numpy as np
 
+from .m3dcompat import cross_section as _m3d_cs
+
 __all__ = ["parse_sexpr", "read_board", "enclosure_components", "stack_board", "write_board"]
 
 # --- the file -----------------------------------------------------------------
@@ -561,7 +563,7 @@ def model_body(V, F, face_z: float, side: str = "top", board=None):
     if board is not None:
         outline, cutouts = board
         loops = [np.asarray(outline, float)] + [np.asarray(c, float) for c in cutouts or []]
-        plan = m3d.CrossSection([lp.tolist() for lp in loops], m3d.FillRule.EvenOdd)
+        plan = _m3d_cs(loops, "evenodd")
     else:
         c = 0.5 * (lo[:2] + hi[:2])
         plan = m3d.CrossSection.square((2 * big, 2 * big)).translate((float(c[0] - big), float(c[1] - big)))
@@ -1087,7 +1089,7 @@ def _prism(poly, z0, z1):
     poly = np.asarray(poly, float)
     if _area(poly) < 0:
         poly = poly[::-1]
-    cs = m3d.CrossSection([poly.tolist()], m3d.FillRule.Positive)
+    cs = _m3d_cs([poly], "positive")
     return m3d.Manifold.extrude(cs, float(z1 - z0)).translate((0.0, 0.0, float(z0)))
 
 
@@ -1116,7 +1118,7 @@ def board_manifold(board, with_parts=True, skip=()):
                                                     else np.asarray(c, float)[::-1] for c in board["cutouts"]]
     loops = [loops[0] if _area(loops[0]) > 0 else loops[0][::-1]] + [
         (c if _area(c) < 0 else c[::-1]) for c in loops[1:]]
-    cs = m3d.CrossSection([lp.tolist() for lp in loops], m3d.FillRule.NonZero)
+    cs = _m3d_cs(loops, "nonzero")
     for h in board["holes"]:
         cs = cs - m3d.CrossSection.circle(0.5 * h["drill"], 32).translate(tuple(h["at"]))
     man = m3d.Manifold.extrude(cs, float(t))

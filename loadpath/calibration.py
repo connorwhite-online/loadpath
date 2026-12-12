@@ -61,6 +61,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .m3dcompat import cross_section as _m3d_cs
+
 from .materials import Material, material_from_spec
 
 __all__ = ["Coupon", "coupon_kit", "crush_coupons", "snap_coupons", "fit_snaps", "creep_coupons", "fit_creep", "hole_coupons", "fit_holes",
@@ -669,7 +671,7 @@ def _snap_plug(L, s=None):
     cs = None
     for p in polys:
         # NonZero fill: winding direction does not matter (the mirrored finger turns the other way)
-        c = m3d.CrossSection([p], m3d.FillRule.NonZero)
+        c = _m3d_cs([p], "nonzero")
         cs = c if cs is None else cs + c
     man = cs.extrude(b)
     return man.translate([-back, 0.0, 0.0]), {"root": x_root - back, "return": x_ret - back,
