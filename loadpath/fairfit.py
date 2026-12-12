@@ -8,19 +8,44 @@ the same cage with
 
 1. a fairness energy that is what a highlight shows: the variation of
    curvature (Moreton & Sequin 1992's minimum-variation surface), not the
-   curvature itself. Discretised on the fine limit mesh (`Hierarchy.M`)
-   with the cotangent Laplace-Beltrami operator L of the current surface:
-   the curvature vector is Y = A^-1 L X (= 2 H n), and the energy is its
-   Dirichlet integral, sum over fine triangles of |grad Y|^2 dA. With the
-   metric lagged one round it is a sparse quadratic in the control points
-   (`energy="variation"`, the default). `energy="mcv"` is the scalar
-   form, |grad H|^2 with H = n . Y / 2 and the normals lagged too (a
-   Gauss-Newton round of the mean-curvature-variation energy, zero on
-   planes, cylinders and spheres); `"plate"` is thin-plate bending on the
-   limit surface (|Y|^2 dA) and `"bending"` is `subd.cage_bending`'s
-   Laplacian squared on the cage, both kept for the comparison (below).
-   No energy row crosses a crease: a crease point has no curvature, and
-   the faces either side are faired up to it on their own.
+   curvature itself: the integral of |grad A|^2 dA, A the second
+   fundamental form and grad its covariant derivative (zero on a plane, a
+   sphere, a cylinder; `energy="variation"`, the default), or of
+   |grad H|^2 (`"mcv"`). It is evaluated on the limit surface itself: a
+   fine face away from a star point is one bicubic B-spline span, whose
+   derivatives up to the third are exact and linear in the control
+   points (`_Exact`), and the energy is their rational function at the
+   mid-point of every span. Each round solves a Gauss-Newton model of it
+   about the surface as it is (the exact first variation, by complex
+   step) and keeps the step as far as the round's objective falls.
+   Checked: the tensor against derivatives written out by hand (sphere
+   and cylinder zero to rounding, a cubic graph's (a, b, c, d), the same
+   through skewed parameters), the model's slope against a finite
+   difference of the energy (1e-5), rigid motions free
+   (tests/test_fairfit.py). `"plate"` is thin-plate bending on the fine
+   limit mesh (cotangent operators) and `"bending"` is
+   `subd.cage_bending`'s Laplacian squared on the cage, both kept for
+   the comparison (below). No energy point lies on a face that touches a
+   crease or a star point: the faces either side are faired up to it.
+   The energy this replaced (2026-12-12) was the Dirichlet integral of
+   Y = A^-1 L X on the fine mesh with the metric lagged: Y = 2 H n turns
+   with the normal, so it charged a sphere 2 sqrt(2) / R^2 and a sparse
+   cage's surface got LESS fair as its weight rose (mouse, 48 quads, at
+   weight 1e2: 1.7 mm to truth for 0.12). With this one, same case:
+   curvature variation 0.086 at the start, 0.041 / 0.019 / 0.008 at
+   weights 1e1 / 1e2 / 1e3, truth 0.18 / 0.37 / 0.83 mm.
+   What it does NOT do is pass the Class-A ripple count (classa
+   "wiggle"): the count is the same 3 faces at every weight on the
+   mouse, and 3 on the mouse's clean truth mesh with no lumps at all:
+   the top's section, single-peaked in the truth (0.027 -> 0.037 ->
+   0.027 1/mm), comes out of four cubic spans M-shaped (0.029, 0.046,
+   0.041, 0.043, 0.014). That is the spline's own ripple
+   (`sparsecage.span_ripple`), a matter of spans and of where faces end
+   (the bottle's side face runs base fillet to neck: six extrema that
+   are the profile's own), not of fairing. On the sparse cages the risk
+   rule still takes the weight to nothing (bottle, remote: 1e-12; there
+   weight 1 is 2.4 times fairer at the same 0.140 mm on the bottle, and
+   0.164 for 0.159 mm on the remote).
 
 2. a weight chosen by the noise, not by hand. The lumps are a correlated
    field (wavelength 5-20% of the size), and that changes the textbook
@@ -98,12 +123,11 @@ to 1e-9, a crease on its line to 0.06 mm RMS where the mesh's own edge
 leaves it 0.79 off, a plane region flat.
 
 Assumed: the lumps' covariance is Gaussian in distance (a band-limited
-field with its knee at `wavelength`); the closest-point pairs and the
-metric are lagged (the pairs one round, the metric the start's: fixed-
-point rounds, not an exact Newton step of the nonlinear variation-of-
-curvature energy, so the fixed point is the nonlinear minimum only where
-the curvature variation is zero); the rounds stop at ROUNDS, the surface
-still moving about 0.1 mm a round at the last.
+field with its knee at `wavelength`); the closest-point pairs are lagged
+one round; the mid-point of each fine span is quadrature enough for the
+energy (two-point Gauss moves a fitted mouse's energy by 1.3%); the
+rounds stop at ROUNDS, the surface still moving about 0.1 mm a round at
+the last.
 """
 from __future__ import annotations
 
@@ -116,7 +140,7 @@ from . import subd
 __all__ = ["fair_fit", "fairness_matrix", "curvature_variation", "limit_mesh"]
 
 ENERGIES = ("variation", "mcv", "plate", "bending")
-RULES = ("risk", "fair", "discrepancy", "morozov")
+RULES = ("risk", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
 LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
                     # many times its area weight (1e2 gives the same fit to 0.001 mm on the remote: not a tuning)
@@ -1064,9 +1088,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 "freeform" is moved onto the ideal surface and counted
                 as free of lumps
     energy      "variation" | "mcv" | "plate" | "bending" (module docstring)
-    rule        "risk" | "fair" | "discrepancy" | "morozov" (module
-                docstring); "fair": the heaviest weight whose estimated
-                risk is within the estimate's own scatter of the least
+    rule        "risk" | "discrepancy" | "morozov" (module docstring)
     robust      the energy as an L1 norm of the curvature variation
                 (reweighted each round): a designed form's curvature
                 changes at a few lines and hardly elsewhere, a heavy-
@@ -1154,7 +1176,6 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     before = curvature_variation(H, C, X)
     R, coupled, f = fairness_matrix(H, C, energy, X=X)
     qw = None
-    s_min = None
     scale = None
     s = None if weight is None else float(weight)
     sigma_in, wavelength_in = sigma, wavelength
@@ -1192,29 +1213,26 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             if sv not in cache:
                 S.factor(sv)
                 Cn = _m(S.solve(b if f is None else b + S.lam * f))
-                left = rd.left(rd.g1, rd.g2, Cn - C)
-                rho2 = rd.mean_square(*left)
+                rho2 = rd.mean_square(*rd.left(rd.g1, rd.g2, Cn - C))
                 phi = psi = 0.0
                 for k in range(z1.shape[1]):
                     e1, e2 = probe_left(z1[:, k], z2[:, k])
                     phi += rd.mean_square(e1, e2) / z1.shape[1]
                     psi += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
-                if rule in ("risk", "fair"):
+                if rule == "risk":
                     J = rho2 + sigma ** 2 * (psi - phi)
                 elif rule == "discrepancy":
                     J = rho2 - sigma ** 2 * phi * (1.0 + 2.0 * np.sqrt(2.0 / n_eff))
                 else:
                     J = rho2 - sigma ** 2
-                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam, left=left)
+                cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam)
             return cache[sv]
 
         if weight is not None:
             ev = at(s)
         else:
             grid = np.arange(-5.0, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
-            if rule in ("risk", "fair"):
-                if rule == "fair" and s_min is not None:
-                    grid = np.array([s_min - 0.5, s_min, s_min + 0.5])
+            if rule == "risk":
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
                 while k in (grid[0], grid[-1]) and abs(k) < 9:
@@ -1232,35 +1250,6 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                         lo, x1 = x1, x2
                         x2 = lo + g * (hi - lo)
                 ev = min(cache.values(), key=lambda e: e["J"])
-                if rule == "fair":
-                    # on a sparse cage the estimate is flat below its minimum (bottle: 0.124 mm at 1e-2,
-                    # 0.126 at 1, the minimum at 1e-13 and the surface there 2.4 times less fair). The
-                    # heaviest weight the data cannot tell from the minimum (Breiman's one-standard-error
-                    # rule, paired): the two fits' squared residuals differ sample by sample by d, and
-                    # the mean of d over n_eff independent patches of lump is known to sd(d) / sqrt(n_eff)
-                    s_min, base = ev["s"], ev
-
-                    def same(sv):
-                        e = at(sv)
-                        d1, d2 = e["left"][0] ** 2 - base["left"][0] ** 2, e["left"][1] ** 2 - base["left"][1] ** 2
-                        var = rd.mean_square(d1, d2) - (e["rho2"] - base["rho2"]) ** 2
-                        return e["J"] - base["J"] <= np.sqrt(max(var, 0.0) / n_eff)
-                    # (searched from the heavy end: far below the minimum two fits differ by nothing, and
-                    # the test there is between two rounding errors)
-                    if s is not None and s > s_min:
-                        at(s)
-                    above = sorted(c for c in cache if c > s_min)
-                    lo = next((sv for sv in reversed(above) if same(sv)), s_min)
-                    hi = next((sv for sv in above if sv > lo), None)
-                    while hi is None:
-                        if same(lo + 0.5):
-                            lo += 0.5
-                        else:
-                            hi = lo + 0.5
-                    while hi - lo > 0.1:
-                        mid = 0.5 * (lo + hi)
-                        lo, hi = (mid, hi) if same(mid) else (lo, mid)
-                    ev = at(lo)
             else:
                 # the smoothest fit the residual allows: the largest weight with J <= 0, bisected to 0.1
                 lo, hi = (-5.0, 5.0) if s is None else (s - 1.0, s + 1.0)
@@ -1299,7 +1288,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         # settled: the weight to the search's own step and the surface to a tenth of the lumps
         if rnd >= 1 and (ds <= 0.1 or weight is not None) and move < 0.1 * sigma:
             break
-        if X is not None:
+        if X is not None and 10.0 ** s > np.sqrt(np.finfo(float).eps):
+            # (below that weight the energy's rows are lost in the rounding of the data's, by their traces:
+            # the model is left as it is; an 800-quad cage spends a second a round on it)
             # the next round's model: the energy linearised about the surface as it now is, each Gauss
             # point's rows weighted by 1 / |its curvature variation| when robust (the L1 norm, reweighted)
             if robust:
