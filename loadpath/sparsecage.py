@@ -746,6 +746,41 @@ def _form_error(H, C, mesh, G, sigma):
     return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
 
 
+def span_ripple(theta):
+    """The curvature ripple of a uniform cubic B-spline round a circle,
+    each span turning `theta` (rad), as classa.face_metrics weighs it: the
+    change of curvature from a knot to mid-span times the arc between
+    them, rad (the turning the ripple adds; exact, from the basis: the
+    control points on a regular polygon, which is what a symmetric fit of
+    a circle gives). Leading order theta^3 / 16 (a curvature
+    ripple of theta^2 / 8, peak to peak, over half a span)."""
+    t = np.linspace(0.0, 1.0, 65)
+    b1 = np.stack([-(1 - t) ** 2, 3 * t ** 2 - 4 * t, -3 * t ** 2 + 2 * t + 1, t ** 2]) / 2.0
+    b2 = np.stack([1 - t, 3 * t - 2, -3 * t + 1, t])
+    c = np.exp(1j * theta * np.arange(-1, 3))
+    d1, d2 = c @ b1, c @ b2
+    k = (d1.real * d2.imag - d1.imag * d2.real) / np.abs(d1) ** 3
+    return float((k.max() - k.min()) * np.abs(d1).mean() / 2.0)
+
+
+def span_turn_limit():
+    """The most a span may turn where a section is round over several
+    spans, rad: where `span_ripple` reaches the stripe kink the Class-A
+    check counts as a curvature extremum (classa.KINK_DEG; three on one
+    face's iso-curve fail it). 36.5 degrees: ten spans round a circle
+    pass, nine do not, and the eight of a 2 x 2 box section do not.
+    NOT yet used by the search: refining every face whose spans turn more
+    (2026-12-12, typical, seed 0, pitch 0.5) took the mouse off the box
+    route (213 quads, 14 failing faces for 3, 0.169 mm to truth for
+    0.130) and the bottle to 240 quads for 184 (17 failing faces for 12,
+    0.179 mm for 0.140, 24 s for 20): the failing faces there are not
+    this ripple alone (see fairfit's MEASURED note on the ripple count)."""
+    from scipy.optimize import brentq
+
+    from .classa import KINK_DEG
+    return float(brentq(lambda th: span_ripple(th) - np.radians(KINK_DEG), 0.05, 1.5))
+
+
 def _refine(box, H, b2, tol, G, lengths, min_len):
     """New knots where the form error fails `tol`: {family: [t]} and the
     number of failing faces, the worst face's estimate."""

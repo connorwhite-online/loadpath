@@ -220,22 +220,76 @@ def test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with
     cage, H = subd.fit_cage(cage, s, level=2, iterations=4)
     clean = ff.curvature_variation(H)
     assert abs(clean["bending"] - 1 / radius) < 0.01 / radius       # mean curvature of the sphere
-    # Y = 2 H n turns with the normal: |grad Y| = 2 H sqrt(k1^2 + k2^2) = 2 sqrt(2) / R^2 on a sphere; the
-    # cage's eight three-sided corners add to it (measured 16% over)
-    exact = 2.0 * np.sqrt(2.0) / radius ** 2
-    assert exact < clean["variation"] < 1.25 * exact, (clean, exact)
-    # the scalar form is zero on a sphere: what is left is the corners'
-    assert clean["meanCurvatureVariation"] < 0.5 * exact
+    # the second fundamental form of a sphere is its metric over R: no variation, where the old measure
+    # (the Dirichlet integral of Y = 2 H n on the fine mesh, which turns with the normal) read
+    # 2 sqrt(2) / R^2 on it. What this cage leaves is its own departure from the sphere
+    turning = 2.0 * np.sqrt(2.0) / radius ** 2
+    assert clean["variation"] < turning and clean["meanCurvatureVariation"] < 0.5 * turning, (clean, turning)
+    # the tensor itself, on derivatives written out by hand (order of ff._DERIVS: u, v, uu, uv, vv, uuu, uuv, uvv, vvv)
+    X = ff._Exact.__new__(ff._Exact)
+    u, v = 0.7, 0.4
+    cu, su, cv, sv = np.cos(u), np.sin(u), np.cos(v), np.sin(v)
+    sphere = radius * np.array([[-su * cv, cu * cv, 0], [-cu * sv, -su * sv, cv], [-cu * cv, -su * cv, 0],
+                                [su * sv, -cu * sv, 0], [-cu * cv, -su * cv, -sv], [su * cv, -cu * cv, 0],
+                                [cu * sv, su * sv, 0], [su * cv, -cu * cv, 0], [cu * sv, su * sv, -cv]])
+    cylinder = np.array([[-radius * su, radius * cu, 0], [0, 0, 1], [-radius * cu, -radius * su, 0], [0, 0, 0],
+                         [0, 0, 0], [radius * su, -radius * cu, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]])
+    t, _ = X.tensor(np.stack([sphere, cylinder]))
+    assert np.abs(t).max() < 1e-12 / radius ** 2, t
+    # z = (a x^3 + 3 b x^2 y + 3 c x y^2 + d y^3) / 6 at the origin: grad A is (a, b, c, d) there; and the
+    # same surface read through skewed parameters x = u + 0.3 v, y = 0.5 u + 2 v has the same |grad A|^2
+    a_, b_, c_, d_ = 0.3, -0.2, 0.5, 0.1
+    z = lambda *k: [0, 0, k[0]]                 # noqa: E731
+    flat = np.array([[1, 0, 0], [0, 1, 0], z(0), z(0), z(0), z(a_), z(b_), z(c_), z(d_)], float)
+    t, da = X.tensor(flat[None])
+    assert np.allclose(t[0], (a_, b_, c_, d_), atol=1e-14) and abs(da[0] - 1) < 1e-14
+    xu, xv, yu, yv = 1.0, 0.3, 0.5, 2.0
+    third = lambda p, q, r: (a_ * p[0] * q[0] * r[0] + b_ * (p[0] * q[0] * r[1] + p[0] * q[1] * r[0] + p[1] * q[0] * r[0])   # noqa: E731
+                             + c_ * (p[0] * q[1] * r[1] + p[1] * q[0] * r[1] + p[1] * q[1] * r[0]) + d_ * p[1] * q[1] * r[1])
+    U, V = (xu, yu), (xv, yv)
+    skew = np.array([[xu, yu, 0], [xv, yv, 0], z(0), z(0), z(0), z(third(U, U, U)), z(third(U, U, V)),
+                     z(third(U, V, V)), z(third(V, V, V))], float)
+    ts, das = X.tensor(skew[None])
+    w = np.array([1.0, 3.0, 3.0, 1.0])
+    assert abs((ts[0] ** 2 * w).sum() / (t[0] ** 2 * w).sum() - 1) < 1e-12 and abs(das[0] - (xu * yv - xv * yu)) < 1e-12
     rng = np.random.default_rng(0)
     B = cage.V + rng.normal(0, 0.5, cage.V.shape)
     bumpy = ff.curvature_variation(H, B)
     assert bumpy["variation"] > 3 * clean["variation"]
     assert bumpy["meanCurvatureVariation"] > 5 * clean["meanCurvatureVariation"]
-    # the quadratic form is the same integral: the square of the RMS times the area
-    R, coupled = ff.fairness_matrix(H, cage.V)
-    e = lambda C: float(np.einsum("ij,ij->", C, R @ C))         # noqa: E731
-    assert not coupled and abs(e(cage.V) / (clean["variation"] ** 2 * ff.limit_mesh(H).area) - 1) < 1e-3
-    assert e(B) > 10 * e(cage.V)
+    # the model a round solves is the energy and its exact first variation about C: c^T R c - 2 f^T c + const
+    X = ff._Exact(H)
+    R, coupled, f = ff.fairness_matrix(H, B, X=X)
+    r0, J = X.linearise(B, "variation")
+    assert coupled and abs(r0 @ r0 / bumpy["energy"] - 1) < 1e-12
+    d = rng.normal(0, 1.0, B.shape)
+    h = 1e-4
+    slope = (X.energy(B + h * d) - X.energy(B - h * d)) / (2 * h)
+    model = 2.0 * ff._v(d) @ (R @ ff._v(B) - f)
+    assert abs(model / slope - 1) < 1e-5, (model, slope)
+    # and the rigid motions cost nothing
+    c, s_ = np.cos(0.3), np.sin(0.3)
+    turn = B @ np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1.0]]) + [3.0, -2.0, 5.0]
+    assert abs(X.energy(turn) / X.energy(B) - 1) < 1e-9
+
+
+def test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy():
+    """What the fine-mesh energy failed (measured on main: mouse, weight
+    1e2: truth 0.12 -> 1.7 mm and MORE curvature variation than at 1e0)."""
+    m = mouse()
+    cage, _ = box_cage(m["mesh"], (12, 8, 4))
+    V0 = cage.V.copy()
+    out = []
+    for w in (0.0, 2.0, 4.0):
+        _, H, r = ff.fair_fit(subd.Cage(V0, cage.Q), m["mesh"], sigma=m["info"]["lumps"], weight=w, robust=False, rounds=3)
+        out.append((r["curvatureVariation"]["after"]["variation"], r["trail"]))
+    v = [o[0] for o in out]
+    assert all(b < 0.7 * a for a, b in zip(v, v[1:])), v
+    # where the energy leads (the two heaviest) every Gauss-Newton round is a full step that lowers it
+    for _, trail in out[1:]:
+        e = [t["energy"] for t in trail]
+        assert all(t["step"] == 1.0 for t in trail) and all(b < a for a, b in zip(e, e[1:])), trail
+    print("  variation by weight 1, 1e2, 1e4:", np.round(v, 4))
 
 
 if __name__ == "__main__":
@@ -245,7 +299,8 @@ if __name__ == "__main__":
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
-              test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps):
+              test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,
+              test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy):
         t = time.time()
         f()
         print(f.__name__, round(time.time() - t, 1), "s")
