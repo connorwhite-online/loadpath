@@ -165,6 +165,7 @@ the last.
 """
 from __future__ import annotations
 
+import os
 import time
 
 import numpy as np
@@ -181,6 +182,12 @@ LINE = 1e4          # a crease point on a given line is a constraint, not data w
 READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
                     # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
+
+
+def _pardiso():
+    from .nonlinear import _have_pardiso
+
+    return _have_pardiso()
 
 
 def _sp():
@@ -812,9 +819,28 @@ class _Solver:
         from scipy.sparse.linalg import splu
 
         self.lam = 10.0 ** s * self.scale
-        K = (self.Kdz + self.lam * self.Rz).tocsc()
-        self.lu = splu(K, permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
+        K = self.Kdz + self.lam * self.Rz
         self.factors += 1
+        if _pardiso() and not os.environ.get("LOADPATH_NO_PARDISO"):
+            # PARDISO (the `fast` extra) on the Cholesky of K: the same symmetric system as the LU below, in a
+            # nested-dissection order and on 4 cores, and across the weights of a round the layout is the one
+            # (only lambda moves), so the analysis is made once and each weight is the numbers alone
+            # (nonlinear._Pardiso.refactor). Measured on a 4270-quad cage (Z: 12.8k unknowns): 1.5 s a
+            # factorization with SuperLU
+            from .nonlinear import _Pardiso
+
+            K = K.tocsr()
+            K.sort_indices()
+            try:
+                prev = getattr(self, "_pd", None)
+                if prev is not None and prev.refactor(K):
+                    self.lu = prev
+                else:
+                    self.lu = self._pd = _Pardiso(K)
+                return
+            except (RuntimeError, MemoryError):
+                self._pd = None
+        self.lu = splu(K.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0, options=dict(SymmetricMode=True))
 
     def solve(self, b3, affine=True):
         """C (as [x; y; z]) minimising the quadratic with right-hand side b3."""
