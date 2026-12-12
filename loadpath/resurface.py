@@ -92,9 +92,118 @@ def _coarse(mesh, sigma):
     return trimesh.Trimesh(V.astype(float), F, process=True)
 
 
-def _brep(cage, tolerance, g2=True, progress=None):
+def edge_loops(cage):
+    """The cage's closed edge loops that pass no star point: arrays of
+    edge indices, each loop once."""
+    from .subd import _twins
+
+    Q, QE = cage.Q, cage.QE
+    tq, tk = _twins(cage)
+    tq, tk = tq.reshape(-1, 4), tk.reshape(-1, 4)
+    seen = np.zeros(len(cage.E), bool)
+    out = []
+    for q0, k0 in np.argwhere(~seen[QE]):
+        if seen[QE[q0, k0]]:
+            continue
+        es, h = [], (int(q0), int(k0))
+        for _ in range(len(cage.E)):
+            es.append(int(QE[h]))
+            k1 = (h[1] + 1) % 4
+            if cage.valence[Q[h[0], k1]] != 4:
+                break
+            h = (int(tq[h[0], k1]), (int(tk[h[0], k1]) + 1) % 4)
+            if h == (int(q0), int(k0)):
+                seen[es] = True
+                out.append(np.asarray(es))
+                break
+    return out
+
+
+def feature_cuts(H, C, mesh, families=None, lines=None):
+    """The cage edges a patch must end at (bool per edge of H.cage): the
+    closed edge loops where the form changes character, which is where a
+    surfacer ends a primary surface and starts a blend. A loop is one when
+    - the faces either side of it hold different regions of the families
+      (a face holds a region that has a row of its limit samples or
+      more; a face holding two is the blend between them, and differs
+      from both), over most of its length, or
+    - it runs along a feature line: every vertex of it within the line's
+      own melt radius of the line.
+    The limit surface is the same whatever the boundaries (rectangles meet
+    C2 along a regular loop); what changes is that no single face runs
+    flat, fillet, wall, which no fit makes a two-extrema curvature comb
+    of because the form itself is not one. With cuts the rectangles are
+    not merged across the star points' lines either (a band between two
+    loops would run half round the form, wall, corner, wall). Assumed: a
+    loop is a boundary as a whole or not at all (most of its edges
+    decide). Measured the other way, every edge between differing faces
+    cut (bench, typical, pitch 0.5, seed 0 / 1, faces with a wiggle):
+    remote 3 / 1 for 10 / 0 by loops, bottle 10 for 12, mouse the same,
+    at 76-81 faces on the remote for 46-58: not taken."""
+    from scipy.spatial import cKDTree
+
+    cage = H.cage
+    cuts = np.zeros(len(cage.E), bool)
+    loops = edge_loops(cage)
+    if not loops:
+        return cuts
+    P = H.M @ C
+    regions = getattr(families, "regions", None) if families is not None else None
+    if regions is not None and len(regions) > 1:
+        lab = np.asarray(families.labels)[cKDTree(np.asarray(mesh.triangles_center)).query(P)[1]]
+        lab = lab[H.G].reshape(len(cage.Q), -1)
+        # the regions a face holds: each with at least a row of the face's samples (a stray label is not a region)
+        row = H.G.shape[1]
+        face = np.stack([(lab == k).sum(axis=1) >= row for k in range(len(regions))], 1)
+        # the two faces of every edge
+        o = np.argsort(cage.QE.ravel(), kind="stable")
+        two = (o // 4).reshape(-1, 2)
+        differ = (face[two[:, 0]] != face[two[:, 1]]).any(axis=1)
+        for es in loops:
+            if differ[es].mean() > 0.5:
+                cuts[es] = True
+    marked = [ln for ln in (lines or []) if getattr(ln, "radius", 0) and len(ln.points) > 1]
+    if marked:
+        VL = _limit_of_vertices(H, P)
+        for ln in marked:
+            tree = cKDTree(_dense(np.asarray(ln.points, float), bool(ln.closed), 0.25 * float(ln.radius)))
+            for es in loops:
+                vs = np.unique(cage.E[es])
+                if tree.query(VL[vs])[0].max() <= float(ln.radius):
+                    cuts[es] = True
+    return cuts
+
+
+def _limit_of_vertices(H, P):
+    """Limit point of every cage vertex (corner samples of the faces' grids)."""
+    cage = H.cage
+    out = np.zeros((cage.n, 3))
+    G = H.G
+    s = G.shape[1] - 1
+    for k, (i, j) in enumerate(((0, 0), (s, 0), (s, s), (0, s))):
+        out[cage.Q[:, k]] = P[G[:, i, j]]
+    return out
+
+
+def _dense(P, closed, step):
+    """A polyline resampled no coarser than `step`."""
+    if closed:
+        P = np.concatenate([P, P[:1]])
+    out = []
+    for a, b in zip(P[:-1], P[1:]):
+        k = max(int(np.ceil(np.linalg.norm(b - a) / max(step, 1e-9))), 1)
+        out.append(a + (b - a) * (np.arange(k) / k)[:, None])
+    return np.concatenate(out + [P[-1:]])
+
+
+def _brep(cage, tolerance, g2=True, progress=None, mesh=None, families=None, lines=None):
     """The fitted cage as sewn faces: rectangles along its lines, else face
-    by face (subd.export_surface's two routes, without its density loop)."""
+    by face (subd.export_surface's two routes, without its density loop).
+    With `mesh` and families or lines, the rectangles also end on the
+    loops where the form changes character (`feature_cuts`), when the
+    layout takes them (`lay_out(cuts=)`)."""
+    import inspect
+
     from OCP.BRepCheck import BRepCheck_Analyzer
 
     from . import subd
@@ -103,7 +212,17 @@ def _brep(cage, tolerance, g2=True, progress=None):
     b, q = None, {}
     try:
         from .subdlines import lay_out
-        b, q = lay_out(Hp, cage.V, tolerance, progress=progress, g2=g2)
+        kw, ncut = {}, 0
+        if mesh is not None and "cuts" in inspect.signature(lay_out).parameters:
+            cuts = feature_cuts(Hp, cage.V, mesh, families, lines)
+            ncut = int(cuts.sum())
+            if ncut:
+                kw["cuts"] = cuts
+        b, q = lay_out(Hp, cage.V, tolerance, progress=progress, g2=g2, merge=not kw, **kw)
+        if b is None and kw:
+            b, q = lay_out(Hp, cage.V, tolerance, progress=progress, g2=g2)
+            ncut = 0
+        q = dict(q, cutEdges=ncut)
         if b is not None:
             band = [x for x in b if x[0] == "band"]
             b = [x for x in b if x[0] != "band"]
@@ -217,7 +336,15 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     stage("families", t)
 
     t = time.time()
-    tol = float(tolerance) if tolerance else (sigma if sigma else subd.pick_tolerance(noise=subd.noise(mesh))[0])
+    # how far the cage may miss the form: what the lumps leave in the fitted surface, not the lumps themselves.
+    # The fit averages the mesh with its g images (a mirror: 2, two mirrors: 4, an axis: the 8 of the cage's
+    # square), so sigma / sqrt(g) of lump is left; a cage laid only to sigma stops while the form error still
+    # leads (mouse, seed 1: 32 quads and 0.39 mm to truth at sigma, 48 quads and 0.18 mm at sigma / sqrt 2).
+    g_img = 1
+    for s_ in syms:
+        g_img *= 8 if s_.kind == "axis" else 2
+    tol = float(tolerance) if tolerance else (sigma / np.sqrt(min(g_img, 8)) if sigma
+                                             else subd.pick_tolerance(noise=subd.noise(mesh))[0])
     cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
     crep = dict(getattr(cage, "report", {}) or {})
     stage("cage", t)
@@ -231,7 +358,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     stage("fit", t)
 
     t = time.time()
-    shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress)
+    shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
     step = None
     if out:
         from .step import write_step
@@ -273,7 +400,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     }
 
 
-def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None, **kw):
+def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None,
+                   view_lines=None, image=None, **kw):
     """`loadpath resurface`: any mesh file in (exterior.load_exterior
     closes and scales it), `out` (.step) and a .json report beside it."""
     import json
@@ -286,8 +414,31 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
     if isinstance(lines, (str, os.PathLike)):
         with open(lines) as f:
             lines = json.load(f)
+    view_rep = None
+    if view_lines is not None:
+        # marks on a concept image (pixels) become 3D lines through the camera the image shows the mesh from
+        from . import viewlines
+        if image is None:
+            raise ValueError("view_lines (marks in pixels) need the image they were marked on")
+        if isinstance(view_lines, (str, os.PathLike)):
+            with open(view_lines) as f:
+                view_lines = json.load(f)
+        marks = [{"points_px": m.get("points_px", m.get("points")), "kind": m.get("kind", "crease"),
+                  **({"closed": m["closed"]} if "closed" in m else {})} for m in view_lines]
+        syms = kw.get("symmetry")
+        if syms is None or syms == "auto":
+            from .symmetry import find_symmetries
+            syms = find_symmetries(mesh)
+            kw["symmetry"] = syms
+        view = viewlines.fit_view(mesh, image)
+        got = viewlines.lines_from_view(mesh, view, marks, symmetry=syms)
+        got = [viewlines.snap_to_crest(mesh, g) for g in got]
+        lines = (list(lines) if lines else []) + got
+        view_rep = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}))
     r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, **kw)
     rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
+    if view_rep is not None:
+        rep["view"] = view_rep
     with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
         json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rep

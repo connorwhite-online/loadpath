@@ -121,7 +121,7 @@ jobs:
             extras: ",step,surface,exterior"
             files: >-
               tests/test_generated_bench.py tests/test_symmetry.py tests/test_featurelines.py tests/test_families.py
-              tests/test_fairfit.py tests/test_sparsecage.py tests/test_resurface.py tests/test_resurface_bench.py
+              tests/test_fairfit.py tests/test_sparsecage.py tests/test_resurface.py tests/test_resurface_bench.py tests/test_viewlines.py
           # NeuralFoil (the aero extra) only here: the propeller's polars
           - group: aero            # ~3 min
             extras: ",aero"
