@@ -1018,44 +1018,74 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
 
         def side(X):
             return dets[np.argmax(X @ seeds.T, axis=1)]
-        Vf, Ff = np.asarray(mf.vertices, float), np.asarray(mf.faces)
-        fs = side(mf.triangles_center)
         ps = side(pool[0])
         kcv = order[:SCORE]
-        Xcv, scv = pool[0][kcv], ps[kcv]
+        Xcv = pool[0][kcv]
+        scv = ps[kcv]
         # every scoring sample's image in one cell of the group: a lump and its images are one block
         Mg = np.stack([_matrix(g) for g in G])
         Xfold = np.einsum("nji,nj->ni", Mg[np.argmax(Xcv @ seeds.T, axis=1)], Xcv)
-        half = {}
-        for s in (1, -1):
-            F = Ff[fs * s > 0]
-            half[s] = trimesh.Trimesh(np.concatenate([Vf, Vf @ Mc.T]), np.concatenate([F, F[:, ::-1] + len(Vf)]),
-                                      process=False)
 
     def crossval(box, H, C):
-        """Each half's fit (completed by its mirror image) against the
-        samples of the other half: the score, its parts and its field at
-        the scoring samples."""
+        """Each half's fit (its data completed by its own image) against
+        the samples of the other half: the score, its parts and its field
+        at the scoring samples. A half's fit is one least-squares step of
+        subd.fit_cage's own rows (two ways, the membrane) from the fit to
+        both halves, with that half's closest-point pairs: no further
+        closest-point search, and the fit is the linear one the score's
+        derivation is for."""
         from scipy.spatial import cKDTree
 
-        H4 = subd.Hierarchy(subd.Cage(C.copy(), box.Q, sharp=sharp_of(box)), LEVEL_CV)
+        sp = subd._sp()
+        cage = subd.Cage(C.copy(), box.Q, sharp=sharp_of(box))
+        M = H.M
+        P = M @ C
+        NP = subd._limit_normals(H, P)
+        q, nq = subd._closest(mf, P, subd._edge_for(mf))
+        ok1 = np.einsum("ij,ij->i", nq, NP) > 0.3
+        d1 = -np.where(ok1, np.einsum("ij,ij->i", P - q, nq), 0.0)[:, None] * nq       # each limit point's pull
+        if cage.crease.any():
+            cf = np.unique(H.fine.sharp)
+            d1[cf] = np.where(ok1[cf, None], q[cf] - P[cf], 0.0)
+        tree = cKDTree(P)
+        sP = side(P)
+        twin = tree.query(P @ Mc)[1]                # the limit point at Mc^-1 P (the cage is symmetric)
+        k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
+        X, NX, sX = pool[0][k], pool[1][k], ps[k]
+        rows = []
+        for Y, NY in ((X, NX), (X @ Mc.T, NX @ Mc.T)):
+            jy = tree.query(Y)[1]
+            ok2 = np.einsum("ij,ij->i", NY, NP[jy]) > 0.3
+            rows.append((jy, (np.einsum("ij,ij->i", Y - P[jy], NP[jy]) * ok2)[:, None] * NP[jy]))
+        Lap = subd.cage_laplacian(cage)
+        Reg = (subd.SMOOTH * M.shape[0] / cage.n) * (Lap.T @ Lap)
+        # scoring: every sample off the fine limit surface of the fit to both halves, then each half's move
+        H4 = subd.Hierarchy(cage, LEVEL_CV)
+        P4 = H4.M @ C
+        N4 = subd._limit_normals(H4, P4)
+        tree4 = cKDTree(P4)
+        jn = tree4.query(Xcv)[1]
+        r0 = np.einsum("ij,ij->i", Xcv - P4[jn], N4[jn])
+        face = np.zeros(len(P4), int)
+        face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
+        blocks = face[tree4.query(Xfold)[1]]
         Cs, r = {}, {}
         for s in (1, -1):
-            k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
-            k = k[ps[k] * s > 0]
-            data = (np.concatenate([pool[0][k], pool[0][k] @ Mc.T]), np.concatenate([pool[1][k], pool[1][k] @ Mc.T]))
-            cg, _ = subd.fit_cage(subd.Cage(C.copy(), box.Q, sharp=sharp_of(box)), half[s], level=LEVEL_S, data=data,
-                                  settle=0.05 * tol, H=H)
-            report["fits"] = report.get("fits", 0) + 1
-            Cs[s] = sym(cg.V, box)
-            # every scoring sample against this fit: off the tangent plane of the nearest fine limit point
-            P = H4.M @ Cs[s]
-            jn = cKDTree(P).query(Xcv)[1]
-            r[s] = np.einsum("ij,ij->i", Xcv - P[jn], subd._limit_normals(H4, P)[jn])
-            if s == 1:
-                face = np.zeros(len(P), int)
-                face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
-                blocks = face[cKDTree(P).query(Xfold)[1]]
+            # limit points of the half pull to their own closest points, the others as their twins do
+            own = (sP * s > 0)[:, None]
+            pull = np.where(own, d1, d1[twin] @ Mc.T)
+            use = sX * s > 0
+            jj = np.concatenate([rows[0][0][use], rows[1][0][use]])
+            dd = np.concatenate([rows[0][1][use], rows[1][1][use]])
+            w2 = 0.5 * len(P) / max(len(jj), 1)
+            cnt = 1.0 + w2 * np.bincount(jj, minlength=len(P))
+            acc = np.stack([np.bincount(jj, weights=dd[:, a], minlength=len(P)) for a in range(3)], 1)
+            # (K) D = M^T (pull + w2 sum of the samples' pulls) - Reg C: the step from C
+            K = (M.T @ sp.diags(cnt) @ M + Reg).toarray()
+            D = np.linalg.solve(K, M.T @ (pull + w2 * acc) - Reg @ C)
+            Cs[s] = sym(C + D, box)
+            D4 = H4.M @ (Cs[s] - C)
+            r[s] = r0 - np.einsum("ij,ij->i", D4[jn], N4[jn])
         held = np.where(scv > 0, r[-1], r[1]) ** 2                # a sample is held out of its own half's fit
         d2 = (r[1] - r[-1]) ** 2                                  # E = 2 x the half fit's variance = 4 x the full fit's
         e = held - 0.25 * d2
