@@ -197,11 +197,18 @@ CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plan
 _charts_on = False    # experiments
 _keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
+QUADS = 400            # most quads the search lays unless asked (`max_quads`): what the stages after it were seen to carry near the
+#                        pipeline's minute (2026-12-12: fair fit and patches 4 s at 40-100 quads, 215 s at 491 on the quad route)
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
 class _NoLayout(Exception):
     """The box route does not apply to this mesh (reason in the message)."""
+
+
+class _Relay(Exception):
+    """A lattice of plane sections is no start for a fit (reason in the
+    message): the faces are laid by their maps (`_charts`) instead."""
 
 
 def _get(o, k, default=None):
@@ -482,15 +489,17 @@ def _charts(mesh, lay):
                                       directed=False)
     if ncomp != 6:
         raise _NoLayout(f"the cube's edges cut the mesh into {ncomp} pieces, not six")
-    onpath = {}
-    for e, (p, _) in paths.items():
-        for v in p[1:-1]:
-            onpath[int(v)] = e
+    names = list(paths)
+    onpath = -np.ones(len(V), np.int64)
+    for k, e in enumerate(names):
+        onpath[paths[e][0][1:-1]] = k
     out = {}
+    order = np.argsort(lab, kind="stable")
+    cuts = np.searchsorted(lab[order], np.arange(7))
     for comp in range(6):
-        Fc = F[lab == comp]
+        Fc = F[order[cuts[comp]:cuts[comp + 1]]]
         vs = np.unique(Fc)
-        es = {onpath[v] for v in vs.tolist() if v in onpath}
+        es = {names[k] for k in np.unique(onpath[vs]) if k >= 0}
         face = [(a, sd) for a in range(3) for sd in (-1, 1)
                 if es == {((a + 1) % 3, -1, sd), ((a + 1) % 3, 1, sd), ((a + 2) % 3, sd, -1), ((a + 2) % 3, sd, 1)}]
         if len(face) != 1 or face[0] in out:
@@ -526,7 +535,7 @@ def _charts(mesh, lay):
             lu = splu(Lm[free][:, free].tocsc())
             rhs = -(Lm[free][:, np.flatnonzero(fixed)] @ uv[fixed])
             uv[free] = np.stack([lu.solve(rhs[:, 0]), lu.solve(rhs[:, 1])], 1)
-        out[(a, sd)] = (uv, X)
+        out[(a, sd)] = (uv, X, Fl)
     return out, {e: (t, V[p]) for e, (p, t) in paths.items()}
 
 
@@ -879,26 +888,39 @@ class _Box:
     def _on_charts(self, charts, P, axis, cache, knot_line):
         """Vertices at the knots of the six faces' maps (`_charts`): a
         vertex on a cube edge on the edge's path, one inside a face where
-        the face's map takes its (u, v), linear in the map's Delaunay
-        triangles; a loop on a feature line on the line itself."""
-        from scipy.interpolate import LinearNDInterpolator
+        the face's map takes its (u, v), linear in the mesh triangle that
+        holds it (looked for among the sixteen of nearest centre in the
+        map; failing those, the nearest vertex); a loop on a feature line
+        on the line itself."""
         from scipy.spatial import cKDTree
 
         faces, paths = charts
         n, ijk = self.n, self.ijk
-        for (a, sd), (uv, X) in faces.items():
+        for (a, sd), (uv, X, Fl) in faces.items():
             b, c = (a + 1) % 3, (a + 2) % 3
             sel = np.flatnonzero((ijk[:, a] == (n[a] if sd > 0 else 0)) & (ijk[:, b] > 0) & (ijk[:, b] < n[b])
                                  & (ijk[:, c] > 0) & (ijk[:, c] < n[c]))
             if not len(sel):
                 continue
             if ("chart", a, sd) not in cache:
-                cache[("chart", a, sd)] = (LinearNDInterpolator(uv, X), cKDTree(uv))
-            f, tree = cache[("chart", a, sd)]
+                cache[("chart", a, sd)] = (cKDTree(uv[Fl].mean(1)), cKDTree(uv))
+            tc, tv = cache[("chart", a, sd)]
             q = np.stack([self.t[b][ijk[sel, b]], self.t[c][ijk[sel, c]]], 1)
-            got = f(q)
-            bad = np.isnan(got).any(1)
-            got[bad] = X[tree.query(q[bad])[1]]
+            got = X[tv.query(q)[1]]
+            T = Fl[tc.query(q, k=min(16, len(Fl)))[1].reshape(len(q), -1)]             # (points, 16, 3)
+            A0, B0, C0 = uv[T[..., 0]], uv[T[..., 1]], uv[T[..., 2]]
+            d1, d2, dq = B0 - A0, C0 - A0, q[:, None, :] - A0
+            det = d1[..., 0] * d2[..., 1] - d1[..., 1] * d2[..., 0]
+            det = np.where(np.abs(det) > 1e-300, det, np.inf)
+            w1 = (dq[..., 0] * d2[..., 1] - dq[..., 1] * d2[..., 0]) / det
+            w2 = (d1[..., 0] * dq[..., 1] - d1[..., 1] * dq[..., 0]) / det
+            inside = (w1 >= -1e-9) & (w2 >= -1e-9) & (w1 + w2 <= 1 + 1e-9) & np.isfinite(det)
+            hit = inside.any(1)
+            j = np.argmax(inside, axis=1)[hit]
+            r = np.flatnonzero(hit)
+            t = T[r, j]
+            u1, u2 = w1[r, j][:, None], w2[r, j][:, None]
+            got[r] = (1 - u1 - u2) * X[t[:, 0]] + u1 * X[t[:, 1]] + u2 * X[t[:, 2]]
             P[sel] = got
         for (k, sb, sc), (t, X) in paths.items():
             x = np.zeros((n[k] + 1, 3), np.int64)
@@ -1177,7 +1199,7 @@ def _refine(box, H, b2, tol, G, lengths, min_len):
 
 # ------------------------------------------------------------------ routes
 
-def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
+def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, max_quads=None):
     import trimesh
 
     # the form is the largest shell; the others (a generator's floating
@@ -1211,7 +1233,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     charts = None
     if _charts_on:
         charts = _charts(mf, lay)
-        report["charts"] = True
+        report["charts"] = "asked"
 
     def data_for(box, level):
         # as many samples as subd.fit_cage draws for itself: four to a limit point
@@ -1348,7 +1370,20 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
-            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
+            try:
+                V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
+            except _NoLayout as e:
+                if charts is not None or no_charts:
+                    raise
+                raise _Relay(str(e))
+            if charts is None and not no_charts:
+                # a quad of the lattice turned against the mesh under it: the sections dived into a
+                # concavity or the blend of a face landed inside the form
+                mid = V0[box.Q].mean(1)
+                qn = np.cross(V0[box.Q[:, 2]] - V0[box.Q[:, 0]], V0[box.Q[:, 3]] - V0[box.Q[:, 1]])
+                turned = int((np.einsum("ij,ij->i", qn, subd._closest(mf, mid, subd._edge_for(mf))[1]) <= 0).sum())
+                if turned:
+                    raise _Relay(f"{turned} quads of the section lattice {list(box.n)} face into the form")
         else:
             # a layout with loops taken out of a fitted one starts from that fit's control points
             wb, wC = warm
@@ -1375,52 +1410,88 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         report.setdefault("visited", []).append(rec)
         return got, new, score
 
-    # the search starts with a loop in the middle of every family; only `start` has to stay
-    knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
-    best = None
-    shut = set()                    # families whose loops, laid on the best layout, did not help
-    for rnd in range(max_rounds):
-        got, new_, score_ = measure(knots)
-        if best is not None and (got[6] or got[4] > best[4]):
-            # the fit folds over, or misses the form by more with these loops: the layout before it
-            # stands, and the next family its faces asked loops of is tried (a real bottle: the loops
-            # its lid asked for folded, the ones along its axis were never laid, 2.3 mm off)
-            shut.add(a)
-        else:
-            best, new, score = got, new_, score_
-            shut = set()
-            box, failing = best[0], best[5]
-            if progress:
-                progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
-                         f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
-        open_ = [k for k in range(3) if new[k] and k not in shut]
-        if not failing or not open_:
-            break
-        # one family a round, the one whose faces miss by most: a fit this
-        # far off says little about the other directions yet
-        a = max(open_, key=lambda k: score[k])
-        knots = _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
-    # fewest: every loop the search laid is tried without (the early rounds
-    # split on fits far from the form), the first laid first
-    if not best[6]:
-        tried = set()
-        while True:
-            box = best[0]
-            cand = [(a, float(t)) for a in range(3) for t in box.t[a]
-                    if not np.isclose(start[a], t).any() and (a, round(float(t), 9)) not in tried]
-            if not cand:
+    def search():
+        nonlocal best
+        # the search starts with a loop in the middle of every family; only `start` has to stay
+        knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
+        last = None
+        shut = set()                    # families whose loops, laid on the best layout, did not help
+        for rnd in range(max_rounds):
+            got, new_, score_ = measure(knots)
+            rec = report["visited"][-1]
+            # with a held-out half the held-out score says whether the loops helped (the fit's own estimate
+            # reads a mesh that is not its own mirror image somewhere, a steered wheel, as lumps there)
+            worse = got[4] > best[4] and not rec.get("cv", np.inf) < last.get("cv", -np.inf) if best is not None else False
+            if best is not None and (got[6] or worse):
+                # the fit folds over, or misses the form by more with these loops: the layout before it
+                # stands, and the next family its faces asked loops of is tried (a real bottle: the loops
+                # its lid asked for folded, the ones along its axis were never laid, 2.3 mm off)
+                shut.add(a)
+            else:
+                best, new, score, last = got, new_, score_, rec
+                shut = set()
+                box, failing = best[0], best[5]
+                if progress:
+                    progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
+                             f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
+            def with_loops(a):
+                return _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
+
+            def quads(t):
+                n = [len(x) - 1 for x in t]
+                return 2 * (n[0] * n[1] + n[1] * n[2] + n[2] * n[0])
+            open_ = [k for k in range(3) if new[k] and k not in shut]
+            # (a family whose loops would take the cage past `max_quads` is not laid)
+            fits_ = [k for k in open_ if not max_quads or quads(with_loops(k)) <= max_quads]
+            report["stopped"] = ("tolerance met" if not failing else "no failing span has room, or its loops folded or did not help"
+                                 if not open_ else f"{max_quads} quads" if not fits_ else f"{max_rounds} rounds")
+            if not failing or not fits_:
                 break
-            a, t = cand[0]
-            orbit = _sym_knots([[t] if k == a else [] for k in range(3)], G)
-            for k in range(3):
-                tried.update((k, round(float(x), 9)) for x in orbit[k])
-            less = [np.array([x for x in box.t[k] if not np.isclose(orbit[k], x).any()]) for k in range(3)]
-            trial, _, _ = measure(less, warm=best[:2])
-            if progress:
-                progress(f"sparse cage without loop {a}@{t:.3f}: {len(trial[0].Q)} quads, {trial[5]} faces or strips over")
-            # (where the search ended short of tolerance: no more faces over and no more form error)
-            if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
-                best = trial
+            # one family a round, the one whose faces miss by most: a fit this
+            # far off says little about the other directions yet
+            a = max(fits_, key=lambda k: score[k])
+            knots = with_loops(a)
+        # fewest: every loop the search laid is tried without (the early rounds
+        # split on fits far from the form), the first laid first
+        if not best[6]:
+            tried = set()
+            while True:
+                box = best[0]
+                cand = [(a, float(t)) for a in range(3) for t in box.t[a]
+                        if not np.isclose(start[a], t).any() and (a, round(float(t), 9)) not in tried]
+                if not cand:
+                    break
+                a, t = cand[0]
+                orbit = _sym_knots([[t] if k == a else [] for k in range(3)], G)
+                for k in range(3):
+                    tried.update((k, round(float(x), 9)) for x in orbit[k])
+                less = [np.array([x for x in box.t[k] if not np.isclose(orbit[k], x).any()]) for k in range(3)]
+                trial, _, _ = measure(less, warm=best[:2])
+                if progress:
+                    progress(f"sparse cage without loop {a}@{t:.3f}: {len(trial[0].Q)} quads, {trial[5]} faces or strips over")
+                # (where the search ended short of tolerance: no more faces over and no more form error)
+                if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
+                    best = trial
+
+    best, no_charts = None, False
+    try:
+        search()
+    except _Relay as e:
+        # sections in pieces or diving into a concavity (a wheel arch, a waist under the plane): the
+        # same cube, its faces laid by maps that cannot fold; if the cube's edges do not cut the mesh
+        # into six discs, the sections stand as they are
+        try:
+            charts = _charts(mf, lay)
+        except _NoLayout as e2:
+            no_charts = True
+            report["charts"] = f"not laid: {e2}"
+        else:
+            report["charts"] = str(e)
+        report.pop("visited", None)
+        if progress:
+            progress(f"sparse cage: {e}; faces laid by their maps: {report['charts']}")
+        best, cache = None, {}
+        search()
     pick = _select([v for v in report.get("visited", []) if "cv" in v])
     if pick is not None:
         # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the
@@ -1508,7 +1579,8 @@ def _quad_route(mesh, tol, sigma, report, progress):
     return cage
 
 
-def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma=None, max_rounds=16, progress=None):
+def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma=None, max_rounds=16, progress=None,
+                max_quads=QUADS):
     """An all-quad Catmull-Clark control cage over `mesh` (trimesh, mm)
     with the fewest quads whose fitted limit surface carries the form
     within `tolerance` mm (the estimated form error of every face, lumps
@@ -1535,7 +1607,7 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     t0 = time.time()
     report = {}
     try:
-        cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress)
+        cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress, max_quads)
     except _NoLayout as e:
         report["fallback"] = str(e)
         cage = _quad_route(mesh, float(tolerance), sigma, report, progress)
