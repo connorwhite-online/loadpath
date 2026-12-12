@@ -748,6 +748,45 @@ def _form_error(H, C, mesh, G, sigma):
     return m, m ** 2 - s2 / len(G), float(np.sqrt(s2.mean()))
 
 
+def _block_error(e, w, grid, g):
+    """Standard error of the weighted mean of the field `e` (weights `w`
+    summing to 1) from its scatter between the cage's faces (`grid`: the
+    limit points of each face): a face is a block wider than a lump, and
+    the group makes every block `g` times over, so faces / g are
+    independent."""
+    wf = w[grid].sum(axis=(1, 2))
+    mf_ = (w[grid] * e[grid]).sum(axis=(1, 2)) / np.maximum(wf, 1e-300)
+    wf = wf / wf.sum()
+    m = float(wf @ mf_)
+    return float(np.sqrt(g * (wf ** 2 * (mf_ - m) ** 2).sum()))
+
+
+def _select(visited, g):
+    """The one-standard-error rule over the cages the search fitted
+    (records with "cv", "quads", the score field "_e" at the limit points
+    "_P" with weights "_w" and face grids "_G"): the cage of least
+    cross-validation score, or the sparsest one whose score, compared with
+    the best's point by point, is within one standard error of that
+    difference (the smallest model the held-out half cannot tell from the
+    best; among equally sparse ones the least score). None if none."""
+    from scipy.spatial import cKDTree
+
+    if not visited:
+        return None
+    best = min(visited, key=lambda v: v["cv"])
+    keep = [best]
+    for v in visited:
+        if v is best or v["quads"] >= best["quads"]:
+            continue
+        # paired: both scores carry the same held-out lumps, which leave the difference
+        d = v["_e"][cKDTree(v["_P"]).query(best["_P"])[1]] - best["_e"]
+        v["cvOver"] = float(best["_w"] @ d)
+        v["cvOverError"] = _block_error(d, best["_w"], best["_G"], g)
+        if v["cvOver"] <= v["cvOverError"]:
+            keep.append(v)
+    return min(keep, key=lambda v: (v["quads"], v["cv"]))
+
+
 def span_ripple(theta):
     """The curvature ripple of a uniform cubic B-spline round a circle,
     each span turning `theta` (rad), as classa.face_metrics weighs it: the
@@ -959,7 +998,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             report["fits"] = report.get("fits", 0) + 1
             Cs.append(sym(cg.V, box))
             P = H.M @ Cs[-1]
-            q, nq = subd._closest(half[-s], P, subd._edge_for(mf))
+            q, nq = subd._closest(half[-s], P, subd._edge_for(half[-s]))
             r = np.einsum("ij,ij->i", P - q, nq)
             far = np.linalg.norm(P - q, axis=1)
             r2.append(np.where(np.abs(r) < 0.5 * far, far, r) ** 2)
@@ -968,15 +1007,17 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         P0 = H.M @ C
         # how far the two half fits stand apart, as surfaces (a limit point may slide along its own surface)
         lm = trimesh.Trimesh(Pf[1][0], np.concatenate([Q4[:, [0, 1, 2]], Q4[:, [0, 2, 3]]]), process=False)
-        d2 = ((Pf[0][0] - subd._closest(lm, Pf[0][0], subd._edge_for(mf))[0]) ** 2).sum(axis=1)
+        d2 = ((Pf[0][0] - subd._closest(lm, Pf[0][0], subd._edge_for(lm))[0]) ** 2).sum(axis=1)
         qa = 0.5 * np.linalg.norm(np.cross(P0[Q4[:, 2]] - P0[Q4[:, 0]], P0[Q4[:, 3]] - P0[Q4[:, 1]]), axis=1)
         w = np.bincount(Q4.ravel(), weights=np.repeat(qa / 4.0, 4), minlength=len(P0))
         w /= w.sum()
         e = 0.5 * (r2[0] + r2[1]) - 0.25 * d2
         raw, var = float(w @ (0.5 * (r2[0] + r2[1]))), float(w @ d2) / 4.0
+        Cm = 0.5 * (Cs[0] + Cs[1])
         if _probe is not None:
-            report["_probe2"] = _probe(H, 0.5 * (Cs[0] + Cs[1]) @ A + o)
-        return float(w @ e), e, w, raw, var
+            report["_probe2"] = _probe(H, Cm @ A + o)
+        return dict(cv=float(w @ e), cvRaw=raw, halfVar=var, cvError=_block_error(e, w, H.G, len(G)),
+                    _e=e, _w=w, _P=P0, _G=H.G, _C=Cm)
 
     def measure(knots, warm=None):
         box = _Box(knots)
@@ -1000,11 +1041,13 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         if cv_on and not folds:
             tc = time.time()
             report["cvSeconds"] = report.get("cvSeconds", 0.0) - tc
-            rec["cv"], rec["_e"], rec["_w"], rec["cvRaw"], rec["halfVar"] = crossval(box, H, C)
+            rec.update(crossval(box, H, C))
             report["cvSeconds"] += time.time()
             rec["probe2"] = report.pop("_probe2", None)
+        got = (box, C, sg, worst, mean, failing, folds)
+        rec["_got"] = got
         report.setdefault("visited", []).append(rec)
-        return (box, C, sg, worst, mean, failing, folds), new, score
+        return got, new, score
 
     # the search starts with a loop in the middle of every family; only `start` has to stay
     knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
@@ -1045,6 +1088,16 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             # (where the search ended short of tolerance: no more faces over and no more form error)
             if not trial[6] and (not trial[5] or (best[5] and trial[5] <= best[5] and trial[4] <= best[4])):
                 best = trial
+    pick = _select([v for v in report.get("visited", []) if "cv" in v], len(G))
+    if pick is not None:
+        # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the
+        # mean of the two half fits (the fit to both halves, a fit's worth of closest-point rounds further on)
+        best = pick["_got"][:1] + (pick["_C"],) + pick["_got"][2:]
+        report.update(cv=pick["cv"], cvError=pick["cvError"], cvRaw=pick["cvRaw"], halfVar=pick["halfVar"])
+    for v in report.get("visited", []):
+        v["chosen"] = v is pick
+        for k in [k for k in v if k.startswith("_")]:
+            del v[k]
     box, C, sg, worst, mean, failing, folds = best
     if not folds:
         # the cage handed over: one fit at the level the patches are sampled at, from the search's
