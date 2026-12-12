@@ -42,6 +42,9 @@ LEVELS = {
 }
 
 
+REF_SIZE = 130.0        # mm: the bench forms' length (mouse 110, remote 140, bottle 150), what LEVELS were set on
+
+
 def _smax(a, b, k):
     h = np.clip(0.5 - 0.5 * (b - a) / k, 0, 1)
     return b + (a - b) * h + k * h * (1 - h)
@@ -130,16 +133,12 @@ def truth(name, pitch=0.25):
     return _march(F, lo, pitch)
 
 
-def generate(name, level="typical", seed=0, pitch=0.5, **over):
-    """The form as a generator would hand it over. Returns (mesh, info);
-    info carries the settings and the form's symmetry (mirrors as (point,
-    normal), axis as (point, direction)) for the checks. The warp moves the
-    symmetry plane by less than `warp`; the checks allow for that."""
+def _degrade(F, lo, pitch, s, seed):
+    """A distance field as a generator would hand its form over: melted,
+    lumped, marched, warped, jittered (settings s, lengths in mm)."""
     from scipy import ndimage
 
-    s = dict(LEVELS[level], **over)
     rng = np.random.default_rng(seed)
-    F, lo = _field(name, pitch)
     if s["melt"] > 0:
         F = ndimage.gaussian_filter(F, s["melt"] / pitch)
     if s["lumps"] > 0:
@@ -160,6 +159,33 @@ def generate(name, level="typical", seed=0, pitch=0.5, **over):
     if s["jitter"] > 0:
         V += rng.normal(0, s["jitter"], V.shape)
     m.vertices = V
+    return m
+
+
+def degrade(F, lo, pitch, level="typical", seed=0, size=None, **over):
+    """Any form's distance field (negative inside; `loadpath.envelope`
+    makes one from a real mesh) as a generator would hand it over, and the
+    clean form: (mesh, truth mesh, info). LEVELS are lengths on the bench
+    forms (110 to 150 mm long); a generator's errors are a share of the
+    form's size, not millimetres, so they are scaled by size / REF_SIZE
+    (`size`: the form's longest extent; given None, read off the field)."""
+    t = _march(F, lo, pitch)
+    size = float(size) if size else float(t.extents.max())
+    k = size / REF_SIZE
+    s = {key: v * k for key, v in dict(LEVELS[level], **over).items()}
+    return _degrade(F, lo, pitch, s, seed), t, dict(level=level, seed=seed, pitch=pitch, size=size, **s)
+
+
+def generate(name, level="typical", seed=0, pitch=0.5, **over):
+    """The form as a generator would hand it over. Returns (mesh, info);
+    info carries the settings and the form's symmetry (mirrors as (point,
+    normal), axis as (point, direction)) for the checks. The warp moves the
+    symmetry plane by less than `warp`; the checks allow for that."""
+    from scipy import ndimage
+
+    s = dict(LEVELS[level], **over)
+    F, lo = _field(name, pitch)
+    m = _degrade(F, lo, pitch, s, seed)
     f = FORMS[name]
     return m, dict(form=name, level=level, seed=seed, pitch=pitch, **s, mirrors=f["mirrors"], axis=f["axis"])
 

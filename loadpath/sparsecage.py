@@ -1155,20 +1155,27 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     # the search starts with a loop in the middle of every family; only `start` has to stay
     knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
     best = None
+    shut = set()                    # families whose loops, laid on the best layout, did not help
     for rnd in range(max_rounds):
-        got, new, score = measure(knots)
+        got, new_, score_ = measure(knots)
         if best is not None and (got[6] or got[4] > best[4]):
-            break                   # the fit folds over, or misses the form by more with more loops: the layout before it stands
-        best = got
-        box, failing = best[0], best[5]
-        if progress:
-            progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
-                     f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
-        if not failing or not any(new.values()):
+            # the fit folds over, or misses the form by more with these loops: the layout before it
+            # stands, and the next family its faces asked loops of is tried (a real bottle: the loops
+            # its lid asked for folded, the ones along its axis were never laid, 2.3 mm off)
+            shut.add(a)
+        else:
+            best, new, score = got, new_, score_
+            shut = set()
+            box, failing = best[0], best[5]
+            if progress:
+                progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
+                         f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
+        open_ = [k for k in range(3) if new[k] and k not in shut]
+        if not failing or not open_:
             break
         # one family a round, the one whose faces miss by most: a fit this
         # far off says little about the other directions yet
-        a = max((a for a in range(3) if new[a]), key=lambda a: score[a])
+        a = max(open_, key=lambda k: score[k])
         knots = _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
     # fewest: every loop the search laid is tried without (the early rounds
     # split on fits far from the form), the first laid first
