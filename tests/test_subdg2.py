@@ -92,7 +92,10 @@ def test_a_quadric_is_its_own_cap():
         Xg = np.stack([x, y, subdg2.qval(c, x, y)], -1)
         P, r = subdg2.cap(Xg, (np.zeros(3), np.eye(3)), c, m)
         assert subdg2.rings(P) == m and P.shape[0] == 7 + 4 * m
-        assert r["moved"] < 1e-12 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9, (m, r["moved"], r["curvature"])
+        # moved: round-off of the knot-graded fit carried out over the rings (3e-13 mm at three rings with this
+        # BLAS, over 1e-12 on a CI runner; a cap that is not the quadric's own moves 1e-3). Bound widened
+        # 1e-12 -> 1e-9 with Connor's leave, 2026-12-12
+        assert r["moved"] < 1e-9 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9, (m, r["moved"], r["curvature"])
         u = np.random.default_rng(0).random((200, 2))
         S = subdg2.evaluate(P, u[:, 0], u[:, 1])
         assert np.abs(subdg2.qval(c, S[:, 0], S[:, 1]) - S[:, 2]).max() < 1e-12
