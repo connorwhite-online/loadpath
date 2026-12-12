@@ -126,6 +126,29 @@ def test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric():
     assert truth_rms(H, "mouse") < 0.75 * m["off"]
 
 
+def test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse():
+    m = mouse()
+    k = (8, 6, 3)
+    (p, n), = m["info"]["mirrors"]
+    sym = [dict(kind="mirror", point=p, normal=n)]
+    out = {}
+    for weight in (None, 2.0):
+        cage, G = box_cage(m["mesh"], k)
+        cage.mirrors = [dict(point=np.array(p, float), normal=np.array(n, float), index=mirror_pairs(G, k, 1))]
+        cage.mirror = cage.mirrors[0]["index"]
+        cage, H, r = ff.fair_fit(cage, m["mesh"], sigma=m["info"]["lumps"], symmetry=sym, weight=weight, rule="cv")
+        out[weight] = (r, truth_rms(H, "mouse"))
+    (r, off), (r2, off2) = out[None], out[2.0]
+    print("  weight, cv, truth:", [(round(x["weight"], 2), round(x["cv"], 4), round(t, 3)) for x, t in out.values()])
+    assert r["rule"] == "cv" and r["weight"] < 2.0
+    # the score ranks the two fits as the truth does, and is the lumps' own square plus what the fit is off by
+    assert r["cv"] < r2["cv"] and off < off2
+    assert 0.5 * m["info"]["lumps"] ** 2 < r["cv"] < r["cvRaw"]
+    # no symmetry, no held-out half: the risk rule stands
+    cage, G = box_cage(m["mesh"], k)
+    assert ff.fair_fit(cage, m["mesh"], sigma=m["info"]["lumps"], rounds=1)[2]["rule"] == "risk"
+
+
 class Line:
     kind, closed = "crease", True
 
@@ -297,6 +320,7 @@ if __name__ == "__main__":
     for f in (test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
+              test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,

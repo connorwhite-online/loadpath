@@ -116,6 +116,14 @@ def test_mouse_sparse_symmetric_nearer_truth():
     # nearer the clean form than the mesh it was laid on
     got, raw = _to_truth(_limit(cage), "mouse"), _to_truth(mesh, "mouse")
     assert got < 0.75 * raw, (got, raw)
+    # the cage is the one the held-out half scores least, or a sparser one within the error of the difference;
+    # a score is the squared distance to the form plus the lumps' own, so none is far under the lumps alone
+    seen = [v for v in r["visited"] if "cv" in v]
+    best = min(seen, key=lambda v: v["cv"])
+    chosen, = [v for v in seen if v["chosen"]]
+    assert len(seen) >= 3 and chosen["quads"] == r["quads"] and r["cv"] == chosen["cv"]
+    assert chosen is best or (chosen["quads"] < best["quads"] and chosen["cvOver"] <= chosen["cvOverError"])
+    assert all(v["cv"] > 0.5 * info["lumps"] ** 2 for v in seen)
 
 
 def test_bottle_parallels_and_crease():
@@ -189,6 +197,36 @@ def test_falls_back_and_says_so():
     assert cage.Q.shape[1] == 4 and len(cage.Q) == r["quads"]
     tri = np.concatenate([cage.Q[:, [0, 1, 2]], cage.Q[:, [0, 2, 3]]])
     assert trimesh.Trimesh(cage.V, tri, process=False).is_watertight
+
+
+def _scored(quads, held, blocks):
+    return dict(quads=quads, cv=float(held.mean()), _e=held, _blocks=blocks)
+
+
+def test_the_held_out_half_picks_the_cage_and_a_denser_one_that_follows_lumps_loses():
+    """The selection on scores built from known parts (no cage laid, so no
+    machine's layout in it): 60 lumps of 300 samples, independent on the
+    two halves; a fit's held-out score is (other half's lump - what the fit
+    kept of its own half's lump - the form it missed)^2."""
+    rng = np.random.default_rng(0)
+    blocks = np.repeat(np.arange(60), 300)
+    own, other = rng.normal(0, 0.35, 60)[blocks], rng.normal(0, 0.35, 60)[blocks]
+
+    def held(follows, missed):
+        return (other - follows * own - missed) ** 2
+    sparse, dense = _scored(32, held(0.1, 0.0), blocks), _scored(112, held(0.7, 0.0), blocks)
+    # the denser cage is the worse one (it keeps 0.7 of its half's lumps): the sparse one stands
+    assert dense["cv"] > sparse["cv"]
+    assert sc._select([dense, sparse]) is sparse
+    # a sparse cage that misses the form by more than the lumps hide: the denser one, whatever the count
+    blunt, fine = _scored(24, held(0.05, 0.5), blocks), _scored(64, held(0.2, 0.0), blocks)
+    assert sc._select([blunt, fine]) is fine and blunt["cvOver"] > blunt["cvOverError"] > 0
+    # two the held-out half cannot tell apart (the denser better by less than the standard error of
+    # the difference): the sparser, the smallest model not distinguishable from the best
+    b = _scored(80, held(0.2, 0.0), blocks)
+    a = _scored(40, b["_e"] + 0.001 + 0.02 * np.where(blocks % 2, 1.0, -1.0), blocks)    # 0.001 +- 0.02 / sqrt(60)
+    assert b["cv"] < a["cv"] and sc._select([a, b]) is a and 0 < a["cvOver"] <= a["cvOverError"]
+    assert sc._select([]) is None
 
 
 if __name__ == "__main__":
