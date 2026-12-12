@@ -749,11 +749,7 @@ def _refine(box, H, b2, tol, G, lengths, min_len):
         along_u = fu[f] >= fv[f]
         a, i = int(box.fam[f, 0 if along_u else 1]), int(box.span[f, 0 if along_u else 1])
         if not room(a, i):
-            # no room for a loop that way: the other way, if there is
-            along_u = not along_u
-            a, i = int(box.fam[f, 0 if along_u else 1]), int(box.span[f, 0 if along_u else 1])
-            if not room(a, i):
-                continue
+            continue            # a loop the other way would not shorten the span the error is peaked along
         vote(a, i, Bu[f] if along_u else Bv[f], top[f])
     # a strip of faces between two loops, its rows averaged round the form:
     # a miss that runs along the loops (a fillet, a shoulder) shows there
