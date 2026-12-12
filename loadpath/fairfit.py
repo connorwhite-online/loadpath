@@ -81,6 +81,8 @@ RULES = ("risk", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
 LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
                     # many times its area weight (1e2 gives the same fit to 0.001 mm on the remote: not a tuning)
+READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
+                    # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
 
 
@@ -442,6 +444,14 @@ class _Round:
         return float((self.w1 * self.ok1 * e1 ** 2).sum() + (self.aX * self.ok2 * e2 ** 2).sum()) / self.wsum
 
 
+def _collapsed(H, P):
+    """True where a fine quad of the limit mesh has no area to rounding (its diagonals' cross product
+    under 1e-9 of the median: coincident control points), so curvature there is 0 / 0."""
+    Q = H.fine.Q
+    a = np.linalg.norm(np.cross(P[Q[:, 2]] - P[Q[:, 0]], P[Q[:, 3]] - P[Q[:, 1]]), axis=1)
+    return bool((a < 1e-9 * np.median(a)).any())
+
+
 def _v(X):          # (n, 3) -> [x; y; z]
     return np.asarray(X).T.ravel()
 
@@ -751,6 +761,24 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     # the metric the energy is written in: the surface as it starts (module docstring)
     P0 = M @ C
     Lc, Ls, A, smooth = _fine_operators(H, P0)
+    note = None
+    if _collapsed(H, P0) and energy != "bending":
+        # control points on top of each other (Instant Meshes leaves pillows of such faces on a rough
+        # mesh): no metric there and none after a fit, which holds each point where it is along the
+        # surface (measured: areas 1e-4 of the median after three rounds, the weight run off to 1e13).
+        # The cage's own bending needs no metric; the cage is the thing to mend
+        energy = "bending"
+        note = "the cage has faces of no area: fitted with the cage's bending energy, not Class-A; mend the cage"
+    repaired = 0
+    while repaired < 2 and len(subd._folds(H, C)):
+        # a start folded over is first laid on the data with the energy that needs no metric, at equal traces
+        rd = _Round(H, C, data, A)
+        S = _Solver(rd.Kd, *fairness_matrix(H, C, "bending"), Z, c0)
+        S.factor(0.0)
+        C = _m(S.solve(_v(rd.Kd @ C + rd.load(rd.G1, rd.G2))))
+        P0 = M @ C
+        Lc, Ls, A, smooth = _fine_operators(H, P0)
+        repaired += 1
     area = float(A.sum())
     before = curvature_variation(H, C)
     R, coupled = fairness_matrix(H, C, energy)
@@ -771,9 +799,12 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             D = _m(S.solve(_v(rd.load(z1[:, None] * rd.NP, z2[:, None] * rd.Nj)), affine=False))
             return rd.left(z1, z2, D)
 
-        if sigma_in is None or wavelength_in is None:
-            # the noise from the data, at the weight the last round chose (the first: equal traces); every
-            # round: the reading falls as the reweighted energy stops cutting the form's tight features
+        if (sigma_in is None or wavelength_in is None) and (rnd < READINGS or len(images) == 1):
+            # the noise from the data, at the weight the last round chose (the first: equal traces). From
+            # the fit's residual it is read every round: the reading falls as the reweighted energy stops
+            # cutting the form's tight features (remote: kept from the third round it stayed at 0.57 mm
+            # for 0.4 and the fit came out farther from the truth than the mesh). From the images' mismatch
+            # the form cancels whatever the fit, and the reading is kept after READINGS
             res = None
             if len(images) == 1:
                 S.factor(0.0 if s is None else s)
@@ -866,9 +897,11 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         risk=float(np.sqrt(max(ev["rho2"] + sigma ** 2 * (ev["psi"] - ev["phi"]), 0.0))),
         images=len(images), symmetric="exact" if Z is not None else ("images" if len(images) > 1 else "none"),
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
-        trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
+        repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
-    if symmetry and Z is None:
+    if note:
+        report["note"] = note
+    elif symmetry and Z is None:
         report["note"] = ("the cage declares no symmetry (cage.mirror): fitted to the mesh and its "
                           f"{len(images) - 1} images, symmetric only as far as the cage's layout allows")
     elif Z is not None:
