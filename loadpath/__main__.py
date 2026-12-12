@@ -817,7 +817,7 @@ def main(argv=None):
     rb.add_argument("--set", action="append", default=[], metavar="PATH=JSON",
                     help="edit the previous study: PATH like loadCases[push].loads[0].force=[0,700,0] (list items by id or name)")
     rb.add_argument("--out", required=True, help="folder for the rebuilt part and rebuild.json")
-    rb.add_argument("--policy", choices=["auto", "keep", "cold"], default="auto")
+    rb.add_argument("--policy", choices=["auto", "keep", "step", "cold"], default="auto")
     rb.add_argument("--dry-run", action="store_true", help="print what changed and which stages it reaches; run nothing")
     rb.add_argument("--quick", action="store_true", help="pass --quick to the run a failing keep falls back to")
     stp = sub.add_parser("status", help="is a background run still going? reads out/status.json and checks its "
@@ -1756,7 +1756,8 @@ def main(argv=None):
         from .study import save_field
         dom = summary.get("domain") or {}
         field = save_field(os.path.join(args.out, stem + ".field.npz"), getattr(o, "xphys", None),
-                           dom.get("pitch"), dom.get("cells"), level=getattr(o, "xlevel", None)) \
+                           dom.get("pitch"), dom.get("cells"), level=getattr(o, "xlevel", None),
+                           design=getattr(o, "x", None)) \
             if dom.get("pitch") else None
         if field:
             summary["outcomes"][i]["field"] = field

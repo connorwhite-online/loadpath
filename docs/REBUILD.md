@@ -1,12 +1,37 @@
-# Rebuild: change one input, keep the rest (design, not built yet)
+# Rebuild: change one input, keep the rest (design, partly built)
 
 Status: partly built. On main: `loadpath rebuild` / MCP `loadpath_rebuild` with the noop and keep tiers and a cold
-fallback (rebuild.py), study diff (studydiff.py), geometry diff by named region (geomdiff.py). Not built: the step and
-warm tiers (3.1-3.4), stage records and the read trace (2), the bench script. Measured so far (bell-crank, quick
-mode, cloud box, one run each): load x1.4 kept in 7.3 s against a 318 s cold run, safety factor 4.432 -> 3.165
-(= 4.432/1.4, linearity holds); load x1.8 fails the old part (margin 0.835), the cold fallback takes 332 s and
-changes 30% of the volume (IoU 0.70), so the warm tier is what is missing there. Everything below is design; every speed number is a prediction until `bench/rebuild.py` (section
-6) measures it. Written from reading the code on 2026-12-12; nothing was run. Line numbers are of that date.
+fallback (rebuild.py), the step tier from the CLI (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
+named region (geomdiff.py). Not built: the mapped warm start (3.3), the step from the MCP tool, the design-code check
+of 3.4, stage records and the read trace (2), the bench script.
+
+Step as built: `loadpath run` of the edited study with `LOADPATH_REBUILD_SEED` naming a seed file (rebuild.Seed), on
+the previous pick's grid only. The search (study._search) takes the previous part as one end of its bracket (its
+fraction, and the margin the keep check read under the edited study), starts at the fraction that margin points at by
+the previous run's own log-log margin-fraction slope, warm from the previous design (`x` in OUT/*.field.npz, stored
+from now on; the densities for an older OUT), and from there runs as it always does: same steps, same stops, same
+confirm. It keeps the build direction, the supports decision and the method the previous run settled. It applies when
+every load is scaled by one factor or the edit does not reach the domain; else cold.
+
+Measured (quick mode, cloud box, 4 cores, one run each; cold = `--policy cold` from the same previous run; IoU by
+geomdiff against the previous part):
+
+| Edit | Rebuild | s | g | margin | IoU | Cold s | g | margin | IoU |
+|---|---|---|---|---|---|---|---|---|---|
+| bell-crank load x1.4 | keep | 7.3 | 24.6 | | 1 | 318 | | | |
+| bell-crank load x1.8 (old part 0.835) | step | 54 | 26.6 | 1.19 | 0.88 | 332 | 34.1 | 1.85 | 0.70 |
+| that part, load 900 -> 600 N (old part 1.89) | step | 68 | 23.6 | 1.16 | 0.88 | 291 | 24.6 | 1.23 | 0.88 |
+| wall-bracket load x1.53 (old part 1.74) | step tried, kept | 47 | 43.1 | 1.74 | 1 | 214 | 43.1 | 1.36 | 1.00 |
+| wall-bracket load x2.2 (old part 1.21) | step tried, kept | 47 | 43.1 | 1.21 | 1 | 268 | 46.3 | 1.24 | 0.93 |
+
+What the table does not show: the step stops by the search's rules, which is not always inside [1, 1.12) (1.19 and
+1.16 above: the bracket closed to 10%, and a next step under 0.005). On the wall bracket the step found lighter parts
+that passed the analysis grid (41.7 g, 42.1 g) and did not deliver them: quick mode has no confirm runs, the lighter
+pick below each failed its one confirm, and an unconfirmed part is not delivered, so the previous part was kept. The
+keep check (verify_under) reads the wall bracket's previous part 25% stronger than the search's grid read it (1.21
+against 0.97 at x2.2); which reading is right there is open. Without the build direction and method carried over the
+bell-crank step took 181 s: 27 s choosing a direction, 27 s on the constrained probe, 92 s settling supports.
+Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 
 An agent edits one input of a study that already ran (a load, a hole position, the material, the exterior) and gets
 back a part that passes the same validator, stays as close to the previous part as the physics allows, and a diff
@@ -66,7 +91,7 @@ Predicted recomputation for single edits, as things are and as designed:
 
 ### 2.3 How it is verified
 
-`tests/test_rebuild_graph.py`: a small study (a few thousand cells), one base run, then one rebuild per row of a
+tests/test_rebuild_graph.py (not written): a small study (a few thousand cells), one base run, then one rebuild per row of a
 mutation table (one study path each). For each rebuild the set of stages with `status: recomputed` in
 `rebuild.json`, and `checkpoint.stats()`'s replayed and restored counts, must equal the set predicted from the base
 run's recorded reads. A stage that recomputed without a changed read, or was reused with one, fails the test. The
@@ -177,7 +202,7 @@ path reaches it). `faceDeviation` comes from `render_interfaces`-style checks on
 ```
 loadpath rebuild PREV_OUT study.json --out NEW
     [--set PATH=JSON ...]     # edit the previous study instead of giving a new file
-    [--policy auto|keep|warm|cold] [--compare-cold] [--time-limit MIN] [--dry-run]
+    [--policy auto|keep|step|warm|cold] [--compare-cold] [--time-limit MIN] [--dry-run]
 ```
 
 - `--dry-run` prints `inputsChanged`, the predicted stages and the tier; runs nothing.
@@ -199,7 +224,7 @@ before/after renders from one camera.
 
 ## 6. Benchmarks and what to claim
 
-`bench/rebuild.py`, on the eval suite's studies (never `evals/heldout`), results to `docs/SPEED-LOG.md`. Per study:
+bench/rebuild.py (not written), on the eval suite's studies (never `evals/heldout`), results to `docs/SPEED-LOG.md`. Per study:
 a base run, then each edit as (a) a rebuild and (b) a cold `run` of the edited study, same box, same cell budgets.
 Edits: none; safety factor target; strength; E; all loads times 1.5; one load turned 15 degrees; a hole moved by its
 diameter; an exterior edit; a load case added.

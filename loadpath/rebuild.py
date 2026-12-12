@@ -12,10 +12,37 @@ What it does today (the tiers of docs/REBUILD.md section 3.1 that are built):
   a search itself accepts (study._ACCEPT_LO..study._ACCEPT_HI, the same
   [1, 1.12) the constrained and fraction searches stop in), it is delivered
   unchanged: the geometry did not move, because the physics did not ask it to.
-- cold: it fails the edited study, or has more margin than the band (so the
-  part could be lighter): the edited study runs from scratch (`loadpath run`),
-  and the report says why and how much of the part changed. The warm tiers
-  (step, mapped warm start) are not built; docs/REBUILD.md says what they need.
+- step: it fails the edited study, or has more margin than the band (so the
+  part could be lighter), and the edit left the design grid alone (every load
+  times one factor, or nothing the domain reads): the design is still right,
+  the amount of material is not. The edited study runs (`loadpath run`, so
+  the same optimizer, mesher, verify_part, tet or fine-grid confirm and
+  outputs as a cold run) on the previous pick's grid only, with the previous
+  part as one end of the search's bracket (its fraction and the margin the
+  keep check just read) and its first part warm-started from the previous
+  design (OUT/<part>.field.npz: the design variables `x` when the run stored
+  them, else the densities) at the fraction that margin points at:
+  vf0 * (aim / m0) ** (1 / a), a the log-log slope of margin against fraction
+  between the previous run's own outcomes next to its pick (1, the search's
+  linear model, when it has none), then the slope between the parts read
+  under the edited study. The run keeps what the previous run settled: its
+  build direction and its word on supports (a study that left them to
+  `auto` is not asked again), and the fraction search as the method (no
+  constrained probe; a pick the constrained method made is not stepped).
+  A warm part that does not solve or comes out
+  malformed is run cold at the same fraction (study._cold_instead). The
+  search stops by its own rules, in the band.
+- cold: the step does not apply (the grid moved, no field, another method),
+  did not use the seed, or delivered nothing that passes: the edited study
+  runs from scratch, and the report says why and how much of the part changed.
+  The mapped warm start for a moved hole (docs/REBUILD.md 3.3) is not built.
+
+Checked against (quick mode, cloud box, one run each): bell-crank loads x1.8,
+previous part margin 0.835: step and cold both measured in docs/REBUILD.md.
+Assumed: the slope between two outcomes of one run holds for a step of the
+size the margin asks for; the search's bracket corrects it when it does not.
+Not built: the step from the MCP tool (its cold fallback starts a job with no
+seed), and a check that the design code is the one the previous run used.
 
 Whatever is delivered went through verify_part, so a rebuild's part is judged
 by the validator a cold run's part is, never by a rescaled prediction.
@@ -42,6 +69,193 @@ from .studydiff import diff_studies, impact_of, uniform_load_scale
 # and `1.0 <= hi_pass[1] < 1.12` in the fraction search)
 ACCEPT_LO = 1.0
 ACCEPT_HI = 1.12
+# the margin the search aims a step at (study._search: nxt = vf * 1.05 / m)
+AIM = 1.05
+SEED_ENV = "LOADPATH_REBUILD_SEED"
+
+
+def margin_slope(outcomes: list, best: int, heavier: bool) -> float | None:
+    """d ln(margin) / d ln(fraction) between a run's pick and the outcome of
+    the same run next to it in fraction (on the heavier side when the step
+    goes up, else the lighter; the other side when that one is empty), or
+    None when the run measured no such pair or the margin did not rise with
+    the fraction there."""
+    import math
+
+    def point(o):
+        v, m = o.get("volumeFraction"), o.get("margin")
+        ok = v and m and v > 0 and m > 0 and (o.get("bodies") or 1) <= 1 and "bound" not in str(o.get("start"))
+        return (float(v), float(m)) if ok else None
+
+    p0 = point(outcomes[best])
+    if p0 is None:
+        return None
+    others = [q for q in (point(o) for i, o in enumerate(outcomes) if i != best) if q and q[0] != p0[0]]
+    side = [q for q in others if (q[0] > p0[0]) == heavier] or others
+    if not side:
+        return None
+    v1, m1 = min(side, key=lambda q: abs(math.log(q[0] / p0[0])))
+    a = math.log(m1 / p0[1]) / math.log(v1 / p0[0])
+    return a if a > 0 and math.isfinite(a) else None
+
+
+def step_fraction(vf: float, margin: float, slope: float | None) -> float:
+    """The fraction a part at `vf` reading `margin` should go to: margin ~
+    vf ** slope through that point, aimed at AIM (slope None: 1, the
+    search's own linear model)."""
+    return float(vf * (AIM / max(margin, 1e-9)) ** (1.0 / (slope or 1.0)))
+
+
+def seed_carry() -> dict | None:
+    """What a step rebuild's run takes from the previous run besides the
+    design (the seed file's `carry`): the grid `pitch`, and when the
+    previous run decided them, the build direction and whether the part is
+    self-supporting (`build`, `overhangs`, with its `orientation` and
+    `supportDecision` records) and the `method` that made the pick. None
+    without a seed."""
+    path = os.environ.get(SEED_ENV)
+    if not path:
+        return None
+    try:
+        import numpy as np
+
+        with np.load(path) as z:
+            return {**json.loads(str(z["carry"])), "pitch": float(z["pitch"])}
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _carried(prev_report: dict) -> dict:
+    """The decisions of the previous run a step keeps (seed_carry)."""
+    out: dict = {}
+    choice = prev_report.get("methodChoice") or {}
+    if choice.get("method"):
+        out["method"] = choice["method"]
+    sd, ori = prev_report.get("supportDecision"), prev_report.get("orientation")
+    row = None
+    if isinstance(sd, dict) and sd.get("chosen") == "self-supporting":
+        row = next((r for r in sd.get("ranking") or [] if r.get("overhangs")), None)
+    elif isinstance(ori, list) and ori:
+        row = {"direction": ori[0].get("direction"), "overhangs": False}
+    if row and row.get("direction"):
+        out.update(build=row["direction"], overhangs=bool(row["overhangs"]), orientation=ori,
+                   supportDecision={**(sd or {}), "carried": "from the previous run (loadpath rebuild, step)"})
+    return out
+
+
+class Seed:
+    """What a step rebuild hands the search (study._search), read from the
+    file LOADPATH_REBUILD_SEED names: the previous design on its grid, its
+    fraction, the margin its part read under the edited study, and the
+    previous run's margin-fraction slope. `ok` is False (and `why` says so)
+    when the design is not on this search's grid."""
+
+    def __init__(self, x, vf: float, margin: float, slope: float | None, pitch: float, cells: int):
+        self.x, self.vf, self.margin, self.slope, self.pitch = x, float(vf), float(margin), slope, float(pitch)
+        self.ok = len(x) == int(cells)
+        self.why = (f"the previous design at {self.vf:.4f} reads margin {self.margin:.3f} under the edited study"
+                    if self.ok else f"the previous design has {len(x)} cells and this grid {int(cells)}")
+        self.used = False
+        self.start = None
+        self.points = [(self.vf, self.margin)]     # read under the edited study
+
+    @classmethod
+    def open(cls, domain) -> "Seed | None":
+        path = os.environ.get(SEED_ENV)
+        if not path:
+            return None
+        import numpy as np
+
+        try:
+            with np.load(path) as z:
+                a = float(z["slope"])
+                seed = cls(z["x"].astype(float), float(z["vf"]), float(z["margin"]), a if a > 0 else None,
+                           float(z["pitch"]), domain.n_elem)
+        except (OSError, KeyError, ValueError):
+            return None
+        if seed.ok and abs(seed.pitch - float(domain.pitch)) > 1e-6 * seed.pitch:
+            seed.ok, seed.why = False, f"the previous design is on a {seed.pitch:.4f} mm grid and this one is {domain.pitch:.4f}"
+        return seed
+
+    def first_fraction(self, lo: float, hi: float) -> float:
+        # never more than halve or double in one step, as the search steps
+        v = min(max(step_fraction(self.vf, self.margin, self.slope), 0.5 * self.vf), 2.0 * self.vf)
+        return float(min(max(v, lo), hi))
+
+    def bracket(self):
+        """(lo_fail, hi_pass) as the search keeps them: the previous part is one end."""
+        p = (self.vf, self.margin)
+        return (p, None) if self.margin < ACCEPT_LO else (None, p)
+
+    def warm_start(self):
+        return self.x, f"warm from the previous design ({self.vf:.4f})"
+
+    def started(self, start) -> None:
+        self.used, self.start = True, start
+
+    def next_fraction(self, vf: float, margin: float) -> float:
+        """From (vf, margin) just read: by the slope to the nearest fraction
+        read under the edited study, when the margin rose with the fraction
+        between them; else by the search's linear model."""
+        import math
+
+        near = min((p for p in self.points if p[0] != vf), key=lambda p: abs(math.log(p[0] / vf)), default=None)
+        self.points.append((float(vf), float(margin)))
+        a = None
+        if near is not None and near[1] > 0 and margin > 0:
+            a = math.log(margin / near[1]) / math.log(vf / near[0])
+        return step_fraction(vf, margin, a if a is not None and a > 0 and math.isfinite(a) else None)
+
+    def summary(self) -> dict:
+        return {"used": bool(self.used), "why": self.why, "from": self.vf, "margin": self.margin,
+                "slope": self.slope, **({"start": self.start} if self.start else {})}
+
+
+def write_seed(prev_out: str, prev_report: dict, margin: float, out: str) -> tuple[str | None, str]:
+    """The seed file for a step from `prev_out`'s pick (OUT/rebuild-seed.npz), and what it holds in words;
+    (None, why) when the previous run left no field for its pick."""
+    import numpy as np
+
+    o = prev_report["outcomes"][prev_report["best"]]
+    stl = os.path.join(prev_out, os.path.basename(o["stl"]))
+    field = os.path.splitext(stl)[0] + ".field.npz"
+    pitch = (prev_report.get("domain") or {}).get("pitch")
+    try:
+        with np.load(field) as z:
+            x = (z["x"] if "x" in z.files else z["xphys"]).astype(np.float32)
+            what = "design variables" if "x" in z.files else "densities"
+            pitch = float(z["pitch"]) if "pitch" in z.files else pitch
+    except (OSError, KeyError, ValueError):
+        return None, f"the previous run left no field for its pick ({os.path.basename(field)})"
+    if not pitch or not o.get("volumeFraction"):
+        return None, "the previous report names no grid pitch or fraction for its pick"
+    carry = _carried(prev_report)
+    if carry.get("method") not in (None, "search"):
+        return None, f"the previous pick was made by the {carry['method']} method, not by a fraction search"
+    slope = margin_slope(prev_report["outcomes"], prev_report["best"], heavier=margin < ACCEPT_LO)
+    path = os.path.join(out, "rebuild-seed.npz")
+    np.savez_compressed(path, x=x, vf=np.float64(o["volumeFraction"]), margin=np.float64(margin),
+                        slope=np.float64(slope or 0.0), pitch=np.float64(pitch), carry=json.dumps(carry, default=str))
+    return path, (f"the previous {what} at {o['volumeFraction']:.4f}, "
+                  + (f"margin-fraction slope {slope:.2f} from the previous run's outcomes" if slope
+                     else "no slope measured by the previous run (the search's linear step)")
+                  + (f"; built {carry['build']} {'self-supporting' if carry['overhangs'] else 'on supports'} as the "
+                     "previous run settled" if carry.get("build") else ""))
+
+
+def step_applies(changes: list, stages: list, scale, new: dict) -> str | None:
+    """Why the step tier does not apply to this edit, or None when it does:
+    the design grid must be the one the previous design is on (every load
+    times one factor, or an edit the domain does not read), and the study
+    must be one the fraction search runs."""
+    if scale is None and "domain" in stages:
+        return "the edit reaches the domain (not one factor on every load): the previous design is not on the new grid"
+    goal = new.get("goal") or {}
+    if goal.get("method") == "constrained":
+        return "the constrained method does not search a fraction"
+    if goal.get("safetyFactor") is None and goal.get("maxDeflection") is None:
+        return "the study has no pass/fail goal to step toward"
+    return None
 
 
 def _json(path):
@@ -179,7 +393,7 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
                    stagesRecomputed=[])
         return _finish(out, rec)
     tier, why, keep = "cold", "", None
-    if policy in ("auto", "keep"):
+    if policy in ("auto", "keep", "step"):
         keep = verify_under(new, part, base_dir)
         m = keep["margin"]
         if keep["passes"] and m is not None and m < ACCEPT_HI:
@@ -200,6 +414,34 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
                    geometry={"added": 0.0, "removed": 0.0, "unchangedShare": 1.0, "regions": []})
         rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
         return _finish(out, rec)
+    stepped = None
+    if policy in ("auto", "step") and run_cold and keep is not None and keep["margin"] is not None \
+            and keep["margin"] > 0:
+        no = step_applies(changes, stages, scale, new)
+        seed, what = (None, no) if no else write_seed(prev_out, prev_report, keep["margin"], out)
+        if seed is None:
+            stepped = {"tried": False, "why": what}
+        else:
+            stepped = _step(seed, what, new_path, out, base_dir, run_args, keep, prev_o)
+            if stepped.get("deliver") == "step":
+                rec.update(policy={"tier": "step", "why": why + "; " + what}, step=stepped,
+                           stagesRecomputed=["optimize", "mesh", "verify"])
+                return _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_dir, t0)
+            _set_aside(out)
+            if stepped.get("deliver") == "keep":
+                shutil.copy(part, best_stl)
+                rep = keep["report"]
+                rec.update(policy={"tier": "keep", "why": why + "; " + stepped["why"]}, step=stepped,
+                           stagesRecomputed=["optimize", "mesh", "verify"],
+                           mass={"before": prev_o["mass"], "after": rep["mass"]},
+                           cases={"before": _cases(prev_o), "after": _cases(rep)},
+                           validator={"passes": True, "margin": keep["margin"]},
+                           geometry={"added": 0.0, "removed": 0.0, "unchangedShare": 1.0, "regions": []})
+                rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
+                return _finish(out, rec)
+    if stepped is not None:
+        rec["step"] = stepped
+        why += "; no step: " + stepped["why"]
     # cold: the edited study from scratch
     if not run_cold:
         # the caller (the MCP tool) starts it as a job of its own
@@ -210,10 +452,53 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
     if proc.returncode != 0:
         rec.update(policy={"tier": "cold", "why": why}, error=proc.stderr[-2000:])
         return _finish(out, rec)
+    rec.update(policy={"tier": "cold", "why": why}, stagesRecomputed=["domain", "optimize", "mesh", "verify"])
+    return _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_dir, t0)
+
+
+def _step(seed: str, what: str, new_path: str, out: str, base_dir: str, run_args, keep: dict, prev_o: dict) -> dict:
+    """Run the edited study from the seed and say what to deliver: "step"
+    (the run's pick passes and, when the previous part passes too, is
+    lighter), "keep" (the previous part passes and nothing lighter did), or
+    nothing (cold)."""
+    t0 = time.time()
+    cmd = [sys.executable, "-m", "loadpath", "run", new_path, "--out", out, "--base-dir", base_dir] + list(run_args or [])
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, **{SEED_ENV: seed}))
+    res: dict = {"tried": True, "seed": what, "seconds": time.time() - t0}
+    if proc.returncode != 0:
+        return {**res, "why": "the run from the previous design failed: " + proc.stderr[-400:]}
+    rep = _json(os.path.join(out, "report.json"))
+    info = (rep.get("domain") or {}).get("rebuildSeed") or {}
+    res["search"] = info
+    res["outcomes"] = [{k: o.get(k) for k in ("volumeFraction", "mass", "margin", "passes", "start")}
+                       for o in rep.get("outcomes", [])]
+    if not info.get("used"):
+        return {**res, "why": "the search did not start from the previous design"
+                              + (f" ({info['why']})" if info.get("why") and not info.get("used") else "")}
+    o = rep["outcomes"][rep["best"]] if rep.get("best") is not None else None
+    ok = bool(o and o.get("passes"))
+    if keep["passes"] and not (ok and o["mass"] < prev_o["mass"]):
+        return {**res, "deliver": "keep", "why": "no lighter part passed from the previous design, which passes: it is kept"}
+    if ok:
+        return {**res, "deliver": "step", "why": "stepped"}
+    return {**res, "why": "no part from the previous design passed"}
+
+
+def _set_aside(out: str) -> None:
+    """Move a step run's files out of the way (OUT/step-rejected): what is in OUT is what was delivered."""
+    aside = os.path.join(out, "step-rejected")
+    os.makedirs(aside, exist_ok=True)
+    for name in os.listdir(out):
+        if name not in ("step-rejected", "study.json"):
+            shutil.move(os.path.join(out, name), os.path.join(aside, name))
+
+
+def _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_dir, t0) -> dict:
+    """rebuild.json for a part `loadpath run` delivered into `out`: mass, cases, the validator's word and the
+    geometry change against the previous part."""
     rep = _json(os.path.join(out, "report.json"))
     o = rep["outcomes"][rep["best"]] if rep.get("best") is not None else None
-    rec.update(policy={"tier": "cold", "why": why}, stagesRecomputed=["domain", "optimize", "mesh", "verify"],
-               mass={"before": prev_o["mass"], "after": o and o["mass"]},
+    rec.update(mass={"before": prev_o["mass"], "after": o and o["mass"]},
                cases={"before": _cases(prev_o), "after": _cases(o) if o else {}},
                validator={"passes": bool(o and o.get("passes")), "margin": o and o.get("margin")})
     if o is not None:

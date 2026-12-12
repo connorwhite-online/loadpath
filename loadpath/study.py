@@ -994,12 +994,13 @@ def _meshed_field(res):
     return res.xphys if getattr(res, "xlevel", None) is None else res.xlevel
 
 
-def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=None) -> str | None:
+def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=None, design=None) -> str | None:
     """Save an outcome's optimized density field (.npz: xphys as float32 and
     the design grid's pitch; `level`, the field it was meshed from, when the
-    optimizer gave one), so a bad mesh can be re-meshed without optimizing
-    again (`loadpath remesh`). None when there is no field, or it is not on
-    the grid named (`cells`)."""
+    optimizer gave one; `design`, the optimizer's own variables, stored as
+    `x`: what `loadpath rebuild` starts the next design from), so a bad mesh
+    can be re-meshed without optimizing again (`loadpath remesh`). None when
+    there is no field, or it is not on the grid named (`cells`)."""
     if xphys is None:
         return None
     x = np.asarray(xphys, np.float32).ravel()
@@ -1008,6 +1009,8 @@ def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=N
     extra = {}
     if level is not None and np.size(level) == len(x):
         extra["level"] = np.asarray(level, np.float32).ravel()
+    if design is not None and np.size(design) == len(x):
+        extra["x"] = np.asarray(design, np.float32).ravel()
     np.savez_compressed(path, xphys=x, pitch=np.float64(pitch), **extra)
     return path if path.endswith(".npz") else path + ".npz"
 
@@ -1434,6 +1437,27 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
     if wp is not None:
         # a pinned wall sets the cell (domain.wall_pitch)
         study = dataclasses.replace(study, pitch=wp)
+    from .rebuild import seed_carry
+    carry = seed_carry()
+    if carry is not None:
+        # `loadpath rebuild`'s step tier: on the grid the previous design is
+        # on and no other, built the way the previous run settled (its
+        # direction and its word on supports) and by the search that made it
+        sp = carry["pitch"]
+        if study.pitch is None or abs(float(study.pitch) - sp) > 1e-9 * sp:
+            study = dataclasses.replace(study, pitch=sp)
+        proc = study.process
+        if carry.get("build") and proc is not None and (
+                proc.build == "auto" or (proc.overhangs and not proc.overhangs_declared and proc.build is not None)):
+            from .am import parse_build_direction
+            c = parse_build_direction(carry["build"])
+            oh = bool(carry.get("overhangs"))
+            study = dataclasses.replace(
+                study, process=dataclasses.replace(proc, build=c, overhangs=oh, overhangs_declared=True),
+                print_direction=c if oh else study.print_direction,
+                raw=dict(study.raw or {}, **{k: carry[k] for k in ("orientation", "supportDecision") if carry.get(k)}))
+        if carry.get("method") == "search" and study.goal.method == "auto":
+            study = dataclasses.replace(study, goal=dataclasses.replace(study.goal, method="search"))
 
     if study.process is not None and study.process.build == "auto":
         # compare build directions for the free design on supports, search
@@ -2977,6 +3001,10 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
     # what earlier runs on this domain found (recall.py), when turned on
     from .recall import Recall
     memory = Recall.open(study, domain, radius, _making(study))
+    # `loadpath rebuild`'s step tier (rebuild.py): the previous run's design
+    # and what its part read under this study, when the grid is the same one
+    from .rebuild import Seed
+    seed = Seed.open(domain)
     # FDM warp limits are checked on each outcome's delivered part,
     # re-simulated (the optimizer's coarse grid reads FDM warp 2-3.5x low,
     # and the ratio moves from design to design). The optimizer carries
@@ -3172,6 +3200,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         recall = memory is not None and not piece_switch
         rp = memory.replay(vf) if recall else None
         w = memory.warm_start(vf) if recall and rp is None and not started else None
+        seeded = w is None and rp is None and seed is not None and seed.ok and not started and not piece_switch
+        if seeded:
+            w = seed.warm_start()
         if rp is not None:
             o = attempt(vf, None, None, replay=rp)
             o.report["start"] = f"recalled {vf:.3f}"
@@ -3181,7 +3212,20 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 o.report["start"] = w[1]
             except RuntimeError:
                 o = cold()
-                o.report["start"] = "cold (the recalled start did not solve)"
+                o.report["start"] = "cold (the previous design did not solve)" if seeded else \
+                    "cold (the recalled start did not solve)"
+            else:
+                why = _malformed(study, o.report) if seeded else None
+                if why and not (should_stop is not None and should_stop()):
+                    # as a carried layout below: the same fraction cold, and the better kept
+                    c = cold()
+                    c.report["start"] = f"cold (the previous design came out {why})"
+                    if _cold_instead(study, o, c):
+                        o, c = c, o
+                    o.report["alternative"] = {k: c.report.get(k) for k in
+                                               ("start", "mass", "safetyFactor", "margin")} | {"passes": c.passes}
+            if seeded:
+                seed.started(o.report.get("start"))
         elif not any(q.x is not None for q in outcomes):
             o = cold()
             o.report["start"] = "cold"
@@ -3994,6 +4038,13 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             if why:
                 emit({"stage": "recall", "volumeFraction": vf, "reason": why})
         lo_fail, hi_pass = None, None   # (vf, margin) brackets
+        if seed is not None and seed.ok and memory is None:
+            # the previous part, read under this study, is one end of the
+            # bracket already, and the fraction its margin points at is
+            # where to start (the previous run's own margin-fraction slope)
+            vf = seed.first_fraction(_VF_MIN, _VF_MAX)
+            lo_fail, hi_pass = seed.bracket()
+            emit({"stage": "rebuild", "volumeFraction": vf, "reason": seed.why})
         # The envelope's own limit (bound_note): asked once a search is
         # failing its way up, by meshing and verifying the whole design
         # space as a solid block, a minute where another optimization is
@@ -4003,6 +4054,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         # block passes (SF 2.78 for 2.5) stopped at the same ceiling with
         # "more material is not allowed" and no part.
         solid = {"o": None, "tried": os.environ.get("LOADPATH_BOUND") == "0", "out": False, "margin": None}
+        if hi_pass is not None:
+            solid["tried"] = True    # the previous part passes: the envelope is not the question
         known = (study.raw or {}).get(_BOUND_KEY)
         if known is not None and not solid["tried"]:
             # read once before the pitch starts (_envelope_first): not again
@@ -4085,6 +4138,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # Aim a little past the target; never more than halve or
                 # double in one step, where the linear model stops holding.
                 nxt = vf * 1.05 / max(m, 1e-9)
+                if seed is not None and seed.ok and seed.used:
+                    # by the slope measured under this study, once two parts are read
+                    nxt = seed.next_fraction(vf, m)
                 nxt = _toward_block(nxt, m, lo_fail, solid["margin"])
                 nxt = float(np.clip(nxt, vf * 0.5, vf * 2.0))
                 if memory is not None:
@@ -4414,6 +4470,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
     if memory is not None:
         memory.save()
         info["recall"] = dict(memory.used)
+    if seed is not None:
+        info["rebuildSeed"] = seed.summary()
     return StudyResult(study=study, domain=info, outcomes=outcomes, best=best,
                        seconds=time.time() - t0, warnings=list(domain.warnings) + run_notes)
 
