@@ -1214,8 +1214,49 @@ def _delivered_fill(mdl, ms, x, gap: float):
 # ----------------------------------------------------------------- the run
 
 
+def _delivered_overshoot(d: dict) -> float:
+    """K the delivered reading `d` is over its worst limit (0 if none)."""
+    over = [c["temperature"] - c["maxTemp"] for c in d["components"] if c.get("maxTemp") is not None]
+    sk = d.get("skin") or {}
+    if sk.get("maxTemp") is not None:
+        over.append(sk["temperature"] - sk["maxTemp"])
+    return max([0.0] + over)
+
+
 def run_cooling(study, out_dir: str, pitches=None, iterations=None, on_progress=None,
                 verify_pitches=None) -> dict:
+    """run_cooling_once, closed on the delivered read: the design grid
+    reads some limits cooler than the delivered mesh on its finest grid
+    (the handheld's skin at a pad's foot: 1.5 K, against a fixed 1 K
+    `margin`), so a delivered miss is not a pass and not a constant to
+    tune: the design is made again with `margin` raised by the overshoot
+    the delivered read measured (plus 0.25 K), up to `cooling.rounds`
+    (default 2) extra times. The report lists each round's margin."""
+    cb = study.raw.get("cooling") or {}
+    rounds = int(cb.get("rounds", 2))
+    margin0 = float(cb.get("margin", 0.0))
+    history = []
+    try:
+        for k in range(rounds + 1):
+            rep = _run_cooling_once(study, out_dir, pitches, iterations, on_progress, verify_pitches)
+            dl = (rep.get("cooling") or {}).get("delivered") or []
+            over = _delivered_overshoot(dl[-1]) if dl else 0.0
+            history.append({"margin": float(study.raw["cooling"].get("margin", 0.0)), "overshoot": over,
+                            "mass": rep.get("mass")})
+            if over <= 0.0 or k == rounds or not rep.get("cooling", {}).get("ok", True):
+                break
+            study.raw["cooling"]["margin"] = float(study.raw["cooling"].get("margin", 0.0)) + over + 0.25
+            if on_progress is not None:
+                on_progress({"stage": "retry", "check": f"delivered read {over:.2f} K over: margin now "
+                             f"{study.raw['cooling']['margin']:.2f} K"})
+    finally:
+        study.raw["cooling"]["margin"] = margin0
+    rep["marginRounds"] = history
+    return rep
+
+
+def _run_cooling_once(study, out_dir: str, pitches=None, iterations=None, on_progress=None,
+                      verify_pitches=None) -> dict:
     """Optimize, mesh and check a study's `cooling` block (with its
     `switch` and `feel` blocks too, if it has them). Writes <name>.stl
     and returns the report: each limit read on the design, on the

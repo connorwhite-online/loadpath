@@ -319,6 +319,15 @@ def test_cycle_phases_have_their_own_air():
         assert "airflow" in str(exc)
 
 
+def test_delivered_overshoot_reads_the_worst_limit():
+    d = {"components": [{"temperature": 63.5, "maxTemp": 70.0}, {"temperature": 71.0, "maxTemp": 70.0},
+                        {"temperature": 90.0, "maxTemp": None}],
+         "skin": {"temperature": 48.5, "maxTemp": 48.0}}
+    assert abs(cooling._delivered_overshoot(d) - 1.0) < 1e-9
+    d["components"][1]["temperature"] = 69.0
+    assert abs(cooling._delivered_overshoot(d) - 0.5) < 1e-9
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

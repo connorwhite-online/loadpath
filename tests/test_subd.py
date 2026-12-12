@@ -344,6 +344,15 @@ def test_ragged_rims_are_not_feature_lines():
     assert not rim
 
 
+def test_first_cage_edge_from_curvature():
+    # a sphere bends 1/r everywhere: the edge at which a cubic is off by
+    # 0.9 tol between knots, h^4 / (384 r^3); a tighter sphere, a finer cage
+    for r in (10.0, 4.0):
+        m = trimesh.creation.icosphere(subdivisions=4, radius=r)
+        h = subd._curvature_edge(m, 0.1)
+        assert abs(h / (384 * 0.09 * r ** 3) ** 0.25 - 1) < 0.03, (r, h)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

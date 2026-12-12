@@ -257,26 +257,38 @@ Bare, the processor is 23 K over its limit and the skin over it is 3 K
 over the touch limit. Filled solid, both are met, at 89.6 cm^3 of PA 12
 inside. The skin's mean is the same either way: W / (h A).
 
-Designed on 0.7 mm cells (90 iterations, 32 min on the 4-core cloud box,
-`--pitches 0.7 --iterations 90`, aiming 1 K under each limit: `margin`),
-the interior is 23% of the design space: pads off the processor and power
-chip that spread into a thin liner under the skin over the board, and
-almost nothing at the battery end. 43.5 g of PA 12 in all, skin included.
+Designed on 0.7 mm cells (90 iterations, about 30 min on the 4-core cloud
+box, `--pitches 0.7 --iterations 90`), the interior is 25% of the design
+space: pads off the processor and power chip that spread into a thin liner
+under the skin over the board, and almost nothing at the battery end.
+45.4 g of PA 12 in all, skin included.
 
 ![handheld sections](images/cooling/handheld-sections.png)
 
 | reading | processor | power chip | battery | skin hot spot |
 |---|---|---|---|---|
-| design (0.7 mm) | 69.0 C | 63.0 C | 35.2 C | 47.0 C |
-| black and white (0.7 mm) | 68.3 C | 62.4 C | 35.2 C | 47.3 C |
-| delivered STL, 0.49 mm | 63.6 C | 59.0 C | 33.5 C | 47.8 C |
-| delivered STL, 0.35 mm | 65.1 C | 59.7 C | 34.8 C | 48.0 C |
+| design (0.7 mm) | 68.2 C | 62.1 C | 35.3 C | 46.2 C |
+| black and white (0.7 mm) | 67.6 C | 61.5 C | 35.3 C | 46.5 C |
+| delivered STL, 0.49 mm | 61.1 C | 56.3 C | 35.0 C | 47.0 C |
+| delivered STL, 0.35 mm | 62.8 C | 57.4 C | 36.4 C | 47.5 C |
 
-Every limit is met on the delivered part. The two delivered grids agree
-within 3.8% of each temperature rise on the processor and 0.8% on the skin
-hot spot (the battery's rise is small, so its 1.3 K reads as 14%). The
-skin reads 1 K warmer delivered than designed, at the foot of the pad
-under the board on the back: the margin is that 1 K.
+Every limit is met on the delivered part, on its finest grid. The two
+delivered grids agree within 4.5% of each temperature rise on the
+processor and 2.0% on the skin hot spot (the battery's rise is small, so
+its 1.4 K reads as 13%).
+
+**The design aims under its limits by the amount the delivered read
+needs.** `margin` is how many K under each limit the design aims. A first
+run with `margin: 1` met every limit on the design but read the skin
+hot spot 48.5 C on the delivered mesh at 0.35 mm, 0.5 K over: the pad
+feet under the board put the hot spot where the design grid reads it
+about 1.5 K cool. `run_cooling` now closes that loop itself: when the
+delivered read misses, it designs again with `margin` raised by the
+overshoot it measured plus 0.25 K, up to `cooling.rounds` (default 2)
+more times, and the report's `marginRounds` lists each round. Here the
+second round (margin 1.79 K) costs 1.1 g more and passes with 0.5 K of
+skin margin. A study that still misses after its rounds reports
+`passes: false` with the numbers.
 
 **Design on 0.7 mm, not 1 mm.** The same study designed on 1 mm cells met
 its limits there and read 3-4 K hot at 0.5 mm: the processor is 1.2 mm
@@ -311,7 +323,7 @@ steps forward and back):
 | delivered STL, 0.35 mm | 65.2 C | 54.3 C | 28.8 C | 49.3 C |
 
 52.4 g, 38% of the design space: twice the power for five minutes takes
-more material than the steady 1.8 W (43.5 g), not less, and the part
+more material than the steady 1.8 W (45.4 g), not less, and the part
 meets a load no steady design could. The finest read misses the touch
 limit by 1.3 K, and the two delivered grids differ by 9% of the rise (3.8%
 for the steady design), so this result is not settled: the delivered

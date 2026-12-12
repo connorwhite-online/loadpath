@@ -656,6 +656,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     band = np.zeros(m, bool)
     worst = exact = outside = cap_off = cap_moved = 0.0
     cap_curv, cap_offs = [], []
+    refloor = {}          # star points whose cap failed this pass -> the level to try next
     worst_at = None
     side_normals = {}
     angles = []
@@ -910,8 +911,11 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                 if progress:
                     progress(f"lines: star point {v}: no cap with a cell 1/{2 ** (lev + 1)} of an edge "
                              f"({'folded' if jac.min() * jac.max() <= 0 else f'{off:.4f} mm off the limit'})")
-                return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
-                               finer=finer, g2=g2, _floor={**_floor, int(v): lev + 1})
+                # (every such star point of this pass is gathered and the
+                # layout laid once more for them all: one more pass a star
+                # point was three layouts of an arm link for its two)
+                refloor[int(v)] = lev + 1
+                continue
             cap_curv.append(cr["curvature"])
             cap_offs.append(off)
             cap_off = max(cap_off, off)
@@ -936,6 +940,9 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             out.append(("nurbs", poles, bu, bv, tuple(capped.items())))
         if progress and len(out) % 200 == 0:
             progress(f"lines: {len(out)} rectangles")
+    if refloor:
+        return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
+                       finer=finer, g2=g2, _floor={**_floor, **refloor})
     rep = {"layout": "lines", "lines": len(lines), "rectangles": len(out), "merged": merged,
            "bandFaces": int(band.sum()),
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
