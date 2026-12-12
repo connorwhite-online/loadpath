@@ -78,7 +78,7 @@ bench forms):
   are two halves of the mesh with independent lumps. Every cage the search
   visits is fitted to each half completed by its own image, and scored at
   20 000 fixed samples of the mesh against the half that was held out
-  (signed distance off the fine limit surface, level 4: the limit points
+  (signed distance off the fine limit surface, level 3 or 4: the limit points
   of a sparse cage sit on its own loops and read an edge it rounds off as
   met). For a linear fit S the score's expectation is
   |(I - S) f|^2 + V_half + sigma^2: the squared distance to the truth
@@ -186,7 +186,8 @@ __all__ = ["sparse_cage"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
-LEVEL_CV = 4           # subdivision level the cross-validation scores at (16 x 16 limit points a face: a flat between them sags by 1/256 of the face's own)
+LEVEL_CV = 4           # highest subdivision level the cross-validation scores at (16 x 16 limit points a face)
+FINE = 8_000           # fine limit points at least on the surface a cage is scored on
 SCORE = 20_000         # samples of the mesh every cage is scored at (the standard error of the score is set by the lumps' count, not by this)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
 CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
@@ -1082,7 +1083,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         Lap = subd.cage_laplacian(cage)
         Reg = (subd.SMOOTH * M.shape[0] / cage.n) * (Lap.T @ Lap)
         # scoring: every sample off the fine limit surface of the fit to both halves, then each half's move
-        H4 = subd.Hierarchy(cage, LEVEL_CV)
+        # (FINE limit points at least: a 60 mm form's are then 1 mm apart, a tenth of its shortest lump)
+        H4 = subd.Hierarchy(cage, int(np.clip(np.ceil(np.log(FINE / len(box.Q)) / np.log(4.0)), LEVEL_S, LEVEL_CV)))
         P4 = H4.M @ C
         N4 = subd._limit_normals(H4, P4)
         tree4 = cKDTree(P4)
