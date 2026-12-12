@@ -32,6 +32,10 @@ bench forms):
   point is curvature continuous whatever the fit does, and the rim (a
   crease, a fillet) becomes a regular edge loop;
 - twelve cube edges: plane sections of the mesh between the star points;
+  where the plane cuts the form in pieces between the two (a car's body
+  between its wheels), the path along the mesh's edges that leaves the
+  plane least (`_slab_path`: the thinnest slab about the plane that joins
+  them, and in it the shortest way);
 - three families of edge loops (knots along each frame axis, every loop
   closed round the form). Round the loop axis each loop is the mesh's
   section between its points on the four edges along the axis: parallels
@@ -41,6 +45,28 @@ bench forms):
   the line itself ("crease" ones tagged sharp the way subd.Cage holds
   creases), and on the rim of every flat; a line along a cube edge pulls
   the edge onto it;
+- when sections are no start for a fit, the faces' maps (`_charts`). A
+  section between two points dives into every concavity its plane meets
+  and a Coons blend of a face's edges lands inside a form that is not
+  convex; the fit moves a limit point along the mesh's normal only, so a
+  lattice that starts folded or bunched stays so (a sealed concept car
+  skin, 435 mm, wheels in their arches: the section lattice [16, 4, 2]
+  put a fan of its underside's vertices on one arch corner and the fits
+  from it stood 2.8 mm RMS off the body at 192 quads). The first time a
+  fit from a section lattice folds, the mesh is cut along the cube's
+  twelve edges (each the mesh path nearest its curve) into the six faces
+  and each is mapped onto the unit square, every vertex the mean of its
+  neighbours by Floater's mean value weights: with the boundary on the
+  square that map has no triangle turned over on any form (Tutte 1963,
+  Floater 2003; tests: none on a plate with two domes). The standing
+  lattice is fitted again from its place on the maps, and if the
+  held-out half does not score that fit worse (without a symmetry: the
+  fit's own estimate), every lattice from there on is read off the maps
+  (`report["charts"]` says which happened and why). Same car, a uniform
+  [6, 12, 4] lattice off the maps: 1.58 mm off the body outside the
+  wheels at 288 quads, no fold. The bench forms never get there: their
+  section lattices did not fold in the cases measured (mouse, bottle,
+  remote, typical, seed 0);
 - density from approximation theory, measured instead of differentiated:
   the cage is fitted (subd.fit_cage), averaged over the group, and the
   signed residual at each limit point and at its g images is split into
@@ -57,10 +83,20 @@ bench forms):
   beside a fillet), one family a round (halving h takes the h^4 error
   down 16 times), never a span under four mesh edges or 2 `tolerance`
   (the search samples a span at 2^LEVEL_S = 4 limit points a side, and
-  the mesh tells points nearer than its edges nothing). The search stops
-  when no face fails, when no failing span has room, or when a fit folds
-  or misses the form by more than the one before (`converged` False,
-  `facesOver` says how many). Then every loop the search laid is tried
+  the mesh tells points nearer than its edges nothing). A round stands
+  unless its fit folds or its estimate of the form error is above the
+  round before's; with a held-out half (below) it also stands when that
+  half scores it better by more than one standard error of the
+  difference (the estimate reads a mesh that is not its own mirror image
+  somewhere, a car's steered wheels, as lumps there, and takes the noise
+  of its rows everywhere for what it is at worst). The search stops when
+  no face fails, when no failing span has room or every family's loops
+  folded or did not help, or when the next loops would take the cage
+  past `max_quads` (`report["stopped"]` says which; `converged` False,
+  `facesOver` says how many faces are still over). A form with crisp
+  steps (a real bottle's sleeve and raised panels) is never met by a
+  smooth cage at any count the search could lay: that stop is the honest
+  one there. Then every loop the search laid is tried
   without (from the standing fit's control points) and dropped if no face
   fails: the early rounds split on fits far from the form. The search's
   fits are at level 2 with four samples a limit point; the cage handed
@@ -136,7 +172,44 @@ What the cage declares (attributes on the returned subd.Cage):
   left), cv (the kept cage's cross-validation score, mm^2), cvError,
   cvRaw (before the variance correction), halfVar, cvSeconds, visited
   ([{quads, n, formError, facesOver, folds, cv, cvError, cvOver,
-  cvOverError, chosen}], every cage the search fitted).
+  cvOverError, chosen}], every cage the search fitted), stopped (why the
+  search ended), charts (if the faces' maps were laid: why, and whether
+  they were kept).
+
+Real forms, measured 2026-12-12 (4 cores shared with two other runs, so
+the seconds read high; deviation = RMS distance both ways between the
+level 4 limit surface and the mesh):
+- sealed concept car skin (CarConcept at 1:10, 435 mm, 352k faces, one
+  mirror, 110 found lines, tolerance 0.28): before, no box layout ("two
+  star points are not on one section curve"), quad route 491 faces, 1.73
+  mm RMS, 366 s end to end. Now: box route, maps taken at the fold of
+  [8, 8, 2], 152 quads, 8 star points, 23.5 s alone (46 s beside another
+  run); through resurface 30 STEP faces, valid, 2.39 mm RMS to the input,
+  wiggle on 6 faces, fair fit 6.8 s. The 0.5 mm asked of it is not
+  reached and cannot be by this cage: the skin is not its own mirror
+  image (front wheels steered: mirrored onto itself it misses by 2.74 mm
+  RMS, 6.3 in the wheel boxes, 1.34 outside), so no symmetric surface is
+  nearer than half of that, 1.37 mm; the cage is at 5.4 mm RMS in the
+  wheel boxes (15 % of the skin) and 1.85 outside. A uniform lattice off
+  the maps, fitted with no symmetry: 448 quads 1.45 mm (3.2 in the wheel
+  boxes, 0.88 outside); symmetric: 448 quads 2.70 (0.99 where the skin is
+  symmetric and no wheel), 760 quads 2.28 (0.67). Wheels standing in
+  arches are walls and grooves no loop of a box lattice ends at: every
+  loop laid for one wheel runs the length of the car. A layout that held
+  them would cut the skin round each arch and each tyre (closed crease
+  loops, a disc face per wheel, star points on the arch); not built.
+- real water bottle (260 mm, 371k faces, crisp sleeve step and raised
+  panels, one mirror found, tolerance 0.1, no lines): before, the search
+  shut every family at 96 quads (held-out score 7.4 mm^2); now the maps
+  at the fold of [8, 4, 2], stopped at "400 quads", 352 quads kept, 1.85
+  mm^2 held out, 376 faces still over, 30 s. Not met: tolerance, and the
+  cage stage's 20 s. Seen and not changed: the folds the search counts
+  are the plain fit's; the group average it keeps had none at [8, 4, 2].
+- bench, resurface, typical, seed 0, pitch 0.5, quads / to truth mm,
+  before -> after (the maps never laid; the difference is the held-out
+  half accepting a round): mouse 40 / 0.130 -> 40 / 0.144 (same knots,
+  another warm start), bottle 192 / 0.142 -> 168 / 0.139, remote 168 /
+  0.162 -> 128 / 0.169.
 
 Checked against benchmarks.generated (tests/test_sparsecage.py at pitch
 1.0). Measured 2026-12-12 at pitch 0.5 (150-370k faces), tolerance = the
@@ -170,7 +243,10 @@ the search mesh (fast_simplification left the bench meshes non-manifold),
 choosing the family to split by error per quad added (the remote grew
 slivers and the fit folded).
 
-Assumed: one cube is enough (no handles, the diagonals see the form); a
+Assumed: after a fold the layout that cannot fold is the one to go on
+with unless the held-out half says worse; the cube's edges as mesh paths
+do not cross (else the maps are not laid and the sections stand); QUADS
+is what the stages after were seen to carry. One cube is enough (no handles, the diagonals see the form); a
 line is "along" a cube edge when it is nearer to it than to the middle of
 the faces beside it; the star points sit half way into a flat; a 5 x 5
 limit grid a face splits form error from lumps (the estimate's own noise
@@ -194,7 +270,7 @@ FINE = 8_000           # fine limit points at least on the surface a cage is sco
 SCORE = 20_000         # samples of the mesh every cage is scored at (the standard error of the score is set by the lumps' count, not by this)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
 CELL = np.array([1.0, 0.6180339887, 0.3819660113])   # a point on no mirror plane of the frame: its images name the group's cells
-_charts_on = False    # experiments
+_charts_on = False    # experiments: the faces' maps from the first lattice on
 _keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 QUADS = 400            # most quads the search lays unless asked (`max_quads`): what the stages after it were seen to carry near the
@@ -1608,7 +1684,8 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     kind "crease" | "ridge"); the cube's edge loops are laid on the ones
     that run along them and "crease" ones tagged sharp. `families` is
     accepted for the pipeline's sake and not used yet. `sigma`: the lump
-    RMS (mm) when there is no symmetry to measure it from.
+    RMS (mm) when there is no symmetry to measure it from. `max_quads`:
+    the search lays no cage with more quads (None: no limit).
 
     Returns a subd.Cage, its control points fitted to the mesh (group
     average of a plain subd.fit_cage), with `cage.mirror` ((n,) vertex
@@ -1616,8 +1693,8 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     plane; None without symmetry), `cage.mirrors` ([{point, normal,
     index}], every plane of symmetry) and `cage.report` (route "box" or
     "quad_cage" with `fallback` saying why, quads, stars, knots, sigma,
-    formError, facesOver, converged, unaligned lines, dropped shells,
-    fits, seconds)."""
+    formError, facesOver, converged, stopped, unaligned lines, dropped
+    shells, fits, seconds)."""
     t0 = time.time()
     report = {}
     try:

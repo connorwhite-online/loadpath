@@ -229,6 +229,81 @@ def test_the_held_out_half_picks_the_cage_and_a_denser_one_that_follows_lumps_lo
     assert sc._select([]) is None
 
 
+def _domes(pitch=1.0):
+    """A plate with two domes standing on it, marched from its distance
+    field: between the domes the form is under any plane through both (a
+    car's body between its wheels)."""
+    lo = np.array([-46.37, -26.37, -9.37])                 # (off the lattice: no face of the plate on a grid plane)
+    X = np.stack(np.meshgrid(*[np.arange(lo[k], -lo[k] + 20.0 * (k == 2) + pitch, pitch) for k in range(3)], indexing="ij"), -1)
+    q = np.abs(X) - np.array([36.0, 16.0, 1.0])
+    plate = np.linalg.norm(np.maximum(q, 0.0), axis=-1) + np.minimum(q.max(-1), 0.0) - 4.0
+    F = plate
+    for cx in (-20.0, 20.0):
+        F = np.minimum(F, np.linalg.norm(X - np.array([cx, 0.0, 6.0]), axis=-1) - 12.0)
+    return g._march(F, lo, pitch)
+
+
+def test_a_section_in_pieces_is_joined_along_the_mesh():
+    """Two points on the two domes: the plane through them above the plate
+    cuts the form in two rings. The edge between them is then the path on
+    the mesh that leaves the plane least (down one dome, over the plate, up
+    the other), not a refusal."""
+    m = _domes()
+    edge = subd._edge_for(m)
+    c0, c1 = subd._closest(m, np.array([[-36.0, 0.0, 10.0], [36.0, 0.0, 10.0]]), edge)[0]
+    c1[2] = c0[2]
+    assert c0[2] > 8 and abs(c0[0]) > 30                                   # on the outer flanks, above the plate
+    C = sc._section_path(m, c0, c1, np.array([0.0, 1.0, 0.0]))            # the horizontal plane through both
+    assert len(C) == sc.CURVE and np.allclose(C[0], c0) and np.allclose(C[-1], c1)
+    d = np.linalg.norm(subd._closest(m, C, edge)[0] - C, axis=1)
+    step = float(np.median(m.edges_unique_length))
+    assert d.max() < step                                                  # on the mesh all the way
+    assert 5.0 - step < C[:, 2].min() < 5.0 + step                         # by way of the plate's top (z = 5), no lower
+    assert C[:, 2].max() < c0[2] + step                                    # and not over the domes
+
+
+def test_charts_lay_every_face_without_a_fold_where_sections_cannot():
+    """The six faces' maps on the form with domes: each a disc on the unit
+    square with no triangle turned over (Tutte), and a lattice read off
+    them lies on the mesh, its quads all facing out."""
+    m = _domes()
+    A, o, gens = sc._frame(m, [dict(kind="mirror", point=[0, 0, 0], normal=[1.0, 0, 0]),
+                               dict(kind="mirror", point=[0, 0, 0], normal=[0, 1.0, 0])])
+    G = sc._closure(gens)
+    mf = trimesh.Trimesh((m.vertices - o) @ A.T, m.faces, process=False)
+    step = float(np.median(mf.edges_unique_length))
+    lay = sc._layout(mf, G, 0.3, [], 2 * step)
+    faces, paths = sc._charts(mf, lay)
+    assert len(faces) == 6 and len(paths) == 12
+    area = 0.0
+    for uv, X, F in faces.values():
+        assert uv.min() > -1e-9 and uv.max() < 1 + 1e-9
+        e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
+        a = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+        assert (a > 0).all() or (a < 0).all()                              # no triangle of the map turned over
+        area += abs(a.sum()) / 2
+    assert abs(area - 6.0) < 1e-6                                          # the six squares, covered once
+    assert sum(len(F) for _, _, F in faces.values()) == len(mf.faces)
+    box = sc._Box([np.linspace(0, 1, n + 1) for n in (6, 4, 4)])
+    V0 = box.positions(mf, lay["curves"], lay["axis"], {}, {}, (faces, paths))
+    q, nq = subd._closest(mf, V0, subd._edge_for(mf))
+    assert np.linalg.norm(V0 - q, axis=1).max() < 1e-6
+    H = subd.Hierarchy(subd.Cage(V0, box.Q), sc.LEVEL_S)
+    assert len(subd._folds(H, V0)) == 0
+    # the domes are in the lattice: vertices up on them, not only round their feet
+    assert (V0 @ A + o)[:, 2].max() > 12
+
+
+def test_the_search_stops_at_max_quads_and_says_so():
+    m = _domes()
+    syms = [dict(kind="mirror", point=[0, 0, 0], normal=[1.0, 0, 0]), dict(kind="mirror", point=[0, 0, 0], normal=[0, 1.0, 0])]
+    cage = sc.sparse_cage(m, 0.02, symmetry=syms, max_quads=64)
+    r = cage.report
+    assert r["route"] == "box" and r["quads"] <= 64 and r["stars"] == 8
+    assert r["stopped"] == "64 quads" and not r["converged"] and r["facesOver"] > 0
+    assert all(v["quads"] <= 64 for v in r["visited"])
+
+
 if __name__ == "__main__":
     import time
 
