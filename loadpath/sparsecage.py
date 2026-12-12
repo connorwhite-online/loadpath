@@ -90,6 +90,7 @@ from . import subd
 __all__ = ["sparse_cage"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
+POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
 LEVEL_S = 2            # subdivision level of the search's fits (5 x 5 limit points a face; the last fit is at subd.LEVEL)
 TIMES = []
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
@@ -241,8 +242,9 @@ def _section_path(mesh, c0, c1, d_mid, n=CURVE):
         raise _NoLayout("empty section between two star points")
     P = seg.reshape(-1, 3)
     scale = float(np.linalg.norm(mesh.extents))
-    key = np.round(P / (1e-9 * scale)).astype(np.int64)
-    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    # the two faces at a mesh edge give the same point but for rounding: points merged on a lattice of scale / 2^20
+    key = np.round((P - P.min(0)) / np.maximum(np.ptp(P, axis=0).max(), 1e-300) * (2 ** 20 - 1)).astype(np.int64)
+    _, first, inv = np.unique((key[:, 0] << 40) | (key[:, 1] << 20) | key[:, 2], return_index=True, return_inverse=True)
     inv = inv.ravel()
     N = P[first]
     a, b = inv[0::2], inv[1::2]
@@ -809,7 +811,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
                         for a in range(3)], G)
     crease_t = _sym_knots([np.asarray([t for t, cr in zip(lay["knots"], lay["knot_crease"]) if cr]) if a == axis
                            else np.zeros(0) for a in range(3)], G)[axis] if any(lay["knot_crease"]) else np.zeros(0)
-    pool = subd._samples(mf, 60_000)
+    full = mf
+    pool = subd._samples(mf, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
     cache = {}
 
@@ -822,9 +825,16 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
         ks = [int(np.argmin(np.abs(box.t[axis] - t))) for t in crease_t]
         return np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
 
-    def measure(knots):
+    def measure(knots, warm=None):
         box = _Box(knots)
-        cage = subd.Cage(box.positions(mf, curves, axis, cache, lay["knot_line"]), box.Q, sharp=sharp_of(box))
+        if warm is None:
+            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"])
+        else:
+            # a layout with loops taken out of a fitted one starts from that fit's control points
+            wb, wC = warm
+            at = [np.array([int(np.argmin(np.abs(wb.t[a] - t))) for t in box.t[a]]) for a in range(3)]
+            V0 = wC[wb.idx[at[0][box.ijk[:, 0]], at[1][box.ijk[:, 1]], at[2][box.ijk[:, 2]]]]
+        cage = subd.Cage(V0, box.Q, sharp=sharp_of(box))
         t1 = time.time()
         cage, H = subd.fit_cage(cage, mf, level=LEVEL_S, data=data_for(box, LEVEL_S), settle=0.05 * tol)
         TIMES.append((len(box.Q), time.time() - t1))
@@ -866,7 +876,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
             for k in range(3):
                 tried.update((k, round(float(x), 9)) for x in orbit[k])
             less = [np.array([x for x in box.t[k] if not np.isclose(orbit[k], x).any()]) for k in range(3)]
-            trial, _, _ = measure(less)
+            trial, _, _ = measure(less, warm=best[:2])
             if progress:
                 progress(f"sparse cage without loop {a}@{t:.3f}: {len(trial[0].Q)} quads, {trial[5]} faces or strips over")
             # (where the search ended short of tolerance: no more faces over and no more form error)
@@ -875,9 +885,12 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress):
     box, C, sg, worst, mean, failing, folds = best
     if not folds:
         # the cage handed over: one fit at the level the patches are sampled at, from the search's
-        cage, H = subd.fit_cage(subd.Cage(C, box.Q, sharp=sharp_of(box)), mf, data=data_for(box, subd.LEVEL), settle=0.05 * tol)
-        if not H.folds:             # (if that one folds, the search's own fit stands)
+        data = data_for(box, subd.LEVEL) if full is mf else subd._samples(full, 4 * len(box.Q) * 4 ** subd.LEVEL)
+        cage, H = subd.fit_cage(subd.Cage(C, box.Q, sharp=sharp_of(box)), full, data=data, settle=0.05 * tol)
+        if not H.folds:             # (if that one folds, the search's own fit and numbers stand)
             C = _symmetrize(cage.V, box, G)
+            _, b2, sg = _form_error(H, C, full, G, sigma)
+            _, failing, worst, mean, _ = _refine(box, H, b2, tol, G, lengths, min_len)
     if folds:
         raise _NoLayout(f"the fitted surface folds ({folds} places)")
     big = [c for c in rest if float(c.area) > float(mesh.area) / len(box.Q)]
