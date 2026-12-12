@@ -826,6 +826,16 @@ def _sides(symmetry, turns=1):
     return None
 
 
+def _block_error(e, w, blocks, g):
+    """Standard error of the weighted mean of `e` (weights `w` summing to
+    1) from its scatter between blocks (the cage face each value lies on:
+    wider than a lump); the images lay every lump `g` times over, so one
+    block in `g` is independent."""
+    n = np.bincount(blocks, weights=w)
+    m = np.bincount(blocks, weights=w * e) / np.maximum(n, 1e-300)
+    return float(np.sqrt(g * (n ** 2 * (m - float(n @ m)) ** 2).sum()))
+
+
 def _cage_planes(cage, symmetry):
     """The mirror planes a cage declares, as [(pair, point, normal, k)]:
     `cage.mirrors` ([{"point", "normal", "index"}], index[i] the control
@@ -1277,6 +1287,11 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         if rule == "cv":
             half, both, free = rd.folds(side)
             base = rd.Kd @ C
+            cvw = np.concatenate([rd.w1 * both, rd.aX * free])
+            cvw /= cvw.sum()
+            face = np.zeros(nf, int)
+            face[H.G.reshape(len(H.G), -1)] = np.arange(len(H.G))[:, None]
+            blocks = np.concatenate([face, face[rd.j]])
         n_eff = area / (2.0 * np.pi * (wavelength / (2.0 * np.pi)) ** 2)       # area / integral of the squared correlation
         cache = {}
 
@@ -1291,20 +1306,16 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 if rule == "cv":
                     # each half's fit against the other half, less a quarter of the two fits' squared
                     # distance (the half fit's variance over the whole fit's: module docstring)
-                    m, num, den = {}, 0.0, 0.0
+                    m = {}
                     for h in (1, -1):
                         MD = M @ (_m(S.solve(_v(base + half[h]["load"]) + (0.0 if f is None else S.lam * f))) - C)
                         m[h] = (np.einsum("ij,ij->i", MD, rd.NP), np.einsum("ij,ij->i", MD[rd.j], rd.Nj))
-                    for h in (1, -1):
-                        own = half[-h]["own"]
-                        num += float((rd.w1 * both * (half[-h]["g1"] - m[h][0]) ** 2).sum()
-                                     + (rd.aX * own * (rd.g2all - m[h][1]) ** 2).sum())
-                        den += float((rd.w1 * both).sum() + (rd.aX * own).sum())
-                    apart = float((rd.w1 * both * (m[1][0] - m[-1][0]) ** 2).sum()
-                                  + (rd.aX * free * (m[1][1] - m[-1][1]) ** 2).sum()) \
-                        / max(float((rd.w1 * both).sum() + (rd.aX * free).sum()), 1e-300)
-                    J = num / max(den, 1e-300) - 0.25 * apart
-                    extra = dict(cvRaw=num / max(den, 1e-300), halfVariance=0.5 * apart)
+                    # at a fine point both halves are held out in turn; a sample of one half is held out of its own
+                    held = np.concatenate([0.5 * ((half[-1]["g1"] - m[1][0]) ** 2 + (half[1]["g1"] - m[-1][0]) ** 2),
+                                           (rd.g2all - np.where(half[1]["own"], m[-1][1], m[1][1])) ** 2])
+                    apart = np.concatenate([m[1][0] - m[-1][0], m[1][1] - m[-1][1]]) ** 2
+                    J = float(cvw @ (held - 0.25 * apart))
+                    extra = dict(cvRaw=float(cvw @ held), halfVariance=0.5 * float(cvw @ apart), field=held - 0.25 * apart)
                 for k in range(z1.shape[1] if rule != "cv" else 0):
                     e1, e2 = probe_left(z1[:, k], z2[:, k])
                     phi += rd.mean_square(e1, e2) / z1.shape[1]
@@ -1342,6 +1353,18 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                         lo, x1 = x1, x2
                         x2 = lo + g * (hi - lo)
                 ev = min(cache.values(), key=lambda e: e["J"])
+                if rule == "cv":
+                    # fairing is a prior the cage (chosen by the same held-out score) does not need: the
+                    # least weight whose score the held-out half cannot tell from the best's (their
+                    # difference, pair by pair, within one standard error of it between the cage's faces)
+                    at(-5.0)
+                    for e in sorted(cache.values(), key=lambda e: e["s"]):
+                        if e["s"] >= ev["s"]:
+                            break
+                        d = e["field"] - ev["field"]
+                        if float(cvw @ d) <= _block_error(d, cvw, blocks, len(images)):
+                            ev = e
+                            break
             else:
                 # the smoothest fit the residual allows: the largest weight with J <= 0, bisected to 0.1
                 lo, hi = (-5.0, 5.0) if s is None else (s - 1.0, s + 1.0)
@@ -1413,6 +1436,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         seconds=round(time.time() - t0, 2))
     if "cvRaw" in ev:
         report.update(cv=float(ev["J"]), cvRaw=float(ev["cvRaw"]), halfVariance=float(ev["halfVariance"]))
+    for e in trail:
+        e.pop("field", None)
     if note:
         report["note"] = note
     elif symmetry and not exact:
