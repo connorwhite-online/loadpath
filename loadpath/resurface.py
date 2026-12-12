@@ -336,7 +336,15 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     stage("families", t)
 
     t = time.time()
-    tol = float(tolerance) if tolerance else (sigma if sigma else subd.pick_tolerance(noise=subd.noise(mesh))[0])
+    # how far the cage may miss the form: what the lumps leave in the fitted surface, not the lumps themselves.
+    # The fit averages the mesh with its g images (a mirror: 2, two mirrors: 4, an axis: the 8 of the cage's
+    # square), so sigma / sqrt(g) of lump is left; a cage laid only to sigma stops while the form error still
+    # leads (mouse, seed 1: 32 quads and 0.39 mm to truth at sigma, 48 quads and 0.18 mm at sigma / sqrt 2).
+    g_img = 1
+    for s_ in syms:
+        g_img *= 8 if s_.kind == "axis" else 2
+    tol = float(tolerance) if tolerance else (sigma / np.sqrt(min(g_img, 8)) if sigma
+                                             else subd.pick_tolerance(noise=subd.noise(mesh))[0])
     cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
     crep = dict(getattr(cage, "report", {}) or {})
     stage("cage", t)

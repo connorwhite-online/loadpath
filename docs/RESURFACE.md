@@ -37,16 +37,30 @@ HC-Laplacian), Instant Meshes quad surface, or today's `loadpath surface` gets u
 (they follow the lumps: a low-pass cannot separate lumps from form, the two share a band), and today's fit
 takes 70-180 s for about 100 faces.
 
-After the line read moved to the resolution the lumps allow (same day, seed 0, typical): mouse 0.119 mm in
-34 s, bottle 0.155 mm in 37 s, remote 0.168 mm in 28 s (the table above is before that change; rough was not
-re-run).
+Later the same day (line read at the resolution the lumps allow; cage tolerance set to the lump left after the
+symmetric average, sigma / sqrt(images); flats held exactly in their plane; patches ended on blend edges), typical
+lumps, seeds 0 and 1, three runs side by side on the 4 cores:
+
+| form | to truth, mm (seed 0, 1) | STEP faces | seconds | Class-A check |
+|---|---|---|---|---|
+| mouse | 0.129, 0.159 | 38 | 36-48 | edges pass; 3 faces fail the ripple count |
+| bottle | 0.140, 0.148 | 46-86 | 59-67 | edges pass; 12-23 faces fail |
+| remote | 0.159, 0.218 | 46-58 | 40-58 | edges pass; 4-16 faces fail |
+
+Marks on a concept image (`--image concept.png --marks marks.json`, viewlines.py): the camera is fitted from the
+silhouette (remote, orthographic: 3.5 degrees, 1.7 px) and a marked top edge lands 0.9 mm RMS from the true
+loop, which is the melted mesh's own floor.
 
 ## Not there yet
 
-- Time: typical lumps are inside a minute (28-37 s); rough meshes were 60-130 s before the line read was made
-  coarse and have not been re-measured. Symmetry and families still read the full mesh, one after the other.
-- Class A: 3-6 faces of 30 fail the check's ripple count (three or more curvature extrema along one iso-curve).
-  The rectangles are as large as the star points allow, so one face crosses a flat, a blend and a flat again.
+- Time: typical lumps 36-67 s with three runs sharing the machine (alone: about 30-45 s); rough 45-61 s
+  before the tighter cage tolerance, not re-measured. Symmetry and families still read the full mesh in turn.
+- Class A: no bench case passes the check's ripple count (three or more curvature extrema along one iso-curve
+  of a face) at the cage density the form needs. Found so far: the fairing energy does not fair a sparse cage
+  (the risk rule drives its weight to zero, and raising it by hand raises curvature variation), 8 control points
+  round a circle ripple by 4%, and the check samples rectangle corners that a star point's cap covers.
+- A marked crease does not yet improve the result (remote top edge: 0.204 mm with marks, 0.206 without, the edge
+  still rounded; the whole true loop held as one crease made it worse, 0.57 mm).
 - The remote's sharp top edge comes out as a tight blend unless its line is marked: a melted edge cannot be
   told from a blend on the mesh alone. Concept images are not read yet.
 - Forms that one box does not map onto (a through-hole, a car body's arches) fall back to an Instant Meshes
