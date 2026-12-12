@@ -522,21 +522,46 @@ reaches the check's 1 degree at theta = 0.64 rad (`subd.span_angle`). The
 cage sized for distance alone (0.1 mm) has 3.6 mm edges on that pebble,
 whose hole rims bend at 1.6 mm: 2 rad an edge.
 
-`--ripple 1` (`surface_mesh(ripple=)`) sizes the first cage for that angle
-at the curvature 1% of the area exceeds as well. Same pebble, same
-tolerance:
+`--ripple 1` (`surface_mesh(ripple=)`) sizes the cage by that angle and
+by the distance rule place by place (`subdsize.py`): Instant Meshes lays
+one edge length everywhere, so it lays it over a copy of the mesh in which
+every edge is scaled by the size wanted there (as-similar-as-possible),
+and the quads are carried back. Same pebble, same tolerance:
 
-| | cage edge mm | cage faces | STEP faces | faces failing | within 0.5 edge of a star point | s |
+| | cage edge mm | cage faces | star points | STEP faces | faces failing | s |
 |---|---|---|---|---|---|---|
-| default | 3.6 | 749 | 278 | 47 (17%) | 10 | 48 |
-| `--ripple 1` | 1.0 | 8555 | 843 | 36 (4%) | 0 | 169 |
+| default | 3.6 | 749 | 39 | 278 | 47 (17%) | 48 |
+| one edge for the tightest 1% | 1.0 | 8555 | 124 | 843 | 36 (4%) | 169 |
+| `--ripple 1`, sized by place | 0.75 to 3.7 | 3032 | 99 | 654 | 15 (2%) | 135 |
 
-What is left at that density are a few hundredths /mm of ripple where a
-flat runs into a rim (the curvature steps there in the input, and the
-bending fairing overshoots a step). A uniform cage pays for the tightest
-1% of the part everywhere: the lever is density by curvature, which
-Instant Meshes does not give (below), or fewer, larger faired patches with
-their own blends at rims (`loadpath resurface`).
+Valid, no free edges, p99 0.095 mm, worst place 0.21 mm (bound 0.3). Of
+the 135 s the scaled copy takes 26 (30 local/global rounds on the 265,000
+triangle mesh) and the bending ladder 34.
+
+Two things the first try got wrong. The scaled copy is an immersion: its
+sheets pass through each other, and 46 of 3037 quad corners were carried
+back to the triangle closest on the wrong sheet, which put 53 cage edges
+across the part and left the fit 0.34 mm off; a corner whose closest
+triangle faces away from its quads now takes the closest that faces their
+way (fit p99 0.012 mm). And the size may not change fast: at 0.25 mm of
+edge a mm the cage had 1570 faces but 236 star points (valence up to 12)
+and folds; at 0.1 (`subdsize.GRADE`) 153, fewer than the even cage's 192
+before cancelling.
+
+On a part whose mesh is noisy the rule asks for more than the cage may
+have: an optimized arm link's marching-cubes ripples and 1 mm pinholes
+read as curvature and ask for 0.15 mm edges, 33,000 faces. The finest
+places are then raised until the cage fits 0.8 of the face limit (1.57 to
+2.0 mm there, nearly even; coarser everywhere instead put edges wider
+than its members and Instant Meshes left holes of 80 to 376 sides at
+every density). That run is valid (9705 cage faces, 1442 STEP faces,
+364 s against 410 s and 1672) but no fairer: 374 faces fail (26%; 23%
+by default) and 9 places stay over the 0.3 mm bound (worst 0.62). The
+ripple there is the mesh's, which `loadpath resurface` fairs.
+
+What is left on the pebble are a few hundredths /mm of ripple where a flat runs into a
+rim (the curvature steps there in the input, and the bending fairing
+overshoots a step).
 
 Tried and dropped: the fairest cage inside the tolerance as a quadratic
 program (least change of curvature along the limit surface's parameter

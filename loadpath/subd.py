@@ -1190,13 +1190,11 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
     is off there by at most sqrt(2) of what the process gives anyway)
     pulls harder until it is within (`misses`). Holes under `min_hole`
     the cage closed are reported, not chased: the printer would not have
-    left them open. Returns (cage, hierarchy, report).`ripple` (degrees, organic parts): the first cage is also fine
-    enough that the bicubic surface's own curvature ripple over one cage
-    edge stays under that much turning at the curvature 1% of the area
-    exceeds (`span_angle`; 1 is what classa.py counts as a wiggle). On a
-    holed pebble with 1.6 mm rims at ripple 1: edge 3.6 -> 1.0 mm, 749 ->
-    8555 cage faces, faces failing the Class-A check 17% -> 4%, 48 ->
-    169 s.
+    left them open. Returns (cage, hierarchy, report).
+    `ripple` (degrees, organic parts): the cage's edges are sized place by
+    place (subdsize) so that the bicubic surface's own curvature ripple
+    over one edge stays under that much turning (`span_angle`; 1 is what
+    classa.py counts as a wiggle) as well as within the tolerance.
     """
     from .subdcrease import feature_gap, feature_lines, lay_creases
 
@@ -1218,6 +1216,7 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
     # the one laid after it, 1.4 times the faces, met it: a second lay
     # each time for the sake of a fifth of an edge.)
     edge = min(ext / 12.0, _thickness(mesh))
+    size = None          # the cage's edge place by place (`ripple`), else one edge everywhere
     if creases and crease is None and not faces:
         # a face no wider than the narrowest flat between two creases (a 2 mm
         # pocket wall between its rims): a crease row each side needs a row
@@ -1234,8 +1233,20 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                 break
             edge = e2
         if not lines0:
-            edge = min(edge, _curvature_edge(mesh, tol, ripple))
+            hmax, edge = edge, min(edge, _curvature_edge(mesh, tol))
+            if ripple:
+                # the same two rules place by place (subdsize): the cage is
+                # as fine as the tightest bend asks only at that bend
+                from . import subdsize
+                size = subdsize.sized(mesh, tol, ripple, hmax, budget=0.8 * max_faces)
+                if progress:
+                    progress(f"cage sized by curvature: edges {float(size['h'].min()):.2f} to "
+                             f"{float(size['h'].max()):.2f} mm, {size['faces']} faces"
+                             + (f" (the finest raised to {size['floor']:.2f} mm for the face limit)"
+                                if size["floor"] else ""))
     n = int(faces) if faces else min(max_faces, max(96, int(area / edge ** 2)))
+    if size is not None:
+        n = min(max_faces, max(96, size["faces"]))
     data = _samples(mesh, 300_000)
     check = _samples(mesh, 200_000, seed=1)
     tries = []
@@ -1256,7 +1267,10 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                     sharp_lines = lay_ok and bool(feature_lines(mesh, tol, hf)[0])
                     ca = crease if crease is not None else (np.degrees(8.0 * tol / hf) if sharp_lines else None)
                     try:
-                        cage = quad_cage(mesh, nf, crease=ca, finer=spots)
+                        if size is not None and ca is None:
+                            cage = subdsize.lay(mesh, size, nf)
+                        else:
+                            cage = quad_cage(mesh, nf, crease=ca, finer=spots)
                     except ValueError as err:
                         if not sharp_lines:
                             raise

@@ -1001,9 +1001,10 @@ def main(argv=None):
                                                     "the process accuracy, or twice the input's noise)")
     su.add_argument("--accuracy", type=float, help="the process's +- mm (default FDM 0.3)")
     su.add_argument("--faces", type=int, help="cage faces, instead of growing the cage to the tolerance")
-    su.add_argument("--ripple", type=float, help="degrees: a finer first cage, so the surface's own curvature ripple "
-                                                 "over one cage edge turns less than this (1 is what surface-check "
-                                                 "counts as a wiggle; several times the faces and the time)")
+    su.add_argument("--ripple", type=float, help="degrees: the cage sized by curvature place by place, so the "
+                                                 "surface's own curvature ripple over one cage edge turns less "
+                                                 "than this (1 is what surface-check counts as a wiggle; more "
+                                                 "faces and time)")
     rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
                                           "feature lines and surface families are read from the mesh, a sparse "
                                           "symmetric cage is fitted for least curvature variation with the weight "
