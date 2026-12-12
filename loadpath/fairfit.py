@@ -211,13 +211,15 @@ def curvature_variation(H, C=None, X=None):
     surface's own derivatives at the Gauss points of its bicubic spans):
     {"variation": the RMS over the area of |grad A| (A the second
     fundamental form: zero on a plane, a sphere, a cylinder), 1/mm^2;
-    "meanCurvatureVariation": the same of |grad H|; "energy": the integral
+    "meanCurvatureVariation": the same of |grad H|; "bending": RMS mean
+    curvature, 1/mm; "energy": the integral
     of |grad A|^2 dA, 1/mm^2 (what `energy="variation"` minimises)}. A
     highlight line's wiggle goes with all three."""
     C = H.cage.V if C is None else C
     X = X or _Exact(H)
-    va, vh, w, area = X.measures(C)
+    va, vh, w, area, h = X.measures(C)
     return {"variation": float(np.sqrt((w * va).sum() / area)),
+            "bending": float(np.sqrt((w * h ** 2).sum() / area)),
             "meanCurvatureVariation": float(np.sqrt((w * vh).sum() / area)),
             "energy": float((w * va).sum())}
 
@@ -408,14 +410,18 @@ class _Exact:
         return float((self.residual(self.derivs(C), energy, qw) ** 2).sum())
 
     def measures(self, C):
-        """RMS over the area of |grad A| and |grad H| (1/mm^2) and of H (1/mm)."""
+        """Per point |grad A|^2 and |grad H|^2 (1/mm^4), the area it stands for, the area, and H (1/mm)."""
         D = self.derivs(C)
         t, da = self.tensor(D)
         w = self.w * da
         area = w.sum()
         va = (t ** 2 * np.array([1.0, 3.0, 3.0, 1.0])).sum(1)
         vh = 0.25 * ((t[:, 0] + t[:, 2]) ** 2 + (t[:, 1] + t[:, 3]) ** 2)
-        return va, vh, w, area
+        dot = self._dot
+        E, F, G = dot(D[:, 0], D[:, 0]), dot(D[:, 0], D[:, 1]), dot(D[:, 1], D[:, 1])
+        n = np.cross(D[:, 0], D[:, 1]) / da[:, None]
+        h = (dot(n, D[:, 2]) * G - 2.0 * dot(n, D[:, 3]) * F + dot(n, D[:, 4]) * E) / (2.0 * da ** 2)
+        return va, vh, w, area, h
 
 
 # ------------------------------------------------------------------ data
@@ -1262,7 +1268,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             # the next round's model: the energy linearised about the surface as it now is, each Gauss
             # point's rows weighted by 1 / |its curvature variation| when robust (the L1 norm, reweighted)
             if robust:
-                va, vh, _, _ = X.measures(C)
+                va, vh = X.measures(C)[:2]
                 x = np.sqrt(vh if energy == "mcv" else va)
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
