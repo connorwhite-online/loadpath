@@ -76,7 +76,10 @@ bench forms):
   planes the one the mesh crosses least: a lump across the plane is in
   both halves, and every further plane between them would add its own)
   are two halves of the mesh with independent lumps. Every cage the search
-  visits is fitted to each half completed by its own image, and scored at
+  visits is fitted to each half completed by its own image (one
+  least-squares step of subd.fit_cage's own rows from the fit to both
+  halves, with that half's closest-point pairs: 0.1 to 0.2 s a cage where
+  two more fits were 0.8 s, and the same choices), and scored at
   20 000 fixed samples of the mesh against the half that was held out
   (signed distance off the fine limit surface, level 3 or 4: the limit points
   of a sparse cage sit on its own loops and read an edge it rounds off as
@@ -96,11 +99,11 @@ bench forms):
   where the held-out lumps both scores carry cancel, its error from the
   scatter between the best cage's faces taken with their images, a face
   being wider than a lump). The cage's control points are the mean of
-  the two half fits (the fit to both, a fit's worth of closest-point
-  rounds further on: nearer the truth in every case measured).
+  the two half fits (the fit to both, one step further on).
   Checked against the truth (mouse typical pitch 1.0, seeds 0-5, every
   cage the search visited, the truth distance of each read on a level 4
-  limit mesh): rank correlation of score and truth 0.99 0.99 1.00 0.57
+  limit mesh; measured with the halves fitted in full and scored at the
+  limit points): rank correlation of score and truth 0.99 0.99 1.00 0.57
   0.67 0.94 (the two low ones: six cages within 0.02 mm of each other);
   the least score was the cage nearest the truth in five seeds of six.
   Two folds are used whatever the group. The cells of two mirrors or of
