@@ -1,0 +1,198 @@
+# Class-A surface quality, as a check an agent can read
+
+A designer judges a skin by zebra stripes, highlight lines and curvature
+combs. `loadpath/classa.py` reads the same things as numbers, analytically
+on the B-rep (surface derivatives to third order at every edge sample and
+face grid point, in batch), and returns one pass/fail with the place to
+fix. It does not look at pixels or a mesh.
+
+```
+loadpath surface-check part.step [--class A|A+] [--sheet fails.png] [--crease-deg 10] [--creases 4,17] [--detail]
+```
+
+Exit code 0 passes, 1 fails, 2 is an error. `loadpath surface` adds the same
+grade to its report as `quality` (and to the `.json` beside the STEP). MCP:
+`loadpath_check_surface`. Python: `classa.check(shape, target="A")`,
+`classa.check_file(path, sheet=...)`, `classa.edge_metrics(shape)` (every
+edge), `classa.face_metrics(shape)` (every face). `surfacequality.edge_continuity`
+now runs on the same batched engine (the old per-sample loop stays as
+`edge_continuity_slow`).
+
+## What is measured
+
+At a point of an edge: T the edge tangent, n the normal, d = n x T (across
+the edge, in the surface). II in the frame (T, d) has components W_TT, W_Td,
+W_dd. The faces share the curve, so once they are G1 they share W_TT and
+W_Td; the only thing left to differ is W_dd, the normal curvature of the
+cross-section square to the edge, which is what a curvature comb across the
+edge draws. Per edge (worst over the samples, 12 by default):
+
+| number | meaning |
+|---|---|
+| G0 (mm) | gap between the two faces |
+| G1 (deg) | angle between the normals |
+| G2 (1/mm), G2rel | jump of W_dd; relative to both sides, \|ka-kb\|/(\|ka\|+\|kb\|), which is Alias's (R1-R2)/(R1+R2) |
+| G3 (1/mm^2) | jump of the arclength derivative of the cross-section's curvature, k' = (3 H[w1,w2] + T3[w1,w1,w1]).n - 3 k (H[w1,w1].d) (derived from the section as a graph over the tangent plane; checked against a numeric plane section in the tests) |
+| stripeOffset (deg) | a G1 break turns the normal by theta, so a reflection line jumps 2 theta (mirror law); worst over every light and viewer direction |
+| stripeKink (deg) | worst bend of a stripe across the edge over every light direction (below) |
+| stripeJump | G2 x part size / stripe pitch: how many stripes appear or vanish across the part (a stripe on one side that ends at the edge) |
+| combKink (deg) | slope break of the curvature comb at the edge, comb scaled so its tallest tooth is 5 % of the part (Alias auto-scales to the object) |
+
+Stripe kink in closed form. Every zebra or isophote pattern is a level set
+of a function f(n) of the normal, with gradient gamma in the tangent plane;
+its surface gradient is G = -W gamma. Across a G1 edge only W_dd changes,
+so the stripe direction jumps by the angle between W_a gamma and W_b gamma.
+The tangent of that angle is a ratio of two quadratic forms in gamma, whose
+stationary points are the roots of a third quadratic form (plus the cusp
+where the vectors are opposite), so the worst direction is found by
+evaluating a few directions, not by sweeping. The tests check it against a
+sweep and against a closed-form case: z = c x^2/2 + k y^2/2 with k jumping
+from ka to kb across y = 0 kinks the stripes by atan((kb-ka)/(2 sqrt(ka kb))),
+independent of c. A stripe is only counted where it is seen: its gradient
+must reach one stripe pitch (2 pi/16, the pitch of the repo's zebra sheets)
+over the part's size.
+
+Per face, on a 12 x 12 grid of iso-curves: `kmax`, `rate` (max |dk/ds| x
+size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
+`extrema` (significant curvature extrema on one iso-curve: the change in
+curvature times the arclength between them is over 1 degree of turning),
+`inflections`, `wiggle` (three or more extrema, the comb has two bumps) and
+`singular` (an iso-curve whose speed collapses near a corner, a star point;
+those samples are left out of the comb numbers and the faces are counted).
+
+## Grade
+
+`check` returns `{"pass", "class", "target", "size", "worst": {metric: {value, limit, edge, faces, point}}, "failures": [...], "counts", "creases", "thresholds", "seconds"}`.
+`class` is the best met of `A+`, `A`, `none`; `pass` is whether `target`
+is met. `failures` lists the worst edges per metric with their 3D point;
+`--sheet` draws a zebra close-up of each.
+
+| limit | A | A+ | source |
+|---|---|---|---|
+| G0 | 0.01 mm | 0.001 mm | Autodesk Alias help, "Continuity 2: Construction Tolerances": a typical Maximum Gap Distance is 0.01 to 0.001 mm; 0.01 mm for class A in US 11,941,325. Those are car-body numbers, so the limit scales with the part: 0.01 mm per 4 m of bounding diagonal, never above that |
+| G1 | 0.1 deg | 0.05 deg | Alias, same page: "a tangent break of less than 0.1 degrees will normally not be visible on most products". 0.05 deg: ImageWare training figure quoted on Eng-Tips (0.001 mm, 0.05 deg) and the OEM list in the public "Class A" guideline (DCX 0.05, GM 0.05, Ford 0.07, Bertone 0.1; units not stated in the excerpt, treat as indicative) |
+| G2 | stripeKink <= 1 deg and stripeJump <= 1 | same | No curvature number is published (Alias: "no absolute rules"; a failing number is "a prompt to look closer"). Perceptual argument: about 1 degree of orientation between two lines is what a person sees; under one stripe appearing across the part is not seen. These two are chosen by that argument, not copied from a standard |
+| G3 | not graded | combKink <= 1 deg | Alias, "Curvature Continuity In Surface Modeling": G3 across patches is used for highlight quality. Same 1 deg perceptual limit |
+| wiggle | none | none | an iso-curve with three significant curvature extrema (see above) |
+
+Edges that turn more than `--crease-deg` (default 10 degrees, a design-intent
+switch and not a standard) or are named in `--creases` are design creases:
+counted and listed, not graded. Open edges are counted (`openEdges`).
+
+## Benchmarks
+
+`python -m loadpath.benchmarks.classa [--out DIR] [step ...]` (about 40 s)
+writes `classa-benchmark.json`; the pictures are in
+`/mnt/project-files/surface/class-a/checks/`. Measured on a shared 4-core
+machine, so seconds are indicative.
+
+### Speed and agreement, 12 samples per edge
+
+| file | edges | faces | per-sample OpenCascade loop (old) | batched (`edge_continuity`) | OpenCascade `LocalAnalysis_SurfaceContinuity` | full `check` (edges + faces + grade) |
+|---|---|---|---|---|---|---|
+| pebble-new.step | 602 | 240 | 1.53 s | 0.34 s | 0.19 s | 0.79 s |
+| arm-link-inplace.step | 1602 | 653 | 4.34 s | 1.01 s | 0.52 s | 2.08 s |
+
+The batched path is 4.3x faster than the loop it replaces and matches it:
+G0 to 2e-13 mm, G2 to 1e-8 /mm, G1 to 9e-7 degrees (the old path takes an
+arccos of a near-1 number; the new one uses atan2). It matches OpenCascade's
+LocalAnalysis at the same samples: G0 to 3e-14 mm and G1 to 2e-10 degrees.
+OpenCascade's own G2 "gap" reads 0.025 = 1/(2R) where a plane meets a
+cylinder of radius R = 20 mm tangentially (this check reads 0.05 = 1/R),
+so the two do not agree on G2 (median relative difference 0.53 on the
+large files); and it gives no G3, no stripe numbers and no per-face comb.
+It is also faster than this check for the three numbers it does give: it is
+C++ per sample, this check evaluates third derivatives and the stripe
+analysis for every sample in numpy. This check is not faster than OpenCascade
+at what OpenCascade does; it is 4x faster than the loop it replaced and does
+the work OpenCascade does not (about 0.6 s per thousand edges for the
+edge numbers, 1.3 s per thousand edges with the face combs and the grade).
+
+### What OpenCascade builds, measured by this check
+
+Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface
+(sphere R 50 mm, torus 40/14 mm, saddle z = (x^2-y^2)/80), filled by
+loadpath's `surfacing.cap` (G2), OpenCascade `BRepFill_Filling` (the
+G2-capable engine over GeomPlate; surrounding face as the constraint) and
+the same patch interpolated in two halves by `GeomAPI_PointsToBSplineSurface`.
+The true surface has G1 = G2 = G3 = 0 across the old boundary, so every
+number is an error. Seconds are build time; "dev" is the largest distance of
+the fill from the true surface, "curv" the largest mean-curvature error over
+the true surface's curvature. The surrounding face is a 24 x 24 B-spline fit
+of the analytic surface (as the repo's tests use, because the cap needs a
+B-spline neighbour): its own deviation is 4e-4 mm (sphere), 2e-4 (torus), 0
+(saddle).
+
+| surface, sides | method | G1 deg | G2 /mm | G3 /mm^2 | stripe kink deg | dev mm | curv | s |
+|---|---|---|---|---|---|---|---|---|
+| sphere 3 | loadpath cap G2 | 1.4e-4 | 5.1e-6 | 1.0e-4 | 0.017 | 2.2e-4 | 0.005 | 0.24 |
+| sphere 3 | OCCT Filling G1 | 1.3e-3 | 4.6e-4 | 3.6e-4 | 0.65 | 1.7e-3 | 0.012 | 0.012 |
+| sphere 3 | OCCT Filling order 2 | 0.19 | 0.037 | 0.03 | 180 | 0.096 | 0.99 | 0.09 |
+| sphere 5 | loadpath cap G2 | 3.2e-4 | 5.2e-6 | 3.1e-5 | 0.016 | 1.1e-4 | 0.003 | 0.21 |
+| sphere 5 | OCCT Filling G1 | 6.4e-3 | 3.0e-4 | 2.9e-4 | 0.48 | 1.6e-4 | 0.009 | 0.014 |
+| sphere 5 | OCCT Filling order 2 | 5.3 | 0.88 | 2.1 | 180 | 1.7 | 30 | 0.11 |
+| torus 3 | loadpath cap G2 | 3.8e-3 | 3.7e-5 | 2.3e-3 | 0.15 | 8.8e-3 | 0.032 | 0.22 |
+| torus 3 | OCCT Filling G1 | 0.044 | 0.014 | 0.011 | 16 | 0.035 | 0.10 | 0.014 |
+| torus 3 | OCCT Filling order 2 | 1.0 | 0.093 | 0.079 | 180 | 0.29 | 0.61 | 0.09 |
+| torus 5 | loadpath cap G2 | 5.4e-3 | 7.9e-5 | 1.3e-3 | 0.28 | 8.9e-3 | 0.046 | 0.22 |
+| torus 5 | OCCT Filling G1 | 0.012 | 9.8e-3 | 0.012 | 11 | 6.3e-3 | 0.075 | 0.024 |
+| torus 5 | OCCT Filling order 2 | 1.0 | 0.18 | 0.70 | 180 | 0.27 | 1.7 | 0.12 |
+| saddle 3 | loadpath cap G2 | 2.5e-5 | 2.5e-7 | 3.3e-6 | 5e-4 | 3.8e-5 | 2e-4 | 0.22 |
+| saddle 3 | OCCT Filling G1 | 2.1e-3 | 1.7e-4 | 9e-5 | 0.26 | 8.3e-4 | 0.004 | 0.008 |
+| saddle 3 | OCCT Filling order 2 | 0.26 | 0.040 | 0.055 | 180 | 0.11 | 0.98 | 0.09 |
+| saddle 5 | loadpath cap G2 | 2.2e-4 | 3.2e-8 | 1.1e-8 | 4e-5 | 4.4e-7 | 1e-6 | 0.24 |
+| saddle 5 | OCCT Filling G1 | 3.0e-3 | 6.7e-5 | 5.5e-5 | 0.13 | 6.8e-5 | 0.003 | 0.011 |
+| saddle 5 | OCCT Filling order 2 | 2.5 | 0.63 | 1.3 | 180 | 0.94 | 14 | 0.11 |
+| sphere (2 halves) | PointsToBSplineSurface | 0.026 | 4e-15 | 1.3e-4 | 0.081 | | | 0.001 |
+| torus (2 halves) | PointsToBSplineSurface | 0.0051 | 2e-14 | 7e-5 | 0.073 | | | 0.001 |
+| saddle (2 halves) | PointsToBSplineSurface | 0.014 | 1e-15 | 1.8e-4 | 0.047 | | | 0.001 |
+
+Read as: loadpath's G2 cap is 10 to 100x closer to the true surface in G1
+and G2, with stripe kinks under 0.3 degrees where OpenCascade's best
+working mode (G1 constraints) kinks stripes by 0.1 to 16 degrees, at about
+20x the build time (0.2 s against 0.01 s). OpenCascade's order-2 request
+does not work in this build: `Add(edge, face, GeomAbs_G2)` is refused ("The
+continuity is not G0 G1 or G2") and the enum value that reaches order 2
+(`GeomAbs_C1`) returns surfaces that miss by 0.1 to 1.7 mm; they are listed
+as measured. The two-halves interpolation is G2-clean here only because
+the data are symmetric about the seam; its G1 break of 0.005 to 0.026
+degrees passes class A (0.1 deg) and A+ (0.05 deg). No
+speed claim beyond what the tables show: the cap is slower than
+OpenCascade's, better by orders of magnitude in accuracy.
+
+### loadpath's current outputs against the gate (`check`, class A)
+
+| file | size | edges / faces | worst G0 (limit) | worst G1 deg (limit 0.1) | edges over G1 | worst stripe kink deg | edges failing G2 | faces with a wiggle | class |
+|---|---|---|---|---|---|---|---|---|---|
+| pebble-new.step (`loadpath surface`) | 86 mm | 602 / 240 | 2e-11 (2.2e-4) | 0.32 (3.2x) | 20 | 180 | 334 | 138 | none |
+| arm-link-inplace.step | 183 mm | 1602 / 653 | 5e-11 (4.6e-4) | 2.81 (28x) | 89 | 180 | 1060 | 313 | none |
+| pod.step (`loadpath freeform` example) | 156 mm | 10 / 8 | 3e-4 (3.9e-4) | 0.044 | 0 | 5.1 | 6 | 6 | none |
+
+Position is exact everywhere. Tangent breaks are the arm's and pebble's
+first failure (the arm's worst is 28 times the limit, at the edge between
+faces 481 and 535, point (76.8, 10.4, -10.5)). On the surfaces from the SubD
+fit the curvature jump across patch edges is large and the stripes bend by
+several degrees on most edges (median 1.5 to 2.6 degrees); G3 jumps are
+everywhere (cubic patches that are C2 cannot be G3), so A+ is out of reach
+until the patches are fitted G3. About 60 % of the pebble's faces and half
+the arm's have a curvature comb with three or more extrema, and 139 and 293
+faces have a collapsed corner (star point), where the comb is not
+evaluated. The pod (G2 caps and blends) has no tangent break and G2 jumps
+of 2e-4 /mm, and still fails on the stripe kink (up to 5 degrees at its
+caps) and on comb ripple in its lofts (curvature ripples of 1.5 % in 13
+extrema along face 2).
+
+An enclosure exterior was not run: it needs a full design run.
+
+## Limits
+
+- Faces that are not B-splines (planes, cylinders, spheres from other CAD)
+  are evaluated through OpenCascade's adaptor sample by sample: right, but
+  not batched, so a part that is mostly analytic faces is not faster.
+- Face combs are sampled on the face's parameter box, not its trim.
+- Stripe numbers assume the two faces are close to G1 (frames of both are
+  taken at the edge); on a crease they are meaningless and the edge is
+  graded on G1 alone.
+- G0 limit scaling, the 1 degree stripe/comb limit, the stripe pitch and the
+  crease angle are the choices made here, each with its argument above; the
+  published numbers are G0 and G1 only.

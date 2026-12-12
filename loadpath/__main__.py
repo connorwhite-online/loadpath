@@ -955,7 +955,7 @@ def main(argv=None):
     su = sub.add_parser("surface", help="organic mesh in (a scan, an AI-generated mesh, an optimized part), editable "
                                         "STEP out: a quad cage whose Catmull-Clark surface is fitted to the mesh "
                                         "within a tolerance from the process and the input's own noise, written "
-                                        "as smooth B-spline patches (C2, G1 at star points) plus the cage as OBJ")
+                                        "as smooth B-spline patches (C2, with curvature-continuous caps at star points) plus the cage as OBJ")
     su.add_argument("source")
     su.add_argument("--out", help="the .step (default <source>.step); the cage goes beside it as .cage.obj")
     su.add_argument("--size", type=float, help="the real longest extent, mm (generated meshes come at unit scale)")
@@ -979,6 +979,16 @@ def main(argv=None):
     jn.add_argument("--limit", type=int, default=12, help="close-ups on the sheet")
     jn.add_argument("--min-radius", type=float, help="mesh: mm, a round is tighter than this (default the part's "
                                                      "smallest extent)")
+    sq = sub.add_parser("surface-check", help="grade a STEP's surface quality against Class A: G0/G1/G2/G3 at every "
+                                              "edge, the stripe offset and kink a zebra shows (worst over every "
+                                              "light), curvature-comb wiggles per face; exit 1 when it fails. Reads only")
+    sq.add_argument("source", help="a .step/.stp file")
+    sq.add_argument("--class", dest="target", default="A", choices=["A", "A+"], help="the class to hold it to")
+    sq.add_argument("--sheet", help="a PNG: a zebra close-up of each failing place")
+    sq.add_argument("--crease-deg", type=float, default=10.0, help="edges turning more than this are design creases, "
+                                                                   "listed and not graded")
+    sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
+    sq.add_argument("--detail", action="store_true", help="every edge and face in the report")
     sd = sub.add_parser("sdf", help="a part (STL/STEP/GLB) or an SDF as a signed distance grid (.npz: distance, "
                                     "origin, pitch; mm, negative inside) for SDF tools; loads back as a study "
                                     "shape {type: sdf}")
@@ -1453,6 +1463,8 @@ def main(argv=None):
         return _freeform(args)
     if args.cmd == "joins":
         return _joins(args)
+    if args.cmd == "surface-check":
+        return _surface_check(args)
     if args.cmd == "split":
         return _split(args)
     if args.cmd == "shroud":
@@ -2540,8 +2552,29 @@ def _surface(args):
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
+    rep["quality"] = _surface_quality(out, rep)
     print(json.dumps(rep, indent=1, default=float))
     return 0 if rep["ok"] else 1
+
+
+def _surface_quality(out, rep):
+    """The written STEP graded as Class A (classa.check, a second or less), added to the report
+    and to the .json beside the STEP. A failure to grade is reported, never raised."""
+    try:
+        from .classa import check_file, summary
+        q = summary(check_file(out))
+    except Exception as exc:                  # the surfacing worked; do not lose it to a grading error
+        return {"error": f"{type(exc).__name__}: {exc}"}
+    path = os.path.splitext(out)[0] + ".json"
+    try:
+        with open(path) as fh:
+            saved = json.load(fh)
+        saved["quality"] = q
+        with open(path, "w") as fh:
+            json.dump(saved, fh, indent=1, default=float)
+    except (OSError, ValueError):
+        pass
+    return q
 
 
 def _freeform(args):
@@ -2553,6 +2586,19 @@ def _freeform(args):
         return 2
     print(json.dumps(rep, indent=1, default=float))
     return 0 if rep["ok"] else 1
+
+
+def _surface_check(args):
+    from .classa import check_file
+    try:
+        cr = [int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None
+        rep = check_file(args.source, sheet=args.sheet, target=args.target, crease_deg=args.crease_deg,
+                         creases=cr, detail=args.detail)
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(json.dumps({"ok": True, **rep}, indent=1, default=float))
+    return 0 if rep["pass"] else 1
 
 
 def _joins(args):

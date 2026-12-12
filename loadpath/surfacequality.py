@@ -92,7 +92,7 @@ def _normal_curvature(pr, d):
     return k1 * c * c + k2 * (1.0 - c * c)
 
 
-def edge_continuity(shape, samples=24, skip_seams=True):
+def edge_continuity_slow(shape, samples=24, skip_seams=True):
     """Every edge shared by two faces of `shape`: [{"edge" index, "G0" (mm,
     the largest gap), "G1" (degrees, the largest angle between the faces'
     tangent planes), "G2" (1/mm, the largest jump in normal curvature
@@ -179,6 +179,21 @@ def edge_continuity(shape, samples=24, skip_seams=True):
             "worstG2": max((x["G2"] for x in out), default=0.0),
             "worstG2share": max((x["G2share"] for x in out), default=0.0)}
     return out, summ
+
+
+def edge_continuity(shape, samples=24, skip_seams=True):
+    """`edge_continuity_slow`'s numbers (to 1e-9), from classa.edge_metrics:
+    surface derivatives for every sample of every edge in one batch per
+    face, several times faster. Rows also carry "G3", "stripeKink" and the
+    rest of classa.edge_metrics."""
+    from .classa import edge_metrics
+    rows, _ = edge_metrics(shape, samples)
+    summ = {"edges": len(rows),
+            "worstG0": max((x["G0"] for x in rows), default=0.0),
+            "worstG1": max((x["G1"] for x in rows), default=0.0),
+            "worstG2": max((x["G2"] for x in rows), default=0.0),
+            "worstG2share": max((x["G2share"] for x in rows), default=0.0)}
+    return rows, summ
 
 
 def joins(shape, g1=0.5, g2=0.002, samples=24):

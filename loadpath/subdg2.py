@@ -1,0 +1,377 @@
+"""
+Curvature-continuous caps at a subdivision surface's star points
+(subdlines.py's rectangles, subd.py's patch writer).
+
+A Catmull-Clark limit surface is C2 everywhere but at its star points
+(cage vertices with 3, 5 or more edges): there it has a tangent plane and
+no curvature (the normal curvature depends on the side it is approached
+from, and at 5 edges and up it grows without bound), so no patches fitted
+to it meet with one curvature there. Round a star point the surface is
+not a finite set of polynomials either (a ring of three bicubics per face
+at every halving), which is why the rectangles used to halve their knots
+five times toward it and still only fit: G1 to 0.2-1.7 degrees and
+curvature jumps of 0.3-16 /mm on an arm link's edges, measured.
+
+Here the piece round each star point is replaced by a cap that is G2 by
+construction (a freeform-spline cap: a polynomial composed with the
+parameters, Prautzsch 1997, Reif 1998, whose least degree for curvature
+continuity is the bi-6 used here; taken into the surface round it as
+Levin 2006 and Zorin 2006 blend a subdivision surface with a polynomial):
+
+- on a face with the star point at (0, 0) the limit surface outside
+  [0, a]^2, a = 2^-(k+1) of a cage edge, is bicubic on each cell of the
+  knots a, 2a, .. 1/2, 1 and C2 across them (after one subdivision every
+  face has at most one star point, so this holds from 1/2 down, whatever
+  the face's other corners). The rectangle's bicubic B-spline carries
+  those knots and is fitted to limit points outside [0, a]^2 only: there
+  it IS the limit surface (to round-off, `caps.outsideCaps`), so
+  rectangles meet C2 along every line. Inside the cell it is trimmed away.
+- over the star point's tangent plane (x, y; z along the limit normal)
+  the surface is a height graph. q(x, y) is the least-squares quadric
+  through the limit points of the cell and the ring round it.
+- the cap covers [0, b]^2 of each face, b = a 2^m (m rings). It keeps the
+  rings' own (x, y), carried on C2 into the cell (bicubic), and in the
+  cell takes z = q(x, y): a piece of the quadric's graph whatever the
+  parameters do, so the n caps are one smooth surface at the star point
+  and across the lines into it, where the parameters are only C0. q of a
+  bicubic is bi-6: the cap's degree.
+- from a to b the difference D = q(x, y) - z is taken to zero by quintic
+  Hermite interpolation of its 2-jet at a (value, first and second
+  derivative; all three zero at b), in u, in v, and their product in the
+  corner: C2 to the quadric inside, C2 to the rectangle outside, and C2
+  across the lines, since there both rectangles are the limit surface in
+  parameters that carry on C2 and D's jets do too.
+
+So each face round a star point gives one bi-6 B-spline face (knots 0, a,
+.. b, each C2: 7 + 4m poles a side) and the rectangle is trimmed along its
+own parameter lines u = b, v = b at that corner.
+
+The size is a measured choice (docs/SURFACE.md). The quadric cell cannot
+carry the surface's own change of curvature, and the rings must make the
+whole difference up: a cell of a quarter of an edge with one ring put a
+ridge of +-0.8 /mm round a 7-valent point and bent the zebra stripes
+round every star point, G2 to round-off all the while. With the cell the
+smallest the samples fix (1/16 of an edge, 0.1 mm) and two rings (to 1/4)
+the surface outside a tenth of a millimetre is the limit's own to a
+micron and the stripes run through.
+
+The surface moves off the limit by |D| (`caps.offLimit`; it counts
+against the patches' third of the tolerance like any patch error).
+
+Assumed: no crease at the star point or on its faces (those keep the
+fitted corner), and the cap's piece of the surface is a graph over the
+tangent plane with the parameters not folded (checked; else a smaller
+cell, and past the smallest the fitted corner).
+
+Checked against: a quadric's own graph (the cap reproduces it to
+round-off), cages of cube, icosahedron and hexagonal-prism connectivity
+with 3-, 5- and 6-valent points (the n faces at each star point have one
+normal and one curvature tensor, and every edge of the solid is G1 and G2
+to 1e-6 degrees and 1e-6 /mm as OpenCascade evaluates the faces:
+tests/test_subdg2.py), and the fitted cages of an arm link (two) and a
+holed pebble with 3- to 9-valent points (docs/SURFACE.md). Not checked:
+a part with creases beside its star points beyond the small cages of
+tests/test_subd.py.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+LEVELS = 4           # the quadric cell is 2^-(k+1) of a cage edge at level k: 3 is the smallest the samples (1/16
+                     # of an edge) fix, 4 the smallest the finer ones do (`subdlines.finer_grids`)
+DEFAULT = (3, 2)     # (level, rings): the cell 1/16 of an edge and the blend over the two rings outside it, to 1/4
+DEGREE = 6           # a quadric of a bicubic
+WEAK = 1e-4          # weight of the limit's points inside a cap's quadric cell on the rectangle under it (trimmed
+                     # away there; the rows only pick one of the surfaces the rows outside leave free)
+
+
+def cell(k):
+    """The quadric cell's side at level k, in cage edges."""
+    return 2.0 ** -(k + 1)
+
+
+def size(k, m):
+    """A cap's outer edge, in cage edges: the cell and m rings round it,
+    each twice the last."""
+    return cell(k) * 2 ** m
+
+
+def halvings(k):
+    """Knots halved toward a star point capped at level k: down to its
+    quadric cell."""
+    return k + 1
+
+
+def rings(P):
+    """The rings a cap's pole array was built with."""
+    return (P.shape[0] - DEGREE - 1) // (DEGREE - 2)
+
+
+def knots(m, degree=DEGREE):
+    """The cap's knots and multiplicities (both directions) in its own
+    parameter (0 at the star point, 1 at its outer edge): the cell's edge
+    2^-m and each ring's, C2."""
+    k = np.r_[0.0, 2.0 ** -np.arange(m, -1, -1.0)]
+    return k, np.r_[degree + 1, np.full(m, degree - 2), degree + 1]
+
+
+def _design(t, m, degree=DEGREE, nu=0):
+    from scipy.interpolate import BSpline
+    k, mu = knots(m, degree)
+    kn = np.repeat(k, mu)
+    bs = BSpline(kn, np.eye(len(kn) - degree - 1), degree)
+    return bs(np.clip(np.asarray(t, float), 0.0, 1.0), nu=nu)
+
+
+class _Tables:
+    """What every cap of m rings shares in its own parameter: the
+    collocation points, the map from the rectangle's samples on the rings
+    (outside the cell) to the bicubic that is the rings there and carries
+    on C2 inside, from samples to degree-6 poles, from samples on the cell
+    to a degree-6 polynomial, and from that polynomial to the poles of its
+    Hermite continuation to zero at 1."""
+
+    def __init__(self, m):
+        from numpy.polynomial import polynomial as Pn
+        from scipy.special import comb
+        self.m = m
+        a = 2.0 ** -m
+        c = 0.5 - 0.5 * np.cos(np.pi * np.arange(9) / 8)         # Chebyshev points, ends included
+        self.inner = a * c
+        self.t = np.concatenate([self.inner] + [lo + lo * c[1:] for lo in a * 2.0 ** np.arange(m)])
+        n = len(self.t)
+        self.B6 = [_design(self.t, m, nu=k) for k in range(3)]
+        self.pinv = np.linalg.pinv(self.B6[0])
+        # the rings' bicubic from the samples outside the cell and the corner itself
+        self.N3 = [_design(self.t, m, 3, nu=k) for k in range(3)]
+        N3 = self.N3[0]
+        ring = ~((self.t < a - 1e-12)[:, None] & (self.t < a - 1e-12)[None, :])
+        self.outside = ring.copy()
+        ring[0, 0] = True
+        self.ring = ring.ravel()
+        K = np.einsum("ia,jb->ijab", N3, N3).reshape(n * n, N3.shape[1] ** 2)
+        self.ring_fit = np.linalg.pinv(K[self.ring])
+        d = DEGREE
+        # Bernstein polynomials on the cell in powers of x = t / a
+        bern = np.zeros((d + 1, d + 1))
+        for i in range(d + 1):
+            p = Pn.polymul(Pn.polypow([0, 1], i), Pn.polypow([1, -1], d - i)) * comb(d, i)
+            bern[i, :len(p)] = p
+        V = np.stack([Pn.polyval(self.inner / a, bern[i]) for i in range(d + 1)], 1)     # (9, 7)
+        self.to_poly = np.linalg.pinv(V)                                                 # (7, 9)
+        jets = np.stack([[Pn.polyval(1.0, Pn.polyder(bern[i], k)) / a ** k if k else Pn.polyval(1.0, bern[i])
+                          for k in range(3)] for i in range(d + 1)])                     # (7, 3)
+        # quintic Hermite functions on [a, 1]: h_k has k-th derivative 1 at a
+        # and every other derivative up to the second zero at a and at 1
+        out = self.t > a
+        w = 1.0 - a
+        x = (self.t[out] - a) / w
+        herm = np.stack([1 - 10 * x ** 3 + 15 * x ** 4 - 6 * x ** 5,
+                         w * (x - 6 * x ** 3 + 8 * x ** 4 - 3 * x ** 5),
+                         w * w * (0.5 * x ** 2 - 1.5 * x ** 3 + 1.5 * x ** 4 - 0.5 * x ** 5)], -1)
+        ext = np.zeros((n, d + 1))
+        ext[~out] = V
+        ext[out] = herm @ jets.T
+        self.extend = ext                                        # samples of the continuation
+        self.to_poles = self.pinv @ ext
+
+
+_tables = {}
+
+
+def tables(m):
+    if m not in _tables:
+        _tables[m] = _Tables(m)
+    return _tables[m]
+
+
+def quadric(P):
+    """Least-squares q(x, y) = c0 + c1 x + c2 y + c3 x^2 + c4 x y + c5 y^2
+    through points P (n, 3) given in the frame: its coefficients and the
+    largest |q - z| left."""
+    x, y = P[:, 0], P[:, 1]
+    M = np.stack([np.ones_like(x), x, y, x * x, x * y, y * y], 1)
+    c = np.linalg.lstsq(M, P[:, 2], rcond=None)[0]
+    return c, float(np.abs(M @ c - P[:, 2]).max())
+
+
+def qval(c, x, y):
+    return c[0] + c[1] * x + c[2] * y + c[3] * x * x + c[4] * x * y + c[5] * y * y
+
+
+def frame(o, n):
+    """An orthonormal frame at o with z along n: (o, R) with rows x, y, z."""
+    n = n / np.linalg.norm(n)
+    a = np.eye(3)[int(np.argmin(np.abs(n)))]
+    x = np.cross(n, a)
+    x /= np.linalg.norm(x)
+    return o, np.stack([x, np.cross(n, x), n])
+
+
+def _mean_curvature(Bs, P):
+    """Mean curvature of the tensor surface with poles P on the grid of
+    the design matrices Bs = [values, first, second derivatives]."""
+    e = lambda a, b: np.einsum("ia,abk,jb->ijk", Bs[a], P, Bs[b])          # noqa: E731
+    Su, Sv, Suu, Suv, Svv = e(1, 0), e(0, 1), e(2, 0), e(1, 1), e(0, 2)
+    N = np.cross(Su, Sv)
+    N /= np.maximum(np.linalg.norm(N, axis=2, keepdims=True), 1e-300)
+    E, F, G = (Su * Su).sum(2), (Su * Sv).sum(2), (Sv * Sv).sum(2)
+    L, M, Nn = (Suu * N).sum(2), (Suv * N).sum(2), (Svv * N).sum(2)
+    return (E * Nn - 2 * F * M + G * L) / np.maximum(2 * (E * G - F * F), 1e-300)
+
+
+def cap(Xg, fr, c, m):
+    """The cap's poles from the rectangle's surface sampled on tables(m).t
+    x tables(m).t (times the cap's size) out from the star point's corner
+    (Xg, world coordinates), the star point's frame and quadric. Only the
+    samples on the rings are read: inside the cell the rectangle is
+    trimmed away and may be anything. Also {"moved": the largest |D|,
+    "jacobian": of (x, y) over the samples (one sign: the parameters do
+    not fold and the piece is a graph), "curvature": the largest change
+    of mean curvature on the rings against the rectangle's own, 1/mm}."""
+    T = tables(m)
+    o, R = fr
+    n = len(T.t)
+    nb = T.N3[0].shape[1]
+    Lp = (T.ring_fit @ Xg.reshape(n * n, 3)[T.ring]).reshape(nb, nb, 3)          # the rings, carried on C2
+    Xl = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[0])
+    L = (Xl - o) @ R.T
+    ni = len(T.inner)
+    Li = L[:ni, :ni]
+    D = qval(c, Li[..., 0], Li[..., 1]) - Li[..., 2]
+    Dc = T.to_poly @ D @ T.to_poly.T                             # bi-6 on the cell, Bernstein
+    E = T.to_poles @ Dc @ T.to_poles.T                           # poles of its continuation to zero at 1
+    P = np.einsum("ai,ijk,bj->abk", T.pinv, Xl, T.pinv) + E[..., None] * R[2]
+    Ju = np.einsum("ia,abk,jb->ijk", T.N3[1], Lp, T.N3[0]) @ R.T
+    Jv = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[1]) @ R.T
+    moved = T.extend @ Dc @ T.extend.T
+    dH = np.abs(_mean_curvature(T.B6, P) - _mean_curvature(T.N3, Lp))[T.outside]
+    return P, {"moved": float(np.abs(moved).max()), "jacobian": Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0],
+               "curvature": float(dH.max())}
+
+
+def evaluate(P, u, v):
+    """A cap's points at (u, v) in [0, 1] (arrays of the same length)."""
+    m = rings(P)
+    return np.einsum("ia,abk,ib->ik", _design(u, m), P, _design(v, m))
+
+
+def normals(P, u, v):
+    """A cap's unit normals at (u, v) in [0, 1]."""
+    m = rings(P)
+    N = np.cross(np.einsum("ia,abk,ib->ik", _design(u, m, nu=1), P, _design(v, m)),
+                 np.einsum("ia,abk,ib->ik", _design(u, m), P, _design(v, m, nu=1)))
+    return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+
+
+def outline(bu, bv, capped):
+    """A rectangle's outline in its own parameters with a square cut out
+    at each capped corner (`capped`: {"00" | "a0" | "ab" | "0b": the cap's
+    size}), counter-clockwise: [(u, v)], or None when the caps cover all
+    of it (a rectangle one face across with star points at all its
+    corners)."""
+    u0, u1, v0, v1 = float(bu[0]), float(bu[-1]), float(bv[0]), float(bv[-1])
+    cs = dict(capped)
+    pts = []
+    B = cs.get("00")
+    pts += [(u0, v0 + B), (u0 + B, v0 + B), (u0 + B, v0)] if B else [(u0, v0)]
+    B = cs.get("a0")
+    pts += [(u1 - B, v0), (u1 - B, v0 + B), (u1, v0 + B)] if B else [(u1, v0)]
+    B = cs.get("ab")
+    pts += [(u1, v1 - B), (u1 - B, v1 - B), (u1 - B, v1)] if B else [(u1, v1)]
+    B = cs.get("0b")
+    pts += [(u0 + B, v1), (u0 + B, v1 - B), (u0, v1 - B)] if B else [(u0, v1)]
+    same = lambda p, q: abs(p[0] - q[0]) < 1e-9 and abs(p[1] - q[1]) < 1e-9          # noqa: E731
+    while True:
+        n = len(pts)
+        # two caps side by side on a rectangle one face across: the outline
+        # runs to their shared corner and straight back
+        drop = [i for i in range(n) if same(pts[i], pts[(i + 1) % n]) or same(pts[i - 1], pts[(i + 1) % n])]
+        if not drop or n < 3:
+            break
+        pts.pop(drop[0])
+    if len(pts) < 4:
+        return None
+    area = 0.5 * sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(pts, pts[1:] + pts[:1]))
+    return pts if area > 1e-9 else None
+
+
+def vertex_continuity(shape, min_faces=3, at=None, reach=None):
+    """Every vertex of a B-rep where `min_faces` or more faces meet (a
+    star point's caps; a corner of four rectangles), each face evaluated at
+    the vertex itself: [{"point", "faces", "G1" (degrees: the largest angle
+    between two faces' normals), "G2" (1/mm: the largest difference of
+    normal curvature between two faces, over tangent directions every 15
+    degrees), "curvature" (the largest principal curvature there)}].
+    `edge_continuity` samples inside each edge and never the point where
+    the patches of a star point all meet; this does. `at` (points) and
+    `reach` keep only the vertices that close to one of them."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_SLProps
+    from OCP.gp import gp_Dir
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_VERTEX
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from .surfacing import _edge_face_map
+    m = _edge_face_map()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_VERTEX, TopAbs_FACE, m)
+    tree = None
+    if at is not None and len(at):
+        from scipy.spatial import cKDTree
+        tree = cKDTree(np.asarray(at, float))
+    out = []
+    for i in range(1, m.Extent() + 1):
+        vx = TopoDS.Vertex(m.FindKey(i))
+        p = BRep_Tool.Pnt_s(vx)
+        p = np.array([p.X(), p.Y(), p.Z()])
+        if tree is not None and tree.query(p)[0] > reach:
+            continue
+        faces = []
+        for f in m.FindFromIndex(i):
+            f = TopoDS.Face(f)
+            if not any(f.IsSame(g) for g in faces):
+                faces.append(f)
+        if len(faces) < min_faces:
+            continue
+        rows = []
+        for f in faces:
+            uv = BRep_Tool.Parameters_s(vx, f)
+            pr = BRepLProp_SLProps(BRepAdaptor_Surface(f), float(uv.X()), float(uv.Y()), 2, 1e-9)
+            if not pr.IsNormalDefined():
+                continue
+            nn = pr.Normal()
+            n = np.array([nn.X(), nn.Y(), nn.Z()])
+            sgn = -1.0 if f.Orientation() == TopAbs_REVERSED else 1.0
+            if not pr.IsCurvatureDefined():
+                rows.append((sgn * n, None))
+                continue
+            k1, k2 = pr.MaxCurvature(), pr.MinCurvature()
+            d1, d2 = gp_Dir(), gp_Dir()
+            pr.CurvatureDirections(d1, d2)
+            d1 = np.array([d1.X(), d1.Y(), d1.Z()])
+            rows.append((sgn * n, (sgn * k1, sgn * k2, d1)))
+        if len(rows) < min_faces:
+            continue
+        n0 = rows[0][0]
+        g1 = max(float(np.degrees(np.arctan2(np.linalg.norm(np.cross(n0, r[0])), n0 @ r[0]))) for r in rows)
+        _, Rf = frame(p, np.mean([r[0] for r in rows], axis=0))
+        ks = []
+        for n, cur in rows:
+            if cur is None:
+                continue
+            k1, k2, d1 = cur
+            row = []
+            for th in np.radians(np.arange(0, 180, 15)):
+                d = np.cos(th) * Rf[0] + np.sin(th) * Rf[1]
+                d = d - (d @ n) * n
+                d /= np.linalg.norm(d)
+                c2 = (d @ d1) ** 2
+                row.append(k1 * c2 + k2 * (1 - c2))
+            ks.append(row)
+        ks = np.array(ks)
+        out.append({"point": p.tolist(), "faces": len(faces), "G1": g1,
+                    "G2": float(np.ptp(ks, axis=0).max()) if len(ks) > 1 else 0.0,
+                    "curvature": float(np.abs(ks).max()) if len(ks) else 0.0})
+    return out

@@ -1,0 +1,753 @@
+"""
+Class-A surface quality as numbers an agent can read: continuity G0..G3 at
+every edge, the stripe a zebra or highlight line would show there (offset
+and kink, worst over every light direction, in closed form), the curvature
+comb of every face, and one pass/fail grade with the place to fix.
+
+All of it is analytic on the B-rep (derivatives of the surface up to the
+third, evaluated for every edge sample and face grid point at once with
+numpy), not read off pixels or a mesh.
+
+The geometry. At a point of an edge take T (the edge tangent), n (the
+outward normal) and d = n x T (square to the edge, in the surface). Write
+II for the second fundamental form in the frame (T, d) and W for its matrix
+(W_TT, W_Td, W_dd). Across an edge the two faces share the curve, so if
+they are G1 their n agree along it and so do W_TT and W_Td (the rate the
+normal turns along T). The only freedom left is W_dd, the normal curvature
+of the cross-section (the plane through the point square to T: what a
+designer's curvature comb across the edge draws):
+
+- G0 = |S_a - S_b| (mm); G1 = angle between n_a and n_b (degrees);
+- G2 = |W_dd,a - W_dd,b| (1/mm), and relative to both sides,
+  |ka - kb| / (|ka| + |kb|), which is Alias's (R1 - R2) / (R1 + R2) for
+  curvatures of one sign;
+- G3 = |k'_a - k'_b| (1/mm^2), k' the arclength derivative of the
+  cross-section's curvature at the edge. With the surface as a graph over
+  its tangent plane the section is x = 0 and k' follows from the third
+  derivatives: k' = (3 H[w1,w2] + T3[w1,w1,w1]).n - 3 k (H[w1,w1].d), where
+  w1 is d in (u, v), w2 = -(H[w1,w1].T) (T in (u, v)), H and T3 the second
+  and third derivative forms (tests/test_classa.py checks it on z = b y^3
+  and on a numeric plane section).
+
+The stripes. Any zebra or highlight-line pattern is a level set of a
+function f(n) of the normal alone (an isophote n.a, or the angle of the
+reflected ray about the lights' axis for a viewer at a distance), so with
+gamma = grad_n f its surface gradient is G = -W gamma. A G1 break turns n by
+theta about T, so the stripe jumps by theta in the normal (2 theta in the
+reflected direction, by the mirror law): worst over lights `stripeOffset =
+2 G1`. At G1 the break of curvature moves G only through W_dd:
+G_b - G_a = -(k_b - k_a) gamma_d d, and the kink is the angle between
+W_a gamma and W_b gamma. Over every gamma that angle is the arctangent of a
+ratio of two quadratic forms in gamma; its stationary points are the roots
+of one more quadratic form, so the worst kink is found by evaluating the
+angle at those two directions plus the axes (`stripe_kink`; a brute-force
+sweep agrees in the test). A stripe is only seen where the next one is
+within the part: the gradient |G| must reach one stripe pitch (2 pi / 16,
+the pitch of surfacequality.zebra_image's sheets) over the part's size, so a
+direction whose gradient on either side is under that does not count
+(near-flat or one-directional curvature shows no stripe to kink). A stripe
+that exists on one side only (a plane meeting a cylinder) is a stripe that
+ends: the jump in gradient across the edge, at most |k_b - k_a| (G2), adds
+`stripeJump` = G2 x size / pitch stripes across the part, and under one
+stripe nobody sees a stripe appear or vanish.
+
+The grade. Each threshold has a source; where none is published the
+perceptual argument is said. Position and tangent are the published
+numbers, curvature is judged by what the eye sees (the stripe), not by a
+number nobody publishes.
+
+- G0 <= 0.01 mm: Autodesk Alias help, "Continuity 2: Construction
+  Tolerances" ("a typical Maximum Gap Distance would be between 0.01 mm and
+  0.001 mm"), and 0.01 mm for class A in patent US 11,941,325. 0.001 mm for
+  "A+" (same page, the tight end). Those are for a car body; the limit
+  scales with the part (0.01 mm at 4 m, in proportion below, `G0_PER_MM`)
+  because a tolerance fixed in mm is looser for a small part.
+- G1 <= 0.1 degrees: Alias, same page, "a tangent break of less than 0.1
+  degrees will normally not be visible on most products". 0.05 degrees for
+  "A+": ImageWare training figure quoted on Eng-Tips (0.001 mm, 0.05 deg)
+  and the OEM list in the public "Class A" guideline (DCX 0.05, GM 0.05,
+  Ford 0.07, Bertone 0.1, degrees; the excerpt's units are not stated, so
+  treat this one as indicative).
+- G2: no published number (Alias: "no absolute rules"; its page says a
+  failing number is a prompt to look closer). Judged by two stripe
+  numbers: no more than one stripe appearing or vanishing (`stripeJump` <= 1)
+  and the worst stripe kink <= 1 degree, the orientation difference a person can see between two
+  straight lines (about 1 degree in psychophysics, less for a vernier
+  offset); a perceptual argument, not a standard. The relative curvature
+  deviation is reported with it for the Alias comparison.
+- G3 (class "A+" only): "G3 across the patches is often used to achieve
+  highlight quality" (Alias, Curvature Continuity in Surface Modeling).
+  The comb's slope break, drawn the way Alias auto-scales it (its tallest
+  tooth is `COMB_HEIGHT` of the part size), must be under the same 1 degree.
+- Wiggles: a face whose iso-curve has three significant curvature extrema
+  (two bumps on a comb) has a wobble no reflection hides. "Significant":
+  the turning the extremum pair adds, change in curvature times the length
+  between them, exceeds the stripe kink above (1 degree): a ripple that
+  bends the stripe by what the eye sees.
+- Design creases are not judged: an edge whose G1 exceeds `crease_deg`
+  (default 10 degrees; a design-intent switch, not a standard) or one in
+  the explicit `creases` list is counted and listed, not graded.
+
+`check(shape)` returns {"pass", "class", "target", "worst": {metric: {value,
+limit, point, faces, edge}}, "failures": [...], "counts", "creases",
+"thresholds", "size", "seconds"} (`detail=True` adds every edge and face).
+Faces that are not B-splines are evaluated through OpenCascade's adaptor,
+sample by sample (still correct, slower). Grid points of a trimmed face are
+taken over its parameter box, not its trim.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stripes (zebra_image sheets)
+COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
+G0_PER_MM = 0.01 / 4000.0              # mm of gap allowed per mm of part: 0.01 mm on a 4 m car body
+KINK_DEG = 1.0                         # stripe / comb kink the eye sees (perceptual, see docstring)
+SINGULAR = 0.3                         # iso-curve speed under this share of the face's median: a collapsed corner
+INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
+
+CLASSES = {
+    "A": {"G0": 0.01, "G1": 0.1, "kink": KINK_DEG, "G3kink": None},
+    "A+": {"G0": 0.001, "G1": 0.05, "kink": KINK_DEG, "G3kink": KINK_DEG},
+}
+_ORDER = ["A+", "A"]
+SOURCES = {
+    "G0": "Autodesk Alias help 'Continuity 2: Construction Tolerances' (0.01-0.001 mm); US 11,941,325 (0.01 mm)",
+    "G1": "Alias help (0.1 deg not visible); ImageWare via Eng-Tips and the OEM list of the public Class A guideline (0.05 deg)",
+    "kink": "perceptual: orientation difference of two lines a person sees (about 1 deg); no published curvature number",
+    "G3kink": "Alias 'Curvature Continuity In Surface Modeling' (G3 for highlight quality); same 1 deg perceptual limit",
+}
+
+_DERIV = [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3)]
+
+
+# ---- evaluating a face, in batches -----------------------------------------
+
+def _arr(a, kind=float):
+    return np.array([a.Value(i) for i in range(a.Lower(), a.Upper() + 1)], kind)
+
+
+class _BSplineFace:
+    """Derivatives up to order 3 of a (rational, periodic or not) B-spline
+    surface at many (u, v) at once: tensor product of per-direction basis
+    derivative matrices (scipy BSpline of the identity), one contraction
+    per derivative."""
+
+    def __init__(self, surf):
+        from OCP.Geom import Geom_BSplineSurface
+        from scipy.interpolate import BSpline
+        self.wrap = None
+        if surf.IsUPeriodic() or surf.IsVPeriodic():
+            # a periodic face's pcurves may sit a period out: wrap them into the first period
+            self.wrap = ((surf.UKnot(surf.FirstUKnotIndex()), surf.UPeriod()) if surf.IsUPeriodic() else None,
+                         (surf.VKnot(surf.FirstVKnotIndex()), surf.VPeriod()) if surf.IsVPeriodic() else None)
+            surf = surf.Copy()
+            surf.SetUNotPeriodic()
+            surf.SetVNotPeriodic()
+        self.p, self.q = surf.UDegree(), surf.VDegree()
+        nu, nv = surf.NbUPoles(), surf.NbVPoles()
+        P = np.empty((nu, nv, 3))
+        for i in range(nu):
+            for j in range(nv):
+                p = surf.Pole(i + 1, j + 1)
+                P[i, j] = (p.X(), p.Y(), p.Z())
+        self.rational = bool(surf.IsURational() or surf.IsVRational())
+        if self.rational:
+            w = np.empty((nu, nv))
+            for i in range(nu):
+                for j in range(nv):
+                    w[i, j] = surf.Weight(i + 1, j + 1)
+            self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1)
+        else:
+            self.A = P
+        self.tu, self.tv = _arr(surf.UKnotSequence()), _arr(surf.VKnotSequence())
+        self.umin, self.umax = self.tu[self.p], self.tu[nu]
+        self.vmin, self.vmax = self.tv[self.q], self.tv[nv]
+        self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
+        self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
+
+    def derivs(self, uv):
+        uv = np.array(uv, float)
+        if self.wrap is not None:
+            for k, w in enumerate(self.wrap):
+                if w is not None:
+                    uv[:, k] = w[0] + np.mod(uv[:, k] - w[0], w[1])
+        u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
+        K = len(u)
+        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(4)]
+        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(4)]
+        out = {}
+        nu, nv, c = self.A.shape
+        A2 = self.A.reshape(nu, nv * c)
+        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(4)]
+        raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a], optimize=False) for a, b in _DERIV}
+        if not self.rational:
+            return raw
+        from math import comb
+        w = {k: raw[k][:, 3] for k in raw}
+        for a, b in _DERIV:
+            num = raw[(a, b)][:, :3].copy()
+            for i in range(a + 1):
+                for j in range(b + 1):
+                    if (i, j) != (0, 0):
+                        num -= comb(a, i) * comb(b, j) * w[(i, j)][:, None] * out[(a - i, b - j)]
+            out[(a, b)] = num / w[(0, 0)][:, None]
+        return out
+
+
+class _AdaptorFace:
+    """Any other face: OpenCascade's D3, sample by sample."""
+
+    def __init__(self, face):
+        from OCP.BRepAdaptor import BRepAdaptor_Surface
+        self.ad = BRepAdaptor_Surface(face)
+        self.umin, self.umax = self.ad.FirstUParameter(), self.ad.LastUParameter()
+        self.vmin, self.vmax = self.ad.FirstVParameter(), self.ad.LastVParameter()
+
+    def derivs(self, uv):
+        from OCP.gp import gp_Pnt, gp_Vec
+        P, a, b, c, d, e, f, g, h, i = (gp_Pnt(), *[gp_Vec() for _ in range(9)])
+        K = len(uv)
+        out = {k: np.zeros((K, 3)) for k in _DERIV}
+        order = [(1, 0), (0, 1), (2, 0), (0, 2), (1, 1), (3, 0), (0, 3), (2, 1), (1, 2)]
+        for n in range(K):
+            self.ad.D3(float(uv[n, 0]), float(uv[n, 1]), P, a, b, c, d, e, f, g, h, i)
+            out[(0, 0)][n] = (P.X(), P.Y(), P.Z())
+            for k, vv in zip(order, (a, b, c, d, e, f, g, h, i)):
+                out[k][n] = (vv.X(), vv.Y(), vv.Z())
+        return out
+
+
+def _face_eval(face):
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom import Geom_BSplineSurface
+    s = BRep_Tool.Surface_s(face)
+    if isinstance(s, Geom_BSplineSurface):
+        return _BSplineFace(s)
+    return _AdaptorFace(face)
+
+
+# ---- the local geometry at a point of a surface -----------------------------
+
+def _proj(D, vec):
+    """vec (K, 3) in the tangent plane as (u, v) steps: (J^T J)^-1 J^T vec."""
+    Su, Sv = D[(1, 0)], D[(0, 1)]
+    E, F, G = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
+    det = np.maximum(E * G - F * F, 1e-300)
+    a, b = (Su * vec).sum(1), (Sv * vec).sum(1)
+    return (G * a - F * b) / det, (E * b - F * a) / det
+
+
+def _H(D, a, b):
+    return (D[(2, 0)] * (a[0] * b[0])[:, None] + D[(1, 1)] * (a[0] * b[1] + a[1] * b[0])[:, None]
+            + D[(0, 2)] * (a[1] * b[1])[:, None])
+
+
+def _T3(D, w):
+    u, v = w
+    return (D[(3, 0)] * (u ** 3)[:, None] + 3 * D[(2, 1)] * (u * u * v)[:, None]
+            + 3 * D[(1, 2)] * (u * v * v)[:, None] + D[(0, 3)] * (v ** 3)[:, None])
+
+
+def _dot(a, b):
+    return (a * b).sum(1)
+
+
+def _unit(a):
+    return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-300)
+
+
+def local(D, n, T):
+    """The cross-section at a point: D the derivatives, n the unit normal
+    (oriented), T the edge direction. Returns d = n x T, the shape operator
+    in (T, d) {"TT", "Td", "dd"} and k3, the arclength derivative of the
+    cross-section's curvature (module docstring)."""
+    T = _unit(T - _dot(T, n)[:, None] * n)
+    d = np.cross(n, T)
+    wT, wd = _proj(D, T), _proj(D, d)
+    Hdd = _H(D, wd, wd)
+    TT = _dot(_H(D, wT, wT), n)
+    Td = _dot(_H(D, wT, wd), n)
+    kdd = _dot(Hdd, n)
+    beta = -_dot(Hdd, T)
+    k3 = 3.0 * beta * Td + _dot(_T3(D, wd), n) - 3.0 * kdd * _dot(Hdd, d)
+    return {"T": T, "d": d, "TT": TT, "Td": Td, "dd": kdd, "k3": k3}
+
+
+def _roots(a11, a12, a22, level=0.0):
+    """psi in [0, pi) with a11 cos^2 + a12 cos sin + a22 sin^2 = level (two roots; 0 where there is none)."""
+    Rr = 0.5 * np.sqrt((a11 - a22) ** 2 + a12 ** 2)
+    phi = np.arctan2(a12, a11 - a22)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = (level - 0.5 * (a11 + a22)) / np.where(Rr > 0, Rr, 1.0)
+    ok = (Rr > 0) & (np.abs(r) <= 1.0 + 1e-12)
+    ac = np.arccos(np.clip(r, -1, 1))
+    return [np.where(ok, 0.5 * (phi + sg * ac), 0.0) for sg in (1.0, -1.0)]
+
+
+def stripe_kink(WA, WB, visible=0.0):
+    """Worst angle (degrees) between the stripe directions on the two sides
+    of an edge over every gradient gamma of the stripe function, given the
+    shape operators WA, WB (each (K, 3): TT, Td, dd) in the frame (T, d).
+
+    G = -W gamma, so the kink is the angle between WA gamma and WB gamma;
+    tan = cross / dot, both quadratic in gamma (|gamma| = 1: the fastest a
+    stripe function turns). The angle is stationary where
+    det[Sc gamma, Sd gamma] = 0 (Sc, Sd the symmetric matrices of cross and
+    dot), a quadratic form, so at most two directions; a 180 degree kink is
+    a cusp of |cross| (cross = 0 with dot < 0), also a quadratic form.
+    `visible`: the smallest |G| that shows a stripe (one stripe pitch over
+    the part's size): where a side's gradient is under it the stripe is
+    too far from the next to be seen, so only directions whose gradients
+    reach it count, the boundary of that set (|W gamma| = visible, a root of
+    a quadratic in cos 2 psi) is also tried. (A stripe that is there on one
+    side only is not a kink but a stripe that ends: `stripeJump`.)"""
+    def mat(W):
+        return np.stack([np.stack([W[:, 0], W[:, 1]], -1), np.stack([W[:, 1], W[:, 2]], -1)], -2)
+    A, B = mat(WA), mat(WB)
+    K = len(A)
+    R = np.array([[0.0, 1.0], [-1.0, 0.0]])
+    Qc = np.einsum("kji,jl,klm->kim", A, R, B)         # cross = gamma^T A^T R B gamma
+    Sc = 0.5 * (Qc + np.swapaxes(Qc, 1, 2))
+    Qd = np.einsum("kji,kjm->kim", A, B)                # dot = gamma^T A^T B gamma
+    Sd = 0.5 * (Qd + np.swapaxes(Qd, 1, 2))
+    c0, c1, d0, d1 = Sc[:, 0, :], Sc[:, 1, :], Sd[:, 0, :], Sd[:, 1, :]
+    # det[Sc g, Sd g] = (c0.g)(d1.g) - (c1.g)(d0.g)
+    a11 = c0[:, 0] * d1[:, 0] - c1[:, 0] * d0[:, 0]
+    a22 = c0[:, 1] * d1[:, 1] - c1[:, 1] * d0[:, 1]
+    a12 = (c0[:, 0] * d1[:, 1] + c0[:, 1] * d1[:, 0]) - (c1[:, 0] * d0[:, 1] + c1[:, 1] * d0[:, 0])
+    cand = [np.full(K, v) for v in (0.0, np.pi / 2, np.pi / 4, 3 * np.pi / 4)]
+    cand += [np.full(K, v) for v in np.linspace(0.0, np.pi, 16, endpoint=False)[1:]]
+    for psi in _roots(a11, a12, a22):
+        cand += [psi, psi + np.pi / 2]
+    cand += _roots(Sc[:, 0, 0], 2.0 * Sc[:, 0, 1], Sc[:, 1, 1])
+    vis2 = np.broadcast_to(np.asarray(visible, float) ** 2, (K,))
+    for M in (A, B):
+        m = np.einsum("kji,kjl->kil", M, M)             # |M gamma|^2 = gamma^T m gamma
+        e = _roots(m[:, 0, 0], 2.0 * m[:, 0, 1], m[:, 1, 1], vis2)
+        cand += e
+        top = 0.5 * np.arctan2(2.0 * m[:, 0, 1], m[:, 0, 0] - m[:, 1, 1])      # its strongest direction
+        cand += [top, top + np.pi / 2]
+    vis = np.asarray(visible, float) * (1.0 - 1e-9)
+    best = np.zeros(K)
+    for psi in cand:
+        g = np.stack([np.cos(psi), np.sin(psi)], -1)
+        x = np.einsum("kij,kj->ki", A, g)
+        y = np.einsum("kij,kj->ki", B, g)
+        sa, sb = np.linalg.norm(x, axis=1) >= vis, np.linalg.norm(y, axis=1) >= vis
+        ang = np.arctan2(np.abs(x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]), (x * y).sum(1))
+        ang = np.where(sa & sb, ang, 0.0)
+        best = np.maximum(best, ang)
+    return np.degrees(best)
+
+
+# ---- topology ---------------------------------------------------------------
+
+def _topology(shape):
+    """faces (list), and per interior edge: (edge index as edge_continuity
+    numbers it, edge, face a, face b, face indices)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+    from OCP.OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as TopTools_IndexedMapOfShape
+
+    from .surfacing import _edge_face_map
+    from .surfacequality import _as_face
+    shape = _as_face(shape)
+    fm = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_FACE, fm)
+    faces = [TopoDS.Face(fm.FindKey(i)) for i in range(1, fm.Extent() + 1)]
+    m = _edge_face_map()
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+    edges, openEdges = [], 0
+    for i in range(1, m.Extent() + 1):
+        e = TopoDS.Edge(m.FindKey(i))
+        ids = []
+        for f in m.FindFromIndex(i):
+            k = fm.FindIndex(f)
+            if k not in ids:
+                ids.append(k)
+        if len(ids) == 1:
+            if not BRep_Tool.Degenerated_s(e):
+                openEdges += 1
+            continue
+        if len(ids) != 2:
+            continue
+        fa, fb = faces[ids[0] - 1], faces[ids[1] - 1]
+        if BRep_Tool.IsClosed_s(e, fa):
+            continue                    # a seam
+        edges.append((i, e, fa, fb, (ids[0] - 1, ids[1] - 1)))
+    return faces, edges, openEdges
+
+
+def _pcurve_samples(e, f, t):
+    """uv (K, 2) and d uv / dt (K, 2) of edge e on face f at edge parameters t."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.gp import gp_Pnt2d, gp_Vec2d
+    c2 = BRep_Tool.CurveOnSurface_s(e, f, 0.0, 0.0)
+    if isinstance(c2, Geom2d_Line):
+        o, dr = c2.Location(), c2.Direction()
+        return (np.array([o.X(), o.Y()]) + np.outer(t, [dr.X(), dr.Y()]), np.tile([dr.X(), dr.Y()], (len(t), 1)))
+    p, v = gp_Pnt2d(), gp_Vec2d()
+    uv, duv = np.empty((len(t), 2)), np.empty((len(t), 2))
+    for k, tt in enumerate(t):
+        c2.D1(float(tt), p, v)
+        uv[k] = (p.X(), p.Y())
+        duv[k] = (v.X(), v.Y())
+    return uv, duv
+
+
+def edge_samples(shape, samples=12, faces_cache=None):
+    """Everything the checks need at `samples` points inside every shared
+    edge, as flat arrays (one row per sample) with per-edge bookkeeping."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_REVERSED
+    faces, edges, openEdges = _topology(shape)
+    ne = len(edges)
+    ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
+    UV = [np.empty((ne * samples, 2)) for _ in range(2)]
+    DUV = np.empty((ne * samples, 2))
+    fid = np.empty((ne * samples, 2), int)
+    sgn = np.empty((ne * samples, 2))
+    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+        t0, t1 = BRep_Tool.Range_s(e)
+        t = t0 + ts * (t1 - t0)
+        s = slice(r * samples, (r + 1) * samples)
+        for side, f in enumerate((fa, fb)):
+            uv, duv = _pcurve_samples(e, f, t)
+            UV[side][s] = uv
+            if side == 0:
+                DUV[s] = duv
+            sgn[s, side] = -1.0 if f.Orientation() == TopAbs_REVERSED else 1.0
+            fid[s, side] = ids[side]
+    return {"faces": faces, "edges": edges, "open": openEdges, "samples": samples, "UV": UV, "DUV": DUV,
+            "fid": fid, "sgn": sgn}
+
+
+def _evaluators(faces, need):
+    ev = {}
+    for k in need:
+        ev[k] = _face_eval(faces[k])
+    return ev
+
+
+def _derivs_for(S, ev, side):
+    """Derivatives of every sample on one side, evaluated per face in batch."""
+    N = len(S["fid"])
+    out = {k: np.zeros((N, 3)) for k in _DERIV}
+    ids = S["fid"][:, side]
+    for k in np.unique(ids):
+        rows = np.nonzero(ids == k)[0]
+        D = ev[int(k)].derivs(S["UV"][side][rows])
+        for key in _DERIV:
+            out[key][rows] = D[key]
+    return out
+
+
+def part_size(shape):
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from .surfacequality import _as_face
+    b = Bnd_Box()
+    BRepBndLib.Add_s(_as_face(shape), b)
+    lo, hi = b.CornerMin(), b.CornerMax()
+    return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
+
+
+def edge_metrics(shape, samples=12, size=None):
+    """Per shared edge, worst over `samples` points: {"edge" (index as
+    surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
+    (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
+    (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
+    "centre"} plus arrays under "_pts". Returns (rows, info)."""
+    S = edge_samples(shape, samples)
+    faces, edges = S["faces"], S["edges"]
+    if not edges:
+        return [], {"faces": faces, "open": S["open"], "size": size or part_size(shape), "evalFaces": 0}
+    size = size or part_size(shape)
+    need = set(np.unique(S["fid"]).tolist())
+    ev = _evaluators(faces, need)
+    DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
+    nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
+    nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
+    flip = _dot(nA, nB) < 0
+    nB = np.where(flip[:, None], -nB, nB)
+    T = _unit(DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:])
+    a, b = local(DA, nA, T), local(DB, nB, T)
+    g0 = np.linalg.norm(DA[(0, 0)] - DB[(0, 0)], axis=1)
+    g1 = np.degrees(np.arctan2(np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))))
+    ka, kb = a["dd"], b["dd"]
+    g2 = np.abs(ka - kb)
+    g2rel = g2 / np.maximum(np.abs(ka) + np.abs(kb), 1e-300)
+    g2rel = np.where(g2 < 1e-12, 0.0, g2rel)
+    share = g2 / np.maximum(np.maximum(np.abs(ka), np.abs(kb)), 1e-9)
+    g3 = np.abs(a["k3"] - b["k3"])
+    WA = np.stack([a["TT"], a["Td"], a["dd"]], -1)
+    WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
+    kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
+    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb)), 99)), 1e-12)
+    combk = np.degrees(np.arctan(COMB_HEIGHT * size * g3 / kref))
+    P = DA[(0, 0)]
+    n = len(edges)
+    rows = []
+    sm = S["samples"]
+    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+        s = slice(r * sm, (r + 1) * sm)
+        w = int(np.argmax(g1[s])) + r * sm
+        pts = P[s]
+        nm = nA[s].mean(0)
+        rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
+                     "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
+                     "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
+                     "stripeKink": float(kink[s].max()), "stripeJump": float(g2[s].max() * size / STRIPE_PITCH), "combKink": float(combk[s].max()),
+                     "point": np.round(P[w], 2).tolist(), "centre": pts.mean(0).tolist(),
+                     "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
+                     "pointKink": np.round(P[int(np.argmax(kink[s])) + r * sm], 2).tolist()})
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(need), "kref": kref}
+
+
+# ---- faces: the comb of every iso-curve -------------------------------------
+
+def face_metrics(shape, grid=12, size=None, info=None):
+    """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
+    "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
+    (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
+    circle), "extrema" (most significant curvature extrema on one iso-curve),
+    "inflections" (most sign changes of k on one iso-curve), "wiggle" (bool),
+    "point" (where the rate peaks)}. k is the normal curvature of the
+    iso-curve (u or v = const), dk/ds along it, from the derivatives of the
+    surface up to third order."""
+    from .surfacequality import _as_face
+    if info is None:
+        faces, _, _ = _topology(shape)
+        size = size or part_size(shape)
+    else:
+        faces, size = info["faces"], size or info["size"]
+    eps = np.radians(KINK_DEG)
+    out = []
+    g = grid
+    for fi, f in enumerate(faces):
+        e = _face_eval(f)
+        if isinstance(e, _AdaptorFace):
+            from OCP.BRepTools import BRepTools
+            u0, u1, v0, v1 = BRepTools.UVBounds_s(f)
+        else:
+            u0, u1, v0, v1 = e.umin, e.umax, e.vmin, e.vmax
+        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+        UU, VV = np.meshgrid(us, vs, indexing="ij")
+        uv = np.column_stack([UU.ravel(), VV.ravel()])
+        D = e.derivs(uv)
+        Su, Sv = D[(1, 0)], D[(0, 1)]
+        N = np.cross(Su, Sv)
+        Nl = np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+        n = N / Nl
+        res = {}
+        for tag, (a, b) in (("u", ((1, 0), (0, 1))), ("v", ((0, 1), (1, 0)))):
+            Sa = D[a]
+            Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
+            Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
+            Sab = D[(1, 1)]
+            Saab = D[(2, 1)] if tag == "u" else D[(1, 2)]
+            sg = 1.0 if tag == "u" else -1.0               # N = Su x Sv ; for v the order flips
+            Ea = _dot(Sa, Sa)
+            kn = _dot(Saa, n) / Ea
+            # d n / d a: N_a = Saa x Sb + Sa x Sab  (u);  for v: N_a = Sab x Sv + Su x Svv
+            if tag == "u":
+                dN = np.cross(Saa, Sv) + np.cross(Su, Sab)
+            else:
+                dN = np.cross(Sab, Sv) + np.cross(Su, Saa)
+            dn = (dN - n * _dot(n, dN)[:, None]) / Nl
+            dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
+            res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea))
+        ext_max, infl_max, rate, cv, wpt = 0, 0, 0.0, 0.0, 0
+        med = float(np.median(np.concatenate([res["u"][2], res["v"][2]])))
+        sing = bool(min(res["u"][2].min(), res["v"][2].min()) < SINGULAR * med)
+        for tag in ("u", "v"):
+            kn, dk, sp = res[tag]
+            ok = sp >= SINGULAR * med            # near a collapsed corner (a star point) the iso-curve's speed
+            kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)   # vanishes and its curvature with it
+            if not ok.any():
+                continue
+            ax = 0 if tag == "u" else 1
+            h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
+            K = np.moveaxis(kn.reshape(g, g), ax, -1)
+            DK = np.moveaxis(dk.reshape(g, g), ax, -1)
+            SP = np.moveaxis(sp.reshape(g, g), ax, -1)
+            r_ = np.nanmax(np.abs(DK)) * size * size
+            if r_ > rate:
+                rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
+            cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
+            seg = SP * h
+            for r in range(g):
+                v = ~np.isnan(K[r])
+                if v.sum() < 3:
+                    continue
+                kr, sr = K[r][v], seg[r][v][:-1]
+                if (kr.max() - kr.min()) * sr.sum() >= eps:
+                    ext_max = max(ext_max, _significant_extrema(kr, sr, eps))
+                sc = np.sign(kr[1:]) * np.sign(kr[:-1]) < 0
+                amp = np.maximum(np.abs(kr[1:]), np.abs(kr[:-1])) * sr >= eps
+                infl_max = max(infl_max, int((sc & amp).sum()))
+        kk = np.concatenate([np.abs(res[t][0])[res[t][2] >= SINGULAR * med] for t in ("u", "v")])
+        kmax = float(kk.max()) if len(kk) else 0.0
+        out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
+                    "extrema": int(ext_max), "singular": sing, "inflections": int(infl_max), "wiggle": bool(ext_max >= 3),
+                    "point": np.round(D[(0, 0)][wpt], 2).tolist()})
+    return out
+
+
+def _significant_extrema(k, ds, eps):
+    """Curvature extrema of one iso-curve that matter: walk the samples,
+    and call a turn only once the curvature has moved back by an amount
+    whose turning (change in k times the arclength it took) is at least eps."""
+    cnt = 0
+    direction = 0
+    ref_k, ref_s = k[0], 0.0
+    s = 0.0
+    for i in range(1, len(k)):
+        s += ds[i - 1]
+        dk = k[i] - ref_k
+        if direction == 0:
+            if abs(dk) * s >= eps:
+                direction = 1 if dk > 0 else -1
+                ref_k, ref_s = k[i], s
+            continue
+        if (k[i] - ref_k) * direction > 0:
+            ref_k, ref_s = k[i], s
+        elif abs(k[i] - ref_k) * max(s - ref_s, 1e-12) >= eps:
+            cnt += 1
+            direction = -direction
+            ref_k, ref_s = k[i], s
+    return cnt
+
+
+# ---- the grade ---------------------------------------------------------------
+
+def thresholds(cls="A", size=1.0, scale_g0=True):
+    t = dict(CLASSES[cls])
+    if scale_g0:
+        t["G0"] = min(t["G0"], G0_PER_MM * size * (t["G0"] / CLASSES["A"]["G0"]))
+    return t
+
+
+def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
+          faces=True, limit=8):
+    """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
+    ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
+    "A", or "none"), "target", "size", "worst": {metric: {"value", "limit",
+    "edge", "faces", "point"}}, "failures": [the worst `limit` per metric],
+    "counts", "creases", "thresholds", "seconds"}. See the module docstring
+    for each limit and its source. `creases`: edge indices (as
+    surfacequality.edge_continuity numbers them) that are meant to be sharp;
+    edges turning more than `crease_deg` are creases too."""
+    t0 = time.perf_counter()
+    rows, info = edge_metrics(shape, samples)
+    size = info["size"]
+    explicit = set(creases or [])
+    cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
+    cr_ids = {r["edge"] for r in cr}
+    live = [r for r in rows if r["edge"] not in cr_ids]
+    fm = face_metrics(shape, grid, size, info) if faces else []
+    wig = [f for f in fm if f["wiggle"]]
+
+    def passes(cls):
+        th = thresholds(cls, size, scale_g0)
+        bad = {"G0": [r for r in live if r["G0"] > th["G0"]], "G1": [r for r in live if r["G1"] > th["G1"]],
+               "kink": [r for r in live if r["G1"] <= th["G1"] and (r["stripeKink"] > th["kink"] or r["stripeJump"] > 1.0)],
+               "wiggle": wig}
+        if th["G3kink"] is not None:
+            bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
+        return th, bad
+
+    best = "none"
+    for cls in _ORDER[::-1]:
+        if not any(passes(cls)[1].values()):
+            best = cls
+    th, bad = passes(target)
+    keys = {"G0": ("G0", "mm"), "G1": ("G1", "deg"), "kink": ("stripeKink", "deg"), "G3kink": ("combKink", "deg")}
+    worst, failures = {}, []
+    for m, (key, unit) in keys.items():
+        if m not in bad and m != "G3kink":
+            continue
+        pool = live
+        if not pool:
+            continue
+        r = max(pool, key=lambda x: x[key])
+        lim = th[m]
+        if m == "kink":
+            r = max(pool, key=lambda x: max(x["stripeKink"] / lim, x["stripeJump"]))
+        worst[m] = {"value": r[key], "limit": lim, "unit": unit, "edge": r["edge"], "faces": r["faces"],
+                    "point": r["point"] if key != "stripeKink" else r["pointKink"],
+                    **({"stripeJump": r["stripeJump"]} if m == "kink" else {})}
+        for x in sorted(bad.get(m, []), key=lambda x: -(max(x[key] / lim, x["stripeJump"]) if m == "kink" else x[key]))[:limit]:
+            failures.append({"metric": m, "value": x[key], "limit": lim, "unit": unit, "edge": x["edge"],
+                             "faces": x["faces"], "point": x["point"] if key != "stripeKink" else x["pointKink"],
+                             **({"stripeJump": x["stripeJump"]} if m == "kink" else {})})
+    if fm:
+        w = max(fm, key=lambda f: f["extrema"])
+        worst["wiggle"] = {"value": w["extrema"], "limit": 2, "unit": "extrema", "face": w["face"], "point": w["point"]}
+        for f in sorted(wig, key=lambda f: -f["extrema"])[:limit]:
+            failures.append({"metric": "wiggle", "value": f["extrema"], "limit": 2, "unit": "extrema",
+                             "face": f["face"], "point": f["point"]})
+    worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})
+    worst["G3"] = ({"value": max(r["G3"] for r in live), "unit": "1/mm^2"} if live else {})
+    ok = not any(bad.values())
+    out = {"pass": bool(ok), "class": best, "target": target, "size": size, "worst": worst, "failures": failures,
+           "counts": {"singularFaces": sum(f["singular"] for f in fm), "edges": len(rows), "graded": len(live), "creases": len(cr), "openEdges": info["open"],
+                      "faces": len(info["faces"]),
+                      "fail": {m: len(v) for m, v in bad.items()}, "wiggleFaces": len(wig)},
+           "creases": sorted(cr_ids), "thresholds": {**th, "creaseDeg": crease_deg, "sources": SOURCES},
+           "seconds": round(time.perf_counter() - t0, 3)}
+    if detail:
+        out["edges"] = [{k: v for k, v in r.items() if k != "points"} for r in rows]
+        out["faceMetrics"] = fm
+    return out
+
+
+def check_file(path, sheet=None, **kw):
+    """`check` of a STEP file (loadpath.step.read_step); `sheet`: a PNG path
+    for a zebra close-up of each failing place (worst first)."""
+    import os
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"no such file: {path}")
+    from .step import read_step
+    shape = read_step(path)
+    rep = check(shape, **kw)
+    if sheet:
+        rep["sheet"] = failure_sheet(shape, rep, sheet)
+    return rep
+
+
+def failure_sheet(shape, rep, path, limit=12, stripes=16):
+    """Zebra close-ups of the places `check` failed (edges, worst metric
+    first), each framed on its edge and titled with the number that failed.
+    Returns the path, or None when nothing failed at an edge."""
+    from . import surfacequality as Q
+    from .surfacing import mesh as _mesh
+    rows, _ = edge_metrics(shape, 12)
+    by = {r["edge"]: r for r in rows}
+    seen, items, titles = set(), [], []
+    for f in rep["failures"]:
+        r = by.get(f.get("edge"))
+        if r is None or f["edge"] in seen:
+            continue
+        seen.add(f["edge"])
+        span = float(np.ptp(r["points"], axis=0).max())
+        items.append({"centre": r["centre"], "normal": r["normal"], "radius": max(span, 0.01 * rep["size"])})
+        titles.append(f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]}): {f['metric']} "
+                      f"{f['value']:.3g} {f['unit']} > {f['limit']:.3g}")
+        if len(items) >= limit:
+            break
+    if not items:
+        return None
+    Q._closeups(_mesh(shape, 0.01, 0.05), items, titles, path, stripes, 520)
+    return path
+
+
+def summary(rep):
+    """A check's headline for a report JSON: what failed and where."""
+    return {k: rep[k] for k in ("pass", "class", "target", "size", "worst", "failures", "counts", "creases", "seconds")}

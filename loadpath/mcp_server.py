@@ -847,6 +847,17 @@ def check_joins(path: str, out: str | None = None, base_dir: str | None = None, 
     return audit(full, None if out is None else os.path.join(base_dir or os.getcwd(), out), limit, min_radius)
 
 
+def check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list | None = None,
+                  sheet: str | None = None, base_dir: str | None = None) -> dict:
+    """A STEP's surface quality graded as Class A (classa.check_file)."""
+    from .classa import check_file
+    if target not in ("A", "A+"):
+        raise ValueError("target is 'A' or 'A+'")
+    full = _resolve(path, base_dir)
+    sh = None if sheet is None else os.path.join(base_dir or os.getcwd(), sheet)
+    return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases)}
+
+
 def _direction(build):
     if build is None:
         return (0.0, 0.0, 1.0)
@@ -1338,6 +1349,7 @@ TOOLS = {
     "loadpath_exterior": ("Clean an exterior into a skin", "write"),
     "loadpath_freeform": ("Build freeform surfaces from a document", "write"),
     "loadpath_check_joins": ("Grade every join of an exterior", "write"),
+    "loadpath_check_surface": ("Grade a STEP's surface quality as Class A", "write"),
     "loadpath_kicad": ("Read a KiCad board", "read"),
     "loadpath_enclosure": ("Design a product inside its exterior", "job"),
     "loadpath_build": ("Build a part from a spec in one run", "job"),
@@ -1839,6 +1851,20 @@ def build_server():
         Relay creases and tangent joins on a designer's exterior to the designer; never smooth them
         yourself. Seconds."""
         return check_joins(path, out, base_dir, limit, min_radius)
+
+    @tool
+    def loadpath_check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list[int] | None = None,
+                               sheet: str | None = None, base_dir: str | None = None) -> dict:
+        """Is this STEP's skin Class A? Pass/fail with the place to fix, from the B-rep itself (no mesh, no
+        pixels): across every shared edge the gap G0 (mm), tangent break G1 (degrees), curvature jump G2 and
+        its rate G3, and the worst zebra-stripe offset and kink those make over every light direction; per
+        face the curvature comb's wiggles. target 'A' (gap 0.01 mm, tangent 0.1 degrees, stripe kink 1
+        degree) or 'A+' (0.001 mm, 0.05 degrees, and a comb break under 1 degree). Returns pass, class (the
+        best met), worst (value, limit, edge, faces, point per metric), failures (worst first, each with its
+        point), counts and the thresholds with their sources. Edges turning more than crease_deg degrees, or
+        listed in creases (edge indices as the report numbers them), are design creases: listed, not graded.
+        sheet: a PNG path for a zebra close-up of each failing edge. Reads only. Seconds."""
+        return check_surface(path, target, crease_deg, creases, sheet, base_dir)
 
     @tool
     def loadpath_exterior(path: str, out_dir: str | None = None, base_dir: str | None = None,

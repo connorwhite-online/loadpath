@@ -118,6 +118,19 @@
    "slicer"
   ]
  },
+ "loadpath_check_surface": {
+  "effect": "write",
+  "required": [
+   "path"
+  ],
+  "optional": [
+   "base_dir",
+   "crease_deg",
+   "creases",
+   "sheet",
+   "target"
+  ]
+ },
  "loadpath_cooling": {
   "effect": "job",
   "required": [

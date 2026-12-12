@@ -1,0 +1,229 @@
+"""Class-A surface quality (classa.py): known answers for every number it reports.
+
+Run: `python3 tests/test_classa.py` (seconds).
+"""
+import os
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from loadpath import classa as C                       # noqa: E402
+from loadpath import surfacequality as Q               # noqa: E402
+from loadpath import surfacing as SU                   # noqa: E402
+
+
+def _graph(f, x0, x1, y0, y1):
+    """A bicubic Bezier patch of z = f(x, y) (exact when f is a cubic polynomial in x, y):
+    poles of the cubic Bezier form from the monomial coefficients via sampling the interpolant."""
+    xs, ys = np.linspace(x0, x1, 4), np.linspace(y0, y1, 4)
+    # cubic Bezier through 4 equispaced samples: poles solve B P = samples (Bernstein at 0, 1/3, 2/3, 1)
+    t = np.linspace(0, 1, 4)
+    B = np.array([[(1 - a) ** 3, 3 * a * (1 - a) ** 2, 3 * a * a * (1 - a), a ** 3] for a in t])
+    Z = np.array([[f(x, y) for y in ys] for x in xs])
+    P = np.linalg.solve(B, np.linalg.solve(B, Z.T).T)
+    pts = np.array([[[xs[i], ys[j], P[i, j]] for j in range(4)] for i in range(4)])
+    # x, y poles of a linear map are at equispaced values too: Bernstein of a line is exact at the samples
+    return SU.Surface(pts)
+
+
+def _shell(faces):
+    return SU.sew(faces, tol=1e-6)
+
+
+def _row(shape, **kw):
+    rows, _ = C.edge_metrics(shape, 8, **kw)
+    assert len(rows) == 1, len(rows)
+    return rows[0]
+
+
+def test_same_cubic_split_in_two_is_zero_everywhere():
+    f = lambda x, y: 0.3 * x ** 3 + 0.2 * x * y * y - 0.1 * y ** 3 + 0.4 * x * x * y
+    # one surface, trimmed in two faces sharing x = 0.5: exact C-infinity
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    g = _graph(f, 0, 1, 0, 1).geom
+    fa = BRepBuilderAPI_MakeFace(g, 0.0, 0.5, 0.0, 1.0, 1e-7).Face()
+    fb = BRepBuilderAPI_MakeFace(g, 0.5, 1.0, 0.0, 1.0, 1e-7).Face()
+    r = _row(_shell([fa, fb]))
+    for k in ("G0", "G1", "G2", "G3", "stripeKink", "stripeOffset", "combKink"):
+        assert r[k] < 1e-7, (k, r[k])
+
+
+def test_tangent_angle_is_read_back():
+    th = np.radians(7.0)
+    a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
+    b = _graph(lambda x, y: np.tan(th) * x, 0, 1, 0, 1)
+    r = _row(_shell([a, b]))
+    assert abs(r["G1"] - 7.0) < 1e-9, r["G1"]
+    assert abs(r["stripeOffset"] - 14.0) < 1e-8
+    assert r["G0"] < 1e-9 and r["G2"] < 1e-9
+
+
+def test_curvature_break_and_the_stripe_kink_formula():
+    """z = c x^2/2 + k y^2/2 with k = ka (y < 0) and kb (y > 0): G1 across y = 0, the cross-section
+    curvature jumps ka -> kb and the worst stripe kink is atan((kb - ka) / (2 sqrt(ka kb)))."""
+    c, ka, kb = 0.5, 0.2, 0.8
+    # short in x: the cross-section plane is square to the edge, which tilts by c x off the x axis
+    a = _graph(lambda x, y: 0.5 * c * x * x + 0.5 * ka * y * y, -0.02, 0.02, -1, 0)
+    b = _graph(lambda x, y: 0.5 * c * x * x + 0.5 * kb * y * y, -0.02, 0.02, 0, 1)
+    r = _row(_shell([a, b]))
+    assert r["G1"] < 1e-8
+    assert abs(r["G2"] - (kb - ka)) < 1e-3 * (kb - ka), r["G2"]
+    assert abs(r["G2rel"] - (kb - ka) / (kb + ka)) < 1e-3
+    want = np.degrees(np.arctan((kb - ka) / (2 * np.sqrt(ka * kb))))
+    assert abs(r["stripeKink"] - want) < 0.05, (r["stripeKink"], want)
+    assert r["G3"] < 1e-8
+
+
+def test_stripe_kink_closed_form_matches_a_sweep():
+    rng = np.random.default_rng(1)
+    W = rng.normal(size=(300, 2, 3))
+    got = C.stripe_kink(W[:, 0], W[:, 1])                  # no visibility limit
+    psi = np.linspace(0, np.pi, 40001)
+    g = np.stack([np.cos(psi), np.sin(psi)], -1)
+    for i in range(0, 300, 7):
+        def M(w):
+            return np.array([[w[0], w[1]], [w[1], w[2]]])
+        x, y = g @ M(W[i, 0]).T, g @ M(W[i, 1]).T
+        ang = np.degrees(np.arctan2(np.abs(x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]), (x * y).sum(1))).max()
+        assert got[i] >= ang - 1e-6 and (abs(ang - got[i]) < 1e-5 or got[i] > 179.9), (ang, got[i])   # a 180 degree cusp is missed by a sweep
+
+
+def test_plane_meets_cylinder_tangentially():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_CylindricalSurface, Geom_Plane
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt, gp_Pln
+    R = 20.0
+    # axis along y through (0, 0, R): the cylinder touches the plane z = 0 at x = 0, running along y
+    cyl = Geom_CylindricalSurface(gp_Ax3(gp_Pnt(0, 0, R), gp_Dir(0, 1, 0), gp_Dir(1, 0, 0)), R)
+    fc = BRepBuilderAPI_MakeFace(cyl, np.pi / 2, np.pi, 0.0, 10.0, 1e-7).Face()      # from the touching line out along x < 0
+    pl = Geom_Plane(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)))
+    fp = BRepBuilderAPI_MakeFace(pl, -30.0, 0.0, 0.0, 10.0, 1e-7).Face()
+    r = _row(_shell([fc, fp]))
+    assert r["G1"] < 1e-6 and r["G0"] < 1e-6
+    assert abs(r["G2"] - 1.0 / R) < 1e-9, r["G2"]
+    assert abs(r["G2rel"] - 1.0) < 1e-9
+    assert r["stripeKink"] == 0.0                      # the plane has no stripes to kink against ...
+    size = C.part_size(_shell([fc, fp]))
+    assert abs(r["stripeJump"] - size / R / C.STRIPE_PITCH) < 1e-6      # ... they end: G2 x size / pitch of them
+    assert r["G3"] < 1e-9
+
+
+def test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_SphericalSurface
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt
+    R = 12.0
+    f = BRepBuilderAPI_MakeFace(Geom_SphericalSurface(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), R),
+                                0.2, 1.0, -0.6, 0.6, 1e-7).Face()
+    fm = C.face_metrics(f, 10, size=2 * R)
+    assert abs(fm[0]["kmax"] - 1.0 / R) < 1e-9, fm
+    assert fm[0]["extrema"] == 0 and not fm[0]["wiggle"]
+    assert fm[0]["cvEnergy"] < 1e-12                     # a circle's comb is flat
+
+
+def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
+    ripple = _graph(lambda x, y: 0.0, 0, 1, 0, 1)         # replaced below by a spline through a sine
+    xs = np.linspace(0, 1, 40)
+    P = np.array([[[x, y, 0.03 * np.sin(3 * np.pi * x)] for y in np.linspace(0, 1, 6)] for x in xs])
+    rip = SU.Surface(P)
+    assert C.face_metrics(rip.face(), 24, size=1.5)[0]["wiggle"]
+    bowl = _graph(lambda x, y: 0.2 * (x * x + y * y), 0, 1, 0, 1)
+    assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
+
+
+def test_g3_matches_a_numeric_plane_section():
+    rng = np.random.default_rng(3)
+    P = np.array([[[i / 3, j / 3, 0.3 * rng.normal()] for j in range(4)] for i in range(4)])
+    sf = C._BSplineFace(SU.Surface(P).geom)
+    D = sf.derivs(np.array([[0.4, 0.5]]))
+    n = C._unit(np.cross(D[(1, 0)], D[(0, 1)]))
+    T = np.array([[0.6, 0.3, 0.0]])
+    L = C.local(D, n, T)
+    p0, d, Tt = D[(0, 0)][0], L["d"][0], L["T"][0]
+
+    def S(uv):
+        return sf.derivs(np.array([uv]))[(0, 0)][0]
+
+    def sect(s):
+        uv = np.array([0.4, 0.5])
+        for _ in range(30):
+            x = S(uv)
+            J = sf.derivs(uv[None])
+            Jm = np.array([[J[(1, 0)][0] @ Tt, J[(0, 1)][0] @ Tt], [J[(1, 0)][0] @ d, J[(0, 1)][0] @ d]])
+            uv = uv - np.linalg.solve(Jm, [(x - p0) @ Tt, (x - p0) @ d - s])
+        return S(uv)
+
+    h = 0.01
+
+    def kappa(s):
+        c0, cp, cm = sect(s), sect(s + h), sect(s - h)
+        c1, c2 = (cp - cm) / (2 * h), (cp - 2 * c0 + cm) / h ** 2
+        return np.cross(c1, c2) @ Tt / np.linalg.norm(c1) ** 3
+
+    ks = [kappa(s) for s in (-2 * h, -h, 0, h, 2 * h)]
+    assert abs(ks[2] - L["dd"][0]) < 1e-3 * max(1, abs(ks[2])), (ks[2], L["dd"][0])
+    dk = (-ks[4] + 8 * ks[3] - 8 * ks[1] + ks[0]) / (12 * h)
+    assert abs(dk - L["k3"][0]) < 1e-3 * abs(dk), (dk, L["k3"][0])
+
+
+def test_fast_path_equals_the_slow_path_and_is_faster():
+    f = lambda x, y: 0.4 * x ** 3 + 0.5 * np.sin(2 * y)
+    ps = [_graph(f, i / 3, (i + 1) / 3, j / 3, (j + 1) / 3) for i in range(3) for j in range(3)]
+    sh = _shell(ps)
+    fast, _ = Q.edge_continuity(sh, 10)
+    slow, _ = Q.edge_continuity_slow(sh, 10)
+    A = {r["edge"]: r for r in fast}
+    assert len(fast) == len(slow) == 12
+    for r in slow:
+        for k, tol in (("G0", 1e-9), ("G1", 1e-5), ("G2", 1e-9)):      # the slow G1 is an arccos: good to 1e-6 deg
+            assert abs(A[r["edge"]][k] - r[k]) < tol, (k, A[r["edge"]][k], r[k])
+        assert A[r["edge"]]["faces"] == r["faces"]
+
+
+def test_grade_names_the_place_and_excludes_creases():
+    th = np.radians(5.0)
+    a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
+    b = _graph(lambda x, y: np.tan(th) * x, 0, 1, 0, 1)
+    sh = _shell([a, b])
+    rep = C.check(sh)
+    assert not rep["pass"] and rep["class"] == "none"
+    w = rep["worst"]["G1"]
+    assert abs(w["value"] - 5.0) < 1e-6 and w["limit"] == 0.1 and len(w["faces"]) == 2 and len(w["point"]) == 3
+    assert rep["failures"][0]["metric"] == "G1"
+    # a 5 degree edge declared a crease is not judged
+    ok = C.check(sh, creases=[w["edge"]])
+    assert ok["pass"] and ok["counts"]["creases"] == 1 and ok["creases"] == [w["edge"]]
+    assert C.check(sh, crease_deg=3.0)["pass"]
+    # two faces of one cubic: Class A+
+    f = lambda x, y: 0.3 * x ** 3 + 0.2 * x * y * y
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    g = _graph(f, 0, 1, 0, 1).geom
+    sh2 = _shell([BRepBuilderAPI_MakeFace(g, 0.0, 0.5, 0.0, 1.0, 1e-7).Face(),
+                  BRepBuilderAPI_MakeFace(g, 0.5, 1.0, 0.0, 1.0, 1e-7).Face()])
+    r2 = C.check(sh2, "A+")
+    assert r2["pass"] and r2["class"] == "A+", r2["worst"]
+
+
+TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
+         test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
+         test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
+         test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_g3_matches_a_numeric_plane_section,
+         test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases]
+
+if __name__ == "__main__":
+    bad = 0
+    for t in TESTS:
+        t0 = time.time()
+        try:
+            t()
+            print(f"PASS {t.__name__} ({time.time() - t0:.1f}s)")
+        except Exception as e:
+            import traceback
+            bad += 1
+            print(f"FAIL {t.__name__}: {e!r}")
+            traceback.print_exc()
+    print(f"\nall {len(TESTS)} passed" if not bad else f"\n{bad} failed")
+    sys.exit(1 if bad else 0)

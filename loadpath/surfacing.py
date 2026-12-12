@@ -1629,18 +1629,26 @@ def edit(s, moves, hold=(), freeze=2, energy="bending"):
     stays fair. `freeze`: how many pole rows along each open side stay
     exactly as they are (2 keeps the surface's position and tangent there,
     3 its curvature too, so joins made with `blend`/`cap` keep their
-    continuity; 0 lets the sides move). Returns a new Surface; `.fit`
+    continuity; 0 lets the sides move; a dict {"u0": n, "u1": n, "v0": n,
+    "v1": n} sets each side on its own). Returns a new Surface; `.fit`
     reports the largest handle miss."""
     from scipy import sparse
     nu, nv, _ = s.poles.shape
     N = nu * nv
     E = _energy(nu, nv, s.udeg, s.vdeg, s.uperiodic, s.vperiodic, energy)
     free = np.ones((nu, nv), bool)
-    if freeze:
-        if not s.uperiodic:
-            free[:freeze], free[-freeze:] = False, False
-        if not s.vperiodic:
-            free[:, :freeze], free[:, -freeze:] = False, False
+    # `freeze`: one count for every open side, or {"u0": n, "u1": n, "v0": n, "v1": n} (a side left out is free)
+    fz = freeze if isinstance(freeze, dict) else dict.fromkeys(("u0", "u1", "v0", "v1"), freeze)
+    if not s.uperiodic:
+        if fz.get("u0"):
+            free[:fz["u0"]] = False
+        if fz.get("u1"):
+            free[-fz["u1"]:] = False
+    if not s.vperiodic:
+        if fz.get("v0"):
+            free[:, :fz["v0"]] = False
+        if fz.get("v1"):
+            free[:, -fz["v1"]:] = False
     idx = np.nonzero(free.ravel())[0]
     pts = [(m[0], m[1], np.asarray(m[2], float)) for m in moves] + [(h[0], h[1], np.zeros(3)) for h in hold]
     u = np.array([p[0] for p in pts], float)

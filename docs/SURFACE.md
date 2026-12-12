@@ -413,6 +413,56 @@ filled four (genus 23 in, 19 out).
 
 ![box cover: input, STEP, bolt seat and web openings](images/surface/box-cover-many-holes.png)
 
+## Curvature continuity at star points (2026-12-12)
+
+A Catmull-Clark limit surface has a tangent plane and no curvature at a
+star point, so patches fitted to it there met G1 to a fraction of a degree
+and never G2. Each star point now gets a cap that is G2 by construction
+(`loadpath/subdg2.py`, on by default, `surface_mesh(g2=False)` for the old
+fitted corner): over the star point's tangent plane the surface is a
+height graph; inside a cell 1/16 of a cage edge it is the least-squares
+quadric through the limit points, and over the two rings of knots round
+the cell the difference from the limit is taken to zero by quintic Hermite
+interpolation of its 2-jet. A quadric of a bicubic is bi-6, so each cage
+face at a star point is one bi-6 B-spline face, and the rectangles are
+trimmed along their own parameter lines and fitted only outside the cell,
+where they are the limit surface itself and C2 to each other (the method
+follows Prautzsch 1997 / Reif 1998 freeform-spline caps and the Levin 2006
+/ Zorin 2006 blend of a subdivision surface with a polynomial).
+
+Same saved cages before and after, every shared edge measured by
+`surfacequality.edge_continuity` (p99 / max):
+
+| | STEP faces | G1 deg | curvature jump /mm | deviation p99 / max mm | patches from the cage |
+|---|---|---|---|---|---|
+| pebble (74 star points), before | 196 | 0.22 / 0.40 | 0.16 / 0.77 | 0.082 / 0.195 | 29 s |
+| pebble, capped | 508 | 0 / 0 | 0 / 0 | 0.083 / 0.195 | 19 s |
+| arm link (346), before | 843 | 0.40 / 1.73 | 0.44 / 3.5 | 0.075 / 0.49 | 146 s |
+| arm link, capped | 2331 | 0 / 0 | 0 / 1e-5 | 0.075 / 0.45 | 109 s |
+| arm link, second cage (364), before | 917 | 0.28 / 1.62 | 0.29 / 16.5 | 0.084 / 0.41 | 153 s |
+| arm link, second cage, capped | 2485 | 0 / 0 | 0 / 0 | 0.084 / 0.38 | 109 s |
+
+(zeros are below 5e-6.) All six are valid solids that read back valid.
+The caps leave the limit surface by at most 0.014 mm (pebble) and 0.028 mm
+(arm link), counted against the patches' third of the tolerance. The
+Class-A gate (`loadpath surface-check`, docs/CLASS-A.md) now passes every
+edge of all three on position, tangent and stripe kink.
+
+![Zebra and mean curvature at a star point, before and after](images/surface/g2-star-point.png)
+
+Not yet: about 2.6 times the STEP faces (one per cage face round each star
+point); inside the two blend rings the cap adds curvature of its own over
+a tenth of a millimetre (p99 0.6 /mm on the pebble, 3-4 /mm on the arm
+link's tightest corners), continuous but not what a designer would draw;
+the gate still fails 44 of 508 pebble faces and 374 of 2331 arm link faces
+on ripple inside a face, which is the fit following the input mesh's own
+lumps, not the joins; star points on a crease keep the fitted corner.
+Checked against a quadric's own graph and cube, icosahedron and
+hexagonal-prism cages (tests/test_subdg2.py). Files: project files
+`surface/class-a/g2/`. The quality gate is in [CLASS-A.md](CLASS-A.md) and
+the edit tools that re-check (match, fair, move) in
+[SURFACE-EDIT.md](SURFACE-EDIT.md).
+
 ## Not yet
 
 - Adaptive density for the first cage: measured, and not a lever on

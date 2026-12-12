@@ -153,14 +153,19 @@ def finer_grids(H, C, faces, rings=3, batch=64):
     from .subd import Cage, Hierarchy, grid_normals
 
     F = H.fine
-    Pf = H.Pm @ C
     nf, s = len(F.Q), H.G.shape[1] - 1
-    vf = csr_matrix((np.ones(F.Q.size), (F.Q.ravel(), np.repeat(np.arange(nf), 4))), shape=(F.n, nf))
+    # what every call on this hierarchy and these control points shares
+    # (a call for one face used to cost 0.7 s of it on a 12k cage)
+    kept = getattr(H, "_finer", None)
+    if kept is None or kept[0] is not C:
+        vf = csr_matrix((np.ones(F.Q.size), (F.Q.ravel(), np.repeat(np.arange(nf), 4))), shape=(F.n, nf))
+        by_root = np.argsort(H.root, kind="stable")
+        start = np.searchsorted(H.root[by_root], np.arange(len(H.cage.Q) + 1))
+        kept = H._finer = (C, H.Pm @ C, vf, by_root, start)
+    _, Pf, vf, by_root, start = kept
     fsharp = F.crease
     out = {}
     faces = np.asarray(sorted(set(int(q) for q in faces)), np.int64)
-    by_root = np.argsort(H.root, kind="stable")
-    start = np.searchsorted(H.root[by_root], np.arange(len(H.cage.Q) + 1))
     for b0 in range(0, len(faces), batch):
         roots = faces[b0:b0 + batch]
         core = np.concatenate([by_root[start[r]:start[r + 1]] for r in roots])
@@ -295,13 +300,18 @@ def motorcycles(cage):
     return cut
 
 
-def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=True, finer=True):
+def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=True, finer=True, g2=True,
+            _floor={}):
     """The cage's limit surface as rectangles along its lines: (surfaces,
     report) or (None, report) when the layout does not come out. A
-    surface is ("nurbs", poles (nu, nv, 3), u breakpoints, v breakpoints)
-    or, for a band with no corner (round a tube, no star point on it),
-    subd.pack's exact pieces."""
-    from .subd import _twins, grid_normals
+    surface is ("nurbs", poles (nu, nv, 3), u breakpoints, v breakpoints,
+    corners cut out for caps) or, for a band with no corner (round a tube,
+    no star point on it), subd.pack's exact pieces; with `g2`, also
+    ("cap", poles (11, 11, 3)) round every star point (`subdg2`: the n
+    faces there are one curvature-continuous surface, the rectangles are
+    the limit surface itself outside them and meet C2)."""
+    from . import subdg2
+    from .subd import _oriented, _twins, grid_normals
     sp = _sp()
     cage = H.cage
     Q, QE, G = cage.Q, cage.QE, H.G
@@ -329,10 +339,66 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     turn[Q[cq & np.roll(cq, 1, axis=1)]] = True
     irr = evv | (ce_at == 1) | (ce_at >= 3) | ((ce_at == 2) & turn)
     irf = irr[Q].any(axis=1)
+    # star points that get a curvature-continuous cap (`subdg2`): no crease
+    # on their faces, and the faces' corner cells a graph over the tangent
+    # plane. The rest (`old`) keep the corner fitted to the limit.
+    g2v = np.zeros(cage.n, bool)
+    star = {}                                 # star point -> (frame, quadric, level, rings)
+    k0, m0 = subdg2.DEFAULT if g2 is True else g2 if g2 else (0, 0)
+    if m0 > k0:
+        # a cap wider than half a face would reach a face's other star point
+        raise ValueError(f"a cap of {m0} rings needs level {m0} or more, got {k0}")
+    if g2:
+        g2v = evv & (cage.sharpness == 0)
+        g2v[Q[cq.any(axis=1)]] = False
+        pts = {}
+        for q, k in np.argwhere(g2v[Q]):
+            r = _oriented(G, q, k)
+            pts.setdefault(int(Q[q, k]), []).append((np.rot90(XG[q], r), np.rot90(NG[q], r)))
+        for v, ps in pts.items():
+            fr = subdg2.frame(ps[0][0][0, 0], ps[0][1][0, 0])
+            # the cap asked for where its piece of the limit is a graph over
+            # the tangent plane and the cell and its first ring are within
+            # the patches' third of the tolerance of their quadric, else
+            # smaller; where none is (a 7- to 9-valent point on a crumpled
+            # cage: the limit turns 70 degrees in a third of a millimetre),
+            # the smallest, and what it moves is reported and counted
+            # (`caps.over`)
+            for k in range(max(k0, _floor.get(v, k0)), subdg2.LEVELS + 1):
+                pk, f = ps, 1
+                if subdg2.cell(k) * s < 1:
+                    # the cell between two samples: the faces one level finer
+                    if not finer:
+                        break
+                    fs = [(int(q), int(kk)) for q, kk in np.argwhere(Q == v)]
+                    fg = finer_grids(H, C, [q for q, _ in fs])
+                    if any(q not in fg for q, _ in fs):
+                        break
+                    pk = [(np.rot90(fg[q][0], _oriented(G, q, kk)), np.rot90(fg[q][1], _oriented(G, q, kk)))
+                          for q, kk in fs]
+                    f = 2
+                h = int(round(subdg2.size(k, m0) * s * f))
+                if min(float((nn[:h + 1, :h + 1] @ fr[1][2]).min()) for _, nn in pk) <= 0:
+                    continue
+                h = int(round(2 * subdg2.cell(k) * s * f))
+                P = np.concatenate([x[:h + 1, :h + 1].reshape(-1, 3) for x, _ in pk])
+                c, res = subdg2.quadric((P - fr[0]) @ fr[1].T)
+                star[v] = (fr, c, k, m0)
+                if res <= tolerance / 3:
+                    break
+            if v not in star:
+                g2v[v] = False
+    old = irr & ~g2v
+    # corners whose knots halve down to the finer samples' spacing: the
+    # fitted ones and the smallest caps'
+    deep = old.copy()
+    deep[[v for v, st in star.items() if subdg2.halvings(st[2]) > np.log2(s)]] = True
+    oldf = deep[Q].any(axis=1)
     cut = motorcycles(cage)
     # the limit one level finer than H round irregular vertices, and the
     # knots halved toward them down to its spacing (`finer_grids`)
-    fine = finer_grids(H, C, np.flatnonzero(irf)) if finer and irf.any() else {}
+    fine = finer_grids(H, C, np.flatnonzero(oldf)) if finer and oldf.any() else {}
+    depth_arg = depth
     if depth is None:
         depth = int(np.log2(2 * s if finer else s))
 
@@ -343,7 +409,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         if not finer:
             return None
         if q not in fine:
-            got = _bicubic_finer(XG[q]) if not irf[q] else None
+            got = _bicubic_finer(XG[q]) if not irf[q] else None      # a capped star point's face: its own patch
             if got is None:
                 got = finer_grids(H, C, [q]).get(q)
             fine[q] = got
@@ -442,7 +508,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         # creases (50 deg between neighbours; 1.5 deg with all four, and the
         # plate still 60 faces, valid). Per point: the lines and every
         # rectangle round it agree
-        return depth if irr[v] else 0
+        # a capped star point: 1/2 and 1/4, where the limit is bicubic cell by cell
+        return subdg2.halvings(star[v][2]) if g2v[v] else depth if irr[v] else 0
     for _seam_round in range(4 * m + 1):
         ring = None
         # a rectangle that wraps round a member (two opposite sides share a
@@ -542,19 +609,29 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         t, P, N, near = [], [], [], []
         for i, (q, k) in enumerate(hs):
             from .subd import _side
-            if irf[q] and finer_at(q) is not None:
+            if oldf[q] and finer_at(q) is not None:
                 # the face's samples one level finer (`finer_grids`)
                 Xf, Nf = finer_at(q)
                 t.append(i + np.arange(2 * s + 1) / (2 * s))
                 P.append(_side(Xf[None], k, 2 * s)[0])
                 N.append(_side(Nf[None], k, 2 * s)[0])
-                near.append(np.full(2 * s + 1, (i == 0 and evv[v0]) or (i == n - 1 and evv[v1])))
+                near.append(np.full(2 * s + 1, bool((i == 0 and old[v0]) or (i == n - 1 and old[v1]))))
                 continue
             t.append(i + np.arange(s + 1) / s)
             P.append(_side(XG[q:q + 1], k, s)[0])
             N.append(_side(NG[q:q + 1], k, s)[0])
-            near.append(np.full(s + 1, (i == 0 and evv[v0]) or (i == n - 1 and evv[v1])))
+            near.append(np.full(s + 1, bool((i == 0 and old[v0]) or (i == n - 1 and old[v1]))))
         t, P, N, near = np.concatenate(t), np.concatenate(P), np.concatenate(N), np.concatenate(near)
+        # toward a capped star point the curve is the limit's from 1/4 of the
+        # edge on (cubic cell by cell there: exact) and carries on C2 to the
+        # star point itself; the limit's own points nearer are no cubic
+        inside = np.zeros(len(t), bool)
+        if g2v[v0]:
+            inside |= (t > 1e-9) & (t < subdg2.cell(star[v0][2]) - 1e-9)
+        if g2v[v1]:
+            inside |= (t < n - 1e-9) & (t > n - subdg2.cell(star[v1][2]) + 1e-9)
+        if inside.any():
+            t, P, N, near = t[~inside], P[~inside], N[~inside], near[~inside]
         B, D = basis(br, t, der=True)
         nb = B.shape[1]
         pin = np.isclose(t, np.round(t))                       # the cage's vertices
@@ -575,9 +652,10 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         return basis(br, t) @ Pc
 
     from .subd import _oriented
-    out = []
+    out, caps, over = [], [], set()
     band = np.zeros(m, bool)
-    worst = exact = 0.0
+    worst = exact = outside = cap_off = cap_moved = 0.0
+    cap_curv, cap_offs = [], []
     worst_at = None
     side_normals = {}
     angles = []
@@ -626,6 +704,20 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
               "ab": _vert(Q, R[-1][-1], 2), "0b": _vert(Q, R[-1][0], 3)}
         corner_ev = {k: irr[v] for k, v in cv.items()}
         dep = {k: halvings(v) for k, v in cv.items()}
+        capped = {k: subdg2.size(*star[v][2:]) for k, v in cv.items() if g2v[v]}
+        share = 0.5 ** m0                                        # the quadric cell's share of the cap
+        depo = {k: (depth if deep[v] else 0) for k, v in cv.items()}
+
+        def in_cell(tu, tv, share):
+            """Samples (tu x tv, the rectangle's parameters) less than
+            `share` of a capped corner's cap from it both ways (1: the
+            cap, `share`: its quadric cell)."""
+            m_ = np.zeros((len(tu), len(tv)), bool)
+            for key, size in capped.items():
+                du = tu if key[0] == "0" else a - tu
+                dv = tv if key[1] == "0" else b - tv
+                m_ |= (du < share * size - 1e-9)[:, None] & (dv < share * size - 1e-9)[None, :]
+            return m_
 
         def mapped(key, n):
             L, t0, dt = info[key]
@@ -658,8 +750,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         # (the faces round it and the rows and columns of faces the halved
         # knots run through): its smallest spans need points inside them
         extra = None
-        hu = (max(dep["00"], dep["0b"]), max(dep["a0"], dep["ab"]))
-        hv = (max(dep["00"], dep["a0"]), max(dep["0b"], dep["ab"]))
+        hu = (max(depo["00"], depo["0b"]), max(depo["a0"], depo["ab"]))
+        hv = (max(depo["00"], depo["a0"]), max(depo["0b"], depo["ab"]))
         if finer and any(hu + hv):
             X2 = np.full((2 * a * s + 1, 2 * b * s + 1, 3), np.nan)
             N2 = np.full_like(X2, np.nan)
@@ -677,19 +769,22 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             for j, row in enumerate(R):
                 for i, (q, r) in enumerate(row):
                     strip = (i == 0 and hu[0]) or (i == a - 1 and hu[1]) or (j == 0 and hv[0]) or (j == b - 1 and hv[1])
-                    fq = finer_at(q) if strip or irf[q] else None
+                    fq = finer_at(q) if strip or oldf[q] else None
                     if fq is not None:
                         k = _oriented(G, q, r)
                         sl2 = (slice(2 * i * s, 2 * i * s + 2 * s + 1), slice(2 * j * s, 2 * j * s + 2 * s + 1))
                         X2[sl2] = np.rot90(fq[0], k)
                         N2[sl2] = np.rot90(fq[1], k)
-                        if irf[q]:
+                        if oldf[q]:
                             use[sl2] = True
             pi, pj = np.nonzero(use & ~np.isnan(X2[..., 0]) & ~((np.arange(X2.shape[0])[:, None] % 2 == 0) &
                                                           (np.arange(X2.shape[1])[None, :] % 2 == 0)))
             if len(pi):
+                # inside a capped corner's quadric cell (a fitted corner's
+                # knots run through it): weak rows, as H's own there
+                ec = in_cell(np.arange(X2.shape[0]) / (2 * s), np.arange(X2.shape[1]) / (2 * s), share)[pi, pj]
                 extra = (pi / (2 * s), pj / (2 * s), X2[pi, pj], N2[pi, pj],
-                         (pi == 0) | (pi == 2 * a * s) | (pj == 0) | (pj == 2 * b * s))
+                         (pi == 0) | (pi == 2 * a * s) | (pj == 0) | (pj == 2 * b * s), ec)
         # rows: every sample in a face at a star point corner, four a face
         # elsewhere (a cubic span is fixed by four points; the fit there is exact)
         gap = max(1, s // 4)
@@ -709,11 +804,20 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         A = sp.kron(sp.csr_matrix(Bu), sp.csr_matrix(Bv)).tocsc()
         Ak, Au = A[:, kidx], A[:, ~kidx]
         y = Xs.reshape(-1, 3) - Ak @ poles.reshape(-1, 3)[kidx]
+        # inside a capped corner's quadric cell the limit is no bicubic and
+        # the cap replaces it (the rectangle is trimmed there): its rows
+        # weigh next to nothing, so the rows outside fix the surface there
+        # (it is the limit, exactly) and these only settle what is left
+        # free inside the cell (knots another corner's cap runs through it)
+        rows_in = ~in_cell(tu, tv, share).ravel()
+        if not rows_in.all():
+            wrow = np.where(rows_in, 1.0, subdg2.WEAK)
+            Au, y = sp.diags(wrow) @ Au, y * wrow[:, None]
         # the tangent planes at every sample too: met exactly where the limit
         # is a bicubic, and where it is not (round a star point) they hold the
         # slope across the rectangle's edges, which positions alone leave
         # loose: kinks of several degrees between neighbours without them
-        near = np.ones((len(iu), len(iv)), bool)
+        near = rows_in.reshape(len(iu), len(iv))
         ni = int((~kidx).sum())
         if ni:
             blocks = [sp.kron(sp.identity(3), Au)]
@@ -732,15 +836,16 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                     blocks.append(sp.diags(wgt) @ sp.hstack([sp.diags(Nn[:, c]) @ Di for c in range(3)]))
                     rhs.append(-wgt * np.einsum("ij,ij->i", Nn, Dk @ pk))
             if extra is not None:
-                eu, ev, Xe, Ne, ee = extra
+                eu, ev, Xe, Ne, ee, ec = extra
                 Bue, Due = basis(bu, eu, der=True)
                 Bve, Dve = basis(bv, ev, der=True)
                 rk = _rowkron
                 Ae = rk(Bue, Bve)
                 pk = poles.reshape(-1, 3)[kidx]
-                blocks.append(sp.kron(sp.identity(3), Ae[:, ~kidx]))
-                rhs.append((Xe - Ae[:, kidx] @ pk).T.ravel())
-                we = tangent * np.where(ee, 1.0, 0.3)
+                wp = np.where(ec, subdg2.WEAK, 1.0)
+                blocks.append(sp.kron(sp.identity(3), sp.diags(wp) @ Ae[:, ~kidx]))
+                rhs.append((wp[:, None] * (Xe - Ae[:, kidx] @ pk)).T.ravel())
+                we = tangent * np.where(ee, 1.0, 0.3) * ~ec
                 for Dm in (rk(Due, Bve), rk(Bue, Dve)):
                     Dk, Di = Dm[:, kidx], Dm[:, ~kidx]
                     blocks.append(sp.diags(we) @ sp.hstack([sp.diags(Ne[:, c]) @ Di for c in range(3)]))
@@ -751,6 +856,12 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         Bv, Dv = basis(bv, np.arange(b * s + 1) / s, der=True)
         S = np.einsum("ia,abk,jb->ijk", Bu, poles, Bv, optimize=True)
         dev = np.linalg.norm(S - X, axis=2)
+        full_u, full_v = np.arange(a * s + 1) / s, np.arange(b * s + 1) / s
+        if capped:
+            # the caps' cells are the caps' to answer for (below)
+            dev[in_cell(full_u, full_v, share)] = 0.0
+            if not any(old[v] for v in cv.values()):
+                outside = max(outside, float(dev.max()))
         err = float(dev.max())
         if err > worst:
             worst_at = X.reshape(-1, 3)[int(dev.argmax())]
@@ -762,16 +873,67 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
         Sv = np.einsum("ia,abk,jb->ijk", Bu, poles, Dv, optimize=True)
         Nr = np.cross(Su, Sv)
         Nr /= np.maximum(np.linalg.norm(Nr, axis=2, keepdims=True), 1e-300)
+        Gs = Gr.copy()
+        if capped:
+            Gs[in_cell(full_u, full_v, 1.0)] = -1                # the caps' sides, not the rectangle's
+        pairs = []
         for sl in ((slice(1, -1), 0), (slice(1, -1), -1), (0, slice(1, -1)), (-1, slice(1, -1))):
-            for vid, nn in zip(Gr[sl].ravel(), Nr[sl].reshape(-1, 3)):
-                if int(vid) in crease_fine:
-                    continue            # a crease: the surfaces meet at its corner, not smoothly
-                o = side_normals.get(int(vid))
-                if o is None:
-                    side_normals[int(vid)] = nn
-                else:
-                    angles.append(np.degrees(np.arccos(np.clip(abs(nn @ o), -1, 1))))
-        out.append(("nurbs", poles, bu, bv))
+            pairs += list(zip(Gs[sl].ravel(), Nr[sl].reshape(-1, 3)))
+        # ---- the caps at this rectangle's star points (`subdg2`)
+        Tb = subdg2.tables(m0) if capped else None
+        for key, size in capped.items():
+            v = cv[key]
+            fr, cq_, lev, _ = star[v]
+            tu = Tb.t * size if key[0] == "0" else a - Tb.t * size
+            tv = Tb.t * size if key[1] == "0" else b - Tb.t * size
+            Xg = np.einsum("ia,abk,jb->ijk", basis(bu, tu), poles, basis(bv, tv), optimize=True)
+            Pc, cr = subdg2.cap(Xg, fr, cq_, m0)
+            moved, jac = cr["moved"], cr["jacobian"]
+            # against the limit's own points: in the quadric's cell their
+            # height over the tangent plane against q (the parameters there
+            # are the cap's own), outside it point for point
+            h = int(round(size * s))
+            iu_ = np.arange(h + 1) if key[0] == "0" else a * s - np.arange(h + 1)
+            iv_ = np.arange(h + 1) if key[1] == "0" else b * s - np.arange(h + 1)
+            Xc, Gc = X[np.ix_(iu_, iv_)], Gr[np.ix_(iu_, iv_)]
+            Lc = (Xc - fr[0]) @ fr[1].T
+            tl = np.arange(h + 1) / h
+            off = np.linalg.norm(subdg2.evaluate(Pc, np.repeat(tl, h + 1), np.tile(tl, h + 1)).reshape(h + 1, h + 1, 3)
+                                 - Xc, axis=2)
+            cell = (tl < share - 1e-9)[:, None] & (tl < share - 1e-9)[None, :]
+            off[cell] = np.abs(subdg2.qval(cq_, Lc[..., 0], Lc[..., 1]) - Lc[..., 2])[cell]
+            off = max(float(off.max()), moved)
+            if jac.min() * jac.max() <= 0 or (off > tolerance / 3 and lev < subdg2.LEVELS):
+                # folded parameters, or a quadric too far from the limit:
+                # a smaller cap for this star point (past the smallest, it
+                # keeps its fitted corner)
+                if progress:
+                    progress(f"lines: star point {v}: no cap with a cell 1/{2 ** (lev + 1)} of an edge "
+                             f"({'folded' if jac.min() * jac.max() <= 0 else f'{off:.4f} mm off the limit'})")
+                return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
+                               finer=finer, g2=g2, _floor={**_floor, int(v): lev + 1})
+            cap_curv.append(cr["curvature"])
+            cap_offs.append(off)
+            cap_off = max(cap_off, off)
+            cap_moved = max(cap_moved, moved)
+            if off > tolerance / 3:
+                over.add(int(v))
+            # normals along the two sides that run into the star point
+            n0 = subdg2.normals(Pc, tl[1:], np.zeros(h))
+            n1 = subdg2.normals(Pc, np.zeros(h), tl[1:])
+            pairs += list(zip(Gc[1:, 0], n0)) + list(zip(Gc[0, 1:], n1))
+            # the same way round as the rectangle
+            caps.append(("cap", Pc if key in ("00", "ab") else Pc.transpose(1, 0, 2)))
+        for vid, nn in pairs:
+            if int(vid) < 0 or int(vid) in crease_fine:
+                continue            # a crease: the surfaces meet at its corner, not smoothly
+            o = side_normals.get(int(vid))
+            if o is None:
+                side_normals[int(vid)] = nn
+            else:
+                angles.append(np.degrees(np.arccos(np.clip(abs(nn @ o), -1, 1))))
+        if subdg2.outline(bu, bv, capped) is not None:
+            out.append(("nurbs", poles, bu, bv, tuple(capped.items())))
         if progress and len(out) % 200 == 0:
             progress(f"lines: {len(out)} rectangles")
     rep = {"layout": "lines", "lines": len(lines), "rectangles": len(out), "merged": merged,
@@ -779,12 +941,23 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
                             "at": np.round(worst_at, 3).tolist() if worst > 0 else None},
            "packedSurfaces": len(out),
+           "caps": {"starPoints": len(star), "faces": len(caps), "offLimit": round(cap_off, 5),
+                    "offLimitMedian": round(float(np.median(cap_offs)), 6) if cap_offs else 0.0,
+                    "moved": round(cap_moved, 5), "outsideCaps": outside, "rings": m0,
+                    "curvatureAdded": {"median": float(np.median(cap_curv)) if cap_curv else 0.0,
+                                       "p99": float(np.percentile(cap_curv, 99)) if cap_curv else 0.0,
+                                       "max": float(max(cap_curv, default=0.0))},
+                    "levels": np.bincount([st[2] for st in star.values()], minlength=subdg2.LEVELS + 1)[1:].tolist(),
+                    "over": len(over), "fitted": int((evv & ~g2v).sum())},
            "edgeAngle": {"max": round(float(max(angles)) if angles else 0.0, 4),
                          "p99": round(float(np.percentile(angles, 99)) if angles else 0.0, 4)}}
     if worst > tolerance / 3:
         rep["layout"] = (f"a rectangle misses the limit surface by {worst:.4f} mm"
                          f" at {np.round(worst_at, 2).tolist()}")
         return None, rep
+    worst = max(worst, cap_off)
+    rep["patchToLimit"]["max"] = round(worst, 5)
+    out += caps
     if band.any():
         out += [("band", np.flatnonzero(band))]
     return out, rep
@@ -939,7 +1112,15 @@ def _vert(Q, qr, corner):
 
 
 def _solve(A, b):
-    """Least squares through the normal equations (sparse, small bandwidth)."""
-    from scipy.sparse.linalg import spsolve
-    AtA = (A.T @ A).tocsc()
-    return spsolve(AtA, A.T @ b)
+    """Least squares through the normal equations (sparse, small
+    bandwidth), corrected twice from the residual of the rows themselves
+    (the corrected semi-normal equations, Bjorck 1987): the normal
+    equations alone square the condition number, and with the pinned rows'
+    weight left a fit that should be exact a micron off."""
+    from scipy.sparse.linalg import splu
+    At = A.T.tocsr()
+    lu = splu((At @ A).tocsc())
+    x = lu.solve(At @ b)
+    for _ in range(2):
+        x = x + lu.solve(At @ (b - A @ x))
+    return x

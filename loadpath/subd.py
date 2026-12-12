@@ -2056,14 +2056,35 @@ def to_brep(b, sew=SEW):
     sw = BRepBuilderAPI_Sewing(sew)
     for item in b:
         if isinstance(item, tuple) and item[0] == "nurbs":
-            _, P, bu, bv = item
+            _, P, bu, bv = item[:4]
             arr = Array2_gp_Pnt(1, P.shape[0], 1, P.shape[1])
             for i in range(P.shape[0]):
                 for j in range(P.shape[1]):
                     arr.SetValue(i + 1, j + 1, _pnt(P[i, j]))
             ku, mu = breaks(bu)
             kv, mv = breaks(bv)
-            sw.Add(BRepBuilderAPI_MakeFace(Geom_BSplineSurface(arr, ku, kv, mu, mv, 3, 3), 1e-7).Face())
+            surf = Geom_BSplineSurface(arr, ku, kv, mu, mv, 3, 3)
+            if len(item) > 4 and item[4]:
+                # corners cut out along the surface's own parameter lines
+                # for the star points' caps (`subdg2`)
+                from .subdg2 import outline
+                sw.Add(_trimmed(surf, outline(bu, bv, item[4])))
+                continue
+            sw.Add(BRepBuilderAPI_MakeFace(surf, 1e-7).Face())
+            continue
+        if isinstance(item, tuple) and item[0] == "cap":
+            from .subdg2 import DEGREE, knots as cap_knots, rings
+            P = item[1]
+            arr = Array2_gp_Pnt(1, P.shape[0], 1, P.shape[1])
+            for i in range(P.shape[0]):
+                for j in range(P.shape[1]):
+                    arr.SetValue(i + 1, j + 1, _pnt(P[i, j]))
+            kk, mm = cap_knots(rings(P))
+            k1, m1 = Array1_double(1, len(kk)), Array1_int(1, len(kk))
+            for i in range(len(kk)):
+                k1.SetValue(i + 1, float(kk[i]))
+                m1.SetValue(i + 1, int(mm[i]))
+            sw.Add(BRepBuilderAPI_MakeFace(Geom_BSplineSurface(arr, k1, k1, m1, m1, DEGREE, DEGREE), 1e-7).Face())
             continue
         if isinstance(item, tuple) and item[0] == "bspline":
             _, P, (na, nb) = item
@@ -2124,6 +2145,48 @@ def to_brep(b, sew=SEW):
     return _forward(solid), free
 
 
+def _trimmed(surf, pts, tol=1e-7):
+    """A face of `surf` bounded by the closed polygon `pts` in its
+    parameters, every side along a parameter line: the edge's 3-D curve is
+    the surface's own iso-curve and its 2-D curve the straight line, so the
+    edge lies on the surface exactly."""
+    from OCP.BRep import BRep_Builder
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+    from OCP.TopAbs import TopAbs_FORWARD, TopAbs_REVERSED
+    from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Vertex, TopoDS_Wire
+
+    bb = BRep_Builder()
+    face = TopoDS_Face()
+    bb.MakeFace(face, surf, tol)
+    vs = []
+    for u, v in pts:
+        vx = TopoDS_Vertex()
+        bb.MakeVertex(vx, surf.Value(u, v), tol)
+        vs.append(vx)
+    wire = TopoDS_Wire()
+    bb.MakeWire(wire)
+    n = len(pts)
+    for i in range(n):
+        (ua, va), (ub, vb) = pts[i], pts[(i + 1) % n]
+        if abs(va - vb) < 1e-9:
+            c3, c2, t0, t1 = surf.VIso(va), Geom2d_Line(gp_Pnt2d(0.0, va), gp_Dir2d(1.0, 0.0)), ua, ub
+        else:
+            c3, c2, t0, t1 = surf.UIso(ua), Geom2d_Line(gp_Pnt2d(ua, 0.0), gp_Dir2d(0.0, 1.0)), va, vb
+        e = TopoDS_Edge()
+        bb.MakeEdge(e, c3, tol)
+        bb.UpdateEdge(e, c2, face, tol)
+        fwd = t1 > t0
+        bb.Range(e, min(t0, t1), max(t0, t1))
+        first, last = (vs[i], vs[(i + 1) % n]) if fwd else (vs[(i + 1) % n], vs[i])
+        bb.Add(e, first.Oriented(TopAbs_FORWARD))
+        bb.Add(e, last.Oriented(TopAbs_REVERSED))
+        bb.Add(wire, e.Oriented(TopAbs_FORWARD if fwd else TopAbs_REVERSED))
+    wire.Closed(True)
+    bb.Add(face, wire)
+    return face
+
+
 def write_cage_obj(cage, path):
     with open(path, "w") as fh:
         fh.write("# loadpath subd cage: Catmull-Clark control mesh\n")
@@ -2134,8 +2197,13 @@ def write_cage_obj(cage, path):
 
 
 def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=None, cage_path=None, packed=True,
-                   layout="lines", **kw):
-    """Mesh in, STEP of a few smooth patches out. Returns a report."""
+                   layout="lines", g2=True, **kw):
+    """Mesh in, STEP of a few smooth patches out. Returns a report. With
+    `g2` every star point of the cage gets a curvature-continuous cap
+    (`subdg2`: its n faces one bi-6 face each, the rectangles the limit
+    surface itself and C2 to each other); without, its corner is fitted
+    to the limit (G1 to a fraction of a degree, n faces fewer a star
+    point)."""
     import os
 
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -2155,7 +2223,7 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
     if layout == "lines":
         # rectangles along the cage's own lines, star points at their corners
         from .subdlines import lay_out
-        b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress)
+        b, q = lay_out(Hp, cage.V, rep["tolerance"], progress=progress, g2=g2)
         if b is not None and q["edgeAngle"]["max"] > KINK:
             # kept: face-by-face patches round many star points on creases
             # can fail to sew (an optimized lid: 66 free edges, 9,905 faces),

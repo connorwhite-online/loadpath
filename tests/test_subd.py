@@ -91,7 +91,13 @@ def test_blob_to_step():
     assert rep["patches"]["packedSurfaces"] > 0
     assert rep["stepFaces"] < 0.5 * rep["cageFaces"], rep
     assert rep["patches"]["layout"] == "lines", rep["patches"]
-    assert rep["stepFaces"] < 0.25 * rep["cageFaces"], rep      # 24 of 142 (52 face by face)
+    # the rectangles, and one cap face per face round each star point
+    # beside them (subdg2: what curvature continuity there costs)
+    caps = rep["patches"]["caps"]
+    assert rep["patches"]["rectangles"] < 0.25 * rep["cageFaces"], rep      # 24 of 142 (52 face by face)
+    assert rep["stepFaces"] == rep["patches"]["rectangles"] + caps["faces"], rep["patches"]
+    assert caps["starPoints"] == rep["irregularVertices"] and not caps["fitted"], caps
+    assert caps["offLimit"] < rep["tolerance"] / 3, caps
     # the worst point, not just the 99th percentile: every place within the
     # process accuracy, patches included, and no hole closed over
     w = rep["worst"]
