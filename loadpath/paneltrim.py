@@ -339,12 +339,12 @@ def _selection(mesh, groups):
     return choose
 
 
-def _fit_region(panel, rms_tolerance, poles):
+def _fit_region(panel, rms_tolerance, poles, max_deviation):
     from . import classa, surfacing
 
     for n in poles:
         try:
-            s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n))
+            s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n), max_deviation=max_deviation)
         except ValueError:
             continue
         # A fold or pinched boundary is independent of the pole count.
@@ -364,7 +364,7 @@ def _fit_region(panel, rms_tolerance, poles):
 
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
-                      angles=(10, 15, 20, 25, 30)):
+                      angles=(10, 15, 20, 25, 30), max_deviation=None):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -375,8 +375,12 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     same 10 × 10 pole budget. Select disjoint vertices within each smooth
     component. Each mesh's face_attributes["source"] holds the input triangle
     indices, including when the input had texture seams or degenerate faces.
-    Grades apply to individual faces only.
+    Grades apply to individual faces only. An optional max_deviation
+    bounds the fit at each input vertex of every accepted patch.
     """
+    from .surfacing import _check_peak
+
+    _check_peak(max_deviation)
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
         raise ValueError("expected a positive RMS tolerance")
     if any(not 0 < a < 90 for a in angles):
@@ -387,7 +391,7 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
             panel = part.submesh([ids], append=True, repair=False)
             panel.face_attributes["source"] = source[ids]
             try:
-                return _fit_region(panel, rms_tolerance, poles)
+                return _fit_region(panel, rms_tolerance, poles, max_deviation)
             except ValueError as exc:
                 rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
                 return None
@@ -425,17 +429,17 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     return result, rejected
 
 
-def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10)):
+def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10), *, max_deviation=None):
     """Return a quintic support and its Class A trimmed face.
 
     If the trimmed comb ripples, try one fewer pole in both directions
-    down to a single quintic span. Keep the same vertices, trim triangles
-    and vertex RMS limit throughout. A change of knot spacing can remove
-    a local oscillation even when the next smaller net misses the budget.
+    until one direction reaches a single quintic span. Keep the vertices,
+    trim triangles and both vertex error limits fixed. A change of knot
+    spacing can remove a ripple even if an intermediate net fails.
     """
     from . import surfacing as S, turned
 
-    surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance, poles)
+    surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance, poles, max_deviation=max_deviation)
     face = S.trim_panel(surface, mesh.faces)
     report = turned.grade(face, "A")
     if report["pass"]:
@@ -444,7 +448,8 @@ def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10)):
         nu, nv = poles
         for i in range(1, min(nu, nv) - 5):
             try:
-                candidate = S.fit_scattered_panel(mesh.vertices, rms_tolerance, (nu-i, nv-i))
+                candidate = S.fit_scattered_panel(mesh.vertices, rms_tolerance, (nu-i, nv-i),
+                                                  max_deviation=max_deviation)
                 trim = S.trim_panel(candidate, mesh.faces)
             except ValueError:
                 continue

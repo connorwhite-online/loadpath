@@ -1809,7 +1809,7 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     return _record_peak(s, max_deviation)
 
 
-def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
+def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -1817,6 +1817,9 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     RMS height error of at most `rms_tolerance` (same units as the points). Returns
     the untrimmed rectangle in the original frame. The budget applies at
     the samples, not to extrapolated corners or a folded sheet.
+    If requested, reduce smoothing along the same solution path until
+    every sample also meets `max_deviation`. As for the gridded panels
+    this requires a feasible least-squares endpoint when backing off.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     from scipy.linalg import eigh
@@ -1826,6 +1829,7 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     nu, nv = poles
     if P.ndim != 2 or P.shape[1] != 3 or len(P) < 6 or not np.isfinite(P).all():
         raise ValueError("fit_scattered_panel needs at least six finite 3D points")
+    _check_peak(max_deviation)
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0 or min(nu, nv) < 6:
         raise ValueError("fit_scattered_panel needs a positive RMS budget and at least six poles per direction")
     centre = P.mean(axis=0)
@@ -1890,12 +1894,12 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     def error(t):
         return np.sqrt(np.mean((evaluate(solve(t)) - z)**2))
 
+    # Modes below machine precision in the data term have no reliable
+    # least-squares solution. Keep a positive floor for both limits.
+    floor = np.finfo(float).eps * len(e)
     if error(1) <= rms_tolerance:
         t = 1
     else:
-        # Modes below machine precision in the data term have no reliable
-        # least-squares solution. Keep a positive floor for those modes.
-        floor = np.finfo(float).eps * len(e)
         if error(floor) > rms_tolerance:
             raise ValueError("panel RMS budget unreachable with this pole net")
         # As in fit_panel, keep the feasible side of the root even when
@@ -1914,13 +1918,16 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     X = x.min() + sx * _greville(nu, 5)
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
+    if max_deviation is not None:
+        heights = _limit_peak(lambda w: solve(max(w, floor)), t, heights,
+                              lambda h: np.max(np.abs(evaluate(h) - z)), max_deviation)
     net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
     s = Surface(net @ axes + centre, 5, 5)
     s.sample_uv = np.column_stack([u, v])
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
-    return s
+    return _record_peak(s, max_deviation)
 
 
 def _panel_loops(uv, triangles):

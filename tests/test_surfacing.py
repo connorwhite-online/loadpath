@@ -223,6 +223,30 @@ def test_scattered_panel_fairing_spends_only_the_requested_error():
         S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
 
 
+def test_scattered_panel_peak_cap_checks_every_sample():
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    P = np.column_stack((x.ravel(), y.ravel(), .3*np.cos(x.ravel()/4)))
+    original = S.fit_scattered_panel(P, .05)
+    peak = .5*original.fit["maxDeviation"]
+    capped = S.fit_scattered_panel(P, .05, max_deviation=peak)
+    assert capped.fit["maxDeviation"] <= peak == capped.fit["maxDeviationLimit"]
+    assert capped.fit["rmsDeviation"] <= .05
+    xyz = classa._face_eval(S.face(capped)).derivs(capped.sample_uv, order=0)[0, 0]
+    errors = np.linalg.norm(xyz - P, axis=1)
+    np.testing.assert_allclose(errors.max(), peak, atol=1e-10)
+    np.testing.assert_allclose(np.sqrt(np.mean(errors**2)), capped.fit["rmsDeviation"], atol=1e-10)
+    # Also exercise the endpoint where the RMS constraint alone accepts a quadratic.
+    loose = S.fit_scattered_panel(P, 1., max_deviation=peak)
+    assert loose.fit["maxDeviation"] <= peak
+    with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+        S.fit_scattered_panel(P, 1., poles=(6, 6), max_deviation=1e-8)
+    for invalid in (0, np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+            S.fit_scattered_panel(P, .05, max_deviation=invalid)
+
+
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
     from OCP.BRepCheck import BRepCheck_Analyzer
     from loadpath.step import read_step

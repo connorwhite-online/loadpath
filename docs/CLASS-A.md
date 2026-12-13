@@ -530,6 +530,7 @@ triangle centres, weighted by triangle area.
 | Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
 | Split returns | 21 | 7.27 m² | 0.474 | 1.201 | 2.569 |
 | Split returns and open pinched rims | 22 | 7.43 m² | 0.473 | 1.201 | 2.716 |
+| Same cuts with a 2.5 mm vertex limit | 22 | 7.43 m² | 0.462 | 1.194 | 2.244 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
 
@@ -545,6 +546,15 @@ requires the remaining panel to stay connected and above the area cutoff.
 On the Carrera this removed one 4.24 mm² triangle and recovered a
 0.152 m² trim. The original area stays in the denominator and
 `pinchTrim` records the omitted faces and area in `trimmed.json`.
+
+To bound individual vertex errors as well as RMS, pass `max_deviation`
+to `fit_scattered_panel` or `fit_trimmed_panel`. The fitter backs off
+the smoothing weight if necessary. It rejects a net when the least-squares
+endpoint needed for this search exceeds the limit. On the same 22 faces,
+adding `--max-deviation 2.5` lowered the worst vertex error from 3.726 to
+2.500 mm. All 22 reopened trims graded A+ at grid 72. The table reports
+a separate check on 36,893 triangle centres. Neither check bounds the
+error everywhere between samples.
 
 Add `--recover` to the first command in place of `--split-returns` to try `paneltrim.panel_region_groups`.
 It returns the original panels and a second list from unused triangles.
