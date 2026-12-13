@@ -10,7 +10,7 @@ then builds a sparse surface that follows the mesh loosely:
 | step | module | what decides |
 |---|---|---|
 | symmetry | `symmetry.py` | mirror planes / axis accepted by a test against random planes, then held to one lump level: a mesh has one lump field, so every accepted symmetry, mirror or axis, competes in one test (the worst ln scale against the mean of the others, spread from a block bootstrap, not an F test on a 1/e N_eff); a lone axis must keep its scale at every rotation angle; mesh-vs-image mismatch / sqrt 2 is the lump size |
-| lines | `featurelines.py` | crest lines above what lumps of that size produce; found lines guide the layout and stay smooth, marked lines (`--lines`) are held sharp |
+| lines | `featurelines.py` | crest lines above what lumps of that size produce; a found line is an edge (a crease) only where no smooth span the cage may lay carries its profile to the tolerance (`edge_kind`: none on a melted mesh, the edges of a crisp one); marked lines (`--lines`) are held sharp |
 | families | `families.py` | plane / cylinder / revolution / freeform by BIC with the lumps' correlation length setting the sample count |
 | cage | `sparsecage.py` | eight star points (the fewest on a closed form), symmetric loops, density from the symmetric part of the misfit |
 | fit | `fairfit.py` | least curvature variation, weight from the measured lumps (correlated-noise risk estimate), exactly symmetric |
@@ -203,6 +203,77 @@ Not there:
   surface: the wheels score 0.90-0.91 and the rack 0.04, but a compact blob passes too (the mirrors, 0.65).
 - On a mesh with no parts the option only costs its time (concept car panels: the seal's own skin, 0 parts,
   6 s more; the default path there is unchanged, still refused at the 5.8 mm ball, p99 5.09).
+
+## Edges on a crisp mesh (2026-12-13)
+
+Every found line used to be forced smooth: on the bench's melted meshes a line taken sharp hurt (mouse 0.33
+against 0.13 mm). A crisp generated mesh (the Tripo truck: mirror mismatch 0.07 mm at 500 mm) has real edges,
+and a smooth spline rings at each. The rule is now per line, `featurelines.edge_kind(radius, angle, tolerance,
+span)`, and it is the only hand-off: a found line's `kind` is "crease" or "ridge" in `resurface`'s `lines`.
+
+- `span_miss`: the worst miss of a cubic spline with a knot on the line and knots every `span` across the
+  line's own profile (two flats turning `angle` through a fillet of the measured `radius`), by least squares
+  from the B-spline basis, smooth or with the knot a crease. A smooth spline misses a sharp 90 degree edge by
+  0.080 span; a crease by nothing; from a radius of a quarter span up the two miss alike.
+- A line is an edge when the smooth miss at the SHORTEST span the cage search lays (`sparsecage.shortest_span`:
+  four mesh edges or 2 x tolerance) is over the tolerance and the creased miss is less. Else it is a blend the
+  layout can carry as the mesh shows it. No threshold is set: a melted edge reads a radius of 2.16 x the melt
+  (1.7 mm at the bench's 0.8), most of the 2.1 mm span a 0.5 mm mesh allows, and is carried to 0.03 mm.
+- Measured: the twelve bench meshes (pitch 0.5, seeds 0 and 1) 0 edges of 205 lines (nearest: the rough
+  remote's true sharp top edge at 0.64 of the tolerance); the truck body 92 edges of 141 lines read on its
+  skin alone, 102 of 166 in the run. Six bench cases end to end (seed 0), main against this: identical in
+  to-truth, quads, knots, faces and Class-A counts (mouse 0.136 / 0.467, bottle 0.140 / 0.278, remote 0.166 /
+  0.402 mm, typical / rough).
+- Noted, not changed: the search as coded can leave a span of half `shortest_span` (a span of exactly that
+  length is split in two), against the module's "never under four mesh edges". With the half span the truck
+  would read about 60 edges.
+
+What the box lattice carries (`sparsecage`, when a line is a crease the faces' maps are laid at the start):
+- a closed line round the loop axis as a creased loop, a line along a cube edge as a crease on that edge
+  (both as before; the cube edge is now a crease only where the line lies on it);
+- a piece of a line inside a face that holds one parameter of the face's map (`_line_runs`: the longest
+  stretch within one shortest span of an iso-line, at least half the line's run on that face): the search's
+  next loop in that span is laid on it (`snap`), its vertices on the line, and the cage edges inside the piece
+  are creases that END at the last lattice vertex inside it (a dart; `subd` and `subdlines` already hold
+  darts), mirrored with the group. Loops asked for across a crease are laid at its end where one is in reach.
+- Measured on a form made for it (tests/test_sparsecage.py: a 100 mm box rounded by 8 mm, each long top edge
+  cut by a flat, four sharp 45 degree edges that end on the rounded corners; analytic lines): 144 quads, 0.100
+  mm RMS / 0.345 p99 to the mesh with the edges carried against 0.136 / 0.434 smooth; at a 0.6 mm pitch and
+  400 quads 0.051 / 0.194 (288 quads) against 0.108 / 0.433 (272 quads).
+- Not carried: a line diagonal on a face's map; a closed line inside ONE face (an arch's lip: a box lattice
+  has no loop there; it wants a disc face cut out per arch with the lip as its creased boundary and star
+  points on it, not built); the part of a piece beyond the last lattice vertex inside it (the search does not
+  force a cross loop at each end of each crease: with 92 pieces that is the whole budget of quads); concave
+  edges (featurelines reads convex crests only: the truck's sills and arch roots are not among its lines).
+
+The truck body (`--size 500 --body`), honestly: the box route does not get to use any of it. Its cube's
+corner sits in the rear wheel arch and the edge paths cannot cut the skin into six discs ("two star points
+are not joined on the mesh"), so no face map is laid and only cube-edge creases (14 to 20 cage edges) are
+made, which do not help (box alone, to the body skin, RMS / p99: lines smooth 3.61 / 13.6 mm, edges creased
+3.66 / 13.4, both 160 quads at the out-of-reach stop; with that stop off the search ends by itself, its loops
+folding or not helping, at 144 quads 3.56 / 14.1 smooth and 128 quads 4.19 / 15.4 creased). One root cause was fixed on the way: the eight corners are support points found one by one, on a form
+with pockets their mirror images disagree, and the group average stood 15 mm off the skin (cube edges 4-17 mm
+off). Where the average is further off than the shape gate lets a result be ((20/3) tau) the corners are set
+back on the form before the edges are cut (`cornersSeated`): the box cage went from 64 quads 4.3 mm form error
+to 160 quads 2.4 mm. The bench never trips it (3.8 tau at most; tried at a looser bound it moved the rough
+mouse 0.467 -> 0.343 and the rough bottle 0.278 -> 0.323, so it stays at the gate's).
+
+End to end, same machine, 4 shared cores (seconds read high), main f5a52ad against this branch:
+
+| truck `--size 500 --body` | lines (edges) | box cage | result | to body RMS / p99 | shape gate | Class-A fails | STEP faces | s |
+|---|---|---|---|---|---|---|---|---|
+| main | 166 (0) | 112 quads, 14.4 mm p99 | quad_cage 1910 | 0.60 / 2.02 | FAIL 2.54 mm, 21.3 x | wiggle 158 | 749 | 167: body 23, symmetry 4, lines 15, families 8, cage 29, fit 17, patches 38, gates 20 |
+| this | 166 (102) | 160 quads, 16.7 mm p99 | quad_cage 1910 | 0.57 / 2.06 | FAIL 2.57 mm, 21.6 x | wiggle 156 | 749 | 175: body 25, symmetry 5, lines 16, families 8, cage 26, fit 24, patches 38, gates 19 |
+
+No change that is not noise: the kept result is the quad_cage route's, which does not read the lines' kind
+yet (the Class-A thread's `_quad_route`). Zebra: `tripo/truck/out/truck-crisp-zebra.png` (roof and bonnet
+broad, sides and lower body wobble as before). Where that result misses the body skin (40k samples, 12% over
+0.80 mm): 34% of the over-limit samples lie within 6.7 mm of a crease line (17% of the skin), 59% within 13.5
+mm (35% of the skin); the skin further than 13.5 mm from ANY found line still reads 2.4 mm p99. So creases on
+the found lines are worth about a third to a half of the miss and do not by themselves reach 0.80 mm: the
+rest is the arches, the underside and edges the line read does not find (concave ones). The Flipper One
+exterior has no found line and is identical on both (37 faces, 1.60 / 6.38 mm, gate pass 3.6 x, G1 15, kink
+56, wiggle 16, 191-211 s; main has moved since the 74 s / 148 faces row above).
 
 ## Generated GLBs and the shape gate (2026-12-12)
 

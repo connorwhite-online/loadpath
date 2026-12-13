@@ -45,6 +45,20 @@ bench forms):
   the line itself ("crease" ones tagged sharp the way subd.Cage holds
   creases), and on the rim of every flat; a line along a cube edge pulls
   the edge onto it;
+- edges that end on the form (lines of kind "crease" that are no closed
+  loop round the axis: resurface says which found lines are edges,
+  featurelines.edge_kind). The faces' maps are laid at the start, since a
+  section lattice has no parameter to hold a line at. A piece of a line
+  that holds one parameter of a face's map (`_line_runs`) gets the next
+  loop the search asks for in its span (`snap`), the loop's vertices on
+  the line, and the cage edges inside the piece are creases that end at
+  the last lattice vertex inside it (a dart), mirrored with the group. A
+  line diagonal on the map, or closed inside one face (an arch's lip), is
+  not carried: a box has no loop there. Measured on a box with four
+  sharp cut edges that end on its corners (tests): 0.100 mm RMS to the
+  mesh at 144 quads for 0.136 with the same lines smooth. On a generated
+  truck body no map can be laid (a cube corner in a wheel arch), see
+  docs/RESURFACE.md;
 - when sections are no start for a fit, the faces' maps (`_charts`). A
   section between two points dives into every concavity its plane meets
   and a Coons blend of a face's edges lands inside a form that is not
