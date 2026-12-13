@@ -276,6 +276,16 @@ that overlap. `loadpath resurface` seals such an input first (`resurface(seal="a
   JSON beside where the STEP would be, with the probes tried, the ball that loses least and how far it leaves
   the skin from the source. `--seal` (`seal=True`) fits that skin regardless, and the result then fails the
   shape gate at the end as before (with nothing kept, the skin is the old rule's, node for node).
+- Hollow parts that open through one mouth (2026-12-13; a generated pod: a shell 2 mm thick round an empty
+  inside, a pipe opening into it). Every ball loses them: one that passes the mouth fills the inside as outside
+  and leaves only the wall's slab; one that does not webs the part's own concavities. With no candidate kept,
+  `seal` tries rooms and doors (`envelope._rooms`). Of the centres a small ball reaches from outside, those the
+  ladder's largest ball does not sweep fall into pieces, each meeting that sweep across a door. A piece wider
+  and deeper behind its door than that ball is a room: it is filled, and the big ball's surface closes the door.
+  On the synthetic pod (`tests/test_seal.py`, pitch 5 mm, the pod's 3.95 mm limit), every ball misses (7.5-48 mm
+  by 550 mm, 96-160 mm by 68-99 mm). Rooms at 7.5 mm give genus 0, the inside filled and the bosses' gap open,
+  with a p99 of 3.40 mm. A room's walls count only within the small ball's reach. On a clean mesh the gate's floor
+  (0.67 mm) still counts a 2 mm wall's inner sheet against the seal, as the car's panels' inner faces below.
 
 `auto` seals when the mesh is not watertight, has more than one shell or an Euler number other than 2; `--seal`
 always; `--no-seal` never (the CLI then wraps an open mesh as before). The result's `seal` is `{probe (0: no
