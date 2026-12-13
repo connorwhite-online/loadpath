@@ -1042,6 +1042,15 @@ def thresholds(cls="A", size=1.0, scale_g0=True):
     return t
 
 
+def _edge_failures(live, th):
+    """Apply the continuity limits to an explicit set of shared edges."""
+    bad = {"G0": [r for r in live if r["G0"] > th["G0"]], "G1": [r for r in live if r["G1"] > th["G1"]],
+           "kink": [r for r in live if r["G1"] <= th["G1"] and (r["stripeKink"] > th["kink"] or r["stripeJump"] > 1.0)]}
+    if th["G3kink"] is not None:
+        bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
+    return bad
+
+
 def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
           faces=True, limit=8, refine_grid=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
@@ -1068,11 +1077,8 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
 
     def passes(cls):
         th = thresholds(cls, size, scale_g0)
-        bad = {"G0": [r for r in live if r["G0"] > th["G0"]], "G1": [r for r in live if r["G1"] > th["G1"]],
-               "kink": [r for r in live if r["G1"] <= th["G1"] and (r["stripeKink"] > th["kink"] or r["stripeJump"] > 1.0)],
-               "wiggle": wig}
-        if th["G3kink"] is not None:
-            bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
+        bad = _edge_failures(live, th)
+        bad["wiggle"] = wig
         return th, bad
 
     if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):

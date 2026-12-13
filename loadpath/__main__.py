@@ -1100,6 +1100,8 @@ def main(argv=None):
     se.add_argument("--to-face", type=int, help="match: the face to match to (default: the one across --edge)")
     se.add_argument("--to-side", choices=["u0", "u1", "v0", "v1"], help="match: which side of --to-face")
     se.add_argument("--continuity", default="G1", help="G0, G1 or G2 (default G1). C3 for match-all on aligned polynomial grids")
+    se.add_argument("--c3-widths", help="C3 match-all: positive parameter widths as JSON [[u rows], [v columns]], "
+                                     "or auto to estimate widths from transverse speeds (default equal)")
     se.add_argument("--max-move", type=float, help="fair: how far, mm, any point may move (required)")
     se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
                                       "[u, v] are 0..1 on the face")
@@ -2825,7 +2827,8 @@ def _surface_edit(args):
                 targets=stepedit.load_json(args.targets), keep=stepedit.load_json(args.keep) or (), hold=args.hold,
                 faces=stepedit.parse_grid(args.faces), target=args.target, crease_deg=args.crease_deg,
                 creases=[int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None,
-                overwrite=args.overwrite, max_poles=args.max_poles)
+                overwrite=args.overwrite, max_poles=args.max_poles,
+                c3_widths="auto" if args.c3_widths == "auto" else stepedit.load_json(args.c3_widths))
     except (ValueError, RuntimeError, OSError, NotImplementedError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

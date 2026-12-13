@@ -116,24 +116,30 @@ through the handles. The number of frozen rows per side comes from `hold`.
 ## C3 on aligned patch grids
 
 For a curvature comb that changes slope abruptly at a G2 join, try
-`surfaceedit.match_all(grid, continuity="C3")`. One parameter unit must
-represent the same step on both sides. Use non-periodic polynomial patches
-of degree three or higher across each join, with identical degrees, knots
-and directions along it. If the two sides use different parameter speeds,
-prefer G2. For two patches meeting at the first patch's u = 1 edge, run
+`surfaceedit.match_all(grid, continuity="C3")`. Use non-periodic polynomial
+patches of degree three or higher across each join with identical degrees,
+knots and directions along it. For two patches meeting at the first
+patch's u = 1 edge, run
 
 ```sh
-loadpath surface-edit match-all panel.step --faces "0;1" --continuity C3 --class A+ --out joined.step
+loadpath surface-edit match-all panel.step --faces "0;1" --continuity C3 --c3-widths auto --class A+ --out joined.step
 ```
 
-In Python, use `c3_widths=(u_widths, v_widths)` when a common parameter
-domain was split into unequal pieces. Give one positive width per row
-and column. For example, a 65-row grid split at index 5 has 5 and 59
-intervals along U. With one column, call
-`surfaceedit.match_all(grid, "C3", c3_widths=([5, 59], [1]))`.
-The solver compares derivatives in the shared parameter domain. It
-rejects reversals or collapses of the tangent frame at the sampled
-locations in each span. Inspect the interiors between samples too.
+The default gives every patch a unit interval. When a surface is split
+at unequal intervals, pass `c3_widths=([100, 5], [50])` or
+`--c3-widths '[[100,5],[50]]'` for two rows of widths 100 and 5 in u and
+one column of width 50 in v. Only ratios within each axis matter. For
+a patch of width h, the kth derivative in the common parameter is the
+local derivative divided by h to the kth power. The displacement
+integral also accounts for the width.
+
+`c3_widths="auto"` estimates the ratio of adjacent widths from the ratio of
+the RMS transverse speeds along their shared edges, taking all patches
+in each strip together. This recovers unequal affine subdivisions even
+on curved panels. Check the reported `c3Widths` (normalized per axis) when the two sides come from
+independent fits. Prefer G2 for nonlinear changes in parameter speed.
+A sampled normal reversal or collapse relative to the input stops a C3
+edit before export. This local check cannot rule out all self-intersections.
 
 The solver projects the four rows of poles on either side of each join
 onto equal position and first through third derivatives. A QR factorization
@@ -142,8 +148,11 @@ four-way corner keeps both sets of constraints. No knot insertion is needed.
 Check `moved.max` and inspect the outer boundaries, which can move too.
 
 The Python result includes `joinCheck`, an A+ check of the sewn interior
-edges. The file editor also grades the reopened STEP and reports G3 and
-`combKink` before and after on touched edges. Check the face interiors
+edges. The file editor writes 17 significant digits for C3 to preserve
+the comb on translated panels. It checks each intended pair of faces
+again in `file.joinCheck` after reopening STEP, using 64 edge samples.
+An absent or failing join makes `ok` false. The whole-part grade is in
+`gate`, with one entry per affected pair in `gate.touched`. Check the face interiors
 separately. Simple knots inside a cubic patch still give only C2 continuity.
 See the [Porsche comparison](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison).
 

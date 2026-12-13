@@ -2469,8 +2469,29 @@ def mesh(shape, tolerance=0.02, angle=0.1):
     return m
 
 
-def write_step(shapes, path, names=None):
-    """Write OpenCascade shapes (or Surfaces) to one STEP file."""
+def _write_full_precision_step(transfer, path):
+    """Format the transferred model locally, without changing OCCT's global
+    STEP settings. Checked on translated planar C3 joins and Porsche panels."""
+    from io import BytesIO
+    from pathlib import Path
+    from OCP.StepData import StepData_StepWriter
+
+    writer = StepData_StepWriter(transfer.Model())
+    # One leading digit and 16 decimal places round-trip a binary64.
+    # Suppressing trailing zeros can truncate the exponent on long fields.
+    writer.FloatWriter().SetFormat("%.16E")
+    writer.FloatWriter().SetZeroSuppress(False)
+    writer.SendModel(transfer.WS().Protocol())
+    stream = BytesIO()
+    if not writer.Print(stream):
+        raise RuntimeError(f"write_step: could not serialize {path}")
+    Path(path).write_bytes(stream.getbuffer())
+
+
+def write_step(shapes, path, names=None, *, full_precision=False):
+    """Write OpenCascade shapes (or Surfaces) to one STEP file. Use
+    `full_precision=True` for 17 significant digits when rounding control
+    points would disturb a curvature comb on readback."""
     from OCP.BRep import BRep_Builder
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -2483,8 +2504,11 @@ def write_step(shapes, path, names=None):
     for s in shapes:
         b.Add(comp, s.face() if isinstance(s, Surface) else s)
     w = STEPControl_Writer()
-    w.Transfer(comp, STEPControl_AsIs)
-    if w.Write(str(path)) != IFSelect_RetDone:
+    if w.Transfer(comp, STEPControl_AsIs) != IFSelect_RetDone:
+        raise RuntimeError(f"write_step: could not transfer shapes for {path}")
+    if full_precision:
+        _write_full_precision_step(w, path)
+    elif w.Write(str(path)) != IFSelect_RetDone:
         raise RuntimeError(f"write_step: could not write {path}")
     return str(path)
 

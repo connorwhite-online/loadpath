@@ -1942,7 +1942,8 @@ def build_server():
                               targets: list[dict] | None = None, keep: list[list[float]] | None = None,
                               hold: str | None = None, faces: list[list[int]] | None = None, target: str = "A",
                               creases: list[int] | None = None, list_faces: bool = False, overwrite: bool = False,
-                              max_poles: int = 48, base_dir: str | None = None) -> dict:
+                              max_poles: int = 48, base_dir: str | None = None,
+                              c3_widths: list[list[float]] | str | None = None) -> dict:
         """Fix a surface the Class A check failed, by saying what you want, and get the measured proof. Reads a STEP,
         changes ONE B-spline face (or a grid of them), writes a new STEP (out, default <path>-edit.step; never
         the input unless overwrite) and grades it again. Faces and edges are numbered as loadpath_check_surface
@@ -1954,8 +1955,9 @@ def build_server():
         REQUIRED: remove wobble, no point moves further); 'move' (face, targets [{"at": [u, v] in 0..1 or [x,
         y, z], "to": [x, y, z]}], keep [[u, v]]: pull points there exactly); 'match-all' (faces: a grid of
         face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). For
-        'match-all' only, continuity 'C3' requires polynomial patches with equal parameter steps and the same
-        knots and degrees along each edge. Check combKink and the A+ gate after editing. hold: which
+        'match-all' only, C3 requires polynomial patches with matching knots and degrees along each edge.
+        C3 assumes equal parameter widths. For unequal patches set c3_widths to [[row widths], [column widths]]
+        or 'auto' to infer them from edge speeds. Check combKink and the A+ gate after editing. hold: which
         rows of the face's other sides stay: 'auto' (the continuity the file has there), 'none', 'G0' | 'G1'
         | 'G2', or 'u1=G1,v0=G0'. Returns ok (the edit held, the shell is as closed as before), edit
         (before, after: G0 mm, G1 degrees, G2 1/mm; moved: max and rms mm), file (valid, openEdges), gate
@@ -1964,7 +1966,7 @@ def build_server():
         return edit_surface(op, path, out, base_dir, face=face, edge=edge, side=side, to_face=to_face,
                             to_side=to_side, continuity=continuity, max_move=max_move, targets=targets,
                             keep=keep or (), hold=hold, faces=faces, target=target, creases=creases, list_faces=list_faces,
-                            overwrite=overwrite, max_poles=max_poles)
+                            overwrite=overwrite, max_poles=max_poles, c3_widths=c3_widths)
 
     @tool
     def loadpath_exterior(path: str, out_dir: str | None = None, base_dir: str | None = None,

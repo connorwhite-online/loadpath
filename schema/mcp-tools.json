@@ -150,6 +150,7 @@
   ],
   "optional": [
    "base_dir",
+   "c3_widths",
    "continuity",
    "creases",
    "edge",

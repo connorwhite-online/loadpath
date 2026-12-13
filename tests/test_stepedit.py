@@ -308,6 +308,63 @@ def test_c3_repairs_a_comb_break_after_roundtrip():
     assert report["pass"] and report["counts"]["graded"] == 1
 
 
+def test_c3_preserves_a_flat_comb_far_from_the_origin():
+    # A nearly flat comb magnifies rounding of the exported STEP poles.
+    def tilted(i):
+        x, y = np.meshgrid(100 * (i + S._greville(9, 3)), 50 * S._greville(8, 3), indexing="ij")
+        return S.Surface(np.stack([x, y, 100 + .01*x + .02*y], -1))
+
+    src = _file("translated.step", tilted(-1), tilted(0))
+    first = int(_poles(src, 0)[0, 0, 0] > -50)
+    result = X.edit(src, "match-all", faces=[[first], [1-first]], continuity="C3", target="A+")
+    assert result["ok"] and result["gate"]["after"]["class"] == "A+", result
+    assert len(result["gate"]["touched"]) == 1
+    assert result["file"]["joinCheck"]["pass"]
+
+
+def test_c3_verifies_every_reopened_join_in_a_large_grid():
+    # Seventeen joins. A report cut off at twelve used to hide some.
+    def panel(i, j):
+        p = _plane(i * 10, (i + 1) * 10)
+        return p.with_poles(p.poles + [0, 10 * j, 0])
+
+    src = _file("network.step", *(panel(i, j) for i, j in np.ndindex(4, 3)))
+    grid = np.empty((4, 3), int)
+    for k, face in enumerate(X.Model.read(src).faces):
+        x, y, _ = X._signature(face)
+        grid[int(x // 10), int(y // 10)] = k
+    result = X.edit(src, "match-all", faces=grid.tolist(), continuity="C3", c3_widths="auto")
+    assert result["ok"] and result["file"]["joinCheck"]["found"] == 17
+    joins = result["gate"]["touched"]
+    assert len(joins) == len({tuple(sorted((r["face"], r["neighbour"]))) for r in joins}) == 17
+
+
+def test_readback_verifies_specific_pairs_even_when_the_total_edge_count_matches():
+    plane = _plane(0, 10)
+    patches = [plane.with_poles(plane.poles + [10*i, 0, 0]) for i in range(3)]
+    after = classa.check(S.sew(patches), detail=True)
+    first, second = [set(e["faces"]) for e in after["edges"]]
+    middle, = first & second
+    left, = first - second
+    right, = second - first
+    assert X._check_grid_joins(after, [left, middle, right], [[0], [1], [2]])["pass"]
+    assert not X._check_grid_joins(after, [middle, left, right], [[0], [1], [2]])["pass"]
+
+
+def test_c3_cli_rejects_a_fold_before_writing_and_accepts_scaled_spans():
+    src = _file("widths.step", _plane(-100, 0), _plane(0, 5))
+    out = os.path.join(TMP, "widths-out.step")
+    first = int(_poles(src, 0)[0, 0, 0] > -50)
+    args = ["surface-edit", "match-all", src, "--faces", f"{first};{1-first}",
+            "--continuity", "C3", "--class", "A+", "--out", out]
+    code, result = _cli(*args)
+    assert code == 2 and "reverses or collapses" in result["error"] and not os.path.exists(out)
+    for spans in ("auto", "[[100,5],[1]]"):
+        code, result = _cli(*args, "--c3-widths", spans)
+        assert code == 0 and result["ok"] and result["gate"]["after"]["pass"], result
+        assert result["edit"]["moved"]["max"] < 1e-10
+
+
 def test_match_all_grid_and_a_turned_grid_is_refused():
     a, b = _plane(-10, 0), _plane(0, 10, 2.0)
     src = _file("grid.step", a, b)

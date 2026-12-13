@@ -513,6 +513,8 @@ def _gate(before, after, touched, fmap):
     na = _pairs(after, set(inv.values()))
     rows = []
     for (f, o), q in sorted(nb.items()):
+        if o in inv and f > o:  # one report per pair, in input face order
+            continue
         o2 = o if fmap is None else fmap[o]
         a = na.get((inv[f], o2))
         rows.append({"face": f, "neighbour": o, "edges": q["edges"],
@@ -521,8 +523,27 @@ def _gate(before, after, touched, fmap):
                      "afterEdges": None if a is None else a["edges"]})
     rows.sort(key=lambda r: -(r["after"] or r["before"])["G1"])
     fails = [x for x in after["failures"] if set(x.get("faces", [x.get("face")])) & set(inv.values())]
-    return {"before": _gate_summary(before), "after": _gate_summary(after), "touched": rows[:12],
+    return {"before": _gate_summary(before), "after": _gate_summary(after), "touched": rows,
             "failures": fails[:8], "thresholds": {k: v for k, v in after["thresholds"].items() if k != "sources"}}
+
+
+def _check_grid_joins(after, fmap, grid):
+    """Check the actual adjacencies after STEP, regardless of whether
+    another edge in the part is meant to be sharp."""
+    from . import classa
+    expected = set()
+    for i, row in enumerate(grid):
+        for j, f in enumerate(row):
+            if i:
+                expected.add(tuple(sorted((fmap[f], fmap[grid[i-1][j]]))))
+            if j:
+                expected.add(tuple(sorted((fmap[f], fmap[row[j-1]]))))
+    rows = [r for r in after["edges"] if tuple(r["faces"]) in expected]
+    seen = {tuple(r["faces"]) for r in rows}
+    bad = classa._edge_failures(rows, classa.thresholds("A+", after["size"]))
+    return {"pass": seen == expected and len(rows) == len(expected) and not any(bad.values()),
+            "expected": len(expected), "found": len(rows), "missing": sorted(expected - seen),
+            "failures": {k: [r["edge"] for r in v] for k, v in bad.items() if v}}
 
 
 def _plain(x):
@@ -560,7 +581,7 @@ def _need_face(m, i):
 
 def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_side=None, continuity="G1",
          max_move=None, targets=None, keep=(), hold="auto", faces=None, target="A", crease_deg=10.0,
-         creases=None, overwrite=False, max_poles=48):
+         creases=None, overwrite=False, max_poles=48, c3_widths=None):
     """Run `op` ("match", "fair", "move", "match-all") on a STEP and write the
     edited STEP to `out` (default <path>-edit.step; the input is never
     overwritten unless `overwrite`). Returns a JSON-ready report:
@@ -574,12 +595,16 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
 
     `ok` requires the edit's own verdict (measured by surfaceedit), a valid
     file as closed as the input and the touched surfaces read back within
-    G0. The Class A verdict is in "gate". Raises ValueError
+    G0. C3 also requires the grid joins to pass A+ on readback. The
+    whole-part Class A verdict is in "gate". Raises ValueError
     (NotEditable is one) when the request cannot be done, naming why."""
     from . import classa
     t0 = time.perf_counter()
     if op not in OPS or op == "info":
         raise ValueError(f"op is one of {OPS[1:]}, got {op!r}")
+    c3 = op == "match-all" and continuity == "C3"
+    if c3_widths is not None and not c3:
+        raise ValueError("c3_widths apply only to C3 match-all")
     src = os.path.abspath(str(path))
     dst = os.path.abspath(str(out)) if out else os.path.splitext(src)[0] + "-edit.step"
     if dst == src and not overwrite:
@@ -588,11 +613,11 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     size = classa.part_size(m.shape)
     tol = _tolerance(target, size)
     before = classa.check(m.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
-                          limit=50)
+                          samples=64 if c3 else 12, limit=50)
     rows_by_edge = {r["edge"]: r for r in before["edges"]}
     new, res, meta, note = {}, None, {}, None
     if op == "match-all":
-        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles)
+        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths)
         touched = sorted(new)
     else:
         if face is None:
@@ -625,11 +650,11 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     if plain and fm0 is not None and fm0 != list(range(len(fm0))):
         shape = _in_order(shape, fm0)           # fm0[i] is the sewn index of the input's face i
     with _quiet():
-        S.write_step(shape, dst)
+        S.write_step(shape, dst, full_precision=c3)
     back = Model.read(dst)
     fmap = _face_map(_replaced(m, new), back.faces)
     after = classa.check(back.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
-                         limit=50)
+                         samples=64 if c3 else 12, limit=50)
     valid = _valid(back.shape)
     closed = back.open <= m.open and back.solids == m.solids
     ordered = fmap is not None and fmap == list(range(len(fmap)))
@@ -642,6 +667,10 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
                     "openEdgesBefore": m.open, "sewTol": sew_tol, "faceOrderKept": bool(ordered),
                     "faceMap": None if ordered else fmap, "readbackMax": err, "readbackTol": tol["g0"]},
            "gate": _gate(before, after, touched, fmap), "seconds": round(time.perf_counter() - t0, 3)}
+    if c3 and fmap is not None:
+        joins = _check_grid_joins(after, fmap, faces)
+        rep["file"]["joinCheck"] = joins
+        rep["ok"] = ok and joins["pass"]
     if note:
         rep["note"] = note
     if before["pass"] and not after["pass"]:
@@ -755,7 +784,7 @@ def _edge_index(m, e):
     return None
 
 
-def _match_all(m, grid, continuity, tol, max_poles):
+def _match_all(m, grid, continuity, tol, max_poles, c3_widths):
     if not grid or not all(grid) or len({len(r) for r in grid}) != 1:
         raise ValueError("match-all: faces is a rectangular grid of face indices, e.g. [[3, 4], [7, 8]] (rows run "
                          "along u, columns along v)")
@@ -779,7 +808,7 @@ def _match_all(m, grid, continuity, tol, max_poles):
                                       f"directions agreeing across the grid); in this file the shared edge is "
                                       f"{sorted(got)}: the faces' parametrisations are turned against each other, "
                                       "and match-all does not re-orient them")
-    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles)
+    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles, c3_widths=c3_widths)
     new = {grid[a][b]: res["surfaces"][a][b] for a in range(ni) for b in range(nj)}
     return res, new, {"faces": flat, "grid": grid, "continuity": continuity}, (
         "match-all moves the poles of the shared corners of the grid, so a grid's outer edges can come off the "

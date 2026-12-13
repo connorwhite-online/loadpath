@@ -751,6 +751,30 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
 
 # ---- match_all --------------------------------------------------------------
 
+def _infer_c3_widths(grid):
+    """Recover relative parameter widths from transverse edge speeds."""
+    # An affine rescaling multiplies the entire transverse velocity
+    # field along a seam by the same factor. Its L2 norm recovers that
+    # factor even on a curved panel, where chord lengths need not.
+    def speed2(strip, side):
+        total = 0.
+        for s in strip:
+            t, w = s.quadrature(_along(side))
+            d = _edge_partial(s, side, t, 1, 0)
+            total += w @ (d * d).sum(axis=1)
+        if not np.isfinite(total) or total <= 0:
+            raise ValueError("cannot infer C3 spans on a singular edge")
+        return total
+
+    spans = []
+    for axis, strips in (("u", grid), ("v", list(zip(*grid)))):
+        widths = [1.]
+        for a, b in zip(strips, strips[1:]):
+            widths.append(widths[-1] * np.sqrt(speed2(b, axis + "0") / speed2(a, axis + "1")))
+        spans.append(widths)
+    return spans
+
+
 def _c3_strip(patches, axis, widths):
     """Project one strip onto C3 in common grid parameters. Each column
     along a seam has the same constraints, so factor once for all XYZs
@@ -857,6 +881,8 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     unequal splits give c3_widths=(u_widths, v_widths), one positive global
     parameter width per row and column, respectively. For example, for a
     65-row fit_panel_grid split at row 5, pass ([5, 59], [1]).
+    c3_widths="auto" estimates the ratios from the transverse speeds.
+    The result reports c3Widths normalized to the widest strip per axis.
     Use only on aligned polynomial grids with common knots along each
     edge. The four pole rows each side of a join are projected together
     onto equal derivatives through third order. This stronger condition
@@ -877,6 +903,8 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     if any(len(r) != nj for r in grid):
         raise ValueError("match_all: grid must be rectangular")
     widths = (np.ones(ni), np.ones(nj))
+    if level == 3 and isinstance(c3_widths, str) and c3_widths == "auto":
+        c3_widths = _infer_c3_widths(grid)
     if c3_widths is not None:
         if level != 3 or not isinstance(c3_widths, (list, tuple)) or len(c3_widths) != 2:
             raise ValueError("c3_widths requires C3 and a pair of width sequences")
@@ -951,6 +979,7 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     if level == 3:
         from . import classa
         gate = classa.check(S.sew(new, tol=tol["g0"]), target="A+", faces=False, samples=64)
+        res["c3Widths"] = [h.tolist() for h in widths]
         res["joinCheck"] = gate
         res["ok"] = bool(res["ok"] and gate["pass"] and gate["counts"]["graded"] == len(pairs))
     res["seconds"] = time.perf_counter() - t0

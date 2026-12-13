@@ -134,6 +134,35 @@ def test_c3_matches_global_derivatives_of_unequal_patches():
                                    right.derivative(t, 0, dv=k) / 7**k, atol=1e-10)
 
 
+def test_c3_unequal_strips_preserve_planes_in_both_directions():
+    def plane(x, y, width, height):
+        u, v = np.meshgrid(x + width * S._greville(9, 3), y + height * S._greville(8, 3), indexing="ij")
+        return S.Surface(np.stack([u, v, np.zeros_like(u)], -1))
+
+    grid = [[plane(x, y, w, h) for y, h in ((0, 30), (30, 40))] for x, w in ((-100, 100), (0, 5))]
+    # The common seam is smooth even when an equal-step projection
+    # folds the shorter strip back on itself, away from the seam.
+    with np.testing.assert_raises_regex(ValueError, "reverses or collapses"):
+        E.match_all(grid, "C3")
+    for spans in ("auto", ([100, 5], [30, 40])):
+        r = E.match_all(grid, "C3", c3_widths=spans)
+        assert r["ok"] and r["moved"]["max"] < 1e-10
+        for widths, ratio in zip(r["c3Widths"], (5/100, 40/30)):
+            assert abs(widths[1] / widths[0] - ratio) < 1e-12
+    for spans in ("guess", ([1], [1, 1]), ([1, 0], [1, 1]), ([1, 1], [1, np.nan])):
+        with np.testing.assert_raises_regex(ValueError, "c3_widths"):
+            E.match_all(grid, "C3", c3_widths=spans)
+
+
+def test_c3_recovers_unequal_quintic_chart_from_curved_seams():
+    u, v = np.meshgrid(np.linspace(0, 1, 33), np.linspace(0, 1, 33), indexing="ij")
+    points = np.stack([100*u, 80*v, 12*u*u + 7*u*v - 3*v*v + 4*u**3], axis=-1)
+    _, grid = S.fit_panel_grid(points, .01, u_seams=[12], v_seams=[18])
+    r = E.match_all(grid, "C3", c3_widths="auto")
+    assert r["ok"] and r["moved"]["max"] < 1e-10
+    np.testing.assert_allclose(r["c3Widths"], [[12/20, 1], [1, 14/18]], atol=1e-11)
+
+
 def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
     a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
     # Put the shared arc on v1/v0 and reverse its direction on b.
