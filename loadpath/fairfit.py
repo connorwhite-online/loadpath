@@ -333,8 +333,11 @@ def _stencils(c):
     limit surface is one bicubic B-spline span, and their 4 x 4 control
     points (k, 16), index 4 i + j at (u, v) = (i - 1, j - 1) with the
     face's corners 0..3 at (0, 0), (1, 0), (1, 1), (0, 1). A face qualifies
-    when its corners have four edges each and no control point of its
-    sixteen lies on a crease (a crease changes the rules that refine them)."""
+    when its four corners have valence four and touch no crease. The
+    outer ring may include crease vertices: the updated positions of
+    those vertices lie two fine edges away after subdivision, outside
+    every child span's stencil. Checked against dyadic limit points on
+    curved panels with all four borders sharp (test_fairfit)."""
     Q = c.Q
     m, n = len(Q), c.n
     a, b = Q.ravel(), np.roll(Q, -1, axis=1).ravel()
@@ -343,6 +346,8 @@ def _stencils(c):
     twin = order[np.searchsorted(keys, b * n + a)]            # half-edge (f, k) = 4 f + k -> its twin
     tf, tk = twin // 4, twin % 4
     reg = (c.valence[Q] == 4).all(1)
+    if c.crease.any():
+        reg &= (c.sharpness[Q] == 0).all(1)
     f = np.flatnonzero(reg)
     S = np.full((len(f), 4, 4), -1, np.int64)
     pos = {0: (1, 1), 1: (2, 1), 2: (2, 2), 3: (1, 2)}
@@ -357,25 +362,28 @@ def _stencils(c):
         S[:, out[k][1][0], out[k][1][1]] = beyond_k1
         d, i = tf[4 * g + (j + 1) % 4], tk[4 * g + (j + 1) % 4]
         S[:, out[k][2][0], out[k][2][1]] = Q[d, (i + 3) % 4]
-    S = S.reshape(len(f), 16)
-    if c.crease.any():
-        keep = (c.sharpness[S] == 0).all(1)
-        f, S = f[keep], S[keep]
-    return f, S
+    return f, S.reshape(len(f), 16)
 
 
 class _Exact:
     """The limit surface's derivatives up to the third, exactly, at the
     Gauss points of every fine face that is one bicubic span (all but the
-    faces at a star point or within a fine ring of a crease), as sparse
+    faces touching a star point or crease), as sparse
     matrices of the cage's control points; and from them the covariant
     derivative of the second fundamental form in an orthonormal frame,
     the residual whose square is the curvature-variation energy."""
 
     def __init__(self, H, order=ORDER):
         sp = _sp()
-        c = H.fine
-        self.faces, S = _stencils(c)
+        self.faces, S = _stencils(H.fine)
+        if not len(S) and H.level < 2:
+            # Two subdivisions give every original quad a 4 x 4 grid
+            # with interior spans, even if all its edges are sharp.
+            # Refine the energy alone and retain the caller's face IDs.
+            children = 4 ** (2 - H.level)
+            H = subd.Hierarchy(H.cage, 2)
+            faces, S = _stencils(H.fine)
+            self.faces = faces // children
         k = len(S)
         nodes = _GAUSS[order]
         uu, vv = np.meshgrid(nodes, nodes, indexing="ij")
@@ -388,7 +396,7 @@ class _Exact:
         B = []
         for du, dv in _DERIVS:
             w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
-            Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, c.n))
+            Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, H.fine.n))
             B.append((Bf @ H.Pm).tocoo())
         # every point's control points once (a regular face away from a star point has sixteen) and its
         # nine derivative stencils on them, dense: a point's rows of the Jacobian are one small product
@@ -1323,7 +1331,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     turns       images about an axis (default: as many as are a
                 correlation length apart at the median radius, 12 at most)
 
-    level       subdivisions of the cage the limit surface is sampled at
+    level       subdivisions for the data fit; if no regular spans
+                remain at that level the energy uses level 2
     rounds      closest-point / reweighting rounds at most
     seed        of the mesh's samples and of the probes
     progress    called with a line of text each round

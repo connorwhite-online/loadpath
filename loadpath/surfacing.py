@@ -968,9 +968,10 @@ def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree
                          degree, energy, float(rms_tolerance)).reshape(nu, nv, 3)
     s = Surface(P, degree, degree, uperiodic, vperiodic)
     d = np.linalg.norm(s(u, v) - X, axis=-1)
-    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": [nu, nv]}
+    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
+             "rmsDeviation": float(np.sqrt(np.mean(d**2))), "poles": [nu, nv]}
     if rms_tolerance is not None:
-        s.fit.update(rmsDeviation=float(np.sqrt(np.mean(d**2))), rmsTolerance=float(rms_tolerance), energy=energy)
+        s.fit.update(rmsTolerance=float(rms_tolerance), energy=energy)
     return s
 
 
@@ -1069,7 +1070,8 @@ def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
         if excess(fair) > 0:
             brentq(excess, 0.0, fair)
     d = np.linalg.norm(s(u, v) - X, axis=2)
-    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": list(s.poles.shape[:2]),
+    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
+             "rmsDeviation": float(np.sqrt(np.mean(d**2))), "poles": list(s.poles.shape[:2]),
              "tolerance": tolerance, "withinTolerance": bool(d.max() <= tolerance), "fair": weight}
     return s
 

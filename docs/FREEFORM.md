@@ -45,11 +45,18 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   `"rmsTolerance": 0.25` on a freeform `points` surface without `fair` or `tolerance`.
   This minimizes the integrated squared third derivatives, scaled by the
   measured lengths of the two spans. A quadratic crown is free of that
-  penalty. Use at least four samples and four poles per direction, with
-  no more poles than samples. If even the least-squares fit exceeds the
-  budget, the call raises with the achievable RMS. Read `.fit` for RMS
+  penalty. The default degree is three. For a quintic panel, pass
+  `degree=5` or set `"degree": 5` on the grid. Each axis needs more poles
+  than the degree and at least as many samples as poles.
+  If even the least-squares fit exceeds the budget, the call raises with
+  the achievable RMS. Read `.fit` for RMS
   and maximum 3D sample errors in mm. The budget only covers corresponding
   grid points. Check between samples and grade the reopened STEP separately.
+  See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
+  For periodic or custom grid parameters use
+  `S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.25)`.
+  The RMS mode of `fit_surface` overrides `fair`, keeps the pole count
+  fixed and accepts either `"bending"` or `"jerk"` as the energy.
 - **Fair by construction.** The default fit minimizes the surface's bending
   energy (thin plate) against the points it has to meet. `fair_patch` is
   the variational patch: pinned flat where a plateau is, held softly to a
@@ -150,8 +157,10 @@ For a fixed pole count and a uniform parameter-space penalty, use
 This minimizes integrated squared third derivatives in normalized U and V
 within a 0.1 mm grid RMS budget. The quintic requires at least six poles
 per direction and at least as many independent stations as poles.
-The freeform JSON option `rmsTolerance` uses the span-scaled cubic
-`fit_panel` described above. Both report RMS and maximum errors in mm.
+The freeform JSON option `rmsTolerance` defaults to the span-scaled cubic
+`fit_panel` described above. Set `"degree": 5` for its quintic variant.
+An explicit `"energy": "bending"` uses the grid parameterization of
+`fit_surface` instead. Both report RMS and maximum errors in mm.
 A local peak can exceed the RMS budget.
 
 Run `python -m loadpath.benchmarks.porsche_paint porsche.glb --out panels`

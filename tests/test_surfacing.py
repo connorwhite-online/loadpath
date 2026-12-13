@@ -331,6 +331,46 @@ def test_fit_and_fair_patch():
     print("fit and fair patch ok")
 
 
+def test_grid_fairing_spends_an_rms_budget_without_moving_the_quadratic_trend():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    u, v = np.mgrid[-1:1:25j, -1:1:19j]
+    clean = np.stack([300 * u, 150 * v, 10 * u**2 + 5 * u * v], axis=-1)
+    X = clean.copy()
+    X[..., 2] += np.sin(5 * u) * np.cos(4 * v)
+    spec = {"points": X.tolist(), "poles": [10, 9], "degree": 5, "energy": "jerk", "rmsTolerance": 0.2}
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface({**spec, "tolerance": 0.5})
+    with np.testing.assert_raises_regex(ValueError, "either tolerance or rms_tolerance"):
+        S.fit_surface(X, tolerance=0.5, rms_tolerance=0.2)
+    s = freeform._surface(spec)
+    np.testing.assert_allclose(s.poles, S.fit_panel(X, 0.2, (10, 9), degree=5).poles)
+    assert 0.19999 < s.fit["rmsDeviation"] <= 0.2
+    offset = np.array([2200., -1600., 400.])
+    moved = freeform._surface({**spec, "points": (X + offset).tolist()})
+    np.testing.assert_allclose(moved.poles - offset, s.poles, atol=1e-8, rtol=0)
+    q = S.fit_surface(clean, (10, 9), energy="jerk", rms_tolerance=1.)
+    assert q.fit["maxDeviation"] < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        S.fit_surface(X, (4, 4), rms_tolerance=1e-6)
+    with np.testing.assert_raises_regex(ValueError, "independent"):
+        S.fit_surface(X, (26, 4), rms_tolerance=1.)
+
+
+def test_periodic_rms_fit_preserves_the_seam_and_spends_the_budget():
+    u = np.arange(32) / 32
+    v = np.linspace(0, 1, 8)**2
+    angle, z = np.meshgrid(2 * np.pi * u, v, indexing="ij")
+    grid = np.stack([np.cos(angle), np.sin(angle), z], axis=-1)
+    tube = S.fit_surface(grid, (12, 5), uperiodic=True, v=v, rms_tolerance=0.01)
+    rms = np.sqrt(np.mean(np.sum((tube(u, v) - grid)**2, axis=-1)))
+    assert 0.00999 < rms <= 0.01
+    assert tube.geom.IsUPeriodic()
+    np.testing.assert_allclose(tube([0.], v), tube([1.], v))
+
+
 def test_loft_with_rails():
     """Sections warped to meet a rail: the surface passes through the rail."""
     th = np.linspace(0, 2 * np.pi, 120, endpoint=False)

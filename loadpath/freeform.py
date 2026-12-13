@@ -52,8 +52,9 @@ def _surface(d):
         raise ValueError("choose one surface type from loft, points, flat, nurbs or revolve")
     if "rmsTolerance" in d and ("points" not in d or "fair" in d or "tolerance" in d):
         raise ValueError("rmsTolerance requires a points grid and cannot be combined with fair or tolerance")
-    if "tolerance" in d and "points" not in d:
-        raise ValueError("tolerance applies only to a grid of points")
+    for key in ("tolerance", "degree", "energy"):
+        if key in d and "points" not in d:
+            raise ValueError(f"{key} applies only to a grid of points")
     if "nurbs" in d or "revolve" in d:
         if any(k in d for k in ("poles", "fair", "closed")):
             raise ValueError("exact surfaces take their controls inside nurbs or revolve.profile, without fit settings")
@@ -83,9 +84,13 @@ def _surface(d):
         if P.ndim != 3 or P.shape[2] != 3:
             raise ValueError("a patch's points are a grid: rows of [x, y, z] points, every row as long")
         poles = tuple(d.get("poles", (min(P.shape[0], 12), min(P.shape[1], 12))))
-        if "rmsTolerance" in d:
-            return S.fit_panel(P, float(d["rmsTolerance"]), poles)
-        return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)), tolerance=d.get("tolerance"))
+        rms = d.get("rmsTolerance")
+        energy = d.get("energy", "jerk" if rms is not None else "bending")
+        degree = int(d.get("degree", 3))
+        if rms is not None and energy == "jerk":
+            return S.fit_panel(P, float(rms), poles, degree=degree)
+        return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)), degree=degree,
+                             energy=energy, tolerance=d.get("tolerance"), rms_tolerance=rms)
     if "flat" in d:
         f = d["flat"]
         c = np.asarray(f["centre"], float)

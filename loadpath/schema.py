@@ -4191,9 +4191,12 @@ FREEFORM_SCHEMA = {
                     "description": "a flat rectangle (a seat, a window, a plateau to blend up to)"},
                 "poles": {"type": "array", "items": {"type": "integer", "minimum": 4}, "minItems": 2, "maxItems": 2,
                           "description": "control points [round or along u, along v]: more follows the sections closer"},
+                "degree": {"enum": [3, 5], "description": "spline degree for a points grid (default 3)"},
+                "energy": {"enum": ["bending", "jerk"], "description": "grid fairness energy (default jerk "
+                           "with rmsTolerance, bending otherwise)"},
                 "rmsTolerance": {"type": "number", "exclusiveMinimum": 0,
-                                 "description": "points grid only, exclusive with fair or tolerance. Minimize integrated squared "
-                                                "third derivatives within this RMS sample error in mm."},
+                                 "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness "
+                                                "energy within this RMS sample error in mm."},
                 "fair": {"type": "number", "minimum": 0,
                          "description": "weight of the fairness energy against the points (default 1e-6)"}},
             "x-requireOne": [["loft"], ["points"], ["flat"], ["nurbs"], ["revolve"]], "additionalProperties": False},

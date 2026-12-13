@@ -417,10 +417,24 @@
             "maxItems": 2,
             "description": "control points [round or along u, along v]: more follows the sections closer"
           },
+          "degree": {
+            "enum": [
+              3,
+              5
+            ],
+            "description": "spline degree for a points grid (default 3)"
+          },
+          "energy": {
+            "enum": [
+              "bending",
+              "jerk"
+            ],
+            "description": "grid fairness energy (default jerk with rmsTolerance, bending otherwise)"
+          },
           "rmsTolerance": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "points grid only, exclusive with fair or tolerance. Minimize integrated squared third derivatives within this RMS sample error in mm."
+            "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness energy within this RMS sample error in mm."
           },
           "fair": {
             "type": "number",

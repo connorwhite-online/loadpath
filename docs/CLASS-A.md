@@ -70,7 +70,8 @@ ripple either, while a flat that carries a crown of its own still is; each
 face reports its `extremaLimit`),
 `turn` (where: the middle extremum of the iso-curve with the most) and
 `singular` (an iso-curve whose speed collapses near a corner, a star point;
-those samples are left out of the comb numbers and the faces are counted).
+speed is compared with the median in the same parameter direction so a
+narrow strip keeps its transverse comb. Those samples at collapsed corners are left out of the comb numbers and the faces are counted).
 
 ## Grade
 
@@ -308,3 +309,44 @@ STEP writing. Inspection times include STEP reading.
 At 0.50 mm RMS all three faces pass. At `--rms 0.25` only the windshield
 passes. Each file has one face, so these grades cover face fairness alone.
 No seam between panels or other part of the vehicle is graded here.
+
+## Porsche panel comparison
+
+The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+by Karol Miklas provides the triangulated reference. The zebra sheet
+shows fitted surfaces derived from that model and is shared under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+Each panel window has a 33 × 33 grid
+of ray hits for fitting and 1,024 additional hits at cell centres for
+checking deviation. Both fits use 16 × 16 poles. The default is cubic
+with a bending penalty. The quintic fit minimizes squared third derivatives
+scaled by the panel's mean grid-line lengths, matching the default fit's
+training RMS for each panel. Lower `cvEnergy` means
+less variation in curvature along the sampled curves.
+
+![Zebra reflections on four Porsche panel interiors before and after fairing](images/benchmarks/porsche.png)
+
+The 65 × 65 comb check grades each face separately. Both doors go from
+three significant extrema to two. Exporting and reopening all eight STEP
+faces preserves the grades. These windows exclude panel edges, so this
+experiment says nothing about continuity across seams. The worst held-out
+miss rises from 0.854 to 0.928 mm. An RMS budget allows local errors.
+
+Each pair below gives default → quintic on a Xeon Platinum 8573C.
+The RMS column uses only the held-out cell centres.
+
+| Panel | Grade | cvEnergy | RMS (mm) | Fit (ms) | Check (ms) |
+|---|---|---|---|---|---|
+| Hood | A+ → A+ | 6.126 → 1.486 | 0.107 → 0.115 | 7.09 → 14.25 | 50.08 → 56.62 |
+| Roof | A+ → A+ | 5.591 → 0.143 | 0.117 → 0.138 | 9.44 → 14.63 | 42.89 → 47.39 |
+| Door −X | Fail → A+ | 208.365 → 13.217 | 0.194 → 0.229 | 8.18 → 15.59 | 48.95 → 44.95 |
+| Door +X | Fail → A+ | 205.256 → 11.085 | 0.198 → 0.229 | 6.55 → 14.06 | 43.43 → 47.30 |
+
+Reproduce with the linked file saved as `porsche.glb`. The script reports
+median wall times over seven warm runs per panel, excluding file loading,
+ray casts and rendering.
+
+```sh
+pip install -e '.[step,render]' DracoPy
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche.py porsche.glb zebra.png
+```

@@ -96,6 +96,12 @@ def test_a_quadric_is_its_own_cap():
         # BLAS, over 1e-12 on a CI runner; a cap that is not the quadric's own moves 1e-3). Bound widened
         # 1e-12 -> 1e-9 with Connor's leave, 2026-12-12
         assert r["moved"] < 1e-9 and r["jacobian"].min() > 0 and r["curvature"] < 1e-9, (m, r["moved"], r["curvature"])
+        # A millimetre patch at the far end of a car has the same poles
+        # up to translation, and the same zero added curvature.
+        o = np.array([2200., 900., 1300.])
+        Q, shifted = subdg2.cap(Xg + o, (o, np.eye(3)), c, m)
+        assert np.abs(Q - o - P).max() < 1e-9
+        assert shifted["moved"] < 1e-9 and shifted["curvature"] < 1e-9
         u = np.random.default_rng(0).random((200, 2))
         S = subdg2.evaluate(P, u[:, 0], u[:, 1])
         # the same round-off as `moved` above, read on the evaluated cap (failed on a CI runner at 1e-12,

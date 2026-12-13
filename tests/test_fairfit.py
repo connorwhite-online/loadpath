@@ -402,12 +402,38 @@ def test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface():
     assert np.isclose(report["lumpsPassed"], np.mean(power) * entry["step"] ** 2)
 
 
+def test_crease_bounded_panels_retain_their_interior_spans():
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=[10, 6, 2])
+    box, _ = box_cage(mesh, (1, 1, 1))
+    # Twist the panels so an incorrect stencil cannot hide on a plane.
+    box.V[0, 2] += 1
+    cage = subd.Cage(box.V, box.Q, sharp=box.E)
+    H = subd.Hierarchy(cage, 2)
+    f, S = ff._stencils(H.fine)
+    # Each 4 x 4 panel has four interior spans, previously none.
+    assert np.array_equal(np.bincount(H.root[f]), np.full(len(box.Q), 4))
+    # Sample every span at quarter intervals against two more rounds
+    # of Catmull-Clark subdivision with the same sharp borders.
+    fine = subd.Hierarchy(H.fine, 2)
+    B = ff._cubic(np.linspace(0, 1, 5), 0)
+    predicted = np.einsum("ui,vj,fijx->fuvx", B, B, H.fine.V[S].reshape(-1, 4, 4, 3))
+    np.testing.assert_allclose(predicted, fine.limit()[fine.G[f]], atol=1e-12, rtol=0)
+    # A coarser data grid has no interior span. Only the curvature
+    # measurement needs refining, so it agrees with level 2.
+    coarse = subd.Hierarchy(cage, 1)
+    assert ff.curvature_variation(coarse) == ff.curvature_variation(H)
+    _, _, report = ff.fair_fit(cage, mesh, sigma=0.01, wavelength=1, rounds=1, weight=0)
+    assert np.isfinite(report["curvatureVariation"]["after"]["variation"])
+
+
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
     remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
     at a star point are the only ones missing, and the energy density there is 1.2 x the rest's
     (mouse, after fairing), so the minimiser is not hiding variation in the gap. A crease takes the
-    faces within a fine ring of it (here the top rim of a remote's box cage: 84 % at level 2)."""
+    faces touching it (here the top rim of a remote's box cage)."""
     mesh, _ = g.generate("remote", "typical", 0, pitch=1.0)
     k = (14, 5, 2)
     cage, G = box_cage(mesh, k)
@@ -443,6 +469,7 @@ if __name__ == "__main__":
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,
               test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy,
               test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
+              test_crease_bounded_panels_retain_their_interior_spans,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
         t = time.time()
         f()
