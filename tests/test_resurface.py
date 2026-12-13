@@ -21,6 +21,22 @@ def test_porsche_map_samples_inside_each_triangle_in_source_order():
     np.testing.assert_allclose(errors, [16/27, 8/27], atol=1e-10)
 
 
+def test_porsche_deviation_bands_keep_the_same_scale_across_runs():
+    from loadpath.benchmarks.porsche_zebra import _deviation_bands
+
+    errors = np.array([0., .25, .5, 1., 2., 2.1, np.nan])
+    levels, colours = _deviation_bands(errors, .5)
+    np.testing.assert_allclose(levels, [.25, .5, 1., 2.])
+    assert np.isnan(colours[-1]).all()
+    assert len(np.unique(colours[:-1], axis=0)) == 5
+    np.testing.assert_array_equal(colours[0], colours[1])
+    # A single peak cannot change the rest of the colours.
+    _, fewer = _deviation_bands(errors[:5], .5)
+    np.testing.assert_array_equal(fewer, colours[:5])
+    _, scaled = _deviation_bands(errors*1000, 500.)
+    np.testing.assert_array_equal(scaled, colours)
+
+
 def test_draco_glb_instances_keep_their_transforms():
     """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
     from pathlib import Path

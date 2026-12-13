@@ -5,6 +5,8 @@ python -m loadpath.benchmarks.porsche_zebra porsche.glb out --width 1600
 
 Use --regions on both commands to compare the larger paint and glazing set.
 Add --deviation here to map the absolute error at source triangle centres.
+With --bands the scale follows the vertex RMS budget across runs, checked
+at the band boundaries and on 52,223 Porsche triangles.
 The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
@@ -252,6 +254,39 @@ def _render(mesh, materials, source, direction, width, colours=None):
     return Image.fromarray(pixels.reshape(height, width, 3))
 
 
+_COLORS = np.array([[45, 119, 174], [67, 202, 196], [239, 218, 128], [250, 141, 76], [232, 64, 89]])
+
+
+def _deviation_bands(errors, budget):
+    """Fixed intervals across runs at the same RMS budget. Grey is unmeasured."""
+    levels = budget * np.array([.5, 1., 2., 4.])
+    live = np.isfinite(errors)
+    colours = np.full((len(errors), 3), np.nan)
+    colours[live] = _COLORS[np.searchsorted(levels, errors[live])]
+    return levels, colours
+
+
+def _band_map(source, materials, direction, width, errors, report, font, title):
+    from PIL import Image, ImageDraw
+
+    levels, colours = _deviation_bands(errors, report["budgetMm"])
+    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
+    draw = ImageDraw.Draw(pic)
+    draw.text((width*.05, width*.04), "911 Carrera 4S", font=title, fill="#e6f0f5", anchor="lm")
+    draw.text((width*.95, width*.04), "TRIANGLE-CENTRE ERROR   /   mm   /   GREY OUTSIDE FIT",
+              font=font, fill="#a0d8e2", anchor="rm")
+    labels = [f"≤ {x:g}" for x in levels] + [f"> {levels[-1]:g}"]
+    y = pic.height - width*.03
+    for i, (color, label) in enumerate(zip(_COLORS, labels)):
+        x = width*(.05 + .115*i)
+        draw.rectangle((x, y-width*.007, x+width*.018, y+width*.007), fill=tuple(color))
+        draw.text((x+width*.026, y), label, font=font, fill="#e6f0f5", anchor="lm")
+    draw.text((width*.95, y), "MODEL BY KAROL MIKLAS   /   CC BY-SA 4.0",
+              font=font, fill="#90a5b6", anchor="rm")
+    return pic
+
+
 def _error_map(source, materials, direction, width, errors, report, font, title):
     from matplotlib import colormaps
     from PIL import Image, ImageDraw
@@ -293,7 +328,10 @@ def main():
     parser.add_argument("--width", type=int, default=1600)
     parser.add_argument("--regions", action="store_true", help="read a porsche_vertices --regions run")
     parser.add_argument("--deviation", action="store_true", help="render source triangle centre errors instead of stripes")
+    parser.add_argument("--bands", action="store_true", help="use fixed bands relative to the vertex RMS budget")
     args = parser.parse_args()
+    if args.bands and not args.deviation:
+        parser.error("--bands requires --deviation")
     if args.deviation and not args.regions:
         parser.error("--deviation requires --regions")
     report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
@@ -308,8 +346,10 @@ def main():
         caption = f"{len(report['fits'])} FAIRED PAINT + GLASS REGIONS   /   REST ORIGINAL"
     for view, direction in views:
         if args.deviation:
-            sheet = _error_map(source, materials, direction, width, errors, report, font, title)
-            sheet.save(args.out / f"{view}-deviation.png")
+            draw_map = _band_map if args.bands else _error_map
+            sheet = draw_map(source, materials, direction, width, errors, report, font, title)
+            suffix = "bands" if args.bands else "deviation"
+            sheet.save(args.out / f"{view}-{suffix}.png")
             continue
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
         for index, mesh in enumerate([source, fair]):

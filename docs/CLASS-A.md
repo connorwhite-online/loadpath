@@ -544,6 +544,7 @@ triangle centres, weighted by triangle area.
 | Same cuts with a 2.5 mm vertex limit | 22 | 7.43 m² | 0.462 | 1.194 | 2.244 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
+| Search folded regions with a 2.5 mm vertex limit | 30 | 9.02 m² | 0.478 | 1.245 | 2.329 |
 
 The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
 needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
@@ -611,6 +612,13 @@ The search returns triples of source patch, support and trimmed face,
 plus the rejection records. Each patch stores the input triangle indices
 in `face_attributes["source"]`. The benchmark saves these in
 `triangles.npz` for the renderer to replay without fitting again.
+
+For the last row, add `--max-deviation 2.5` to the `--wraps` fit.
+Compare the runs with `--regions --deviation --bands` on the renderer.
+This writes `front-bands.png`, `rear-bands.png` and `side-bands.png`.
+The thresholds are 0.5, 1, 2 and 4 times the vertex RMS budget in each
+run, so both maps use the same colours when the peak changes. These
+display intervals are independent of the acceptance tests.
 
 All 30 faces passed A+ individually on STEP readback. There are gaps
 at the wheel arches and lower bumpers, and the polygonal cuts remain
