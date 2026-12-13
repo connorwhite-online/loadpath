@@ -277,6 +277,7 @@ _keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 QUADS = 400            # most quads the search lays unless asked (`max_quads`): what the stages after it were seen to carry near the
 #                        pipeline's minute (2026-12-12: fair fit and patches 4 s at 40-100 quads, 215 s at 491 on the quad route)
+QUADS_DENSE = 2000     # most quads the quad_cage route splits to: at 5887 on a sealed car body the fit took 40 s and the patches 32 s
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
 
@@ -1638,19 +1639,54 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     return cage
 
 
-def _quad_route(mesh, tol, sigma, report, progress, symmetry=None):
-    """subd.quad_cage at the face count the h^4 law gives from one measured
-    fit (error ~ h^4 ~ faces^-2), star points cancelled. With a mirror
-    plane in `symmetry` the cage is laid on one half and reflected
-    (subd.mirrored_quad_cage) and its fitted control points are averaged
-    with their images, so the cage is exactly symmetric in that plane and
-    says so (`cage.mirror`, `cage.mirrors`); its star points are cancelled
-    on one side and reflected. Where the halves
-    do not close as one cage the plain cage is laid instead
+def _split(cage, mir, point, normal):
+    """`cage` with every quad split in four (one Catmull-Clark step: no
+    star point is added), and the mirror map of the new vertices (None
+    without one): each new vertex's image is the new vertex at its
+    reflection, exact because the step is linear and the cage symmetric."""
+    from scipy.spatial import cKDTree
+
+    S, Q2, _ = subd.subdivision_matrix(cage)
+    V = S @ cage.V
+    if mir is None:
+        return subd.Cage(V, Q2), None
+    R = V - 2.0 * ((V - point) @ normal)[:, None] * normal
+    d, j = cKDTree(V).query(R)
+    if d.max() > 1e-6 * float(np.linalg.norm(np.ptp(V, axis=0))):
+        raise ValueError("the split cage is not symmetric")
+    return subd.Cage(V, Q2), j
+
+
+def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None):
+    """A subd.quad_cage laid coarse, star points cancelled, then split
+    (every quad in four) until its fit carries the form.
+
+    Fresh cages are laid, each at the face count the h^4 law gives from
+    the last fit (error ~ h^4 ~ faces^-2), only while the measured error
+    falls at that law's rate: that is a smooth form not resolved yet, and
+    only a new lay can follow it. Once the error falls slower (crisp edges
+    and steps, which a smooth cage rounds by ~h: faces^-1/2, measured on a
+    sealed car body 3.74, 2.75, 1.83, 1.36 mm at 301, 444, 839, 2046
+    quads) a new lay buys star points and no form, so the cage is split
+    instead: a split adds no star point, and split cages were measured as
+    close as fresh ones of their size (1204 quads from 301: 1.85 mm with
+    30 star points; a fresh 1004: 1.88 with 66; 4816 from 301: 1.08 with
+    30; a fresh 5887: 126 star points). Splits stop at the tolerance or at
+    `max_quads` (QUADS_DENSE: the fit and the patches of more quads do not
+    fit in the minute; the report then says not converged).
+
+    With a mirror plane in `symmetry` the cage is laid on one half and
+    reflected (subd.mirrored_quad_cage), its star points cancelled on one
+    side and reflected, and its fitted control points are averaged with
+    their images, so the cage is exactly symmetric in that plane and says
+    so (`cage.mirror`, `cage.mirrors`). Where the halves do not close as
+    one cage at any density tried the plain cage is laid instead
     (report["mirrored"] False)."""
     from .subdcoarse import simplify
 
+    cap = QUADS_DENSE if max_quads is None else max_quads
     plane = next((s for s in (symmetry or []) if _get(s, "kind") == "mirror"), None)
+    pp = pn = None
     if plane is not None:
         pp, pn = np.asarray(_get(plane, "point"), float), _unit(np.asarray(_get(plane, "normal"), float))
 
@@ -1658,24 +1694,23 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None):
     n = max(24, int(mesh.area / (ext / 8.0) ** 2))          # a first guess, only to be measured
     pool = subd._samples(mesh, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
-    cage = None
-    mir = None
-    for rnd in range(4):
-        mir = None
+
+    def lay(n):
         if plane is not None:
-            for f in (1.0, 1.08, 0.93):          # a hole the plane runs through closes at a nearby density
+            for f in (1.0, 1.08, 0.93, 1.25, 1.5):          # a hole the plane runs through closes at a nearby density
                 try:
-                    c0, mir = subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True)
-                    break
+                    return subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True)
                 except ValueError:
-                    mir = None
-        if mir is None:
-            c0 = subd.quad_cage(mesh, n)
-            try:
-                V, Q, _, _ = simplify(c0.V, c0.Q)
-                c0 = subd.Cage(V, Q)
-            except Exception:
-                pass
+                    pass
+        c0 = subd.quad_cage(mesh, n)
+        try:
+            V, Q, _, _ = simplify(c0.V, c0.Q)
+            c0 = subd.Cage(V, Q)
+        except Exception:
+            pass
+        return c0, None
+
+    def fit(c0, mir):
         k = order[:4 * len(c0.Q) * 4 ** LEVEL_S]
         c0, H = subd.fit_cage(c0, mesh, level=LEVEL_S, data=(pool[0][k], pool[1][k]))
         if mir is not None:
@@ -1685,17 +1720,38 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None):
             c0.V[:] = 0.5 * (c0.V + R)
         r, b2, _ = _form_error(H, c0.V, mesh, [((0, 1, 2), (1, 1, 1))], sigma)
         D = b2[H.G].mean(axis=(1, 2))
-        e = float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
-        cage = c0
+        return c0, float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
+
+    cage = mir = None
+    last = None                     # (quads, error) of the lay before
+    splits = 0
+    for rnd in range(4):
+        c0, m0 = lay(n)
+        c0, e0 = fit(c0, m0)
         if progress:
-            progress(f"sparse cage (quad_cage route) round {rnd}: {len(c0.Q)} quads, form error {e:.3f} mm")
-        if e <= tol:
+            progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
+        if cage is not None and e0 >= e:
+            break                   # a denser lay that is no closer: keep the one before
+        slow = last is not None and len(c0.Q) > last[0] and e0 * (len(c0.Q) / last[0]) ** 2 > last[1]
+        cage, mir, e = c0, m0, e0
+        last = (len(c0.Q), e0)
+        if e <= tol or slow or n >= cap // 4:
             break
-        n = int(np.ceil(n * np.sqrt(e / tol)))
+        n = min(int(np.ceil(len(c0.Q) * np.sqrt(e / tol))), cap // 4)       # a lay leaves room for one split
+    while e > tol and 4 * len(cage.Q) <= cap:
+        try:
+            c0, m0 = _split(cage, mir, pp, pn)
+        except ValueError:
+            break
+        cage, mir = c0, m0
+        cage, e = fit(cage, mir)
+        splits += 1
+        if progress:
+            progress(f"sparse cage (quad_cage route) split {splits}: {len(cage.Q)} quads, form error {e:.3f} mm")
     cage.mirror, cage.mirrors = None, []
     if mir is not None:
         cage.mirror, cage.mirrors = mir, [{"point": pp, "normal": pn, "index": mir}]
-    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None)
+    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None, splits=splits)
     return cage
 
 

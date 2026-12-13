@@ -329,6 +329,17 @@ def test_the_quad_cage_route_is_exactly_symmetric_in_a_mirror_plane_given():
     assert np.abs(c.V[c.mirror] - c.V * [1, -1, 1]).max() < 1e-9
     assert np.abs(c.V[c.mirror == np.arange(len(c.V)), 1]).max() < 1e-12
 
+def test_a_split_adds_no_star_point_and_keeps_the_mirror():
+    import trimesh
+    from loadpath import subd
+    m = trimesh.creation.icosphere(subdivisions=5, radius=1.0)
+    m.apply_scale([40.0, 22.0, 14.0])
+    p, n = np.zeros(3), np.array([0.0, 1.0, 0.0])
+    c, mir = subd.mirrored_quad_cage(m, 120, p, n, cancel=True)
+    c2, mir2 = sc._split(c, mir, p, n)
+    assert len(c2.Q) == 4 * len(c.Q) and (c2.valence != 4).sum() == (c.valence != 4).sum()
+    assert np.abs(c2.V[mir2] - c2.V * [1, -1, 1]).max() < 1e-9 and (mir2[mir2] == np.arange(len(mir2))).all()
+
 if __name__ == "__main__":
     import time
 
