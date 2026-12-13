@@ -7,6 +7,11 @@ on:
         type: choice
         options: [all, hardware, bottles]
         default: all
+      baseline:
+        description: "Original comparison or previous hardware run"
+        type: choice
+        options: [original, previous]
+        default: original
 permissions:
   contents: read
 jobs:
@@ -31,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: d96bd62aed1f6a4673e10f47862b9821dbd412f6
+          ref: ${{ inputs.baseline == 'previous' && '395269a71eafd76f5fe59e9e2ec31703e3ce0145' || 'd96bd62aed1f6a4673e10f47862b9821dbd412f6' }}
           path: baseline
           sparse-checkout: loadpath
           persist-credentials: false
@@ -56,7 +61,10 @@ jobs:
               folder=ploopyco/adept-trackball/2ec4576a19aecee365bd91e4b1fba142079a8d20/hardware/mechanicals-btu-mod
               fetch_part adept-btu-top-v1.stl input.stl 0f4af4cecfdd3722ead51fe87993f792efbba37a
               fetch_part adept-btu-top-v1.step reference.step 6e7efbbf55d945ce527d0aabbbf157b0ba0e4e8c
-              options=(--reference reference.step)
+              # The STEP is a four-part assembly. The STL is only the
+              # largest solid. A tiny trim in the CAD loses all triangles
+              # in OCCT, so count its openings on the exact B-rep.
+              options=(--reference reference.step --largest-solid-topology)
               ;;
             dream)
               folder=modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets
@@ -66,7 +74,8 @@ jobs:
               folder=ploopyco/knob/ecfe3936857fd7d0a135246dfd3b1dbcca83795a/hardware/mechanicals
               fetch_part knob.STL input.stl dc42ef9e5c0202783f42c265a80dd5d6979f0ef1
               fetch_part knob.STEP reference.step 4b2d87e2f122d05f4e4ce12c6ac4dc5c2543d689
-              options=(--reference reference.step)
+              # The STL's axis is at (28, y, 28), the CAD's at (0, y, 0).
+              options=(--reference reference.step --reference-translation 28 0 28)
               ;;
           esac
           source_args=(input.stl)

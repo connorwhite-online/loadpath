@@ -509,6 +509,52 @@ def test_an_edge_that_ends_on_the_form_is_a_crease_that_ends_at_a_lattice_vertex
     assert rep["formError"] < got["ridge"].report["formError"], (rep["formError"], got["ridge"].report["formError"])
 
 
+def test_housing_perforated_plate_recovers_the_same_bore_in_a_rotated_frame():
+    import tempfile
+    from loadpath import classa, housingfit, step
+    from loadpath.stepedit import Model
+
+    m = trimesh.creation.annulus(2., 6., 1., sections=64)
+    m.apply_transform(trimesh.transformations.rotation_matrix(.3, [.8, .3, .2]))
+    m.apply_translation([32., 21., 6.])
+    shape, report = housingfit.recover(m, .1)
+    assert report["seats"] == 2 and report["walls"] == 8 and report["openings"] == 1
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ring.step")
+        step.write_step(shape, path, decimals=None, verify=True)
+        back = Model.read(path)
+    assert back.solids == 1 and not back.open and len(back.faces) == 10
+    assert classa.check(back.shape, samples=36, grid=36)["pass"]
+
+
+def test_housing_declines_a_faceted_torus_without_a_flat_seat():
+    from loadpath import housingfit
+
+    m = trimesh.creation.torus(major_radius=15., minor_radius=4., major_sections=20, minor_sections=12)
+    assert m.is_volume and m.euler_number == 0
+    assert housingfit.recover(m, .1) is None
+
+
+def test_housing_layout_respects_an_opening_through_tapered_walls():
+    from unittest.mock import patch
+    from loadpath import housingfit, productfit, resurface, selfx
+    from loadpath.stepedit import Model
+
+    m = trimesh.creation.annulus(2., 6., 2., sections=64)
+    m.vertices[:, :2] *= 1. + m.vertices[:, 2:] * .08
+    assert m.is_volume and m.euler_number == 0
+    with patch.object(sc, "QUADS_DENSE", 96):
+        shape, report = housingfit.recover(m, .1)
+    assert report["paired"] and report["corners"] and report["openings"] == 1
+    model = Model(shape)
+    assert model.solids == 1 and not model.open and len(model.faces) < len(m.faces)
+    result = productfit._skin(model, .01)
+    assert result.is_volume and result.euler_number == m.euler_number
+    assert not len(selfx.crossing_faces(result.vertices, result.faces, np.arange(len(result.faces))))
+    for a, b in ((m, result), (result, m)):
+        assert resurface.deviation(a, b)["rms"] < .1
+
+
 if __name__ == "__main__":
     import time
 

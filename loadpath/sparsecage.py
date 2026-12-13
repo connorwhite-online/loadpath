@@ -291,6 +291,7 @@ _keep = False         # experiments: the score fields stay in report["visited"]
 _probe = None          # experiments: called with (H, C) of every cage the search fits, its value kept in report["visited"]
 QUADS = 400            # most quads the search lays unless asked (`max_quads`): what the stages after it were seen to carry near the
 #                        pipeline's minute (2026-12-12: fair fit and patches 4 s at 40-100 quads, 215 s at 491 on the quad route)
+DRAWS = 4            # seeded lays of the quad_cage route's growing step, the closest kept (one worker each): see _quad_route
 QUADS_DENSE = 2000     # most quads the quad_cage route splits to: at 5887 on a sealed car body the fit took 40 s and the patches 32 s
 PROFILE = np.sqrt(630.0) / 16.0     # max / RMS of u^2 (1 - u)^2: the cubic spline error profile
 
@@ -1931,30 +1932,45 @@ def _layout_rank(cage, topology, error):
     return subd._genus(cage.n, cage.Q, euler) != topology, error
 
 
-def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None):
-    """A subd.quad_cage laid coarse, star points cancelled, then split
-    (every quad in four) where a split serves as well as a new lay.
+_DRAW = None        # the draw a forked worker runs (set only while _quad_route's pool is open)
+
+
+def _draw(seed):
+    return _DRAW(seed)
+
+
+def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None, draws=None):
+    """A subd.quad_cage laid coarse, star points cancelled, then grown by
+    whichever of a split (every quad in four) and a fresh lay of as many
+    quads measures closer.
+
+    Instant Meshes' lay is a function of the geometry and a seed
+    (subd._canonical), but a chaotic one: four seeds over the same sealed
+    bodies at ~2000 quads gave 1.20-1.27 mm form error p99 (concept car),
+    1.23-1.75 (Porsche Mission X), 2.09-2.78 (Tripo truck), and at ~470
+    quads 3.7-14.6 mm on the car. One draw says as much about the seed as
+    about the density, so each lay of the growing step is `draws` seeds
+    (default DRAWS, run side by side on up to that many cores), each
+    fitted and measured, the closest kept: the same mesh gives the same
+    cage on every run and machine (the count of draws does not follow
+    the cores). No rate is read from such scattered
+    lays to decide split or lay (the rule this replaces split the Porsche
+    to 3.16 mm where a fresh lay of its size gave 1.32): both are laid
+    and measured. A split adds no star point but keeps the coarse lay's
+    rounding of crisp edges; on those three bodies the best fresh lay of
+    ~2000 quads was closer than every split of a ~470-quad lay (car 1.20
+    vs 2.27-12.8, Porsche 1.23 vs 2.99-4.25, truck 2.09 vs 2.87-6.25).
 
     Fresh cages are laid first, each at the face count the h^4 law gives
     from the last fit (error ~ h^4 ~ faces^-2; at most four times the last
-    count, up to a quarter of `max_quads`). What the error then does says
-    what is left of it. Of A faces^-2 (a smooth form not resolved) and
-    B faces^-1/2 (crisp edges and steps, which a smooth cage rounds by
-    ~h) the crisp share is the larger one when the measured rate is under
-    the mean of the two, 1.25 (a sealed car body: 3.74, 2.75, 1.83, 1.36
-    mm at 301, 444, 839, 2046 quads, rate 0.5: the old loop of four law
-    steps ended at 5887 quads without reaching 0.17). There a new lay
-    buys star points and no form, so the cage is split instead: a split
-    adds no star point, and on that body split cages were as close as
-    fresh ones of their size (1204 quads from 301: 1.85 mm with 30 star
-    points; a fresh 1004: 1.88 with 66; 1776 from 444: 1.42 with 39; a
-    fresh 2046: 1.36 with 99). Where the rate is the smooth law's, or the
-    cage has not the mesh's handles (a spray bottle's grip is closed at
-    540 quads and open at 1052: split, 0.55 mm p99 at 2160 quads; laid
-    anew, 0.31 at 2607), one more cage is laid at the law's count
-    instead. Nothing goes past `max_quads` (QUADS_DENSE: the fit and the
-    patches of more quads do not fit in the minute); the report says
-    converged or not, the rate, the splits and whether the handles match.
+    count, up to a quarter of `max_quads`), then grown by the measured
+    choice while that gets closer, up to `max_quads` (QUADS_DENSE: the fit
+    and the patches of more quads do not fit in the minute). A cage
+    without the mesh's handles (a spray bottle's grip is closed at 540
+    quads and open at 1052) ranks below every cage with them
+    (`_layout_rank`), so a split never stands in for a lost handle. The
+    report says converged or not, the splits, the draws and whether the
+    handles match.
 
     With a mirror plane in `symmetry` the cage is laid on one half and
     reflected (subd.mirrored_quad_cage), its star points cancelled on one
@@ -1963,9 +1979,15 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     so (`cage.mirror`, `cage.mirrors`). Where the halves do not close as
     one cage at any density tried the plain cage is laid instead
     (report["mirrored"] False)."""
+    import os
+    import sys
+    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+
     from .subdcoarse import simplify
 
     cap = QUADS_DENSE if max_quads is None else max_quads
+    k_draws = max(1, int(DRAWS if draws is None else draws))
+    workers = max(1, min(k_draws, os.cpu_count() or 1))
     plane = next((s for s in (symmetry or []) if _get(s, "kind") == "mirror"), None)
     pp = pn = None
     if plane is not None:
@@ -1975,15 +1997,19 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     n = max(24, int(mesh.area / (ext / 8.0) ** 2))          # a first guess, only to be measured
     pool = subd._samples(mesh, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
+    topology = None
+    if mesh.is_watertight:
+        parts = mesh.body_count
+        topology = ((2 * parts - int(mesh.euler_number)) // 2, parts)
 
-    def lay(n, tries=(1.0, 1.08, 0.93, 1.25, 1.5)):
+    def lay_one(n, seed, tries):
         if plane is not None:
             for f in tries:          # a hole the plane runs through closes at a nearby density
                 try:
-                    return subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True)
-                except ValueError:
+                    return subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True, seed=seed)
+                except (ValueError, subd.CageTopologyError):
                     pass
-        c0 = subd.quad_cage(mesh, n)
+        c0 = subd.quad_cage(mesh, n, seed=seed)
         try:
             V, Q, _, _ = simplify(c0.V, c0.Q)
             c0 = subd.Cage(V, Q)
@@ -1991,9 +2017,9 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             pass
         return c0, None
 
-    def fit(c0, mir):
-        k = order[:4 * len(c0.Q) * 4 ** LEVEL_S]
-        c0, H = subd.fit_cage(c0, mesh, level=LEVEL_S, data=(pool[0][k], pool[1][k]))
+    def fit(c0, mir, level=LEVEL_S):
+        k = order[:4 * len(c0.Q) * 4 ** level]
+        c0, H = subd.fit_cage(c0, mesh, level=level, data=(pool[0][k], pool[1][k]))
         if mir is not None:
             # each control point and its image's reflection, averaged: on
             # the plane a vertex is its own image and lands on it exactly
@@ -2003,79 +2029,113 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         D = b2[H.G].mean(axis=(1, 2))
         return c0, float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
 
-    topology = None
-    if mesh.is_watertight:
-        parts = mesh.body_count
-        topology = ((2 * parts - int(mesh.euler_number)) // 2, parts)
+    def drawn(n, tries=(1.0, 1.08, 0.93, 1.25, 1.5), k_draws=1):
+        """The closest of `k_draws` seeded lays of about `n` quads, fitted:
+        (cage, mirror) with cage.error set. Where a full fit would draw
+        on the whole sample pool (4 x 4^LEVEL_S points a quad, POOL in
+        all: ~940 quads) the draws are ranked by a fit one level coarser
+        (a quarter of the points, 2-3x faster) and only the closest is
+        fitted at LEVEL_S: on the car, Porsche and truck at ~2000 quads it
+        picked the draw the full fits pick, or one 0.05 mm (4%) behind it
+        where the four were within 6%. Below that the full fits are cheap,
+        and the coarse one misranks (a Flipper hull's 50-quad lays: level
+        1 put a 2.81 mm draw ahead of a 2.42 one)."""
+        coarse = k_draws > 1 and 4 * n * 4 ** LEVEL_S > POOL
+        level = max(LEVEL_S - 1, 1) if coarse else LEVEL_S
+
+        def one(seed):
+            try:
+                c0, m0 = lay_one(n, seed, tries)
+            except subd.CageTopologyError as exc:
+                return exc
+            c0, e0 = fit(c0, m0, level)
+            c0.error = e0
+            return c0, m0
+        if k_draws == 1:
+            got = [one(0)]
+        else:
+            # Processes forked where fork is the platform's way (Linux: four
+            # draws of the car's 2000-quad lay in 9.8 s, threads 15.7, one
+            # 6.1; the star cancelling is pure Python and holds the GIL),
+            # threads elsewhere (macOS forks unsafely after its frameworks
+            # start threads)
+            global _DRAW
+            if sys.platform.startswith("linux"):
+                import multiprocessing as mp
+
+                _DRAW = one
+                try:
+                    with ProcessPoolExecutor(workers, mp_context=mp.get_context("fork")) as ex:
+                        got = list(ex.map(_draw, range(k_draws)))
+                finally:
+                    _DRAW = None
+            else:
+                with ThreadPoolExecutor(workers) as ex:
+                    got = list(ex.map(one, range(k_draws)))
+        ok = [g for g in got if not isinstance(g, Exception)]
+        if not ok:
+            raise got[0]
+        c0, m0 = min(ok, key=lambda g: _layout_rank(g[0], topology, g[0].error))
+        if level != LEVEL_S:
+            c0, c0.error = fit(c0, m0)
+        return c0, m0
+
     rank = None
     splits = 0
     cage = mir = e = None
-    hist = []                       # (quads, error) of the fresh lays kept
     asked = n
     for rnd in range(6):
         # The first guess is only measured, not worth five mirror lays.
-        proposal = lay if rnd else lambda count: lay(count, (1.0,))
+        # (drawn like the growing step's: where no denser lay keeps the
+        # handles, the first one is the cage, a Flipper hull's 62 or 50
+        # quads by which single draw came: 2.25 or 2.81 mm)
+        proposal = drawn if rnd else lambda count: drawn(count, (1.0,), k_draws=k_draws)
         c0, m0, n = _recover_layout(mesh, proposal, n, cap, report, progress)
-        c0, e0 = fit(c0, m0)
+        e0 = c0.error
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         proposed = _layout_rank(c0, topology, e0)
         if rank is not None and rank <= proposed:
-            # a denser lay that is no closer: keep the one before. Lays this coarse do not follow the form
-            # yet (a truck body's arch hollows: 8.0 mm at 212 quads, 12.1 at 486, 2.9 at 1982), so no rate
-            # is read from them and nothing is split
-            hist = []
-            break
-        if rank is not None and rank[0] != proposed[0]:
-            hist = []    # the error rate compares like topologies
+            break                   # a denser lay that is no closer: keep the one before
         cage, mir, e, asked, rank = c0, m0, e0, n, proposed
-        hist.append((len(c0.Q), e0))
         if e <= tol or n >= cap // 4:
             break
-        # the law's step, at most four times the quads (the rate is read between like cages) and room left to split
+        # the law's step, at most four times the quads and room left to grow
         n = min(int(np.ceil(len(c0.Q) * np.sqrt(e / tol))), 4 * len(c0.Q), cap // 4)
-    # the rate the error fell at between the last two lays: the crisp share of
-    # A faces^-2 + B faces^-1/2 is the larger one below the mean of the two rates
-    rate = None
-    if len(hist) > 1 and hist[-1][0] > hist[-2][0]:
-        rate = float(np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]))
-    crisp = rate is not None and rate < 0.5 * (2.0 + 0.5)
-    # a cage that closed one of the mesh's handles (a bottle's grip at 540 quads) has not resolved the form either
-    crisp = crisp and not rank[0]
-    while (e > tol or rank[0]) and not crisp and asked < cap:
-        # a smooth form not resolved yet: a new lay follows it, a split would not
-        n = min(max(int(np.ceil(len(cage.Q) * np.sqrt(e / tol))), 2 * asked), cap)
-        if not rank[0] and 2 * n < 3 * asked:
-            break                   # too small a step to tell from the lays' own scatter (1910 quads 2.54 mm, 1982 2.90)
-        c0, m0, n = _recover_layout(mesh, lay, n, cap, report, progress)
-        c0, e0 = fit(c0, m0)
+    while (e > tol or rank[0]) and asked < cap:
+        # grow: a split and a fresh lay of as many quads, the closer kept
+        # (by the count asked: Instant Meshes lays about it, 540 or 704 for 500)
+        n = min(4 * asked, cap)
+        if 2 * n < 3 * asked:
+            break                   # a step too small to tell from the draws' own scatter
+        cands = []
+        if not rank[0] and 4 * asked <= cap:
+            try:
+                c0, m0 = _split(cage, mir, pp, pn)
+                c0, e0 = fit(c0, m0)
+                cands.append((_layout_rank(c0, topology, e0), 0, c0, m0, e0, "split"))
+            except ValueError:
+                pass
+        try:
+            c0, m0, n = _recover_layout(mesh, lambda count: drawn(count, k_draws=k_draws), n, cap, report, progress)
+            cands.append((_layout_rank(c0, topology, c0.error), 1, c0, m0, c0.error, "lay"))
+        except (subd.CageTopologyError, LayoutRejected):
+            pass
+        if not cands:
+            break
+        proposed, _, c0, m0, e0, how = min(cands, key=lambda c: (c[0], c[1]))
         if progress:
-            progress(f"sparse cage (quad_cage route) lay at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
-        proposed = _layout_rank(c0, topology, e0)
+            progress(f"sparse cage (quad_cage route) {how} at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         if rank <= proposed:
-            if rank[0]:
-                # A split cannot restore a lost handle. Move to a
-                # fresh density without discarding the better fallback.
-                asked = n
-                continue
             break
         cage, mir, e, asked, rank = c0, m0, e0, n, proposed
-    while e > tol and not rank[0] and 4 * asked <= cap:         # by the count asked: Instant Meshes lays about it (540, 704 for 500)
-        try:
-            c0, m0 = _split(cage, mir, pp, pn)
-        except ValueError:
-            break
-        cage, mir, asked = c0, m0, 4 * asked
-        cage, e = fit(cage, mir)
-        splits += 1
-        if progress:
-            progress(f"sparse cage (quad_cage route) split {splits}: {len(cage.Q)} quads, form error {e:.3f} mm")
+        splits += how == "split"
     cage.mirror, cage.mirrors = None, []
     if mir is not None:
         cage.mirror, cage.mirrors = mir, [{"point": pp, "normal": pn, "index": mir}]
     same = not _layout_rank(cage, topology, e)[0] if topology is not None else None
     report.update(route="quad_cage", formError=e, converged=e <= tol and same is not False,
-                  mirrored=mir is not None, splits=splits, rate=rate, handles=same)
+                  mirrored=mir is not None, splits=splits, draws=k_draws, handles=same)
     return cage
 
 

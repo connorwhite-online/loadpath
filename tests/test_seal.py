@@ -220,6 +220,57 @@ def test_what_the_skin_leaves_outside_counts_however_far():
     assert not R.shape_gate(skin, X, 0.05, 0.1, buried)["pass"]
 
 
+def test_axial_seats_keep_a_shaft_separate_from_its_sleeve():
+    from loadpath import classa, lathefit, subd
+    from loadpath.stepedit import Model
+
+    sleeve = trimesh.creation.annulus(3., 10., height=2., sections=96)
+    pin = trimesh.creation.cylinder(radius=1.5, height=4., sections=96)
+    tol = subd.pick_tolerance(noise=0.)[0]
+    assembly = R.canonical(trimesh.util.concatenate([pin, sleeve]))
+    shape, report = lathefit.recover(assembly, tol)
+    model = Model(shape)
+    assert model.solids == 2 and model.open == 0 and report["seats"] == 4
+    assert classa.check(shape)["pass"]
+    skin, _ = subd.tessellate(shape, deflection=tol / 10)
+    assert R.deviation(assembly, skin)["p99"] < tol
+    assert R.deviation(skin, assembly)["p99"] < tol
+
+    # An overlap needs a union, not two solids in one file.
+    pin.apply_translation([3., 0., 0.])
+    assert lathefit.recover(trimesh.util.concatenate([pin, sleeve]), tol) is None
+
+
+def test_a_shoulder_keeps_its_own_step_and_the_radial_clearance():
+    from loadpath import lathefit, subd
+    from loadpath.stepedit import Model
+
+    # A prismatic shoulder and a second part inside the step clearance.
+    section = np.array([[0., 0.], [10., 0.], [10., 2.], [7., 2.], [7., 6.], [0., 6.]])
+    profile = trimesh.creation.revolve(section, sections=96)
+    ring = trimesh.creation.annulus(8., 10., height=2., sections=96)
+    ring.apply_translation([0., 0., 4.])
+    source = R.canonical(trimesh.util.concatenate([profile, ring]))
+    tol = subd.pick_tolerance(noise=0.)[0]
+    shape, report = lathefit.recover(source, tol)
+    model = Model(shape)
+    assert report["seats"] == 5 and model.solids == 2 and model.open == 0
+    skin, _ = subd.tessellate(shape, deflection=tol / 10)
+    assert R.deviation(source, skin)["p99"] < tol
+
+
+def test_variable_speed_wall_reparameterises_the_same_cubic():
+    from loadpath.lathefit import _panel
+
+    p = np.array([[0., 0.], [.1, .1], [.2, .1], [2., 0.]])
+    wall = _panel(p, None, 2., 3., np.eye(3))
+    a = np.sqrt(np.linalg.norm(p[-1]-p[-2]) / np.linalg.norm(p[1]-p[0]))
+    for t in np.linspace(0., 1., 21):
+        u = a*t / (1.-t+a*t)
+        at = np.array([(1.-u)**3, 3*u*(1.-u)**2, 3*u*u*(1.-u), u**3]) @ p
+        assert np.allclose(wall.Value(t, 0.5).Coord(), [*at, 2.5], atol=1e-12, rtol=0)
+
+
 if __name__ == "__main__":
     import time
     for k, f in list(globals().items()):

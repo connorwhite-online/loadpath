@@ -22,27 +22,73 @@ _WINDOWS = (
 )
 
 
-def panels(path, n=33):
-    """Return each panel as an (n, n, 3) grid in mm, across then along, z up."""
+def _edge_probes(mesh, lo, hi, resolution):
+    """Clip unique mesh edges to the local XY window and sample both ends and the span."""
+    vertices = np.asarray(mesh.vertices)
+    edges = np.asarray(mesh.edges)
+    # Reject edges wholly outside any slab before sorting or dividing.
+    x, y = vertices[edges, :2].transpose(1, 0, 2)
+    keep = ((np.maximum(x, y) >= lo) & (np.minimum(x, y) <= hi)).all(axis=1)
+    a, b = vertices[np.unique(np.sort(edges[keep], axis=1), axis=0)].transpose(1, 0, 2)
+    delta = b[:, :2] - a[:, :2]
+    # Parallel edges that survived overlap the slab for their entire length.
+    left = np.zeros(len(a))
+    right = np.ones(len(a))
+    for axis in (0, 1):
+        moving = delta[:, axis] != 0
+        origin = a[moving, axis]
+        t = (np.array([lo[axis], hi[axis]])[:, None] - origin) / delta[moving, axis]
+        left[moving] = np.maximum(left[moving], t.min(axis=0))
+        right[moving] = np.minimum(right[moving], t.max(axis=0))
+
+    hit = left <= right
+    length = np.linalg.norm(delta[hit] / (hi - lo), axis=1) * (right[hit] - left[hit])
+    count = np.maximum(1, np.ceil(length * resolution).astype(int))
+    edge = np.repeat(np.flatnonzero(hit), count + 1)
+    start = np.cumsum(count + 1) - count - 1
+    f = (np.arange(len(edge)) - np.repeat(start, count + 1)) / np.repeat(count, count + 1)
+    # Affine combinations preserve the original endpoints for exact deduplication.
+    t = ((1 - f) * left[edge] + f * right[edge])[:, None]
+    points = (1 - t) * a[edge] + t * b[edge]
+    points[:, :2] = np.clip(points[:, :2], lo, hi)  # roundoff at the window rim
+    return np.unique(points, axis=0)
+
+
+def _sample_panels(path, n, guards):
     import trimesh
-    from trimesh.ray.ray_triangle import RayMeshIntersector
+    from ..panel import _heights
 
     scene = trimesh.load_scene(path, process=False, skip_materials=True)
-    result = {}
+    grids, probes = {}, {}
     for name, node, width, front, rear in _WINDOWS:
         transform, key = scene.graph[node]
+        world = _up_matrix("+y") @ transform
         mesh = scene.geometry[key]
-        x, y = np.meshgrid(np.linspace(-width, width, n), np.linspace(front, rear, n), indexing="ij")
-        origins = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, mesh.bounds[1, 2] + mesh.scale)))
-        # Use the same double-precision intersection even when Embree is installed.
-        hits, rays, _ = RayMeshIntersector(mesh).intersects_location(
-            origins, np.tile([0., 0., -1.], (x.size, 1)), multiple_hits=False)
-        if len(rays) != x.size:
-            raise ValueError(f"{name}: {x.size - len(rays)} of {x.size} rays missed the panel")
-        points = np.empty_like(origins)
-        points[rays] = trimesh.transform_points(hits, _up_matrix("+y") @ transform)
-        result[name] = points.reshape(n, n, 3) * 1000
-    return result
+        lo, hi = np.array([-width, front]), np.array([width, rear])
+        xy = np.stack(np.meshgrid(*np.linspace(lo, hi, n).T, indexing="ij"), axis=-1).reshape(-1, 2)
+        hits = np.column_stack((xy, _heights(mesh, xy)))
+        grids[name] = trimesh.transform_points(hits, world).reshape(n, n, 3) * 1000
+        if guards:
+            points = _edge_probes(mesh, lo, hi, (n - 1) // 2)
+            uv = (points[:, :2] - lo) / (hi - lo)
+            probes[name] = np.column_stack((uv, trimesh.transform_points(points, world) * 1000))
+    return grids, probes
+
+
+def panels(path, n=33):
+    """Return each panel as an (n, n, 3) grid in mm, across then along, z up."""
+    return _sample_panels(path, n, False)[0]
+
+
+def guarded_panels(path, n=65):
+    """Return grids and (u, v, x, y, z) edge probes by panel. XYZ in mm, z up.
+
+    Each clipped triangle edge is sampled at most one training interval
+    apart in normalized XY. Training uses every other row and column.
+    """
+    if n < 3 or n % 2 == 0:
+        raise ValueError("guarded panels need an odd grid size of at least three")
+    return _sample_panels(path, n, True)
 
 
 def _median_ms(fn, repeats=7):
@@ -269,11 +315,14 @@ def _join_zebra(patches, grid):
     return Image.fromarray(pixels).resize((2*w, 2*h), Image.Resampling.LANCZOS)
 
 
-def benchmark_network(path, out, rms=0.25, *, peak=None):
+def benchmark_network(path, out, rms=0.25, *, peak=None, edge_peak=None):
     """Fit each panel as four independent or four jointly constrained faces.
     Same local net sizes. Independent fits each have their own RMS budget,
     joint fits spend one budget over all samples including each seam once.
     With peak, compare two joint fits with and without a pointwise limit.
+    With edge_peak, 'joint' is the peak-limited grid fit and 'bounded'
+    constrains grid and mesh edges at the tighter working limit. Extra
+    samples constrain the peak without changing the grid's RMS weight.
     """
     import json
     from pathlib import Path
@@ -283,7 +332,13 @@ def benchmark_network(path, out, rms=0.25, *, peak=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     results = {}
-    for name, grid in panels(path, n=65).items():
+    if edge_peak is not None:
+        if peak is None or not 0 < edge_peak <= peak:
+            raise ValueError("edge_peak requires a grid peak and must be positive and no larger")
+        grids, probes = guarded_panels(path)
+    else:
+        grids = panels(path, n=65)
+    for name, grid in grids.items():
         train = grid[::2, ::2]
         half = len(train) // 2
 
@@ -300,6 +355,11 @@ def benchmark_network(path, out, rms=0.25, *, peak=None):
 
         methods = ({"independent": independent, "joint": joint} if peak is None
                    else {"joint": joint, "bounded": bounded})
+        if edge_peak is not None:
+            def guarded():
+                return S.fit_panel_grid(train, rms, u_seams=[half], v_seams=[half],
+                                        max_deviation=edge_peak, peak_method="project", peak_samples=probes[name])
+            methods = {"joint": bounded, "bounded": guarded}
         fitted = {key: fn() for key, fn in methods.items()}
         times = {key: [] for key in methods}
         for trial in range(10):
@@ -327,6 +387,9 @@ def benchmark_network(path, out, rms=0.25, *, peak=None):
                 stats.update(stepGrade=q["class"], gradedEdges=counts["graded"],
                              worstStep={k: max(e[k] for e in q["edges"])
                                         for k in ("G0", "G1", "G2", "G3", "stripeKink", "combKink")})
+                if edge_peak is not None:
+                    stats["wholeGrade72"] = classa.check(whole, target="A+", grid=72)["class"]
+                    stats["stepGrade72"] = classa.check_file(file, target="A+", samples=72, grid=72)["class"]
     report = "network.json" if peak is None else "bounded.json"
     (out / report).write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     return results
@@ -339,12 +402,15 @@ if __name__ == "__main__":
     parser.add_argument("--out", default="porsche-check")
     parser.add_argument("--rms", type=float, default=.25)
     parser.add_argument("--peak", type=float, help="with --network, compare joint fits with and without this sample limit in mm")
+    parser.add_argument("--edge-peak", type=float, help="compare --peak to a grid and mesh edge limit in mm")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--joins", action="store_true", help="compare cubic G2, cubic C3 and quintic C3 joins of independently fitted halves")
     mode.add_argument("--network", action="store_true", help="compare 2 x 2 patch networks on each panel")
     args = parser.parse_args()
+    if args.edge_peak is not None and args.peak is None:
+        parser.error("--edge-peak requires --peak")
     if args.network:
-        benchmark_network(args.glb, args.out, args.rms, peak=args.peak)
+        benchmark_network(args.glb, args.out, args.rms, peak=args.peak, edge_peak=args.edge_peak)
     elif args.peak is not None:
         parser.error("--peak requires --network")
     else:

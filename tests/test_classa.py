@@ -389,6 +389,10 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         assert m["maskedSamples"][parallel] >= 16 and m["maskedSamples"][meridian] == 0, m
         assert abs(m["kmax"] - 1 / radius) < 1e-9, m
         assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
+        # The screening path has only second partials at the collapsed end.
+        face = surface.face()
+        check, = C._comb_metrics(face, 16, [face])
+        assert check == {k: m[k] for k in check}
 
 
 def test_partial_derivatives_for_deviations_and_reflections():
@@ -404,6 +408,37 @@ def test_partial_derivatives_for_deviations_and_reflections():
             assert set(part) == {k for k in full if sum(k) <= order}
             for k in part:
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
+
+
+def test_closed_face_grades_both_sides_of_its_step_seam():
+    import tempfile
+    from OCP.BRep import BRep_Tool
+    from OCP.gp import gp_Pnt
+
+    # Unroll the periodic representation and clamp both ends, keeping
+    # the same smooth geometry. Then tilt just the first tangent.
+    g = BRep_Tool.Surface_s(_tube(_ellipse(10., 10.), n=24))
+    g.SetUNotPeriodic()
+    g.Segment(*g.Bounds())
+    smooth = C.check(SU.face(g))
+    assert smooth["pass"] and smooth["counts"]["graded"] == 1, smooth
+    for j in range(1, g.NbVPoles() + 1):
+        x, y, z = g.Pole(2, j).Coord()
+        g.SetPole(2, j, gp_Pnt(x - .03, y, z))
+
+    def tangent(i, j):
+        return np.subtract(g.Pole(i, 1).Coord(), g.Pole(j, 1).Coord())
+
+    a, b = tangent(2, 1), tangent(g.NbUPoles(), g.NbUPoles() - 1)
+    angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tube.step")
+        SU.write_step(SU.face(g), path)
+        report = C.check_file(path)
+    assert not report["pass"] and report["counts"]["fail"]["G1"] == 1, report
+    assert report["counts"]["openEdges"] == 2
+    assert report["worst"]["G1"]["faces"] == [0, 0]
+    assert abs(report["worst"]["G1"]["value"] - angle) < 1e-8
 
 
 def test_a_periodic_seam_is_not_an_open_edge():
@@ -531,6 +566,11 @@ def test_comb_grid_agrees_with_individual_samples():
         pairs = e.derivs([(x, y) for x in u for y in v])
         for key in pairs:
             np.testing.assert_allclose(grid[key], pairs[key], atol=1e-10)
+        # A rectangular image tile can include both ends of a periodic axis.
+        tile = e.grid_derivs(u[::2], v, order=1)
+        for key, values in tile.items():
+            np.testing.assert_allclose(values, pairs[key].reshape(len(u), len(v), 3)[::2].reshape(-1, 3),
+                                       atol=1e-10)
 
 
 def test_a_trimmed_face_is_graded_on_what_it_keeps():
@@ -678,6 +718,44 @@ def test_g3_matches_a_numeric_plane_section():
     assert abs(dk - L["k3"][0]) < 1e-3 * abs(dk), (dk, L["k3"][0])
 
 
+def test_native_plane_and_cylinder_derivatives_match_occ():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+    tr = gp_Trsf()
+    tr.SetRotation(gp_Ax1(gp_Pnt(10, -2, 5), gp_Dir(2, 3, 7)), 1.2)
+    shape = BRepBuilderAPI_Transform(BRepPrimAPI_MakeCylinder(3, 7).Shape(), tr, False).Shape()
+    faces = C._topology(shape)[0]
+    assert len(faces) == 3
+    for f in faces:
+        fast, original = C._face_eval(f), C._AdaptorFace(f)
+        assert isinstance(fast, C._ElementaryFace)
+        uv = np.random.default_rng(0).uniform([original.umin, original.vmin],
+                                              [original.umax, original.vmax], (71, 2))
+        for order in range(4):
+            a, b = fast.derivs(uv, order=order), original.derivs(uv, order=order)
+            assert a.keys() == b.keys()
+            for key in a:
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-12, atol=1e-12)
+
+
+def test_native_narrow_annulus_gets_real_interior_comb_sections():
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
+    outside = BRepPrimAPI_MakeCylinder(10., 2.).Shape()
+    axis = gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1))
+    inside = BRepPrimAPI_MakeCylinder(axis, 9.95, 4.).Shape()
+    tube = BRepAlgoAPI_Cut(outside, inside).Shape()
+    for grid in (12, 36):
+        report = C.check(tube, grid=grid, detail=True)
+        assert report["pass"] and len(report["faceMetrics"]) == 4
+        flat = [m for m in report["faceMetrics"] if not m["kmax"]]
+        assert len(flat) == 2
+        for m in flat:
+            assert min(m["combSections"].values()) > 0 and not m["singular"]
+
+
 def test_fast_path_equals_the_slow_path_and_is_faster():
     f = lambda x, y: 0.4 * x ** 3 + 0.5 * np.sin(2 * y)
     ps = [_graph(f, i / 3, (i + 1) / 3, j / 3, (j + 1) / 3) for i in range(3) for j in range(3)]
@@ -742,7 +820,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
+         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
@@ -751,6 +829,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_candidate_comb_checks_use_the_full_closure_decision,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
+         test_native_plane_and_cylinder_derivatives_match_occ, test_native_narrow_annulus_gets_real_interior_comb_sections,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,
          test_failure_sheet_shows_comb_turns_and_disappearing_stripes]
 

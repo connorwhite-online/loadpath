@@ -7,6 +7,7 @@ sheet, a half-cylinder and PlayCanvas Carrera bodywork. All distances are
 in source units.
 """
 import numpy as np
+from numba import njit
 
 
 def _region_ids(mesh, links, min_area, mask=None):
@@ -221,7 +222,8 @@ def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
 
 
 def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None, trim_pinches=False):
-    for part, groups, _ in _panels(mesh, min_area, crease_deg, trim_spurs):
+    sheets = _sheets(mesh, min_area, crease_deg)
+    for part, groups, _ in _panels(sheets, min_area, crease_deg, trim_spurs):
         for g in groups:
             yield part.submesh([g], append=True, repair=False)
         if split_returns or extras is not None:
@@ -240,7 +242,7 @@ def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None,
                     yield _trim_pinches(patch, min_area) if trim_pinches else patch
 
 
-def _panels(mesh, min_area, crease_deg, trim_spurs):
+def _sheets(mesh, min_area, crease_deg, used=None):
     from .exterior import _weld
 
     if not np.isfinite(min_area) or min_area <= 0 or not 0 < crease_deg < 90:
@@ -248,15 +250,152 @@ def _panels(mesh, min_area, crease_deg, trim_spurs):
     if mesh.is_empty:
         return
     m = _weld(mesh.copy())
-    source = np.flatnonzero(m.area_faces > 0)
+    available = m.area_faces > 0
+    if used is not None:
+        # Texture and normal splits may duplicate vertices along an edge.
+        # Apply the exclusion after welding, before connected components
+        # and island reclamation can cross an already fitted patch.
+        locked = np.zeros(len(m.vertices), bool)
+        locked[m.faces[used]] = True
+        available &= ~locked[m.faces].any(axis=1)
+    source = np.flatnonzero(available)
+    if not len(source):
+        return
     m.update_faces(source)
     angle = np.radians(crease_deg)
     links = m.face_adjacency[m.face_adjacency_angles < angle]
+    return m, source, links
+
+
+def _panels(sheets, min_area, crease_deg, trim_spurs):
+    if sheets is None:
+        return
+    m, source, links = sheets
     for ids in _region_ids(m, links, min_area):
         part = m.submesh([ids], append=True, repair=False)
         if len(part.vertices) < 6 or len(part.faces) < 3:
             continue
-        yield part, _crowns(part, angle, min_area, trim_spurs), source[ids]
+        yield part, _crowns(part, np.radians(crease_deg), min_area, trim_spurs), source[ids]
+
+
+def _fill_remainders(sheets, fits, rejected, min_area, fit_cut):
+    """Try whole sheets left between fitted regions without moving their rims."""
+    from trimesh.graph import connected_component_labels
+
+    if not fits:
+        return
+    m, source, links = sheets
+    taken = np.concatenate([panel.face_attributes["source"] for panel, _, _ in fits])
+    busy = np.zeros(len(m.vertices), bool)
+    busy[m.faces[np.searchsorted(source, taken)]] = True
+    free = ~busy[m.faces].any(axis=1)
+    # A small island in this pass could be an already fitted panel.
+    # Cut at every incident triangle, including welded texture copies.
+    labels = connected_component_labels(links[free[links].all(axis=1)], len(free))
+    area = np.bincount(labels, weights=m.area_faces * free)
+    large = np.flatnonzero(area >= min_area)
+    for i in large[np.argsort(-area[large], kind="stable")]:
+        ids = np.flatnonzero(labels == i)
+        # Two edge components may touch at a point. Reserve vertices
+        # only when the larger component actually passes the checks.
+        if busy[m.faces[ids]].any():
+            continue
+        panel = m.submesh([ids], append=True, repair=False)
+        if len(panel.vertices) < 6:
+            continue
+        panel.face_attributes["source"] = source[ids]
+        try:
+            fit = fit_cut(panel, range(6, 11))
+        except ValueError as exc:
+            rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
+            continue
+        fit[0].metadata["remainder"] = True
+        busy[m.faces[np.searchsorted(source, fit[0].face_attributes["source"])]] = True
+        fits.append(fit)
+
+
+@njit(cache=True)
+def _cone_labels(offsets, neighbours, area, min_area, keep, trim_spurs):
+    """_trim_spurs and _region_ids on a fixed adjacency, many different masks.
+
+    The queue visits each face once per pass. Label components by the
+    lowest face index and add areas in mesh order as in _region_ids.
+    """
+    n = len(keep)
+    queue = np.empty(n, np.int64)
+    if trim_spurs:
+        # Propagate every new cut. A face with two neighbours excluded
+        # leaves the mask, whether the two cuts arrive together or apart.
+        cut = np.zeros(n, np.int8)
+        end = 0
+        for i in range(n):
+            if not keep[i]:
+                queue[end] = i
+                end += 1
+        cursor = 0
+        while cursor < end:
+            i = queue[cursor]
+            cursor += 1
+            for j in neighbours[offsets[i]:offsets[i + 1]]:
+                if keep[j]:
+                    cut[j] += 1
+                    if cut[j] == 2:
+                        keep[j] = False
+                        queue[end] = j
+                        end += 1
+
+    labels = np.full(n, -1, np.int64)
+    for islands in (False, True):
+        # First find the large kept components. Then test the connected
+        # remainder for small islands enclosed by just one component.
+        owner = np.full(n, -1, np.int64)
+        for k in range(n):
+            if labels[k] != -1 or (not islands and not keep[k]):
+                continue
+            labels[k] = k
+            queue[0] = k
+            end = 1
+            cursor = 0
+            while cursor < end:
+                i = queue[cursor]
+                cursor += 1
+                if islands and offsets[i + 1] - offsets[i] != 3:
+                    owner[k] = -2   # exposed rim
+                for j in neighbours[offsets[i]:offsets[i + 1]]:
+                    if labels[j] == -1 and (islands or keep[j]):
+                        labels[j] = k
+                        queue[end] = j
+                        end += 1
+                    elif islands and keep[j]:
+                        if owner[k] == -1:
+                            owner[k] = labels[j]
+                        elif owner[k] != labels[j]:
+                            owner[k] = -2
+        totals = np.zeros(n)
+        for i in range(n):
+            if labels[i] >= 0 and keep[i] != islands:
+                totals[labels[i]] += area[i]
+        if not islands:
+            for i in range(n):
+                if keep[i] and totals[labels[i]] < min_area:
+                    keep[i] = False
+                    labels[i] = -1
+        else:
+            for i in range(n):
+                if not keep[i]:
+                    k = labels[i]
+                    labels[i] = owner[k] if totals[k] < min_area and owner[k] >= 0 else -1
+    return labels
+
+
+def _cone_adjacency(adjacency, count):
+    # Build the undirected adjacency once for all masks. Preserve each
+    # edge separately even if duplicate faces share multiple sides.
+    a, b = adjacency.T
+    source = np.r_[a, b]
+    offsets = np.cumsum(np.r_[0, np.bincount(source, minlength=count)])
+    neighbours = np.r_[b, a][np.argsort(source, kind="stable")]
+    return offsets, neighbours
 
 
 def _cones(mesh, min_area, angles, trim_spurs, level):
@@ -283,12 +422,18 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
     # spherical cap. The next subdivision halves the angular spacing.
     views = trimesh.creation.icosphere(subdivisions=level).vertices @ frame
     limits = np.cos(np.radians(angles))
-    scores = np.empty((len(limits), len(views)))
+    if not len(limits):
+        return
+    widest = limits.min()
+    scores = np.zeros((len(limits), len(views)))
     for j, view in enumerate(views):
         dot = normals @ view
+        if dot.max() <= widest:  # no faces even in the widest cone
+            continue
         scores[:, j] = [area[dot > threshold].sum() for threshold in limits]
 
-    adj = mesh.face_adjacency
+    offsets, neighbours = _cone_adjacency(mesh.face_adjacency, len(area))
+    ids = np.arange(len(area))
     # Equal-area windows on a cylindrical band can swap order with a rigid
     # transform. Retain ties within the roundoff of summing the face areas.
     roundoff = np.finfo(float).eps * len(area) * area.sum()
@@ -307,9 +452,49 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
             if signature in seen:
                 continue
             seen.add(signature)
-            if trim_spurs:
-                keep = _trim_spurs(keep, adj)
-            yield from _region_ids(mesh, adj[keep[adj].all(axis=1)], min_area, keep)
+            labels = _cone_labels(offsets, neighbours, area, min_area, keep, trim_spurs)
+            for root in np.flatnonzero(labels == ids):
+                yield np.flatnonzero(labels == root)
+
+
+def _independent_sets(areas, i, j):
+    """Re-use exact subproblems across successive rejected fits.
+
+    Branch on a remaining window. Either discard it, or take it and
+    exclude its neighbours. Dense overlaps prune most of the tree.
+    Keep the general MILP path for ties and graphs with many states.
+    """
+    adjacent = [0] * len(areas)
+    for u, v in zip(i.tolist(), j.tolist()):
+        adjacent[u] |= 1 << v
+        adjacent[v] |= 1 << u
+    memo = {0: (0., 0)}
+
+    def solve(mask):
+        if mask in memo:
+            return memo[mask]
+        # Bound cache growth even on adversarial conflict graphs.
+        if len(memo) >= 65536:
+            return None
+        k = mask.bit_length() - 1
+        rest = mask ^ (1 << k)
+        take = solve(rest & ~adjacent[k])
+        if take is None:
+            return None
+        score = take[0] + areas[k]
+        selected = take[1] | (1 << k) if take[1] is not None else None
+        if adjacent[k] & rest:
+            skip = solve(rest)
+            if skip is None:
+                return None
+            if skip[0] > score:
+                score, selected = skip
+            elif skip[0] == score:
+                selected = None
+        memo[mask] = score, selected
+        return memo[mask]
+
+    return solve
 
 
 def _selection(mesh, groups):
@@ -324,13 +509,22 @@ def _selection(mesh, groups):
     used = sparse.csc_matrix((np.ones(indptr[-1]), np.concatenate(vertices), indptr),
                              shape=(len(mesh.vertices), len(groups)))
     i, j = sparse.triu(used.T @ used, k=1).nonzero()
-    conflicts = sparse.csr_matrix((np.ones(2*len(i)), (np.tile(np.arange(len(i)), 2), np.r_[i, j])),
-                                  shape=(len(i), len(groups)))
     areas = np.array([mesh.area_faces[g].sum() for g in groups])
+    # A branch consumes at most one stack frame per proposal.
+    solve = _independent_sets(areas.tolist(), i, j) if len(groups) <= 256 else None
+    conflicts = None
 
     def choose(active):
+        nonlocal conflicts
         if not (active[i] & active[j]).any():
             return np.flatnonzero(active)
+        if solve is not None:
+            result = solve(int.from_bytes(np.packbits(active, bitorder="little"), "little"))
+            if result is not None and result[1] is not None:
+                return np.array([k for k in range(len(areas)) if result[1] & (1 << k)], dtype=int)
+        if conflicts is None:
+            conflicts = sparse.csr_matrix((np.ones(2*len(i)), (np.tile(np.arange(len(i)), 2), np.r_[i, j])),
+                                          shape=(len(i), len(groups)))
         opt = milp(-areas, integrality=1, bounds=Bounds(0, active), constraints=LinearConstraint(conflicts, ub=1))
         if not opt.success:
             raise RuntimeError(f"could not select disjoint panel regions: {opt.message}")
@@ -339,31 +533,137 @@ def _selection(mesh, groups):
     return choose
 
 
-def _fit_region(panel, rms_tolerance, poles, max_deviation):
+def _normal_error(panel, uv, derivatives):
+    """Angle in degrees between source facets and spline normals at their centres.
+
+    The UV winding fixes the sign for the entire graph, independently of
+    STEP face orientation. An individual backward normal is still an error.
+    """
+    a, b, c = uv[panel.faces[0]]
+    x, y = b - a, c - a
+    normal = np.cross(derivatives[1, 0], derivatives[0, 1])
+    if x[0]*y[1] < x[1]*y[0]:
+        normal *= -1
+    # Derive facet normals from positions. A mesh can carry stale or
+    # artist-supplied normals that disagree with its actual winding.
+    a, b, c = panel.triangles.transpose(1, 0, 2)
+    source = np.cross(b - a, c - a)
+    sine = np.linalg.norm(np.cross(normal, source), axis=1)
+    cosine = np.einsum("ij,ij->i", normal, source)
+    if not np.all(np.hypot(sine, cosine) > 0):
+        raise ValueError("undefined panel normal")
+    return np.degrees(np.arctan2(sine, cosine))
+
+
+def _centre_angles(panel, surface, face):
+    from . import classa
+
+    uv = surface.sample_uv
+    d = classa._face_eval(face).derivs(uv[panel.faces].mean(axis=1), order=1)
+    return _normal_error(panel, uv, d)
+
+
+def _regular_trim(face, reference_turns=None):
+    from . import classa
+
+    # Check every density, without computing dimensional curvature
+    # statistics for rejected trims. Thin cuts need usable sections.
+    grids = (12, 36, 72)
+    if reference_turns is not None:
+        # Insert a midpoint between each pair of stations. Sampling
+        # exactly twice as many points would shift the original lines.
+        grids += (2 * (grids[-1] - 1) + 1,)
+    for grid in grids:
+        metrics = classa._comb_metrics(face, grid, [face])
+        if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
+            return False
+        if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:
+            return False
+        if grid >= 36 and not all(metrics[0]["combSections"].values()):
+            return False
+    return True
+
+
+def _refine_region(panel, surface, face, max_normal_deg=None):
     from . import classa, surfacing
+
+    reference_turns = classa._comb_metrics(face, 72, [face])[0]["extrema"]
+    for candidate in surfacing.scattered_refinements(panel.vertices, surface):
+        try:
+            trim = surfacing.trim_panel(candidate, panel.faces)
+        except ValueError:
+            continue
+        if max_normal_deg is not None and _centre_angles(panel, candidate, trim).max() > max_normal_deg:
+            continue
+        if _regular_trim(trim, reference_turns):
+            return panel, candidate, trim
+    return panel, surface, face
+
+
+def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method):
+    from . import surfacing
 
     for n in poles:
         try:
-            s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n), max_deviation=max_deviation)
+            s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n),
+                                              max_deviation=max_deviation, peak_method=peak_method)
         except ValueError:
             continue
         # A fold or pinched boundary is independent of the pole count.
         face = surfacing.trim_panel(s, panel.faces)
-        # Apply the full comb and singularity checks at each density
-        # without computing the dimensional rate and energy for rejected fits.
-        for grid in (12, 36, 72):
-            metrics = classa._comb_metrics(face, grid, [face])
-            if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
-                break
-            if grid >= 36 and not all(metrics[0]["combSections"].values()):
-                break
-        else:
+        if _regular_trim(face):
             return panel, s, face
     raise ValueError("no regular face met both the RMS and curvature checks")
 
 
+def _cut_normals(panel, keep, min_area, trim_spurs):
+    """Keep the largest surviving sheet and open any point contacts.
+
+    An excluded facet can sit inside an island, so never reclaim islands
+    here. Each pass removes at least one face or returns a simple rim.
+    """
+    from trimesh.graph import connected_component_labels
+
+    adj = panel.face_adjacency
+    edges = panel.edges_unique_inverse.reshape(-1, 3)
+    while True:
+        if trim_spurs:
+            keep = _trim_spurs(keep, adj)
+        labels = connected_component_labels(adj[keep[adj].all(axis=1)], len(keep))
+        area = np.bincount(labels, weights=panel.area_faces * keep)
+        if area.max() < min_area:
+            raise ValueError("normal limit leaves too little connected area")
+        keep = labels == area.argmax()
+        counts = np.bincount(edges[keep].ravel(), minlength=len(panel.edges_unique))
+        rim = panel.edges_unique[counts == 1]
+        branch = np.bincount(rim.ravel(), minlength=len(panel.vertices)) > 2
+        if not branch.any():
+            break
+        keep &= ~branch[panel.faces].any(axis=1)
+
+    cut = panel.submesh([keep], append=True, repair=False)
+    cut.face_attributes["source"] = panel.face_attributes["source"][keep]
+    return cut
+
+
+def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs, max_normal_deg):
+    # A small height error can hide a rolled edge. Refit the retained
+    # vertices so the spline, source mapping and trim use the same frame.
+    while True:
+        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method)
+        if max_normal_deg is None:
+            return fit
+        keep = _centre_angles(*fit) <= max_normal_deg
+        if keep.all():
+            return fit
+        panel = _cut_normals(panel, keep, min_area, trim_spurs)
+        n = fit[1].fit["poles"][0]
+        poles = [n] + [i for i in range(6, 11) if i != n]
+
+
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
-                      angles=(10, 15, 20, 25, 30), max_deviation=None):
+                      angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
+                      detail_areas=(), refine=False, max_normal_deg=None):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -376,21 +676,75 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     indices, including when the input had texture seams or degenerate faces.
     Grades apply to individual faces only. An optional max_deviation
     bounds the fit at each input vertex of every accepted patch.
+    With fill=True, try the remaining whole smooth sheets without
+    sharing vertices or modifying any of the earlier fits.
+    With refine=True, try to reduce peak vertex errors on the final
+    cuts. This can increase curvature variation. Keep the original
+    support if no closer fit passes all the trim and curvature checks.
+    peak_method selects the peak treatment in fit_scattered_panel.
+    max_normal_deg optionally limits the angle from each triangle normal
+    at its projected centre. Cut and refit the largest remaining sheet
+    until every sample passes. Selection uses pre-cut proposal areas.
+    The limit measures facet agreement, not inter-panel continuity.
+
+    Give decreasing positive detail_areas to fit smaller features after
+    the main sheets. Each pass excludes all triangles touching a vertex
+    used by earlier passes, even across texture seams. This leaves a
+    strip of original mesh between passes. Existing fits keep their
+    indices, control nets and trims. Each added patch records its
+    area threshold in metadata["detail_area"].
     """
+    from functools import partial
     from .surfacing import _check_peak
 
     _check_peak(max_deviation)
+    if max_normal_deg is not None and not 0 < max_normal_deg < 90:
+        raise ValueError("max_normal_deg must be between 0 and 90 degrees")
+    if peak_method not in ("backoff", "project"):
+        raise ValueError("peak_method must be 'backoff' or 'project'")
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
         raise ValueError("expected a positive RMS tolerance")
     if any(not 0 < a < 90 for a in angles):
         raise ValueError("expected cone angles between 0 and 90 degrees")
+    levels = (min_area, *detail_areas)
+    if any(not np.isfinite(b) or not 0 < b < a for a, b in zip(levels, levels[1:])):
+        raise ValueError("detail_areas must decrease from min_area and stay finite and positive")
+    used = None
     result, rejected = [], []
-    for part, base, source in _panels(mesh, min_area, crease_deg, trim_spurs):
+    for level in levels:
+        sheets = _sheets(mesh, level, crease_deg, used)
+        if sheets is None:
+            break
+        parts = _panels(sheets, level, crease_deg, trim_spurs)
+        fit_cut = partial(_fit_cut, rms_tolerance=rms_tolerance, max_deviation=max_deviation,
+                          peak_method=peak_method, min_area=level, trim_spurs=trim_spurs,
+                          max_normal_deg=max_normal_deg)
+        chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
+        if fill:
+            _fill_remainders(sheets, chosen, failed, level, fit_cut)
+        if refine:
+            chosen = [_refine_region(*fit, max_normal_deg) for fit in chosen]
+        if level != min_area:
+            for panel, _, _ in chosen:
+                panel.metadata["detail_area"] = level
+        if level != levels[-1]:
+            if used is None:
+                used = np.zeros(len(mesh.faces), bool)
+            for panel, _, _ in chosen:
+                used[panel.face_attributes["source"]] = True
+        result.extend(chosen)
+        rejected.extend(failed)
+    return result, rejected
+
+
+def _fit_regions(parts, min_area, trim_spurs, angles, fit_cut):
+    result, rejected = [], []
+    for part, base, source in parts:
         def attempt(ids, poles):
             panel = part.submesh([ids], append=True, repair=False)
             panel.face_attributes["source"] = source[ids]
             try:
-                return _fit_region(panel, rms_tolerance, poles, max_deviation)
+                return fit_cut(panel, poles)
             except ValueError as exc:
                 rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
                 return None
@@ -428,7 +782,7 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     return result, rejected
 
 
-def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10), *, max_deviation=None):
+def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff"):
     """Return a quintic support and its Class A trimmed face.
 
     If the trimmed comb ripples, try one fewer pole in both directions
@@ -438,7 +792,8 @@ def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10), *, max_deviation=None
     """
     from . import surfacing as S, turned
 
-    surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance, poles, max_deviation=max_deviation)
+    limits = dict(max_deviation=max_deviation, peak_method=peak_method)
+    surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance, poles, **limits)
     face = S.trim_panel(surface, mesh.faces)
     report = turned.grade(face, "A")
     if report["pass"]:
@@ -448,7 +803,7 @@ def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10), *, max_deviation=None
         for i in range(1, min(nu, nv) - 5):
             try:
                 candidate = S.fit_scattered_panel(mesh.vertices, rms_tolerance, (nu-i, nv-i),
-                                                  max_deviation=max_deviation)
+                                                  **limits)
                 trim = S.trim_panel(candidate, mesh.faces)
             except ValueError:
                 continue

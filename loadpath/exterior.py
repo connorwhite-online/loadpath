@@ -476,7 +476,9 @@ def _defects(m):
     """What is wrong with a triangle soup, in numbers."""
     import trimesh
     e = np.sort(m.edges, axis=1)
-    _, cnt = np.unique(e, axis=0, return_counts=True)
+    # The columns are nonnegative vertex indices. Sort one integer
+    # key per undirected edge, avoiding a structured comparison sort.
+    _, cnt = np.unique(e[:, 0] * np.int64(len(m.vertices)) + e[:, 1], return_counts=True)
     # split deep-copies metadata into every piece. A PLY can carry its
     # entire vertex and triangle buffers there, once per body on a car.
     bodies = []
@@ -624,7 +626,9 @@ def load_exterior(src, *, size: float | None = None, scale: float | None = None,
     elif src_defects is not None and m.volume < 0:
         m.invert()
     # bodies: keep the largest (debris off a generator)
-    bodies = m.split(only_watertight=False)
+    # The defects pass already split an unwrapped, single-body mesh.
+    # Rigid transforms, inversion and scaling preserve its connectivity.
+    bodies = [m] if clean and src_defects is not None and wrap != "always" else m.split(only_watertight=False)
     if len(bodies) > 1:
         # marching-cubes dust (a few cells, no volume) is not a body
         dust = (2.0 * report.get("meshed", {}).get("pitch", 0.0)) ** 3

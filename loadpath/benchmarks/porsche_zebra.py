@@ -7,8 +7,12 @@ Use --regions on both commands to compare the larger paint and glazing set.
 Add --deviation here to map the absolute error at source triangle centres.
 With --bands the scale follows the vertex RMS budget across runs, checked
 at the band boundaries and on 52,223 Porsche triangles.
+Use --normal-error with --regions to compare geometric triangle normals
+with STEP normals at the same centres in fixed angular bands.
 Add --spline-normals for a separate set of comparisons using the STEP
 derivatives at the interpolated UV of every visible fitted sample.
+The two visibility tests share the same ray batches. Checked against
+independent renders of each camera on 34 reopened Carrera faces.
 The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
@@ -62,6 +66,14 @@ def _centre_errors(points, triangles, uv, face):
     return np.linalg.norm(xyz - points[triangles].mean(axis=1), axis=1)
 
 
+def _normal_errors(points, triangles, uv, face):
+    """Use geometric normals in original GLB triangle order and winding.
+    A submesh can be stored in a different order from the source cuts."""
+    panel = trimesh.Trimesh(points, triangles, process=False)
+    d = classa._face_eval(face).derivs(uv[triangles].mean(axis=1), order=1)
+    return paneltrim._normal_error(panel, uv, d)
+
+
 def _patches(scene, out, report):
     """Recreate the source cuts, including any rejected regions, then
     pair only successful fits with the faces in the saved compound."""
@@ -88,7 +100,14 @@ def _patches(scene, out, report):
                 if node not in meshes:
                     transform, key = scene.graph[node]
                     meshes[node] = _weld(scene.geometry[key].copy().apply_transform(transform).apply_scale(1000))
-                panel = meshes[node].submesh([cuts[str(i)]], append=True, repair=False)
+                ids = cuts[str(i)]
+                mesh = meshes[node]
+                if (ids.ndim != 1 or ids.dtype.kind not in "iu" or not len(ids)
+                        or ids.min() < 0 or ids.max() >= len(mesh.faces) or len(np.unique(ids)) != len(ids)):
+                    raise ValueError(f"invalid source triangle indices for {node}")
+                ids = ids.astype(np.intp, copy=False)
+                panel = mesh.submesh([ids], append=True, repair=False)
+                panel.face_attributes["source"] = ids
                 yield f"{i+1:02} {node}", node, panel, face
         return
 
@@ -116,6 +135,17 @@ def _match(vertices, faces, panel, node):
     """Map even UV-split seam copies at the same float32 precision and
     scale used for the weld. Region extraction welds in mm, legacy in m."""
     from scipy.spatial import cKDTree
+
+    if node and "source" in panel.face_attributes:
+        # _weld and submesh reindex vertices but preserve the order of
+        # triangle corners. Verify each corner directly instead of searching
+        # the entire GLB node again for each patch.
+        ids = panel.face_attributes["source"]
+        corners = vertices[faces[ids]] * 1000
+        if not np.array_equal(corners.astype("f"), panel.triangles.astype("f")):
+            raise ValueError(f"source triangle corners disagree for {node}")
+        order = np.argsort(ids)
+        return ids[order], panel.faces[order]
 
     v, p = (vertices*1000, panel.vertices) if node else (vertices, panel.vertices/1000)
     matches = cKDTree(v.astype(np.float32)).query_ball_point(p.astype(np.float32), 0)
@@ -172,13 +202,10 @@ class _SplineNormals:
         exact = self.evaluate(f, mid, mid, approx)
         angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(exact, approx), axis=1),
                                       (exact * approx).sum(axis=1)))
-        order = np.argsort(angle)
-        p99 = np.searchsorted(np.cumsum(weights[order]), .99 * weights.sum())
-        return dict(samples=len(f), rmsDeg=float(np.sqrt(np.average(angle**2, weights=weights))),
-                    p99Deg=float(angle[order[p99]]), maxDeg=float(angle.max()))
+        return _deviation(angle, weights, "Deg")
 
 
-def _car(scene, out, report=None, spline=None, *, bands=False):
+def _car(scene, out, report=None, spline=None, *, bands=False, normal_error=False):
 
     # Honour node transforms and the GLB's original shading normals.
     vertices, normals, triangles, materials = [], [], [], []
@@ -202,6 +229,7 @@ def _car(scene, out, report=None, spline=None, *, bands=False):
     # shared with the rim. Only the selected triangles use STEP samples.
     fitted_faces = f.copy()
     errors = np.full(len(f), np.nan)
+    values = np.full(len(f), np.nan) if normal_error else errors
     claimed = np.zeros(len(f), bool)
     rows = []
     for label, node, panel, face in _patches(scene, out, report):
@@ -214,16 +242,22 @@ def _car(scene, out, report=None, spline=None, *, bands=False):
         xyz, normal, uv = _replacement(panel.vertices, face, label)
         if report:
             errors[ids] = _centre_errors(panel.vertices, mapped, uv, face)
-            if bands:
+            if normal_error:
+                values[ids] = _normal_errors(panel.vertices, mapped, uv, face)
+            if bands or normal_error:
                 # ids and mapped follow the original GLB index buffer. Use
                 # source area even for triangles hidden from every camera.
                 source_triangles = v[f[ids]] * 1000
-                peak = int(np.argmax(errors[ids]))
-                rows.append(dict(face=len(rows), node=node, triangle=int(ids[peak] - fs.start),
-                                 peakCentreMm=source_triangles[peak].mean(axis=0).tolist(),
-                                 peakMm=float(errors[ids[peak]]),
-                                 bandAreaMm2=_band_area(errors[ids], trimesh.triangles.area(source_triangles),
-                                                        report["budgetMm"])))
+                peak = int(np.argmax(values[ids]))
+                area = trimesh.triangles.area(source_triangles)
+                row = dict(face=len(rows), node=node, triangle=int(ids[peak] - fs.start),
+                           peakCentreMm=source_triangles[peak].mean(axis=0).tolist(),
+                           bandAreaMm2=_band_area(values[ids], area, report["budgetMm"], normal_error))
+                if normal_error:
+                    row.update(_deviation(values[ids], area, "Deg"))
+                else:
+                    row["peakMm"] = float(values[ids[peak]])
+                rows.append(row)
         fitted_faces[ids] = mapped + offset
         vertices.append(xyz)
         # Keep the outward side lit even if STEP parameter axes are reversed.
@@ -243,15 +277,26 @@ def _car(scene, out, report=None, spline=None, *, bands=False):
         if not all(np.isclose(value, report["validation"][key]) for key, value in measured.items()):
             raise ValueError("rendered centre errors differ from the STEP validation report")
         print(f"Coverage of selected paint and glazing: {area*1e6/report['sourceMm2']:.2%}")
-        if bands:
+        if bands or normal_error:
             totals = np.sum([r["bandAreaMm2"] for r in rows], axis=0)
             if not np.isclose(totals.sum(), report["fittedMm2"]):
                 raise ValueError("deviation band areas disagree with fitted area")
-            summary = dict(upperMm=_band_levels(report["budgetMm"]).tolist() + [None],
-                           bandAreaMm2=totals.tolist(), bandShare=(totals / totals.sum()).tolist(),
-                           peakFace=max(rows, key=lambda r: r["peakMm"])["face"], faces=rows)
-            (out / "bands.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat, errors
+            levels = _band_levels(report["budgetMm"], normal_error).tolist() + [None]
+            if normal_error:
+                angles = _deviation(values[claimed], weights, "Deg")
+                expected = report.get("normalError")
+                if expected is not None and not all(np.isclose(value, expected[k]) for k, value in angles.items()):
+                    raise ValueError("rendered normal errors differ from the STEP validation report")
+                print("Source facet to STEP normal error at triangle centres", angles)
+                summary = dict(upperDeg=levels, **angles)
+                key, filename = "maxDeg", "normal-error.json"
+            else:
+                summary = dict(upperMm=levels)
+                key, filename = "peakMm", "bands.json"
+            summary.update(bandAreaMm2=totals.tolist(), bandShare=(totals / totals.sum()).tolist(),
+                           peakFace=max(rows, key=lambda r: r[key])["face"], faces=rows)
+            (out / filename).write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat, values
 
 
 def _studio(ray, n, mat):
@@ -278,13 +323,41 @@ def _studio(ray, n, mat):
     return colors
 
 
-def _render(mesh, materials, source, direction, width, colours=None, spline=None):
-    from embreex import mesh_construction, rtcore_scene
+class _ViewMesh:
+    """Build each Embree scene once and keep its per-triangle data for all cameras."""
+
+    def __init__(self, mesh, materials, spline=None):
+        from embreex import mesh_construction, rtcore_scene
+
+        vertices, self.normals, self.faces = mesh
+        self.scene = rtcore_scene.EmbreeScene()
+        mesh_construction.TriangleMesh(self.scene, vertices.astype("f"), self.faces.astype("i"))
+        self.materials = materials
+        self.spline = spline
+
+    def shade(self, eye, ray, directions, rgb, colours):
+        hits = self.scene.run(eye, directions, output=1)
+        hit = hits["primID"] >= 0
+        if not hit.any():
+            return
+        p = hits["primID"][hit]
+        a, b = hits["u"][hit, None], hits["v"][hit, None]
+        triangles = self.faces[p]
+        i, j, k = triangles.T
+        n = _unit(self.normals[i]*(1-a-b) + self.normals[j]*a + self.normals[k]*b)
+        if colours is None:
+            if self.spline is not None:
+                n = self.spline.evaluate(triangles, a, b, n)
+            rgb[hit] = _studio(ray[hit], n, self.materials[p])
+        else:
+            grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
+            rgb[hit] = np.where(np.isnan(colours[p, :1]), grey[:, None], colours[p])
+
+
+def _render(meshes, source, direction, width, colours=None):
+    """Trace both versions with exactly the same camera rays and floor."""
     from PIL import Image
 
-    vertices, normals, faces = mesh
-    scene = rtcore_scene.EmbreeScene()
-    mesh_construction.TriangleMesh(scene, vertices.astype("f"), faces.astype("i"))
     # Frame both views on the *source* bounds so the camera never moves.
     centre = (source.max(0) + source.min(0))/2
     span = np.ptp(source, axis=0)
@@ -296,65 +369,61 @@ def _render(mesh, materials, source, direction, width, colours=None, spline=None
     scale = max(np.ptp(xy, axis=0) / [.9, .41])
     ox, oy = (xy.min(0) + xy.max(0))/2
     height = round(width*9/16)
-    pixels = np.empty((height*width, 3), np.uint8)
-    for start in range(0, len(pixels), 100000):
-        ix = np.arange(start, min(start + 100000, len(pixels)))
+    frames = [np.empty((height*width, 3), np.uint8) for _ in meshes]
+    for start in range(0, height*width, 100000):
+        ix = np.arange(start, min(start + 100000, height*width))
         u, v = (ix % width + .5)/width - .5, (ix//width + .5 - height/2)/width
         ray = _unit(-back + (ox+scale*u[:, None])*right + (oy+scale*(.025-v[:, None]))*up)
-        hits = scene.run(np.broadcast_to(eye, ray.shape).astype("f"), ray.astype("f"), output=1)
-        floor = eye + ray*((-span[1]/2 + centre[1] - eye[1])/ray[:, 1:2])
-        x, _, z = ((floor-centre)/span).T
-        shadow = np.exp(-(x/.53)**6 - (z/.51)**8)
-        rgb = [7, 10, 16] + np.exp(-3*u[:, None]**2-30*(v[:, None]-.055)**2)*[39, 48, 57]
-        rgb *= 1 - .97*shadow[:, None]
-        hit = hits["primID"] >= 0
-        if hit.any():
-            p = hits["primID"][hit]
-            a, b = hits["u"][hit, None], hits["v"][hit, None]
-            i, j, k = faces[p].T
-            n = _unit(normals[i]*(1-a-b) + normals[j]*a + normals[k]*b)
-            if colours is None:
-                if spline is not None:
-                    n = spline.evaluate(faces[p], a, b, n)
-                rgb[hit] = _studio(ray[hit], n, materials[p])
-            else:
-                grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
-                rgb[hit] = np.where(np.isnan(colours[p, :1]), grey[:, None], colours[p])
-        pixels[ix] = np.clip(rgb, 0, 255)
-    return Image.fromarray(pixels.reshape(height, width, 3))
+        eyes = np.broadcast_to(eye, ray.shape).astype("f")
+        directions = ray.astype("f")
+        distance = (-span[1]/2 + centre[1] - eye[1])/ray[:, 1]
+        x = (eye[0] + ray[:, 0]*distance - centre[0])/span[0]
+        z = (eye[2] + ray[:, 2]*distance - centre[2])/span[2]
+        shadow = np.exp(-(abs(x)/.53)**6 - (abs(z)/.51)**8)
+        floor = [7, 10, 16] + np.exp(-3*u[:, None]**2-30*(v[:, None]-.055)**2)*[39, 48, 57]
+        floor *= 1 - .97*shadow[:, None]
+        for mesh, pixels in zip(meshes, frames):
+            rgb = floor.copy()
+            mesh.shade(eyes, ray, directions, rgb, colours)
+            pixels[start:start+len(ix)] = np.clip(rgb, 0, 255)
+    return [Image.fromarray(pixels.reshape(height, width, 3)) for pixels in frames]
 
 
 _COLORS = np.array([[45, 119, 174], [67, 202, 196], [239, 218, 128], [250, 141, 76], [232, 64, 89]])
 
 
-def _band_levels(budget):
+def _band_levels(budget, normal_error=False):
+    if normal_error:
+        # Display intervals in degrees, independent of the fit's distance budget.
+        return np.array([.5, 1., 2., 5.])
     return budget * np.array([.5, 1., 2., 4.])
 
 
-def _band_area(errors, area, budget):
+def _band_area(errors, area, budget, normal_error=False):
     """Sum physical area in the same right-closed bins as the colour legend."""
-    levels = _band_levels(budget)
+    levels = _band_levels(budget, normal_error)
     return np.bincount(np.searchsorted(levels, errors), weights=area, minlength=len(levels)+1).tolist()
 
 
-def _deviation_bands(errors, budget):
+def _deviation_bands(errors, budget, normal_error=False):
     """Fixed intervals across runs at the same RMS budget. Grey is unmeasured."""
-    levels = _band_levels(budget)
+    levels = _band_levels(budget, normal_error)
     live = np.isfinite(errors)
     colours = np.full((len(errors), 3), np.nan)
     colours[live] = _COLORS[np.searchsorted(levels, errors[live])]
     return levels, colours
 
 
-def _band_map(source, materials, direction, width, errors, report, font, title):
+def _band_map(mesh, source, direction, width, errors, report, font, title, normal_error=False):
     from PIL import Image, ImageDraw
 
-    levels, colours = _deviation_bands(errors, report["budgetMm"])
-    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    levels, colours = _deviation_bands(errors, report["budgetMm"], normal_error)
+    pic, = _render([mesh], source, direction, 2*width, colours)
     pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(pic)
     draw.text((width*.05, width*.04), "911 Carrera 4S", font=title, fill="#e6f0f5", anchor="lm")
-    draw.text((width*.95, width*.04), "TRIANGLE-CENTRE ERROR   /   mm   /   GREY OUTSIDE FIT",
+    legend = "FACET TO STEP NORMAL   /   degrees" if normal_error else "TRIANGLE-CENTRE ERROR   /   mm"
+    draw.text((width*.95, width*.04), legend + "   /   GREY OUTSIDE FIT",
               font=font, fill="#a0d8e2", anchor="rm")
     labels = [f"≤ {x:g}" for x in levels] + [f"> {levels[-1]:g}"]
     y = pic.height - width*.03
@@ -367,7 +436,7 @@ def _band_map(source, materials, direction, width, errors, report, font, title):
     return pic
 
 
-def _error_map(source, materials, direction, width, errors, report, font, title):
+def _error_map(mesh, source, direction, width, errors, report, font, title):
     from matplotlib import colormaps
     from PIL import Image, ImageDraw
 
@@ -377,7 +446,7 @@ def _error_map(source, materials, direction, width, errors, report, font, title)
     live = np.isfinite(errors)
     colours = np.full((len(errors), 3), np.nan)
     colours[live] = palette(errors[live] / (maximum or 1))[:, :3] * 255
-    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    pic, = _render([mesh], source, direction, 2*width, colours)
     pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
     sheet = Image.new("RGB", (width, pic.height + round(width*.075)), "#070a10")
     sheet.paste(pic)
@@ -410,16 +479,20 @@ def main():
     parser.add_argument("--bands", action="store_true", help="use fixed bands relative to the vertex RMS budget")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--deviation", action="store_true", help="render source triangle centre errors instead of stripes")
+    mode.add_argument("--normal-error", action="store_true", help="compare geometric mesh and STEP normals in degrees")
     mode.add_argument("--spline-normals", action="store_true", help="evaluate STEP normals at visible fitted samples")
     args = parser.parse_args()
     if args.bands and not args.deviation:
         parser.error("--bands requires --deviation")
     if args.deviation and not args.regions:
         parser.error("--deviation requires --regions")
+    if args.normal_error and not args.regions:
+        parser.error("--normal-error requires --regions")
     report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
     spline = _SplineNormals() if args.spline_normals else None
     scene = trimesh.load_scene(args.model, process=False)
-    source, fair, materials, errors = _car(scene, args.out, report, spline, bands=args.bands)
+    source, fair, materials, errors = _car(scene, args.out, report, spline, bands=args.bands,
+                                          normal_error=args.normal_error)
     if spline is not None:
         metrics = spline.measure(fair)
         print("Vertex normal interpolation error at triangle centres", metrics)
@@ -432,16 +505,21 @@ def main():
     if report:
         views.append(("side", [-1., .20, .10]))
         caption = f"{len(report['fits'])} FAIRED PAINT + GLASS REGIONS   /   REST ORIGINAL"
+    meshes = [_ViewMesh(source, materials)]
+    if not (args.deviation or args.normal_error):
+        meshes.append(_ViewMesh(fair, materials, spline))
     for view, direction in views:
-        if args.deviation:
-            draw_map = _band_map if args.bands else _error_map
-            sheet = draw_map(source, materials, direction, width, errors, report, font, title)
-            suffix = "bands" if args.bands else "deviation"
+        if args.deviation or args.normal_error:
+            inputs = meshes[0], source[0], direction, width, errors, report, font, title
+            if args.bands or args.normal_error:
+                sheet = _band_map(*inputs, normal_error=args.normal_error)
+                suffix = "normal-error" if args.normal_error else "bands"
+            else:
+                sheet, suffix = _error_map(*inputs), "deviation"
             sheet.save(args.out / f"{view}-{suffix}.png")
             continue
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
-        for index, mesh in enumerate([source, fair]):
-            pic = _render(mesh, materials, source[0], direction, 2*width, spline=spline if index else None)
+        for index, pic in enumerate(_render(meshes, source[0], direction, 2*width)):
             pic = pic.resize((width, pair.height//2), Image.Resampling.LANCZOS)
             draw = ImageDraw.Draw(pic)
             label = caption if index else "SOURCE MESH"

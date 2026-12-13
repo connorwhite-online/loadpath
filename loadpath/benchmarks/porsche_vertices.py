@@ -195,16 +195,17 @@ def _trim_sheet(out, data, rows):
     plt.close(fig)
 
 
-def _deviation(distance, area):
+def _deviation(distance, area, unit="Mm"):
     order = np.argsort(distance)
     cumulative = np.cumsum(area[order])
     p99 = distance[order[np.searchsorted(cumulative, .99 * cumulative[-1])]]
-    return dict(samples=len(distance), rmsMm=float(np.sqrt(np.average(distance**2, weights=area))),
-                p99Mm=float(p99), maxMm=float(distance.max()))
+    return {"samples": len(distance), "rms" + unit: float(np.sqrt(np.average(distance**2, weights=area))),
+            "p99" + unit: float(p99), "max" + unit: float(distance.max())}
 
 
 def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=False, split_returns=False,
-                 recover=False, trim_pinches=False, max_deviation=None):
+                 recover=False, trim_pinches=False, max_deviation=None, peak_method="backoff", fill=False,
+                 detail_areas=(), refine=False, max_normal_deg=None):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -213,8 +214,15 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     from OCP.TopoDS import TopoDS_Compound
     from .. import paneltrim, step, turned
 
+    detail_areas = tuple(detail_areas)
+    if (fill or refine) and not wraps:
+        raise ValueError("fill and refine require a wrapped panel search")
     if sum((wraps, split_returns, recover)) > 1:
         raise ValueError("choose one panel extraction method")
+    if max_normal_deg is not None and not wraps:
+        raise ValueError("max_normal_deg requires the wrap search")
+    if detail_areas and not wraps:
+        raise ValueError("detail areas require the wrap search")
     start = perf_counter()
     scene = trimesh.load_scene(source, process=False, skip_materials=True)
     # Body paint and glazing only. Exclude the duplicate coat, ground and cabin.
@@ -226,12 +234,16 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         meshes[name] = scene.geometry[key].copy().apply_transform(transform).apply_scale(1000)
     loaded = perf_counter()
     source_area = sum(m.area for m in meshes.values())
+    limits = dict(max_deviation=max_deviation, peak_method=peak_method)
     regions, extra, rejected = [], [], []
     for name, mesh in meshes.items():
         if wraps:
             chosen, failed = paneltrim.fit_panel_regions(mesh, min_area, rms, trim_spurs=trim_spurs,
-                                                      max_deviation=max_deviation)
-            regions.extend((name, p, s, f) for p, s, f in chosen)
+                                                        detail_areas=detail_areas, fill=fill, refine=refine,
+                                                        max_normal_deg=max_normal_deg, **limits)
+            for p, s, f in chosen:
+                destination = extra if p.metadata.get("remainder") or "detail_area" in p.metadata else regions
+                destination.append((name, p, s, f))
             rejected.extend(dict(node=name, areaMm2=r["area"], centreMm=r["centre"], reason=r["reason"])
                             for r in failed)
             continue
@@ -242,6 +254,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
             primary = paneltrim.panel_regions(mesh, min_area, trim_spurs=trim_spurs, split_returns=split_returns,
                                              trim_pinches=trim_pinches)
         regions.extend((name, p, None, None) for p in primary)
+    if detail_areas:
+        extra.sort(key=lambda row: -row[1].metadata.get("detail_area", min_area))
     split = perf_counter()
     shape = TopoDS_Compound()
     builder = BRep_Builder()
@@ -250,15 +264,17 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     # Append recovered sheets after every original to preserve STEP face IDs.
     for index, (name, panel, surface, face) in enumerate(regions + extra):
         row = dict(node=name, recovered=index >= len(regions), areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
+        if "detail_area" in panel.metadata:
+            row["detailAreaMm2"] = panel.metadata["detail_area"]
         if "area_before_pinch_trim" in panel.metadata:
             row["pinchTrim"] = dict(removedFaces=panel.metadata["pinch_faces_removed"],
                                     removedMm2=panel.metadata["area_before_pinch_trim"] - row["areaMm2"])
         if surface is None:
             try:
                 if split_returns or recover:
-                    surface, face = paneltrim.fit_trimmed_panel(panel, rms, max_deviation=max_deviation)
+                    surface, face = paneltrim.fit_trimmed_panel(panel, rms, **limits)
                 else:
-                    surface = S.fit_scattered_panel(panel.vertices, rms, max_deviation=max_deviation)
+                    surface = S.fit_scattered_panel(panel.vertices, rms, **limits)
                     face = S.trim_panel(surface, panel.faces)
             except ValueError as exc:
                 rejected.append(dict(row, reason=str(exc)))
@@ -290,7 +306,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     if len(faces) != len(fitted):
         raise RuntimeError("face count changed on readback")
     written = perf_counter()
-    rows, errors, areas = [], [], []
+    rows, errors, areas, angles = [], [], [], []
     for face, (panel, params, row) in zip(faces, fitted):
         grade = turned.grade(face, "A")
         if grade["counts"]["openEdges"] != row["fit"]["edges"] or "wiggle" not in grade["worst"]:
@@ -300,7 +316,12 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         uv = params[panel.faces].mean(axis=1)
         if not classa._inside(face, uv).all():
             raise RuntimeError("source triangle centre outside the reopened trim")
-        delta = classa._face_eval(face).derivs(uv, order=0)[0, 0] - panel.triangles_center
+        d = classa._face_eval(face).derivs(uv, order=1)
+        delta = d[0, 0] - panel.triangles_center
+        angle = paneltrim._normal_error(panel, params, d)
+        if max_normal_deg is not None and angle.max() > max_normal_deg:
+            raise RuntimeError("reopened STEP exceeds the source normal limit")
+        angles.append(angle)
         # UV is linear in the principal plane. A tangential offset means
         # the imported face or its parameterisation does not match this panel.
         if not np.allclose(delta @ frame[:2].T, 0, atol=1e-6):
@@ -310,7 +331,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         errors.append(np.linalg.norm(delta, axis=1))
         areas.append(panel.area_faces)
         rows.append(dict(row, grade=grade["class"], extrema=grade["worst"]["wiggle"]["value"],
-                         validation=_deviation(errors[-1], areas[-1])))
+                         validation=_deviation(errors[-1], areas[-1]),
+                         normalError=_deviation(angle, areas[-1], "Deg")))
     end = perf_counter()
     stages = dict(load=loaded-start)
     if wraps:
@@ -318,11 +340,14 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     else:
         stages.update(segment=split-loaded, fitTrim=built-split)
     stages.update(step=written-built, validate=end-written)
-    return dict(trimSpurs=trim_spurs, wraps=wraps, splitReturns=split_returns, recover=recover,
+    return dict(trimSpurs=trim_spurs, wraps=wraps, fill=fill, refine=refine, splitReturns=split_returns, recover=recover,
+                detailAreasMm2=list(detail_areas), peakMethod=peak_method,
                 trimPinches=trim_pinches, sourceMm2=float(source_area), maxDeviationMm=max_deviation,
                 nodes={k: float(v.area) for k, v in meshes.items()},
                 fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
                 validation=_deviation(np.concatenate(errors), np.concatenate(areas)),
+                maxNormalDeg=max_normal_deg,
+                normalError=_deviation(np.concatenate(angles), np.concatenate(areas), "Deg"),
                 seconds=end-start, stages=stages,
                 rejected=rejected, fits=rows)
 
@@ -337,17 +362,35 @@ def main():
     parser.add_argument("--regions", action="store_true", help="fit connected paint and glazing with their trims")
     search = parser.add_mutually_exclusive_group()
     search.add_argument("--wraps", action="store_true", help="also search folded paint regions with local views")
+    parser.add_argument("--fill", action="store_true", help="fit whole remaining sheets after --wraps")
+    parser.add_argument("--refine", action="store_true", help="reduce vertex peaks on selected --wraps trims")
     parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
     search.add_argument("--recover", action="store_true", help="fit local crowns on unused wraparound regions")
     search.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")
     parser.add_argument("--trim-pinches", action="store_true", help="open point contacts on split return rims")
     parser.add_argument("--max-deviation", type=float, help="also cap error at every fit vertex in mm (--regions)")
+    parser.add_argument("--max-normal-deg", type=float,
+                        help="bound the fitted normal angle from each source facet at its centre (--wraps)")
+    parser.add_argument("--peak-method", choices=("backoff", "project"), default="backoff",
+                        help="how to enforce --max-deviation on individual vertices")
     parser.add_argument("--min-area", type=float, default=100000., help="minimum trimmed panel area in mm²")
+    parser.add_argument("--detail-areas", type=float, nargs="+", default=(),
+                        help="decreasing areas in mm² for additional passes over unused triangles (--wraps)")
     args = parser.parse_args()
     if args.repeats < 1 or not np.isfinite(args.rms) or args.rms <= 0:
         parser.error("repeats and RMS must be positive")
     if args.wraps:
         args.regions = True
+    if args.fill and not args.wraps:
+        parser.error("--fill requires --wraps")
+    if args.refine and not args.wraps:
+        parser.error("--refine requires --wraps")
+    if args.detail_areas and not args.wraps:
+        parser.error("--detail-areas requires --wraps")
+    if args.max_normal_deg is not None and (not args.wraps or not 0 < args.max_normal_deg < 90):
+        parser.error("--max-normal-deg requires --wraps and a limit between 0 and 90 degrees")
+    if args.peak_method == "project" and args.max_deviation is None:
+        parser.error("--peak-method project requires --max-deviation")
     if args.keep_spurs and not args.regions:
         parser.error("--keep-spurs requires --regions")
     if args.recover and not args.regions:
@@ -363,8 +406,10 @@ def main():
     if args.regions:
         params = args.source, args.out, args.rms, args.min_area, not args.keep_spurs
         images = [] if args.zebra else None
-        search_options = dict(wraps=args.wraps, split_returns=args.split_returns, recover=args.recover,
-                              trim_pinches=args.trim_pinches, max_deviation=args.max_deviation)
+        search_options = dict(wraps=args.wraps, detail_areas=args.detail_areas, peak_method=args.peak_method,
+                              split_returns=args.split_returns, recover=args.recover,
+                              trim_pinches=args.trim_pinches, max_deviation=args.max_deviation, fill=args.fill,
+                              refine=args.refine, max_normal_deg=args.max_normal_deg)
         report = body_regions(*params, images=images, **search_options)
         runs = [body_regions(*params, **search_options) for _ in range(args.repeats)]
         ms = float(np.median([r["seconds"] for r in runs])) * 1000

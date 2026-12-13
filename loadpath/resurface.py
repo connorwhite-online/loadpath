@@ -519,6 +519,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     the quality's "pass"), "quality" (the Class-A check), "fit", "cage",
     "stages" (seconds each), "seconds", "withinTime", "seal" (None, or
     what sealing the input did, see below).
+    With the automatic defaults a closed CAD mesh can fit directly
+    from its measured parting planes, sections or openings. Its original
+    triangles are checked against the fit in both directions. Explicit
+    seal, marks, a body extraction or a symmetry override use the cage.
     `seal`: an input that is not one closed skin of genus 0 (overlapping closed parts: a generated
     figure; panels and parts with gaps, a cabin behind glass: a car's mesh) is sealed first by
     envelope.seal_mesh and the skin is what is resurfaced: the union of its closed parts, with a ball
@@ -556,6 +560,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
     source = mesh if source is None else canonical(source)
+    # A measured section can carry openings or separate shells that a
+    # union or a sparse cage would lose. Keep edits on their usual route.
+    if (seal == "auto" and seal_pitch is None and not body and not lines and not sharpen
+            and isinstance(symmetry, str) and symmetry == "auto" and find_lines and families and g2):
+        from . import productfit
+        direct = productfit.recover(source, out, tolerance, target, check, progress)
+        if direct is not None:
+            if heatmap:
+                from .benchmarks.resurface_bench import heatmap as draw
+                draw(direct["surface"], source, str(heatmap))
+            sec = round(time.time() - t0, 2)
+            return dict(direct, seconds=sec, withinTime=bool(sec <= TIME_GATE))
     do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
 
     def intake(lim):
