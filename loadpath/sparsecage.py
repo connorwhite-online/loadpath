@@ -701,7 +701,7 @@ def _plateau(mesh, a, side, tol):
     return float(got[k] / max(w.sum(), 1e-300)), float(got[k]), mask, float(hs[k] + tol) * side
 
 
-def _layout(mesh, G, tol, lines, min_len, axis=None):
+def _layout(mesh, G, tol, lines, min_len, axis=None, sigma=None):
     """The cube laid on the mesh (frame coordinates), symmetric under the
     group: the loop axis a, the eight corners, the twelve edge curves
     (uniform in the loop parameter), the knots every lattice must keep
@@ -742,15 +742,21 @@ def _layout(mesh, G, tol, lines, min_len, axis=None):
         else:
             p = gauss[s]
         corners[s] = subd._closest(mesh, p[None], edge)[0][0]
-    # the eight are one set under the group: where the images of the support points do not agree (a
-    # form with pockets: a support point is the extreme of a flat-topped height, and a millimetre of
-    # asymmetry moves it across the pocket), their average is not on the form, and edge curves laid
+    # the eight are one set under the group. Where the images of the support points do not agree (a
+    # form with pockets: a support point is the extreme of a height with a flat top, and a millimetre
+    # of asymmetry moves it across a pocket), their average is not on the form, and edge curves cut
     # between corners that are not each other's images average to curves off the form (a generated
-    # truck body: the cube's edges 4 to 17 mm off its skin, no face map could be laid). Then the
-    # corners are the averages set back on the form, before the curves are cut
+    # truck body: the corners' average 15 mm off its skin, the cube's edges 4 to 17 mm off, a cage of
+    # 64 quads 4.3 mm RMS from the form; seated: edges 0.5 to 1.7 mm off, 160 quads at 2.5). Lumps
+    # move the support points too (the bench: averages up to 3.0 mm off at 0.76 mm of lumps), so the
+    # test is the shape gate's: an average further off than a result may be, (20/3) tau, is no corner
+    # of this form (bench: 3.8 tau at most, twelve meshes; the truck: over 100). Then the corners are
+    # the averages set back on the form, before the curves are cut
+    from .resurface import shape_limit
     avg = {s: np.mean([_matrix(g).T @ corners[_corner_image(g, s)] for g in G], axis=0) for s in signs}
     seat = {s: subd._closest(mesh, avg[s][None], edge)[0][0] for s in signs}
-    if len(G) > 1 and max(float(np.linalg.norm(avg[s] - seat[s])) for s in signs) > min_len:
+    seated = len(G) > 1 and max(float(np.linalg.norm(avg[s] - seat[s])) for s in signs) > shape_limit() * float(np.hypot(sigma or 0.0, tol))
+    if seated:
         corners = seat
     edges = [(k, sb, sc) for k in range(3) for sb in (-1, 1) for sc in (-1, 1)]
 
@@ -883,7 +889,7 @@ def _layout(mesh, G, tol, lines, min_len, axis=None):
         sh2[e] = any_sharp if any_sharp.any() else False
     return dict(axis=a, corners=c2, curves=cv2, edge_sharp=sh2, unaligned=unaligned, knots=T, knot_crease=crease_T,
                 knot_line={round(float(mean[k]), 9): lines[k[1]][0] for k in keep if k[0] == "line"},
-                caps=[sd for sd in (-1, 1) if cap[sd]])
+                caps=[sd for sd in (-1, 1) if cap[sd]], seated=bool(seated))
 
 
 def _along_line(L, p1, p2, n=CURVE):
@@ -1427,7 +1433,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     step = float(np.median(mf.edges_unique_length))
     fl = _line_points(lines, A, o, step)
     min_len = 0.5 * shortest_span(step, tol)
-    lay = _layout(mf, G, tol, fl, min_len, 2 if any(_get(s, "kind") == "axis" for s in symmetry or []) else None)
+    lay = _layout(mf, G, tol, fl, min_len, 2 if any(_get(s, "kind") == "axis" for s in symmetry or []) else None, sigma)
     curves, edge_sharp, unaligned, axis = lay["curves"], lay["edge_sharp"], lay["unaligned"], lay["axis"]
     lengths = [float(np.mean([np.linalg.norm(np.diff(curves[e], axis=0), axis=1).sum()
                               for e in curves if e[0] == a])) for a in range(3)]
@@ -1819,7 +1825,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                       creaseLines=round(float(sum(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() for P, k, _ in fl if k == "crease")), 1))
     report.update(route="box", knots=[np.round(k, 6).tolist() for k in box.t], sigma=sg, formError=mean,
                   worstFace=worst, facesOver=failing, converged=not failing, unaligned=unaligned,
-                  creaseEdges=int(cage.crease.sum()), loopAxis=A[axis].tolist(), flats=lay['caps'], frame=A.tolist(), origin=o.tolist(), group=len(G))
+                  creaseEdges=int(cage.crease.sum()), cornersSeated=lay["seated"], loopAxis=A[axis].tolist(), flats=lay['caps'], frame=A.tolist(), origin=o.tolist(), group=len(G))
     return cage
 
 

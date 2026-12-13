@@ -357,6 +357,53 @@ def test_a_split_adds_no_star_point_and_keeps_the_mirror():
     assert len(c2.Q) == 4 * len(c.Q) and (c2.valence != 4).sum() == (c.valence != 4).sum()
     assert np.abs(c2.V[mir2] - c2.V * [1, -1, 1]).max() < 1e-9 and (mir2[mir2] == np.arange(len(mir2))).all()
 
+def _cut_box(pitch=1.0, depth=3.0):
+    """A crisp form whose edges end on it: a 100 x 60 x 30 box rounded by 8 mm, each long top edge cut by a
+    flat 3 mm deep. A cut has two sharp 45 degree edges (one on the side at z = 6.07, one on the top at
+    |y| = 21.07) that run 84 mm and end on the rounded corners. Returns the mesh and the four edges."""
+    from loadpath.benchmarks.generated import _march
+
+    lo = np.array([-54.0, -34.0, -19.0]) + np.array([0.123, 0.217, 0.331]) * pitch       # no grid node on a face
+    X, Y, Z = np.meshgrid(*[np.arange(lo[i], -lo[i] + 2 * pitch, pitch) for i in range(3)], indexing="ij")
+    q = np.stack([np.abs(X) - 42.0, np.abs(Y) - 22.0, np.abs(Z) - 7.0], -1)
+    box = np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - 8.0
+    d = (22.0 + 7.0) / np.sqrt(2.0) + 8.0 - depth
+    m = _march(np.maximum(box, (np.abs(Y) + Z) / np.sqrt(2.0) - d), lo, pitch)
+    x = np.linspace(-40.0, 40.0, 81)
+    lines = [np.stack([x, np.full(81, sy * yy), np.full(81, zz)], 1)
+             for sy in (-1, 1) for yy, zz in ((30.0, d * np.sqrt(2.0) - 30.0), (d * np.sqrt(2.0) - 15.0, 15.0))]
+    return m, lines
+
+
+def test_an_edge_that_ends_on_the_form_is_a_crease_that_ends_at_a_lattice_vertex():
+    from scipy.spatial import cKDTree
+
+    m, lines = _cut_box()
+    syms = [dict(kind="mirror", point=(0, 0, 0), normal=n) for n in ((1, 0, 0), (0, 1, 0))]
+    got = {}
+    for kind in ("crease", "ridge"):
+        got[kind] = sc.sparse_cage(m, 0.1, symmetry=syms, lines=[dict(points=P, closed=False, kind=kind) for P in lines],
+                                   max_quads=200)
+    cage, rep = got["crease"], got["crease"].report
+    # the faces' maps are laid for the lines' sake, and every line has a loop on it
+    assert rep["route"] == "box" and rep["charts"] == "crease lines to carry", rep.get("charts")
+    assert rep["carried"] == [0, 1, 2, 3] and rep["unaligned"] == [], (rep["carried"], rep["unaligned"])
+    # creases along the lines only, each ending inside a face at a vertex (a dart), none met by another
+    sh = cage.sharpness
+    assert cage.crease.sum() >= 4 and (sh == 1).sum() >= 4 and not (sh > 2).any(), (int(cage.crease.sum()), np.bincount(sh))
+    on = np.unique(cage.sharp)
+    off = cKDTree(np.concatenate(lines)).query(cage.V[on])[0]
+    assert off.max() < 2.0 * float(np.median(m.edges_unique_length)), off.max()         # on the edge, to the mesh's own edges
+    assert np.abs(cage.V[on, 0]).max() < 40.0 + 1e-6                                   # and never past its end
+    # as symmetric as the cage's points
+    pairs = {tuple(sorted(e)) for e in cage.sharp.tolist()}
+    for pl in cage.mirrors:
+        assert {tuple(sorted(e)) for e in pl["index"][cage.sharp].tolist()} == pairs
+    # the same search with the lines taken smooth misses the form by more
+    assert got["ridge"].report.get("charts") is None and not got["ridge"].crease.any()
+    assert rep["formError"] < got["ridge"].report["formError"], (rep["formError"], got["ridge"].report["formError"])
+
+
 if __name__ == "__main__":
     import time
 
