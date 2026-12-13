@@ -2031,12 +2031,17 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
 
     def drawn(n, tries=(1.0, 1.08, 0.93, 1.25, 1.5), k_draws=1):
         """The closest of `k_draws` seeded lays of about `n` quads, fitted:
-        (cage, mirror) with cage.error set. The draws are ranked by a fit
-        one level coarser (a quarter of the points, 2-3x faster) and only
-        the closest is fitted at LEVEL_S: on the car, Porsche and truck at
-        ~2000 quads it picked the draw the full fits pick, or one 0.05 mm
-        (4%) behind it where the four were within 6%."""
-        level = LEVEL_S if k_draws == 1 else max(LEVEL_S - 1, 1)
+        (cage, mirror) with cage.error set. Where a full fit would draw
+        on the whole sample pool (4 x 4^LEVEL_S points a quad, POOL in
+        all: ~940 quads) the draws are ranked by a fit one level coarser
+        (a quarter of the points, 2-3x faster) and only the closest is
+        fitted at LEVEL_S: on the car, Porsche and truck at ~2000 quads it
+        picked the draw the full fits pick, or one 0.05 mm (4%) behind it
+        where the four were within 6%. Below that the full fits are cheap,
+        and the coarse one misranks (a Flipper hull's 50-quad lays: level
+        1 put a 2.81 mm draw ahead of a 2.42 one)."""
+        coarse = k_draws > 1 and 4 * n * 4 ** LEVEL_S > POOL
+        level = max(LEVEL_S - 1, 1) if coarse else LEVEL_S
 
         def one(seed):
             try:
@@ -2081,7 +2086,10 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     asked = n
     for rnd in range(6):
         # The first guess is only measured, not worth five mirror lays.
-        proposal = drawn if rnd else lambda count: drawn(count, (1.0,))
+        # (drawn like the growing step's: where no denser lay keeps the
+        # handles, the first one is the cage, a Flipper hull's 62 or 50
+        # quads by which single draw came: 2.25 or 2.81 mm)
+        proposal = drawn if rnd else lambda count: drawn(count, (1.0,), k_draws=k_draws)
         c0, m0, n = _recover_layout(mesh, proposal, n, cap, report, progress)
         e0 = c0.error
         if progress:
