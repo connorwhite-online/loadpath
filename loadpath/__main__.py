@@ -1034,6 +1034,11 @@ def main(argv=None):
                          "kept, and a skin that loses the source's shape is refused before any fitting (exit 2, the "
                          "reason in the JSON). --seal: seal and fit regardless (car panels with gaps). --no-seal: "
                          "never (an open mesh is then wrapped as before)")
+    rs.add_argument("--body", action="store_true",
+                    help="the mesh is one fused skin of a body with things attached (a generated car with wheels, roof "
+                         "rack and mirrors): resurface the BODY alone. Parts thinner than the body that leave it at a "
+                         "re-entrant root are found on its solid (no size is given), reported in the JSON's \"parts\" "
+                         "and left out of the surface and of its shape gate")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "
@@ -2670,7 +2675,7 @@ def _resurface(args):
     try:
         rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
                              heatmap=args.heatmap, sharpen=args.sharpen,
-                             view_lines=args.marks, image=args.image, seal=args.seal)
+                             view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
