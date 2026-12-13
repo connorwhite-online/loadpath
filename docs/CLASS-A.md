@@ -387,6 +387,49 @@ frame in mm. The front and rear comparisons interpolate the reopened STEP
 positions and normals on the source triangles. The rest of the car keeps
 its original geometry. The grades cover individual faces only.
 
+### Extracting panels from an assembly
+
+For a mesh with multiple panels, `paneltrim.panel_regions` first separates
+sharp edges. A rounded lip can turn back on itself even when each triangle
+turns less than 10°. To find those lips, the extractor compares triangle
+normals with an area-weighted quadratic fit. It recovers small islands of
+triangles surrounded by one panel, preserving actual openings.
+
+```python
+from loadpath import paneltrim, surfacing as S
+
+for patch in paneltrim.panel_regions(mesh, min_area=100_000):
+    surface = S.fit_scattered_panel(patch.vertices, rms_tolerance=0.5)
+    face = S.trim_panel(surface, patch.faces)
+```
+
+Choose the minimum area in squared mesh units. A region can still fold in
+projection or exceed the RMS budget. The Carrera benchmark records rejected
+fits and measures coverage against the full area of seven paint and glass
+nodes, including the bumpers and folded returns. It excludes the duplicate
+coat, ground, cabin and wheels.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --regions --zebra --repeats 3
+```
+
+The default cut removes triangles with two sides against the return.
+Use `--keep-spurs` to compare the original cut. With the 0.1 m² cutoff
+and a 0.5 mm RMS height budget at fitted vertices, both runs retained the
+door handle openings. Errors below compare the reopened STEP with source
+triangle centres, weighted by triangle area.
+
+| Cut | Open faces | Source area fitted (of 12.84 m²) | RMS mm | p99 mm | Max mm |
+|---|---:|---:|---:|---:|---:|
+| Default | 16 | 6.26 m² | 0.476 | 1.196 | 1.956 |
+| Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
+
+`panels.step` contains separate open faces in world mm, Y up.
+`trims.png` shows their analytical reflections at independent scales.
+`trimmed.json` reports individual grades, errors and median warm timings
+from GLB import through STEP readback and inspection, excluding rendering.
+There are no shared edges to grade for continuity across panels.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

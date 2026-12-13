@@ -3,8 +3,9 @@
 python -m loadpath.benchmarks.porsche_vertices porsche.glb out
 Reference: https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb
 
-Grade the support rectangle and the trimmed fair face after STEP import. Neither the source's
-folded returns nor continuity to adjacent panels is part of this check.
+By default compare the support rectangles and trimmed fair faces for four
+panels after STEP import. With --regions, extract all large shallow regions
+of the paint and glazing. Neither mode measures joins between panels.
 """
 import argparse
 import json
@@ -111,6 +112,10 @@ def _stripes(path, frame):
     from ..step import read_step
 
     face, = classa._topology(read_step(path))[0]
+    return _reflections(face, frame)
+
+
+def _reflections(face, frame):
     ev = classa._face_eval(face)
     u = np.linspace(ev.umin, ev.umax, 1200)
     v = np.linspace(ev.vmin, ev.vmax, 600)
@@ -163,6 +168,121 @@ def zebra_sheet(out, meshes, rows):
     plt.close(fig)
 
 
+def _trim_sheet(out, data, rows):
+    """Each trim in its principal plane, with the exact STEP derivatives."""
+    import matplotlib.pyplot as plt
+    from matplotlib.path import Path as Clip
+
+    n = (len(data) + 3) // 4
+    fig, axes = plt.subplots(n, 4, figsize=(16, 3*n + 1.5), squeeze=False, facecolor="#f2f5f4")
+    fig.subplots_adjust(left=.025, right=.975, top=1 - .95/(3*n+1.5), bottom=.55/(3*n+1.5), hspace=.4)
+    fig.text(.03, 1 - .45/(3*n+1.5), "911 Carrera 4S    /    Trimmed STEP faces", size=19, weight="bold")
+    for ax in axes.flat:
+        ax.axis("off")
+    for i, (ax, (face, panel, uv, frame), row) in enumerate(zip(axes.flat, data, rows)):
+        rings, _ = S._panel_loops(uv, panel.faces)
+        span = np.ptp(panel.vertices @ frame[:2].T, axis=0)
+        clip = Clip.make_compound_path(*(Clip(np.vstack((r, r[0])) * span, closed=True) for r in rings))
+        img = ax.imshow(_reflections(face, frame), extent=[0, span[0], 0, span[1]],
+                        origin="lower", cmap="gray", vmin=-1.2, vmax=1, interpolation="lanczos")
+        img.set_clip_path(clip, ax.transData)
+        ax.set_title(f"{i+1:02}    /    {row['grade']}    /    {row['areaMm2']/1e6:.3f} m²", fontsize=11)
+        ax.text(.5, -.07, f"p99   {row['validation']['p99Mm']:.2f} mm", transform=ax.transAxes,
+                ha="center", va="top", size=10, color="#006f71")
+    fig.text(.03, .16/(3*n+1.5), "Independent face scales   ·   Area-weighted error at source triangle centres"
+             "   ·   Model by Karol Miklas, CC BY-SA 4.0", fontsize=10)
+    fig.savefig(out / "trims.png", dpi=150)
+    plt.close(fig)
+
+
+def _deviation(distance, area):
+    order = np.argsort(distance)
+    cumulative = np.cumsum(area[order])
+    p99 = distance[order[np.searchsorted(cumulative, .99 * cumulative[-1])]]
+    return dict(samples=len(distance), rmsMm=float(np.sqrt(np.average(distance**2, weights=area))),
+                p99Mm=float(p99), maxMm=float(distance.max()))
+
+
+def body_regions(source, out, rms, min_area, trim_spurs, images=None):
+    """Fit all large shallow regions of the paint and glazing, in world mm.
+    Check between fit vertices at every source triangle centroid, weighted by
+    triangle area. Keep failures in the report and the full area denominator.
+    """
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+    from .. import paneltrim, step, turned
+
+    start = perf_counter()
+    scene = trimesh.load_scene(source, process=False, skip_materials=True)
+    # Body paint and glazing only. Exclude the duplicate coat, ground and cabin.
+    nodes = ("boot.008_0", "boot.005_0", "boot.002_0", "boot.001_0",
+             "boot.004_0", "windshield_0", "window_rear_0")
+    meshes = {}
+    for name in nodes:
+        transform, key = scene.graph[name]
+        meshes[name] = scene.geometry[key].copy().apply_transform(transform).apply_scale(1000)
+    loaded = perf_counter()
+    source_area = sum(m.area for m in meshes.values())
+    regions = [(name, p) for name, m in meshes.items()
+               for p in paneltrim.panel_regions(m, min_area, trim_spurs=trim_spurs)]
+    split = perf_counter()
+    shape = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(shape)
+    fitted, rejected = [], []
+    for name, panel in regions:
+        row = dict(node=name, areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
+        try:
+            surface = S.fit_scattered_panel(panel.vertices, rms)
+            face = S.trim_panel(surface, panel.faces)
+        except ValueError as exc:
+            rejected.append(dict(row, reason=str(exc)))
+            continue
+        builder.Add(shape, face)
+        edges = np.count_nonzero(np.bincount(panel.edges_unique_inverse) == 1)
+        fit = dict(surface.fit, edges=int(edges), holes=int(1-panel.euler_number))
+        fitted.append((panel, surface.sample_uv, dict(row, fit=fit)))
+    if not fitted:
+        raise ValueError(f"No panels fitted: {rejected}")
+    built = perf_counter()
+    saved = step.write_step(shape, str(out / "panels.step"), pcurves=True, decimals=None,
+                            verify=True, keep_readback=True)
+    if not saved["readBackValid"]:
+        raise RuntimeError("invalid panel STEP on readback")
+    faces = classa._topology(saved["readBackShape"])[0]
+    if len(faces) != len(fitted):
+        raise RuntimeError("face count changed on readback")
+    written = perf_counter()
+    rows, errors, areas = [], [], []
+    for face, (panel, params, row) in zip(faces, fitted):
+        grade = turned.grade(face, "A")
+        if grade["counts"]["openEdges"] != row["fit"]["edges"] or "wiggle" not in grade["worst"]:
+            raise RuntimeError("lost trim edges or insufficient grading samples")
+        frame = np.linalg.svd(panel.vertices - panel.vertices.mean(axis=0), full_matrices=False)[2]
+        frame[2] = np.cross(frame[0], frame[1])
+        uv = params[panel.faces].mean(axis=1)
+        if not classa._inside(face, uv).all():
+            raise RuntimeError("source triangle centre outside the reopened trim")
+        delta = classa._face_eval(face).derivs(uv)[0, 0] - panel.triangles_center
+        # UV is linear in the principal plane. A tangential offset means
+        # the imported face or its parameterisation does not match this panel.
+        if not np.allclose(delta @ frame[:2].T, 0, atol=1e-6):
+            raise RuntimeError("source and STEP parameter frames disagree")
+        if images is not None:
+            images.append((face, panel, params, frame))
+        errors.append(np.linalg.norm(delta, axis=1))
+        areas.append(panel.area_faces)
+        rows.append(dict(row, grade=grade["class"], extrema=grade["worst"]["wiggle"]["value"],
+                         validation=_deviation(errors[-1], areas[-1])))
+    end = perf_counter()
+    times = np.diff([start, loaded, split, built, written, end]).tolist()
+    return dict(trimSpurs=trim_spurs, sourceMm2=float(source_area), nodes={k: float(v.area) for k, v in meshes.items()},
+                fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
+                validation=_deviation(np.concatenate(errors), np.concatenate(areas)),
+                seconds=end-start, stages=dict(zip(("load", "segment", "fitTrim", "step", "validate"), times)),
+                rejected=rejected, fits=rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source")
@@ -170,8 +290,28 @@ def main():
     parser.add_argument("--rms", type=float, default=0.5)
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--zebra", action="store_true", help="render both fits using the render extra")
+    parser.add_argument("--regions", action="store_true", help="fit connected paint and glazing with their trims")
+    parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
+    parser.add_argument("--min-area", type=float, default=100000., help="minimum trimmed panel area in mm²")
     args = parser.parse_args()
+    if args.repeats < 1 or not np.isfinite(args.rms) or args.rms <= 0:
+        parser.error("repeats and RMS must be positive")
+    if args.keep_spurs and not args.regions:
+        parser.error("--keep-spurs requires --regions")
     args.out.mkdir(exist_ok=True, parents=True)
+    if args.regions:
+        params = args.source, args.out, args.rms, args.min_area, not args.keep_spurs
+        images = [] if args.zebra else None
+        report = body_regions(*params, images=images)
+        runs = [body_regions(*params) for _ in range(args.repeats)]
+        ms = float(np.median([r["seconds"] for r in runs])) * 1000
+        stages = {k: float(np.median([r["stages"][k] for r in runs])) * 1000 for k in report["stages"]}
+        report.update(warmMedianMs=ms, warmStageMedianMs=stages, repeats=args.repeats)
+        if images:
+            _trim_sheet(args.out, images, report["fits"])
+        (args.out / "trimmed.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(len(report["fits"]), "faces", report["validation"], round(ms), "ms")
+        return
     start = perf_counter()
     scene = trimesh.load_scene(args.source, process=False, skip_materials=True)
     meshes = dict(panel_meshes(scene))

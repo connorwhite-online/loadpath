@@ -52,6 +52,61 @@ def test_panel_mesh_reused_across_instances():
         np.testing.assert_allclose(mesh.bounds, scene.bounds)
 
 
+def _panel_sheet(x, z, rows, omit=()):
+    import trimesh
+
+    cols = len(x)
+    points = [(a, y, h) for y in range(rows) for a, h in zip(x, z)]
+    faces = []
+    for j in range(rows-1):
+        for i in range(cols-1):
+            if (i, j) in omit:
+                continue
+            k = j*cols + i
+            faces.extend([[k, k+1, k+cols], [k+1, k+cols+1, k+cols]])
+    return trimesh.Trimesh(points, faces, process=False)
+
+
+def test_panel_regions_keep_openings_but_reclaim_interior_islands():
+    """A star of steep triangles inside a smooth sheet is different from a hole."""
+    from loadpath import paneltrim
+
+    m = _panel_sheet(np.arange(12), np.zeros(12), 9, omit=[(10, 7), (2, 2)])
+    m.vertices[4*12 + 7, 2] = .3
+    assert np.max(m.face_adjacency_angles) > np.deg2rad(10)
+    m.remove_unreferenced_vertices()
+    p, = paneltrim.panel_regions(m, min_area=10.)
+    assert p.euler_number == 0 and p.is_winding_consistent
+    assert len(p.faces) == len(m.faces) and abs(p.area - m.area) < 1e-8
+
+
+def test_panel_regions_stop_at_gradual_return():
+    """Each step of the lip is below the crease angle. The lip as a whole turns 85 degrees."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.arange(5, 90, 5))
+    x = np.r_[np.arange(21), 20 + .1*np.cumsum(np.cos(angle))]
+    z = np.r_[np.zeros(21), .1*np.cumsum(np.sin(angle))]
+    m = _panel_sheet(x, z, 8)
+    assert np.max(m.face_adjacency_angles) < np.deg2rad(10)
+    p, = paneltrim.panel_regions(m, min_area=.01)
+    assert 20*7 <= p.area < m.area
+    assert p.face_normals[:, 2].min() > np.cos(np.deg2rad(20))
+
+    # A raised corner in the first row of the lip leaves a sawtooth.
+    # Removing it must shorten the cut without taking the flat sheet.
+    m.vertices[3*len(x)+21, 2] += .05
+    raw, = paneltrim.panel_regions(m, min_area=10., trim_spurs=False)
+    clean, = paneltrim.panel_regions(m, min_area=10.)
+
+    def perimeter(sheet):
+        inv = sheet.edges_unique_inverse
+        return sheet.edges_unique_length[np.bincount(inv) == 1].sum()
+
+    assert 20*7 <= clean.area < raw.area
+    assert perimeter(clean) < perimeter(raw)
+
+
 def test_panel_step_first_hit_and_readback():
     """Two skins in the same view. Looking from opposite sides must switch sheets."""
     from pathlib import Path
