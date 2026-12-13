@@ -240,6 +240,25 @@ def test_panel_grid_preserves_third_derivatives_on_unequal_patches():
         assert report["counts"]["graded"] == 4 and report["pass"], report
 
 
+def test_panel_grid_symmetric_knots_keep_asymmetric_data():
+    """Compare all parity blocks to a full solve, and all nine nets to OCC."""
+    from unittest.mock import patch
+    x, y = np.meshgrid(np.linspace(-1, 1, 37), np.linspace(-1, 1, 37), indexing="ij")
+    points = np.stack([50*x, 100*y, x*y + np.sin(3*x + y + .2) + 5*x**3], axis=-1)
+    cuts = [12, 24]
+    args = dict(poles=(7, 8), u_seams=cuts, v_seams=cuts)
+    whole, rows = S.fit_panel_grid(points, .05, **args)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        reference, _ = S.fit_panel_grid(points, .05, **args)
+    np.testing.assert_allclose(whole.poles, reference.poles, atol=1e-7, rtol=0)
+    extra = np.repeat(np.asarray(cuts) / 36, 3)
+    occ = whole.insert_knots(u=extra, v=extra)
+    for i, row in enumerate(rows):
+        for j, surface in enumerate(row):
+            expected = occ.poles[6*i:6*i+7, 7*j:7*j+8]
+            np.testing.assert_allclose(surface.poles, expected, atol=1e-11, rtol=0)
+
+
 def test_panel_grid_seams_and_budget():
     x, y = np.meshgrid(np.arange(26.), np.arange(12.), indexing="ij")
     X = np.stack([x, y, np.sin(x)], axis=-1)

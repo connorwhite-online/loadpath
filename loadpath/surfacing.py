@@ -1289,16 +1289,71 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv)
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
-    net = whole.insert_knots(u=np.repeat(u[1:-1], 3), v=np.repeat(v[1:-1], 3))
+    from scipy.interpolate import BSpline
+    if hasattr(BSpline, "insert_knot"):  # SciPy >= 1.13
+        # Each pole row is a single vector-valued spline coefficient.
+        # Insert in both directions without a round trip through CAD.
+        net = whole.poles
+        for cuts, knots in ((u, ku), (v, kv)):
+            if len(cuts) > 2:
+                spline = BSpline(knots, net, 5)
+                for t in cuts[1:-1]:
+                    spline = spline.insert_knot(t, 3)
+                net = spline.c
+            net = net.swapaxes(0, 1)
+    else:
+        net = whole.insert_knots(u=np.repeat(u[1:-1], 3), v=np.repeat(v[1:-1], 3)).poles
     nu, nv = poles
     patches = []
     for i in range(len(u) - 1):
         row = []
         for j in range(len(v) - 1):
             a, b = i * (nu - 1), j * (nv - 1)
-            row.append(Surface(net.poles[a:a+nu, b:b+nv].copy(), 5, 5))
+            row.append(Surface(net[a:a+nu, b:b+nv].copy(), 5, 5))
         patches.append(row)
     return whole, patches
+
+
+@lru_cache(maxsize=4)
+def _quintic_blocks(ku, kv):
+    """Even and odd pole combinations for two reflection-symmetric knot vectors.
+
+    Reversal preserves each derivative Gram matrix (both derivatives
+    acquire the same sign). Uniform samples have the same symmetry, so
+    even and odd modes are orthogonal in both forms. Keep all four
+    tensor blocks: no symmetry is imposed on the measured panel.
+    Only the layout is cached, never the data or its physical lengths.
+    """
+    def axis(knots):
+        n = len(knots) - 6
+        grams = [_gram(n, 5, False, a, a, np.asarray(knots)).toarray() for a in range(4)]
+        eye = np.eye(n)
+        for Q in ((eye + eye[::-1])[:, :(n+1)//2], (eye - eye[::-1])[:, :n//2]):
+            yield Q, [Q.T @ G @ Q for G in grams]
+
+    from itertools import product
+    return [(U, V, np.kron(U, V), {(a, 3-a): np.kron(Gu[a], Gv[3-a]) for a in range(4)})
+            for (U, Gu), (V, Gv) in product(axis(ku), axis(kv))]
+
+
+def _quintic_modes(Bu, Bv, lengths, ku, kv):
+    from scipy.linalg import eigh
+
+    A, B = Bu.T @ Bu, Bv.T @ Bv
+    if any(k is None or np.max(abs(k + k[::-1] - 1)) > np.finfo(float).eps for k in (ku, kv)):
+        E = _energy(len(A), len(B), 5, 5, False, False, "jerk", *lengths, dense=True, knots=(ku, kv))
+        return eigh(E, np.kron(A, B))
+
+    weights = list(_energy_terms("jerk", *lengths))
+    values, modes = [], []
+    for U, V, Q, terms in _quintic_blocks(tuple(ku), tuple(kv)):
+        E = sum(c * terms[a, b] for a, b, c in weights)
+        w, M = eigh(E, np.kron(U.T @ A @ U, V.T @ B @ V))
+        values.append(w)
+        modes.append(Q @ M)
+    w = np.concatenate(values)
+    order = np.argsort(w)
+    return w[order], np.hstack(modes)[:, order]
 
 
 def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
@@ -1308,7 +1363,6 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
     the aspect ratio. Small nets use a dense eigensolve.
     Checked against a sampled quadratic crown and noisy panel in test_surfacing.
     """
-    from scipy.linalg import eigh
     from scipy.optimize import brentq
 
     degree = 5
@@ -1329,7 +1383,16 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
         t = np.linspace(0, 1, m)
         if knots is None:
             return basis(n, degree, False, t), _greville(n, degree)
-        return _axis_basis(knots, degree, False, t), np.convolve(knots[1:-1], np.ones(degree) / degree, "valid")
+        key = ("panel", degree, m, knots.tobytes())
+        if key in _BASIS_CACHE:
+            return _BASIS_CACHE[key]
+        B = _axis_basis(knots, degree, False, t)
+        g = np.convolve(knots[1:-1], np.ones(degree) / degree, "valid")
+        if B.nbytes <= _BASIS_CACHE_MAX_ENTRY:
+            if len(_BASIS_CACHE) > 256:
+                _BASIS_CACHE.clear()
+            _BASIS_CACHE[key] = B, g
+        return B, g
 
     Bu, gu = axis(nu, mu, ku)
     Bv, gv = axis(nv, mv, kv)
@@ -1344,10 +1407,9 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
                      maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
         return s
 
-    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths, dense=True, knots=(ku, kv))
     # In modes orthonormal on the samples, the penalty is diagonal.
     # The six quadratic modes (1, u, v, uu, uv, vv) cost exactly zero.
-    w, V = eigh(E, np.kron(Bu.T @ Bu, Bv.T @ Bv))
+    w, V = _quintic_modes(Bu, Bv, lengths, ku, kv)
     w[:6] = 0
     if w[6] <= 0:
         raise ValueError("ill-conditioned panel basis")
