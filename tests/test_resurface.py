@@ -1176,6 +1176,68 @@ raise SystemExit(__main__._resurface(args))
     assert json.loads(output)["ok"] is True
 
 
+def test_direct_assembly_measures_the_written_step_and_refuses_vanishing_clearance():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import productfit
+    from loadpath.stepedit import Model
+
+    def assembly(gap):
+        a = trimesh.creation.box([10., 10., 2.])
+        b = trimesh.creation.box([10., 8., 3.])
+        b.apply_translation([10. + gap, 0., 0.])
+        return trimesh.util.concatenate([a, b])
+
+    # A cylinder through each measured midsection fits these tapers
+    # inside the p99 limit, but fails the actual RMS error budget.
+    frustum = trimesh.creation.revolve([[0, 0], [2.5, 0], [1.5, 4], [0, 4]], sections=96)
+    tapers = trimesh.util.concatenate([frustum, frustum.copy().apply_translation([10., 0., 0.])])
+    assert productfit.recover(tapers, None, None, "A", True, None) is None
+    close = assembly(.005)
+    for angle in [0., 5.]:
+        close.apply_transform(trimesh.transformations.rotation_matrix(np.deg2rad(angle), [0, 0, 1]))
+        assert productfit.recover(close, None, None, "A", True, None) is None
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "parts.step"
+        m = assembly(1.)
+        r = R.resurface(m, out=path)
+        assert r["inspection"]["basis"] == "step" and r["quality"]["pass"]
+        assert r["cage"]["route"] == "axial_sections" and r["shapeGate"]["pass"]
+        assert r["fit"]["components"] == Model.read(path).solids == 2
+        before = path.read_bytes()
+        # A trial with good topology in the wrong frame must never
+        # replace the last accepted output.
+        m.apply_translation([0., 0., 10.])
+        with patch.object(productfit, "_layout", return_value=(r["shape"], r["patches"])):
+            assert productfit.recover(m, path, None, "A", True, None) is None
+        assert path.read_bytes() == before
+
+
+def test_obround_chamfer_blends_to_both_rails():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from scipy.interpolate import BPoly
+    from loadpath import classa, obroundfit, surfacing
+
+    quarter = obroundfit._quarter()
+    samples = BPoly(quarter[:, None, :], [0., 1.])(np.linspace(0., 1., 2001))
+    assert np.max(np.abs(np.linalg.norm(samples, axis=1)-1.)) < .0015
+
+    def loop(radius):
+        t = np.linspace(-np.pi/2, np.pi/2, 33)
+        arc = np.column_stack([7.+radius*np.cos(t), radius*np.sin(t)])
+        return np.vstack([arc, -arc])[:, ::-1]
+
+    base, top = loop(3.), np.roll(loop(2.5)[::-1], 6, axis=0)
+    rim, sides = obroundfit.cap_faces(base, top, 0., 1., 1.5, .1)
+    solid = surfacing.sew_solid(sides + [BRepBuilderAPI_MakeFace(rim, True).Face()], tol=1e-6)
+    grade = classa.check(solid, target="A+", grid=36, samples=36)
+    assert grade["pass"] and grade["counts"]["singularFaces"] == 0
+    base[8, 1] += 1.
+    assert obroundfit.cap_faces(base, top, 0., 1., 1.5, .1) is None
+
+
 def test_a_marked_line_is_taken_as_given():
     ln = R.marked_lines([{"points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]], "kind": "crease"}])[0]
     assert ln.kind == "crease" and not ln.closed and ln.confidence == 1.0
