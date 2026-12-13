@@ -301,13 +301,20 @@ def shape_limit(share=SHAPE_SHARE):
 def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     """Samples of the source's outer surface for `shape_gate`, and the
     share of the source's samples left out (`buried`). Not sealed
-    (`skin` None): all of it. Sealed: the samples within the probe's
-    radius of the skin. Deeper in, no ball of that radius resting on the
-    skin reaches a point (a cabin behind the glass, an engine bay), and no
+    (`skin` None): all of it. Sealed: the samples outside the skin, and
+    those under it within the probe's radius (`probe`: the seal's
+    "reach", the ball's radius or, for a union of closed parts sealed
+    with no ball, the pitch the skin was marched at). Deeper in, no ball
+    of that radius resting on the skin reaches a point (a cabin behind
+    the glass, an engine bay, the end of an arm inside the body), and no
     surface of the skin is meant to carry it; a gap the ball bridged lies
     within its radius, so what the seal swallowed (a figure's arms under
-    an 8 mm probe) still counts against the result. Assumed: the skin
-    encloses the source, which the envelope makes so."""
+    an 8 mm probe) still counts against the result, and so does anything
+    the skin left outside (a fin thinner than its grid), however far. A
+    sample is outside when the skin's winding number there is under a
+    half (libigl; without it, when it lies on the outward side of its
+    closest triangle, which misreads samples whose closest point is on a
+    crease: 128 of a figure's 30,000, all deep in its neck)."""
     import trimesh
 
     from . import subd
@@ -316,8 +323,14 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     X = np.asarray(trimesh.sample.sample_surface(src, int(n), seed=seed)[0], float)
     if skin is None or not probe:
         return X, 0.0
-    d = np.linalg.norm(X - subd._closest(skin, X, subd._edge_for(skin))[0], axis=1)
-    reach = d <= float(probe)
+    q, nrm = subd._closest(skin, X, subd._edge_for(skin))[:2]
+    d = np.linalg.norm(X - q, axis=1)
+    try:
+        import igl
+        out = np.asarray(igl.fast_winding_number(np.asarray(skin.vertices, float), np.asarray(skin.faces, np.int64), X)) < 0.5
+    except ImportError:
+        out = np.einsum("ij,ij->i", X - q, nrm) > 0
+    reach = (d <= float(probe)) | out
     return X[reach], float(1.0 - reach.mean())
 
 
@@ -414,6 +427,25 @@ def _route_entry(rep, gate, quads):
                 shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
 
 
+class SealLost(ValueError):
+    """The seal alone lost the source's shape, so nothing was fitted. `report`: resurface's "seal" dict
+    (probe, genus, tried, gate)."""
+
+    def __init__(self, report):
+        self.report = report
+        g = report["gate"]
+        ball = (f"the ball that loses least of it is {report['probe']:g} mm" if report["probe"]
+                else "its closed parts were united with no ball")
+        tried = "; ".join(f"{c['probe']:g} mm: " + ("nothing enclosed" if c["euler"] is None else
+                          f"genus {(2 - c['euler']) // 2}, p99 {c['lostP99']} mm") for c in report["tried"])
+        super().__init__(
+            f"seal: closing this mesh loses its shape, so nothing was fitted. {report['parts']} parts, {report['closedParts']} of them "
+            f"closed; {ball} (pitch {report['pitch']:g} mm), and the skin that leaves has {g['lostP99']:g} mm of the source "
+            f"missing at the 99th percentile ({g['lostShare']:.1%} of it past the bound): {g['ratio']:g} x the noise "
+            f"{g['noise']:g} mm against a limit of {g['limit']:g}. Probes tried: {tried}. Close the open sheets in the mesh "
+            "(the gap that needs that ball), or pass seal=True (--seal) to fit this skin as it is.")
+
+
 def canonical(mesh):
     """The same mesh with its vertices and faces in an order that depends
     on the geometry alone: vertices sorted by (x, y, z), each triangle
@@ -439,7 +471,7 @@ def canonical(mesh):
 
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
-              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto"):
+              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
@@ -452,12 +484,21 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     the quality's "pass"), "quality" (the Class-A check), "fit", "cage",
     "stages" (seconds each), "seconds", "withinTime", "seal" (None, or
     what sealing the input did, see below).
-    `seal`: an input that is not one closed skin of genus 0 (panels and parts with gaps, a cabin behind
-    glass: a car's mesh) is sealed first by envelope.envelope_mesh, the skin a ball rolled round the
-    outside cannot enter, and the skin is what is resurfaced. "auto": when the mesh is not watertight, has
-    more than one shell or an Euler number other than 2; True: always; False: never. "seal" in the result:
-    {probe (mm), closed, seconds, pitch, faces, buried, toSource: the output's distance to the input's own
-    triangles, rms / p99 / max in mm: the gaps the skin bridged count in it}."""
+    `seal`: an input that is not one closed skin of genus 0 (overlapping closed parts: a generated
+    figure; panels and parts with gaps, a cabin behind glass: a car's mesh) is sealed first by
+    envelope.seal_mesh and the skin is what is resurfaced: the union of its closed parts, with a ball
+    rolled round the outside only where sheets are open, as small as closes them, handles kept (the cage
+    follows the genus). "auto": when the mesh is not watertight, has more than one shell or an Euler
+    number other than 2; a seal that by itself loses the source's shape (`shape_gate` on the sealed skin,
+    read as soon as the symmetry gives the noise, before any line, cage or fit) stops the run with
+    `SealLost`, which says which ball closes the mesh and how far that leaves the skin from the source.
+    True: always seal, and fit that skin whatever the gate says of it (the result then fails the shape
+    gate at the end). False: never. "seal" in the result: {probe (mm; 0: no ball), closed, kept (the
+    seal's own verdict at the tolerance floor), genus, parts, closedParts, seconds, pitch, faces, buried,
+    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), tried,
+    gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
+    the output's distance to the input's own triangles, rms / p99 / max in mm: the gaps the skin bridged
+    count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent)."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -469,31 +510,65 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             progress(f"{name}: {stages[name]} s")
 
     mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
-    sealed, source = None, mesh
-    if seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2)):
-        from .envelope import envelope_mesh
+    source = mesh
+    do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
+
+    def intake(lim):
+        """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
+        what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
+        m, sealed = source, None
+        if do_seal:
+            from .envelope import seal_mesh
+            t = time.time()
+            m, srep = seal_mesh(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            stage("seal", t)
+            sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
+                          parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
+                          faces=srep["faces"], buried=round(srep["buried"], 3), reach=round(srep["reach"], 4),
+                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4),
+                          tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                 for c in srep["tried"]])
         t = time.time()
-        mesh, srep = envelope_mesh(source.vertices, source.faces, progress=progress)
-        stage("seal", t)
-        sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), seconds=stages["seal"],
-                      pitch=round(srep["pitch"], 4), faces=srep["faces"], buried=round(srep["buried"], 3))
-        if not srep["closed"]:
-            raise ValueError(f"seal: no ball on the ladder closes the skin (best {srep['tried'][-1]}): the input has a gap "
-                             "wider than the largest probe; close it or give a larger mesh to seal")
+        if symmetry == "auto":
+            from .symmetry import find_symmetries
+            syms = find_symmetries(m)
+        else:
+            syms = list(symmetry or [])
+        sigma = float(min(s.noise for s in syms)) if syms else None
+        stage("symmetry", t)
+        # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
+        # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
+        # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
+        floor = subd.pick_tolerance(noise=subd.noise(m))[0]
+        samples, g0 = {}, None
+        if sealed is not None:
+            # the seal against the source before anything is fitted to it: a skin that has already lost the
+            # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
+            t = time.time()
+            samples["X"], samples["buried"] = source_samples(source, m, sealed["reach"])
+            g_ = 1
+            for s_ in syms:
+                g_ *= 8 if s_.kind == "axis" else 2
+            g0 = shape_gate(m, samples["X"], sigma, max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor, samples["buried"])
+            sealed["gate"] = {k: g0[k] for k in ("lostP99", "lostRms", "lostShare", "noise", "ratio", "limit", "pass", "buried")}
+            stage("gates", t)
+            if progress:
+                progress(f"seal ({'no ball' if not sealed['probe'] else 'a %.2f mm ball' % sealed['probe']}, genus {sealed['genus']}): "
+                         f"the source's p99 {g0['lostP99']:.3f} mm off the skin, {g0['ratio']:.1f} x its noise {g0['noise']:.3f} mm "
+                         f"(limit {g0['limit']:.1f}): {'kept' if g0['pass'] else 'LOST'}")
+        return m, sealed, syms, sigma, floor, samples, g0
 
-    t = time.time()
-    if symmetry == "auto":
-        from .symmetry import find_symmetries
-        syms = find_symmetries(mesh)
-    else:
-        syms = list(symmetry or [])
-    sigma = float(min(s.noise for s in syms)) if syms else None
-    stage("symmetry", t)
-
-    # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
-    # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
-    # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
-    floor = subd.pick_tolerance(noise=subd.noise(mesh))[0]
+    # What the seal may cost the source: the shape gate's bound at the least noise a fit is ever held to (the
+    # lumps are not known until a skin's symmetry is read). Measured the other way on a Flipper One's exterior
+    # (its halves differ by 0.9 mm, so the gate's bound is 7.1 mm and not 0.67): sealed again to the skin's
+    # own bound it takes the 6.2 mm ball to genus 0 as before this rule, 52 faces, Class A, 1.28 mm RMS from
+    # the source in 74 s; at the floor a 0.77 mm ball, genus 4, 148 faces, 0.94 mm in 75 s. The floor keeps
+    # more of the source, and the run does not seal twice.
+    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0] if do_seal else None
+    mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
+    if sealed is not None and not g0["pass"] and seal is not True:
+        raise SealLost(sealed)
 
     t = time.time()
     given = marked_lines(lines)
@@ -548,7 +623,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         g_img *= 8 if s_.kind == "axis" else 2
     tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
     stage("cage", t)
-    samples = {}
 
     def laid(route="auto", why=None):
         """A cage by `route`, fair-fitted, its limit surface and the shape gate on it: (cage, report, fit
@@ -568,8 +642,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         t = time.time()
         if not samples:
             # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
-            samples["X"], samples["buried"] = source_samples(source, mesh if sealed is not None else None,
-                                                             sealed["probe"] if sealed else None)
+            samples["X"], samples["buried"] = source_samples(source)
         g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"])
         stage("gates", t)
         if progress:
@@ -710,7 +783,12 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
         got = [viewlines.snap_to_crest(mesh, g) for g in got]
         lines = (list(lines) if lines else []) + got
         view_rep = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}))
-    r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, seal=seal, **kw)
+    try:
+        r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, seal=seal, **kw)
+    except SealLost as exc:                      # no result: the reason and the seal's numbers beside where the STEP would be
+        with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
+            json.dump(dict(ok=False, error=str(exc), seal=exc.report), f, indent=1, default=float)
+        raise
     rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
     if view_rep is not None:
         rep["view"] = view_rep
