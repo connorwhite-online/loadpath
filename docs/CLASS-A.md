@@ -515,6 +515,17 @@ It compares the source with the fitted patches in front, rear and side
 views under the same lights. It checks the source triangle assignments
 and covered area before rendering, leaving all other triangles unchanged.
 
+To locate the errors, rerun the renderer with `--regions --deviation`.
+It writes `front-deviation.png`, `rear-deviation.png` and
+`side-deviation.png` without overwriting the zebra pairs. Grey shows
+unfitted source geometry. Each coloured triangle shows the absolute
+distance in mm from its centre to the reopened STEP at the corresponding
+projected coordinates. This is a sample between fit vertices. A triangle
+can have zero vertex error and a curved surface over its interior.
+The scale runs from zero to the run's measured maximum. The renderer
+checks the sample count, area-weighted RMS, p99 and maximum against
+`trimmed.json` before it draws.
+
 The default cut removes triangles with two sides against the return.
 Add `--split-returns` to the first command to try the extra cuts and
 check the trimmed fits before export. The second command reads the

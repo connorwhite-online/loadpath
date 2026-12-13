@@ -7,6 +7,20 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_porsche_map_samples_inside_each_triangle_in_source_order():
+    """All four vertices fit exactly. A nonlinear STEP still bows away between them."""
+    from loadpath.benchmarks.porsche_zebra import _centre_errors
+    from loadpath.surfacing import Surface
+
+    # A quadratic Bezier with z = 4 u (1-u) v. Its four corners are flat.
+    poles = np.array([[[u/2, v, 2*v if u == 1 else 0] for v in range(2)] for u in range(3)])
+    face = Surface(poles, udeg=2, vdeg=1).face()
+    points = poles[[0, 2, 2, 0], [0, 0, 1, 1]]
+    triangles = np.array([[2, 3, 0], [1, 2, 0]])
+    errors = _centre_errors(points, triangles, points[:, :2], face)
+    np.testing.assert_allclose(errors, [16/27, 8/27], atol=1e-10)
+
+
 def test_draco_glb_instances_keep_their_transforms():
     """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
     from pathlib import Path

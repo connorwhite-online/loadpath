@@ -4,6 +4,7 @@ With the surface and render extras, first run porsche_vertices, then
 python -m loadpath.benchmarks.porsche_zebra porsche.glb out --width 1600
 
 Use --regions on both commands to compare the larger paint and glazing set.
+Add --deviation here to map the absolute error at source triangle centres.
 The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
@@ -18,7 +19,7 @@ import trimesh
 
 from .. import classa, paneltrim
 from ..step import read_step
-from .porsche_vertices import panel_meshes
+from .porsche_vertices import _deviation, panel_meshes
 
 
 def _unit(x):
@@ -43,7 +44,18 @@ def _replacement(points, face, label):
         raise ValueError(f"{label}: STEP and source parameter frames disagree")
     rms = np.sqrt(np.mean(np.sum(delta**2, axis=1)))
     print(label, classa.check(face, grid=36)["class"], f"{rms:.3f} mm RMS", flush=True)
-    return d[0, 0] / 1000, _unit(np.cross(d[1, 0], d[0, 1]))
+    return d[0, 0] / 1000, _unit(np.cross(d[1, 0], d[0, 1])), uv
+
+
+def _centre_errors(points, triangles, uv, face):
+    """Evaluate the B-rep between samples in source triangle order.
+
+    Averaging the three vertex errors would miss a curved crown over
+    a flat triangle. Checked with a quadratic bump over a square.
+    """
+    centres = uv[triangles].mean(axis=1)
+    xyz = classa._face_eval(face).derivs(centres, order=0)[0, 0]
+    return np.linalg.norm(xyz - points[triangles].mean(axis=1), axis=1)
 
 
 def _patches(scene, out, report):
@@ -139,6 +151,7 @@ def _car(scene, out, report=None):
     # Keep the neighbouring triangles untouched, including any vertices
     # shared with the rim. Only the selected triangles use STEP samples.
     fitted_faces = f.copy()
+    errors = np.full(len(f), np.nan)
     claimed = np.zeros(len(f), bool)
     for label, node, panel, face in _patches(scene, out, report):
         vs, fs = ranges[node] if node else (slice(0, len(v)), slice(0, len(f)))
@@ -147,7 +160,9 @@ def _car(scene, out, report=None):
         if claimed[ids].any():
             raise ValueError(f"{label}: overlapping regions would replace source triangles twice")
         claimed[ids] = True
-        xyz, normal = _replacement(panel.vertices, face, label)
+        xyz, normal, uv = _replacement(panel.vertices, face, label)
+        if report:
+            errors[ids] = _centre_errors(panel.vertices, mapped, uv, face)
         fitted_faces[ids] = mapped + offset
         vertices.append(xyz)
         # Keep the outward side lit even if STEP parameter axes are reversed.
@@ -156,13 +171,17 @@ def _car(scene, out, report=None):
         normals.append(normal)
         offset += len(xyz)
         mat[ids] = "paint"  # the same striped finish on glass in both views
-    area = trimesh.triangles.area(v[f[claimed]]).sum()
+    weights = trimesh.triangles.area(v[f[claimed]])
+    area = weights.sum()
     print(f"Replaced {claimed.sum():,} unique source triangles ({area:.4f} m²)")
     if report:
         if not np.isclose(area*1e6, report["fittedMm2"]):
             raise ValueError("rendered area differs from fitted area")
+        measured = _deviation(errors[claimed], weights)
+        if not all(np.isclose(value, report["validation"][key]) for key, value in measured.items()):
+            raise ValueError("rendered centre errors differ from the STEP validation report")
         print(f"Coverage of selected paint and glazing: {area*1e6/report['sourceMm2']:.2%}")
-    return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat
+    return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat, errors
 
 
 def _studio(ray, n, mat):
@@ -189,7 +208,7 @@ def _studio(ray, n, mat):
     return colors
 
 
-def _render(mesh, materials, source, direction, width):
+def _render(mesh, materials, source, direction, width, colours=None):
     from embreex import mesh_construction, rtcore_scene
     from PIL import Image
 
@@ -224,9 +243,44 @@ def _render(mesh, materials, source, direction, width):
             a, b = hits["u"][hit, None], hits["v"][hit, None]
             i, j, k = faces[p].T
             n = _unit(normals[i]*(1-a-b) + normals[j]*a + normals[k]*b)
-            rgb[hit] = _studio(ray[hit], n, materials[p])
+            if colours is None:
+                rgb[hit] = _studio(ray[hit], n, materials[p])
+            else:
+                grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
+                rgb[hit] = np.where(np.isnan(colours[p, :1]), grey[:, None], colours[p])
         pixels[ix] = np.clip(rgb, 0, 255)
     return Image.fromarray(pixels.reshape(height, width, 3))
+
+
+def _error_map(source, materials, direction, width, errors, report, font, title):
+    from matplotlib import colormaps
+    from PIL import Image, ImageDraw
+
+    palette = colormaps["plasma"]
+    metrics = report["validation"]
+    maximum = metrics["maxMm"]
+    live = np.isfinite(errors)
+    colours = np.full((len(errors), 3), np.nan)
+    colours[live] = palette(errors[live] / (maximum or 1))[:, :3] * 255
+    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
+    sheet = Image.new("RGB", (width, pic.height + round(width*.075)), "#070a10")
+    sheet.paste(pic)
+    draw = ImageDraw.Draw(sheet)
+    draw.text((.05*width, .04*width), "911 Carrera 4S   /   STEP deviation", font=title, fill="#e6f0f5", anchor="lm")
+    summary = f"RMS {metrics['rmsMm']:.3f} mm    P99 {metrics['p99Mm']:.3f} mm    MAX {maximum:.3f} mm"
+    draw.text((.95*width, .04*width), summary, font=font, fill="#a0d8e2", anchor="rm")
+    left, right = round(.05*width), round(.47*width)
+    bar = palette(np.linspace(0, 1, right-left), bytes=True)[None, :, :3]
+    sheet.paste(Image.fromarray(bar).resize((right-left, round(width*.012))), (left, pic.height))
+    for f in np.linspace(0, 1, 5):
+        draw.text((left + f*(right-left), pic.height+.031*width), f"{f*maximum:.2f}", font=font,
+                  fill="#e6f0f5", anchor="mm")
+    draw.text((.95*width, pic.height+.005*width), "TRIANGLE CENTRE ERROR IN mm    /    GREY = UNFITTED",
+              font=font, fill="#e6f0f5", anchor="rm")
+    draw.text((.95*width, pic.height+.036*width), "MODEL BY KAROL MIKLAS   /   CC BY-SA 4.0",
+              font=font, fill="#90a5b6", anchor="rm")
+    return sheet
 
 
 def main():
@@ -238,9 +292,12 @@ def main():
     parser.add_argument("out", type=Path, help="output directory from porsche_vertices")
     parser.add_argument("--width", type=int, default=1600)
     parser.add_argument("--regions", action="store_true", help="read a porsche_vertices --regions run")
+    parser.add_argument("--deviation", action="store_true", help="render source triangle centre errors instead of stripes")
     args = parser.parse_args()
+    if args.deviation and not args.regions:
+        parser.error("--deviation requires --regions")
     report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
-    source, fair, materials = _car(trimesh.load_scene(args.model, process=False), args.out, report)
+    source, fair, materials, errors = _car(trimesh.load_scene(args.model, process=False), args.out, report)
     width = args.width
     font = ImageFont.truetype(font_manager.findfont("DejaVu Sans Mono"), round(.013*width))
     title = ImageFont.truetype(font_manager.findfont("DejaVu Sans:bold"), round(.024*width))
@@ -250,6 +307,10 @@ def main():
         views.append(("side", [-1., .20, .10]))
         caption = f"{len(report['fits'])} FAIRED PAINT + GLASS REGIONS   /   REST ORIGINAL"
     for view, direction in views:
+        if args.deviation:
+            sheet = _error_map(source, materials, direction, width, errors, report, font, title)
+            sheet.save(args.out / f"{view}-deviation.png")
+            continue
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
         for index, mesh in enumerate([source, fair]):
             pic = _render(mesh, materials, source[0], direction, 2*width)
