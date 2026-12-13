@@ -111,6 +111,20 @@ def test_translated_planar_seam_keeps_its_flat_comb():
         assert report["counts"]["graded"] == 1 and report["pass"], report
 
 
+def test_singular_seam_cannot_pass():
+    # y = v², z = y/10 meets a flat panel at atan(1/10), but Sv
+    # vanishes at the join. Retain pcurves so STEP import samples v=0.
+    import tempfile
+    from loadpath.step import write_step
+    flat = _graph(lambda x, y: 0., 0, 1, -1, 0)
+    fold = SU.Surface([[[x, y, y / 10] for y in (0., 0., 1/3, 1.)] for x in np.linspace(0, 1, 4)])
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "fold.step")
+        write_step(_shell([flat, fold]), path, pcurves=True, decimals=None)
+        with np.testing.assert_raises_regex(ValueError, "Singular cross-section at edge"):
+            C.check_file(path, target="A+")
+
+
 def test_nonfinite_seam_cannot_pass():
     from unittest.mock import patch
     with np.testing.assert_raises_regex(ValueError, "Non-finite"):
@@ -587,6 +601,7 @@ def test_failure_sheet_shows_comb_turns_and_disappearing_stripes():
 
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
+         test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples,

@@ -108,6 +108,8 @@ checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a parabola trimmed back to a short panel.
 For linear pcurves we also probe knot spans missed by the uniform samples, checked
 on a bicubic patch with a tangent break localized to one pole's support.
+Interior seam samples require a regular cross-section frame, checked on
+a STEP fold whose transverse parameter speed vanishes at the join.
 """
 from __future__ import annotations
 
@@ -595,6 +597,12 @@ def edge_metrics(shape, samples=12, size=None):
     nB = np.where(flip[:, None], -nB, nB)
     T = _unit(DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:])
     a, b = local(DA, nA, T), local(DB, nB, T)
+    # With no normal or projected tangent, d = n x T vanishes. Both
+    # atan2(0, 0) and the curvature along d would then read as zero.
+    singular = np.flatnonzero((_dot(a["d"], a["d"]) == 0) | (_dot(b["d"], b["d"]) == 0))
+    if singular.size:
+        edge = edges[np.searchsorted(S["offsets"], singular[0], side="right") - 1][0]
+        raise ValueError(f"Singular cross-section at edge {edge}")
     g0 = np.linalg.norm(DA[(0, 0)] - DB[(0, 0)], axis=1)
     g1 = np.degrees(np.arctan2(np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))))
     ka, kb = a["dd"], b["dd"]
