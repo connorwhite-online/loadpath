@@ -1,5 +1,10 @@
 """Generated mesh in, faired patches out: the whole run against the truth."""
+import os
+import sys
+
 import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))   # bench/ at the repo root
 
 from loadpath.benchmarks import generated as g
 from loadpath import resurface as R
