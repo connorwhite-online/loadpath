@@ -87,6 +87,41 @@ def _occ_shape(obj):
     return None
 
 
+def _weld(m):
+    """One vertex per position (in place, first copy's order kept),
+    whatever texture coordinate or normal each copy carried. glTF/GLB and
+    OBJ split a vertex wherever its UV or normal changes (a texture seam, a
+    crease) and STL stores every triangle's corners apart; trimesh's
+    merge_vertices keeps UV and normal splits apart, so a generated GLB
+    read as shattered and every topology decision after it (watertight,
+    bodies, Euler number: the wrap, resurface's seal) was made on the
+    splits.
+
+    Positions are one when they are equal in float32 (-0 = +0), the
+    precision glTF and STL store them at: a tolerance of float32's step,
+    about 1e-7 of the coordinate whatever unit the file is in, that cannot
+    fuse two positions the file stores apart, and the weld an STL reader
+    gives the saved exterior (reconstruct._stl_bad_edges). Assumed: a split
+    writes the same stored position again. Checked against a generated
+    character GLB (19.8k faces, 0.3 units long): its seam copies are
+    bitwise equal (18,681 vertices, 9,996 positions: 1,281 bodies before,
+    10 after, no triangle with two corners welded), and its nearest
+    distinct positions are 1.5e-4 apart, 1e4 float32 steps."""
+    F = np.asarray(m.faces, np.int64)
+    used = np.zeros(len(m.vertices), bool)
+    used[F] = True
+    idx = np.nonzero(used)[0]
+    v32 = np.ascontiguousarray(np.asarray(m.vertices, np.float32)[idx] + np.float32(0.0))   # -0 welds to +0
+    _, first, inv = np.unique(v32.view(np.dtype((np.void, 12))).ravel(), return_index=True, return_inverse=True)
+    order = np.argsort(first)                  # positions in the order they first appear
+    rank = np.empty_like(order)
+    rank[order] = np.arange(len(order))
+    inverse = np.zeros(len(m.vertices), np.int64)
+    inverse[idx] = rank[inv.ravel()]
+    m.update_vertices(idx[first[order]], inverse)
+    return m
+
+
 def _from_source(src, *, bounds=None, pitch=None, name=None):
     """(trimesh, kind, info, sdf or None) for any source."""
     import trimesh
@@ -120,17 +155,12 @@ def _from_source(src, *, bounds=None, pitch=None, name=None):
             m = trimesh.load(path, force="mesh", process=False)
             if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
                 raise ValueError(f"exterior: {path} holds no triangles")
-            m.merge_vertices()        # STL stores each triangle's corners apart
-            return m, "mesh", info, None
+            return _weld(m), "mesh", info, None
         raise ValueError(f"exterior: {ext} is not a known format (STEP, STL/OBJ/PLY/3MF/GLB, .npz/.vdb SDF, .py)")
     if isinstance(src, trimesh.Scene):
-        m = src.dump(concatenate=True)
-        m.merge_vertices()
-        return m, "mesh", info, None
+        return _weld(src.dump(concatenate=True)), "mesh", info, None
     if isinstance(src, trimesh.Trimesh):
-        m = src.copy()
-        m.merge_vertices()
-        return m, "mesh", info, None
+        return _weld(src.copy()), "mesh", info, None
     if isinstance(src, Shape):
         lo, hi = src.bounds()
         return None, "shape", info, (src.sdf, (lo, hi), None)

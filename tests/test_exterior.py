@@ -117,6 +117,33 @@ def test_clean_mesh_is_untouched():
     assert np.allclose(e3.mesh.extents, [40, 30, 12])
 
 
+def test_seam_split_glb_is_one_body():
+    """A GLB splits a vertex at every texture seam: a sphere at a
+    generator's scale with its UVs cut at every face is 320 bodies to
+    trimesh's own weld, and one closed body of genus 0 (what resurface's
+    seal tests) welded by position. What the file stores apart stays apart."""
+    import trimesh
+    from loadpath.exterior import _weld
+    from loadpath.resurface import _raw_mesh
+    s = trimesh.creation.icosphere(subdivisions=2, radius=0.15)      # unit scale, as generators export
+    s.unmerge_vertices()
+    s.visual = trimesh.visual.TextureVisuals(uv=np.random.default_rng(0).random((len(s.vertices), 2)))
+    path = os.path.join(_DIR, "seams.glb")
+    s.export(path)
+    raw = trimesh.load(path, force="mesh", process=False)
+    raw.merge_vertices()
+    assert raw.body_count == len(s.faces), raw.body_count
+    m = _raw_mesh(path, 100, None, None)
+    assert m.is_watertight and m.body_count == 1 and m.euler_number == 2, (m.body_count, m.euler_number)
+    e = load_exterior(path, size=100, wrap="never")                  # clean: neither refused nor wrapped
+    assert "wrap" not in e.report and e.report["defects"]["bodies"] == 1, e.report["defects"]
+    # one float32 step apart is two vertices; -0 and +0 are one
+    x = float(np.nextafter(np.float32(0.15), np.float32(1.0)))
+    t = trimesh.Trimesh([[0.15, 0, 0], [0, 0.1, 0], [0, 0, 0.1], [x, 0, 0], [-0.0, 0.1, 0], [0, 0, -0.1]],
+                        [[0, 1, 2], [3, 4, 5]], process=False)
+    assert len(_weld(t).vertices) == 5
+
+
 def test_handoff_takes_a_generated_exterior():
     """A generated pad exterior (a GLB at unit scale, Y-up, with a hole
     torn in it) through handoff: the wrap is in the report, the study's
