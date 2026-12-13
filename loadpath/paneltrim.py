@@ -339,6 +339,29 @@ def _selection(mesh, groups):
     return choose
 
 
+def _comb_scale(face, grids):
+    """Skip optimal bounds when every sampled section is provably open.
+
+    The selection uses only turns, singularities and section counts. Size
+    affects these only through the end-to-end gap test for a closed comb.
+    Compare the same endpoints to the largest possible gap. Near closure
+    we need the true trimmed size. Normalised curvature statistics and
+    final STEP grades always use classa.part_size outside this search.
+    """
+    from . import classa
+
+    ev = classa._face_eval(face)
+    u0, u1, v0, v1 = ev.bounds
+    u, v = np.concatenate([np.linspace([u0, v0], [u1, v1], g) for g in grids]).T
+    uv = np.vstack([np.column_stack((np.full_like(v, end), v)) for end in (u0, u1)] +
+                   [np.column_stack((u, np.full_like(u, end))) for end in (v0, v1)])
+    points = ev.derivs(uv, order=0)[0, 0]
+    starts, ends = points.reshape(2, 2, -1, 3).transpose(1, 0, 2, 3)
+    if np.min(np.linalg.norm(ends - starts, axis=2)) <= classa.CLASSES["A"]["G0"]:
+        return classa.part_size(face)
+    return float(np.linalg.norm(np.ptp(points, axis=0)))
+
+
 def _fit_region(panel, rms_tolerance, poles, max_deviation):
     from . import classa, surfacing
 
@@ -351,8 +374,9 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation):
         face = surfacing.trim_panel(s, panel.faces)
         # No seams on an individual face. Apply the same comb and
         # singularity checks at all three densities, sharing the bounds.
-        info = dict(faces=[face], size=classa.part_size(face))
-        for grid in (12, 36, 72):
+        grids = (12, 36, 72)
+        info = dict(faces=[face], size=_comb_scale(face, grids))
+        for grid in grids:
             metrics = classa.face_metrics(face, grid=grid, info=info)
             if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
                 break
