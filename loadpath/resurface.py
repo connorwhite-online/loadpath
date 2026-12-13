@@ -20,7 +20,11 @@ then build few patches that follow the mesh loosely.
    to the ideal surface, not to the mesh;
 4. cage (sparsecage.py): a symmetric all-quad layout with the fewest
    star points, loops on the lines, as dense as the form (not the lumps)
-   needs;
+   needs. Where the box cage's search stops short of the form and its
+   result fails the shape gate (a car body's arches and greenhouse), the
+   quad_cage route's cage is laid and fitted too, and the result the
+   source lies nearer is kept (`_quad_route_due`, `_closer`; the cage
+   report's "routes" says what each gave);
 5. fit (fairfit.py): least variation of curvature (what a highlight
    shows), the weight set by the measured lumps, exactly symmetric;
 6. patches (subdlines.py, subdg2.py): bicubic rectangles along the cage's
@@ -28,7 +32,10 @@ then build few patches that follow the mesh loosely.
 7. gates: the Class-A check of the written faces (classa.check), the
    deviation to the mesh that came in (a result is NOT meant to sit on
    it: about the lumps' size away is right, several times that is a
-   missed form), and the wall time.
+   missed form), the shape gate (`shape_gate`: the SOURCE's surface,
+   before any sealing, against the result, which a valid solid that lost
+   a greenhouse or a figure's arms fails; "shapeGate" in the result) and
+   the wall time.
 
 Assumed: a closed mesh in mm (exterior.load_exterior first for a broken
 one); lumps independent on the two sides of a mirror. Without a symmetry
@@ -43,6 +50,8 @@ import numpy as np
 
 TIME_GATE = 60.0          # s, end to end on 4 cores: the target asked for
 FINE = 20000              # facets of the surface handed back (quads of the limit mesh), at least
+SHAPE_SHARE = 0.01        # share of the source's surface the shape gate lets lie past its bound (the gate reads its p99)
+SHAPE_SAMPLES = 30000     # samples of the source the shape gate reads (the p99's scatter is set by the lumps' count, not this)
 
 
 def marked_lines(lines):
@@ -274,6 +283,137 @@ def deviation(surface, mesh, n=30000, seed=0):
                 max=float(np.abs(d).max()), mean=float(d.mean()))
 
 
+def shape_limit(share=SHAPE_SHARE):
+    """How many noise RMS (tau, `shape_gate`) the source may lie off a
+    result that carries its form, on all but `share` of its surface:
+    20/3 at 1%. Gauss's inequality (1823): an error with one mode, at
+    zero, and second moment tau^2 lies past k tau on at most 4 / (9 k^2)
+    of the surface, whatever its tails, so k = sqrt(4 / (9 share)). No
+    Gaussian tail is assumed: the bench's rough meshes are heavier-tailed
+    than lumps alone (a lean of the whole form, melted edges; p99 / RMS
+    of the source's distance 3.0-3.1 for a Gaussian's 2.6) and their
+    sigma reads 0.72-0.76 mm for 0.9 in the field, so a Gaussian p99 of
+    sigma (2.58 tau, 2.9-3.3 with its sampling scatter at 200-1000
+    lumps) fails good fits that measure 3.3-3.8 tau."""
+    return float(np.sqrt(4.0 / (9.0 * float(share))))
+
+
+def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
+    """Samples of the source's outer surface for `shape_gate`, and the
+    share of the source's samples left out (`buried`). Not sealed
+    (`skin` None): all of it. Sealed: the samples within the probe's
+    radius of the skin. Deeper in, no ball of that radius resting on the
+    skin reaches a point (a cabin behind the glass, an engine bay), and no
+    surface of the skin is meant to carry it; a gap the ball bridged lies
+    within its radius, so what the seal swallowed (a figure's arms under
+    an 8 mm probe) still counts against the result. Assumed: the skin
+    encloses the source, which the envelope makes so."""
+    import trimesh
+
+    from . import subd
+
+    src = trimesh.Trimesh(np.asarray(source.vertices, float), np.asarray(source.faces), process=False)
+    X = np.asarray(trimesh.sample.sample_surface(src, int(n), seed=seed)[0], float)
+    if skin is None or not probe:
+        return X, 0.0
+    d = np.linalg.norm(X - subd._closest(skin, X, subd._edge_for(skin))[0], axis=1)
+    reach = d <= float(probe)
+    return X[reach], float(1.0 - reach.mean())
+
+
+def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
+    """Does the result still carry the source's shape? The distance from
+    samples `X` of the source's surface (`source_samples`) to `surface`
+    (the result), against what the noise model allows.
+
+    A result that carries the form leaves the source off it by the lumps
+    it did not follow and its own form error: d = (I - S) lumps - bias,
+    second moment tau^2 <= sigma^2 + tolerance^2 (sigma the lumps' RMS,
+    a share phi <= 1 of it left; the tolerance the RMS form error the
+    cage was laid to; the two independent). The gate fails when more
+    than `share` of the source lies past `shape_limit` tau of the result
+    (its p99 does): the bound holds for any one-moded error about the
+    form (Gauss's inequality), so what lies past it is form the result
+    does not have. A tolerance floor keeps tau above a clean mesh's
+    facets (the cage's tolerance is never under subd.pick_tolerance).
+
+    Returns {lostP99, lostRms (mm), lostShare (the share past the
+    bound), noise (tau, mm), sigma, tolerance, ratio (lostP99 / tau),
+    limit (the bound / tau), pass, samples, buried (`source_samples`)}.
+
+    Checked against (2026-12-12, resurface at a517d84, tau from the run's
+    sigma and tolerance): bench mouse, bottle, remote at typical lumps,
+    seed 0: 2.3, 2.7, 2.7 tau, nothing past the bound; at rough lumps
+    3.3, 3.3, 3.8 (the same measure on that commit's STEPs); the car's
+    clean form as its own input 1.2; the noisy car whose box cage lost
+    the greenhouse and arches 14.2 (15% of the source past the bound); a
+    generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
+    (54%)."""
+    from . import subd
+
+    d = np.linalg.norm(X - subd._closest(surface, X, subd._edge_for(surface))[0], axis=1)
+    tau = float(np.hypot(float(sigma or 0.0), float(tolerance)))
+    k = shape_limit(share)
+    p = float(np.percentile(d, 100.0 * (1.0 - share)))
+    return dict(lostP99=round(p, 4), lostRms=round(float(np.sqrt((d ** 2).mean())), 4),
+                lostShare=round(float((d > k * tau).mean()), 4), noise=round(tau, 4),
+                sigma=round(float(sigma or 0.0), 4), tolerance=round(float(tolerance), 4),
+                ratio=round(p / tau, 2), limit=round(k, 2), samples=int(len(X)), buried=round(float(buried), 3),
+                **{"pass": bool(p <= k * tau)})
+
+
+def _with_shape(quality, gate):
+    """The shape gate's verdict in the Class-A report (classa.check's
+    dict), so its "pass" is never true for a result that lost the shape:
+    quality["shapeGate"], a "shape" failure first in "failures" and a count in
+    counts["fail"] when it fails. A report that could not grade (pass
+    None) is left as it is."""
+    if not isinstance(quality, dict) or quality.get("pass") is None:
+        return quality
+    quality["shapeGate"] = bool(gate["pass"])
+    fail = (quality.get("counts") or {}).get("fail")
+    if isinstance(fail, dict):
+        fail["shape"] = int(not gate["pass"])
+    if not gate["pass"]:
+        quality["pass"] = False
+        quality["failures"] = [dict(metric="shape", value=gate["ratio"], limit=gate["limit"], unit="x noise",
+                                    lostP99=gate["lostP99"], lostShare=gate["lostShare"])] + list(quality.get("failures") or [])
+    return quality
+
+
+def _quad_route_due(crep, gate, tol):
+    """Whether the box cage is to be tried against the quad_cage route's
+    (`sparsecage`, `route="quad_cage"`): all three of the box route
+    taken, its search stopped short of the form it was laid on (not
+    converged, and its estimated RMS form error, `formError`, over the
+    tolerance the cage was laid to: the form missed on the whole, not a
+    few faces over), and its result failing the shape gate. Not on
+    `converged` alone: the bench's three forms all stop with faces still
+    over (the bottle at 400 quads, 0.13 mm for 0.14) and carry the shape.
+    Not on the gate alone: a cage that met the skin it was laid on and
+    still lost the source lost it in the seal, which no cage of that skin
+    gives back."""
+    return bool(crep.get("route") == "box" and not crep.get("converged", True)
+                and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
+
+
+def _closer(new, old):
+    """`new` (a shape gate's report) is the better result than `old`: it
+    passes where `old` fails, or neither passes and the source lies nearer
+    it (the p99). Where both pass `old` (the box cage: symmetric, fewer
+    faces) stays."""
+    if bool(new["pass"]) != bool(old["pass"]):
+        return bool(new["pass"])
+    return not old["pass"] and new["lostP99"] < old["lostP99"]
+
+
+def _route_entry(rep, gate, quads):
+    """What a route laid, for the report's "routes"."""
+    return dict(route=rep.get("route"), quads=int(quads), formError=round(float(rep.get("formError") or 0.0), 4),
+                converged=None if rep.get("converged") is None else bool(rep["converged"]), seconds=rep.get("seconds"),
+                shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
+
+
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto"):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
@@ -283,9 +423,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     `heatmap`: a .png path for the deviation to the input, six views.
     Returns a dict: "surface" (trimesh of the limit surface), "shape"
     (OpenCascade), "step", "faces", "valid", "freeEdges", "quads", "stars",
-    "symmetry", "sigma", "lines", "regions", "deviation", "quality" (the
-    Class-A check), "fit", "cage", "stages" (seconds each), "seconds",
-    "withinTime", "seal" (None, or what sealing the input did, see below).
+    "symmetry", "sigma", "lines", "regions", "deviation", "shapeGate"
+    (`shape_gate`: the source against the result; its verdict is also in
+    the quality's "pass"), "quality" (the Class-A check), "fit", "cage",
+    "stages" (seconds each), "seconds", "withinTime", "seal" (None, or
+    what sealing the input did, see below).
     `seal`: an input that is not one closed skin of genus 0 (panels and parts with gaps, a cabin behind
     glass: a car's mesh) is sealed first by envelope.envelope_mesh, the skin a ball rolled round the
     outside cannot enter, and the skin is what is resurfaced. "auto": when the mesh is not watertight, has
@@ -298,7 +440,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     stages = {}
 
     def stage(name, t):
-        stages[name] = round(time.time() - t, 2)
+        stages[name] = round(stages.get(name, 0.0) + time.time() - t, 2)
         if progress:
             progress(f"{name}: {stages[name]} s")
 
@@ -380,17 +522,57 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     for s_ in syms:
         g_img *= 8 if s_.kind == "axis" else 2
     tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
-    cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
-    crep = dict(getattr(cage, "report", {}) or {})
     stage("cage", t)
+    samples = {}
 
-    t = time.time()
-    cage, H, frep = fairfit.fair_fit(cage, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
-    # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
-    # 500 facets: 0.1 mm of chord on a mouse): at least FINE facets, each level four times the last
-    lv = int(np.clip(np.ceil(np.log(FINE / max(len(cage.Q), 1)) / np.log(4.0)), 2, 5))
-    surface = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(cage.V, cage.Q, sharp=cage.sharp), lv), cage.V)
-    stage("fit", t)
+    def laid(route="auto", why=None):
+        """A cage by `route`, fair-fitted, its limit surface and the shape gate on it: (cage, report, fit
+        report, surface, gate)."""
+        t = time.time()
+        c = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma,
+                                   route=route, fallback=why)
+        rep = dict(getattr(c, "report", {}) or {})
+        stage("cage", t)
+        t = time.time()
+        c, _, fr = fairfit.fair_fit(c, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
+        # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
+        # 500 facets: 0.1 mm of chord on a mouse): at least FINE facets, each level four times the last
+        lv = int(np.clip(np.ceil(np.log(FINE / max(len(c.Q), 1)) / np.log(4.0)), 2, 5))
+        surf = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), lv), c.V)
+        stage("fit", t)
+        t = time.time()
+        if not samples:
+            # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
+            samples["X"], samples["buried"] = source_samples(source, mesh if sealed is not None else None,
+                                                             sealed["probe"] if sealed else None)
+        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"])
+        stage("gates", t)
+        if progress:
+            progress(f"shape gate ({rep.get('route')} cage, {len(c.Q)} quads): the source's p99 {g['lostP99']:.3f} mm "
+                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f}): "
+                     f"{'pass' if g['pass'] else 'FAIL'}")
+        return c, rep, fr, surf, g
+
+    cage, crep, frep, surface, gate = laid()
+    if _quad_route_due(crep, gate, tol):
+        why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
+               f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
+               f"limit {gate['limit']:.1f})")
+        if progress:
+            progress(f"{why}: trying the quad_cage route")
+        routes = [_route_entry(crep, gate, len(cage.Q))]
+        try:
+            alt = laid("quad_cage", why)
+        except Exception as e:                   # the box's result stands; a second route is a chance, not a need
+            routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
+            alt = None
+        swap = alt is not None and _closer(alt[4], gate)
+        if alt is not None:
+            routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
+        routes[0]["kept"] = not swap
+        if swap:
+            cage, crep, frep, surface, gate = alt
+        crep["routes"] = routes
 
     t = time.time()
     shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
@@ -411,6 +593,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             quality = classa.check(shape, target=target)
         except Exception as e:
             quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
+        _with_shape(quality, gate)
     if heatmap:
         from .benchmarks.resurface_bench import heatmap as draw
         draw(surface, mesh, str(heatmap))
@@ -437,7 +620,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                        marked=i < len(given)) for i, ln in enumerate(all_lines)],
         "regions": [dict(kind=r.kind, area=round(float(r.area), 1), rms=round(float(r.rms), 4))
                     for r in (fam.regions if fam is not None else [])],
-        "deviation": {k: round(v, 4) for k, v in dev.items()}, "quality": quality,
+        "deviation": {k: round(v, 4) for k, v in dev.items()}, "shapeGate": gate, "quality": quality,
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
     }
