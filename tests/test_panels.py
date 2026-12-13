@@ -267,6 +267,90 @@ def test_the_gap_is_the_car_s_not_its_widest_pairing():
         pn._gap_candidates = real
 
 
+def _cowl():
+    """A car's front built like a real one: the panel car's hood and fenders (40 mm tessellation) and a cowl trim
+    cut off the hood's back edge across a shut line, in two pieces a gap apart, tessellated at 10 mm and rippled
+    0.3 mm over 40 mm across the car: small pieces sharing the body's shut lines whose own knot span is six times
+    finer than the fenders'. Returns the panels, each charted."""
+    import numpy as np
+    import trimesh
+
+    from loadpath import panels as pn
+    X, Y = np.eye(3)[0], np.eye(3)[1]
+    cowl = 60.0
+    P = pc.pieces(PITCH)
+    out = []
+    for name in ("hood", "fender_left", "fender_right"):
+        V, F, _ = P[name]
+        out.append((name, *(pc.clip(V, F, pc._cut(X, pc.X_COWL + cowl, 0.5 * pc.GAP)) if name == "hood" else (V, F))))
+    V, F, _ = P["hood"]
+    V, F = pc.clip(V, F, pc._cut(-X, -(pc.X_COWL + cowl), 0.5 * pc.GAP))
+    V, F = trimesh.remesh.subdivide_to_size(V, F, max_edge=10.0)[:2]
+    V = pc.project(V)
+    N = pc._grad(V)
+    V = V + (0.3 * np.sin(2.0 * np.pi * V[:, 1] / 40.0))[:, None] * N / np.linalg.norm(N, axis=1, keepdims=True)
+    for side, n in (("left", Y), ("right", -Y)):
+        out.append((f"cowl_{side}", *pc.clip(V, F, pc._cut(n, 0.0, 0.5 * pc.GAP))))
+    panels = []
+    for name, V, F in out:
+        p = pn.Piece(name, np.asarray(V, float), np.asarray(F, np.int64), kind="panel")
+        p.area = float(p.mesh().area)
+        p.extra["uv"], why = pn.chart_or_why(p)
+        assert why is None, (name, why)
+        panels.append(p)
+    return panels
+
+
+def test_a_trim_bit_s_fine_span_does_not_set_the_body_s_knots():
+    """A real car's 51-panel body took the 9.9 mm knot span of a 0.011 m2 trim bit sharing its shut lines (87k
+    poles) and ran out its 1500 s deadline in the theme surfaces; here the hood and fenders took the cowl's 12.6
+    mm (23k poles, 17 s). The cowl pieces now leave the body's set (they would cost it most of its poles), the
+    body keeps a span its own panels set, and the theme surfaces end within their share of a deadline."""
+    import time
+
+    from loadpath import panels as pn
+    panels = _cowl()
+    name = [p.name for p in panels]
+    tol, rate = 0.1, pn._Rate()
+    alone = [pn._alone_span(p, tol, rate) for p in panels]
+    B, widths = pn.shut_lines(panels, seam=tol)
+    assert {(name[i], name[j]) for i, j in widths} >= {("hood", "cowl_left"), ("hood", "cowl_right")}, widths
+    deadline, t = 10.0, time.time()
+    groups, of = pn.theme(panels, B, widths, tol, spans=alone, clock=pn._Clock(deadline), rate=rate)
+    took = time.time() - t
+    body = groups[of[name.index("hood")]]
+    assert sorted(name[m] for m in body["members"]) == ["fender_left", "fender_right", "hood"], \
+        [[name[m] for m in g["members"]] for g in groups]
+    assert body["info"]["span"] >= min(alone[m][0] for m in body["members"]) / pn.REFINE, body["info"]
+    assert all(alone[name.index(c)][0] < min(alone[m][0] for m in body["members"]) / 4 for c in ("cowl_left", "cowl_right"))
+    assert took <= deadline / (1.0 + pn.AFTER_FIT), took
+
+
+def test_a_surface_the_deadline_cannot_afford_is_split_before_it_is_solved():
+    """Every theme surface's fit is priced before it is solved, from the run's own timed solves: on a machine
+    where a 100-pole solve takes a second, none of these fits in a 10 s deadline's share, so each panel keeps
+    its own fit and not one solve is started (the old merge solved, then split)."""
+    import loadpath.surfacing as sf
+    from loadpath import panels as pn
+    panels = _cowl()
+    name = [p.name for p in panels]
+    tol = 0.1
+    alone = [pn._alone_span(p, tol) for p in panels]
+    B, widths = pn.shut_lines(panels, seam=tol)
+    rate = pn._Rate()
+    rate.record(100, 1.0)
+    solves, real = [], sf._solve_sparse
+    sf._solve_sparse = lambda *a, **k: solves.append(1) or real(*a, **k)
+    try:
+        groups, of = pn.theme(panels, B, widths, tol, spans=alone, clock=pn._Clock(10.0), rate=rate)
+    finally:
+        sf._solve_sparse = real
+    assert not solves
+    assert all(len(g["members"]) == 1 for g in groups)
+    assert all(groups[of[name.index(n)]]["info"]["alone"] == "time" for n in ("hood", "fender_left", "fender_right"))
+    assert all(groups[of[i]]["fit"] is alone[i][2] for i in range(len(panels)))
+
+
 def test_a_run_that_takes_the_body_for_parts_fails():
     """However a rule goes wrong, a run whose largest seen sheets are not panels stops and says which and why."""
     from loadpath import panels as pn
