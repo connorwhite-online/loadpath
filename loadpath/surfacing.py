@@ -1391,7 +1391,8 @@ def _panel_axis(samples, poles, seams):
     return cuts, knots
 
 
-def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8), max_deviation=None):
+def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8),
+                   max_deviation=None, peak_method="backoff"):
     """Fit one grid of uniformly spaced samples as a network of C3 patches.
 
     Seams are increasing interior row (u) and column (v) indices. Each seam
@@ -1401,14 +1402,22 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     in each direction. Check the whole for ripple across seams and sew
     the pieces to check the joins. Large networks use a sparse solve.
     Assumes one smooth skin with no designed creases or missing samples.
+    With max_deviation, 'backoff' reduces smoothing globally. 'project'
+    corrects individual violations in the fairing metric and can preserve
+    smoother regions. Check between samples and grade separately.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:
         raise ValueError("expected a finite (mu, mv, 3) grid")
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
-    whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv, max_deviation)
+    if peak_method not in ("backoff", "project"):
+        raise ValueError("peak_method must be 'backoff' or 'project'")
+    whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv, max_deviation,
+                           project=peak_method == "project")
     _record_peak(whole, max_deviation)
+    if max_deviation is not None:
+        whole.fit["peakMethod"] = peak_method
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
     from scipy.interpolate import BSpline
@@ -1486,7 +1495,7 @@ def _quintic_modes(nu, nv, gram_u, gram_v, lengths, ku, kv):
 
 def _record_peak(s, max_deviation):
     if max_deviation is not None:
-        if s.fit["maxDeviation"] > max_deviation or s.fit["rmsDeviation"] > s.fit["rmsTolerance"]:
+        if not (s.fit["maxDeviation"] <= max_deviation and s.fit["rmsDeviation"] <= s.fit["rmsTolerance"]):
             raise ValueError("cannot resolve both error bounds at this coordinate scale")
         s.fit["maxDeviationLimit"] = float(max_deviation)
     return s
@@ -1497,7 +1506,118 @@ def _check_peak(max_deviation):
         raise ValueError("max_deviation must be positive and finite")
 
 
-def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None):
+def _limit_peaks(X, Bu, Bv, P, inverse, peak):
+    """Project a fitted net into the sample balls in its fairing metric.
+
+    Each violation contributes a tangent plane to its 3D error ball.
+    Solve only for the active multipliers. Each row factors into a pair
+    of spline basis rows and the current error direction. The inverse
+    normal matrix is identical in all three coordinate directions.
+    """
+    p0 = P.reshape(-1, 3)
+
+    def residual(p):
+        return (Bu @ p.reshape(P.shape).transpose(2, 0, 1) @ Bv.T).transpose(1, 2, 0) - X
+
+    start = delta = residual(p0)
+    poles = p0
+    ids, normals, rows, responses = [], [], [], []
+    # Leave room for rounding when evaluating the corrected poles.
+    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    for _ in range(p0.size):  # cap relinearizations by the available degrees of freedom
+        sq = np.einsum('ijk,ijk->ij', delta, delta)
+        i, j = np.unravel_index(sq.argmax(), sq.shape)
+        if sq[i, j] <= peak**2:
+            return poles.reshape(P.shape)
+        normal = delta[i, j] / np.sqrt(sq[i, j])
+        if (i, j) in ids:
+            normals[ids.index((i, j))] = normal
+        else:
+            ids.append((i, j))
+            normals.append(normal)
+            row = np.outer(Bu[i], Bv[j]).ravel()
+            rows.append(row)
+            responses.append(inverse(row))
+        while ids:
+            n = np.asarray(normals)
+            R = np.asarray(responses)
+            gram = (np.asarray(rows) @ R.T) * (n @ n.T)
+            rhs = np.einsum('ij,ij->i', start[tuple(zip(*ids))], n) - target
+            try:
+                weights = np.linalg.solve(gram, rhs)
+            except np.linalg.LinAlgError:
+                return None
+            if weights.min() >= 0:
+                break
+            drop = weights.argmin()
+            for active in (ids, normals, rows, responses):
+                active.pop(drop)
+        else:
+            return None
+        poles = p0 - R.T @ (weights[:, None] * n)
+        delta = residual(poles)
+    return None
+
+
+def _peak_allowance(count, peak):
+    """Starting smoothing energy in the sample metric. Estimate a typical
+    normal displacement from the Gaussian maximum scale for N samples.
+    Only an estimate for the initial weight. Both limits are checked in 3D.
+    """
+    return count * peak**2 / (2 * np.log(count))
+
+
+def _correct_panel(X, Bu, Bv, rms, peak, P, inverse, least_squares, ls_inverse):
+    """Apply pointwise limits. Retry in the grid metric if a projection
+    uses too much RMS or the fairing metric loses rank at a quadratic.
+    """
+    def squared_error(p):
+        d = (Bu @ p.transpose(2, 0, 1) @ Bv.T).transpose(1, 2, 0) - X
+        return np.sum(d**2)
+
+    count = len(Bu) * len(Bv)
+    if squared_error(least_squares) > count * peak**2:
+        raise ValueError("maximum error limit is below the minimum RMS of this panel net")
+    candidate = _limit_peaks(X, Bu, Bv, P, inverse, peak)
+    if candidate is None or squared_error(candidate) > count * rms**2:
+        candidate = _limit_peaks(X, Bu, Bv, least_squares, ls_inverse, peak)
+    if candidate is None:
+        raise ValueError("could not resolve maximum error with this panel net")
+    return candidate
+
+
+def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
+    """Large nets need only a sparse factorization and one solve per
+    new active point. The fit and projection share the same weight."""
+    from scipy.sparse.linalg import splu
+
+    nu, nv = Bu.shape[1], Bv.shape[1]
+    count = len(Bu) * len(Bv)
+    offset = X.mean(axis=(0, 1))
+    A, rhs = _grid_normal(Bu, Bv, X - offset)
+    E = _energy(nu, nv, 5, 5, False, False, "jerk", *lengths, knots=knots).tocsc()
+    E *= A.diagonal().mean() / E.diagonal().mean()
+
+    def error(p):
+        return np.linalg.norm(Bu @ p.transpose(2, 0, 1) @ Bv.T - X.transpose(2, 0, 1)) / np.sqrt(count)
+
+    def trial(weight):
+        solve = splu(A + weight * E).solve
+        p = solve(rhs).reshape(nu, nv, 3) + offset
+        return (p, solve), error(p)
+
+    (ls, ls_inverse), floor = trial(0.)
+    target = min(rms, np.sqrt(floor**2 + _peak_allowance(count, peak) / count))
+    # A pure quadratic can lie inside even the reduced budget. Apply
+    # its correction in the sample metric instead of bracketing infinity.
+    if error(initial) < target:
+        P, inverse = initial, ls_inverse
+    else:
+        P, inverse = _rms_limit(trial, target, nu, nv)
+    return _correct_panel(X, Bu, Bv, rms, peak, P, inverse, ls, ls_inverse)
+
+
+def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *, project=False):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -1543,8 +1663,13 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     if (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
         P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, np.linspace(0, 1, mu), np.linspace(0, 1, mv),
                          False, False, degree, "jerk", rms_tolerance, lengths, knots=(ku, kv),
-                         max_deviation=max_deviation)
-        s = Surface(P.reshape(nu, nv, 3), degree, degree, uknots=ku, vknots=kv)
+                         max_deviation=None if project else max_deviation)
+        P = P.reshape(nu, nv, 3)
+        if project and max_deviation is not None:
+            grid = (Bu @ P.transpose(2, 0, 1) @ Bv.T).transpose(1, 2, 0)
+            if np.linalg.norm(grid - X, axis=2).max() > max_deviation:
+                P = _sparse_peaks(X, Bu, Bv, lengths, (ku, kv), rms_tolerance, max_deviation, P)
+        s = Surface(P, degree, degree, uknots=ku, vknots=kv)
         d = np.linalg.norm(s.grid(mu, mv)[2] - X, axis=2)
         s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
                      maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
@@ -1576,7 +1701,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         P = (V @ c).reshape(nu, nv, 3) + plane
         return P, np.linalg.norm(grid(P) - X, axis=-1)
 
-    _, d = evaluate(coeff)
+    least_squares, d = evaluate(coeff)
     budget = mu * mv * rms_tolerance**2 - np.sum(d**2)
     if budget < 0:
         raise ValueError(f"minimum RMS deviation {np.sqrt(np.mean(d**2)):.6g} exceeds tolerance")
@@ -1588,8 +1713,12 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         return t * ratio / ((1 - t) + t * ratio)
 
     power = np.sum(coeff[6:]**2, axis=1)
-    t = 1.0 if power.sum() <= budget else brentq(lambda x: power @ removed(x)**2 - budget, 0, 1,
-                                                 xtol=np.finfo(float).tiny)
+
+    def fraction(budget):
+        return 1.0 if power.sum() <= budget else brentq(
+            lambda x: power @ removed(x)**2 - budget, 0, 1, xtol=np.finfo(float).tiny)
+
+    t = fraction(budget)
     # Stay on the feasible side even when the modal residual and the
     # evaluated Cartesian grid differ by rounding near the root.
     def fit_at(fraction):
@@ -1608,8 +1737,19 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             step *= 2
         if np.mean(d**2) > rms_tolerance**2:
             raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
-    if max_deviation is not None:
+    if max_deviation is not None and not project:
         P, d = _limit_peak(fit_at, t, (P, d), lambda fit: fit[1].max(), max_deviation)
+    elif max_deviation is not None and d.max() > max_deviation:
+        # LS residuals are orthogonal to the displacement from fairing.
+        allowance = _peak_allowance(mu * mv, max_deviation)
+        if allowance < budget:
+            t = fraction(allowance)
+            P, d = fit_at(t)
+        if d.max() > max_deviation:
+            keep = np.r_[np.ones(6), 1 - removed(t)]
+            P = _correct_panel(X, Bu, Bv, rms_tolerance, max_deviation, P, lambda b: V @ (keep * (V.T @ b)),
+                               least_squares, lambda b: V @ (V.T @ b))
+            d = np.linalg.norm(grid(P) - X, axis=-1)
     s = Surface(P, degree, degree, uknots=ku, vknots=kv)
     s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))), maxDeviation=float(d.max()),
                  meanDeviation=float(d.mean()), poles=[nu, nv])

@@ -340,6 +340,43 @@ def test_peak_limited_network_retains_seams_and_reuses_only_modes():
                                    parts[1][0].derivative([0.], t, order, 0), atol=1e-8)
 
 
+def test_panel_grid_sample_limit_in_three_dimensions():
+    """Use all three error components on an asymmetric quartic crown."""
+    from unittest.mock import patch
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    X = np.stack((80*x + .4*y**4, 50*y + .3*x*y**3, 5*x**4 + 3*y**3 + x*y + x*y**2), axis=-1)
+    args = dict(rms_tolerance=.25, u_seams=[12], v_seams=[8], poles=(8, 7))
+    base, _ = S.fit_panel_grid(X, **args)
+    assert base.fit["maxDeviation"] > .5
+    loose, _ = S.fit_panel_grid(X, peak_method="project", max_deviation=1., **args)
+    np.testing.assert_allclose(loose.poles, base.poles, atol=1e-11, rtol=0)
+
+    bounded, faces = S.fit_panel_grid(X, peak_method="project", max_deviation=.5, **args)
+    errors = np.linalg.norm(bounded.grid(33, 25)[2] - X, axis=2)
+    assert .49999 < errors.max() <= .5 and np.sqrt(np.mean(errors**2)) <= .25
+    assert bounded.fit["maxDeviationLimit"] == .5 and np.isclose(bounded.fit["maxDeviation"], errors.max())
+    np.testing.assert_array_equal(faces[0][0].poles[-1], faces[1][0].poles[0])
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, peak_method="project", max_deviation=.5, **args)
+    np.testing.assert_allclose(sparse.poles, bounded.poles, atol=1e-7, rtol=0)
+
+    # Rigid motions preserve the physical ball at every fitting point.
+    from scipy.spatial.transform import Rotation
+    R = Rotation.from_rotvec([.3, -.2, .1]).as_matrix()
+    moved, _ = S.fit_panel_grid(X @ R + 700, peak_method="project", max_deviation=.5, **args)
+    np.testing.assert_allclose(moved.poles, bounded.poles @ R + 700, atol=1e-7, rtol=0)
+
+
+def test_panel_grid_impossible_sample_limit():
+    x, y = np.meshgrid(np.arange(17.), np.arange(17.), indexing="ij")
+    X = np.stack((x, y, (-1.)**x), axis=-1)
+    for bad in (0., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+            S.fit_panel_grid(X, 2., peak_method="project", max_deviation=bad)
+    with np.testing.assert_raises_regex(ValueError, "maximum error"):
+        S.fit_panel_grid(X, 2., peak_method="project", max_deviation=.1)
+
+
 def test_panel_grid_seams_and_budget():
     x, y = np.meshgrid(np.arange(26.), np.arange(12.), indexing="ij")
     X = np.stack([x, y, np.sin(x)], axis=-1)

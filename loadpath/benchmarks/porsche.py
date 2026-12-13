@@ -270,10 +270,11 @@ def _join_zebra(patches, grid):
     return Image.fromarray(pixels).resize((2*w, 2*h), Image.Resampling.LANCZOS)
 
 
-def benchmark_network(path, out, rms=0.25):
+def benchmark_network(path, out, rms=0.25, *, peak=None):
     """Fit each panel as four independent or four jointly constrained faces.
     Same local net sizes. Independent fits each have their own RMS budget,
     joint fits spend one budget over all samples including each seam once.
+    With peak, compare two joint fits with and without a pointwise limit.
     """
     import json
     from pathlib import Path
@@ -294,7 +295,12 @@ def benchmark_network(path, out, rms=0.25):
         def joint():
             return S.fit_panel_grid(train, rms, u_seams=[half], v_seams=[half])
 
-        methods = {"independent": independent, "joint": joint}
+        def bounded():
+            return S.fit_panel_grid(train, rms, u_seams=[half], v_seams=[half],
+                                    max_deviation=peak, peak_method="project")
+
+        methods = ({"independent": independent, "joint": joint} if peak is None
+                   else {"joint": joint, "bounded": bounded})
         fitted = {key: fn() for key, fn in methods.items()}
         times = {key: [] for key in methods}
         for trial in range(10):
@@ -312,6 +318,7 @@ def benchmark_network(path, out, rms=0.25):
             S.write_step(S.sew(faces) if whole else faces, file)
             _join_zebra(patches, grid).save(file.with_suffix(".png"))
             if whole:
+                stats["fit"] = whole.fit
                 # Grading only the pieces can split a ripple across faces.
                 stats["wholeGrade"] = classa.check(whole, target="A+", grid=36)["class"]
                 q = classa.check_file(file, target="A+", samples=36, grid=36, detail=True)
@@ -321,7 +328,8 @@ def benchmark_network(path, out, rms=0.25):
                 stats.update(stepGrade=q["class"], gradedEdges=counts["graded"],
                              worstStep={k: max(e[k] for e in q["edges"])
                                         for k in ("G0", "G1", "G2", "G3", "stripeKink", "combKink")})
-    (out / "network.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
+    report = "network.json" if peak is None else "bounded.json"
+    (out / report).write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     return results
 
 
@@ -331,11 +339,14 @@ if __name__ == "__main__":
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-check")
     parser.add_argument("--rms", type=float, default=.25)
+    parser.add_argument("--peak", type=float, help="with --network, compare joint fits with and without this sample limit in mm")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--joins", action="store_true", help="compare cubic G2, cubic C3 and quintic C3 joins of independently fitted halves")
     mode.add_argument("--network", action="store_true", help="compare 2 x 2 patch networks on each panel")
     args = parser.parse_args()
     if args.network:
-        benchmark_network(args.glb, args.out, args.rms)
+        benchmark_network(args.glb, args.out, args.rms, peak=args.peak)
+    elif args.peak is not None:
+        parser.error("--peak requires --network")
     else:
         benchmark(args.glb, args.out, args.rms, joins=args.joins)

@@ -267,7 +267,7 @@ print(panel.fit["maxDeviation"], panel.fit["rmsDeviation"])
 ```
 
 The peak limit is optional on cubic and quintic panels and on
-`fit_panel_grid`. The solver reduces smoothing along the same family
+`fit_panel_grid`. By default the solver reduces smoothing along the same family
 of fits until it finds one satisfying both limits. If it needs to back
 off and the unsmoothed least-squares fit also exceeds the peak limit,
 it raises an error. The peak can move from one station to another, so
@@ -343,6 +343,44 @@ each. The PNGs show reflections at a four-degree pitch.
 The joins run through the middle of each window. The largest withheld
 error was 0.983 mm on the roof. No grade here covers the joints between
 the glass and bodywork.
+
+### Bound the error at every fitting point
+
+Pass `max_deviation=0.5, peak_method="project"` to the grid fit above to limit the Euclidean
+error at each input sample to 0.5 mm as well as the overall RMS to 0.25 mm.
+A loose limit leaves the original solution unchanged. When a peak exceeds
+the limit, the solver first estimates the size of the smoothing displacement
+using the Gaussian maximum scale over the grid. This sets a starting weight.
+It then corrects the control net along the directions of the worst residuals,
+solving for the active constraints together. The original knot vectors and
+C3 joins remain intact. The solver measures both errors on the resulting
+net and raises `ValueError` if it cannot meet the limits. Curvature quality
+and errors between samples still need separate checks.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche.glb --network --peak 0.5 --out bounded
+python bench/porsche_network_check.py porsche.glb --bounded bounded > bounded/random.json
+```
+
+The first command compares joint fits on the **same** 33 × 33 samples,
+records both sets of fit times and grades in `bounded.json`, and writes
+paired zebra PNGs and STEP shells. Both versions graded A+ on all four
+panels after readback. All 16 internal edges were graded for each version.
+
+| Panel | Cell-centre RMS, mm | Cell-centre peak, mm | Random nearest p99, mm | Random nearest peak, mm |
+|---|---:|---:|---:|---:|
+| Roof | 0.216 → 0.124 | 0.983 → 0.362 | 0.573 → 0.345 | 1.596 → 0.502 |
+| Hood | 0.204 → 0.118 | 0.830 → 0.546 | 0.577 → 0.362 | 1.131 → 0.534 |
+| Windshield | 0.233 → 0.185 | 0.817 → 0.676 | 0.525 → 0.407 | 0.720 → 0.575 |
+| Rear glass | 0.205 → 0.125 | 0.824 → 0.389 | 0.605 → 0.333 | 1.102 → 0.429 |
+
+Arrows compare RMS alone with RMS plus the pointwise limit. Cell centres
+use the corresponding surface parameters. The second command casts 10,000
+fresh rays per window (seed 17329) into the original GLB and compares
+each hit with the reopened STEP at the same projected coordinates and
+at the nearest point on the four shallow faces. Distances above 0.5 mm
+fell from 752 to 22 out of 40,000 for the nearest-point check. Neither
+sampling scheme certifies a continuous maximum over the panel.
 
 ## Fairing a shallow panel from mesh vertices
 
