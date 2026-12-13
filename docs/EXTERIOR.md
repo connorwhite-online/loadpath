@@ -35,6 +35,8 @@ Its report carries each intake's findings under `intake`.
 | `file.py[:name]` | the module's `name` (default `exterior`): a function of points is an SDF, a function of nothing is called and its result read |
 | an SDF grid (`.npz`) | the format below |
 
+Every mesh-file loader whose topology matters (this intake, study mesh shapes, `load_brep`, the MCP tools, the CLI's part loads) reads through `exterior.load_mesh`, welded by position, so a glTF's or an OBJ's UV and normal splits are never read as shells.
+
 ## The wrap
 
 A generated mesh comes with most of these: holes; a second, inner copy of
