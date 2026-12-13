@@ -4,7 +4,8 @@ Assumes a single smooth sheet filling the rectangle. Fit heights alone:
 moving the in-plane poles could fold the sheet or pull its rim off the
 requested window. A small control net limits ripple, then a penalty on
 third derivatives damps curvature variation in the small-slope limit.
-Checked against a rippled crown and the Carrera glass (docs/RESURFACE.md).
+Checked against a rippled crown, a crown with four corner peaks and
+the Carrera glass (docs/RESURFACE.md).
 """
 from typing import NamedTuple
 
@@ -183,7 +184,7 @@ def _within_band(A, B, z, h, E, band):
     return h.reshape(A.shape[1], B.shape[1])
 
 
-def _refair(x, y, z, tol, seams):
+def _refair(x, y, z, tol, seams, *, polish=False):
     """Yield faired candidates meeting the training tolerance on a regular grid.
 
     Reserve the RMS midpoint interpolation error estimated from the fitting
@@ -211,10 +212,21 @@ def _refair(x, y, z, tol, seams):
             return
         h = u.inverse @ z @ v.inverse.T
         layout = sf.Surface(np.zeros((*h.shape, 3)), 5, 5, uknots=u.knots, vknots=v.knots)
-        h = _within_band(u.B, v.B, z, h, layout.energy("jerk", sx, sy), 1 - margin)
-        if h is not None:
-            face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * h, offset)
+        band = _within_band(u.B, v.B, z, h, layout.energy("jerk", sx, sy), 1 - margin)
+        if band is not None:
+            face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * band, offset)
             if fit["pass"]:
+                if polish:
+                    # Back off towards the smooth net until the caller's
+                    # whole-face comb passes. Compare only training rays.
+                    for i in range(1, 7):
+                        fraction = 2. ** -i
+                        trial = band + fraction * (h - band)
+                        patch, stats = _face(x, y, tol * z, tol, layout, u, v, tol * trial, offset)
+                        if stats["max"] < fit["max"] and stats["p99"] < fit["p99"]:
+                            stats.update(method="band", interpolationRms=float(margin * tol),
+                                         leastSquaresFraction=fraction)
+                            yield patch, stats
                 fit.update(method="band", interpolationRms=float(margin * tol))
                 yield face, fit
         spans = [np.max(np.diff(b)) for b in breaks]

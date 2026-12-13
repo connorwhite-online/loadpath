@@ -153,7 +153,15 @@ def _weld(m):
     used[F] = True
     idx = np.nonzero(used)[0]
     v32 = np.ascontiguousarray(np.asarray(m.vertices, np.float32)[idx] + np.float32(0.0))   # -0 welds to +0
-    _, first, inv = np.unique(v32.view(np.dtype((np.void, 12))).ravel(), return_index=True, return_inverse=True)
+    # A numeric sort is much faster than comparing 12-byte records.
+    # Mix the three words into one, then check every assignment against
+    # the actual position. Any hash collision falls back to exact keys.
+    x, y, z = v32.view(np.uint32).T
+    key = (x.astype(np.uint64) << 32) | y
+    key ^= z.astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)
+    _, first, inv = np.unique(key, return_index=True, return_inverse=True)
+    if not np.array_equal(v32[first[inv]], v32):
+        _, first, inv = np.unique(v32.view(np.dtype((np.void, 12))).ravel(), return_index=True, return_inverse=True)
     order = np.argsort(first)                  # positions in the order they first appear
     rank = np.empty_like(order)
     rank[order] = np.arange(len(order))
@@ -476,7 +484,9 @@ def _defects(m):
     """What is wrong with a triangle soup, in numbers."""
     import trimesh
     e = np.sort(m.edges, axis=1)
-    _, cnt = np.unique(e, axis=0, return_counts=True)
+    # The columns are nonnegative vertex indices. Sort one integer
+    # key per undirected edge, avoiding a structured comparison sort.
+    _, cnt = np.unique(e[:, 0] * np.int64(len(m.vertices)) + e[:, 1], return_counts=True)
     # split deep-copies metadata into every piece. A PLY can carry its
     # entire vertex and triangle buffers there, once per body on a car.
     bodies = []
@@ -624,7 +634,9 @@ def load_exterior(src, *, size: float | None = None, scale: float | None = None,
     elif src_defects is not None and m.volume < 0:
         m.invert()
     # bodies: keep the largest (debris off a generator)
-    bodies = m.split(only_watertight=False)
+    # The defects pass already split an unwrapped, single-body mesh.
+    # Rigid transforms, inversion and scaling preserve its connectivity.
+    bodies = [m] if clean and src_defects is not None and wrap != "always" else m.split(only_watertight=False)
     if len(bodies) > 1:
         # marching-cubes dust (a few cells, no volume) is not a body
         dust = (2.0 * report.get("meshed", {}).get("pitch", 0.0)) ** 3

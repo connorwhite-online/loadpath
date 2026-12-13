@@ -26,6 +26,8 @@ does:
   Porsche bodywork;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
+  `scattered_refinements` trades some fairness for lower peak error,
+  checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
   notched panel with a hole and the Porsche hood;
 - `fit_panel_grid`: a rectangular network of quintic patches sharing
@@ -603,6 +605,15 @@ def spline(points, closed=False, degree=3):
 
 # ---- surfaces ---------------------------------------------------------------
 
+@lru_cache(maxsize=64)
+def _surface_knots(n, degree, periodic, knots):
+    """Validate one axis layout once. The OCCT constructor copies both arrays."""
+    t = _validated_knots(knots, n, degree, periodic)
+    uniform = knots is None or np.array_equal(t, _flat_knots(n, degree, periodic))
+    k, m = _knots(n, degree, True) if periodic else np.unique(t, return_counts=True)
+    return t, uniform, _arr1(k), _arr1(m, "int")
+
+
 class Surface:
     """A tensor-product B-spline or NURBS. Poles (nu,nv,3) are Cartesian.
     Optional positive weights have shape (nu,nv). Give full knot vectors
@@ -621,12 +632,20 @@ class Surface:
             raise ValueError("surface degrees must be integers")
         self.uperiodic, self.vperiodic = bool(uperiodic), bool(vperiodic)
         nu, nv = self.poles.shape[:2]
-        self.uknots = _validated_knots(uknots, nu, self.udeg, self.uperiodic)
-        self.vknots = _validated_knots(vknots, nv, self.vdeg, self.vperiodic)
-        self.uniform = (np.array_equal(self.uknots, _flat_knots(nu, self.udeg, self.uperiodic)) and
-                        np.array_equal(self.vknots, _flat_knots(nv, self.vdeg, self.vperiodic)))
+        def axis(n, degree, periodic, knots):
+            if knots is not None:
+                t = np.asarray(knots, float)
+                if t.ndim != 1:
+                    raise ValueError("expected a one-dimensional knot vector")
+                knots = tuple(t)
+            return _surface_knots(n, degree, periodic, knots)
+
+        tu, uu, ku, mu = axis(nu, self.udeg, self.uperiodic, uknots)
+        tv, uv, kv, mv = axis(nv, self.vdeg, self.vperiodic, vknots)
+        self.uknots, self.vknots = tu.copy(), tv.copy()
+        self.uniform = uu and uv
         self.weights = _validated_weights(weights, (nu, nv))
-        self.geom = self._build()
+        self.geom = self._build(ku, kv, mu, mv)
         self.fit = {}
 
     @classmethod
@@ -650,22 +669,20 @@ class Surface:
         return cls(P, g.UDegree(), g.VDegree(), uknots=normalized(g.UKnotSequence()),
                    vknots=normalized(g.VKnotSequence()), weights=w)
 
-    def _build(self):
+    def _build(self, ku, kv, mu, mv):
         from OCP.Geom import Geom_BSplineSurface
         from OCP.gp import gp_Pnt
         from OCP.OCP.collections import Array2_gp_Pnt, Array2_double
         nu, nv, _ = self.poles.shape
-        ku, mu = _knots(nu, self.udeg, True) if self.uperiodic else np.unique(self.uknots, return_counts=True)
-        kv, mv = _knots(nv, self.vdeg, True) if self.vperiodic else np.unique(self.vknots, return_counts=True)
         a = Array2_gp_Pnt(1, nu, 1, nv)
         w = Array2_double(1, nu, 1, nv) if self.weights is not None else None
-        for i in range(nu):
-            for j in range(nv):
-                a.SetValue(i + 1, j + 1, gp_Pnt(*map(float, self.poles[i, j])))
+        for i, row in enumerate(self.poles):
+            for j, point in enumerate(row.tolist()):
+                a.SetValue(i + 1, j + 1, gp_Pnt(*point))
                 if w is not None:
                     w.SetValue(i + 1, j + 1, float(self.weights[i, j]))
         args = (a,) if w is None else (a, w)
-        return Geom_BSplineSurface(*args, _arr1(ku), _arr1(kv), _arr1(mu, "int"), _arr1(mv, "int"),
+        return Geom_BSplineSurface(*args, ku, kv, mu, mv,
                                    self.udeg, self.vdeg, self.uperiodic, self.vperiodic)
 
     def with_poles(self, poles):
@@ -1389,8 +1406,16 @@ def _panel_axis(samples, poles, seams):
     seams = np.asarray(seams)
     if seams.ndim != 1 or (seams.size and seams.dtype.kind not in "iu"):
         raise ValueError("seams must be interior row or column indices")
-    indices = np.r_[0, seams.astype(int), samples - 1]
-    if not isinstance(poles, (int, np.integer)) or poles < 6 or (np.diff(indices) < poles - 1).any():
+    if not isinstance(poles, (int, np.integer)) or poles < 6:
+        raise ValueError("need 6 to sample-count poles per patch")
+    return _panel_layout(samples, poles, tuple(seams))
+
+
+@lru_cache(maxsize=16)
+def _panel_layout(samples, poles, seams):
+    """Only sample indices, no measurements, enter the knot sequence."""
+    indices = np.array((0, *seams, samples - 1), dtype=int)
+    if (np.diff(indices) < poles - 1).any():
         raise ValueError("need 6 to sample-count poles per patch, with seams in increasing order")
     cuts = indices / (samples - 1)
     # Joined quintics lose four independent rows at a seam. A double
@@ -1400,8 +1425,19 @@ def _panel_axis(samples, poles, seams):
     return cuts, knots
 
 
+@lru_cache(maxsize=16)
+def _panel_extraction(knots, cuts):
+    """Knot insertion is linear in the poles. Apply it to the identity
+    once per small layout to get the extraction matrix for every row."""
+    from scipy.interpolate import BSpline
+    spline = BSpline(knots, np.eye(len(knots) - 6), 5)
+    for t in cuts:
+        spline = spline.insert_knot(t, 3)
+    return spline.c
+
+
 def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8),
-                   max_deviation=None, peak_method="backoff"):
+                   max_deviation=None, peak_method="backoff", peak_samples=None):
     """Fit one grid of uniformly spaced samples as a network of C3 patches.
 
     Seams are increasing interior row (u) and column (v) indices. Each seam
@@ -1413,20 +1449,20 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     Assumes one smooth skin with no designed creases or missing samples.
     With max_deviation, 'backoff' reduces smoothing globally. 'project'
     corrects individual violations in the fairing metric and can preserve
-    smoother regions. Check between samples and grade separately.
+    smoother regions. 'fair' solves for smoothing and point constraints
+    together on modest nets. Optional peak_samples are (u, v, x, y, z)
+    rows in the whole panel's parameterization. Use 'fair' for general
+    measurements or 'project' for extra heights on a regular XY scan.
+    Check between samples and grade separately.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:
         raise ValueError("expected a finite (mu, mv, 3) grid")
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
-    if peak_method not in ("backoff", "project"):
-        raise ValueError("peak_method must be 'backoff' or 'project'")
     whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv, max_deviation,
-                           project=peak_method == "project")
+                           peak_method=peak_method, peak_samples=peak_samples)
     _record_peak(whole, max_deviation)
-    if max_deviation is not None:
-        whole.fit["peakMethod"] = peak_method
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
     from scipy.interpolate import BSpline
@@ -1436,10 +1472,15 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
         net = whole.poles
         for cuts, knots in ((u, ku), (v, kv)):
             if len(cuts) > 2:
-                spline = BSpline(knots, net, 5)
-                for t in cuts[1:-1]:
-                    spline = spline.insert_knot(t, 3)
-                net = spline.c
+                n = len(net)
+                if n * (n + 3 * (len(cuts) - 2)) * net.itemsize <= _BASIS_CACHE_MAX_ENTRY:
+                    E = _panel_extraction(tuple(knots), tuple(cuts[1:-1]))
+                    net = (E @ net.reshape(n, -1)).reshape(len(E), *net.shape[1:])
+                else:
+                    spline = BSpline(knots, net, 5)
+                    for t in cuts[1:-1]:
+                        spline = spline.insert_knot(t, 3)
+                    net = spline.c
             net = net.swapaxes(0, 1)
     else:
         net = whole.insert_knots(u=np.repeat(u[1:-1], 3), v=np.repeat(v[1:-1], 3)).poles
@@ -1513,6 +1554,94 @@ def _record_peak(s, max_deviation):
 def _check_peak(max_deviation):
     if max_deviation is not None and (not np.isfinite(max_deviation) or max_deviation <= 0):
         raise ValueError("max_deviation must be positive and finite")
+
+
+@lru_cache(maxsize=8)
+def _probe_basis(knots, parameters):
+    """Reuse a probe layout across budget changes. No measured heights."""
+    from scipy.interpolate import BSpline
+    return BSpline(knots, np.eye(len(knots) - 6), 5)(np.frombuffer(parameters))
+
+
+def _height_rows(X, ku, kv, samples):
+    """On a rectangular height scan the XY coordinates are affine in UV."""
+    from scipy.interpolate import BSpline
+
+    def probe_axis(knots, t):
+        n = len(knots) - 6
+        if t.nbytes * n > _BASIS_CACHE_MAX_ENTRY:
+            return BSpline(knots, np.eye(n), 5)(t)
+        return _probe_basis(tuple(knots), t.tobytes())
+
+    lo, hi = X[0, 0, :2], X[-1, -1, :2]
+    for axis, n in enumerate(X.shape[:2]):
+        xy = np.linspace(lo[axis], hi[axis], n)
+        reference = xy[:, None] if axis == 0 else xy[None, :]
+        tol = 64 * np.finfo(float).eps * np.max(np.abs(xy))
+        if lo[axis] == hi[axis] or np.max(np.abs(X[:, :, axis] - reference)) > tol:
+            raise ValueError("height probes require a uniform rectangular XY grid")
+        expected = lo[axis] + (hi[axis] - lo[axis]) * samples[:, axis]
+        if np.max(np.abs(expected - samples[:, axis+2])) > tol:
+            raise ValueError("peak_samples XY must match their grid parameters with 'project'")
+    return probe_axis(ku, samples[:, 0]), probe_axis(kv, samples[:, 1])
+
+
+def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
+    """Project the heights into slabs using only active point constraints.
+
+    XY is reproduced by the affine part of the spline. Each bound is
+    therefore linear in the height poles. Evaluate all rows in factored
+    form. Build the dual system only for active rows and violations.
+    """
+    from scipy.linalg import solve_triangular
+    from scipy.optimize import nnls
+
+    def residual(z):
+        a = (Bu @ z @ Bv.T - grid).ravel()
+        b = np.einsum('ij,ij->i', U @ z, W) - probes
+        return np.concatenate((a, b))
+
+    start = error = residual(P)
+    Z = P
+    active = np.empty(0, dtype=int)
+    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    for _ in range(P.size + 1):
+        new = np.flatnonzero(np.abs(error) > peak)
+        if len(new) == 0:
+            return Z
+        # Cap work on dense scans. Check every point again after each
+        # batch, retaining previous rows only for positive multipliers.
+        batch = P.size // 2
+        if len(new) > batch:
+            new = new[np.argpartition(np.abs(error[new]), -batch)[-batch:]]
+        sel = np.union1d(active, new) if len(active) else new
+        i, j = np.divmod(sel[sel < grid.size], grid.shape[1])
+        k = sel[sel >= grid.size] - grid.size
+        U0 = np.concatenate((Bu[i], U[k]))
+        V0 = np.concatenate((Bv[j], W[k]))
+        sign = np.sign(error[sel])
+        rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
+        M = (rows * sign[:, None]) @ modes
+        H = (M * keep) @ M.T
+        # The dual minimizes .5 a' H a - rhs' a for nonnegative a.
+        # Cholesky converts that to nonnegative least squares. Damp
+        # dependent rows at roundoff when probes coincide with the grid.
+        H.flat[::len(H)+1] += np.finfo(float).eps * len(H) * H.diagonal().max()
+        try:
+            L = np.linalg.cholesky(H)
+            a = solve_triangular(L, sign * start[sel] - target, lower=True, check_finite=False)
+            alpha = nnls(L.T, a)[0]
+        except (np.linalg.LinAlgError, RuntimeError):
+            return None
+        active = sel[alpha > 0]
+        if len(active) > P.size:
+            return None
+        previous = Z
+        Z = P - (modes @ (keep * (alpha @ M))).reshape(P.shape)
+        if not np.isfinite(Z).all() or np.array_equal(Z, previous):
+            return None
+        error = residual(Z)
+    return None
 
 
 def _limit_peaks(X, Bu, Bv, P, inverse, peak):
@@ -1626,7 +1755,8 @@ def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
     return _correct_panel(X, Bu, Bv, rms, peak, P, inverse, ls, ls_inverse)
 
 
-def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *, project=False):
+def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *,
+                    peak_method="backoff", peak_samples=None):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -1635,6 +1765,10 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     """
     from scipy.optimize import brentq
 
+    if peak_method not in ("backoff", "project", "fair"):
+        raise ValueError("peak_method must be 'backoff', 'project' or 'fair'")
+    project = peak_method == "project"
+    fair = max_deviation is not None and peak_method == "fair"
     _check_peak(max_deviation)
     degree = 5
     X = np.asarray(points, float)
@@ -1667,6 +1801,32 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     Bu, tu = axis(nu, mu, ku)
     Bv, tv = axis(nv, mv, kv)
 
+    extra = None
+    if peak_samples is not None:
+        from scipy.interpolate import BSpline
+        if not fair and not (project and max_deviation is not None):
+            raise ValueError("peak_samples requires max_deviation and peak_method='fair' or 'project'")
+        samples = np.asarray(peak_samples, float)
+        if (samples.ndim != 2 or samples.shape[1] != 5 or not len(samples) or not np.isfinite(samples).all()
+                or (samples[:, :2] < 0).any() or (samples[:, :2] > 1).any()):
+            raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
+        if project:
+            extra = _height_rows(X, tu, tv, samples)
+        else:
+            extra = _rowkron(BSpline.design_matrix(samples[:, 0], tu, degree),
+                             BSpline.design_matrix(samples[:, 1], tv, degree))
+
+    def extra_peak(P):
+        if project:
+            U, W = extra
+            points = np.einsum('kij,ij->ik', U @ P.transpose(2, 0, 1), W)
+        else:
+            points = extra @ P.reshape(-1, 3)
+        return np.linalg.norm(points - samples[:, 2:], axis=1).max()
+
+    def meets_peak(P, d):
+        return max_deviation is None or (d.max() <= max_deviation and (extra is None or extra_peak(P) <= max_deviation))
+
     def grid(P):
         return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
 
@@ -1674,6 +1834,12 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         s = Surface(P, degree, degree, uknots=ku, vknots=kv)
         s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
                      maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
+        if max_deviation is not None:
+            s.fit["peakMethod"] = peak_method
+        if extra is not None:
+            additional = float(extra_peak(P))
+            s.fit.update(peakSampleCount=len(samples), peakSampleMax=additional,
+                         gridMaxDeviation=s.fit["maxDeviation"], maxDeviation=max(additional, s.fit["maxDeviation"]))
         return s
 
     # A quadratic has exactly zero cost, even on nonuniform networks.
@@ -1682,7 +1848,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     Y = X - grid(base)
     d = np.linalg.norm(Y, axis=-1)
     base_within_rms = np.mean(d**2) <= rms_tolerance**2
-    if base_within_rms and (max_deviation is None or d.max() <= max_deviation):
+    if base_within_rms and meets_peak(base, d):
         return result(base, d)
 
     # The first six modes span the quadratics (1, u, v, uu, uv, vv).
@@ -1693,6 +1859,11 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     else:
         w = None
     if w is None or w[6] <= len(w) * np.finfo(float).eps * w[-1]:
+        if fair:
+            raise ValueError("fair peak fitting needs a well-conditioned dense panel basis, "
+                             "use peak_method='project' for large networks")
+        if project and extra is not None:
+            raise ValueError("height probes require a well-conditioned dense panel layout")
         # For projection the first solve has no peak constraint. If the
         # zero-energy quadratic already meets RMS there is no finite
         # weight to bracket. Start the pointwise correction there.
@@ -1714,7 +1885,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         return P, np.linalg.norm(grid(P) - X, axis=-1)
 
     least_squares, d = evaluate(coeff)
-    budget = mu * mv * rms_tolerance**2 - np.sum(d**2)
+    minimum = np.sum(d**2)
+    budget = mu * mv * rms_tolerance**2 - minimum
     if budget < 0:
         raise ValueError(f"minimum RMS deviation {np.sqrt(np.mean(d**2)):.6g} exceeds tolerance")
     # At multiplier lambda each mode shrinks by 1/(1+lambda*w).
@@ -1729,6 +1901,27 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     def fraction(budget):
         return 1.0 if power.sum() <= budget else brentq(
             lambda x: power @ removed(x)**2 - budget, 0, 1, xtol=np.finfo(float).tiny)
+
+    if project and extra is not None:
+        U, W = extra
+        # Allow one further least-squares residual's worth of smoothing
+        # for the mesh detail actively constrained by the extra samples.
+        allowance = _peak_allowance(mu * mv, max_deviation) + minimum
+        t = fraction(min(budget, allowance))
+        for weight in (t, 0.):
+            keep = np.r_[np.ones(6), 1 - removed(weight)]
+            P = base.copy()
+            P[:, :, 2] += (V @ (coeff[:, 2] * keep)).reshape(nu, nv)
+            Z = _limit_heights(X[:, :, 2], Bu, Bv, samples[:, 4], U, W, P[:, :, 2], V, keep, max_deviation)
+            if Z is None:
+                continue
+            P[:, :, 2] = Z
+            d = np.linalg.norm(grid(P) - X, axis=-1)
+            if d.max() <= max_deviation and np.mean(d**2) <= rms_tolerance**2:
+                s = result(P, d)
+                if s.fit["maxDeviation"] <= max_deviation:
+                    return s
+        raise ValueError("could not resolve both error bounds with peak_samples")
 
     t = fraction(budget)
     # Stay on the feasible side even when the modal residual and the
@@ -1751,7 +1944,23 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             step *= 2
         if np.mean(d**2) > rms_tolerance**2:
             raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
-    if max_deviation is not None and not project:
+    if fair and not meets_peak(P, d):
+        from ._panelfair import fair_modes
+
+        # No feasible fit can have an RMS larger than its peak limit.
+        # Start nearer the constrained solution if the RMS bound is loose.
+        peak_budget = mu * mv * max_deviation**2 - minimum
+        if peak_budget < 0:
+            raise ValueError("maximum error limit is below the minimum RMS of this panel net")
+        if peak_budget < budget:
+            t = fraction(peak_budget)
+        targets = None if extra is None else samples[:, 2:] - extra @ base.reshape(-1, 3)
+        try:
+            c = fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, max_deviation, t, extra, targets)
+        except (np.linalg.LinAlgError, RuntimeError) as exc:
+            raise ValueError("cannot resolve both limits on this panel net") from exc
+        P, d = evaluate(c)
+    elif max_deviation is not None and peak_method == "backoff":
         P, d = _limit_peak(fit_at, t, (P, d), lambda fit: fit[1].max(), max_deviation)
     elif max_deviation is not None and d.max() > max_deviation:
         # LS residuals are orthogonal to the displacement from fairing.
@@ -1767,7 +1976,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     return result(P, d)
 
 
-def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None):
+def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None,
+              peak_method="backoff", peak_samples=None):
     """Fairest open patch within an RMS distance of a uniform sample grid.
     Default cubic. Use degree=5 for a quintic fit on modest control nets.
 
@@ -1776,13 +1986,22 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     long one. This approximates curvature variation on shallow panels.
     The tolerance bounds 3D distances at corresponding parameters, not the
     largest error or the distance to the mesh between samples.
-    With `max_deviation`, reduce the smoothing weight if necessary to
+    With `max_deviation`, the default reduces smoothing if necessary to
     bound each sample too. Raises if the RMS fit and the unsmoothed
-    least-squares endpoint both miss this limit.
+    least-squares endpoint both miss this limit. Quintics also support
+    the 'project' and 'fair' options described in fit_panel_grid.
+    With 'fair' or 'project', peak_samples may supply extra (u, v, x, y, z)
+    rows on modest control nets. With 'project', grid and sample XY must
+    map linearly to UV on a rectangular height field.
+    The peak limit covers these and the grid. RMS and mean errors
+    still use the uniform grid alone. Both parameters lie in [0, 1].
     """
     if degree == 5:
-        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation)
+        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
+                            peak_method=peak_method, peak_samples=peak_samples)
         return _record_peak(s, max_deviation)
+    if peak_method != "backoff" or peak_samples is not None:
+        raise ValueError("peak_samples and methods other than 'backoff' require degree=5")
     _check_peak(max_deviation)
     if degree != 3:
         raise ValueError("fit_panel supports degree 3 or 5")
@@ -1809,7 +2028,56 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     return _record_peak(s, max_deviation)
 
 
-def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None):
+def _project_heights(h0, z, peak, evaluate, row, modes):
+    """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
+    the excess penalised objective is proportional to d.T @ d. A signed
+    row per active sample gives an exact linear constraint on d."""
+    from scipy.linalg import solve_triangular
+
+    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    start = err = evaluate(h0) - z
+    h = h0
+    ids, rows, rhs = [], [], []
+    weights = np.empty(0)
+    # A site can leave the active set as a neighbour becomes binding.
+    # Bound the number of pivots by the number of samples.
+    for _ in range(len(z) + 1):
+        i = np.argmax(np.abs(err))
+        if abs(err[i]) <= peak:
+            return h, np.sqrt(np.mean(err**2))
+        if i in ids or len(ids) == len(h0):
+            break
+        sign = np.sign(err[i])
+        ids.append(i)
+        rows.append(sign * (row(i) @ modes))
+        rhs.append(sign * start[i] - target)
+        weights = np.append(weights, 0.)
+        while ids:
+            # QR avoids squaring the condition number for nearby samples.
+            q, r = np.linalg.qr(np.asarray(rows).T)
+            if np.min(np.abs(r.diagonal())) <= np.finfo(float).eps * len(h0) * np.abs(r).max():
+                raise ValueError("cannot resolve dependent max_deviation constraints")
+            y = solve_triangular(r.T, rhs, lower=True)
+            candidate = solve_triangular(r, y)
+            if candidate.min() >= 0:
+                weights = candidate
+                h = h0 - modes @ (q @ y)
+                break
+            # Only advance until the first active multiplier reaches zero.
+            neg = np.flatnonzero(candidate < 0)
+            steps = weights[neg] / (weights[neg] - candidate[neg])
+            first = steps.argmin()
+            drop = neg[first]
+            weights = np.delete(weights + steps[first] * (candidate - weights), drop)
+            del ids[drop], rows[drop], rhs[drop]
+        else:
+            break
+        err = evaluate(h) - z
+    raise ValueError("could not resolve max_deviation with this panel net")
+
+
+def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
+                        triangles=None, triangle_precision=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -1817,9 +2085,14 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     RMS height error of at most `rms_tolerance` (same units as the points). Returns
     the untrimmed rectangle in the original frame. The budget applies at
     the samples, not to extrapolated corners or a folded sheet.
-    If requested, reduce smoothing along the same solution path until
-    every sample also meets `max_deviation`. As for the gridded panels
-    this requires a feasible least-squares endpoint when backing off.
+    With `max_deviation`, 'backoff' reduces smoothing along the same
+    path and needs a feasible least-squares endpoint when backing off.
+    'project' constrains individual heights in the fairing metric and
+    reduces smoothing only if that correction consumes too much RMS.
+    Check the resulting trim for ripple and between-sample error.
+    Supply triangles and triangle_precision together to bound the same
+    peak over the entire piecewise planar mesh. Only the peak constraints
+    use new samples. The RMS budget still applies to input vertices.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     from scipy.linalg import eigh
@@ -1829,7 +2102,13 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     nu, nv = poles
     if P.ndim != 2 or P.shape[1] != 3 or len(P) < 6 or not np.isfinite(P).all():
         raise ValueError("fit_scattered_panel needs at least six finite 3D points")
+    if peak_method not in ("backoff", "project"):
+        raise ValueError("peak_method must be 'backoff' or 'project'")
     _check_peak(max_deviation)
+    if triangles is not None or triangle_precision is not None:
+        from . import panelerror
+        panelerror._check_precision(triangle_precision, max_deviation)
+        triangles = panelerror._indices(triangles, len(P))
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0 or min(nu, nv) < 6:
         raise ValueError("fit_scattered_panel needs a positive RMS budget and at least six poles per direction")
     centre = P.mean(axis=0)
@@ -1874,7 +2153,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     # Diagonalise both forms once. Their sum is positive definite even
     # with unsampled corners: only quadratics cost zero jerk, and the
     # samples determine all six quadratic coefficients. Balance units first.
-    E *= np.trace(A) / np.trace(E)
+    scale = np.trace(A) / np.trace(E)
+    E *= scale
     e, Q = eigh(E, A + E)
     e[:6] = 0
     a = 1 - e
@@ -1918,16 +2198,160 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     X = x.min() + sx * _greville(nu, 5)
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
-    if max_deviation is not None:
-        heights = _limit_peak(lambda w: solve(max(w, floor)), t, heights,
-                              lambda h: np.max(np.abs(evaluate(h) - z)), max_deviation)
+    mesh = None
+    if triangles is not None:
+        mesh = panelerror._MeshPeak(np.column_stack((u, v)), z, triangles, (nu, nv),
+                                    max_deviation, triangle_precision)
+    limit = mesh.target if mesh is not None else max_deviation
+    if (limit is not None and peak_method == "project"
+            and (np.max(np.abs(evaluate(heights) - z)) > limit
+                 or (mesh is not None and mesh.add_violation(heights)))):
+        # On a thin trim, cancellation in 1 - e can leave a negative
+        # sample eigenvalue. Shift the lower projection weight past this
+        # roundoff before taking the inverse square root of the metric.
+        lower = floor - min(0., a.min())
+        if max_deviation < rms_tolerance and error(lower) > max_deviation:
+            raise ValueError("max_deviation is below the attainable RMS on this panel net")
+
+        def row(i):
+            if R is None:
+                return np.outer(Bu[i], Bv[i]).ravel()
+            return R[i] if isinstance(R, np.ndarray) else R[[i]].toarray().ravel()
+
+        # A pure quadratic gives a singular metric. Retain a small data
+        # weight so even that endpoint can correct a local peak.
+        upper = max(lower, min(t, 1 - np.sqrt(np.finfo(float).eps)))
+
+        def constrained(w):
+            nonlocal heights, t
+            weight = np.clip(np.exp(w), lower, upper)
+            metric = (1 - weight) * a + weight * e
+            if metric.min() <= 0:
+                raise ValueError("cannot resolve a positive metric for max_deviation")
+            modes = Q * np.sqrt((1 - weight) / metric)
+            if mesh is not None:
+                candidate, rms = mesh.project(solve(weight), evaluate, row, modes)
+            else:
+                candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
+            if rms <= rms_tolerance:
+                t, heights = weight, candidate
+            return rms - rms_tolerance
+
+        if constrained(np.log(upper)) > 0:
+            if constrained(np.log(lower)) > 0:
+                raise ValueError("could not meet both max_deviation and RMS with this panel net")
+            brentq(constrained, np.log(lower), np.log(upper))
+    elif mesh is not None and peak_method == "backoff":
+        t, heights = mesh.backoff(solve, t, floor, evaluate, heights)
+    elif max_deviation is not None and peak_method == "backoff":
+        # Keep the weight of the actual peak-limited fit for subsequent refinement.
+        t, heights = _limit_peak(lambda w: (max(w, floor), solve(max(w, floor))), t, (t, heights),
+                                 lambda pair: np.max(np.abs(evaluate(pair[1]) - z)), max_deviation)
     net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
     s = Surface(net @ axes + centre, 5, 5)
     s.sample_uv = np.column_stack([u, v])
+    # The optional outlier pass reuses this frame, even for equal principal
+    # lengths, and the dimensional penalty instead of the balanced one.
+    penalty = scale * t / (1 - t) if 1 - t > floor else None
+    s._scattered = centre, axes, X[0], Y[0], sx, sy, penalty
+    if triangles is not None:
+        # Translating the poles back to world coordinates can lose more
+        # than the available headroom on a small, far-off-origin panel.
+        check = panelerror.triangle_peak(s.face(), P, triangles, s.sample_uv, triangle_precision/2)
+        if check["upper"] > max_deviation:
+            raise ValueError("world-space panel exceeds max_deviation")
+        s._peak_triangles = triangles.copy(), triangle_precision
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
+    if max_deviation is not None and peak_method == "project":
+        s.fit["peakMethod"] = peak_method
     return _record_peak(s, max_deviation)
+
+
+def scattered_refinements(points, base):
+    """Yield lower-peak quintic fits in the frame of a fit_scattered_panel.
+
+    Supply the original points in the original order. A single reweighted
+    solve adds a squared residual weight to each observation (one IRLS
+    step toward a fourth-power loss), with unit extra weight at the RMS.
+    Halve the original jerk penalty to allow a closer fit. Try the whole
+    move, then halve it back towards the original until the improvement
+    is lost to roundoff. No candidate may increase the actual vertex RMS.
+    Recheck the full triangle constraint if the base supplied one.
+
+    Trim and grade each candidate before accepting it. The stronger pull
+    towards isolated samples can introduce a ripple. Keep base if none
+    qualify, including when the original was already a quadratic.
+    """
+    if not hasattr(base, "_scattered"):
+        raise ValueError("base must come from fit_scattered_panel")
+    centre, axes, x0, y0, sx, sy, penalty = base._scattered
+    P = np.asarray(points, float)
+    uv = base.sample_uv
+    if P.shape != (len(uv), 3) or not np.isfinite(P).all():
+        raise ValueError("expected the original panel samples")
+    x, y, z = ((P - centre) @ axes.T).T
+    tol = np.sqrt(np.finfo(float).eps)
+    if not (np.allclose(x, x0 + sx * uv[:, 0], rtol=0, atol=tol*sx)
+            and np.allclose(y, y0 + sy * uv[:, 1], rtol=0, atol=tol*sy)):
+        raise ValueError("panel samples must match the original order")
+    rms, peak = base.fit["rmsDeviation"], base.fit["maxDeviation"]
+    if penalty is None or rms <= tol * sx:
+        return
+    nu, nv = base.poles.shape[:2]
+    n = nu * nv
+    h = ((base.poles - centre) @ axes[2]).ravel()
+    # Only the normal equations need a dense pole-by-pole array.
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (P.itemsize * n))
+
+    def rows():
+        for start in range(0, len(P), block):
+            sl = slice(start, start + block)
+            U = basis(nu, 5, False, uv[sl, 0])
+            V = basis(nv, 5, False, uv[sl, 1])
+            yield sl, (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+
+    A = (penalty / 2) * _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    b = np.zeros(n)
+    residual = np.empty_like(z)
+    for sl, R in rows():
+        residual[sl] = R @ h - z[sl]
+        w = 1 + (residual[sl] / rms)**2
+        A += R.T @ (w[:, None] * R)
+        b += R.T @ (w * z[sl])
+    if not np.isclose(np.sqrt(np.mean(residual**2)), rms, rtol=tol, atol=tol*sx):
+        raise ValueError("panel heights must match the original samples")
+    try:
+        move = np.linalg.solve(A, b) - h
+    except np.linalg.LinAlgError:
+        return
+    delta = np.empty_like(z)
+    for sl, R in rows():
+        delta[sl] = R @ move
+    if not np.isfinite(delta).all() or residual @ delta >= 0:
+        return
+    step = 1.
+    while step > tol:
+        d = np.abs(residual + step * delta)
+        high, error = float(d.max()), float(np.sqrt(np.mean(d*d)))
+        if high < peak * (1 - tol) and error <= rms:
+            candidate = Surface(base.poles + (step*move).reshape(nu, nv, 1) * axes[2], 5, 5)
+            candidate.sample_uv = uv.copy()
+            candidate.fit = dict(base.fit, maxDeviation=high, meanDeviation=float(d.mean()), rmsDeviation=error)
+            if hasattr(base, "_peak_triangles"):
+                from .panelerror import triangle_peak
+                triangles, precision = base._peak_triangles
+                try:
+                    check = triangle_peak(candidate.face(), P, triangles, uv, precision/2)
+                except ValueError:
+                    # An unresolved bound disqualifies only this trial.
+                    check = None
+                if check is not None and check["upper"] <= base.fit["maxDeviationLimit"] - precision/2:
+                    yield candidate
+            else:
+                yield candidate
+        step *= .5
 
 
 def _panel_loops(uv, triangles):
@@ -1983,6 +2407,11 @@ def trim_panel(panel, triangles):
     concavities and corner locations without interpolating a curve across
     a gap or pulling the surface back to noisy boundary heights.
     """
+    return _trim_panel_with_loops(panel, triangles)[0]
+
+
+def _trim_panel_with_loops(panel, triangles):
+    """Return the face and the exact straight-sided UV loops used to build it."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepLib import BRepLib
@@ -2006,7 +2435,7 @@ def trim_panel(panel, triangles):
         face.Reverse()
     if not BRepLib.BuildCurves3d_s(face) or not BRepCheck_Analyzer(face).IsValid():
         raise ValueError("invalid panel trim, check for intersecting outlines")
-    return face
+    return face, loops
 
 
 def fair_patch(x_range, z_range, pins, poles=(24, 24), fair=1e-3, soft=None, degree=3, slopes=None, pin_weight=1e4,
@@ -2105,6 +2534,14 @@ def _rowkron(A, B):
     B.sort_indices()
     m, na, nb = A.shape[0], A.shape[1], B.shape[1]
     ca, cb = np.diff(A.indptr), np.diff(B.indptr)
+    # BSpline.design_matrix stores exactly degree + 1 entries per
+    # sample, including zeros at knots. Form all outer products at once
+    # without constructing three extra arrays of per-entry indices.
+    if m and np.all(ca == ca[0]) and np.all(cb == cb[0]):
+        indices = A.indices.reshape(m, -1, 1) * nb + B.indices.reshape(m, 1, -1)
+        data = A.data.reshape(m, -1, 1) * B.data.reshape(m, 1, -1)
+        return sparse.csr_matrix((data.ravel(), indices.ravel(), np.arange(m+1) * (data.size // m)),
+                                 shape=(m, na * nb))
     cnt = ca * cb
     row = np.repeat(np.arange(m), cnt)
     start = np.r_[0, np.cumsum(cnt)]

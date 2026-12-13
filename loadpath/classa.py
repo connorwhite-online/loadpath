@@ -107,19 +107,25 @@ At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
+A closed face's seam is checked on both pcurves, tested on a clamped
+tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
 On B-spline faces we also probe knot spans missed by the uniform samples,
 checked on a localized tangent break with linear and nonlinear pcurves
 through a STEP round trip.
 A narrow diagonal trim checks that a grid of isolated points cannot be
-graded as a smooth set of sections.
+graded as a smooth set of sections. Open comb grids are checked against
+the same rows with a trimmed end, including turns at the angular limit.
+Candidate panel grid masks are checked against pointwise classification
+on notched and perforated sheets.
 """
 from __future__ import annotations
 
 import time
 
 import numpy as np
+from numba import njit
 
 STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stripes (zebra_image sheets)
 COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
@@ -197,15 +203,23 @@ class _BSplineFace:
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
     def derivs(self, uv, left=None, *, grid=False, order=3):
-        """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
+        """Evaluate paired parameters or the row-major product of the two columns."""
+        u, v = np.asarray(uv, float).T
+        return self._derivs(u, v, left, grid, order)
+
+    def grid_derivs(self, u, v, *, order=3):
+        """Evaluate a rectangular grid with one basis evaluation per axis."""
+        return self._derivs(u, v, None, True, order)
+
+    def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
-        # Combs still use every partial through third order.
+        # Curvature needs order two, curvature rates need order three.
         if order not in (0, 1, 2, 3):
             raise ValueError("derivative order must be 0 through 3")
         keys = _DERIV[:(order + 1) * (order + 2) // 2]
-        uv = np.array(uv, float)
+        u, v = np.array(u, float), np.array(v, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
-            x = uv[:, k]
+            x = (u, v)[k]
             # scipy takes the right limit at interior knots. On an edge
             # follow the local trim into the face: at a notch its UV box
             # extends past the edge. For the face grid use the box ends.
@@ -223,18 +237,18 @@ class _BSplineFace:
             if interior.any():
                 take = interior & np.isin(x, knots)
                 x[take] = np.nextafter(x[take], -np.inf)
-        u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
-        K = len(u)
-        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(order + 1)]
-        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(order + 1)]
+        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), self.A.shape[0])) for a in range(order + 1)]
+        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((len(v), self.A.shape[1])) for b in range(order + 1)]
         out = {}
         nu, nv, c = self.A.shape
         A2 = self.A.reshape(nu, nv * c)
-        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(order + 1)]
-        # On a square comb grid each basis row and u contraction is
+        X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
+        # On a tensor grid each basis row and u contraction is
         # shared by a whole line. Edge samples still come in pairs.
-        contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
-        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in keys}
+        if grid:
+            raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+        else:
+            raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
@@ -277,11 +291,51 @@ class _AdaptorFace:
         return out
 
 
+class _ElementaryFace:
+    """Evaluate a native plane or cylinder in its actual STEP frame.
+
+    Both have constant iso-curve curvatures. Do not infer these types
+    from samples: the comb of an almost planar spline can still ripple.
+    """
+
+    def __init__(self, surface, radius):
+        p = surface.Position()
+        self.origin = np.array(p.Location().Coord())
+        self.x, self.y, self.z = (np.array(d.Coord())
+                                for d in (p.XDirection(), p.YDirection(), p.Direction()))
+        self.radius = radius
+
+    def derivs(self, uv, *, order=3):
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        u, v = np.asarray(uv, float).T[:, :, None]
+        out = {key: np.zeros((len(u), 3)) for key in _DERIV if sum(key) <= order}
+        if self.radius is None:
+            out[0, 0] = self.origin + u*self.x + v*self.y
+            if order:
+                out[1, 0][:], out[0, 1][:] = self.x, self.y
+        else:
+            c, s = self.radius*np.cos(u), self.radius*np.sin(u)
+            radial = c*self.x + s*self.y
+            out[0, 0] = self.origin + radial + v*self.z
+            if order:
+                out[1, 0], out[0, 1][:] = c*self.y - s*self.x, self.z
+            if order >= 2:
+                out[2, 0] = -radial
+            if order >= 3:
+                out[3, 0] = -out[1, 0]
+        return out
+
+
 def _face_eval(face):
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
-    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Geom import Geom_BSplineSurface, Geom_Plane, Geom_CylindricalSurface
     s = BRep_Tool.Surface_s(face)
+    if isinstance(s, Geom_Plane):
+        return _ElementaryFace(s, None)
+    if isinstance(s, Geom_CylindricalSurface):
+        return _ElementaryFace(s, s.Radius())
     if isinstance(s, Geom_BSplineSurface):
         return _BSplineFace(s, BRepTools.UVBounds_s(face))
     return _AdaptorFace(face)
@@ -411,7 +465,7 @@ def stripe_kink(WA, WB, visible=0.0):
 
 # ---- topology ---------------------------------------------------------------
 
-def _topology(shape, *, rims=None):
+def _topology(shape, *, rims=None, seams=False):
     """faces (list), and per interior edge: (edge index as edge_continuity
     numbers it, edge, face a, face b, face indices)."""
     from OCP.BRep import BRep_Tool
@@ -431,14 +485,28 @@ def _topology(shape, *, rims=None):
     edges, openEdges = [], 0
     for i in range(1, m.Extent() + 1):
         e = TopoDS.Edge(m.FindKey(i))
-        ids = []
-        for f in m.FindFromIndex(i):
-            k = fm.FindIndex(f)
-            if k not in ids:
-                ids.append(k)
+        # OCC's Python list iterator is costly even for the usual
+        # two ancestors. Preserve their order and deduplicate seams;
+        # retain a full walk for repeated and non-manifold uses.
+        uses = m.FindFromIndex(i)
+        if uses.Size() == 2:
+            a, b = fm.FindIndex(uses.First()), fm.FindIndex(uses.Last())
+            ids = [a] if a == b else [a, b]
+        elif uses.Size() == 1:
+            ids = [fm.FindIndex(uses.First())]
+        else:
+            ids = list(dict.fromkeys(fm.FindIndex(f) for f in uses))
         if len(ids) == 1:
-            # A periodic face uses its seam twice, once on each side.
-            if not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, faces[ids[0] - 1]):
+            # A closed face can meet itself with only positional
+            # continuity. Keep this edge out of the free rims and the
+            # two-face editing graph, but grade the join on request.
+            f = faces[ids[0] - 1]
+            if BRep_Tool.Degenerated_s(e):
+                continue
+            if BRep_Tool.IsClosed_s(e, f):
+                if seams:
+                    edges.append((i, e, f, f, (ids[0] - 1,) * 2))
+            else:
                 openEdges += 1
                 if rims is not None:
                     rims.setdefault(ids[0] - 1, []).append(e)
@@ -506,6 +574,13 @@ def _edge_samples(topology, samples, ev):
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopoDS import TopoDS
+
+    def uses(e, fa, fb, ids):
+        # On a seam OCCT chooses the pcurve by edge orientation.
+        other = TopoDS.Edge(e.Reversed()) if ids[0] == ids[1] else e
+        return ((e, fa), (other, fb))
+
     faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
     params = []
@@ -513,7 +588,7 @@ def _edge_samples(topology, samples, ev):
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
-            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t)]
+            extra = [v for (edge, f), i in zip(uses(e, fa, fb, ids), ids) for v in _span_probes(edge, f, ev[i], t)]
             if extra:
                 probes = np.setdiff1d(extra, t)
                 t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
@@ -530,12 +605,16 @@ def _edge_samples(topology, samples, ev):
         t = params[r]
         s = slice(offsets[r], offsets[r + 1])
         regular[s.start:s.start + samples] = True
-        for side, f in enumerate((fa, fb)):
-            uv, duv = _pcurve_samples(e, f, t)
+        for side, (edge, f) in enumerate(uses(e, fa, fb, ids)):
+            uv, duv = _pcurve_samples(edge, f, t)
             UV[side][s] = uv
             # A forward wire keeps the face to its left in UV, so the
             # inward direction is (-dv, du), independent of face reversal.
-            rev = BRepTools.OriEdgeInFace_s(e, f) == TopAbs_REVERSED
+            if ids[0] == ids[1]:
+                # OriEdgeInFace returns the first occurrence for both.
+                rev = (edge.Orientation() == TopAbs_REVERSED) != (f.Orientation() == TopAbs_REVERSED)
+            else:
+                rev = BRepTools.OriEdgeInFace_s(edge, f) == TopAbs_REVERSED
             left[side][s, 0] = duv[:, 1] < 0 if rev else duv[:, 1] > 0
             left[side][s, 1] = duv[:, 0] > 0 if rev else duv[:, 0] < 0
             if side == 0:
@@ -558,9 +637,13 @@ def _derivs_for(S, ev, side):
     N = len(S["fid"])
     out = {k: np.zeros((N, 3)) for k in _DERIV}
     ids = S["fid"][:, side]
-    for k in np.unique(ids):
-        rows = np.nonzero(ids == k)[0]
-        evaluator = ev[int(k)]
+    # One stable grouping per side instead of searching every sample
+    # again for every face. Keep edge and span probes in input order.
+    order = np.argsort(ids, kind="stable")
+    for rows in np.split(order, np.flatnonzero(np.diff(ids[order])) + 1):
+        if not len(rows):
+            continue
+        evaluator = ev[int(ids[rows[0]])]
         uv = S["UV"][side][rows]
         D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
              else evaluator.derivs(uv))
@@ -702,14 +785,16 @@ def part_size(shape):
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
 
-def edge_metrics(shape, samples=12, size=None):
+def edge_metrics(shape, samples=12, size=None, *, seams=False):
     """Per shared edge, worst over `samples` points plus missed knot spans
     on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
-    "centre"} plus the uniform samples under "points". Returns (rows, info)."""
-    topology = _topology(shape)
+    "centre"} plus the uniform samples under "points". Returns (rows, info).
+    With seams=True, as in check(), include a closed face's two uses
+    of its seam as a join from the face to itself."""
+    topology = _topology(shape, seams=seams)
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size or part_size(shape), "evalFaces": 0}
@@ -776,7 +861,7 @@ def edge_metrics(shape, samples=12, size=None):
 
 # ---- faces: the comb of every iso-curve -------------------------------------
 
-def _comb_frame(D, tag, grid, width):
+def _comb_frame(D, tag, grid, width, *, derivative=True):
     """Unit normal and its derivative along a. b spans the other direction.
 
     Where a whole boundary collapses to a pole, Sb vanishes. On a
@@ -789,21 +874,26 @@ def _comb_frame(D, tag, grid, width):
     from OCP.Precision import Precision
 
     if tag == "u":
-        Sa, Sb, Saa, Saab = D[1, 0], D[0, 1], D[2, 0], D[2, 1]
+        Sa, Sb, Saa = D[1, 0], D[0, 1], D[2, 0]
         ends, sign = (slice(0, grid), slice(-grid, None)), 1
     else:
-        Sa, Sb, Saa, Saab = D[0, 1], D[1, 0], D[0, 2], D[1, 2]
+        Sa, Sb, Saa = D[0, 1], D[1, 0], D[0, 2]
         ends, sign = (slice(0, None, grid), slice(grid - 1, None, grid)), -1
     Sab = D[1, 1]
     N = sign * np.cross(Sa, Sb)
-    dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
+    if derivative:
+        dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
     for side, idx in zip((1, -1), ends):
         if np.max(_dot(Sb[idx], Sb[idx])) * width ** 2 <= Precision.Confusion_s() ** 2:
             N[idx] = side * sign * np.cross(Sa[idx], Sab[idx])
-            dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
+            if derivative:
+                Saab = D[2, 1] if tag == "u" else D[1, 2]
+                dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
     length = np.linalg.norm(N, axis=1, keepdims=True)
     length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
     n = N / length
+    if not derivative:
+        return n, None
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
@@ -866,10 +956,10 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None):
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
-    return _comb_metrics(shape, grid, faces, size, form)
+    return _comb_metrics(shape, grid, faces, size, form=form)
 
 
-def _comb_metrics(shape, grid, faces, size=None, form=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -890,10 +980,29 @@ def _comb_metrics(shape, grid, faces, size=None, form=None):
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
-        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
+        if _uv_rectangle(f, u0, u1, v0, v1):
+            inside = np.ones(g * g, bool)
+        elif checks_only and panel_loops is not None and len(faces) == 1:
+            inside = _panel_inside(f, uv, us, vs, panel_loops)
+        else:
+            inside = _inside(f, uv)
+        if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
+            # A planar rim can be thinner than the pitch of the full
+            # bounding-box grid. Its curvature is constant everywhere,
+            # but still require real, in-trim stretches in both directions.
+            mask = inside.reshape(g, g)
+            if not all((m[:-2] & m[1:-1] & m[2:]).any() for m in (mask, mask.T)):
+                local = _plane_grid(f, e, us, vs)
+                if local is not None:
+                    us, vs, uv, inside = local
         if inside.sum() < 3:
             continue
-        D = e.derivs(np.column_stack([us, vs]), grid=True) if isinstance(e, _BSplineFace) else e.derivs(uv)
+        # Screening counts curvature turns. Only a dimensional report needs
+        # curvature rates and hence third derivatives, even at collapsed poles.
+        if isinstance(e, _BSplineFace):
+            D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
+        else:
+            D = e.derivs(uv)
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -901,7 +1010,7 @@ def _comb_metrics(shape, grid, faces, size=None, form=None):
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            n, dn = _comb_frame(D, tag, g, width)
+            n, dn = _comb_frame(D, tag, g, width, derivative=not checks_only)
             Ea = _dot(Sa, Sa)
             sp = np.sqrt(Ea)
             # U and V can have arbitrary, independent parameter units.
@@ -933,54 +1042,40 @@ def _comb_metrics(shape, grid, faces, size=None, form=None):
                 if r_ > rate:
                     rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
                 cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
-            seg = SP * h
+            sections_ = _comb_sections(K, SP * h, closed, eps, checks_only)
+            added_ = None
             if form is not None:
+                # the turns of the face's comb less the form's: what the face adds to the form (the form's
+                # normals may face the other way: its sign is matched row by row)
                 tu = Sa / np.maximum(sp, 1e-300)[:, None]
                 KF = np.moveaxis(np.asarray(form(D[0, 0], tu), float).reshape(g, g), ax, -1)
-            for r in range(g):
-                for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
-                    if len(idx) < 3:
-                        continue
-                    sections[tag] += 1
-                    kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
-                    tn = []
-                    if (kr.max() - kr.min()) * sr.sum() >= eps:
-                        tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
-                    lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                    if not loop and len(tn) > lim:
-                        tn = _turns_between_rests(kr, sr, tn, eps)
-                    count = len(tn)
-                    nf = count
-                    if form is not None and count > lim:
-                        # the turns of the face's comb less the form's: what the face adds to the form
-                        kf = KF[r][idx]
-                        kd = kr - (1.0 if np.dot(kr, kf) >= 0 else -1.0) * kf      # the form's normals may face the other way
-                        td = []
-                        if (kd.max() - kd.min()) * sr.sum() >= eps:
-                            td = _turns_closed(kd, sr, eps) if loop else _turns(kd, sr, eps)
-                        nf = len(td)
-                    allowed = lim + max(count - nf, 0)
-                    if (count - allowed, count) > rep[:2]:
-                        j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                        rep = (count - allowed, count, bool(loop),
-                               None if j is None else (r * g + j) if tag == "v" else (j * g + r), nf)
-                    if checks_only:
-                        continue
-                    kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
-                    sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
-                    amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
-                    infl_max = max(infl_max, int((sc & amp).sum()))
-        excess, ext, loop, wig_at, ext_form = rep
+                sgn = np.where(np.nansum(K * KF, axis=1) >= 0, 1.0, -1.0)[:, None]
+                added_ = _comb_sections(K - sgn * KF, SP * h, closed, eps, True)
+            for r, loop, turns, inflections in sections_:
+                sections[tag] += 1
+                infl_max = max(infl_max, inflections)
+                count = len(turns)
+                added = count if added_ is None else len(next(added_)[2])
+                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                lim += max(count - added, 0)
+                if (count - lim, count) > rep[:2]:
+                    # The middle turn in the original grid, including wrapped trims.
+                    marker = None
+                    if count:
+                        j = int(turns[count // 2])
+                        marker = r * g + j if tag == "v" else j * g + r
+                    rep = (count - lim, count, bool(loop), marker, added)
+        excess, ext, loop, wig_at, added = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
             continue
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
-                    "extrema": int(ext), "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + max(int(ext) - ext_form, 0)
-                    if form is not None else (EXTREMA_CLOSED if loop else EXTREMA_OPEN), "closed": loop,
+                    "extrema": int(ext), "closed": loop,
+                    "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + max(int(ext) - added, 0),
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0),
-                    **({"addedExtrema": int(ext_form)} if form is not None else {}),
+                    **({"addedExtrema": int(added)} if form is not None else {}),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
@@ -993,6 +1088,56 @@ def _closed(P, T, gap, bend):
     a, b = T[:, 0], T[:, -1]
     ang = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), _dot(a, b)))
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
+
+
+def _inflections(k, ds, eps):
+    """Count visible changes in curvature sign along the last axis."""
+    a, b = k[..., :-1], k[..., 1:]
+    changes = np.sign(a) * np.sign(b) < 0
+    visible = np.maximum(np.abs(a), np.abs(b)) * ds >= eps
+    return (changes & visible).sum(axis=-1)
+
+
+def _open_turns(k, ds, eps):
+    turns = _turns(k, ds, eps)
+    if len(turns) > EXTREMA_OPEN:
+        return _turns_between_rests(k, ds, turns, eps)
+    return turns
+
+
+def _comb_sections(K, seg, closed, eps, checks_only):
+    """Yield row, closure, original turn indices and inflections per usable stretch.
+
+    Complete open grids have one stretch per row. Batch the range test
+    and sign changes, retaining the same arclength walk for each turn.
+    Trim gaps, singular samples and loops still need individual indexing.
+    """
+    if not closed.any() and not np.isnan(K).any():
+        # In either direction reduce along contiguous rows, as when
+        # gathering each stretch by its sample indices.
+        K = np.ascontiguousarray(K)
+        ds = np.ascontiguousarray(seg[:, :-1])
+        active = np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+        if not checks_only:
+            inflections = _inflections(K, ds, eps)
+        for r, walk in enumerate(active):
+            turns = _open_turns(K[r], ds[r], eps) if walk else []
+            yield r, False, turns, 0 if checks_only else int(inflections[r])
+        return
+
+    for r, mask in enumerate(~np.isnan(K)):
+        for idx, loop in _stretches(mask, closed[r]):
+            if len(idx) < 3:
+                continue
+            k = K[r, idx]
+            ds = seg[r, idx if loop else idx[:-1]]
+            turns = []
+            if (k.max() - k.min()) * ds.sum() >= eps:
+                turns = _turns_closed(k, ds, eps) if loop else _open_turns(k, ds, eps)
+            infl = 0
+            if not checks_only:
+                infl = int(_inflections(np.r_[k, k[:1]] if loop else k, ds, eps))
+            yield r, loop, idx[turns], infl
 
 
 def _stretches(mask, closed):
@@ -1046,16 +1191,75 @@ def _uv_rectangle(face, u0, u1, v0, v1):
     return not sides and _inside(face, [((u0 + u1) / 2, (v0 + v1) / 2)])[0]
 
 
+def _plane_grid(face, evaluator, us, vs):
+    """Find a measurable patch on a narrow native plane, without
+    accepting isolated hits or sampling the plane beyond the trim."""
+    from OCP.BRepClass3d import BRepClass3d_SolidExplorer
+    from OCP.Precision import Precision
+    from OCP.gp import gp_Pnt
+    point = gp_Pnt()
+    if not BRepClass3d_SolidExplorer.FindAPointInTheFace_s(face, point, .5):
+        return None
+    p = np.array(point.Coord()) - evaluator.origin
+    centre = np.array([p @ evaluator.x, p @ evaluator.y])
+    half = min(np.ptp(us), np.ptp(vs)) * .5
+    g = len(us)
+    offsets = np.array([[x, y] for x in (-1., 0., 1.) for y in (-1., 0., 1.)])
+    while 2*half > (g-1)*Precision.Confusion_s():
+        if _inside(face, centre + half*offsets).all():
+            t = np.linspace(-half, half, g)
+            u, v = centre[0] + t, centre[1] + t
+            uv = np.column_stack([np.repeat(u, g), np.tile(v, g)])
+            mask = _inside(face, uv)
+            if mask.all():
+                return u, v, uv, mask
+        half *= .5
+    return None
+
+
+_UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
+
+
+def _panel_inside(face, uv, us, vs, loops):
+    """Classify runs of a candidate panel grid between straight UV edges.
+
+    A segment stays within its endpoint box. Mark every station in each
+    box and the stations bracketing it, even for a sub-grid hole. Ask
+    OpenCascade at every marked station and once per intervening run.
+    Only for the exact polygon used by trim_panel. Reopened STEP faces
+    and independent grades use the ordinary classifier.
+    """
+    near = np.zeros((len(us), len(vs)), bool)
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        lo = np.minimum(loop, other) - _UV_TOL
+        hi = np.maximum(loop, other) + _UV_TOL
+        left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
+        right = np.searchsorted(us, hi[:, 0], side="right") + 1
+        bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
+        top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+        for a, b, c, d in zip(left, right, bottom, top):
+            near[a:b, c:d] = True
+    query = near.copy()
+    query[:, 0] = True
+    query[:, 1:] |= near[:, :-1]
+    samples = _inside(face, uv[query.ravel()])
+    return samples[np.cumsum(query) - 1]
+
+
 def _inside(face, uv):
     """Which (u, v) lie on the face (inside its outline or on it), by
     OpenCascade's 2D classifier."""
     from OCP.IntTools import IntTools_FClass2d
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = IntTools_FClass2d(face, 1e-9)
-    return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in uv], bool)
+    c = IntTools_FClass2d(face, _UV_TOL)
+    # Traverse two columns without constructing a NumPy row view per point.
+    pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
+    return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)
 
 
+@njit(cache=True)
 def _turns(k, ds, eps):
     """Samples of one iso-curve where its curvature turns and it matters:
     walk the samples, and call a turn only once the curvature has moved
@@ -1241,7 +1445,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     the faces were made to follow (`MeshForm`), against which the wiggle
     count is judged (`face_metrics`)."""
     t0 = time.perf_counter()
-    rows, info = edge_metrics(shape, samples)
+    rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]
     explicit = set(creases or [])
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
@@ -1360,7 +1564,7 @@ def failure_sheet(shape, rep, path, limit=12, stripes=16):
     from .surfacing import mesh as _mesh
     if not rep["failures"] or limit <= 0:
         return None
-    faces, edges, _ = _topology(shape)
+    faces, edges, _ = _topology(shape, seams=True)
     by = {idx: edge for idx, edge, *_ in edges}
     m = _mesh(shape, 0.01, 0.05)
     seen, items, titles = set(), [], []

@@ -74,21 +74,34 @@ def errors(path, points, bounds):
         # Another patch can win near a seam. Its projected rectangle
         # gives a lower bound on the distance, even for a loose face.
         start = np.clip(points[:, :2], lo, hi)
-        use = np.linalg.norm(start - points[:, :2], axis=1) <= nearest
-        p, xy = points[use], start[use]
+        ids = np.flatnonzero(np.linalg.norm(start - points[:, :2], axis=1) <= nearest)
+        xy = start[ids]
         # For a shallow height field z=f(x,y), a closest point satisfies
-        # xy = clip(p.xy - (f - p.z) grad f). Check convergence in mm.
+        # xy = clip(p.xy - (f - p.z) grad f). Stop each ray separately,
+        # using this projected residual even when taking a faster step.
         for _ in range(50):
+            p = points[ids]
             d = surface.derivs(origin + (xy - lo) * scale, order=1)
             q = d[0, 0]
             grad = np.column_stack((d[1, 0][:, 2], d[0, 1][:, 2])) * scale
-            update = np.clip(p[:, :2] - (q - p)[:, 2:] * grad, lo, hi)
-            if np.max(np.abs(update - xy), initial=0) < 1e-7:
+            dz = q[:, 2:] - p[:, 2:]
+            update = np.clip(p[:, :2] - dz * grad, lo, hi)
+            done = (np.abs(update - xy) < 1e-7).all(axis=1)
+            finished = ids[done]
+            distance = np.linalg.norm(p[done] - q[done], axis=1)
+            nearest[finished] = np.minimum(nearest[finished], distance)
+            if done.all():
                 break
-            xy = update
+            # Project p onto the local tangent plane (Gauss-Newton).
+            # Outside the rectangle keep the clipped fixed-point step,
+            # since clipping an oblique projection can slide along a seam.
+            height = dz + (grad * (p[:, :2] - xy)).sum(axis=1, keepdims=True)
+            trial = p[:, :2] - grad * height / (1 + (grad * grad).sum(axis=1, keepdims=True))
+            inside = ((trial >= lo) & (trial <= hi)).all(axis=1)
+            update[inside] = trial[inside]
+            ids, xy = ids[~done], update[~done]
         else:
             raise ValueError(f"{path}: closest-point iteration failed")
-        nearest[use] = np.minimum(nearest[use], np.linalg.norm(p - q, axis=1))
     return {"sameXY": stats(fixed, points), "nearest": stats(nearest, points)}
 
 

@@ -243,7 +243,13 @@ class _PanelMap:
 
     def deviation(self, xy, heights, tolerance, groups=None):
         """Return a summary and per-ray distances including lateral drift after STEP import."""
-        points = self.evaluate(xy, normals=False)[0]
+        if groups is None:
+            points = self.evaluate(xy, normals=False)[0]
+        else:
+            # Together the three withheld groups occupy every cell of
+            # the half-step lattice except the original fitting sites.
+            (x, i), (y, j) = [np.unique(a, return_inverse=True) for a in xy.T]
+            points = self.evaluate_grid(x, y, normals=False)[0][i, j]
         source = np.column_stack((xy, heights)) @ self.frame
         error = np.linalg.norm(points - source, axis=1)
         worst = int(np.argmax(error))
@@ -266,6 +272,32 @@ class _PanelMap:
         report["pass"] = report["p99"] <= tolerance
         return report, error
 
+    def evaluate_grid(self, x, y, *, normals=True):
+        """Return points and optional unit normals on the row-major product of x and y."""
+        from .classa import _BSplineFace
+
+        axes = np.asarray(x), np.asarray(y)
+        cells = [np.searchsorted(a[1:-1], p) for a, p in zip(self.lines, axes)]
+        points = np.empty((len(x), len(y), 3))
+        normals = np.empty_like(points) if normals else None
+        for cell, (ev, bounds, limits) in self.faces.items():
+            i, j = [np.flatnonzero(ids == k) for ids, k in zip(cells, cell)]
+            if not len(i) or not len(j):
+                continue
+            u, v = [lo + (a[idx] - start) * (hi - lo) / (end - start)
+                    for a, idx, (lo, hi), (start, end) in zip(axes, (i, j), bounds.T, limits.T)]
+            order = int(normals is not None)
+            D = (ev.grid_derivs(u, v, order=order) if isinstance(ev, _BSplineFace)
+                 else ev.derivs(_grid(u, v), order=order))
+            region = np.ix_(i, j)
+            shape = len(i), len(j), 3
+            points[region] = D[0, 0].reshape(shape)
+            if normals is not None:
+                normals[region] = np.cross(D[1, 0], D[0, 1]).reshape(shape)
+        if normals is None:
+            return points, None
+        return points, normals / np.linalg.norm(normals, axis=2, keepdims=True)
+
     def evaluate(self, xy, *, normals=True):
         """Points and normals in the source frame from positions in the view plane."""
         i, j = [np.searchsorted(a[1:-1], p) for a, p in zip(self.lines, xy.T)]
@@ -285,12 +317,14 @@ class _PanelMap:
         return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
-def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None):
+def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None, polish=False):
     """View from signed axis, window (lo, hi, lo, hi) on remaining XYZ axes in mm.
     Output stays in the source frame scaled to mm. Each (axis, mm) in seams
     requests a full join at that coordinate, for example [("x", 0)].
     For multiple windows, pass the same load_panel_mesh(source, material=...)
     to each call. An explicit material must cover the entire window.
+    With polish=True, try to reduce training peaks on a faired patch.
+    This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
@@ -336,10 +370,22 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     face, fit = fit_panel(x, y, z, tolerance, seams=cuts)
     world = place(face)
     whole = turned.grade(world, "A")
-    if not whole["pass"] or not fit["pass"]:
-        for candidate, stats in _refair(x, y, z, tolerance, cuts):
+    accepted = whole["pass"] and fit["pass"]
+    if not accepted or (polish and fit["max"] > tolerance):
+        for candidate, stats in _refair(x, y, z, tolerance, cuts, polish=polish):
+            blended = "leastSquaresFraction" in stats
+            if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
+                if blended:
+                    continue
+                break
             trial = place(candidate)
-            grade = turned.grade(trial, "A")
+            if blended or accepted:
+                from . import classa
+                grade = turned.grade(trial, "A+")
+                if not grade["pass"] or not classa.check(trial, target="A+", grid=72)["pass"]:
+                    continue
+            else:
+                grade = turned.grade(trial, "A")
             if grade["pass"]:
                 world, fit, whole = trial, stats, grade
                 break

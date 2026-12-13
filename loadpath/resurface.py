@@ -543,7 +543,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
               body=False, source=None, layout=True):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
-    sparse B-spline solid. `lines`: marked character lines (`marked_lines`
+    sparse B-spline solid. An STL path uses native mm and its own frame.
+    `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
     None, or a list of symmetry.Symmetry. `out`: a .step path to write.
     `heatmap`: a .png path for the deviation to the input, six views.
@@ -557,6 +558,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     the quality's "pass"), "quality" (the Class-A check), "fit", "cage",
     "stages" (seconds each), "seconds", "withinTime", "seal" (None, or
     what sealing the input did, see below).
+    With the automatic defaults a closed CAD mesh can fit directly
+    from its measured parting planes, sections or openings. Its original
+    triangles are checked against the fit in both directions. Explicit
+    seal, marks, a body extraction or a symmetry override use the cage.
     `seal`: an input that is not one closed skin of genus 0 (overlapping closed parts: a generated
     figure; panels and parts with gaps, a cabin behind glass: a car's mesh) is sealed first by
     envelope.seal_mesh and the skin is what is resurfaced: the union of its closed parts, with a ball
@@ -597,8 +602,44 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"{name}: {stages[name]} s")
 
+    # For an untransformed STL, fitting the original requires neither a
+    # full defect report nor a decimated mesh. Defer both until a cage
+    # is needed. Mirrored winding still takes the regular intake first.
+    automatic = (seal == "auto" and seal_pitch is None and not body and not lines and not sharpen
+                 and isinstance(symmetry, str) and symmetry == "auto" and find_lines and families and g2)
+    deferred = None
+    if _stl_path(mesh):
+        from .exterior import _from_source
+        if source is not None:
+            raise ValueError("an STL path already supplies the original triangles")
+        if automatic:
+            deferred = _from_source(mesh)[0]
+            if deferred.volume <= 0:
+                deferred = None
+        if deferred is not None:
+            mesh = deferred
+        else:
+            mesh, source = _input_meshes(mesh, None, None, None, "auto" if body else seal)
     mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
     source = mesh if source is None else canonical(source)
+    # A measured section can carry openings or separate shells that a
+    # union or a sparse cage would lose. Keep edits on their usual route.
+    if automatic:
+        from . import productfit
+        direct = productfit.recover(source, out, tolerance, target, check, progress)
+        if direct is not None:
+            if heatmap:
+                from .benchmarks.resurface_bench import heatmap as draw
+                draw(direct["surface"], source, str(heatmap))
+            sec = round(time.time() - t0, 2)
+            return dict(direct, seconds=sec, withinTime=bool(sec <= TIME_GATE))
+    if deferred is not None:
+        # The normal fallback can still simplify the working mesh. Its
+        # reference remains the original triangles in the same frame.
+        prepared, original = _input_meshes(deferred, None, None, None, seal)
+        if original is not None:
+            mesh = canonical(prepared)
+        del deferred, prepared, original
     do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
 
     def intake(lim):
@@ -967,6 +1008,11 @@ def _raw_mesh(source, size, scale, up):
     return m
 
 
+def _stl_path(source):
+    import os
+    return isinstance(source, (str, os.PathLike)) and os.fspath(source).lower().endswith(".stl")
+
+
 def _input_meshes(source, size, scale, up, seal):
     """Fit mesh and, only when changed, the original in its frame. A clean
     scaled or turned part is centred by load_exterior. A broken input
@@ -1010,7 +1056,11 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
     import json
     import os
 
-    mesh, original = _input_meshes(source, size, scale, up, "auto" if kw.get("body") else seal)
+    if (_stl_path(source) and size is None and scale is None and up is None
+            and seal == "auto" and image is None and view_lines is None and lines is None):
+        mesh, original = source, None
+    else:
+        mesh, original = _input_meshes(source, size, scale, up, "auto" if kw.get("body") else seal)
     if isinstance(lines, (str, os.PathLike)):
         with open(lines) as f:
             lines = json.load(f)
