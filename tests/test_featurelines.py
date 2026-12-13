@@ -40,6 +40,24 @@ def test_melt_theory_matches_a_blurred_wedge():
     assert abs(fl.melt_radius_factor(np.pi / 2) - 2.16) < 0.01
 
 
+def test_join_keeps_exhaustive_tie_order_after_reversal():
+    # The second chain joins the fourth at distance 1, reversing itself.
+    # Its new start and the third chain now both lie exactly 1.25 from
+    # the first chain. The earlier slot wins, as in the exhaustive scan.
+    P = np.zeros((30, 3))
+    P[:, 0] = np.r_[0:6, 11:5:-1, 6:12, 12:18, 18:24]
+    P[6:12, 1] = P[18:, 1] = 0.75
+    P[12:18, 1] = -0.75
+    E1 = np.zeros_like(P)
+    E1[:, 2] = 1
+    chains = [(np.arange(i, i + 6), i == 24) for i in range(0, 30, 6)]
+    result = fl._join(chains, P, E1, d=1, reach=1.25)
+    assert [closed for _, closed in result] == [False, False, True]
+    np.testing.assert_array_equal(result[0][0], np.r_[0:6, 11:5:-1, 18:24])
+    np.testing.assert_array_equal(result[1][0], np.arange(12, 18))
+    np.testing.assert_array_equal(result[2][0], np.arange(24, 30))
+
+
 def _remote_top_truth():
     pts = []
     for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):

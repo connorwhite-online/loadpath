@@ -236,6 +236,51 @@ def test_span_ripple_is_the_splines_own_and_sets_ten_spans_round_a_circle():
     assert 2 * np.pi / 10 < lim < 2 * np.pi / 9
 
 
+def test_torn_layout_retry_preserves_handles_and_respects_face_budget():
+    from unittest.mock import patch
+
+    # A 74-sided extraction tear is already too large to repair.
+    # Splitting the same quads would only make a 148-sided tear.
+    i = np.arange(74)
+    v = np.c_[np.cos(i * 2*np.pi / 74), np.sin(i * 2*np.pi / 74), np.zeros(74)]
+    vertices = np.vstack([v, v + [0, 0, 1]])
+    j = np.roll(i, -1)
+    side = np.c_[i, j, j+74, i+74]
+    source = trimesh.creation.torus(20., 6., major_sections=74, minor_sections=4)
+    with patch.object(subd, "_split_quads", side_effect=AssertionError("tear doubles")):
+        try:
+            subd._cage_from_quads(source, vertices, side)
+        except subd.CageHole as exc:
+            assert exc.sides == 74
+        else:
+            raise AssertionError("an open cylinder cannot be a cage")
+
+    # The first closed replacement has lost the handle. The next
+    # density at the budget keeps it.
+    cube = subd.Cage(trimesh.creation.box().vertices, np.array([
+        [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]))
+    rings = np.arange(74*4).reshape(74, 4)
+    a, b = rings, np.roll(rings, -1, axis=0)
+    quads = np.stack([a, b, np.roll(b, -1, axis=1), np.roll(a, -1, axis=1)], axis=2)
+    torus = subd.Cage(source.vertices, quads.reshape(-1, 4))
+
+    def lay(n):
+        if n == 24:
+            raise subd.CageHole(74)
+        return (torus if n >= 296 else cube), None
+
+    report = {}
+    cage, _, asked = sc._recover_layout(source, lay, 24, 296, report, None)
+    assert cage is torus and asked == 296
+    assert [r["requested"] for r in report["layoutRetries"]] == [24, 96]
+    try:
+        sc._recover_layout(source, lay, 24, 128, {}, None)
+    except sc.LayoutRejected as exc:
+        assert "handle" in str(exc)
+    else:
+        raise AssertionError("a closed cage with a filled hole is not a recovery")
+
+
 def test_falls_back_and_says_so():
     torus = trimesh.creation.torus(20.0, 6.0, major_sections=48, minor_sections=24)
     cage = sc.sparse_cage(torus, 0.5)

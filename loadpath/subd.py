@@ -585,7 +585,10 @@ def _cage_from_quads(mesh, v, f):
         f = f[:, ::-1]
     try:
         v, f = _close_holes(v, f)
-    except ValueError:
+    except CageHole as exc:
+        if exc.sides * 2 > MAX_HOLE_SIDES:
+            # A split doubles the boundary. It can fix parity, never size.
+            raise
         # a hole with an odd number of sides cannot be tiled by quads on its
         # own corners (every quad tiling has an even boundary); split every
         # quad in four, which doubles every side, and close it then. The
@@ -725,6 +728,17 @@ def _hole_loops(f):
     return loops
 
 
+MAX_HOLE_SIDES = 64
+
+
+class CageHole(ValueError):
+    """An open extraction boundary too large or odd to repair locally."""
+
+    def __init__(self, sides):
+        self.sides = sides
+        super().__init__(f"quad cage has a hole of {sides} sides")
+
+
 def _close_holes(v, f, leave=None):
     """Instant Meshes can leave a small hole where its extraction gives up;
     a hole with an even number of sides closes with quads round a new
@@ -736,8 +750,8 @@ def _close_holes(v, f, leave=None):
         if leave is not None and leave(loop):
             continue
         L = len(loop)
-        if L % 2 or L > 64:
-            raise ValueError(f"quad cage has a hole of {L} sides")
+        if L % 2 or L > MAX_HOLE_SIDES:
+            raise CageHole(L)
         if L == 4:
             new_f.append(loop)
             continue

@@ -1728,6 +1728,35 @@ def _split(cage, mir, point, normal):
     return subd.Cage(V, Q2), j
 
 
+class LayoutRejected(ValueError):
+    """No closed layout with the input topology was recovered within budget."""
+
+
+def _recover_layout(mesh, lay, n, cap, report, progress):
+    """A torn layout (74 sides on the Adept top) needs a fresh field.
+    Halve the target edge length per retry, within the existing face
+    budget. Accept a repair only when components and handles match.
+    Check later proposals too so a split or refit cannot hide a loss."""
+    while True:
+        try:
+            cage, mirror = lay(n)
+        except subd.CageHole as exc:
+            reason = str(exc)
+        else:
+            if not report.get("layoutRetries"):
+                return cage, mirror, n
+            topology = subd.topology(mesh, cage, [], subd.MIN_HOLE)
+            if topology["kept"]:
+                return cage, mirror, n
+            reason = topology["why"]
+        report.setdefault("layoutRetries", []).append(dict(requested=n, reason=reason))
+        if progress:
+            progress(f"quad layout at {n} faces rejected ({reason})")
+        if n >= cap:
+            raise LayoutRejected(f"no topology-preserving quad layout through {n} faces ({reason})")
+        n = min(4 * n, cap)
+
+
 def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None):
     """A subd.quad_cage laid coarse, star points cancelled, then split
     (every quad in four) where a split serves as well as a new lay.
@@ -1800,16 +1829,24 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         D = b2[H.G].mean(axis=(1, 2))
         return c0, float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
 
+    def keep_previous(previous, candidate_error, previous_error):
+        if previous is None or candidate_error < previous_error:
+            return False
+        # A lower error on a closed-over handle cannot beat a recovered layout.
+        return not report.get("layoutRetries") or subd.topology(mesh, previous, [], subd.MIN_HOLE)["kept"]
+
     splits = 0
     cage = mir = e = None
     hist = []                       # (quads, error) of the fresh lays kept
     asked = n
     for rnd in range(6):
-        c0, m0 = lay(n) if rnd else lay(n, (1.0,))       # the first guess is only measured: not worth five lays
+        # The first guess is only measured, not worth five mirror lays.
+        proposal = lay if rnd else lambda count: lay(count, (1.0,))
+        c0, m0, n = _recover_layout(mesh, proposal, n, cap, report, progress)
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
-        if cage is not None and e0 >= e:
+        if keep_previous(cage, e0, e):
             # a denser lay that is no closer: keep the one before. Lays this coarse do not follow the form
             # yet (a truck body's arch hollows: 8.0 mm at 212 quads, 12.1 at 486, 2.9 at 1982), so no rate
             # is read from them and nothing is split
@@ -1835,11 +1872,11 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         n = min(max(int(np.ceil(len(cage.Q) * np.sqrt(e / tol))), 2 * asked), cap)
         if 2 * n < 3 * asked:
             break                   # too small a step to tell from the lays' own scatter (1910 quads 2.54 mm, 1982 2.90)
-        c0, m0 = lay(n)
+        c0, m0, n = _recover_layout(mesh, lay, n, cap, report, progress)
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
-        if e0 >= e:
+        if keep_previous(cage, e0, e):
             break
         cage, mir, e, asked = c0, m0, e0, n
     while e > tol and 4 * asked <= cap:         # by the count asked: Instant Meshes lays about it (540, 704 for 500)

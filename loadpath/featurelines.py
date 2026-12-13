@@ -47,7 +47,8 @@ quadratic along the line) and intersected; the corner line is smoothed along
 itself over rho.
 
 Checked against loadpath.benchmarks.generated (remote, bottle, mouse x three
-levels x two seeds): table in the commit message.
+levels x two seeds): table in the commit message. Indexed endpoint joins
+checked against exhaustive search on fragmented lines with ties and loops.
 """
 from dataclasses import dataclass
 import os
@@ -103,10 +104,6 @@ def _curvature(V, VN, tree, Q, rho):
     """Largest-|k| principal curvature (positive convex) and its cross
     direction at points Q, from Gaussian-weighted quadrics over rho."""
     n = len(Q)
-    dist, idx = tree.query(Q, k=300, distance_upper_bound=rho, workers=1)
-    # the columns past the fullest neighbourhood hold only padding (weight 0): leave them out
-    cols = max(int(np.isfinite(dist).sum(axis=1).max()), 1)
-    dist, idx = dist[:, :cols], idx[:, :cols]
     kmax = np.zeros(n)
     e1 = np.zeros((n, 3))
     N = np.zeros((n, 3))
@@ -115,7 +112,11 @@ def _curvature(V, VN, tree, Q, rho):
     VNp = np.vstack([VN, np.zeros((1, 3))])
     for s0 in range(0, n, 3000):
         sl = slice(s0, min(n, s0 + 3000))
-        ii, dd = idx[sl], dist[sl]
+        # Keep neighbour storage bounded by one fit batch. Columns past
+        # the fullest neighbourhood in this batch carry only zero weight.
+        dd, ii = tree.query(Q[sl], k=300, distance_upper_bound=rho, workers=1)
+        cols = max(int(np.isfinite(dd).sum(axis=1).max()), 1)
+        dd, ii = dd[:, :cols], ii[:, :cols]
         ok = np.isfinite(dd)
         w = np.where(ok, np.exp(-0.5 * (np.where(ok, dd, 0) / sig) ** 2), 0.0)
         ii = np.where(ok, ii, len(V))
@@ -239,10 +240,13 @@ def _chains(P, E1, d):
         T = T + T.T
         nc, lab = connected_components(T, directed=False)
         used = np.zeros(len(X), bool)
-        for c in range(nc):
-            mem = np.flatnonzero(lab == c)
-            if len(mem) < 6:
-                continue
+        # Keep the same member order as flatnonzero without scanning
+        # every crest point again for every disconnected fragment.
+        order = np.argsort(lab, kind="stable")
+        counts = np.bincount(lab, minlength=nc)
+        ends = np.cumsum(counts)
+        for c in np.flatnonzero(counts >= 6):
+            mem = order[ends[c] - counts[c]:ends[c]]
             sub = T[mem][:, mem]
             d0 = dijkstra(sub, indices=0, directed=False)
             a = int(np.argmax(np.where(np.isfinite(d0), d0, -1)))
@@ -265,50 +269,76 @@ def _join(chains, P, E1, d, reach):
     """Join open chains whose end points lie within `reach` of each other and
     continue each other's direction (a gap in the crest where the lumps flatten
     it); a chain whose two ends meet is closed. Returns [(index array, closed)]."""
-    chains = [(np.asarray(i), c) for i, c in chains]
+    from heapq import heappop, heappush
+    from scipy.spatial import cKDTree
+
+    # A join only removes endpoints. Their positions never change, so one
+    # spatial index suffices. The merged chain occupies the earlier slot,
+    # preserving the exhaustive scan's tie order (a, b, wa, wb).
+    live = {i: (np.asarray(idx), closed) for i, (idx, closed) in enumerate(chains)}
+    ends = {}
+    points = []
+    for i, (idx, closed) in live.items():
+        if not closed:
+            ends[i] = (len(points), len(points) + 1)
+            points.extend((idx[0], idx[-1]))
+    if not points:
+        return list(live.values())
+    tree = cKDTree(P[points])
+    owner = {p: (i, w) for i, pair in ends.items() for w, p in enumerate(pair)}
+    version = [0] * len(live)
+    queue = []
+
     def end_dir(idx, which):
         v = P[idx[0]] - P[idx[min(3, len(idx) - 1)]] if which == 0 else P[idx[-1]] - P[idx[max(-4, -len(idx))]]
         return v / max(np.linalg.norm(v), 1e-12)
-    changed = True
-    while changed:
-        changed = False
-        best = None
-        for a in range(len(chains)):
-            if chains[a][1]:
-                continue
-            for b in range(a, len(chains)):
-                if chains[b][1]:
+
+    def offer(i, initial=False):
+        for p in ends[i]:
+            # The box is a broad phase only. Use the original Euclidean
+            # norm for both the reach test and the priority.
+            for q in tree.query_ball_point(P[points[p]], reach, p=np.inf):
+                if q not in owner or p == q:
                     continue
-                for wa in (0, 1):
-                    for wb in (0, 1):
-                        if a == b and wa == wb:
-                            continue
-                        pa = P[chains[a][0][0 if wa == 0 else -1]]
-                        pb = P[chains[b][0][0 if wb == 0 else -1]]
-                        g = pb - pa
-                        L = np.linalg.norm(g)
-                        if L > reach or (a == b and len(chains[a][0]) < 8):
-                            continue
-                        ga = g / max(L, 1e-9)
-                        ia_, ib_ = chains[a][0][0 if wa == 0 else -1], chains[b][0][0 if wb == 0 else -1]
-                        if L > 0.5 * d and max(abs(g @ E1[ia_]), abs(g @ E1[ib_])) > 0.5 * L:
-                            continue                      # the gap runs across the line: another line, not this one's continuation
-                        if L > 0.5 * d and (end_dir(chains[a][0], wa) @ ga < 0.3 or end_dir(chains[b][0], wb) @ -ga < 0.3):
-                            continue
-                        if best is None or L < best[0]:
-                            best = (L, a, b, wa, wb)
-        if best is None:
-            break
-        _, a, b, wa, wb = best
-        ia = chains[a][0] if wa == 1 else chains[a][0][::-1]
+                j = owner[q][0]
+                if i == j and p > q:
+                    continue
+                if initial and i > j:
+                    continue
+                (a, wa), (b, wb) = sorted((owner[p], owner[q]))
+                ia, ib = live[a][0], live[b][0]
+                u, v = points[ends[a][wa]], points[ends[b][wb]]
+                g = P[v] - P[u]
+                L = np.linalg.norm(g)
+                if L > reach or (a == b and len(ia) < 8):
+                    continue
+                if L > 0.5 * d:
+                    if max(abs(g @ E1[u]), abs(g @ E1[v])) > 0.5 * L:
+                        continue
+                    ga = g / max(L, 1e-9)
+                    if end_dir(ia, wa) @ ga < 0.3 or end_dir(ib, wb) @ -ga < 0.3:
+                        continue
+                heappush(queue, (L, a, b, wa, wb, version[a], version[b]))
+
+    for i in ends:
+        offer(i, initial=True)
+    while queue:
+        _, a, b, wa, wb, va, vb = heappop(queue)
+        if version[a] != va or version[b] != vb:
+            continue                          # a previous join replaced this chain
+        version[a] += 1
+        del owner[ends[a][wa]], owner[ends[b][wb]]
         if a == b:
-            chains[a] = (chains[a][0], True)
+            live[a] = (live[a][0], True)
+            del ends[a]
         else:
-            ib = chains[b][0] if wb == 0 else chains[b][0][::-1]
-            chains[a] = (np.r_[ia, ib], False)
-            chains.pop(b)
-        changed = True
-    return chains
+            version[b] += 1
+            ia, ib = live[a][0], live.pop(b)[0]
+            live[a] = (np.r_[ia if wa else ia[::-1], ib[::-1] if wb else ib], False)
+            ends[a] = (ends[a][1 - wa], ends.pop(b)[1 - wb])
+            owner[ends[a][0]], owner[ends[a][1]] = (a, 0), (a, 1)
+            offer(a)                          # only this chain has new neighbours or directions
+    return list(live.values())
 
 
 def _resample(P, closed, step):
@@ -438,8 +468,8 @@ def _detect(mesh, noise=None, s_known=None, memo=None):
         chains = _join(_chains(Q[cand], e1[cand], d), Q[cand], e1[cand], d, 7.0 * d) if len(cand) >= 6 else []
         scored = []
         for idx, closed in chains:
-            zl = (k[cand][idx] - mu) / sigma
-            ln = float(np.linalg.norm(np.diff(Q[cand][idx], axis=0), axis=1).sum())
+            zl = (k[cand[idx]] - mu) / sigma
+            ln = float(np.linalg.norm(np.diff(Q[cand[idx]], axis=0), axis=1).sum())
             nl = max(ln / max(2.5 * rho, ell), 1.0)
             scored.append((float(np.mean(zl)) * sqrt(nl), nl, ln))
         top = max((x[0] for x in scored), default=0.0)
@@ -463,7 +493,7 @@ def _detect(mesh, noise=None, s_known=None, memo=None):
             continue
         t0 = max(3.0 * s_fit, 0.5 * rho)
         W = t0 + 2.0 * rho
-        P = _resample(Q[cand][idx], closed, step)
+        P = _resample(Q[cand[idx]], closed, step)
         if len(P) < 8:
             continue
         P = _smooth_line(P, closed, rho / 2.0, step)

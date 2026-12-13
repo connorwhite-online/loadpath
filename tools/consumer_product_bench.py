@@ -71,8 +71,11 @@ def run(source, out, cad=None):
     except resurface.SealLost as exc:
         summary.update(error=str(exc), seal=exc.report, shapeGate=exc.report["gate"])
     except ValueError as exc:
-        # A completely open input may leave no skin to grade on any probe.
-        if not str(exc).startswith("seal: nothing is enclosed at any probe"):
+        # Older releases report torn cages directly without a typed exception.
+        # Keep these geometric refusals distinct from unexpected exceptions.
+        from loadpath import sparsecage
+        if not (isinstance(exc, getattr(sparsecage, "LayoutRejected", ()))
+                or str(exc).startswith(("seal: nothing is enclosed at any probe", "quad cage has a hole of "))):
             raise
         summary.update(error=str(exc))
     else:
