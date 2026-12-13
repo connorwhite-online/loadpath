@@ -54,6 +54,8 @@ OpenCascade bindings (`pip install "loadpath[step]"`).
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 _BASIS_CACHE: dict = {}
@@ -303,18 +305,18 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0):
     return _fairness_matrix(gram, nu * nv, energy, su, sv)
 
 
-def _fairness_matrix(gram, n, energy, su, sv):
+def _fairness_matrix(gram, n, energy, su, sv, *, packed=False):
     from math import comb
     from scipy import sparse
     wb, wj = _ENERGY[energy] if isinstance(energy, str) else map(float, energy)
-    E = sparse.csr_matrix((n, n))
+    E = 0. if packed else sparse.csr_matrix((n, n))
     for order, weight in ((2, wb), (3, wj)):
         if weight:
             for a in range(order, -1, -1):
                 b = order - a
                 c = weight * comb(order, a) * (su * sv) / (su ** (2 * a) * sv ** (2 * b))
                 E = E + c * gram(a, b)
-    return E.tocsr()
+    return E if packed else E.tocsr()
 
 
 def _solve_sparse(R, rhs, E, hard=None, eps=1e-12):
@@ -817,7 +819,7 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
     if lengths is not None or (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
         # Measured span lengths vary by panel, so their modes cannot
         # be reused across fits. Keep large nets sparse as well.
-        return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths or (1., 1.))
+        return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths)
 
     # Diagonalize once per layout. The eigenvectors are orthonormal
     # in the sample metric A. The increase in squared residual is the
@@ -849,6 +851,25 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
     from scipy.sparse.linalg import splu
 
     nu, nv = Bu.shape[1], Bv.shape[1]
+    if lengths is not None and max(nu, nv) <= 20:
+        # fit_panel supplies physical lengths and a uniform open cubic layout.
+        A, terms = _panel_bands(len(Bu), len(Bv), nu, nv)
+        E = _fairness_matrix(lambda a, b: terms[a, b], nu * nv, energy, *lengths, packed=True)
+        E *= A[0].mean() / E[0].mean()
+
+        def apply(U, V, values):
+            xyz = values.reshape(U.shape[1], V.shape[1], 3).transpose(2, 0, 1)
+            return ((U @ xyz) @ V.T).transpose(1, 2, 0).reshape(-1, 3)
+
+        rhs = apply(Bu.T, Bv.T, Y - apply(Bu, Bv, base))
+
+        def panel_trial(weight):
+            poles = base + solveh_banded(A + weight * E, rhs, lower=True)
+            return poles, np.linalg.norm(apply(Bu, Bv, poles) - Y) / np.sqrt(len(Y))
+
+        return _rms_limit(panel_trial, tolerance, nu, nv)
+
+    lengths = lengths or (1., 1.)
     R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
     A = (R.T @ R).tocsc()
     rhs = R.T @ (Y - R @ base)
@@ -882,6 +903,7 @@ def _rms_limit(trial, tolerance, nu, nv):
     """Bracket the largest admissible weight, keeping the feasible side."""
     from scipy.optimize import brentq
 
+    trial = lru_cache(maxsize=2)(trial)  # Brent rechecks both bracket endpoints
     best, minimum = trial(0.)
     if minimum > tolerance:
         raise ValueError(f"best RMS {minimum:.6g} exceeds {tolerance:g} with {nu} x {nv} poles")
@@ -1050,6 +1072,32 @@ def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": list(s.poles.shape[:2]),
              "tolerance": tolerance, "withinTolerance": bool(d.max() <= tolerance), "fair": weight}
     return s
+
+
+@lru_cache(maxsize=8)
+def _panel_bands(mu, mv, nu, nv):
+    """Lower bands of the sample Gram matrix and the four jerk terms.
+
+    Only four consecutive cubics overlap per axis. Each nonzero in the
+    tensor product is the product of two 1D entries. Cache just the
+    layout-dependent terms so spans and RMS budgets can change freely.
+    """
+    Bu = basis(nu, 3, False, np.linspace(0, 1, mu))
+    Bv = basis(nv, 3, False, np.linspace(0, 1, mv))
+    width = 3 * nv + 3
+    offset, col = np.indices((width + 1, nu * nv))
+    row = col + offset
+    keep = (row < nu * nv) & (np.abs(row % nv - col % nv) <= 3)
+    i, j = row[keep], col[keep]
+
+    def pack(U, V):
+        out = np.zeros(keep.shape)
+        out[keep] = U[i // nv, j // nv] * V[i % nv, j % nv]
+        return out
+
+    terms = {(a, 3-a): pack(_gram(nu, 3, False, a, a).toarray(),
+                            _gram(nv, 3, False, 3-a, 3-a).toarray()) for a in range(4)}
+    return pack(Bu.T @ Bu, Bv.T @ Bv), terms
 
 
 def _quintic_panel(points, rms_tolerance, poles):

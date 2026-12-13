@@ -186,6 +186,29 @@ def test_basis_matches_opencascade():
     print("basis ok")
 
 
+def test_panel_bands_match_full_tensor_products():
+    # Unequal grid resolutions and aspect ratios catch swapped axes and
+    # accidental reuse of length-dependent weights across different panels.
+    mu, mv, nu, nv = 23, 29, 7, 10
+    Bu = S.basis(nu, 3, False, np.linspace(0, 1, mu))
+    Bv = S.basis(nv, 3, False, np.linspace(0, 1, mv))
+    R = np.kron(Bu, Bv)
+    A, terms = S._panel_bands(mu, mv, nu, nv)
+
+    def unpack(band):
+        offset, col = np.indices(band.shape)
+        lower = np.zeros((nu * nv, nu * nv))
+        valid = offset + col < len(lower)
+        lower[(offset + col)[valid], col[valid]] = band[valid]
+        return lower + np.tril(lower, -1).T
+
+    np.testing.assert_allclose(unpack(A), R.T @ R, atol=1e-12)
+    for lengths in [(70., 24.), (24., 70.)]:
+        E = S._fairness_matrix(lambda a, b: terms[a, b], nu * nv, "jerk", *lengths, packed=True)
+        expected = S._energy(nu, nv, 3, 3, False, False, "jerk", *lengths)
+        np.testing.assert_allclose(unpack(E), expected.toarray(), atol=1e-12)
+
+
 def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
     from loadpath import classa, freeform
     from loadpath.schema import lint
@@ -205,6 +228,9 @@ def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
     points[..., 2] += 3*u**3
     tight = S.fit_panel(points, 0.15)
     assert 0.14999 < tight.fit["rmsDeviation"] <= 0.15
+    wide = S.fit_panel(points, 0.15, poles=(8, 22))
+    measured = np.linalg.norm(wide.grid(*u.shape)[2] - points, axis=-1)
+    assert 0.14999 < np.sqrt(np.mean(measured**2)) <= 0.15
     other = S.fit_panel(points * 10 + 200, 1.5)
     assert np.allclose(tight.poles * 10 + 200, other.poles)
     with np.testing.assert_raises_regex(ValueError, "best RMS"):
