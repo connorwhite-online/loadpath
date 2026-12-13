@@ -1029,10 +1029,11 @@ def main(argv=None):
                                                            "(default: only marked lines are sharp)")
     rs.add_argument("--heatmap", help="a .png of the deviation to the input mesh, six views")
     rs.add_argument("--seal", action=argparse.BooleanOptionalAction, default="auto",
-                    help="seal the input first into one closed skin (the outer envelope: panels, glass and parts with "
-                         "gaps, a cabin behind them; the smallest ball rolled round the outside that closes it). "
-                         "Default: only when the mesh is not one closed body of genus 0; --no-seal never "
-                         "(an open mesh is then wrapped as before)")
+                    help="how an input that is not one closed body of genus 0 is made one skin. Default (auto): closed "
+                         "parts are united exactly with no ball, a ball is rolled only round open sheets, handles are "
+                         "kept, and a skin that loses the source's shape is refused before any fitting (exit 2, the "
+                         "reason in the JSON). --seal: seal and fit regardless (car panels with gaps). --no-seal: "
+                         "never (an open mesh is then wrapped as before)")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "

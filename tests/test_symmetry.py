@@ -141,6 +141,52 @@ def test_lumped_revolution_keeps_its_axis():
     assert abs(syms[0].normal[2]) > 0.998
 
 
+def _revolution(P):
+    z = P[:, 2]
+    return np.maximum(0.9 * (np.hypot(P[:, 0], P[:, 1]) - 14.0 - 4.0 * np.sin(z / 12.0) + 0.002 * z ** 2),
+                      np.abs(z) - 45.0)
+
+
+def test_revolution_keeps_its_axis_where_the_neff_test_dropped_it():
+    # pitch 1.5, seed 1: the F test on a 1/e N_eff against the best mirror (0.396 against the axis's 0.532)
+    # dropped the axis of a true revolution and kept seven mirrors through it
+    syms = S.find_symmetries(_lumped(_revolution, 1, mirror_exact=False, pitch=1.5))
+    assert [s.kind for s in syms] == ["axis"], [(s.kind, s.scale) for s in syms]
+
+
+def test_twisted_elliptic_section_is_no_axis():
+    # a section r = R(z) + 1 mm cos(2 theta - z / 30): matches at pi (2-fold), 3x worse at the other turns, no
+    # mirror through the axis. Its pi-mismatch alone is lump level; the axis must hold at every turn.
+    def twisted(P):
+        z = P[:, 2]
+        R = 14.0 + 4.0 * np.sin(z / 12.0) - 0.002 * z ** 2 + 1.0 * np.cos(2 * np.arctan2(P[:, 1], P[:, 0]) - z / 30.0)
+        return np.maximum(0.9 * (np.hypot(P[:, 0], P[:, 1]) - R), np.abs(z) - 45.0)
+    syms = S.find_symmetries(_lumped(twisted, 0, mirror_exact=False))
+    assert all(s.kind != "axis" for s in syms), [(s.kind, s.scale) for s in syms]
+
+
+def test_block_bootstrap_sees_correlation():
+    # a field with correlation length l on a sheet: the bootstrap spread of ln scale is larger than for the
+    # same number of white samples, in the ratio sqrt(N_white / N_eff) the correlation implies
+    from scipy import ndimage
+    rng = np.random.default_rng(0)
+    n = 160
+    P = np.stack(np.meshgrid(np.arange(n), np.arange(n), indexing="ij"), -1).reshape(-1, 2).astype(float)
+    P = np.column_stack([P, np.zeros(len(P))])
+
+    class C:
+        pass
+    ctx = C()
+    ctx.S = P
+    sds = {}
+    for name, sig in (("white", 0.0), ("corr", 4.0)):
+        f = rng.standard_normal((n, n))
+        if sig:
+            f = ndimage.gaussian_filter(f, sig, mode="wrap")
+        sds[name] = S._ln_stat_sd(ctx, [f.ravel() / f.std()])[1]
+    assert sds["corr"] > 2.0 * sds["white"], sds
+
+
 def test_partial_symmetry_has_coverage_below_one():
     m, info = _mesh("mouse")
     box = trimesh.creation.box((14, 10, 8))
