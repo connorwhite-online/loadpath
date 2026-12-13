@@ -105,6 +105,35 @@ def test_c3_requires_compatible_parameterizations():
             E.match_all([[a], [other]], "C3")
 
 
+def test_c3_preserves_unequal_panel_splits_and_refuses_a_fold_from_unit_steps():
+    # Unit steps make a 78.125 mm strip match its 921.875 mm neighbour.
+    # The edge is C3 and the sewn B-rep valid even as the strip turns back.
+    u, v = np.meshgrid(np.linspace(0, 1, 65), np.linspace(0, 1, 9), indexing="ij")
+    X = np.stack((1000*u, 500*v, 0*u), axis=-1)
+    _, grid = S.fit_panel_grid(X, .1, u_seams=[5], poles=(6, 6))
+    with np.testing.assert_raises_regex(ValueError, "reverses or collapses"):
+        E.match_all(grid, "C3")
+    result = E.match_all(grid, "C3", c3_widths=([5, 59], [1]))
+    assert result["ok"] and result["moved"]["max"] < 1e-10
+    for widths in (([1], [1]), ([5, 0], [1]), ([5, 59], [np.nan])):
+        with np.testing.assert_raises_regex(ValueError, "c3_widths"):
+            E.match_all(grid, "C3", c3_widths=widths)
+
+
+def test_c3_matches_global_derivatives_of_unequal_patches():
+    # The axes are swapped from the unequal panel split above. The
+    # mismatched height requires a real correction across this v seam.
+    a, b = _plane(-3, 0), _plane(0, 7, tilt_deg=2)
+    grid = [[S.Surface(p.poles.transpose(1, 0, 2)) for p in (a, b)]]
+    result = E.match_all(grid, "C3", c3_widths=([1], [3, 7]))
+    assert result["ok"] and result["moved"]["max"] > 0
+    left, right = result["surfaces"][0]
+    t = np.linspace(0, 1, 17)
+    for k in range(4):
+        np.testing.assert_allclose(left.derivative(t, 1, dv=k) / 3**k,
+                                   right.derivative(t, 0, dv=k) / 7**k, atol=1e-10)
+
+
 def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
     a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
     # Put the shared arc on v1/v0 and reverse its direction on b.

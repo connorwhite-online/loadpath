@@ -17,9 +17,11 @@ side, are read off the B-rep; or name `side` ("u0": u = 0, "u1", "v0", "v1")
 and, for a match, the face to match to.
 
 Editing accepts clamped non-periodic NURBS with a single boundary wire
-along the four sides of the parameter rectangle. Uneven knot spacing,
-interior multiplicities and rational weights survive conversion, checked
-against a STEP quarter-cylinder and a degree-six cap in test_stepedit.
+along the four sides of the parameter rectangle. Each edge's UV bounds
+must stay on one side, checked on a STEP with a local spline notch.
+Uneven knot spacing, interior multiplicities and rational weights survive
+conversion, checked against a STEP quarter-cylinder and a degree-six cap
+in test_stepedit.
 The face it is matched to can be any face (plane, cone, trimmed
 B-spline, ...): it is only read. Parameters of the face are renormalised to
 0..1 (the geometry is unchanged); a `move` target given as [u, v] means that.
@@ -112,6 +114,20 @@ def _bspline_of(face):
     return g, isinstance(g, Geom_BSplineSurface)
 
 
+def _edge_side(face, edge, bounds):
+    """Which side contains the entire pcurve, if any. An inward trim can
+    fit between samples even when the face has four edges and a full UV box."""
+    from OCP.BRepTools import BRepTools
+    u0, u1, v0, v1 = bounds
+    a, b, c, d = BRepTools.UVBounds_s(face, edge)
+    dist = {"u0": max(abs(a - u0), abs(b - u0)) / (u1 - u0),
+            "u1": max(abs(a - u1), abs(b - u1)) / (u1 - u0),
+            "v0": max(abs(c - v0), abs(d - v0)) / (v1 - v0),
+            "v1": max(abs(c - v1), abs(d - v1)) / (v1 - v0)}
+    side = min(dist, key=dist.get)
+    return side if dist[side] <= 1e-6 else None
+
+
 def _trim_reason(face, bounds):
     """None when the face's boundary is the whole parameter rectangle, else why not."""
     from OCP.BRepTools import BRepTools
@@ -119,7 +135,6 @@ def _trim_reason(face, bounds):
     from OCP.TopExp import TopExp_Explorer
     from OCP.BRep import BRep_Tool
     from OCP.TopoDS import TopoDS
-    from . import classa
     u0, u1, v0, v1 = bounds
     fu0, fu1, fv0, fv1 = BRepTools.UVBounds_s(face)
     du, dv = u1 - u0, v1 - v0
@@ -137,14 +152,7 @@ def _trim_reason(face, bounds):
     while ex.More():
         e = TopoDS.Edge(ex.Current())
         ne += 1
-        t0, t1 = BRep_Tool.Range_s(e)
-        if BRep_Tool.Degenerated_s(e):
-            ex.Next()
-            continue
-        uv, _ = classa._pcurve_samples(e, face, np.linspace(t0, t1, 7))
-        un, vn = (uv[:, 0] - u0) / du, (uv[:, 1] - v0) / dv
-        d = np.minimum.reduce([np.abs(un), np.abs(un - 1), np.abs(vn), np.abs(vn - 1)])
-        if d.max() > 1e-6:
+        if not BRep_Tool.Degenerated_s(e) and _edge_side(face, e, bounds) is None:
             return "trimmed: a boundary edge does not run along a side of the parameter rectangle"
         ex.Next()
     if ne != 4:
@@ -258,15 +266,8 @@ def _bounds(face):
 def side_of(face, edge):
     """The side ("u0", "u1", "v0", "v1") of a B-spline face that `edge` runs
     along, from the edge's curve in the face's parameter rectangle."""
-    from OCP.BRep import BRep_Tool
-    from . import classa
-    u0, u1, v0, v1 = _bounds(face)
-    t0, t1 = BRep_Tool.Range_s(edge)
-    uv, _ = classa._pcurve_samples(edge, face, np.linspace(t0, t1, 7)[1:-1])
-    un, vn = (uv[:, 0] - u0) / (u1 - u0), (uv[:, 1] - v0) / (v1 - v0)
-    d = {"u0": np.abs(un).mean(), "u1": np.abs(un - 1).mean(), "v0": np.abs(vn).mean(), "v1": np.abs(vn - 1).mean()}
-    side = min(d, key=d.get)
-    if d[side] > 1e-6:
+    side = _edge_side(face, edge, _bounds(face))
+    if side is None:
         raise NotEditable("the edge does not run along a side of the face")
     return side
 

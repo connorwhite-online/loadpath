@@ -127,6 +127,7 @@
    "base_dir",
    "crease_deg",
    "creases",
+   "grid",
    "sheet",
    "target"
   ]

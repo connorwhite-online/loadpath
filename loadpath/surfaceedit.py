@@ -16,7 +16,7 @@ so an edit is never taken on trust. No hidden state, deterministic.
 - `match_all(grid, continuity)`: the same for a regular grid of patches,
   every interior edge at once (corners are shared, so twist compatibility
   is solved for, not hoped for). Aligned polynomial grids also support
-  C3, checked on a four-way corner and split Porsche panels.
+  C3, checked on a four-way corner, unequal splits and Porsche panels.
 - `fair(s, max_move=...)`: remove wobble: the least variation of curvature
   the allowed movement buys, edges' continuity held.
 - `move(s, targets)`: pull points to places, exactly, the edges untouched.
@@ -751,8 +751,8 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
 
 # ---- match_all --------------------------------------------------------------
 
-def _c3_strip(patches, axis):
-    """Project one strip onto C3 in unit patch parameters. Each column
+def _c3_strip(patches, axis, widths):
+    """Project one strip onto C3 in common grid parameters. Each column
     along a seam has the same constraints, so factor once for all XYZs
     and all columns. Only the four pole rows at each join can move."""
     from scipy.linalg import block_diag, solve_triangular
@@ -770,8 +770,11 @@ def _c3_strip(patches, axis):
         start += n
         t, w = s.quadrature(axis)
         B = s._basis(axis, t, 0)[:, free]
-        blocks.append(np.linalg.cholesky(B.T @ (w[:, None] * B)))
-        ends.append(np.stack([s._basis(axis, [0., 1.], k)[:, free] for k in range(4)], axis=1))
+        # Local t covers one strip of global width h. Integrate in h dt
+        # and differentiate with respect to the global parameter.
+        h = widths[i]
+        blocks.append(np.linalg.cholesky(B.T @ ((h * w)[:, None] * B)))
+        ends.append(np.stack([s._basis(axis, [0., 1.], k)[:, free] / h**k for k in range(4)], axis=1))
 
     # J P is the discontinuity in position and the first three derivatives.
     # In coordinates L.T P the integrated displacement norm is Euclidean.
@@ -791,7 +794,7 @@ def _c3_strip(patches, axis):
     return np.concatenate(rows), correction, Q.T @ L.T
 
 
-def _match_c3(grid, pairs):
+def _match_c3(grid, pairs, widths):
     """Tensor-product projections commute. Applying one in each direction
     preserves all mixed partials at a four-way corner without iteration."""
     if any(s.weights is not None for row in grid for s in row):
@@ -811,7 +814,7 @@ def _match_c3(grid, pairs):
     for dim, strip in enumerate(axes):
         if len(strip) < 2:
             continue
-        take, left, right = _c3_strip(strip, "uv"[dim])
+        take, left, right = _c3_strip(strip, "uv"[dim], widths[dim])
         V = np.swapaxes(P, 0, dim)
         X = V[take].reshape(len(take), -1)
         V[take] -= (left @ (right @ (X - X[0]))).reshape(len(take), *V.shape[1:])
@@ -819,7 +822,22 @@ def _match_c3(grid, pairs):
     return [part for row in np.split(P, u) for part in np.split(row, v, axis=1)]
 
 
-def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30):
+def _check_c3_orientation(old, new, index):
+    """Reject sampled folds and collapses inside a patch. A C3 join can
+    be perfect and the sewn shell valid even with a folded interior."""
+    u = _span_grid(old.breaks("u"), 2 * old.udeg)
+    v = _span_grid(old.breaks("v"), 2 * old.vdeg)
+
+    def area(s):
+        return np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1))
+
+    before = area(old)
+    if np.any(np.any(before != 0, axis=-1) & (np.sum(before * area(new), axis=-1) <= 0)):
+        raise ValueError(f"C3 reverses or collapses a tangent frame on patch {index}. "
+                         "Check parameter widths or use G2.")
+
+
+def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30, *, c3_widths=None):
     """Make a regular grid of patches continuous across every interior edge
     at once. `grid[i][j]` is a Surface; patch (i, j)'s u = 1 edge is patch
     (i + 1, j)'s u = 0 edge, its v = 1 edge patch (i, j + 1)'s v = 0 edge
@@ -835,12 +853,16 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     T-junctions. Patches are refined together (every patch halves its spans)
     until the measured gaps are inside `tol`.
 
-    For C3, one parameter unit on either side must mean the same step.
+    For C3, local unit intervals represent equal steps by default. For
+    unequal splits give c3_widths=(u_widths, v_widths), one positive global
+    parameter width per row and column, respectively. For example, for a
+    65-row fit_panel_grid split at row 5, pass ([5, 59], [1]).
     Use only on aligned polynomial grids with common knots along each
     edge. The four pole rows each side of a join are projected together
     onto equal derivatives through third order. This stronger condition
     needs no refinement. It may move outer boundaries. The sewn edges
-    are checked against the Class A+ continuity limits.
+    are checked against the Class A+ continuity limits. A sampled reversal
+    or collapse of a patch's tangent frame raises ValueError.
 
     Returns {"surfaces": grid of new Surfaces, "moved", "before"/"after":
     {"edges": [{"between", "G0", "G1", "G2"}], "worst": {...}}, "ok",
@@ -854,6 +876,17 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     ni, nj = len(grid), len(grid[0])
     if any(len(r) != nj for r in grid):
         raise ValueError("match_all: grid must be rectangular")
+    widths = (np.ones(ni), np.ones(nj))
+    if c3_widths is not None:
+        if level != 3 or not isinstance(c3_widths, (list, tuple)) or len(c3_widths) != 2:
+            raise ValueError("c3_widths requires C3 and a pair of width sequences")
+        for h, values in zip(widths, c3_widths):
+            values = np.asarray(values, float)
+            if values.shape != h.shape or not np.all(np.isfinite(values) & (values > 0)):
+                raise ValueError("c3_widths needs one finite positive width per row and column")
+            h[:] = values / values.max()
+            if np.any(h**3 == 0):
+                raise ValueError("c3_widths spans too wide a range for third derivatives")
     flat0 = [grid[i][j] for i in range(ni) for j in range(nj)]
     for p in flat0:
         _check_side(p, "u0")
@@ -872,7 +905,7 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
 
     def solve(cur, patches):
         if level == 3:
-            return _match_c3(cur, pairs), {"iterations": 1}
+            return _match_c3(cur, pairs, widths), {"iterations": 1}
         edges = []
         free = [np.zeros(p.poles.shape[:2], bool) for p in patches]
         for (p, sp, q, sq) in pairs:
@@ -894,6 +927,9 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
         patches = [cur[i][j] for i in range(ni) for j in range(nj)]
         newP, info = solve(cur, patches)
         new = [p.with_poles(P) for p, P in zip(patches, newP)]
+        if level == 3:
+            for ij, k in index.items():
+                _check_c3_orientation(patches[k], new[k], ij)
         G = [[new[index[(i, j)]] for j in range(nj)] for i in range(ni)]
         after = measure(G)
         good = _within(after["worst"], level, tol)

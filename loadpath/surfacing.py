@@ -423,8 +423,6 @@ class Curve:
         self.degree, self.periodic = int(degree), bool(periodic)
         if self.degree != degree:
             raise ValueError("curve degree must be an integer")
-        if self.degree != degree:
-            raise ValueError("curve degree must be an integer")
         self.knots = _validated_knots(knots, len(self.poles), self.degree, self.periodic)
         self.weights = _validated_weights(weights, (len(self.poles),))
         self.geom = _curve(self.poles, self.degree, self.periodic, knots=self.knots, weights=self.weights)
@@ -437,28 +435,52 @@ class Curve:
 
     def derivative(self, t, k=1):
         """k-th parametric derivative, taking the right limit at internal knots."""
-        from math import comb
         if not isinstance(k, (int, np.integer)) or k < 0:
             raise ValueError("derivative order must be a nonnegative integer")
+        return self._derivatives(t, (k,))[0]
+
+    def _derivatives(self, t, orders):
+        """Contract only the active span, sharing lower derivatives for curvature."""
+        from math import comb
+        from scipy.interpolate import BSpline
+
         t = np.atleast_1d(np.asarray(t, float))
+        # Remove the common translation before taking differences, especially
+        # for a short rational arc far from the document origin.
+        P = self.poles if 0 in orders else self.poles - self.poles[0]
+        if self.weights is not None:
+            w = self.weights[:, None]
+            P = np.concatenate((P * w, w), axis=1)
+        if self.periodic:
+            P = np.concatenate((P, P[:self.degree]))
+            t = np.mod(t, 1.0)
+        else:
+            t = np.clip(t, 0, 1)
+        spline = BSpline.construct_fast(self.knots, np.ascontiguousarray(P), self.degree)
+
+        def evaluate(d):
+            if d > self.degree:
+                return np.zeros((*t.shape, P.shape[1]))
+            return spline(t, nu=d)
+
         if self.weights is None:
-            return _axis_basis(self.knots, self.degree, self.periodic, t, k) @ self.poles
+            return [evaluate(d) for d in orders]
         # Differentiate W C = sum_i B_i w_i P_i. Even a quadratic arc has
         # nonzero derivatives above degree two because W varies along it.
         w, c = [], []
-        for d in range(k + 1):
-            B = _axis_basis(self.knots, self.degree, self.periodic, t, d) * self.weights
-            w.append(B.sum(1, keepdims=True))
-            num = B @ self.poles
+        for d in range(max(orders) + 1):
+            h = evaluate(d)
+            w.append(h[..., 3:])
+            num = h[..., :3]
             for j in range(1, min(d, self.degree) + 1):
                 num -= comb(d, j) * w[j] * c[d - j]
             c.append(num / w[0])
-        return c[k]
+        return [c[d] for d in orders]
 
     def curvature(self, n=200):
         """Curvature (1/mm) at n even parameters."""
         t = np.linspace(0, 1, n, endpoint=not self.periodic)
-        d1, d2 = self.derivative(t, 1), self.derivative(t, 2)
+        d1, d2 = self._derivatives(t, (1, 2))
         return np.linalg.norm(np.cross(d1, d2), axis=1) / np.maximum(np.linalg.norm(d1, axis=1) ** 3, 1e-30)
 
     def edge(self):
@@ -1117,10 +1139,68 @@ def _truncated_powers(t, degree, sites):
     return np.maximum((t[:, None] - sites) * np.where(sites < 0.5, -1, 1), 0) ** degree
 
 
+def _power_products(t, k, degree, data):
+    """Inner products of every (k - t)_+^degree with the columns of data.
+
+    Only samples before k contribute. Prefix sums of t^j times each
+    column give all the products via the binomial theorem without a
+    sample-by-candidate matrix. Both t and k are increasing.
+    """
+    from math import comb
+    end = np.searchsorted(t, k) - 1
+    w = data[:end[-1] + 1]
+    x = t[:len(w), None]
+    result = w.cumsum(axis=0)[end]
+    for j in range(1, degree + 1):
+        w = w * x
+        result *= k[:, None]
+        result += ((-1)**j * comb(degree, j)) * w.cumsum(axis=0)[end]
+    return result
+
+
+def _knot_contenders(t, degree, sites, Q, residual):
+    """Screen long axes in linear time for a fixed degree and pole budget.
+    Mirror the second half to sum from the same end as _truncated_powers.
+    """
+    m, n = len(sites), Q.shape[1]
+    data = np.column_stack((Q, residual.transpose(1, 0, 2).reshape(len(t), -1)))
+    products = np.empty((m, data.shape[1]))
+    norm2 = np.empty(m)
+    scale = np.minimum(sites, 1 - sites)
+    for idx, x, rows in ((np.flatnonzero(sites < .5), t, data),
+                         (np.flatnonzero(sites >= .5)[::-1], 1 - t[::-1], data[::-1])):
+        if idx.size:
+            products[idx] = _power_products(x, scale[idx], degree, rows)
+            norm2[idx] = _power_products(x, scale[idx], 2 * degree, np.ones((len(x), 1)))[:, 0]
+    # h perpendicular to the current space is H - Q (Q' H). Compute
+    # ||h||^2 and ||h' residual|| from the inner products alone.
+    coefficients = products[:, :n]
+    d2 = norm2 - np.einsum("ij,ij->i", coefficients, coefficients)
+    score = np.linalg.norm(products[:, n:] - coefficients @ (Q.T @ data[:, n:]), axis=1)
+
+    # Cancellation is worst near existing knots. Estimate roundoff from
+    # the absolute sum of binomial terms (k + t)^p <= (2k)^p per sample
+    # and the accumulation length. Re-score overlapping gain intervals
+    # and all unresolved denominators by direct orthogonal projection.
+    bound = (2 * scale)**degree * np.sqrt(len(t))
+    eps = np.finfo(float).eps * (len(t) + 2 * degree)
+    e2 = eps * bound**2
+    e1 = eps * bound * np.linalg.norm(residual)
+    lower = np.divide(np.maximum(score - e1, 0)**2, d2 + e2, where=d2 > e2, out=np.zeros_like(d2))
+    return np.flatnonzero((score + e1)**2 >= lower.max() * (d2 - e2))
+
+
 def _knot_gain(t, degree, candidates, H, Q, residual):
     """Adding a simple knot k adds just (t-k)_+^degree to the spline space.
     Project it off the old space and normalise it. The residual along that
     direction gives the exact least-squares gain without a refit per knot."""
+    # Reuse cached powers on short grids. Screen through quintic only,
+    # and only if the moments have fewer columns than the dense powers.
+    idx = None
+    columns = Q.shape[1] + residual.shape[0] * residual.shape[2]
+    if H is None and degree <= 5 and len(candidates) > columns:
+        idx = _knot_contenders(t, degree, candidates, Q, residual)
+        candidates = candidates[idx]
     # Bound scratch space on long, narrow grids.
     step = max(1, _BASIS_CACHE_MAX_ENTRY // t.nbytes)
     best = (-1.0, None)
@@ -1132,7 +1212,7 @@ def _knot_gain(t, degree, candidates, H, Q, residual):
         gains = np.einsum("cij,cij->i", scores, scores) / np.maximum(d2, np.finfo(float).tiny)
         i = gains.argmax()
         if gains[i] > best[0]:
-            best = gains[i], start + i
+            best = gains[i], (start + i if idx is None else idx[start + i])
     return best
 
 

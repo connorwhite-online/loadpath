@@ -243,6 +243,34 @@ def test_a_trimmed_face_and_a_non_uniform_one_are_refused_with_the_reason():
     assert code == 0 and r["editable"] == 1
 
 
+def test_a_local_trim_between_edge_samples_cannot_be_filled_by_an_edit():
+    """A four-edge face with the full UV box, but an inward excursion
+    on the first edge between t = 0 and t = 1/6. It survives STEP."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.BRepLib import BRepLib
+    from OCP.gp import gp_Pnt2d
+
+    g = _plane(0, 10).geom
+    c, _ = S._curve2d(np.linspace([0, 0], [1, 0], 4), False)
+    for t in (.02, .05, .08, .11, .14):
+        c.InsertKnot(t, 1)
+    c.SetPole(5, gp_Pnt2d(c.Pole(5).X(), .24))  # peak 2/3 x .24 on a 10 mm face
+    edge = BRepBuilderAPI_MakeEdge(c, g).Edge()
+    BRepLib.BuildCurves3d_s(edge)
+    path = [(1, 0), (1, 1), (0, 1), (0, 0)]
+    sides = [S._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:])]
+    face = BRepBuilderAPI_MakeFace(g, S.wire_of([edge, *sides]), True).Face()
+    src = _file("local-trim.step", face)
+    back, = X.Model.read(src).faces
+    assert X._valid(back) and len(S._edges_of(back)) == 4
+    assert classa._inside(back, np.array([[.08, .1], [.08, .2]])).tolist() == [False, True]
+    assert X.info(src)["reasons"] == {"trimmed": 1}
+    out = os.path.join(TMP, "local-trim-out.step")
+    code, r = _cli("surface-edit", "move", src, "--face", "0", "--hold", "G0",
+                   "--targets", '[{"at":[0.5,0.5],"to":[5,5,0.1]}]', "--out", out)
+    assert code == 2 and "trimmed" in r["error"] and not os.path.exists(out), r
+
+
 def test_a_side_with_two_neighbours_and_a_wrong_edge_are_refused_plainly():
     src = _kink_file()
     m = X.Model.read(src)

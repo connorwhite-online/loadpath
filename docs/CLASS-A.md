@@ -7,7 +7,7 @@ face grid point, in batch), and returns one pass/fail with the place to
 fix. It does not look at pixels or a mesh.
 
 ```
-loadpath surface-check part.step [--class A|A+] [--sheet fails.png] [--crease-deg 10] [--creases 4,17] [--detail]
+loadpath surface-check part.step [--class A|A+] [--grid 12] [--sheet fails.png] [--crease-deg 10] [--creases 4,17] [--detail]
 ```
 
 Exit code 0 passes, 1 fails, 2 is an error. `loadpath surface` adds the same
@@ -59,8 +59,12 @@ independent of c. A stripe is only counted where it is seen: its gradient
 must reach one stripe pitch (2 pi/16, the pitch of the repo's zebra sheets)
 over the part's size.
 
-Each face uses a 12 x 12 grid over the bounds of its outline. Each
-continuous stretch of an iso-curve inside the trim is graded independently.
+Each face uses a 12 × 12 grid over its outline by default. Each continuous
+stretch of an iso-curve inside the trim is graded independently. In the
+detailed report, `combSections` counts stretches with at least three usable
+points, by direction. If either direction has no such stretch, the check
+reports an error. For a thin trim, increase `--grid` (CLI) or `grid` (Python
+and MCP) and inspect the face for a collapsed parameter direction.
 The face metrics include `kmax`, `rate` (max |dk/ds| x
 size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
 `extrema` (significant curvature extrema on one iso-curve: the change in

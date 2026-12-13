@@ -105,12 +105,15 @@ Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
-The stripe scale is checked on a parabola trimmed back to a short panel.
+The stripe scale is checked on a trimmed parabola and on an unevenly
+knotted bicubic with an interior peak between its knots.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
 On B-spline faces we also probe knot spans missed by the uniform samples,
 checked on a localized tangent break with linear and nonlinear pcurves
 through a STEP round trip.
+A narrow diagonal trim checks that a grid of isolated points cannot be
+graded as a smooth set of sections.
 """
 from __future__ import annotations
 
@@ -564,14 +567,92 @@ def _derivs_for(S, ev, side):
     return out
 
 
+# de Casteljau subdivision at 1/2, first the left cubic, then the right.
+_LEFT = np.array([[8, 0, 0, 0], [4, 4, 0, 0], [2, 4, 2, 0], [1, 3, 3, 1]]) / 8
+_HALVES = np.vstack((_LEFT, _LEFT[::-1, ::-1]))
+
+
+def _cubic_spans(basis):
+    """B-spline poles to per-span Bezier poles, from endpoint values and slopes."""
+    t, count = np.unique(basis.t, return_counts=True)
+    if count[0] != 4 or count[-1] != 4 or np.any(count[1:-1] > 2):
+        return None                     # need clamped ends and at least C1
+    B, D = basis(t), basis(t, 1)
+    h = np.diff(t)[:, None] / 3
+    return np.stack((B[:-1], B[:-1] + h * D[:-1], B[1:] - h * D[1:], B[1:]), axis=1).reshape(-1, B.shape[1])
+
+
+def _panel_size(shape):
+    """Bound one full bicubic panel to kernel precision, or defer to OCCT.
+
+    For each signed coordinate a Bezier patch's corners give an attained
+    lower bound on its maximum and its control hull gives an upper bound.
+    Split only patches that could still change the box. A narrow knot
+    span gets the same guarantee as a wide one, without a fine UV grid.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if shape.ShapeType() == TopAbs_SHELL and shape.NbChildren() == 1:
+        shape = TopoDS_Iterator(shape).Value()
+    if shape.ShapeType() != TopAbs_FACE:
+        return None
+    face = TopoDS.Face(shape)
+    s = BRep_Tool.Surface_s(face)
+    if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() != 3 or s.VDegree() != 3
+            or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
+        return None
+    # Small patches are cheaper in OCCT. Bound the extraction matrices,
+    # the control nets, and the work on long, nearly flat ridges.
+    spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
+    if spans < 16 or max(4 * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * 16 * spans) * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return None
+    bounds = BRepTools.UVBounds_s(face)
+    if bounds != s.Bounds() or not _uv_rectangle(face, *bounds):
+        return None
+    e = _BSplineFace(s)
+    U, V = _cubic_spans(e._Bu), _cubic_spans(e._Bv)
+    if U is None or V is None:
+        return None
+    P = U @ e.A.transpose(2, 0, 1) @ V.T
+    nets = P.reshape(3, len(U) // 4, 4, len(V) // 4, 4).transpose(0, 1, 3, 2, 4).reshape(3, -1, 4, 4)
+    nets = np.concatenate((-nets, nets))
+    tol = Precision.Confusion_s()
+    best = nets[:, :, ::3, ::3].max(axis=(1, 2, 3))
+    axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
+    nets = nets[axis, patch]
+    for _ in range(np.finfo(float).nmant):
+        if not len(nets):
+            # Match AddOptimal's expansion by the kernel confusion on both sides.
+            return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
+        if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        kids = (_HALVES @ nets @ _HALVES.T).reshape(-1, 2, 4, 2, 4)
+        kids = kids.transpose(0, 1, 3, 2, 4).reshape(-1, 4, 4)
+        axis = axis.repeat(4)
+        np.maximum.at(best, axis, kids[:, ::3, ::3].max(axis=(1, 2)))
+        keep = kids.max(axis=(1, 2)) > best[axis] + tol
+        axis, nets = axis[keep], kids[keep]
+    return None
+
+
 def part_size(shape):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from .surfacequality import _as_face
+    shape = _as_face(shape)
+    size = _panel_size(shape)
+    if size is not None:
+        return size
     b = Bnd_Box()
     # Add uses the whole pole hull on trimmed splines, or the cached
     # triangulation after rendering. Neither should set stripe visibility.
-    BRepBndLib.AddOptimal_s(_as_face(shape), b, False, False)
+    BRepBndLib.AddOptimal_s(shape, b, False, False)
     lo, hi = b.CornerMin(), b.CornerMax()
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
@@ -695,7 +776,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
     const), dk/ds along it, from the derivatives of the surface up to third
     order. `maskedSamples` counts in-face points skipped per direction
     for a missing normal or a vanishing or unusually slow tangent.
-    `singular` flags a face with at least one such sample.
+    `singular` flags a face with at least one such sample. `combSections`
+    counts stretches with at least three usable points in each direction.
 
     Open and closed iso-curves. A wiggle is curvature that turns more often
     than the curve's shape makes it. An open iso-curve may have one bump and
@@ -730,6 +812,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
     gap, bend = thresholds("A", size)["G0"], CLASSES["A"]["G1"]     # ends closer than this are one point
     out = []
     g = grid
+    if not isinstance(g, (int, np.integer)) or g < 3:
+        raise ValueError("comb grid needs at least three points per axis")
     for fi, f in enumerate(faces):
         e = _face_eval(f)
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
@@ -740,6 +824,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
             continue
         D = e.derivs(np.column_stack([us, vs]), grid=True) if isinstance(e, _BSplineFace) else e.derivs(uv)
         masked = {}
+        sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
         rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
@@ -777,6 +862,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
                 for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
                     if len(idx) < 3:
                         continue
+                    sections[tag] += 1
                     kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
                     tn = []
                     if (kr.max() - kr.min()) * sr.sum() >= eps:
@@ -795,7 +881,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
         excess, ext, loop, wig_at = rep
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
-                    "singular": any(masked.values()), "maskedSamples": masked,
+                    "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
@@ -967,7 +1053,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     surfacequality.edge_continuity numbers them) that are meant to be sharp;
     edges turning more than `crease_deg` are creases too. If `refine_grid`
     exceeds `grid` and the first grade passes, return the grade on the
-    finer face grid. Both grids use the same edge samples and part size."""
+    finer face grid. Both grids use the same edge samples and part size.
+    A face grade requires a measurable comb in both directions on the
+    final grid. A missing direction raises ValueError."""
     t0 = time.perf_counter()
     rows, info = edge_metrics(shape, samples)
     size = info["size"]
@@ -988,8 +1076,20 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         return th, bad
 
     if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
-        fm = face_metrics(shape, refine_grid, size, info)
+        grid = refine_grid
+        fm = face_metrics(shape, grid, size, info)
         wig = [f for f in fm if f["wiggle"]]
+
+    if faces:
+        # A diagonal sliver may contain many isolated grid hits but no
+        # stretch long enough to count even one turn. Allow refine_grid
+        # to resolve these before checking coverage.
+        measured = {m["face"]: m["combSections"] for m in fm}
+        for fi in range(len(info["faces"])):
+            missing = [d for d in ("u", "v") if not measured.get(fi, {}).get(d)]
+            if missing:
+                raise ValueError(f"No measurable {'/'.join(missing)} comb on face {fi} at grid {grid}. "
+                                 "Try a finer grid or check for a collapsed surface.")
 
     best = "none"
     for cls in _ORDER[::-1]:

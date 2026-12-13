@@ -126,6 +126,15 @@ prefer G2. For two patches meeting at the first patch's u = 1 edge, run
 loadpath surface-edit match-all panel.step --faces "0;1" --continuity C3 --class A+ --out joined.step
 ```
 
+In Python, use `c3_widths=(u_widths, v_widths)` when a common parameter
+domain was split into unequal pieces. Give one positive width per row
+and column. For example, a 65-row grid split at index 5 has 5 and 59
+intervals along U. With one column, call
+`surfaceedit.match_all(grid, "C3", c3_widths=([5, 59], [1]))`.
+The solver compares derivatives in the shared parameter domain. It
+rejects reversals or collapses of the tangent frame at the sampled
+locations in each span. Inspect the interiors between samples too.
+
 The solver projects the four rows of poles on either side of each join
 onto equal position and first through third derivatives. A QR factorization
 per axis handles all columns at once. The two projections commute, so a

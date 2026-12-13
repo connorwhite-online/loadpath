@@ -263,6 +263,26 @@ def test_stripe_kink_closed_form_matches_a_sweep():
         assert got[i] >= ang - 1e-6 and (abs(ang - got[i]) < 1e-5 or got[i] > 179.9), (ang, got[i])   # a 180 degree cusp is missed by a sweep
 
 
+def test_panel_box_resolves_interior_extrema_and_defers_trims():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    # One off-centre peak. Neither the pole hull nor the knot corners give its height.
+    def f(x, y):
+        return 12 - 3 * (x - .23)**2 - 5 * (y - .612)**2
+    s = _graph(f, 0, 1, 0, 1).insert_knots(u=[.08, .08, .65, .68], v=[.1, .11, .75, .88])
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., 12 - f(1, 0)]) + 2 * tol)
+    for scale in (1, -1):       # reverse which signed extremum is inside the face
+        face = s.with_poles(s.poles * scale + [1234, 12, -500]).face()
+        assert abs(C._panel_size(face) - expected) < tol
+        assert C.part_size(face) == C._panel_size(face)
+    # A rectangular crop that cuts away the maximum cannot use the support.
+    crop = BRepBuilderAPI_MakeFace(s.geom, .5, 1., .5, 1., tol).Face()
+    assert C._panel_size(crop) is None
+    assert abs(C.part_size(crop) - np.linalg.norm([.5, .5, f(.5, .612) - f(1, 1)])) < 1e-6
+    assert C._panel_size(s.insert_knots(u=[.08]).face()) is None
+
+
 def test_stripe_scale_uses_the_trimmed_panel():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     # Two unit-wide strips. Only the first unit of the parabola is kept.
@@ -488,6 +508,21 @@ def test_a_trimmed_face_is_graded_on_what_it_keeps():
     assert [idx.tolist() for idx, loop in C._stretches(mask, True)] == [[2, 3, 4], [6, 0]]
 
 
+def test_isolated_hits_on_a_diagonal_trim_are_not_a_comb():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    g = _graph(lambda u, v: 0., 0, 10, 0, 10).geom
+    path = [(0, 0), (.04, 0), (1, .96), (1, 1), (.96, 1), (0, .04), (0, 0)]
+    wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    m, = C.face_metrics(face)
+    assert m["combSections"] == {"u": 0, "v": 0}
+    with np.testing.assert_raises_regex(ValueError, "No measurable u/v comb on face 0"):
+        C.check(face)
+    assert C.check(face, faces=False)["pass"]
+    refined = C.check(face, refine_grid=36, detail=True)
+    assert refined["pass"] and min(refined["faceMetrics"][0]["combSections"].values()) > 0
+
+
 def test_ripple_on_the_shorter_arm_of_a_notched_face():
     # The bridge across the bottom of the U is flat. Only its narrow
     # right arm ripples, so grading just the longest run misses the defect.
@@ -648,13 +683,14 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
-         test_stripe_scale_uses_the_trimmed_panel,
+         test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_comb_grid_agrees_with_individual_samples,
+         test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,

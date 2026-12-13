@@ -49,6 +49,22 @@ def test_exact_arcs_and_rational_curve_derivatives():
         S.arc([0, 0, 0], 2, y=[-2, 0, 0])
 
 
+def test_curve_jets_wrap_clip_and_keep_curvature_after_translation():
+    P = np.array([[0, 0, 0], [1, 1, 1], [2, 1, 0], [3, 0, 1], [4, -1, 0], [5, 0, 0]])
+    t = np.array([-.12, 0, .13, .2, .37, .79, 1, 1.24])
+    for periodic in (False, True):
+        knots = None if periodic else [0]*4 + [.2, .2] + [1]*4
+        u = t % 1 if periodic else np.clip(t, 0, 1)
+        for w in (None, [1, .7, 2, 1.2, .8, 1]):
+            c = S.Curve(P, periodic=periodic, knots=knots, weights=w)
+            for k in range(4):
+                ref = [(c.geom.DN(x, k) if k else c.geom.Value(x)).Coord() for x in u]
+                np.testing.assert_allclose(c.derivative(t, k), ref, atol=1e-10, rtol=1e-12)
+            far = S.Curve(P + 2**32, periodic=periodic, knots=knots, weights=w)
+            np.testing.assert_array_equal(c.curvature(), far.curvature())
+    assert not np.any(S.Curve(P).derivative(t, 4))
+
+
 def test_exact_revolution_keeps_rational_profile_and_closed_seams():
     from OCP.BRepCheck import BRepCheck_Analyzer
     from scipy.spatial.transform import Rotation
@@ -998,6 +1014,26 @@ def test_adaptive_knot_gain_matches_full_least_squares_on_uneven_grid():
             s = S.fit_surface(X, (5, 4), tolerance=1e-4, fair=0, u=u, v=v)
         assert s.uknots[4] == sites[np.argmin(costs)]
         np.testing.assert_allclose(np.square(s(u, v) - X).sum(), min(costs), rtol=1e-10)
+
+
+def test_adaptive_long_axis_matches_projecting_every_knot():
+    """On uneven samples and near-coincident knots, keep the dense winner."""
+    rng = np.random.default_rng(519)
+    n = 531
+    for p in (3, 5):
+        for t in (np.linspace(0, 1, n)**2, np.r_[0, np.linspace(.499, .501, n-2), 1]):
+            sites = np.lib.stride_tricks.sliding_window_view(t[1:-1], p).mean(axis=1)
+            knots = np.sort(np.r_[S._flat_knots(p + 1, p, False), sites[[n//3, n//2, 2*n//3]]])
+            sites = np.setdiff1d(sites, knots)
+            Q, _ = S._knot_basis(t, p, knots)
+            r = rng.standard_normal((3, n, 5))
+            r -= Q @ (Q.T @ r)
+            H = S._truncated_powers(t, p, sites)
+            h = H - Q @ (Q.T @ H)
+            gains = np.sum((h.T @ r)**2, axis=(0, 2)) / np.sum(h*h, axis=0)
+            gain, i = S._knot_gain(t, p, sites, None, Q, r)
+            assert i == gains.argmax()
+            np.testing.assert_allclose(gain, gains.max(), rtol=1e-10)
 
 
 def test_adaptive_surface_two_axes_and_parameters():

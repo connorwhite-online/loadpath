@@ -854,14 +854,14 @@ def check_joins(path: str, out: str | None = None, base_dir: str | None = None, 
 
 
 def check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list | None = None,
-                  sheet: str | None = None, base_dir: str | None = None) -> dict:
+                  sheet: str | None = None, base_dir: str | None = None, grid: int = 12) -> dict:
     """A STEP's surface quality graded as Class A (classa.check_file)."""
     from .classa import check_file
     if target not in ("A", "A+"):
         raise ValueError("target is 'A' or 'A+'")
     full = _resolve(path, base_dir)
     sh = None if sheet is None else os.path.join(base_dir or os.getcwd(), sheet)
-    return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases)}
+    return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases, grid=grid)}
 
 
 def edit_surface(op: str, path: str, out: str | None = None, base_dir: str | None = None, **kw) -> dict:
@@ -1922,7 +1922,7 @@ def build_server():
 
     @tool
     def loadpath_check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list[int] | None = None,
-                               sheet: str | None = None, base_dir: str | None = None) -> dict:
+                               sheet: str | None = None, base_dir: str | None = None, grid: int = 12) -> dict:
         """Is this STEP's skin Class A? Pass/fail with the place to fix, from the B-rep itself (no mesh, no
         pixels): across every shared edge the gap G0 (mm), tangent break G1 (degrees), curvature jump G2 and
         its rate G3, and the worst zebra-stripe offset and kink those make over every light direction; per
@@ -1931,8 +1931,9 @@ def build_server():
         best met), worst (value, limit, edge, faces, point per metric), failures (worst first, each with its
         point), counts and the thresholds with their sources. Edges turning more than crease_deg degrees, or
         listed in creases (edge indices as the report numbers them), are design creases: listed, not graded.
-        sheet: a PNG path for a zebra close-up of each failing edge. Reads only. Seconds."""
-        return check_surface(path, target, crease_deg, creases, sheet, base_dir)
+        Increase grid for narrow trims. It sets samples per face axis (default 12, minimum 3).
+        Give sheet to write a PNG of zebra close-ups of the failures. Seconds."""
+        return check_surface(path, target, crease_deg, creases, sheet, base_dir, grid)
 
     @tool
     def loadpath_edit_surface(op: str, path: str, out: str | None = None, face: int | None = None,
