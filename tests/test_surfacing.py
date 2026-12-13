@@ -398,6 +398,20 @@ def test_panel_grid_sample_limit_in_three_dimensions():
     np.testing.assert_allclose(moved.poles, bounded.poles @ R + 700, atol=1e-7, rtol=0)
 
 
+def test_sparse_peak_projection_when_quadratic_already_meets_rms():
+    """The unbounded RMS path ends at a quadratic before the sample cap is met."""
+    from unittest.mock import patch
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    opts = dict(u_seams=[16], v_seams=[8], poles=(8, 7))
+    original, _ = S.fit_panel_grid(X, 1., **opts)
+    assert original.fit["rmsDeviation"] < 1. and original.fit["maxDeviation"] > .8
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        fitted, _ = S.fit_panel_grid(X, 1., max_deviation=.15, peak_method="project", **opts)
+    d = np.linalg.norm(fitted.grid(33, 25)[2] - X, axis=2)
+    assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
+
+
 def test_panel_grid_impossible_sample_limit():
     x, y = np.meshgrid(np.arange(17.), np.arange(17.), indexing="ij")
     X = np.stack((x, y, (-1.)**x), axis=-1)

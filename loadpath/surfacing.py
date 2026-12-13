@@ -1619,7 +1619,7 @@ def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
     target = min(rms, np.sqrt(floor**2 + _peak_allowance(count, peak) / count))
     # A pure quadratic can lie inside even the reduced budget. Apply
     # its correction in the sample metric instead of bracketing infinity.
-    if error(initial) < target:
+    if error(initial) <= target:
         P, inverse = initial, ls_inverse
     else:
         P, inverse = _rms_limit(trial, target, nu, nv)
@@ -1681,7 +1681,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     base = _panel_base(X, nu, nv, degree, key)
     Y = X - grid(base)
     d = np.linalg.norm(Y, axis=-1)
-    if np.mean(d**2) <= rms_tolerance**2 and (max_deviation is None or d.max() <= max_deviation):
+    base_within_rms = np.mean(d**2) <= rms_tolerance**2
+    if base_within_rms and (max_deviation is None or d.max() <= max_deviation):
         return result(base, d)
 
     # The first six modes span the quadratics (1, u, v, uu, uv, vv).
@@ -1692,9 +1693,15 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     else:
         w = None
     if w is None or w[6] <= len(w) * np.finfo(float).eps * w[-1]:
-        P = _rms_solve(X.reshape(-1, 3), base.reshape(-1, 3), Bu, Bv, False, False, degree,
-                       "jerk", rms_tolerance, lengths, (tu, tv),
-                       None if project else max_deviation).reshape(nu, nv, 3)
+        # For projection the first solve has no peak constraint. If the
+        # zero-energy quadratic already meets RMS there is no finite
+        # weight to bracket. Start the pointwise correction there.
+        if project and base_within_rms:
+            P = base
+        else:
+            P = _rms_solve(X.reshape(-1, 3), base.reshape(-1, 3), Bu, Bv, False, False, degree,
+                           "jerk", rms_tolerance, lengths, (tu, tv),
+                           None if project else max_deviation).reshape(nu, nv, 3)
         if project and max_deviation is not None and np.linalg.norm(grid(P) - X, axis=2).max() > max_deviation:
             P = _sparse_peaks(X, Bu, Bv, lengths, (tu, tv), rms_tolerance, max_deviation, P)
         return result(P, np.linalg.norm(grid(P) - X, axis=-1))
