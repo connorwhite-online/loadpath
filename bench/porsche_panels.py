@@ -48,7 +48,8 @@ def zebra(mesh, path, window, panel):
         ids = mesh.ray.intersects_first(origin, np.broadcast_to([0., -1., 0.], origin.shape))
         if (ids < 0).any():
             raise ValueError("missing source rays")
-        _, n = panel.evaluate(origin @ panel.frame[:2].T)
+        _, normals = panel.evaluate_grid(origin[::w, 2], origin[:w, 0])
+        n = normals.reshape(-1, 3)
         rows.append(np.hstack([stripes(a).reshape(-1, w) for a in (mesh.face_normals[ids], n)]))
     Image.fromarray(np.vstack(rows)).save(path.with_suffix(".png"))
 

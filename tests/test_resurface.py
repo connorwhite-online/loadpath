@@ -481,7 +481,7 @@ def test_panel_joins_track_the_requested_axes_on_readback():
     from tempfile import TemporaryDirectory
     import trimesh
     from loadpath import classa, step
-    from loadpath.panel import panel_step
+    from loadpath.panel import _PanelMap, _grid, _layout, panel_step
 
     sheet = trimesh.creation.box([12, 2, 14])
     with TemporaryDirectory() as folder:
@@ -492,7 +492,19 @@ def test_panel_joins_track_the_requested_axes_on_readback():
             assert r["ok"] and r["wholePanel"]["pass"] and r["validation"]["max"] < 1e-6
             counts = r["quality"]["counts"]
             assert counts["faces"] == 6 and counts["graded"] == 7 and counts["openEdges"] == 10
-            rows, _ = classa.edge_metrics(step.read_step(str(path)))
+            shape = step.read_step(str(path))
+            # Unsorted axes with repeated hits exactly on joins and on the rim.
+            panel = _PanelMap(shape, *_layout(view, args["window"], r["seams"]))
+            a, b = [np.r_[lines[::-1], lines[1]] for lines in panel.lines]
+            for normals in (False, True):
+                grid = panel.evaluate_grid(a, b, normals=normals)
+                paired = panel.evaluate(_grid(a, b), normals=normals)
+                for values, ref in zip(grid, paired):
+                    if ref is None:
+                        assert values is None
+                    else:
+                        np.testing.assert_allclose(values.reshape(-1, 3), ref, atol=1e-12)
+            rows, _ = classa.edge_metrics(shape)
             assert sum(np.allclose(e["points"][:, 0], -1) for e in rows) == 3
             for z in (3, -2):
                 assert sum(np.allclose(e["points"][:, 2], z) for e in rows) == 2

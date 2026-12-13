@@ -531,6 +531,11 @@ def test_comb_grid_agrees_with_individual_samples():
         pairs = e.derivs([(x, y) for x in u for y in v])
         for key in pairs:
             np.testing.assert_allclose(grid[key], pairs[key], atol=1e-10)
+        # A rectangular image tile can include both ends of a periodic axis.
+        tile = e.grid_derivs(u[::2], v, order=1)
+        for key, values in tile.items():
+            np.testing.assert_allclose(values, pairs[key].reshape(len(u), len(v), 3)[::2].reshape(-1, 3),
+                                       atol=1e-10)
 
 
 def test_a_trimmed_face_is_graded_on_what_it_keeps():

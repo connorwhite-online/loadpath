@@ -197,15 +197,23 @@ class _BSplineFace:
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
     def derivs(self, uv, left=None, *, grid=False, order=3):
-        """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
+        """Evaluate paired parameters or the row-major product of the two columns."""
+        u, v = np.asarray(uv, float).T
+        return self._derivs(u, v, left, grid, order)
+
+    def grid_derivs(self, u, v, *, order=3):
+        """Evaluate a rectangular grid with one basis evaluation per axis."""
+        return self._derivs(u, v, None, True, order)
+
+    def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
         # Combs still use every partial through third order.
         if order not in (0, 1, 2, 3):
             raise ValueError("derivative order must be 0 through 3")
         keys = _DERIV[:(order + 1) * (order + 2) // 2]
-        uv = np.array(uv, float)
+        u, v = np.array(u, float), np.array(v, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
-            x = uv[:, k]
+            x = (u, v)[k]
             # scipy takes the right limit at interior knots. On an edge
             # follow the local trim into the face: at a notch its UV box
             # extends past the edge. For the face grid use the box ends.
@@ -223,18 +231,18 @@ class _BSplineFace:
             if interior.any():
                 take = interior & np.isin(x, knots)
                 x[take] = np.nextafter(x[take], -np.inf)
-        u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
-        K = len(u)
-        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(order + 1)]
-        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(order + 1)]
+        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), self.A.shape[0])) for a in range(order + 1)]
+        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((len(v), self.A.shape[1])) for b in range(order + 1)]
         out = {}
         nu, nv, c = self.A.shape
         A2 = self.A.reshape(nu, nv * c)
-        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(order + 1)]
-        # On a square comb grid each basis row and u contraction is
+        X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
+        # On a tensor grid each basis row and u contraction is
         # shared by a whole line. Edge samples still come in pairs.
-        contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
-        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in keys}
+        if grid:
+            raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+        else:
+            raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
@@ -879,7 +887,7 @@ def _comb_metrics(shape, grid, faces, size=None):
         inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
         if inside.sum() < 3:
             continue
-        D = e.derivs(np.column_stack([us, vs]), grid=True) if isinstance(e, _BSplineFace) else e.derivs(uv)
+        D = e.grid_derivs(us, vs) if isinstance(e, _BSplineFace) else e.derivs(uv)
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
