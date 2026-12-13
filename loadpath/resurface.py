@@ -495,7 +495,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     True: always seal, and fit that skin whatever the gate says of it (the result then fails the shape
     gate at the end). False: never. "seal" in the result: {probe (mm; 0: no ball), closed, kept (the
     seal's own verdict at the tolerance floor), genus, parts, closedParts, seconds, pitch, faces, buried,
-    reach, tried, gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
+    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), tried,
+    gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
     the output's distance to the input's own triangles, rms / p99 / max in mm: the gaps the skin bridged
     count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent)."""
     from . import fairfit, sparsecage, subd
@@ -509,53 +510,65 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             progress(f"{name}: {stages[name]} s")
 
     mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
-    sealed, source = None, mesh
-    if seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2)):
-        from .envelope import seal_mesh
-        t = time.time()
-        # what the seal may cost the source: the shape gate's bound at the least noise a fit is ever held to
-        lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0]
-        mesh, srep = seal_mesh(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
-        stage("seal", t)
-        sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
-                      parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
-                      faces=srep["faces"], buried=round(srep["buried"], 3), reach=round(srep["reach"], 4),
-                      dropped=round(srep["dropped"], 4),
-                      tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
-                                  lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
-                             for c in srep["tried"]])
+    source = mesh
+    do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
 
-    t = time.time()
-    if symmetry == "auto":
-        from .symmetry import find_symmetries
-        syms = find_symmetries(mesh)
-    else:
-        syms = list(symmetry or [])
-    sigma = float(min(s.noise for s in syms)) if syms else None
-    stage("symmetry", t)
-
-    # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
-    # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
-    # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
-    floor = subd.pick_tolerance(noise=subd.noise(mesh))[0]
-    samples = {}
-    if sealed is not None:
-        # the seal against the source before anything is fitted to it: a skin that has already lost the
-        # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
+    def intake(lim):
+        """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
+        what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
+        m, sealed = source, None
+        if do_seal:
+            from .envelope import seal_mesh
+            t = time.time()
+            m, srep = seal_mesh(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            stage("seal", t)
+            sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
+                          parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
+                          faces=srep["faces"], buried=round(srep["buried"], 3), reach=round(srep["reach"], 4),
+                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4),
+                          tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                 for c in srep["tried"]])
         t = time.time()
-        samples["X"], samples["buried"] = source_samples(source, mesh, sealed["reach"])
-        g_ = 1
-        for s_ in syms:
-            g_ *= 8 if s_.kind == "axis" else 2
-        g0 = shape_gate(mesh, samples["X"], sigma, max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor, samples["buried"])
-        sealed["gate"] = {k: g0[k] for k in ("lostP99", "lostRms", "lostShare", "noise", "ratio", "limit", "pass", "buried")}
-        stage("gates", t)
-        if progress:
-            progress(f"seal ({'no ball' if not sealed['probe'] else 'a %.2f mm ball' % sealed['probe']}, genus {sealed['genus']}): the "
-                     f"source's p99 {g0['lostP99']:.3f} mm off the skin, {g0['ratio']:.1f} x its noise (limit {g0['limit']:.1f}): "
-                     f"{'kept' if g0['pass'] else 'LOST'}")
-        if not g0["pass"] and seal is not True:
-            raise SealLost(sealed)
+        if symmetry == "auto":
+            from .symmetry import find_symmetries
+            syms = find_symmetries(m)
+        else:
+            syms = list(symmetry or [])
+        sigma = float(min(s.noise for s in syms)) if syms else None
+        stage("symmetry", t)
+        # never closer than the part could be made or the mesh's own sampling scatter allows (subd.pick_tolerance):
+        # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
+        # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
+        floor = subd.pick_tolerance(noise=subd.noise(m))[0]
+        samples, g0 = {}, None
+        if sealed is not None:
+            # the seal against the source before anything is fitted to it: a skin that has already lost the
+            # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
+            t = time.time()
+            samples["X"], samples["buried"] = source_samples(source, m, sealed["reach"])
+            g_ = 1
+            for s_ in syms:
+                g_ *= 8 if s_.kind == "axis" else 2
+            g0 = shape_gate(m, samples["X"], sigma, max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor, samples["buried"])
+            sealed["gate"] = {k: g0[k] for k in ("lostP99", "lostRms", "lostShare", "noise", "ratio", "limit", "pass", "buried")}
+            stage("gates", t)
+            if progress:
+                progress(f"seal ({'no ball' if not sealed['probe'] else 'a %.2f mm ball' % sealed['probe']}, genus {sealed['genus']}): "
+                         f"the source's p99 {g0['lostP99']:.3f} mm off the skin, {g0['ratio']:.1f} x its noise {g0['noise']:.3f} mm "
+                         f"(limit {g0['limit']:.1f}): {'kept' if g0['pass'] else 'LOST'}")
+        return m, sealed, syms, sigma, floor, samples, g0
+
+    # What the seal may cost the source: the shape gate's bound at the least noise a fit is ever held to (the
+    # lumps are not known until a skin's symmetry is read). Measured the other way on a Flipper One's exterior
+    # (its halves differ by 0.9 mm, so the gate's bound is 7.1 mm and not 0.67): sealed again to the skin's
+    # own bound it takes the 6.2 mm ball to genus 0 as before this rule, 52 faces, Class A, 1.28 mm RMS from
+    # the source in 74 s; at the floor a 0.77 mm ball, genus 4, 148 faces, 0.94 mm in 75 s. The floor keeps
+    # more of the source, and the run does not seal twice.
+    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0] if do_seal else None
+    mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
+    if sealed is not None and not g0["pass"] and seal is not True:
+        raise SealLost(sealed)
 
     t = time.time()
     given = marked_lines(lines)
