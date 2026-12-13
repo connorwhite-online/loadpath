@@ -52,7 +52,7 @@ def errors(path, points, bounds):
     for face in faces:
         surface = classa._face_eval(face)
         uv = np.array(BRepTools.UVBounds_s(face)).reshape(2, 2).T
-        lo, hi = surface.derivs(uv)[0, 0][:, :2]
+        lo, hi = surface.derivs(uv, order=0)[0, 0][:, :2]
         extent = (bounds[1] - bounds[0]) / 2
         corner = np.rint((lo - bounds[0]) / extent)
         expected = bounds[0] + (corner + np.arange(2)[:, None]) * extent
@@ -61,7 +61,7 @@ def errors(path, points, bounds):
         scale = (uv[1] - uv[0]) / (hi - lo)
         inside = ((points[:, :2] >= lo) & (points[:, :2] <= hi)).all(axis=1)
         p = points[inside]
-        q = surface.derivs(uv[0] + (p[:, :2] - lo) * scale)[0, 0]
+        q = surface.derivs(uv[0] + (p[:, :2] - lo) * scale, order=0)[0, 0]
         if not np.allclose(p[:, :2], q[:, :2], atol=1e-6, rtol=0):
             raise ValueError(f"{path}: expected a height field over GLB coordinates")
         fixed[inside] = np.minimum(fixed[inside], np.linalg.norm(p - q, axis=1))
@@ -79,7 +79,7 @@ def errors(path, points, bounds):
         # For a shallow height field z=f(x,y), a closest point satisfies
         # xy = clip(p.xy - (f - p.z) grad f). Check convergence in mm.
         for _ in range(50):
-            d = surface.derivs(origin + (xy - lo) * scale)
+            d = surface.derivs(origin + (xy - lo) * scale, order=1)
             q = d[0, 0]
             grad = np.column_stack((d[1, 0][:, 2], d[0, 1][:, 2])) * scale
             update = np.clip(p[:, :2] - (q - p)[:, 2:] * grad, lo, hi)
