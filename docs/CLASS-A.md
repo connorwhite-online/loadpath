@@ -411,7 +411,13 @@ coat, ground, cabin and wheels.
 
 ```sh
 OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --regions --zebra --repeats 3
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions
 ```
+
+The second command reads `panels.step` and `trimmed.json` from the first.
+It compares the source with the fitted patches in front, rear and side
+views under the same lights. It checks the source triangle assignments
+and covered area before rendering, leaving all other triangles unchanged.
 
 The default cut removes triangles with two sides against the return.
 Use `--keep-spurs` to compare the original cut. With the 0.1 m² cutoff

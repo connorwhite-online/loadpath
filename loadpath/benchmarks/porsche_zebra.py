@@ -3,18 +3,20 @@
 With the surface and render extras, first run porsche_vertices, then
 python -m loadpath.benchmarks.porsche_zebra porsche.glb out --width 1600
 
-The four fitted supports replace positions and normals at their samples,
+Use --regions on both commands to compare the larger paint and glazing set.
+The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
-or the rest of the car. Both views omit the shadow card and clear coat.
+or the rest of the car. All views omit the shadow card and clear coat.
 """
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
 import trimesh
 
-from .. import classa
+from .. import classa, paneltrim
 from ..step import read_step
 from .porsche_vertices import panel_meshes
 
@@ -23,10 +25,8 @@ def _unit(x):
     return x / np.linalg.norm(x, axis=-1, keepdims=True)
 
 
-def _replacement(points, path):
+def _replacement(points, face, label):
     """Recover the fit's principal coordinates, allowing for SVD sign flips."""
-    shape = read_step(path)
-    face, = classa._topology(shape)[0]
     ev = classa._face_eval(face)
     centred = points - points.mean(0)
     axes = np.linalg.svd(centred, full_matrices=False)[2][:2]
@@ -38,17 +38,68 @@ def _replacement(points, path):
         if vector @ axes[i] < 0:
             uv[:, i] = 1 - uv[:, i]
     d = ev.derivs(uv)
-    rms = np.sqrt(np.mean(np.sum((points - d[0, 0])**2, axis=1)))
-    print(path.name, classa.check(shape, grid=36)["class"], f"{rms:.3f} mm RMS", flush=True)
+    delta = points - d[0, 0]
+    if not np.allclose(delta @ axes.T, 0, atol=1e-6):
+        raise ValueError(f"{label}: STEP and source parameter frames disagree")
+    rms = np.sqrt(np.mean(np.sum(delta**2, axis=1)))
+    print(label, classa.check(face, grid=36)["class"], f"{rms:.3f} mm RMS", flush=True)
     return d[0, 0] / 1000, _unit(np.cross(d[1, 0], d[0, 1]))
 
 
-def _car(scene, out):
+def _patches(scene, out, report):
+    """Recreate the source cuts, including any rejected regions, then
+    pair only successful fits with the faces in the saved compound."""
+    if report is None:
+        samples = dict(panel_meshes(scene))
+        if set(samples) != {"roof", "hood", "windshield", "rear"}:
+            raise ValueError("expected the Porsche hood, roof and both windows")
+        for name, panel in samples.items():
+            path = out / f"{name}-panel.step"
+            face, = classa._topology(read_step(path))[0]
+            yield path.name, None, panel, face
+        return
+
+    candidates = {}
+    for node in report["nodes"]:
+        transform, key = scene.graph[node]
+        mesh = scene.geometry[key].copy().apply_transform(transform).apply_scale(1000)
+        candidates[node] = list(paneltrim.panel_regions(mesh, report["minAreaMm2"], trim_spurs=report["trimSpurs"]))
+    faces = classa._topology(read_step(out / "panels.step"))[0]
+    for i, (row, face) in enumerate(zip(report["fits"], faces, strict=True), 1):
+        node = row["node"]
+        matches = [j for j, m in enumerate(candidates[node])
+                   if np.isclose(m.area, row["areaMm2"]) and np.allclose(m.centroid, row["centreMm"])]
+        if len(matches) != 1:
+            raise ValueError(f"region {i} does not identify one source patch in {node}")
+        yield f"{i:02} {node}", node, candidates[node].pop(matches[0]), face
+
+
+def _match(vertices, faces, panel, node):
+    """Map even UV-split seam copies at the same float32 precision and
+    scale used for the weld. Region extraction welds in mm, legacy in m."""
     from scipy.spatial import cKDTree
+
+    v, p = (vertices*1000, panel.vertices) if node else (vertices, panel.vertices/1000)
+    matches = cKDTree(v.astype(np.float32)).query_ball_point(p.astype(np.float32), 0)
+    if not all(matches):
+        raise ValueError(f"missing source vertices for {node}")
+    lookup = np.full(len(v), -1)
+    lookup[np.concatenate(matches)] = np.repeat(np.arange(len(p)), list(map(len, matches)))
+    mapped = lookup[faces]
+    candidates = np.flatnonzero((mapped >= 0).all(1))
+    keys = set(map(tuple, np.sort(panel.faces, axis=1)))
+    ids = [i for i in candidates if tuple(sorted(mapped[i])) in keys]
+    if len(ids) != len(panel.faces) or set(map(tuple, np.sort(mapped[ids], axis=1))) != keys:
+        raise ValueError(f"could not identify the original triangles for {node}")
+    return np.asarray(ids), mapped[ids]
+
+
+def _car(scene, out, report=None):
 
     # Honour node transforms and the GLB's original shading normals.
     vertices, normals, triangles, materials = [], [], [], []
-    offset = 0
+    ranges = {}
+    offset = face_offset = 0
     for node in scene.graph.nodes_geometry:
         transform, key = scene.graph[node]
         mesh = scene.geometry[key]
@@ -58,38 +109,37 @@ def _car(scene, out):
         vertices.append(trimesh.transform_points(mesh.vertices, transform))
         normals.append(_unit(mesh.vertex_normals @ np.linalg.inv(transform[:3, :3])))
         triangles.append(mesh.faces + offset)
+        ranges[node] = (slice(offset, offset + len(mesh.vertices)), slice(face_offset, face_offset + len(mesh.faces)))
+        face_offset += len(mesh.faces)
         offset += len(mesh.vertices)
         materials.append(np.full(len(mesh.faces), material))
     v, n, f, mat = map(np.concatenate, (vertices, normals, triangles, materials))
     # Keep the neighbouring triangles untouched, including any vertices
     # shared with the rim. Only the selected triangles use STEP samples.
     fitted_faces = f.copy()
-    tree = cKDTree(v.astype(np.float32))
-    samples = dict(panel_meshes(scene))
-    if set(samples) != {"roof", "hood", "windshield", "rear"}:
-        raise ValueError("expected the Porsche hood, roof and both windows")
-    for name, panel in samples.items():
-        points = panel.vertices
-        xyz, normal = _replacement(points, out / f"{name}-panel.step")
-        # Match seam copies at the float32 precision of exterior._weld.
-        matches = tree.query_ball_point((points / 1000).astype(np.float32), 0)
-        if not all(matches):
-            raise ValueError(f"missing source vertices for {name}")
-        lookup = np.full(len(v), -1)
-        lookup[np.concatenate(matches)] = np.repeat(np.arange(len(points)), list(map(len, matches)))
-        candidates = np.flatnonzero((lookup[f] >= 0).all(1))
-        keys = set(map(tuple, np.sort(panel.faces, axis=1)))
-        ids = [i for i in candidates if tuple(sorted(lookup[f[i]])) in keys]
-        if len(ids) != len(panel.faces):
-            raise ValueError(f"could not identify the original triangles for {name}")
-        fitted_faces[ids] = lookup[f[ids]] + offset
+    claimed = np.zeros(len(f), bool)
+    for label, node, panel, face in _patches(scene, out, report):
+        vs, fs = ranges[node] if node else (slice(0, len(v)), slice(0, len(f)))
+        ids, mapped = _match(v[vs], f[fs] - vs.start, panel, node)
+        ids += fs.start
+        if claimed[ids].any():
+            raise ValueError(f"{label}: overlapping regions would replace source triangles twice")
+        claimed[ids] = True
+        xyz, normal = _replacement(panel.vertices, face, label)
+        fitted_faces[ids] = mapped + offset
         vertices.append(xyz)
         # Keep the outward side lit even if STEP parameter axes are reversed.
         if (normal * panel.vertex_normals).sum() < 0:
             normal = -normal
         normals.append(normal)
-        offset += len(points)
+        offset += len(xyz)
         mat[ids] = "paint"  # the same striped finish on glass in both views
+    area = trimesh.triangles.area(v[f[claimed]]).sum()
+    print(f"Replaced {claimed.sum():,} unique source triangles ({area:.4f} m²)")
+    if report:
+        if not np.isclose(area*1e6, report["fittedMm2"]):
+            raise ValueError("rendered area differs from fitted area")
+        print(f"Coverage of selected paint and glazing: {area*1e6/report['sourceMm2']:.2%}")
     return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat
 
 
@@ -165,18 +215,25 @@ def main():
     parser.add_argument("model")
     parser.add_argument("out", type=Path, help="output directory from porsche_vertices")
     parser.add_argument("--width", type=int, default=1600)
+    parser.add_argument("--regions", action="store_true", help="read a porsche_vertices --regions run")
     args = parser.parse_args()
-    source, fair, materials = _car(trimesh.load_scene(args.model, process=False), args.out)
+    report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
+    source, fair, materials = _car(trimesh.load_scene(args.model, process=False), args.out, report)
     width = args.width
     font = ImageFont.truetype(font_manager.findfont("DejaVu Sans Mono"), round(.013*width))
     title = ImageFont.truetype(font_manager.findfont("DejaVu Sans:bold"), round(.024*width))
-    for view, direction in [("front", [-.89, .57, .83]), ("rear", [.72, .66, -.92])]:
+    views = [("front", [-.89, .57, .83]), ("rear", [.72, .66, -.92])]
+    caption = "FAIRED HOOD, ROOF + FRONT AND REAR GLASS   /   REST ORIGINAL"
+    if report:
+        views.append(("side", [-1., .20, .10]))
+        caption = f"{len(report['fits'])} FAIRED PAINT + GLASS REGIONS   /   REST ORIGINAL"
+    for view, direction in views:
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
         for index, mesh in enumerate([source, fair]):
             pic = _render(mesh, materials, source[0], direction, 2*width)
             pic = pic.resize((width, pair.height//2), Image.Resampling.LANCZOS)
             draw = ImageDraw.Draw(pic)
-            label = "FAIRED HOOD, ROOF + FRONT AND REAR GLASS   /   REST ORIGINAL" if index else "SOURCE MESH"
+            label = caption if index else "SOURCE MESH"
             draw.text((width*.05, width*.04), "911 Carrera 4S", font=title, fill="#e6f0f5", anchor="lm")
             draw.text((width*.95, width*.04), label, font=font, fill="#a0d8e2", anchor="rm")
             if index:
