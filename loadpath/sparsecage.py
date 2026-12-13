@@ -1781,7 +1781,11 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         if cage is not None and e0 >= e:
-            break                   # a denser lay that is no closer: keep the one before
+            # a denser lay that is no closer: keep the one before. Lays this coarse do not follow the form
+            # yet (a truck body's arch hollows: 8.0 mm at 212 quads, 12.1 at 486, 2.9 at 1982), so no rate
+            # is read from them and nothing is split
+            hist = []
+            break
         cage, mir, e, asked = c0, m0, e0, n
         hist.append((len(c0.Q), e0))
         if e <= tol or n >= cap // 4:
@@ -1800,6 +1804,8 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     while e > tol and not crisp and asked < cap:
         # a smooth form not resolved yet: a new lay follows it, a split would not
         n = min(max(int(np.ceil(len(cage.Q) * np.sqrt(e / tol))), 2 * asked), cap)
+        if 2 * n < 3 * asked:
+            break                   # too small a step to tell from the lays' own scatter (1910 quads 2.54 mm, 1982 2.90)
         c0, m0 = lay(n)
         c0, e0 = fit(c0, m0)
         if progress:
