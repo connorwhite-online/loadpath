@@ -55,23 +55,49 @@ Method
   no lump (assumption, see the constant).
 - One noise level: a mesh has one lump field, so every true symmetry's
   mismatch measures the same sigma. Every candidate that beat its null and
-  the gate, mirror or axis, goes into one competition: the smallest scale
-  sets the floor and a candidate significantly worse is dropped (F test on
-  the variance ratio, both df the N_eff independent lump patches of the
-  best one's mismatch autocorrelation, Bonferroni over the candidates).
-  The x plane of the mouse (narrower at the front) is a near-symmetry 2x
-  worse than y; the remote's long axis (a 2-fold turn, not a revolution)
-  is 18x worse than its mirrors. The axis used to be compared only with
-  the mirrors a geometric test put through it, at an angle tolerance of
-  3 s / (L / 2) from the mirror's own scale: a generated character made
-  mirror-exact by its generator (mirror scale 0.044 mm, 0.04% of its size)
-  had its plane 0.57 deg off the axis fit against a 0.14 deg tolerance, so
-  nothing compared them and an axis 32x worse made the fit a spindle
-  (pikmin, 2026-12-12). ASSUMED: lumps are not made symmetric by the
-  generator about only some of a form's symmetries; where they are (a
-  mirror-exact generator and a true revolution) the axis is dropped, as
-  the test against its own planes already did: a symmetry missed, never a
-  false one imposed.
+  the gate, mirror or axis, goes into one competition: the worst ln scale
+  is tested against the mean ln scale of the others, one-sided, and dropped
+  when significantly larger (repeat on the rest). The spread comes from a
+  block bootstrap of ln scale over 16 compact surface patches (a patch is
+  several correlation lengths across, so the correlation of the lump field
+  is inside it); t quantile on the 15 df, Bonferroni over the candidates
+  left. Replaces an F test on the variance ratio with N_eff = area / (pi l^2),
+  l the 1/e lag of the autocorrelation: that count is quantised by the lag
+  bins (117 or 193 for one form), it ignores that the scale is a MAD (about
+  2.7x the variance of the sample variance), and a floor taken as the
+  minimum of m candidates is biased low by the selection (a normal-vote
+  mirror is picked for matching): a true revolution lost its axis at pitch
+  1.5, seed 1 (axis 0.532 against a floor of 0.396, p 1e-4). Checked
+  against truth: 24 lumped revolutions (test_symmetry's form, pitch 1.5),
+  D = ln s(axis at pi) - ln s(mirror through the axis): sd over seeds 0.071;
+  the block bootstrap's sd 0.057 (RMS over seeds; 0.053 to 0.058 for 8 to
+  128 blocks, so the block count is not a tuned number), a 20% underestimate
+  the t quantile on 15 df answers. 20 of 20 revolutions keep their axis alone
+  at pitch 1.0 and at 1.5 (19 of 20 at 1.5 before). The x plane of the mouse
+  (narrower at the front) is a near-symmetry 2x worse than y; the remote's
+  long axis (a 2-fold turn, not a revolution) is 18x worse than its mirrors.
+  An axis is compared with every mirror, not only those through it: a
+  generated character made mirror-exact by its generator (mirror scale 0.044
+  mm, 0.04% of its size) had its plane 0.57 deg off the axis fit against a
+  0.14 deg angle tolerance from the mirror's own scale, so nothing compared
+  them and an axis 32x worse made the fit a spindle (pikmin, 2026-12-12).
+  ASSUMED: lumps are not made symmetric by the generator about only some of
+  a form's symmetries; where they are (a mirror-exact generator and a true
+  revolution) the axis is dropped: a symmetry missed, never a false one
+  imposed. Limit, measured: the mismatch of a mirror is a little smaller
+  than 2 sigma^2 near its plane (the two lumps are correlated), so against
+  an axis the mirrors read about 0.09 low in ln scale; the test has that
+  much margin to spare against forms 2x or more worse, not against 10%.
+- A lone axis (no mirror to compete with) used to face only the random-line
+  null and the 2% gate, with noise read at pi alone: a twisted elliptic
+  section (a 2-fold turn matches at pi, 3 to 6x worse at other angles; no
+  mirror through the axis) was accepted at 0.37 mm "noise" for lumps of
+  0.4 mm that carried a 2 mm lobe. Now the axis's scale must agree at all
+  three rotation angles (`_turns_agree`: pairwise, larger against smaller
+  ln scale, block bootstrap spread of the smaller, Bonferroni over the pairs).
+  A revolution has one scale at every turn. Not fixed: the mirror planes through such
+  a twisted form still beat the random-plane null (every plane is a mirror
+  for a slab of z), reported with their true, large noise.
 - Axis noise: the mismatch at rotation by pi (the sides are as far apart as
   they can be, arc pi r, so the lumps are independent when pi r exceeds
   the lump correlation length); same factor sqrt(2).
@@ -373,28 +399,6 @@ def _summ(ctx, d, s):
     cov = float(inl.mean())
     rms = float(np.sqrt((d[inl] ** 2).mean())) if inl.any() else float("nan")
     return rms, cov
-
-
-def _n_eff(ctx, d, n=2500):
-    """Independent lump patches on the surface: area / (pi l^2), l the lag where the autocorrelation of the
-    mismatch d (measured, at n samples) first falls below 1/e."""
-    i = np.arange(0, len(ctx.S), max(1, len(ctx.S) // n))[:n]
-    P, v = ctx.S[i], d[i]
-    v = v - v.mean()
-    rmax = 0.3 * ctx.L
-    D = cKDTree(P).sparse_distance_matrix(cKDTree(P), rmax, output_type="coo_matrix")
-    m = D.row < D.col
-    r, prod = D.data[m], v[D.row[m]] * v[D.col[m]]
-    edges = np.linspace(0, rmax, 31)
-    k = np.digitize(r, edges) - 1
-    c0 = (v ** 2).mean()
-    ell = rmax
-    for b in range(30):
-        sel = k == b
-        if sel.sum() > 30 and prod[sel].mean() / c0 < np.exp(-1):
-            ell = 0.5 * (edges[b] + edges[b + 1])
-            break
-    return float(max(1.0, ctx.area / (np.pi * ell ** 2)))
 
 
 def _null_mirror(ctx, n, rng):
