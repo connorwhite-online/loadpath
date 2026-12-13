@@ -59,7 +59,11 @@ answers for what it keeps, an iso-curve for its longest unbroken stretch): `kmax
 size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
 `extrema` (significant curvature extrema on one iso-curve: the change in
 curvature times the arclength between them is over 1 degree of turning),
-`inflections`, `wiggle` (three or more extrema, the comb has two bumps),
+`inflections`, `wiggle` (three or more extrema, the comb has two bumps; an
+iso-curve whose ends meet within the G0 and G1 limits is `closed` and is
+allowed the four extrema closure forces, failing at six: by the four-vertex
+theorem every closed plane curve but a circle has at least four, so an
+elliptic section is not a ripple; each face reports its `extremaLimit`),
 `turn` (where: the middle extremum of the iso-curve with the most) and
 `singular` (an iso-curve whose speed collapses near a corner, a star point;
 those samples are left out of the comb numbers and the faces are counted).
@@ -77,7 +81,7 @@ is met. `failures` lists the worst edges per metric with their 3D point;
 | G1 | 0.1 deg | 0.05 deg | Alias, same page: "a tangent break of less than 0.1 degrees will normally not be visible on most products". 0.05 deg: ImageWare training figure quoted on Eng-Tips (0.001 mm, 0.05 deg) and the OEM list in the public "Class A" guideline (DCX 0.05, GM 0.05, Ford 0.07, Bertone 0.1; units not stated in the excerpt, treat as indicative) |
 | G2 | stripeKink <= 1 deg and stripeJump <= 1 | same | No curvature number is published (Alias: "no absolute rules"; a failing number is "a prompt to look closer"). Perceptual argument: about 1 degree of orientation between two lines is what a person sees; under one stripe appearing across the part is not seen. These two are chosen by that argument, not copied from a standard |
 | G3 | not graded | combKink <= 1 deg | Alias, "Curvature Continuity In Surface Modeling": G3 across patches is used for highlight quality. Same 1 deg perceptual limit |
-| wiggle | none | none | an iso-curve with three significant curvature extrema (see above) |
+| wiggle | none | none | an open iso-curve with three significant curvature extrema, a closed one with six (see above) |
 
 Edges that turn more than `--crease-deg` (default 10 degrees, a design-intent
 switch and not a standard) or are named in `--creases` are design creases:
@@ -170,7 +174,7 @@ OpenCascade's, better by orders of magnitude in accuracy.
 |---|---|---|---|---|---|---|---|---|---|
 | pebble-new.step (`loadpath surface`) | 86 mm | 602 / 240 | 2e-11 (2.2e-4) | 0.32 (3.2x) | 20 | 180 | 334 | 138 | none |
 | arm-link-inplace.step | 183 mm | 1602 / 653 | 5e-11 (4.6e-4) | 2.81 (28x) | 89 | 180 | 1060 | 313 | none |
-| pod.step (`loadpath freeform` example) | 156 mm | 10 / 8 | 3e-4 (3.9e-4) | 0.044 | 0 | 5.1 | 6 | 6 | none |
+| pod.step (`loadpath freeform` example) | 156 mm | 10 / 8 | 3e-4 (3.9e-4) | 0.044 | 0 | 5.1 | 6 | 4 | none |
 
 Position is exact everywhere. Tangent breaks are the arm's and pebble's
 first failure (the arm's worst is 28 times the limit, at the edge between
@@ -193,7 +197,12 @@ An enclosure exterior was not run: it needs a full design run.
 - Faces that are not B-splines (planes, cylinders, spheres from other CAD)
   are evaluated through OpenCascade's adaptor sample by sample: right, but
   not batched, so a part that is mostly analytic faces is not faster.
-- Face combs are sampled on the face's parameter box, not its trim.
+- The 12 x 12 grid has 11 samples round a closed iso-curve, so a ripple of
+  five or more lobes on a closed section is not seen at the default grid.
+- The open-curve rule cannot tell a form's own curvature from a ripple: an
+  iso-curve that crosses two rounded corners with a flat between (the
+  remote's faces 14, 15, 19, 20 from `resurface`) or a fillet then a neck
+  along a profile counts three extrema and fails.
 - Stripe numbers assume the two faces are close to G1 (frames of both are
   taken at the edge); on a crease they are meaningless and the edge is
   graded on G1 alone.
