@@ -7,6 +7,74 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_draco_glb_instances_keep_their_transforms():
+    """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box((1, 2, 3)), node_name="left", geom_name="body")
+    scene.graph.update(frame_to="right", geometry="body", translation=[4, 0, 0])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "instances.glb"
+        scene.export(path, extension_draco=True)
+        assert b"KHR_draco_mesh_compression" in path.read_bytes()
+        m = R._raw_mesh(path, size=50, scale=None, up=None)
+    assert m.is_watertight and m.body_count == 2 and len(m.faces) == 24
+    np.testing.assert_allclose(m.bounds, [[-5, -15, -10], [45, 15, 10]])
+
+
+def test_panel_step_first_hit_and_readback():
+    """Two skins in the same view. Looking from opposite sides must switch sheets."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import classa, step
+    from loadpath.panel import panel_step
+
+    sheets = trimesh.util.concatenate([trimesh.creation.box([8, .1, 12]).apply_translation([0, y, 0])
+                                       for y in (3, 4)])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "sheet.step"
+        for view, height in [("+y", 40.5), ("-y", 29.5)]:
+            r = panel_step(sheets, path, view=view, window=(-30, 20, -50, 40), scale=10, tolerance=.01)
+            assert r["ok"] and r["fit"]["poles"] == [3, 3], r
+            assert r["validation"]["max"] < 1e-6 and r["quality"]["counts"]["openEdges"] == 4
+            face = classa._topology(step.read_step(str(path)))[0][0]
+            center = classa._face_eval(face).derivs([[.5, .5]])[0, 0][0]
+            np.testing.assert_allclose(center, [-5, height, -5], atol=1e-6)
+        with np.testing.assert_raises_regex(ValueError, "missed"):
+            panel_step(sheets, path, view="+z", window=(-1, 1, -1, 1), tolerance=.01)
+
+
+def test_panel_step_checks_between_fit_rays():
+    """A narrow trim strip falls between fitting rows. Its height still vetoes a pass."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import panel_step
+
+    base = trimesh.creation.box([12, 12, 1])
+    trim = trimesh.creation.box([.2, 12, .5]).apply_translation([.5, 0, .75])
+    with TemporaryDirectory() as folder:
+        r = panel_step(base + trim, Path(folder) / "panel.step", view="+z",
+                       window=(-5, 5, -5, 5), grid=11, tolerance=.1)
+    assert r["quality"]["pass"] and r["fit"]["pass"]
+    assert not r["ok"] and not r["validation"]["pass"] and abs(r["validation"]["p99"] - .5) < 1e-6
+
+
+def test_panel_fit_anisotropic_crown_and_unresolved_ripple():
+    from loadpath.panelfit import fit_panel
+
+    x, y = np.linspace(-1, 1, 33), np.linspace(-2, 2, 33)
+    z = 2 + x[:, None]**3 - y[None, :]**2
+    _, fit = fit_panel(x, y, z, 1e-6)
+    assert fit["pass"] and fit["poles"] == [4, 3], fit
+    _, bad = fit_panel(x, y, z + np.cos(16 * np.pi * x[:, None]), .01)
+    assert not bad["pass"]
+
+
 def _mouse():
     if not _RUN:
         m, info = g.generate("mouse", "typical", 0, 1.0)

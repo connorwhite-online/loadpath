@@ -1010,6 +1010,14 @@ def main(argv=None):
                                                  "surface's own curvature ripple over one cage edge turns less "
                                                  "than this (1 is what surface-check counts as a wiggle; more "
                                                  "faces and time)")
+    pn = sub.add_parser("panel-step", help="fit a visible rectangular skin of an assembly as one open B-spline face")
+    pn.add_argument("source", help="mesh file in its original world axes")
+    pn.add_argument("--view", required=True, help="look from a signed axis, e.g. +y or --view=-z")
+    pn.add_argument("--window", type=float, nargs=4, required=True, metavar=("MIN1", "MAX1", "MIN2", "MAX2"),
+                    help="mm bounds on remaining axes in XYZ order, e.g. X and Z for +y")
+    pn.add_argument("--scale", type=float, default=1., help="mm per source unit (1000 for GLB in metres)")
+    pn.add_argument("--tolerance", type=float, required=True, help="maximum p99 height error in mm")
+    pn.add_argument("--out", required=True, help="output STEP file")
     ol = sub.add_parser("outline-step", help="a product silhouette to one NURBS envelope with elliptical sections")
     ol.add_argument("image", help="a complete foreground on a plain background, or a concept image with --outline")
     ol.add_argument("--outline", help="optional JSON array of ordered [x, y] silhouette pixels for a complex background")
@@ -1568,6 +1576,8 @@ def main(argv=None):
         return _exterior(args)
     if args.cmd == "surface":
         return _surface(args)
+    if args.cmd == "panel-step":
+        return _panel_step(args)
     if args.cmd == "outline-step":
         return _outline_step(args)
     if args.cmd == "resurface":
@@ -2681,6 +2691,20 @@ def _surface_stdout():
     """Drain native progress messages before restoring the CLI JSON stream."""
     from .stepedit import _quiet
     return _quiet()
+
+
+def _panel_step(args):
+    from .panel import panel_step
+
+    try:
+        with _surface_stdout():
+            report = panel_step(args.source, args.out, view=args.view, window=args.window,
+                                tolerance=args.tolerance, scale=args.scale)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(json.dumps(dict(ok=False, error=str(e))))
+        return 2
+    print(json.dumps(report, default=float))
+    return 0 if report["ok"] else 1
 
 
 def _outline_step(args):

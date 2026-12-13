@@ -101,6 +101,8 @@ of its own outline and grades only the points on the face (a rectangle
 trimmed under a star point's cap answers for what it keeps). At a collapsed
 boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
+Collapse is measured within each parameter direction, checked on a long
+panel with a transverse ripple under two knot scalings.
 """
 from __future__ import annotations
 
@@ -112,7 +114,7 @@ STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stri
 COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
 G0_PER_MM = 0.01 / 4000.0              # mm of gap allowed per mm of part: 0.01 mm on a 4 m car body
 KINK_DEG = 1.0                         # stripe / comb kink the eye sees (perceptual, see docstring)
-SINGULAR = 0.3                         # iso-curve speed under this share of the face's median: a collapsed corner
+SINGULAR = 0.3                         # iso-curve speed under this share of its direction's median: a collapsed corner
 INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
 EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
@@ -635,14 +637,18 @@ def face_metrics(shape, grid=12, size=None, info=None):
             res[tag] = (kn, dk_da / np.sqrt(Ea), speed, Sa)
         infl_max, rate, cv, wpt = 0, 0.0, 0.0, 0
         rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
-        med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
-        sing = bool(min(res["u"][2][inside].min(), res["v"][2][inside].min()) < SINGULAR * med)
+        sing, kmax = False, 0.0
         for tag in ("u", "v"):
             kn, dk, sp, Sa = res[tag]
-            ok = (sp >= SINGULAR * med) & inside # off the face nothing is graded; near a collapsed corner (a star point) the iso-curve's speed
-            kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)   # vanishes and its curvature with it
+            # U and V have independent units. Pooling their speeds can erase
+            # the entire transverse comb on a long, narrow panel.
+            med = np.median(sp[inside])
+            ok = inside & (sp > 0) & (sp >= SINGULAR * med)
+            sing |= bool(np.any(inside & ~ok))
+            kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)
             if not ok.any():
                 continue
+            kmax = max(kmax, float(np.nanmax(np.abs(kn))))
             ax = 0 if tag == "u" else 1
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
@@ -674,8 +680,6 @@ def face_metrics(shape, grid=12, size=None, info=None):
                     sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
                     amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
                     infl_max = max(infl_max, int((sc & amp).sum()))
-        kk = np.concatenate([np.abs(res[t][0])[(res[t][2] >= SINGULAR * med) & inside] for t in ("u", "v")])
-        kmax = float(kk.max()) if len(kk) else 0.0
         excess, ext, loop, wig_at = rep
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,

@@ -198,6 +198,23 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
 
+def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
+    # Stretch the ripple along its straight generators. A narrow strip still
+    # has the same transverse curvature, even if its long axis uses [0, 1].
+    net = np.array([[[x, y, 0.03 * np.sin(3 * np.pi * x)] for y in np.linspace(0, 20, 6)]
+                    for x in np.linspace(0, 1, 40)])
+    panel = SU.Surface(net)
+    narrow, = C.face_metrics(panel.face(), grid=24)
+    g = panel.geom
+    for i in range(g.NbVKnots(), 0, -1):
+        g.SetVKnot(i, 20 * g.VKnot(i))
+    scaled, = C.face_metrics(panel.face(), grid=24)
+    for m in (narrow, scaled):
+        assert m["wiggle"] and not m["singular"], m
+    for key in ("extrema", "kmax", "rate", "cvEnergy"):
+        assert np.isclose(narrow[key], scaled[key]), (key, narrow, scaled)
+
+
 def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
     # a section that runs flat, round, flat, round, flat (a rounded box's top from side to side, G2 ramps):
     # three curvature turns, no wobble. The same with a wobble on one round still fails, and so does a
@@ -382,6 +399,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
+         test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,

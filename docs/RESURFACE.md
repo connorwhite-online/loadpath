@@ -17,6 +17,49 @@ then builds a sparse surface that follows the mesh loosely:
 | patches | `subdlines.py`, `subdg2.py` | rectangles along the cage's lines, curvature-continuous caps at star points |
 | gates | `classa.py`, `resurface.deviation`, `resurface.shape_gate` | Class-A check of the STEP faces; deviation to the input mesh; the shape gate (the source, before any seal, against the result: fails past (20/3) tau, see below); wall time against 60 s |
 
+## One visible panel of an assembly
+
+For a roof or hood with a second skin behind it, select a rectangle **inside**
+the panel. `panel-step` samples the first triangle on each ray and fits one
+open B-spline face. It keeps the source origin and axes, scaled to mm.
+The view is the axis you look **from**. Give the two remaining axis ranges
+in XYZ order, in mm. Use `--view=-z` for a view from below.
+
+```sh
+python -m pip install -e '.[render,surface]'
+curl -fL https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb -o carrera.glb
+python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -440 410 -680 80 --tolerance 0.5 --out roof.step
+python bench/porsche_panels.py carrera.glb panel-results
+```
+
+The 49 × 49 fitting rays set heights. The smallest tested control net that
+meets the p99 tolerance wins, with a penalty on third derivatives to reduce
+curvature variation. XY in the viewing plane stays linear. A separate set
+of 48 × 48 rays through cell centres checks the reopened STEP. A missed ray
+is an input error. A ray through a gap can still hit another part, so inspect
+the reported maximum too. Small features can fall between both sets of rays.
+
+Exit 0 requires the fit and readback p99 errors to meet the tolerance and
+the reopened face to pass the Class A check at grids 12 and 36. Exit 1
+keeps a failed candidate for inspection. Exit 2 reports an input or export
+error. This checks face fairness only. The four edges are open and there
+are no joins to grade for G1 or G2. Use `resurface` for a closed body.
+
+### PlayCanvas Carrera 4S
+
+The benchmark reads all 652,660 triangles including the ground plane.
+It writes STEP files, JSON timings and paired zebra views (flat triangle
+normals on the left, analytic STEP normals on the right). Each timing is
+the median of three warm runs on a four-CPU Linux container, from loading
+the GLB through STEP readback and grading, excluding renders. Errors are
+on the 2,304 withheld samples, with a 0.5 mm p99 limit.
+
+| +Y window in mm (X, Z) | poles | RMS mm | p99 mm | max mm | worst comb extrema | seconds | result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| roof (−440…410, −680…80) | 5 × 5 | 0.155 | 0.394 | 0.480 | 1 | 0.61 | pass |
+| hood (−365…335, 1020…1850) | 6 × 5 | 0.065 | 0.163 | 0.240 | 1 | 0.58 | pass |
+| hood into wipers (−365…335, 920…1850) | 21 × 21 | 1.801 | 8.682 | 24.368 | 7 | 0.72 | fail |
+
 ## From a concept silhouette
 
 ```sh
