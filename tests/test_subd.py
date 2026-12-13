@@ -436,6 +436,54 @@ def test_a_mirrored_quad_cage_is_exactly_symmetric_and_closed():
     side = np.sign(cage.V[np.asarray(cage.Q)][:, :, 1].round(9))
     assert not ((side.max(axis=1) > 0) & (side.min(axis=1) < 0)).any()          # no face straddles the plane
 
+def test_turned_meridian_and_rejection_of_a_false_axis():
+    """A true axis gives exact circular parallels. An oval cannot be
+    turned around that axis within the same section tolerance."""
+    from loadpath.symmetry import Symmetry
+    from loadpath.turned import turned_surface
+    from loadpath.classa import check_file
+    from loadpath.step import write_step
+
+    axis = np.array([1., 2., 3.]) / np.sqrt(14)
+    origin = np.array([30., 50., -100.])
+    sym = Symmetry("axis", origin, axis, 0., 0., 1., 1.)
+    sphere = trimesh.creation.icosphere(subdivisions=4, radius=25.)
+    sphere.apply_translation(origin)
+    result = turned_surface(sphere, sym, 0.1, "A")
+    assert result is not None
+    shape, faces, report = result
+    assert report["maxSectionRms"] <= 0.1 and report["layout"] == "revolution"
+    assert faces == 4 * (report["rings"] + 1)
+    with tempfile.TemporaryDirectory() as root:
+        path = os.path.join(root, "round.step")
+        assert write_step(shape, path, verify=True, decimals=None)["readBackValid"]
+        assert check_file(path, grid=36)["pass"]
+    sphere.vertices[:, 0] = origin[0] + (sphere.vertices[:, 0] - origin[0]) * 1.4
+    assert turned_surface(sphere, sym, 0.1, "A") is None
+
+
+def test_reject_self_crossing_meridian_with_positive_radii():
+    from scipy.interpolate import BSpline
+    from loadpath.turnedstep import simple
+
+    curve = BSpline([0] * 4 + [1/3, 2/3] + [1] * 4,
+                    [[0, -1], [10, -1], [10, 10], [10, -10], [10, 1], [0, 1]], 3)
+    assert not simple(curve)
+
+
+def test_turned_meridian_requires_a_single_closed_section():
+    from loadpath.turned import _sections
+
+    pair = trimesh.util.concatenate([trimesh.creation.icosphere(radius=1),
+                                     trimesh.creation.icosphere(radius=2)])
+    try:
+        list(_sections(pair, np.zeros(3), np.array([0., 0., 1.])))
+    except ValueError as e:
+        assert "one closed section" in str(e)
+    else:
+        raise AssertionError("a second section must be rejected")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

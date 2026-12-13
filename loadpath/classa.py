@@ -98,7 +98,9 @@ limit, point, faces, edge}}, "failures": [...], "counts", "creases",
 Faces that are not B-splines are evaluated through OpenCascade's adaptor,
 sample by sample (still correct, slower). A face's comb grid spans the box
 of its own outline and grades only the points on the face (a rectangle
-trimmed under a star point's cap answers for what it keeps).
+trimmed under a star point's cap answers for what it keeps). At a collapsed
+boundary the meridian keeps its one-sided normal and curvature derivative,
+checked on an exact rational octant of a translated, rotated sphere.
 """
 from __future__ import annotations
 
@@ -378,7 +380,8 @@ def _topology(shape):
             if k not in ids:
                 ids.append(k)
         if len(ids) == 1:
-            if not BRep_Tool.Degenerated_s(e):
+            # A periodic face uses its seam twice, once on each side.
+            if not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, faces[ids[0] - 1]):
                 openEdges += 1
             continue
         if len(ids) != 2:
@@ -504,20 +507,54 @@ def edge_metrics(shape, samples=12, size=None):
     sm = S["samples"]
     for r, (idx, e, fa, fb, ids) in enumerate(edges):
         s = slice(r * sm, (r + 1) * sm)
-        w = int(np.argmax(g1[s])) + r * sm
         pts = P[s]
         nm = nA[s].mean(0)
+
+        def peak(values):
+            return np.round(pts[np.argmax(values[s])], 2).tolist()
+
         rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
                      "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
                      "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
                      "stripeKink": float(kink[s].max()), "stripeJump": float(g2[s].max() * size / STRIPE_PITCH), "combKink": float(combk[s].max()),
-                     "point": np.round(P[w], 2).tolist(), "centre": pts.mean(0).tolist(),
+                     "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
-                     "pointKink": np.round(P[int(np.argmax(kink[s])) + r * sm], 2).tolist()})
+                     "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
     return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(need), "kref": kref}
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------
+
+def _comb_frame(D, tag, grid, width):
+    """Unit normal and its derivative along a. b spans the other direction.
+
+    Where a whole boundary collapses to a pole, Sb vanishes. On a
+    meridian at signed distance h in parameter a from that boundary,
+    Sa x Sb = h Sa x Sab + h^2 (Saa x Sab + Sa x Saab / 2) + O(h^3).
+    Divide by |h| before normalizing. The sign reverses at the high end.
+    Only substitute this limit when the whole b tangent field vanishes
+    to the geometry kernel's resolution over the parameter span.
+    """
+    from OCP.Precision import Precision
+
+    if tag == "u":
+        Sa, Sb, Saa, Saab = D[1, 0], D[0, 1], D[2, 0], D[2, 1]
+        ends, sign = (slice(0, grid), slice(-grid, None)), 1
+    else:
+        Sa, Sb, Saa, Saab = D[0, 1], D[1, 0], D[0, 2], D[1, 2]
+        ends, sign = (slice(0, None, grid), slice(grid - 1, None, grid)), -1
+    Sab = D[1, 1]
+    N = sign * np.cross(Sa, Sb)
+    dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
+    for side, idx in zip((1, -1), ends):
+        if np.max(_dot(Sb[idx], Sb[idx])) * width ** 2 <= Precision.Confusion_s() ** 2:
+            N[idx] = side * sign * np.cross(Sa[idx], Sab[idx])
+            dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
+    length = np.linalg.norm(N, axis=1, keepdims=True)
+    length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
+    n = N / length
+    return n, (dN - n * _dot(n, dN)[:, None]) / length
+
 
 def face_metrics(shape, grid=12, size=None, info=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
@@ -578,28 +615,18 @@ def face_metrics(shape, grid=12, size=None, info=None):
         if inside.sum() < 3:
             continue
         D = e.derivs(uv)
-        Su, Sv = D[(1, 0)], D[(0, 1)]
-        N = np.cross(Su, Sv)
-        Nl = np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
-        n = N / Nl
         res = {}
-        for tag, (a, b) in (("u", ((1, 0), (0, 1))), ("v", ((0, 1), (1, 0)))):
+        for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
             Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
-            Sab = D[(1, 1)]
-            Saab = D[(2, 1)] if tag == "u" else D[(1, 2)]
-            sg = 1.0 if tag == "u" else -1.0               # N = Su x Sv ; for v the order flips
+            n, dn = _comb_frame(D, tag, g, width)
             Ea = _dot(Sa, Sa)
+            speed = np.sqrt(Ea)
+            Ea[Ea == 0] = 1.0           # the collapsed parallel has no comb, unlike its meridian
             kn = _dot(Saa, n) / Ea
-            # d n / d a: N_a = Saa x Sb + Sa x Sab  (u);  for v: N_a = Sab x Sv + Su x Svv
-            if tag == "u":
-                dN = np.cross(Saa, Sv) + np.cross(Su, Sab)
-            else:
-                dN = np.cross(Sab, Sv) + np.cross(Su, Saa)
-            dn = (dN - n * _dot(n, dN)[:, None]) / Nl
             dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-            res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea), Sa)
+            res[tag] = (kn, dk_da / np.sqrt(Ea), speed, Sa)
         infl_max, rate, cv, wpt = 0, 0.0, 0.0, 0
         rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
         med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
@@ -815,6 +842,14 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
             best = cls
     th, bad = passes(target)
     keys = {"G0": ("G0", "mm"), "G1": ("G1", "deg"), "kink": ("stripeKink", "deg"), "G3kink": ("combKink", "deg")}
+
+    def location(row, metric):
+        # The gap, tangent angle and reflection break can peak at different
+        # samples on the same edge. A stripe that ends is reported as a jump.
+        if metric == "kink":
+            return row["pointJump"] if row["stripeJump"] > 1.0 else row["pointKink"]
+        return row[{"G0": "pointGap", "G1": "point", "G3kink": "pointComb"}[metric]]
+
     worst, failures = {}, []
     for m, (key, unit) in keys.items():
         if m not in bad and m != "G3kink":
@@ -827,21 +862,21 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         if m == "kink":
             r = max(pool, key=lambda x: max(x["stripeKink"] / lim, x["stripeJump"]))
         worst[m] = {"value": r[key], "limit": lim, "unit": unit, "edge": r["edge"], "faces": r["faces"],
-                    "point": r["point"] if key != "stripeKink" else r["pointKink"],
+                    "point": location(r, m),
                     **({"stripeJump": r["stripeJump"]} if m == "kink" else {})}
         for x in sorted(bad.get(m, []), key=lambda x: -(max(x[key] / lim, x["stripeJump"]) if m == "kink" else x[key]))[:limit]:
             failures.append({"metric": m, "value": x[key], "limit": lim, "unit": unit, "edge": x["edge"],
-                             "faces": x["faces"], "point": x["point"] if key != "stripeKink" else x["pointKink"],
+                             "faces": x["faces"], "point": location(x, m),
                              **({"stripeJump": x["stripeJump"]} if m == "kink" else {})})
     if fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
         w = max(fm, key=over)
         worst["wiggle"] = {"value": w["extrema"], "limit": w["extremaLimit"], "unit": "extrema", "closed": w["closed"],
-                           "face": w["face"], "point": w["point"]}
+                           "face": w["face"], "point": w["turn"] or w["point"]}
         for f in sorted(wig, key=over, reverse=True)[:limit]:
             failures.append({"metric": "wiggle", "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema",
-                             "closed": f["closed"], "face": f["face"], "point": f["point"]})
+                             "closed": f["closed"], "face": f["face"], "point": f["turn"] or f["point"]})
     worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})
     worst["G3"] = ({"value": max(r["G3"] for r in live), "unit": "1/mm^2"} if live else {})
     ok = not any(bad.values())

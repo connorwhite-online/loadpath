@@ -29,7 +29,7 @@ then build few patches that follow the mesh loosely.
    shows), the weight set by the measured lumps, exactly symmetric;
 6. patches (subdlines.py, subdg2.py): bicubic rectangles along the cage's
    lines, curvature-continuous caps at star points; STEP;
-7. gates: the Class-A check of the written faces (classa.check), the
+7. gates: the Class-A check of the imported STEP faces (classa.check), the
    deviation to the mesh that came in (a result is NOT meant to sit on
    it: about the lumps' size away is right, several times that is a
    missed form), the shape gate (`shape_gate`: the SOURCE's surface,
@@ -270,13 +270,27 @@ def _brep(cage, tolerance, g2=True, progress=None, mesh=None, families=None, lin
     return shape, int(len(b)), int(free), bool(BRepCheck_Analyzer(shape).IsValid()), q
 
 
-def deviation(surface, mesh, n=30000, seed=0):
+def _nearest(mesh, points):
+    """Closest triangle points, distances and face numbers. libigl's AABB
+    search avoids enumerating every triangle touched by a query box."""
+    try:
+        import igl
+    except ImportError:
+        import trimesh
+        return trimesh.proximity.closest_point(mesh, points)
+    squared, faces, closest = igl.point_mesh_squared_distance(
+        np.ascontiguousarray(points, dtype=float), np.ascontiguousarray(mesh.vertices, dtype=float),
+        np.ascontiguousarray(mesh.faces, dtype=np.int64))
+    return closest, np.sqrt(np.maximum(np.asarray(squared).ravel(), 0)), np.asarray(faces).ravel()
+
+
+def deviation(surface, mesh, n=SHAPE_SAMPLES, seed=0):
     """Signed distance from the result to the mesh that came in, mm (+
     outside it): {"rms", "p99", "max", "mean"} over samples of the result."""
     import trimesh
 
-    P, fi = trimesh.sample.sample_surface(surface, n, seed=seed)
-    q, d, tri = trimesh.proximity.closest_point(mesh, P)
+    P, _ = trimesh.sample.sample_surface(surface, n, seed=seed)
+    q, d, tri = _nearest(mesh, P)
     s = np.sign(np.einsum("ij,ij->i", P - q, mesh.face_normals[tri]))
     d = d * np.where(s == 0, 1.0, s)
     return dict(rms=float(np.sqrt((d ** 2).mean())), p99=float(np.percentile(np.abs(d), 99)),
@@ -317,19 +331,28 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     crease: 128 of a figure's 30,000, all deep in its neck)."""
     import trimesh
 
-    from . import subd
-
-    src = trimesh.Trimesh(np.asarray(source.vertices, float), np.asarray(source.faces), process=False)
-    X = np.asarray(trimesh.sample.sample_surface(src, int(n), seed=seed)[0], float)
+    # Same area-weighted draw as trimesh.sample_surface, but a dense upload
+    # needs only one weight per face, not edge vectors for every triangle.
+    V, F = np.asarray(source.vertices, float), np.asarray(source.faces)
+    area = np.empty(len(F))
+    for start in range(0, len(F), 65536):
+        batch = slice(start, start + 65536)
+        area[batch] = trimesh.triangles.area(V[F[batch]])
+    np.cumsum(area, out=area)
+    rng = np.random.default_rng(seed)
+    T = V[F[np.searchsorted(area, rng.random(int(n)) * area[-1])]]
+    uv = rng.random((len(T), 2, 1))
+    flip = uv.sum(axis=1).ravel() > 1
+    uv[flip] = 1 - uv[flip]
+    X = T[:, 0] + ((T[:, 1:] - T[:, :1]) * uv).sum(axis=1)
     if skin is None or not probe:
         return X, 0.0
-    q, nrm = subd._closest(skin, X, subd._edge_for(skin))[:2]
-    d = np.linalg.norm(X - q, axis=1)
+    q, d, tri = _nearest(skin, X)
     try:
         import igl
         out = np.asarray(igl.fast_winding_number(np.asarray(skin.vertices, float), np.asarray(skin.faces, np.int64), X)) < 0.5
     except ImportError:
-        out = np.einsum("ij,ij->i", X - q, nrm) > 0
+        out = np.einsum("ij,ij->i", X - q, skin.face_normals[tri]) > 0
     reach = (d <= float(probe)) | out
     return X[reach], float(1.0 - reach.mean())
 
@@ -362,9 +385,7 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     the greenhouse and arches 14.2 (15% of the source past the bound); a
     generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
     (54%)."""
-    from . import subd
-
-    d = np.linalg.norm(X - subd._closest(surface, X, subd._edge_for(surface))[0], axis=1)
+    d = _nearest(surface, X)[1]
     tau = float(np.hypot(float(sigma or 0.0), float(tolerance)))
     k = shape_limit(share)
     p = float(np.percentile(d, 100.0 * (1.0 - share)))
@@ -472,14 +493,17 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False):
+              body=False, source=None):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
     None, or a list of symmetry.Symmetry. `out`: a .step path to write.
     `heatmap`: a .png path for the deviation to the input, six views.
-    Returns a dict: "surface" (trimesh of the limit surface), "shape"
-    (OpenCascade), "step", "faces", "valid", "freeEdges", "quads", "stars",
+    `source`: original triangles in the same mm frame for the shape gate
+    and `toSource` distances when `mesh` has been simplified or wrapped.
+    Returns a dict: "surface" (trimesh of the written STEP, or the limit
+    surface or turned B-rep without `out`), "shape" (OpenCascade), "step", "inspection"
+    (measurement basis), "faces", "valid", "freeEdges", "quads", "stars",
     "symmetry", "sigma", "lines", "regions", "deviation", "shapeGate"
     (`shape_gate`: the source against the result; its verdict is also in
     the quality's "pass"), "quality" (the Class-A check), "fit", "cage",
@@ -521,17 +545,17 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             progress(f"{name}: {stages[name]} s")
 
     mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
-    source = mesh
+    source = mesh if source is None else canonical(source)
     do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
 
     def intake(lim):
         """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
         what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
-        m, sealed, bparts = source, None, None
+        m, sealed, bparts = mesh, None, None
         if body:
             from . import bodyparts
             t = time.time()
-            b = bodyparts.body(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            b = bodyparts.body(mesh.vertices, mesh.faces, pitch=seal_pitch, limit=lim, progress=progress)
             stage("body", t)
             m, brep, bparts = b["mesh"], b["report"], b
             srep = brep.get("seal") or {}
@@ -554,7 +578,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         elif do_seal:
             from .envelope import seal_mesh
             t = time.time()
-            m, srep = seal_mesh(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            m, srep = seal_mesh(mesh.vertices, mesh.faces, pitch=seal_pitch, limit=lim, progress=progress)
             stage("seal", t)
             sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
                           parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
@@ -603,7 +627,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # own bound it takes the 6.2 mm ball to genus 0 as before this rule, 52 faces, Class A, 1.28 mm RMS from
     # the source in 74 s; at the floor a 0.77 mm ball, genus 4, 148 faces, 0.94 mm in 75 s. The floor keeps
     # more of the source, and the run does not seal twice.
-    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0] if do_seal or body else None
+    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(mesh))[0] if do_seal or body else None
     bfound = {}
     mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
     if sealed is not None and not g0["pass"] and seal is not True:
@@ -712,38 +736,90 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         crep["routes"] = routes
 
     t = time.time()
-    shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+    # Never replace a person's marked lines, sharp edges or a rejected
+    # form. Only turn a smooth profile confirmed by all the sections.
+    axis = next((s for s in syms if s.kind == "axis"), None)
+    turned = False
+    if axis is not None and not given and not sharpen and gate["pass"] and not np.any(cage.crease):
+        from .turned import turned_surface
+
+        try:
+            candidate = turned_surface(surface, axis, tol, target)
+            if candidate is not None:
+                shape, faces, q = candidate
+                skin, face_ids = subd.tessellate(shape, deflection=float(tol) / 10)
+                g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"])
+                # At most one fit tolerance on top of the cage's source
+                # errors, and no relaxation of the absolute shape gate.
+                if (len(np.unique(face_ids)) == faces and g["pass"]
+                        and g["lostP99"] <= gate["lostP99"] + tol and g["lostRms"] <= gate["lostRms"] + tol):
+                    turned = True
+                    surface, gate = skin, g
+        except (ValueError, RuntimeError, ArithmeticError) as exc:
+            if progress:
+                progress(f"revolution skipped ({exc})")
+    if turned:
+        valid, free = True, 0
+        if progress:
+            progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
+    else:
+        shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
     step = None
     if out:
         from .step import write_step
+        from .stepedit import Model
         wrote = write_step(shape, str(out), verify=valid and not free, decimals=None)
-        valid = bool(valid and wrote.get("readBackValid", valid))
         step = str(out)
+        # Verification checks BRep validity and the solid count. Count
+        # open edges on the file, excluding seams and collapsed poles.
+        back = Model.read(step)
+        shape, faces, free = back.shape, len(back.faces), back.open
+        valid = bool(wrote.get("readBackValid") and back.solids and not free)
     stage("patches", t)
 
     t = time.time()
-    dev = deviation(surface, mesh)
     quality = None
     if check:
         from . import classa
         try:
-            quality = classa.check(shape, target=target)
+            # Grade first: a cached triangulation changes OpenCascade's
+            # bounding box and therefore the size-scaled limits.
+            if turned:
+                from .turned import grade
+                quality = grade(shape, target)
+            else:
+                quality = classa.check(shape, target=target)
         except Exception as e:
             quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
+    inspection = dict(basis="brep" if turned else "limit")
+    if step:
+        # Budget a tenth of the fit tolerance for chord error. Reuse
+        # the same source samples and limits used to choose the cage.
+        chord = float(tol) / 10.0
+        surface, face_ids = subd.tessellate(shape, deflection=chord)
+        if len(np.unique(face_ids)) != faces:
+            raise RuntimeError("resurface: could not tessellate every face of the written STEP")
+        inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
+        gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"])
+        if progress:
+            progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm, shape {'pass' if gate['pass'] else 'FAIL'}")
+    if quality is not None:
         _with_shape(quality, gate)
+    dev = deviation(surface, mesh)
     if heatmap:
         from .benchmarks.resurface_bench import heatmap as draw
         draw(surface, mesh, str(heatmap))
-    stage("gates", t)
 
-    if sealed is not None:
-        from .brep import _closest
+    to_source = None
+    if sealed is not None or source is not mesh:
         import trimesh
-        pts = trimesh.sample.sample_surface(surface, 30000, seed=0)[0]
-        src = trimesh.Trimesh(source.vertices, source.faces, process=False)
-        dd = np.linalg.norm(pts - _closest(src, pts, subd._edge_for(src))[0], axis=1)
-        sealed["toSource"] = dict(rms=round(float(np.sqrt((dd ** 2).mean())), 4), p99=round(float(np.percentile(dd, 99)), 4),
-                                  max=round(float(dd.max()), 4))
+        pts = trimesh.sample.sample_surface(surface, SHAPE_SAMPLES, seed=0)[0]
+        dd = _nearest(source, pts)[1]
+        to_source = dict(rms=round(float(np.sqrt((dd ** 2).mean())), 4), p99=round(float(np.percentile(dd, 99)), 4),
+                         max=round(float(dd.max()), 4))
+        if sealed is not None:
+            sealed["toSource"] = to_source
+    stage("gates", t)
     sec = round(time.time() - t0, 2)
     val = np.bincount(np.asarray(cage.Q).ravel(), minlength=len(cage.V))
     return {
@@ -758,6 +834,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "regions": [dict(kind=r.kind, area=round(float(r.area), 1), rms=round(float(r.rms), 4))
                     for r in (fam.regions if fam is not None else [])],
         "deviation": {k: round(v, 4) for k, v in dev.items()}, "shapeGate": gate, "quality": quality,
+        "inspection": inspection, "toSource": to_source,
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
         "body": bfound.get("body"), "parts": bfound.get("parts"),
@@ -781,32 +858,61 @@ def _raw_mesh(source, size, scale, up):
     return m
 
 
+def _input_meshes(source, size, scale, up, seal):
+    """Fit mesh and, only when changed, the original in its frame. A clean
+    scaled or turned part is centred by load_exterior. A broken input
+    handed to the envelope keeps its scaled, turned origin."""
+    from .exterior import _from_source, load_exterior
+
+    try:
+        ext = load_exterior(source, size=size, scale=scale, up=up, wrap="never" if seal is not False else "auto")
+    except ValueError as exc:
+        if seal is False or "not one clean closed body" not in str(exc):
+            raise
+        return _raw_mesh(source, size, scale, up), None
+    original = None
+    if (ext.report.get("decimated") or ext.report.get("wrap")) and not ext.report.get("meshed"):
+        original = _from_source(source)[0]
+        original.apply_transform(ext.transform)
+    return ext.mesh, original
+
+
+def source_distances(source, points, *, size=None, scale=None, up=None, seal="auto"):
+    """Unsigned distances in mm from STEP-space points to input triangles.
+    Supply the same intake options used for resurface_file. Query original
+    triangles even when a seal or simplification was used during fitting."""
+    P = np.asarray(points, dtype=float)
+    if P.ndim != 2 or P.shape[1] != 3 or not np.isfinite(P).all():
+        raise ValueError("source_distances needs finite (n, 3) points in the STEP frame")
+    if not len(P):
+        return np.empty(0)
+    mesh, original = _input_meshes(source, size, scale, up, seal)
+    return _nearest(original if original is not None else mesh, P)[1]
+
+
 def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heatmap=None, progress=None,
                    view_lines=None, image=None, seal="auto", **kw):
     """`loadpath resurface`: any mesh file in (exterior.load_exterior
     closes and scales it), `out` (.step) and a .json report beside it.
     `seal` (see `resurface`): unless False, a file that is not one clean closed body is not wrapped by
-    load_exterior but handed over as it is to be sealed by the envelope."""
+    load_exterior but handed over as it is to be sealed by the envelope.
+    `image` compares the input and written STEP to one concept silhouette
+    through one fitted camera. Only `view_lines` constrains the fit."""
     import json
     import os
 
-    from .exterior import load_exterior
-
-    try:
-        ext = load_exterior(source, size=size, scale=scale, up=up, wrap="never" if seal is not False or kw.get("body") else "auto")
-        mesh = ext.mesh if hasattr(ext, "mesh") else ext
-    except ValueError as exc:
-        if (seal is False and not kw.get("body")) or "not one clean closed body" not in str(exc):
-            raise
-        mesh = _raw_mesh(source, size, scale, up)
+    mesh, original = _input_meshes(source, size, scale, up, "auto" if kw.get("body") else seal)
     if isinstance(lines, (str, os.PathLike)):
         with open(lines) as f:
             lines = json.load(f)
-    view_rep = None
+    view = None
+    got = []
+    if image is not None:
+        from . import viewlines
+        view = viewlines.fit_view(original if original is not None else mesh, image)
     if view_lines is not None:
         # marks on a concept image (pixels) become 3D lines through the camera the image shows the mesh from
-        from . import viewlines
-        if image is None:
+        if view is None:
             raise ValueError("view_lines (marks in pixels) need the image they were marked on")
         if isinstance(view_lines, (str, os.PathLike)):
             with open(view_lines) as f:
@@ -818,20 +924,21 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
             from .symmetry import find_symmetries
             syms = find_symmetries(mesh)
             kw["symmetry"] = syms
-        view = viewlines.fit_view(mesh, image)
         got = viewlines.lines_from_view(mesh, view, marks, symmetry=syms)
         got = [viewlines.snap_to_crest(mesh, g) for g in got]
         lines = (list(lines) if lines else []) + got
-        view_rep = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}))
     try:
-        r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, seal=seal, **kw)
+        r = resurface(mesh, out=out, lines=lines, heatmap=heatmap, progress=progress, seal=seal, source=original, **kw)
     except SealLost as exc:                      # no result: the reason and the seal's numbers beside where the STEP would be
         with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
             json.dump(dict(ok=False, error=str(exc), seal=exc.report), f, indent=1, default=float)
         raise
     rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
-    if view_rep is not None:
-        rep["view"] = view_rep
+    if view is not None:
+        rep["view"] = dict(view.to_dict(), lines=len(got), modes=sorted({g["mode"] for g in got}),
+                           step=view.compare(r["surface"]),
+                           note="One silhouette can match several poses. Both projections use the input camera. "
+                                "Distances in mm refer to the image plane at the input centre depth.")
     with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
         json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rep

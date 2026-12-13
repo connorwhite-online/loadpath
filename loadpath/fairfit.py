@@ -98,8 +98,11 @@ the same cage with
    half cannot tell from the least score (their difference pair by
    pair, within one standard error of it, read between the cage's faces
    taken with their images: a face is wider than a lump): the cage was
-   chosen by the same score (`sparsecage`), and fairing is a prior that
-   has to show in the held-out half before it is laid on. Checked
+   chosen by the same score (`sparsecage`). One exception: when that
+   picks the nearly unregularised end of the search and increases
+   curvature variation, try the other fits in the same one-error band.
+   The actual energy on the limit surface decides, with a full step
+   that decreases the round's objective and leaves no folds. Checked
    against the truth, mouse typical pitch 1.0, seed 0, one cage, weights
    1e-8 1e-4 1e-2 1e-1 1 1e1 1e2 1e3: cv above its least by 0.000 0.000
    0.000 0.002 0.013 0.123 0.82 4.2 mm^2, truth^2 above its least by
@@ -182,6 +185,7 @@ LINE = 1e4          # a crease point on a given line is a constraint, not data w
 READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
                     # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
+CV_LIGHT = -5.0     # low end of the initial log-weight search, also probed on every later CV round
 
 
 def _threads():
@@ -924,6 +928,34 @@ def _block_error(e, w, blocks):
     return float(np.sqrt((n ** 2 * (m - float(n @ m)) ** 2).sum()))
 
 
+def _cv_choice(candidates, w, blocks, current, variation, admissible):
+    """Prefer the least weight within one paired standard error of the
+    minimum. At the data-only end a spike in the third derivatives can
+    be invisible to a distance score. In that case compare the actual
+    variation of the fits already solved, always against the same CV
+    minimum (pairwise ties between neighbours need not be transitive)."""
+    best = min(candidates, key=lambda e: e["J"])
+
+    def tied(e):
+        d = e["field"] - best["field"]
+        return float(w @ d) <= _block_error(d, w, blocks)
+
+    by_weight = sorted(candidates, key=lambda e: e["s"])
+    light = next(e for e in by_weight if e is best or tied(e))
+    if variation is None or light["s"] > CV_LIGHT:
+        return light
+    value = variation(light["C"])
+    if not value > variation(current):
+        return light
+    # Check the most promising first: each admissibility check also
+    # evaluates the round's robust energy and scans all fine quads.
+    ranked = [(variation(e["C"]), e) for e in by_weight if e["s"] > CV_LIGHT and tied(e)]
+    for v, e in sorted(ranked, key=lambda pair: pair[0]):
+        if v < value and admissible(e):
+            return e
+    return light
+
+
 def _cage_planes(cage, symmetry):
     """The mirror planes a cage declares, as [(pair, point, normal, k)]:
     `cage.mirrors` ([{"point", "normal", "index"}], index[i] the control
@@ -1424,10 +1456,14 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 cache[sv] = dict(s=sv, C=Cn, rho2=rho2, phi=phi, psi=psi, J=J, lam=S.lam, **extra)
             return cache[sv]
 
+        def objective(Cx, lam):
+            v = _v(Cx)
+            return float(v @ (S.Kd3 @ v) - 2.0 * (b @ v)) + lam * X.energy(Cx, energy, qw)
+
         if weight is not None:
             ev = at(s)
         else:
-            grid = np.arange(-5.0, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
+            grid = np.arange(CV_LIGHT, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
             if rule in ("risk", "cv"):
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
@@ -1445,19 +1481,19 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                     else:
                         lo, x1 = x1, x2
                         x2 = lo + g * (hi - lo)
-                ev = min(cache.values(), key=lambda e: e["J"])
                 if rule == "cv":
-                    # fairing is a prior the cage (chosen by the same held-out score) does not need: the
-                    # least weight whose score the held-out half cannot tell from the best's (their
-                    # difference, pair by pair, within one standard error of it between the cage's faces)
-                    at(-5.0)
-                    for e in sorted(cache.values(), key=lambda e: e["s"]):
-                        if e["s"] >= ev["s"]:
-                            break
-                        d = e["field"] - ev["field"]
-                        if float(cvw @ d) <= _block_error(d, cvw, blocks):
-                            ev = e
-                            break
+                    at(CV_LIGHT)
+
+                    def admissible(e):
+                        # A shortened step has no held-out score of its own.
+                        return (not len(subd._folds(H, e["C"]))
+                                and objective(e["C"], e["lam"]) <= objective(C, e["lam"]))
+
+                    # Compare the physical variation before robust weights downweight a spike.
+                    variation = None if X is None else lambda V: X.energy(V, energy)
+                    ev = _cv_choice(cache.values(), cvw, blocks, C, variation, admissible)
+                else:
+                    ev = min(cache.values(), key=lambda e: e["J"])
             else:
                 # the smoothest fit the residual allows: the largest weight with J <= 0, bisected to 0.1
                 lo, hi = (-5.0, 5.0) if s is None else (s - 1.0, s + 1.0)
@@ -1474,11 +1510,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         if X is not None:
             # the round solved a model of the energy about C; the step is kept as far as the round's own
             # objective (the data's quadratic and the energy itself, not its model) falls along it
-            def objective(Cx, lam=ev["lam"]):
-                v = _v(Cx)
-                return float(v @ (S.Kd3 @ v) - 2.0 * (b @ v)) + lam * X.energy(Cx, energy, qw)
-            o0 = objective(C)
-            while objective(C + step * (ev["C"] - C)) > o0:
+            o0 = objective(C, ev["lam"])
+            while objective(C + step * (ev["C"] - C), ev["lam"]) > o0:
                 step *= 0.5
                 if step < 1.0 / 16:
                     step = 0.0

@@ -149,6 +149,32 @@ def test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_fair
     assert ff.fair_fit(cage, m["mesh"], sigma=m["info"]["lumps"], rounds=1)[2]["rule"] == "risk"
 
 
+def test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band():
+    # Four independent face blocks. Each fit has one scalar standing
+    # for its third derivative, so the variation energy is its square.
+    w = np.full(4, 0.25)
+    blocks = np.arange(4)
+
+    def fit(s, derivative, scores):
+        field = np.array(scores)
+        return dict(s=s, C=derivative, field=field, J=float(w @ field))
+
+    best = fit(-8.0, 5, [1, 1, 1, 1])
+    fair = fit(-1.0, 2, [0.75, 1.5, 0.75, 1.5])
+    folded = fit(0.0, 1, [0.75, 1.5, 0.75, 1.5])
+    # A smaller mean score increase than the fair fit's, but every
+    # face agrees the fit is worse, so the paired error is zero.
+    biased = fit(1.0, 0, [1.0625] * 4)
+
+    def choose(current, *others):
+        return ff._cv_choice([*others, best], w, blocks, current, np.square, lambda e: e is not folded)
+
+    assert choose(3, biased, fair, folded) is fair
+    assert choose(3, folded, biased) is best
+    assert choose(6, fair) is best                     # the data fit already reduces variation
+    assert ff._cv_choice([fair, best], w, blocks, 3, None, None) is best   # no curvature energy
+
+
 class Line:
     kind, closed = "crease", True
 
@@ -349,6 +375,7 @@ if __name__ == "__main__":
               test_lumps_are_read_from_the_data_and_from_the_mirror,
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,
+              test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,

@@ -17,6 +17,27 @@ then builds a sparse surface that follows the mesh loosely:
 | patches | `subdlines.py`, `subdg2.py` | rectangles along the cage's lines, curvature-continuous caps at star points |
 | gates | `classa.py`, `resurface.deviation`, `resurface.shape_gate` | Class-A check of the STEP faces; deviation to the input mesh; the shape gate (the source, before any seal, against the result: fails past (20/3) tau, see below); wall time against 60 s |
 
+## Inspection and exact circles
+
+For a confirmed axis and a smooth pole-to-pole form, `turned.py` compares 16 half sections in the
+fit's coordinate system. A cubic meridian meets the axis normally at both ends. Four exact rational
+quadrants per band replace the polynomial rings. Marked edges, multiple profiles, a crossing meridian
+or a failed shape or surface check leave the existing patch route available. A revolution must pass
+the regular Class A grid and a 36 by 36 grid. In the generated typical bottle runs at pitch 0.5, seeds
+0 and 1 produced 28 and 20 faces, with zero open edges and no failed curvature checks on either grid.
+
+With `--out`, the Class A and shape checks inspect the imported STEP. `inspection` records the basis
+and the chord deflection of the surface used for distances (one tenth of fit tolerance, in mm).
+`deviation` samples the result against the fitted mesh. When the input was sealed, wrapped or
+decimated, `toSource` measures against the original triangles. `shapeGate` checks the other direction.
+A grade needs `valid`, zero `freeEdges` and `quality.pass`. For a preview, `source_distances(path, vertices)`
+returns one distance in mm per STEP-space vertex. Pass the same scale, size, up and seal options.
+With no output file the measurement basis is `limit` for the cage or `brep` for a revolution.
+
+Use `--image concept.png` alone for a silhouette comparison, or add `--marks` to guide the fit.
+The `view` report compares the mesh and the STEP in the same fitted camera. Overlap and outline
+errors in a single view cannot verify depth or upgrade the surface grade.
+
 ## Measured (2026-12-12, `python -m loadpath.benchmarks.resurface_bench`, pitch 0.5, seeds 0 and 1, 4 shared cores)
 
 Distance to the CLEAN form, mm RMS both ways (`benchmarks/generated.py`; the input's lumps are 0.4 mm at
@@ -274,7 +295,7 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
 - A marked crease does not yet improve the result (remote top edge: 0.204 mm with marks, 0.206 without, the edge
   still rounded; the whole true loop held as one crease made it worse, 0.57 mm).
 - The remote's sharp top edge comes out as a tight blend unless its line is marked: a melted edge cannot be
-  told from a blend on the mesh alone. Concept images are not read yet.
+  told from a blend on the mesh alone. A concept silhouette alone cannot resolve that ambiguity.
 - Forms that one box does not map onto (a through-hole, a car body's arches) take the quad_cage route: when the
   box cage stopped short and lost the shape (the typical car), or when its first fit folds (the clean car). It
   keeps the form (car 0.237 mm) but is not symmetric, has more star points (62 on the clean car), ripples (68 of
