@@ -309,6 +309,35 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   (0.032, 0.026, 0.031 at 1e1) and raise to-truth 0.126 -> 0.146 -> 0.219 mm; without the reweighting (L2)
   weight 1e1 removes it (0.037, 0.029, 0.025) at 0.56 mm to truth. Variation falls with weight in every case
   (0.082, 0.058, 0.031, 0.017, 0.0096): the energy works, the sparse cage cannot carry the form fair.
+- Mirror-plane ripple, traced 2026-12-13 (pitch 0.5; ripple-failing faces at seed 0: mouse 6 typical, 4 rough;
+  remote 10, 20; bottles 0). Not the symmetry imposition: the cage's mirror plane and symmetry.py's agree to 0.000 mm
+  and 0 degrees, and the fit keeps it exact. Five of the typical mouse's six turn within 2 mm of y = 0 (faces 3, 7, 8,
+  10, 11); the remote's turn on its flat ends. Three causes, all of the uniform bicubic layout:
+  (a) A spacing jump at the plane. The box search starts with a knot at 0.5 in every family, so a loop lies on the
+  plane, and `sparsecage._refine` puts the next mirror pair at the error centre (0.426 and 0.574 on the mouse): the
+  control spacing jumps 5.8 : 1 either side of the plane loop. Catmull-Clark is uniform in parameter and the fit
+  holds each point where it lies tangentially, so this is a jump in speed (0.12-0.55 of the face's mean at the
+  plane) the cubic cannot follow fairly: face 11's curvature goes -0.057, +0.051 across the plane. A uniform cubic
+  B-spline fitted the same way to a circle: 5% curvature spread at even spacing, 8-13% at 1.1 : 1, 27-48% at
+  1.5 : 1, a sign change at 5.8 : 1. (b) Star points: face 3's failing rows run between the two top star points
+  (31.8, +-17.7, 15.4 mm), four spans. (c) A curvature step: the remote's flat ends (x = +-68 mm), far from any star
+  point, meet an 8 mm corner and the cubic rings at the step (corner k 0.18 for 0.125, the flat concave +0.0045 at
+  the plane).
+  Tried, wiggle faces / mm to form, typical seed 0 (base: mouse 6 / 0.138, remote 10 / 0.201): new knot at the
+  span's middle 6 / 0.175, 14 / 0.281; data rows that let a point slide along the surface (weight tau tangentially,
+  1 along the normal) tau 1e-4 10 / 0.162, 6 / 0.210, tau 1e-2 8 / 0.145, 18 / 0.204; both, tau 1e-4, 5 / 0.145,
+  16 / 0.345. Over seven cases (mouse and remote, typical and rough, seeds 0 and 1) tau 1e-4 gives 54 ripple faces
+  against 49, swinging either way per case (rough mouse seed 1: 11 -> 1 at 0.310 -> 0.386 mm; rough remote seed 1:
+  10 -> 19 at 47 -> 95 s), and kinks 38 faces of the typical mouse at seed 1. Not landed.
+  What would address (a): move the footpoints each round (squared-distance minimisation, Wang, Pottmann and Liu
+  2006) instead of a fixed tangential slack, and keep a new knot within a spacing ratio of its neighbours; 1.1 : 1
+  already ripples a circle 8-13%, so the plane loop would go where its neighbours do not need it. Cost: a footpoint
+  solve per round, and at today's quad counts the mid-span and tau runs above lost 0.01-0.14 mm to form, so the cage
+  would grow. (c) needs the corner's curvature carried by its own knot pair or a face break at its tangent line:
+  more faces.
+  Separately: families fits each remote end as a cone (apex y = -+16 mm, half-angle about 70 degrees); with plane
+  targets only, the rough remote comes 0.313 -> 0.267 mm from its form at the same ripple count (typical unchanged,
+  0.201). Not changed here.
 - Box search stops when out of reach (2026-12-13, `sparsecage._out_of_reach`): after each accepted round a line
   through ln form error against ln quads (three rounds or more) is read at `max_quads`; the search stops when the
   one-sided 97.5% prediction bound there is still over the tolerance. The sealed car body (BodyCarConcept, 0.10 mm
