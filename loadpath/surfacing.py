@@ -605,6 +605,15 @@ def spline(points, closed=False, degree=3):
 
 # ---- surfaces ---------------------------------------------------------------
 
+@lru_cache(maxsize=64)
+def _surface_knots(n, degree, periodic, knots):
+    """Validate one axis layout once. The OCCT constructor copies both arrays."""
+    t = _validated_knots(knots, n, degree, periodic)
+    uniform = knots is None or np.array_equal(t, _flat_knots(n, degree, periodic))
+    k, m = _knots(n, degree, True) if periodic else np.unique(t, return_counts=True)
+    return t, uniform, _arr1(k), _arr1(m, "int")
+
+
 class Surface:
     """A tensor-product B-spline or NURBS. Poles (nu,nv,3) are Cartesian.
     Optional positive weights have shape (nu,nv). Give full knot vectors
@@ -623,12 +632,20 @@ class Surface:
             raise ValueError("surface degrees must be integers")
         self.uperiodic, self.vperiodic = bool(uperiodic), bool(vperiodic)
         nu, nv = self.poles.shape[:2]
-        self.uknots = _validated_knots(uknots, nu, self.udeg, self.uperiodic)
-        self.vknots = _validated_knots(vknots, nv, self.vdeg, self.vperiodic)
-        self.uniform = (np.array_equal(self.uknots, _flat_knots(nu, self.udeg, self.uperiodic)) and
-                        np.array_equal(self.vknots, _flat_knots(nv, self.vdeg, self.vperiodic)))
+        def axis(n, degree, periodic, knots):
+            if knots is not None:
+                t = np.asarray(knots, float)
+                if t.ndim != 1:
+                    raise ValueError("expected a one-dimensional knot vector")
+                knots = tuple(t)
+            return _surface_knots(n, degree, periodic, knots)
+
+        tu, uu, ku, mu = axis(nu, self.udeg, self.uperiodic, uknots)
+        tv, uv, kv, mv = axis(nv, self.vdeg, self.vperiodic, vknots)
+        self.uknots, self.vknots = tu.copy(), tv.copy()
+        self.uniform = uu and uv
         self.weights = _validated_weights(weights, (nu, nv))
-        self.geom = self._build()
+        self.geom = self._build(ku, kv, mu, mv)
         self.fit = {}
 
     @classmethod
@@ -652,22 +669,20 @@ class Surface:
         return cls(P, g.UDegree(), g.VDegree(), uknots=normalized(g.UKnotSequence()),
                    vknots=normalized(g.VKnotSequence()), weights=w)
 
-    def _build(self):
+    def _build(self, ku, kv, mu, mv):
         from OCP.Geom import Geom_BSplineSurface
         from OCP.gp import gp_Pnt
         from OCP.OCP.collections import Array2_gp_Pnt, Array2_double
         nu, nv, _ = self.poles.shape
-        ku, mu = _knots(nu, self.udeg, True) if self.uperiodic else np.unique(self.uknots, return_counts=True)
-        kv, mv = _knots(nv, self.vdeg, True) if self.vperiodic else np.unique(self.vknots, return_counts=True)
         a = Array2_gp_Pnt(1, nu, 1, nv)
         w = Array2_double(1, nu, 1, nv) if self.weights is not None else None
-        for i in range(nu):
-            for j in range(nv):
-                a.SetValue(i + 1, j + 1, gp_Pnt(*map(float, self.poles[i, j])))
+        for i, row in enumerate(self.poles):
+            for j, point in enumerate(row.tolist()):
+                a.SetValue(i + 1, j + 1, gp_Pnt(*point))
                 if w is not None:
                     w.SetValue(i + 1, j + 1, float(self.weights[i, j]))
         args = (a,) if w is None else (a, w)
-        return Geom_BSplineSurface(*args, _arr1(ku), _arr1(kv), _arr1(mu, "int"), _arr1(mv, "int"),
+        return Geom_BSplineSurface(*args, ku, kv, mu, mv,
                                    self.udeg, self.vdeg, self.uperiodic, self.vperiodic)
 
     def with_poles(self, poles):
@@ -1391,8 +1406,16 @@ def _panel_axis(samples, poles, seams):
     seams = np.asarray(seams)
     if seams.ndim != 1 or (seams.size and seams.dtype.kind not in "iu"):
         raise ValueError("seams must be interior row or column indices")
-    indices = np.r_[0, seams.astype(int), samples - 1]
-    if not isinstance(poles, (int, np.integer)) or poles < 6 or (np.diff(indices) < poles - 1).any():
+    if not isinstance(poles, (int, np.integer)) or poles < 6:
+        raise ValueError("need 6 to sample-count poles per patch")
+    return _panel_layout(samples, poles, tuple(seams))
+
+
+@lru_cache(maxsize=16)
+def _panel_layout(samples, poles, seams):
+    """Only sample indices, no measurements, enter the knot sequence."""
+    indices = np.array((0, *seams, samples - 1), dtype=int)
+    if (np.diff(indices) < poles - 1).any():
         raise ValueError("need 6 to sample-count poles per patch, with seams in increasing order")
     cuts = indices / (samples - 1)
     # Joined quintics lose four independent rows at a seam. A double
@@ -1400,6 +1423,17 @@ def _panel_axis(samples, poles, seams):
     spans = [np.linspace(a, b, poles - 4)[1:-1] for a, b in zip(cuts, cuts[1:])]
     knots = np.sort(np.r_[np.zeros(6), np.concatenate(spans), np.repeat(cuts[1:-1], 2), np.ones(6)])
     return cuts, knots
+
+
+@lru_cache(maxsize=16)
+def _panel_extraction(knots, cuts):
+    """Knot insertion is linear in the poles. Apply it to the identity
+    once per small layout to get the extraction matrix for every row."""
+    from scipy.interpolate import BSpline
+    spline = BSpline(knots, np.eye(len(knots) - 6), 5)
+    for t in cuts:
+        spline = spline.insert_knot(t, 3)
+    return spline.c
 
 
 def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8),
@@ -1437,10 +1471,15 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
         net = whole.poles
         for cuts, knots in ((u, ku), (v, kv)):
             if len(cuts) > 2:
-                spline = BSpline(knots, net, 5)
-                for t in cuts[1:-1]:
-                    spline = spline.insert_knot(t, 3)
-                net = spline.c
+                n = len(net)
+                if n * (n + 3 * (len(cuts) - 2)) * net.itemsize <= _BASIS_CACHE_MAX_ENTRY:
+                    E = _panel_extraction(tuple(knots), tuple(cuts[1:-1]))
+                    net = (E @ net.reshape(n, -1)).reshape(len(E), *net.shape[1:])
+                else:
+                    spline = BSpline(knots, net, 5)
+                    for t in cuts[1:-1]:
+                        spline = spline.insert_knot(t, 3)
+                    net = spline.c
             net = net.swapaxes(0, 1)
     else:
         net = whole.insert_knots(u=np.repeat(u[1:-1], 3), v=np.repeat(v[1:-1], 3)).poles
