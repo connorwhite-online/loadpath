@@ -47,8 +47,10 @@ the gap between two panels. `cut` returns open sheets (V, F) and a report;
    the floor and both walls each carried by an edge) the floor and walls
    are removed, cut where the depth crosses the threshold, and the panels
    keep a gap of about w. Narrower, the channel is filled (each vertex
-   moved up to its resting ball, about the chord between the lips) and
-   split down its centre line (equal geodesic distance to both sheets):
+   moved along its way up to the resting ball onto a thin plate from rim
+   to rim, which meets both sheets' tangent planes; the ring of sheet
+   vertices beside it floats with it, a wall vertex just inside a lip
+   reading as sheet) and split down its centre line (equal geodesic distance to both sheets):
    the panels meet at a seam on the envelope, neither keeping half a
    channel down its edge. Both cuts follow the zero set of a field
    interpolated along the crossing edges, not the edges, so the panels'
@@ -307,6 +309,34 @@ def _clip(V, F, s, attrs=(), snap=0.25):
     return V[used], remap[F2], [x[used] for x in attrs]
 
 
+def _fill(V, F, free, up):
+    """V with the `free` vertices moved along `up` (unit, per vertex) to the
+    smoothest surface the rest of the mesh meets: least squares on the
+    umbrella Laplacian of every vertex whose ring holds a free vertex, a
+    thin plate (biharmonic) over the channel that takes the surrounding
+    surface's tangent plane at its rim, so the fill has no crease. Each
+    umbrella of a plane lies in it, so a plane is filled flat whatever the
+    tessellation."""
+    from scipy.sparse import coo_matrix, diags, identity, vstack
+    from scipy.sparse.linalg import spsolve
+    fi = np.nonzero(free)[0]
+    if not len(fi):
+        return V
+    E = _edges(F)
+    n = len(V)
+    A = coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr()
+    L = (diags(1.0 / np.maximum(np.asarray(A.sum(1)).ravel(), 1.0)) @ A - identity(n)).tocsr()
+    rows = np.nonzero(free | (A @ free.astype(float) > 0))[0]
+    Lr = L[rows]
+    Lf = Lr[:, fi]
+    M = vstack([Lf @ diags(up[fi, c]) for c in range(3)]).tocsr()
+    b = -np.concatenate([Lr @ V[:, c] for c in range(3)])
+    t = spsolve((M.T @ M).tocsc(), M.T @ b)
+    out = V.copy()
+    out[fi] += up[fi] * np.asarray(t).reshape(-1, 1)
+    return out
+
+
 def cut(V, F, lines=(), noise=None, progress=None):
     """Cut a closed mesh (V mm, F) at its grooves and along `lines`
     (polylines on the surface). Returns ([(V, F)] open sheets, largest
@@ -410,9 +440,23 @@ def cut(V, F, lines=(), noise=None, progress=None):
                                    width=round(wd, 3), depth=round(dp, 3), edgesAcross=round(wd / h, 2)))
     removed = off & np.array([gap.get((int(x), int(y)), False) for x, y in pair.T])
     s_rm = np.where(removed, np.minimum(thr - g["depth"], -thr * 1e-3), thr)
-    # a split channel is filled to the resting ball first, so the panels meet on the envelope at a seam
-    # rather than each keeping half a channel down its edge
-    Vs = V + np.where((off & ~removed & groove)[:, None], g["lift"], 0.0)
+    # a split channel is filled first (a thin plate from rim to rim along each vertex's way up to its resting
+    # ball), so the panels meet on the envelope at a seam rather than each keeping half a channel down its edge;
+    # a removed channel is filled with it, so it does not pull a split one down where the two meet.
+    # the ring of sheet vertices beside a channel floats with it: a wall vertex just inside a lip lies under the
+    # threshold, so it reads as sheet while it sits up to twice the threshold below the envelope
+    # (not a groove read and put back, such as one fading out of the channel: that stays as it is)
+    adj = G.copy()
+    adj.data[:] = 1.0
+    chan = off & groove
+    up = adj @ (g["lift"] * chan[:, None]) * ~chan[:, None] + g["lift"]
+    up /= np.maximum(np.linalg.norm(up, axis=1), 1e-300)[:, None]
+    split = off & ~removed & groove
+    rim = ~off & ~g["groove"]
+    Vs = V.copy()
+    if split.any():
+        moved = split | ((adj @ split.astype(float) > 0) & rim)
+        Vs[moved] = _fill(V, F, chan | ((adj @ chan.astype(float) > 0) & rim), up)[moved]
     big = 1e9
     out = []
     for k in range(n):

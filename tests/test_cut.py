@@ -4,10 +4,11 @@ groove round it (three panels designed), a 2 mm groove leaving the V and
 fading out along the top (it closes off nothing), and a convex crease round
 one end (the surface beyond it tapers in). The two grooves cut and nothing
 else does; each cut's width is read within an edge of the groove's; a cut
-leaves no sliver (a crossing beside a vertex moves onto it); a groove only
-a few noise floors deep is not read; a drawn line cuts where it closes off
-a sheet and not where it stops short; the panel path's reader cuts a fused
-source before classifying it. The car-sized case is
+leaves no sliver (a crossing beside a vertex moves onto it); a split
+channel is filled onto the envelope; a groove only a few noise floors deep
+is not read; a drawn line cuts where it closes off a sheet and not where it
+stops short; the panel path's reader cuts a fused source before classifying
+it. The car-sized case is
 benchmarks/fusedcar.py (docs/RESURFACE.md, Panels)."""
 import os
 import tempfile
@@ -129,6 +130,19 @@ def test_a_groove_the_mesh_barely_carries_is_split_on_the_envelope():
         r = np.concatenate([np.hypot(p[:, 1], p[:, 2]) for p in near if len(p)])
         if any(c["width"] and abs(c["width"] - w) < 1.5 and c["mode"] == "split" for c in rep["cuts"]):
             assert r.min() > R - 0.25 * w, (x0, r.min(), rep["cuts"])
+
+
+def test_a_split_channel_is_filled_onto_the_envelope():
+    # the fill is a thin plate from lip to lip, not the resting ball's underside (0.16-0.18 mm low here): it must
+    # not cost the panel fit its tolerance (subd.pick_tolerance). The fading groove's arc along the top is left out.
+    from loadpath.subd import pick_tolerance
+    V, F = tube(fine=1.2, sections=80)
+    sheets, rep = cut.cut(V, F)
+    x0, _, w = GROOVES[0]
+    assert any(c["mode"] == "split" and abs(c["width"] - w) < 1.5 for c in rep["cuts"]), rep["cuts"]
+    P = np.concatenate([v[np.abs(v[:, 0] - x0) < 0.5 * w] for v, _ in sheets])
+    P = P[np.abs(np.arctan2(P[:, 2], P[:, 1]) - 0.5 * np.pi) > 0.5]
+    assert len(P) and R - np.hypot(P[:, 1], P[:, 2]).min() <= pick_tolerance()[0], R - np.hypot(P[:, 1], P[:, 2]).min()
 
 
 def _thinness(V, F):

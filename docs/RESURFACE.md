@@ -488,8 +488,12 @@ the rules; the hook is one line at the end of `read_pieces`). What it cuts:
   channel inside one panel is put back uncut.
 - Gap or split, per shut line, from its measured width w (lip to lip) against how well the mesh places its lips (h, the
   run across the surface of the edges from a sheet's rim into the channel). w ≥ 3h: the floor and walls are removed
-  where the depth crosses the threshold, and the panels keep a gap of about w. Narrower: the channel is filled to the
-  resting ball and split down its centre line; the panels meet at a seam on the envelope.
+  where the depth crosses the threshold, and the panels keep a gap of about w. Narrower: the channel is filled with a
+  thin plate from lip to lip (each vertex moved along its way up to its resting ball, the ring beside the channel
+  floating with it) and split down its centre line; the panels meet at a seam on the envelope. Filled to the ball
+  itself, every split line kept a crease: a ball centred over a vertex rests on the nearer lip, so the fill dipped into
+  a V. On the car the dihedral across the seams ran 0-34° (median per seam; 17-49° at the 90th percentile); with the
+  plate it is 0-0.3° (0.4-1.4°), and the two sheets share the seam's points.
 - Clean edges: each cut follows the zero set of a field interpolated along the crossing edges, and a crossing within a
   quarter edge of a vertex moves onto it. Without that the car's cut edges ran down to 0.03 mm between points (median
   0.38 against 1.5 mm edges): slivers made three sheets `unchartable`, and points that close hid the far side of every
@@ -505,25 +509,26 @@ a V3 groove down the hood that fades out halfway. 138,827 vertices (1.5 mm acros
 noise:
 - Cut: 14 of 14 panels. Each sheet is one designed panel to 99.94% of its area or better and covers 93-99% of it
   (the rest is channel). All 34 designed adjacencies are cut. One more: hood | right front door, where the cowl, belt
-  and door lines meet at a point (kind `line`, width 0, a seam). The fading groove is 96% put back; no vertex of the
-  fender line is on a sheet's edge (0 of 1472).
+  and door lines meet at a point (kind `line`, width 0, a seam). 93% of the fading groove's vertices are left where
+  they are (it is put back uncut; the rest are lip vertices beside the cowl's channel, floated with its fill); no
+  vertex of the fender line is on a sheet's edge (0 of 1472).
 - Widths, read against designed: V2 2.00-2.07 (split), V3 2.50-2.67 (split), V4 3.80-3.99, U4 4.47-4.88, U5 6.25,
   V6 6.25, U6 6.32-6.63 (all gaps). Depth (90th percentile) reads 0.6-0.9 of designed, the ball resting on the lips'
   rounding; the belt between quarter and trunk reads 1.3-1.6, where it runs into the deck's concave turn.
-- Time: the cut is 46 s of the 47 s read (one core).
-- The panel path on the cut sheets (with 0fb90ef) did not finish in an hour: read 47 s, classify 5 s, alone fits
-  7 s, shut lines 0.2 s, then the theme fit was still running at 3,600 s, at up to 10 GB. With the gaps found, the 14
-  panels are one connected set, and `theme` fits it (whole, then a shut line at a time) at the finest span any one
-  panel needs alone: the hood's 8.0 mm, set by the fading groove it keeps (the next finest 14.4 mm). So this run
-  grades no shut line. That cost is `panels.py`'s, for its owner.
+- Time: the cut 48 s on one core; the whole eval 5.7 min (body 23 s, cut 48 s, panel path 273 s).
+- The panel path on the cut sheets, with 1cecbe0 (each group fitted once at its own span): not valid. One face, the
+  right fender on one surface with the right doors, is not valid; the floor (255 × 170 poles alone) does not mesh and is
+  a part. The shape gate passes (p99 0.26 mm against 6.67). 13 panels on 12 surfaces: only the right fender and doors
+  share one, the rest stay alone (their set's chart failed, its fit missed, or it needed a finer span). 2 of 18 shut
+  lines are continuous, both on that shared surface. The other seams read G0 0.07-0.50 mm, G1 2.5-10°; the gaps (front
+  bumper | fender 3.5-3.6 mm, deck and left middle door 6.25) G0 0.09-0.23 mm, G1 2.7-10.8°. The seams meet exactly
+  on the mesh (above), so what they read is two surfaces fitted apart at their edges: the panel path's grouping, for
+  its owner. With 0fb90ef the theme fit did not finish in an hour (all 14 panels one set at the hood's 8 mm span, the
+  fading groove's; 10 GB).
 - The panel path reads 13 of the 20 designed gaps and the 14 seams. It misses the rear bumper's (6.3-6.6 mm), the
   rear doors' (6.25) and bumper | hood: `_gap_candidates` looks among the 16 nearest boundary segments, and at the
   cut's 0.9 mm boundary spacing the far side of a gap over about 6 mm is not among them. Looking among 64, it reads
   all 20 and 34 lines. A count of neighbours stands where the gap's width should set the reach: also for its owner.
-- The one run that finished came before the clean-edge fix (theme fit 218 s; few gaps seen, so small sets; three
-  sheets `unchartable`). Of its 14 lines, 10 were continuous: nine belt, cowl and front-door seams at G0 0, G1 0°,
-  and the left middle door line, read 0.30 mm wide against 6.25. Not continuous: quarter | trunk, a seam, G0 0.13 mm, G1 5.3°; front bumper | fender, gaps of 3.4 mm,
-  G0 0.31-0.49 mm, G1 7.7°; cabin | trunk, read 0.34 mm wide against the deck's 6.25, G0 0.35 mm, G1 11.3°.
 
 Not there:
 - A fused body open underneath (a generator that leaves the floor off) is one open piece, not one closed one: the hook
