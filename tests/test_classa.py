@@ -124,12 +124,54 @@ def test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle():
     assert fm[0]["cvEnergy"] < 1e-12                     # a circle's comb is flat
 
 
+def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
+    """Tensor product of two exact rational arcs. The meridians keep
+    curvature 1/R and zero curvature derivative right up to the pole."""
+    radius = 12.0
+    arc = [(1., 0.), (1., 1.), (0., 1.)]
+    poles = np.array([[[r * x, r * y, z] for r, z in arc] for x, y in arc])
+    rot = np.array([[1, 2, 2], [2, 1, -2], [-2, 2, -1]]) / 3
+    poles = radius * poles @ rot + [320., -215., 140.]
+    weights = [1., np.sqrt(0.5), 1.]
+    for net in (poles, poles[:, ::-1].transpose(1, 0, 2)):   # high v and low u
+        surface = SU.Surface(net, 2, 2)
+        for i, w in enumerate(weights, 1):
+            for j, h in enumerate(weights, 1):
+                surface.geom.SetWeight(i, j, w * h)
+        m, = C.face_metrics(surface.face(), grid=16, size=2 * radius)
+        assert m["singular"] and not m["wiggle"] and m["extrema"] == 0, m
+        assert abs(m["kmax"] - 1 / radius) < 1e-9, m
+        assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
+
+
+def test_a_periodic_seam_is_not_an_open_edge():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+    sphere = BRepPrimAPI_MakeSphere(12.).Shape()
+    assert C.check(sphere)["counts"]["openEdges"] == 0
+    # Two open rims, one seam along the cylinder.
+    assert C.check(_tube(_ellipse(12, 12)))["counts"]["openEdges"] == 2
+
+
+def test_a_jump_is_marked_where_the_curvature_break_peaks():
+    # Along y=0 the tangent agrees everywhere. The flat side has no
+    # stripes and the curvature across the edge grows like 2(1+x).
+    a = _graph(lambda x, y: 0.0, 0, 1, -1, 0)
+    b = _graph(lambda x, y: (1 + x) * y ** 2, 0, 1, 0, 1)
+    rep = C.check(_shell([a, b]), samples=12)
+    worst = rep["worst"]["kink"]
+    assert worst["stripeJump"] > 1 and worst["point"] == [round(12 / 13, 2), 0., 0.], worst
+    assert next(r["point"] for r in rep["failures"] if r["metric"] == "kink") == worst["point"]
+
+
 def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     ripple = _graph(lambda x, y: 0.0, 0, 1, 0, 1)         # replaced below by a spline through a sine
     xs = np.linspace(0, 1, 40)
     P = np.array([[[x, y, 0.03 * np.sin(3 * np.pi * x)] for y in np.linspace(0, 1, 6)] for x in xs])
     rip = SU.Surface(P)
-    assert C.face_metrics(rip.face(), 24, size=1.5)[0]["wiggle"]
+    ripple_metrics = C.face_metrics(rip.face(), 24, size=1.5)[0]
+    assert ripple_metrics["wiggle"]
+    assert C.check(rip.face(), grid=24)["worst"]["wiggle"]["point"] == ripple_metrics["turn"]
     bowl = _graph(lambda x, y: 0.2 * (x * x + y * y), 0, 1, 0, 1)
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
@@ -281,6 +323,8 @@ def test_grade_names_the_place_and_excludes_creases():
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
+         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,
+         test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_trimmed_face_is_graded_on_what_it_keeps,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,

@@ -408,7 +408,7 @@ def _resample(P, n=CURVE):
     if d[-1] <= 0:
         return np.repeat(P[:1], n, axis=0)
     t = np.linspace(0, d[-1], n)
-    return np.stack([np.interp(t, d, P[:, k]) for k in range(3)], 1)
+    return np.stack([np.interp(t, d, column) for column in P.T], 1)
 
 
 def _section_path(mesh, c0, c1, d_mid, n=CURVE):

@@ -1,0 +1,65 @@
+name: Inspect NURBS surfacing
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/class-a-surfacing]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [classa, fairfit, seal, subd, resurface, viewlines, bodyparts, bottle-0, bottle-1]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONPATH: .
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[render,surface]' pytest
+      - name: Surface checks
+        if: "!startsWith(matrix.case, 'bottle-')"
+        run: python -u "tests/test_${CASE}.py"
+      - name: Read back a generated bottle and inspect the curvature comb
+        if: startsWith(matrix.case, 'bottle-')
+        run: |
+          python -u - <<'PY'
+          import json, os
+          from loadpath.benchmarks.generated import generate
+          from loadpath.resurface import resurface
+          from loadpath.classa import check_file
+          seed = int(os.environ['CASE'].split('-')[-1])
+          m, _ = generate('bottle', seed=seed)
+          report = resurface(m, out="sample.step", progress=print)
+          dense = check_file('sample.step', grid=36)
+          stats = {k:report.get(k) for k in ('valid','freeEdges','faces','inspection','shapeGate','deviation','patches','seconds')}
+          stats['checks'] = report['quality']['counts']
+          stats['dense'] = dense['counts']
+          stats['stages'] = report['stages']
+          stats['route'] = report['cage'].get('route')
+          print(json.dumps(stats, default=float))
+          with open('inspection.json', 'w') as f:
+              json.dump(stats, f, indent=2, default=float)
+          assert report['valid'] and report['freeEdges'] == 0 and report['shapeGate']['pass']
+          if report['patches'].get('layout') == 'revolution':
+              assert report['quality']['pass'] and dense['pass']
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && startsWith(matrix.case, 'bottle-')
+        with:
+          name: ${{ matrix.case }}
+          path: |
+            sample.step
+            inspection.json
+          retention-days: 7

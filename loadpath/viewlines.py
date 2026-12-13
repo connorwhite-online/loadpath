@@ -35,6 +35,10 @@ as creases and ridges:
    a few pixels' footprint in mm plus the view's residual), using the
    curvature of featurelines.
 
+After export `View.compare` reprojects the written STEP through the same
+camera. A box displaced only in the STEP writer checks that the camera
+does not follow a changed surface (tests/test_resurface.py).
+
 Checked against: the bench's `remote` (benchmarks/generated.py): the clean
 form rendered from a three-quarter view as the picture, its true top edge
 (z = 16, rounded rectangle 140 x 44, 8 mm corners) projected as the marks,
@@ -137,11 +141,14 @@ class _Model:
         return S.reshape(-1, 3, 3)
 
     def mask(self, B0, p, W, H, perspective):
-        S = np.ascontiguousarray(self.screen(B0, p, W, H, perspective))
-        depth = np.full((H, W), np.inf)
-        owner = np.full((H, W), -1, np.int64)
-        _raster(S, W, H, depth, owner)
-        return owner >= 0
+        return _mask(self.screen(B0, p, W, H, perspective), W, H)
+
+
+def _mask(screen, W, H):
+    depth = np.full((H, W), np.inf)
+    owner = np.full((H, W), -1, np.int64)
+    _raster(np.ascontiguousarray(screen), W, H, depth, owner)
+    return owner >= 0
 
 
 def _dt(mask_outline):
@@ -178,6 +185,19 @@ def _cost(model, B0, p, tg, perspective):
 
 def _iou(a, b):
     return float((a & b).sum() / max((a | b).sum(), 1))
+
+
+def _silhouette(mesh, camera, mask):
+    """Full-resolution mean symmetric outline distance and silhouette IoU.
+    Project vertices once, without allocating normal or material images."""
+    if camera.frame or camera.position is None:
+        raise ValueError("silhouette comparison requires a fixed camera")
+    screen = camera.project(mesh.vertices)
+    m = _mask(screen[mesh.faces], camera.width, camera.height)
+    a, b = outline(m), outline(mask)
+    # A result outside the frame has no outline to measure.
+    res = float(0.5 * (_dt(a)[b].mean() + _dt(b)[a].mean())) if a.any() and b.any() else None
+    return res, _iou(m, mask)
 
 
 def _coarse_start(model, B0, tg):
@@ -253,6 +273,15 @@ class View:
                 "iou": round(self.iou, 4), "mm_per_px": round(self.mm_per_px, 4), "ok": self.ok,
                 "ortho_residual_px": round(self.ortho_residual_px, 3), "runner_up": self.runner_up}
 
+    def compare(self, mesh):
+        """Reproject in the camera fitted to the input. The mm value is
+        an image-plane distance at the original part's centre depth."""
+        if self.mask is None:
+            raise ValueError("silhouette comparison requires the image mask")
+        res, iou = _silhouette(mesh, self.camera, self.mask)
+        return {"iou": round(iou, 4), "residual_px": None if res is None else round(res, 3),
+                "residual_mm": None if res is None else round(res * self.mm_per_px, 3)}
+
 
 def _decimate(mesh, n=4000):
     V = np.asarray(mesh.vertices, float)
@@ -297,6 +326,8 @@ def fit_view(mesh, image, hint=None, tolerance_px=2.0, perspective=True, refine=
     the segmentation): a bad match is said."""
     mask = segment_image(image)
     H0, W0 = mask.shape
+    if min(H0, W0) < 8 or not outline(mask).any():
+        raise ValueError("fit_view needs a visible foreground outline in an image of at least 8 x 8 pixels")
     V, F = _decimate(mesh)
     centre = 0.5 * (np.asarray(mesh.bounds[0]) + np.asarray(mesh.bounds[1]))
     extent = float(np.linalg.norm(mesh.extents))
@@ -387,11 +418,9 @@ def fit_view(mesh, image, hint=None, tolerance_px=2.0, perspective=True, refine=
         cam = Camera(position=pos, look_at=pos + fwd, up=up, ortho=W0 / s, width=W0, height=H0)
         mm_px = 1.0 / s
     # the residual and overlap at the picture's own size, on the full mesh
-    from .raster import render
-    r = render(mesh, cam)
-    out_r, out_i = outline(r["mask"]), outline(mask)
-    res = 0.5 * (_dt(out_i)[out_r].mean() + _dt(out_r)[out_i].mean()) if out_r.any() and out_i.any() else 1e3
-    iou = _iou(r["mask"], mask)
+    res, iou = _silhouette(mesh, cam, mask)
+    if res is None:
+        raise ValueError("fit_view could not place the mesh outline in the image")
     ortho_res = c_or / tf.k if persp else res
     return View(camera=cam, frame=Bf, perspective=persp, residual_px=float(res), residual_mm=float(res * mm_px),
                 iou=iou, mm_per_px=float(mm_px), ok=bool(res <= tolerance_px), ortho_residual_px=float(ortho_res),

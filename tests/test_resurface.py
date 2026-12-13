@@ -178,6 +178,142 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
         sparsecage.sparse_cage, fairfit.fair_fit = keep
 
 
+def test_distances_use_original_triangles_and_the_export_frame():
+    import tempfile
+    from pathlib import Path
+    import trimesh
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cube.stl"
+        trimesh.creation.box().apply_translation([12., 7., -3.]).export(str(path))
+        # Native mm keeps the file's origin. A point on a triangle
+        # interior must not report the distance to the nearest vertex.
+        d = R.source_distances(path, [[12, 7, -3], [12.5, 7.1, -3], [13, 8, -3]])
+        np.testing.assert_allclose(d, [0.5, 0, np.sqrt(0.5)], atol=1e-8)
+        # Resizing centres XY and puts the bottom of the cube at Z=0.
+        d = R.source_distances(path, [[0, 0, 4], [0, 0, 2], [2, 2, 7]], size=4)
+        np.testing.assert_allclose(d, [0, 2, 3], atol=1e-8)
+
+
+def _box_file(tmp, mesh, shift=0, **kw):
+    """A real STEP round trip with the cage and fit stubbed. Write a
+    deliberately displaced box to detect accidental use of the cage
+    or the in-memory solid in the final measurements."""
+    from unittest.mock import patch
+    from pathlib import Path
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    from loadpath import fairfit, sparsecage, step
+
+    cage = _cube_cage(10.)
+    box = BRepPrimAPI_MakeBox(gp_Pnt(-10., -10., -10.), 20., 20., 20.).Shape()
+    write = step.write_step
+
+    def writer(shape, path, **kw):
+        if shift:
+            shape = BRepPrimAPI_MakeBox(gp_Pnt(-10., -10., -10. + shift), 20., 20., 20.).Shape()
+        return write(shape, path, **kw)
+
+    with patch.object(sparsecage, "sparse_cage", return_value=cage), \
+         patch.object(fairfit, "fair_fit", return_value=(cage, None, {"sigma": 0.05})), \
+         patch.object(R, "_brep", return_value=(box, 6, 0, True, {})), \
+         patch.object(step, "write_step", side_effect=writer):
+        return R.resurface_file(mesh, str(Path(tmp) / "part.step"), symmetry=[], find_lines=False,
+                                families=False, tolerance=0.1, seal=False, **kw)
+
+
+def test_written_step_decides_the_grade_and_both_distances():
+    import tempfile
+    import trimesh
+
+    mesh = trimesh.creation.box([20.] * 3)
+    with tempfile.TemporaryDirectory() as tmp:
+        fit = _box_file(tmp, mesh)
+        moved = _box_file(tmp, mesh, shift=3.)
+    assert fit["inspection"]["basis"] == "step" and fit["inspection"]["triangles"] >= 12
+    assert fit["valid"] and fit["freeEdges"] == 0 and fit["faces"] == 6
+    assert fit["shapeGate"]["pass"] and fit["deviation"]["max"] == 0
+    assert not moved["shapeGate"]["pass"] and moved["shapeGate"]["lostP99"] == 3.
+    assert moved["deviation"]["p99"] == 3.
+    assert moved["quality"]["pass"] is False and moved["quality"]["counts"]["fail"]["shape"] == 1
+
+
+def test_image_alone_compares_the_written_step_in_the_inputs_camera():
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import trimesh
+    from scipy.spatial.distance import cdist
+    from loadpath import raster, viewlines
+
+    mesh = trimesh.creation.box([20.] * 3)
+    cam = raster.Camera(position=[0, -50, 0], direction="front", ortho=50., width=100, height=100)
+    image = raster.render(mesh, cam)["mask"]
+    frame = np.stack([cam.right, cam.up, cam.forward])
+    view = viewlines.View(cam, frame, False, 0., 0., 1., 0.5, True, 0., mask=image)
+    with tempfile.TemporaryDirectory() as tmp, patch.object(viewlines, "fit_view", return_value=view) as fit:
+        moved = _box_file(tmp, mesh, shift=3., image=image)
+        fit.assert_called_once()
+        assert fit.call_args.args[1] is image
+        report = json.loads((Path(tmp) / "part.json").read_text())["view"]
+    assert report["iou"] == 1. and report["lines"] == 0 and report["modes"] == []
+    # A 40 px square shifted by 6 px, only in the written file. Compare
+    # the two outlines by brute force in each direction.
+    d = cdist(np.argwhere(raster.outline(image)), np.argwhere(raster.outline(np.roll(image, -6, axis=0))))
+    mean_px = (d.min(0).mean() + d.min(1).mean()) / 2
+    assert report["step"] == dict(iou=round(34/46, 4), residual_px=round(float(mean_px), 3),
+                                  residual_mm=round(float(mean_px) / 2, 3))
+    assert not moved["shapeGate"]["pass"] and not moved["quality"]["pass"]
+    assert view.compare(mesh.copy().apply_translation([80, 0, 0])) == dict(iou=0., residual_px=None, residual_mm=None)
+
+
+def test_preprocessing_cannot_discard_form_before_grading():
+    import tempfile
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import exterior
+
+    # Intake removed the top 4 mm. This fixture simulates both ways a
+    # mesh can change before fitting, with a nontrivial file-to-STEP map.
+    fit = trimesh.creation.box([20.] * 3)
+    original = trimesh.creation.box([20., 20., 24.]).apply_translation([0., 0., 2.])
+    T = np.array([[2, 0, 0, -30], [0, 0, -2, 5], [0, 2, 0, 1], [0, 0, 0, 1]], float)
+    original.apply_transform(np.linalg.inv(T))
+    with tempfile.TemporaryDirectory() as tmp:
+        for kind in ("wrap", "decimated"):
+            intake = exterior.Exterior(fit, T, {kind: {"from": 100}})
+            with patch.object(exterior, "load_exterior", return_value=intake):
+                report = _box_file(tmp, original)
+                d = R.source_distances(original, [[0., 0., 10.], [0., 0., 14.]], seal=False)
+            np.testing.assert_allclose(d, [4, 0], atol=1e-8)
+            assert report["deviation"]["max"] == 0
+            assert not report["shapeGate"]["pass"] and report["shapeGate"]["lostP99"] == 4.
+            assert report["toSource"]["p99"] == 4.
+
+
+def test_resurface_cli_keeps_native_output_out_of_json():
+    import json
+    import subprocess
+    import sys
+
+    script = """
+import os
+from types import SimpleNamespace
+from loadpath import __main__, resurface
+def fit(*args, **kw):
+    os.write(1, b'Native transfer statistics')
+    print('Python progress')
+    return dict(valid=True, freeEdges=0)
+resurface.resurface_file = fit
+args = SimpleNamespace(source='mesh.stl', out=None, lines=None, size=None, scale=None,
+                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False)
+raise SystemExit(__main__._resurface(args))
+"""
+    output = subprocess.check_output([sys.executable, "-c", script])
+    assert json.loads(output)["ok"] is True
+
+
 def test_a_marked_line_is_taken_as_given():
     ln = R.marked_lines([{"points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]], "kind": "crease"}])[0]
     assert ln.kind == "crease" and not ln.closed and ln.confidence == 1.0
