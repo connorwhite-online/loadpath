@@ -36,16 +36,33 @@ jobs:
         run: |
           python -u - <<'PY'
           import json, os
-          from loadpath.benchmarks.generated import generate
+          import numpy as np
+          from loadpath.benchmarks.generated import generate, to_truth
+          from loadpath import axisfit
+          from loadpath.resurface import source_samples
           from loadpath.resurface import resurface
           from loadpath.classa import check_file
           seed = int(os.environ['CASE'].split('-')[-1])
           m, _ = generate('bottle', seed=seed)
+          # Save the disconnected 2-D fit problem to reproduce a fallback
+          # independently of the full 3-D mesh and its fitted camera.
+          from loadpath.turned import _sections
+          direct = axisfit.direct_candidate
+          def record(mesh, sym, sigma, tol, target):
+              pts = source_samples(mesh)[0] - sym.point
+              z = pts @ sym.normal
+              p = np.column_stack([np.linalg.norm(pts - np.outer(z, sym.normal), axis=1), z])
+              paths = list(_sections(mesh, sym.point, sym.normal))
+              np.savez('profile.npz', p=p, sigma=sigma, tolerance=tol, mean=axisfit._mean_section(paths, tol),
+                       **{'arc%d' % i: path for i, path in enumerate(paths)})
+              return direct(mesh, sym, sigma, tol, target)
+          axisfit.direct_candidate = record
           report = resurface(m, out="sample.step", progress=print)
           dense = check_file('sample.step', grid=36)
           stats = {k:report.get(k) for k in ('valid','freeEdges','faces','inspection','shapeGate','deviation','patches','seconds')}
           stats['checks'] = report['quality']['counts']
           stats['dense'] = dense['counts']
+          stats['toTruthMm'] = to_truth(report['surface'], 'bottle', pitch=0.5, n=10000)
           stats['stages'] = report['stages']
           stats['route'] = report['cage'].get('route')
           print(json.dumps(stats, default=float))
@@ -61,5 +78,6 @@ jobs:
           name: ${{ matrix.case }}
           path: |
             sample.step
+            profile.npz
             inspection.json
           retention-days: 7

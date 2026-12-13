@@ -17,6 +17,27 @@ then builds a sparse surface that follows the mesh loosely:
 | patches | `subdlines.py`, `subdg2.py` | rectangles along the cage's lines, curvature-continuous caps at star points |
 | gates | `classa.py`, `resurface.deviation`, `resurface.shape_gate` | Class-A check of the STEP faces; deviation to the input mesh; the shape gate (the source, before any seal, against the result: fails past (20/3) tau, see below); wall time against 60 s |
 
+## From a concept silhouette
+
+```sh
+loadpath outline-step concept.png --length 120 --depth 18 --out study.step
+loadpath outline-step photo.avif --outline trace.json --length 120 --depth 18 --out study.step
+```
+
+Use a single complete silhouette on a plain or transparent background. With a busy background,
+supply the outer contour as an ordered JSON array of pixel coordinates `[[u, v], ...]`, with the
+origin at the top left. The trace replaces segmentation. Use the `surface` and `render` extras.
+
+This reconstructs one symmetric envelope. The long axis is Z. Length in the picture plane and
+maximum thickness normal to that plane are supplied in mm. Each transverse section is an ellipse.
+Depth, back details, seams, holes and openings cannot be measured from this silhouette. For a
+perspective view the result is a design study. Two views can give different proportions.
+
+The JSON contains a projection from STEP coordinates `[X, Z, 1]` to pixels, the Class A checks of
+the reopened solid and a separate two-way outline measurement. Exit 3 means the solid missed the
+outline tolerance. Exit 0 means a valid closed solid matched the outline. Always read
+`quality.pass` separately. If a mesh is available, use `resurface --image` for a camera fit instead.
+
 ## Inspection and exact circles
 
 For a confirmed axis and a smooth pole-to-pole form, `turned.py` compares 16 half sections in the

@@ -28,6 +28,7 @@ Exit codes: 0 done, 2 the input is invalid.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -2677,16 +2678,31 @@ def _surface(args):
     return 0 if rep["ok"] else 1
 
 
+@contextmanager
+def _surface_stdout():
+    """Drain native progress messages before restoring the CLI JSON stream."""
+    import ctypes
+    from .stepedit import _quiet
+
+    with _quiet():
+        try:
+            yield
+        finally:
+            sys.stdout.flush()
+            flush = getattr(ctypes.CDLL(None), "fflush", None)
+            if flush:
+                flush(None)
+
+
 def _outline_step(args):
     from .outlinefit import outline_step
-    from .stepedit import _quiet
 
     try:
         trace = None
         if args.outline:
             with open(args.outline) as f:
                 trace = json.load(f)
-        with _quiet():
+        with _surface_stdout():
             report = outline_step(args.image, args.out, length=args.length, depth=args.depth, outline=trace)
     except (ValueError, RuntimeError, OSError) as e:
         print(json.dumps(dict(ok=False, error=str(e))))
@@ -2698,24 +2714,13 @@ def _outline_step(args):
 
 
 def _resurface(args):
-    import ctypes
-
     from .resurface import resurface_file
-    from .stepedit import _quiet
     out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
     try:
-        # Both the remesher and the STEP writer print on fd 1. Drain
-        # native buffers before restoring the CLI's JSON stream.
-        with _quiet():
-            try:
-                rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
-                                     heatmap=args.heatmap, sharpen=args.sharpen,
-                                     view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
-            finally:
-                sys.stdout.flush()
-                flush = getattr(ctypes.CDLL(None), "fflush", None)
-                if flush:
-                    flush(None)
+        with _surface_stdout():
+            rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
+                                 heatmap=args.heatmap, sharpen=args.sharpen,
+                                 view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

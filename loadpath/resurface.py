@@ -779,7 +779,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 cage, crep, frep, surface, gate = alt
             crep["routes"] = routes
 
-
     t = time.time()
     if not turned and can_turn and gate["pass"] and not np.any(cage.crease):
         turned = checked_turn(surface, tol, gate)
