@@ -205,7 +205,7 @@ def _deviation(distance, area, unit="Mm"):
 
 def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=False, split_returns=False,
                  recover=False, trim_pinches=False, max_deviation=None, peak_method="backoff", fill=False,
-                 detail_areas=(), refine=False, max_normal_deg=None):
+                 detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -215,6 +215,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     from .. import paneltrim, step, turned
 
     detail_areas = tuple(detail_areas)
+    if triangle_precision is not None and not wraps:
+        raise ValueError("triangle_precision requires a wrapped panel search")
     if (fill or refine) and not wraps:
         raise ValueError("fill and refine require a wrapped panel search")
     if sum((wraps, split_returns, recover)) > 1:
@@ -240,7 +242,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         if wraps:
             chosen, failed = paneltrim.fit_panel_regions(mesh, min_area, rms, trim_spurs=trim_spurs,
                                                         detail_areas=detail_areas, fill=fill, refine=refine,
-                                                        max_normal_deg=max_normal_deg, **limits)
+                                                        max_normal_deg=max_normal_deg,
+                                                        triangle_precision=triangle_precision, **limits)
             for p, s, f in chosen:
                 destination = extra if p.metadata.get("remainder") or "detail_area" in p.metadata else regions
                 destination.append((name, p, s, f))
@@ -326,6 +329,13 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         # the imported face or its parameterisation does not match this panel.
         if not np.allclose(delta @ frame[:2].T, 0, atol=1e-6):
             raise RuntimeError("source and STEP parameter frames disagree")
+        if triangle_precision is not None:
+            from ..panelerror import triangle_peak
+            peak = triangle_peak(face, panel.vertices, panel.faces, params, triangle_precision/2)
+            peak["sourceTriangle"] = int(panel.face_attributes["source"][peak["triangle"]])
+            if peak["upper"] > max_deviation:
+                raise RuntimeError(f"reopened STEP exceeds the triangle limit: {peak}")
+            row["trianglePeak"] = peak
         if images is not None:
             images.append((face, panel, params, frame))
         errors.append(np.linalg.norm(delta, axis=1))
@@ -343,7 +353,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     return dict(trimSpurs=trim_spurs, wraps=wraps, fill=fill, refine=refine, splitReturns=split_returns, recover=recover,
                 detailAreasMm2=list(detail_areas), peakMethod=peak_method,
                 trimPinches=trim_pinches, sourceMm2=float(source_area), maxDeviationMm=max_deviation,
-                nodes={k: float(v.area) for k, v in meshes.items()},
+                trianglePrecisionMm=triangle_precision, nodes={k: float(v.area) for k, v in meshes.items()},
                 fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
                 validation=_deviation(np.concatenate(errors), np.concatenate(areas)),
                 maxNormalDeg=max_normal_deg,
@@ -373,6 +383,8 @@ def main():
                         help="bound the fitted normal angle from each source facet at its centre (--wraps)")
     parser.add_argument("--peak-method", choices=("backoff", "project"), default="backoff",
                         help="how to enforce --max-deviation on individual vertices")
+    parser.add_argument("--triangle-precision", type=float,
+                        help="bound --max-deviation across triangles to this precision in mm (--wraps)")
     parser.add_argument("--min-area", type=float, default=100000., help="minimum trimmed panel area in mm²")
     parser.add_argument("--detail-areas", type=float, nargs="+", default=(),
                         help="decreasing areas in mm² for additional passes over unused triangles (--wraps)")
@@ -402,6 +414,9 @@ def main():
     if args.max_deviation is not None and (not args.regions or not np.isfinite(args.max_deviation)
                                            or args.max_deviation <= 0):
         parser.error("--max-deviation requires --regions and a positive finite limit")
+    if args.triangle_precision is not None and (not args.wraps or args.max_deviation is None
+                                                or not 0 < args.triangle_precision < args.max_deviation):
+        parser.error("--triangle-precision requires --wraps and a positive precision below --max-deviation")
     args.out.mkdir(exist_ok=True, parents=True)
     if args.regions:
         params = args.source, args.out, args.rms, args.min_area, not args.keep_spurs
@@ -409,7 +424,8 @@ def main():
         search_options = dict(wraps=args.wraps, detail_areas=args.detail_areas, peak_method=args.peak_method,
                               split_returns=args.split_returns, recover=args.recover,
                               trim_pinches=args.trim_pinches, max_deviation=args.max_deviation, fill=args.fill,
-                              refine=args.refine, max_normal_deg=args.max_normal_deg)
+                              refine=args.refine, max_normal_deg=args.max_normal_deg,
+                              triangle_precision=args.triangle_precision)
         report = body_regions(*params, images=images, **search_options)
         runs = [body_regions(*params, **search_options) for _ in range(args.repeats)]
         ms = float(np.median([r["seconds"] for r in runs])) * 1000

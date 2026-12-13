@@ -824,6 +824,44 @@ fit time across the 34 cuts increased from 166 to 179 ms over seven
 warm trials, excluding selection, trimming and STEP. A fresh search can select
 different cuts.
 
+### Limiting error between vertices
+
+To enforce the same peak limit on the interiors and edges of the source
+triangles, add `--triangle-precision` in mm. It must be positive and below
+`--max-deviation`. The search also supports `--fill` with these limits.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --repeats 3
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --spline-normals
+```
+
+On the Carrera, the 2 mm vertex fit reached 2.142 mm on an edge of
+triangle 48535 in `boot.008_0`. With the extra check, the largest upper
+bound on STEP readback was 1.999946 mm. The same 34 faces passed A+
+individually and covered the same 52,372 triangles. Their area-weighted
+centre RMS fell from 0.475 to 0.473 mm.
+
+In Python, pass `triangle_precision` and `max_deviation` to
+`paneltrim.fit_panel_regions`. For `surfacing.fit_scattered_panel` also
+pass `triangles=mesh.faces`. The fit adds peak constraints at the worst
+points while keeping the original vertex RMS objective. The precision
+is reserved inside the peak limit. A fit whose bound cannot be resolved
+is rejected.
+
+`panelerror.triangle_peak(face, points, triangles, uv, precision)` compares
+each point on a source triangle with the spline at its linearly interpolated
+UV. It bounds the distance using second derivatives on the intersected
+knot spans and subdivides until the peak is bracketed to the requested
+precision. The calculation uses double precision. It assumes the trim
+matches the projection and measures corresponding points. Check trim
+topology and panel joins separately.
+
+In `trimmed.json`, each `trianglePeak` gives a measured `lower`, an
+`upper` bound and the source point and UV attaining the lower value.
+`triangle` indexes the patch and `sourceTriangle` indexes the original
+node, both from zero. The `validation` fields and colour maps still
+measure triangle centres.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

@@ -479,6 +479,66 @@ def test_scattered_projection_handles_roundoff_in_an_unsampled_mode():
     assert s.fit["maxDeviation"] <= .05 and s.fit["rmsDeviation"] <= .01
 
 
+def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
+    from loadpath.panelerror import triangle_peak
+
+    # z = 1 - (u-.37)^2 - (v-.31)^2 on the unit square.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    z = 1 - .37**2 - .31**2 + .74*u + .62*v - (u == 1) - (v == 1)
+    face = S.Surface(np.stack((u, v, z), axis=-1), udeg=2, vdeg=2).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.], [.2, .4]])
+    xyz = np.column_stack((uv, [0., 0., 0., 0., 100.]))
+    triangles = [[3, 2, 1], [0, 1, 2]]
+    result = triangle_peak(face, xyz, triangles, uv, 1e-6)
+    assert result["triangle"] == 1
+    assert result["lower"] <= 1 <= result["upper"] <= result["lower"] + 1e-6
+    np.testing.assert_allclose(result["point"], [.37, .31, 0], atol=.001)
+    with np.testing.assert_raises_regex(ValueError, "outside"):
+        triangle_peak(face, xyz, triangles, uv+1, 1e-6)
+    with np.testing.assert_raises_regex(ValueError, "positive precision"):
+        triangle_peak(face, xyz, triangles, uv, 0)
+
+
+def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
+    # Greville coordinates on a flat panel lose precision on translation.
+    x, y = np.meshgrid([-10., 0, 10], [-5., 0, 5])
+    points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
+    i = np.array([0, 1, 3, 4])
+    triangles = (i[:, None, None] + [[0, 1, 3], [3, 1, 4]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.001, max_deviation=.0001, triangles=triangles, triangle_precision=.00001)
+    S.fit_scattered_panel(points, **settings)
+    with np.testing.assert_raises_regex(ValueError, "world-space"):
+        S.fit_scattered_panel(points + 1e13, **settings)
+
+
+def test_panel_limit_between_samples_survives_step():
+    from loadpath import classa, step
+    from loadpath.panelerror import triangle_peak
+
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    z = .8*np.cos(x*.3) + y*y/20
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.25, poles=(7, 7), max_deviation=.25)
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] <= .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert fit.fit["rmsDeviation"] <= .25
+    refined = next(S.scattered_refinements(points, fit))
+    assert triangle_peak(refined.face(), points, triangles, refined.sample_uv, .00005)["upper"] <= .25
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "bounded.step")
+        S.write_step(S.trim_panel(fit, triangles), path)
+        face, = classa._topology(step.read_step(path))[0]
+        assert triangle_peak(face, points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles)
+    with np.testing.assert_raises_regex(ValueError, "indexing"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles-1, triangle_precision=.001)
+
+
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
     from OCP.BRepCheck import BRepCheck_Analyzer
     from loadpath.step import read_step

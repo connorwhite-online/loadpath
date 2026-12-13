@@ -600,13 +600,15 @@ def _refine_region(panel, surface, face, max_normal_deg=None):
     return panel, surface, face
 
 
-def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method):
+def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision):
     from . import surfacing
 
+    triangles = panel.faces if triangle_precision is not None else None
     for n in poles:
         try:
             s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n),
-                                              max_deviation=max_deviation, peak_method=peak_method)
+                                              max_deviation=max_deviation, peak_method=peak_method,
+                                              triangles=triangles, triangle_precision=triangle_precision)
         except ValueError:
             continue
         # A fold or pinched boundary is independent of the pole count.
@@ -646,11 +648,12 @@ def _cut_normals(panel, keep, min_area, trim_spurs):
     return cut
 
 
-def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs, max_normal_deg):
+def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs,
+             max_normal_deg, triangle_precision=None):
     # A small height error can hide a rolled edge. Refit the retained
     # vertices so the spline, source mapping and trim use the same frame.
     while True:
-        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method)
+        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision)
         if max_normal_deg is None:
             return fit
         keep = _centre_angles(*fit) <= max_normal_deg
@@ -663,7 +666,7 @@ def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_are
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
-                      detail_areas=(), refine=False, max_normal_deg=None):
+                      detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -676,6 +679,7 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     indices, including when the input had texture seams or degenerate faces.
     Grades apply to individual faces only. An optional max_deviation
     bounds the fit at each input vertex of every accepted patch.
+    With triangle_precision, enforce it across all source triangles too.
     With fill=True, try the remaining whole smooth sheets without
     sharing vertices or modifying any of the earlier fits.
     With refine=True, try to reduce peak vertex errors on the final
@@ -702,6 +706,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         raise ValueError("max_normal_deg must be between 0 and 90 degrees")
     if peak_method not in ("backoff", "project"):
         raise ValueError("peak_method must be 'backoff' or 'project'")
+    if triangle_precision is not None:
+        from .panelerror import _check_precision
+        _check_precision(triangle_precision, max_deviation)
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
         raise ValueError("expected a positive RMS tolerance")
     if any(not 0 < a < 90 for a in angles):
@@ -718,7 +725,7 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         parts = _panels(sheets, level, crease_deg, trim_spurs)
         fit_cut = partial(_fit_cut, rms_tolerance=rms_tolerance, max_deviation=max_deviation,
                           peak_method=peak_method, min_area=level, trim_spurs=trim_spurs,
-                          max_normal_deg=max_normal_deg)
+                          max_normal_deg=max_normal_deg, triangle_precision=triangle_precision)
         chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
         if fill:
             _fill_remainders(sheets, chosen, failed, level, fit_cut)
