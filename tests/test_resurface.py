@@ -537,6 +537,46 @@ def test_detail_passes_preserve_the_primary_fit_and_welded_vertex_exclusion():
         paneltrim.fit_panel_regions(mesh, 30., .01, peak_method="unknown")
 
 
+def test_disjoint_vertices_refits_the_cheaper_corner_across_sheets():
+    """The larger sheet has a finer pitch and loses less area at the contact."""
+    import trimesh
+    from loadpath import paneltrim, step
+
+    a = _panel_sheet(np.linspace(0., 6., 13), np.zeros(13), 5)
+    b = _panel_sheet(np.arange(5.), np.zeros(5), 5).apply_translation([6., 4., 0.])
+    for pair in ((a, b), (b, a)):
+        # Split every corner as in an unindexed file and offset all source IDs.
+        triangles = np.vstack([p.triangles for p in pair])
+        indices = np.arange(3*len(triangles)).reshape(-1, 3)
+        mesh = trimesh.Trimesh(triangles.reshape(-1, 3), np.vstack(([[0, 0, 0]], indices)), process=False)
+        fits, _ = paneltrim.fit_panel_regions(mesh, 14., .01, disjoint_vertices=True, nested_comb=True,
+                                              max_deviation=.02, triangle_precision=.0001, max_normal_deg=1.)
+        assert sorted(p.area for p, _, _ in fits) == [16., 23.75]
+        used = set()
+        for patch, support, face in fits:
+            ids = patch.face_attributes["source"]
+            assert 0 not in ids and step.shape_valid(face)
+            np.testing.assert_array_equal(patch.triangles, mesh.triangles[ids])
+            assert len(support.sample_uv) == len(patch.vertices)
+            assert used.isdisjoint(map(tuple, patch.vertices))
+            used.update(map(tuple, patch.vertices))
+
+
+def test_disjoint_vertices_keeps_the_larger_crease_fit_when_neither_cut_qualifies():
+    from loadpath import paneltrim
+
+    # A 6 by 5 flat meets a 5 by 5 return. Clearing the crease leaves
+    # only 4 by 5 on either side, below this pass's minimum area.
+    x = np.r_[np.arange(5.), np.full(6, 6.)]
+    mesh = _panel_sheet(x, np.r_[np.zeros(6), np.arange(1., 6.)], 6)
+    original, _ = paneltrim.fit_panel_regions(mesh, 25., .01)
+    assert sorted(p.area for p, _, _ in original) == [25., 30.]
+    (kept,), _ = paneltrim.fit_panel_regions(mesh, 25., .01, disjoint_vertices=True, fill=True)
+    assert kept[0].area == 30.
+    larger = max(original, key=lambda fit: fit[0].area)
+    np.testing.assert_array_equal(kept[1].poles, larger[1].poles)
+
+
 def test_normal_limit_refits_a_shallow_lip_and_keeps_its_source_indices():
     from loadpath import paneltrim, step
 

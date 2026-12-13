@@ -715,6 +715,17 @@ plus the rejection records. Each patch stores the input triangle indices
 in `face_attributes["source"]`. The benchmark saves these in
 `triangles.npz` for the renderer to replay without fitting again.
 
+Use `--wraps --disjoint-vertices` (Python `disjoint_vertices=True`) when
+separate smooth components of one input mesh must also have distinct
+source vertices. By default they may meet at a point or a sharp edge.
+For each touching fit the search tries a second fit on the largest
+connected piece left after excluding triangles incident to shared
+welded vertices. The same error and curvature checks apply. At each
+area level the selector maximises retained area among the original
+fits and successful alternatives. Earlier levels keep their vertices.
+This checks source ownership only. It gives no clearance or continuity
+guarantee between the fitted surfaces.
+
 Add `--fill` to `--wraps` (Python `fill=True`) to fit whole sheets left
 between the selected patches. Exclude every triangle touching an occupied
 vertex after welding. Process the remaining connected regions in descending
@@ -907,6 +918,16 @@ these boxes, plus one station per uninterrupted run between them. A gap
 between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
 sample and the same curvature thresholds.
+
+With the smaller detail areas and 10° limit above, the nested search
+returned 163 faces. Two shared one source vertex. Adding
+`--disjoint-vertices` kept all 163 by refitting one sill trim without a
+6.16 mm² triangle. Removing that long, thin tip increased the minimum
+distance between the two open STEP faces from 0.83 to 17.95 mm.
+The refit's peak bound fell from 1.051 to 1.037 mm, while its centre
+RMS rose from 0.277 to 0.282 mm and its
+grid-72 curvature variation energy rose 16.8%. All faces passed A+
+individually after STEP readback, covering 88.68% of the paint and glass.
 
 ## Porsche panel comparison
 
