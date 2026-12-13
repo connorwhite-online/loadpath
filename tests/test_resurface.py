@@ -595,6 +595,7 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
             expected = classa._inside(face, uv)
             actual = classa._panel_inside(face, uv, us, vs, loops)
             np.testing.assert_array_equal(actual, expected)
+            np.testing.assert_array_equal(classa._spline_inside(face, uv, us, vs), expected)
         with patch.object(classa, "_inside", wraps=classa._inside) as classify:
             screened = classa._comb_metrics(face, 72, [face], panel_loops=loops)
         assert len(classify.call_args.args[1]) < 72**2

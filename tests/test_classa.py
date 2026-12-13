@@ -614,6 +614,64 @@ def test_comb_grid_agrees_with_individual_samples():
                                        atol=1e-10)
 
 
+def test_imported_spline_grid_uses_whole_trim_hulls():
+    from unittest.mock import patch
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.BRepTools import BRepTools
+
+    # An inward bowed cubic excludes stations far from its endpoint box.
+    g = _graph(lambda u, v: u*u*v, 0, 1, 0, 1).geom
+    path = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+    curves = [np.linspace(a, b, 4) for a, b in zip(path, path[1:])]
+    curves[2][1:3, 1] = .75
+    wire = SU.wire_of(SU._edge_on(g, points, False) for points in curves)
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    us, vs = np.linspace(u0, u1, 73), np.linspace(v0, v1, 73)
+    uv = np.column_stack([np.repeat(us, len(vs)), np.tile(vs, len(us))])
+    expected = C._inside(face, uv)
+    assert not expected.reshape(73, 73)[36, 60]
+    with patch.object(C, "_inside", wraps=C._inside) as query:
+        actual = C._spline_inside(face, uv, us, vs)
+    assert len(query.call_args.args[1]) < len(uv)
+    np.testing.assert_array_equal(actual, expected)
+    with patch.object(C, "_spline_inside", side_effect=lambda f, x, u, v: C._inside(f, x)):
+        slow = C.face_metrics(face, 73, size=1.5)
+    assert C.face_metrics(face, 73, size=1.5) == slow
+
+
+def test_spline_grid_defers_a_wire_with_a_uv_gap():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepLib import BRepLib
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.TopExp import TopExp
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+
+    # The wire closes in 3D within the vertex tolerance. In UV its
+    # upper right corner spans a gap across multiple grid stations.
+    g = _graph(lambda x, y: .001*x*y, 0, 1, 0, 1).geom
+    segments = np.array([[[0, 0], [1, 0]], [[1, 0], [1, .96]],
+                         [[.96, 1], [0, 1]], [[0, 1], [0, 0]]])
+    edges = []
+    for a, b in segments:
+        line = Geom2d_Line(gp_Pnt2d(*a), gp_Dir2d(*(b-a)))
+        edges.append(BRepBuilderAPI_MakeEdge(line, g, 0., np.linalg.norm(b-a)).Edge())
+    BRep_Builder().UpdateVertex(TopExp.LastVertex_s(edges[1]), .06)
+    BRep_Builder().UpdateVertex(TopExp.FirstVertex_s(edges[2]), .06)
+    face = BRepBuilderAPI_MakeFace(g, SU.wire_of(edges), True).Face()
+    BRepLib.BuildCurves3d_s(face)
+    assert BRepCheck_Analyzer(face).IsValid()
+    stations = np.linspace(0, 1, 143)
+    uv = np.column_stack([np.repeat(stations, 143), np.tile(stations, 143)])
+    with patch.object(C, "_inside", wraps=C._inside) as query:
+        actual = C._spline_inside(face, uv, stations, stations)
+    assert len(query.call_args.args[1]) == len(uv)
+    np.testing.assert_array_equal(actual, C._inside(face, uv))
+
+
 def test_a_trimmed_face_is_graded_on_what_it_keeps():
     # the rippled surface again, but the face keeps only a strip a sixth of a wave wide: what was cut
     # away is not the face's to answer for (rectangles under star-point caps are trimmed like this)
@@ -867,6 +925,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_open_comb_batch_matches_trimmed_sections, test_comb_grid_agrees_with_individual_samples,
+         test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_candidate_comb_checks_use_the_full_closure_decision,

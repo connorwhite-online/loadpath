@@ -993,6 +993,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
             inside = np.ones(g * g, bool)
         elif checks_only and panel_loops is not None and len(faces) == 1:
             inside = _panel_inside(f, uv, us, vs, panel_loops)
+        elif isinstance(e, _BSplineFace) and e.wrap is None:
+            inside = _spline_inside(f, uv, us, vs)
         else:
             inside = _inside(f, uv)
         if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
@@ -1216,26 +1218,84 @@ def _plane_grid(face, evaluator, us, vs):
 _UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
 
 
-def _panel_inside(face, uv, us, vs, loops):
-    """Classify runs of a candidate panel grid between straight UV edges.
+def _spline_inside(face, uv, us, vs):
+    """Classify a nonperiodic spline grid from the face's own UV trims.
 
-    A segment stays within its endpoint box. Mark every station in each
-    box and the stations bracketing it, even for a sub-grid hole. Ask
-    OpenCascade at every marked station and once per intervening run.
-    Only for the exact polygon used by trim_panel. Reopened STEP faces
-    and independent grades use the ordinary classifier.
+    A line lies in its endpoint box and a polynomial B-spline in its
+    control hull. Use the whole hull even on a subinterval. Check the
+    wire order and UV closure independently of any source mesh. A shared
+    3D vertex can bridge a UV gap larger than the classifier tolerance.
+    Checked against pointwise OCCT on reimported Carrera panels.
     """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools_WireExplorer
+    from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
+    from OCP.TopAbs import TopAbs_WIRE, TopAbs_REVERSED, TopAbs_FORWARD
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    wires = []
+    it = TopExp_Explorer(face, TopAbs_WIRE)
+    while it.More():
+        wires.append(TopoDS.Wire(it.Current()))
+        it.Next()
+    # Avoid extracting two endpoints per edge on a smaller grid.
+    if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= len(uv):
+        return _inside(face, uv)
+    segments, hulls = [], []
+    for wire in wires:
+        path = []
+        walk = BRepTools_WireExplorer(wire)
+        while walk.More():
+            edge = walk.Current()
+            curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+            if not isinstance(curve, (Geom2d_Line, Geom2d_BSplineCurve)):
+                return _inside(face, uv)
+            a, b = BRep_Tool.Range_s(edge, face)
+            if isinstance(curve, Geom2d_BSplineCurve):
+                if (curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= len(uv)
+                        or a < curve.FirstParameter() or b > curve.LastParameter()):
+                    return _inside(face, uv)
+                poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
+                hulls.append((poles.min(axis=0), poles.max(axis=0)))
+            if edge.Orientation() == TopAbs_REVERSED:
+                a, b = b, a
+            elif edge.Orientation() != TopAbs_FORWARD:
+                return _inside(face, uv)
+            path.append((curve.Value(a).Coord(), curve.Value(b).Coord()))
+            walk.Next()
+        # WireExplorer can stop before covering every edge.
+        if not path or len(path) != wire.NbChildren():
+            return _inside(face, uv)
+        ends = np.asarray(path)
+        if np.any(np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0)) > _UV_TOL):
+            return _inside(face, uv)
+        segments.extend(path)
+    segments.extend(hulls)
+    bounds = np.asarray(segments)
+    if not np.isfinite(bounds).all():
+        return _inside(face, uv)
+    return _inside_runs(face, uv, us, vs, bounds[:, 0], bounds[:, 1])
+
+
+def _panel_inside(face, uv, us, vs, loops):
+    """Use the exact straight UV segments just supplied to trim_panel."""
+    return _inside_runs(face, uv, us, vs, np.concatenate(loops),
+                        np.concatenate([np.roll(loop, -1, axis=0) for loop in loops]))
+
+
+def _inside_runs(face, uv, us, vs, start, end):
+    """Query OCCT at all stations in or bracketing each trim box and
+    once per intervening run, including around sub-grid holes."""
     near = np.zeros((len(us), len(vs)), bool)
-    for loop in loops:
-        other = np.roll(loop, -1, axis=0)
-        lo = np.minimum(loop, other) - _UV_TOL
-        hi = np.maximum(loop, other) + _UV_TOL
-        left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
-        right = np.searchsorted(us, hi[:, 0], side="right") + 1
-        bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
-        top = np.searchsorted(vs, hi[:, 1], side="right") + 1
-        for a, b, c, d in zip(left, right, bottom, top):
-            near[a:b, c:d] = True
+    lo = np.minimum(start, end) - _UV_TOL
+    hi = np.maximum(start, end) + _UV_TOL
+    left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
+    right = np.searchsorted(us, hi[:, 0], side="right") + 1
+    bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
+    top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+    for a, b, c, d in zip(left, right, bottom, top):
+        near[a:b, c:d] = True
     query = near.copy()
     query[:, 0] = True
     query[:, 1:] |= near[:, :-1]

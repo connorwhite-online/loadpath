@@ -899,6 +899,15 @@ and reduced coverage from 70.12% to 70.04%. All 34 reopened faces
 passed at both 72 and 143. Sampling can still miss
 features between the finer stations.
 
+On STEP readback the grader gets the trim curves from the reopened
+face. For a nonperiodic spline with closed UV wires, it bounds straight
+segments by their endpoints and polynomial spline segments by their
+control hulls. It asks OpenCascade about all grid stations in and around
+these boxes, plus one station per uninterrupted run between them. A gap
+between UV endpoints, an incomplete wire walk or an unsupported curve
+falls back to pointwise classification. This keeps every derivative
+sample and the same curvature thresholds.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
