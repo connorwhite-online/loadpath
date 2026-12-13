@@ -178,7 +178,7 @@ class _SplineNormals:
                     p99Deg=float(angle[order[p99]]), maxDeg=float(angle.max()))
 
 
-def _car(scene, out, report=None, spline=None):
+def _car(scene, out, report=None, spline=None, *, bands=False):
 
     # Honour node transforms and the GLB's original shading normals.
     vertices, normals, triangles, materials = [], [], [], []
@@ -203,6 +203,7 @@ def _car(scene, out, report=None, spline=None):
     fitted_faces = f.copy()
     errors = np.full(len(f), np.nan)
     claimed = np.zeros(len(f), bool)
+    rows = []
     for label, node, panel, face in _patches(scene, out, report):
         vs, fs = ranges[node] if node else (slice(0, len(v)), slice(0, len(f)))
         ids, mapped = _match(v[vs], f[fs] - vs.start, panel, node)
@@ -213,6 +214,16 @@ def _car(scene, out, report=None, spline=None):
         xyz, normal, uv = _replacement(panel.vertices, face, label)
         if report:
             errors[ids] = _centre_errors(panel.vertices, mapped, uv, face)
+            if bands:
+                # ids and mapped follow the original GLB index buffer. Use
+                # source area even for triangles hidden from every camera.
+                source_triangles = v[f[ids]] * 1000
+                peak = int(np.argmax(errors[ids]))
+                rows.append(dict(face=len(rows), node=node, triangle=int(ids[peak] - fs.start),
+                                 peakCentreMm=source_triangles[peak].mean(axis=0).tolist(),
+                                 peakMm=float(errors[ids[peak]]),
+                                 bandAreaMm2=_band_area(errors[ids], trimesh.triangles.area(source_triangles),
+                                                        report["budgetMm"])))
         fitted_faces[ids] = mapped + offset
         vertices.append(xyz)
         # Keep the outward side lit even if STEP parameter axes are reversed.
@@ -232,6 +243,14 @@ def _car(scene, out, report=None, spline=None):
         if not all(np.isclose(value, report["validation"][key]) for key, value in measured.items()):
             raise ValueError("rendered centre errors differ from the STEP validation report")
         print(f"Coverage of selected paint and glazing: {area*1e6/report['sourceMm2']:.2%}")
+        if bands:
+            totals = np.sum([r["bandAreaMm2"] for r in rows], axis=0)
+            if not np.isclose(totals.sum(), report["fittedMm2"]):
+                raise ValueError("deviation band areas disagree with fitted area")
+            summary = dict(upperMm=_band_levels(report["budgetMm"]).tolist() + [None],
+                           bandAreaMm2=totals.tolist(), bandShare=(totals / totals.sum()).tolist(),
+                           peakFace=max(rows, key=lambda r: r["peakMm"])["face"], faces=rows)
+            (out / "bands.json").write_text(json.dumps(summary, indent=2) + "\n")
     return (v, n, f), (np.concatenate(vertices), np.concatenate(normals), fitted_faces), mat, errors
 
 
@@ -308,9 +327,19 @@ def _render(mesh, materials, source, direction, width, colours=None, spline=None
 _COLORS = np.array([[45, 119, 174], [67, 202, 196], [239, 218, 128], [250, 141, 76], [232, 64, 89]])
 
 
+def _band_levels(budget):
+    return budget * np.array([.5, 1., 2., 4.])
+
+
+def _band_area(errors, area, budget):
+    """Sum physical area in the same right-closed bins as the colour legend."""
+    levels = _band_levels(budget)
+    return np.bincount(np.searchsorted(levels, errors), weights=area, minlength=len(levels)+1).tolist()
+
+
 def _deviation_bands(errors, budget):
     """Fixed intervals across runs at the same RMS budget. Grey is unmeasured."""
-    levels = budget * np.array([.5, 1., 2., 4.])
+    levels = _band_levels(budget)
     live = np.isfinite(errors)
     colours = np.full((len(errors), 3), np.nan)
     colours[live] = _COLORS[np.searchsorted(levels, errors[live])]
@@ -389,7 +418,8 @@ def main():
         parser.error("--deviation requires --regions")
     report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
     spline = _SplineNormals() if args.spline_normals else None
-    source, fair, materials, errors = _car(trimesh.load_scene(args.model, process=False), args.out, report, spline)
+    scene = trimesh.load_scene(args.model, process=False)
+    source, fair, materials, errors = _car(scene, args.out, report, spline, bands=args.bands)
     if spline is not None:
         metrics = spline.measure(fair)
         print("Vertex normal interpolation error at triangle centres", metrics)

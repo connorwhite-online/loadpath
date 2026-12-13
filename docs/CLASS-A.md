@@ -558,6 +558,7 @@ triangle centres, weighted by triangle area.
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
 | Search folded regions with a 2.5 mm vertex limit | 30 | 9.02 m² | 0.478 | 1.245 | 2.329 |
+| Search folded regions with a 2.0 mm vertex limit | 34 | 9.00 m² | 0.475 | 1.240 | 2.024 |
 
 The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
 needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
@@ -626,14 +627,26 @@ plus the rejection records. Each patch stores the input triangle indices
 in `face_attributes["source"]`. The benchmark saves these in
 `triangles.npz` for the renderer to replay without fitting again.
 
-For the last row, add `--max-deviation 2.5` to the `--wraps` fit.
+For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
 This writes `front-bands.png`, `rear-bands.png` and `side-bands.png`.
 The thresholds are 0.5, 1, 2 and 4 times the vertex RMS budget in each
 run, so both maps use the same colours when the peak changes. These
 display intervals are independent of the acceptance tests.
 
-All 30 faces passed A+ individually on STEP readback. There are gaps
+`bands.json` records the fitted source area in each interval, including
+occluded triangles, so changing cameras cannot change the result. Each
+bin includes its upper bound. The final bin has no upper limit. The
+shares sum to one over the fitted area. `peakFace` identifies the largest
+sampled deviation, and each face gives its own peak's source node,
+original triangle index and world-space centre in mm. Both the triangle
+and face indices start at zero.
+
+The 2 mm vertex cap changed the selected regions. The fitted source area
+whose centre error exceeded 2 mm fell from 2,492 to 18 mm². The largest
+centre error was still 2.024 mm. The vertex limit gives no bound between
+vertices. All 34 capped faces and all 30 original faces passed A+ individually
+on STEP readback. There are gaps
 at the wheel arches and lower bumpers, and the polygonal cuts remain
 visible in places. The area fraction refers to the selected paint and
 glass. The STEP contains open faces.

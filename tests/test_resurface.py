@@ -57,6 +57,15 @@ def test_porsche_spline_normals_evaluate_the_visible_side_at_interpolated_uv():
     np.testing.assert_allclose(result, [-expected, original[1], expected], atol=1e-12)
 
 
+def test_deviation_band_areas_include_upper_edges_and_hidden_triangles():
+    from loadpath.benchmarks.porsche_zebra import _band_area
+
+    errors = np.array([.25, .5, 1., 2., 2.1, .1])
+    areas = np.array([5., 3., 7., 11., 2., 1.])
+    np.testing.assert_allclose(_band_area(errors, areas, .5), [6, 3, 7, 11, 2])
+    np.testing.assert_allclose(_band_area(errors[:1], areas[:1], .5), [5, 0, 0, 0, 0])
+
+
 def test_draco_glb_instances_keep_their_transforms():
     """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
     from pathlib import Path
