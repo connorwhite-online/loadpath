@@ -1299,7 +1299,18 @@ def _curve2d(points, closed):
     P = np.asarray(points, float)
     n = len(P)
     t = np.linspace(0, 1, n, endpoint=False) if closed else _greville(n, 3)
-    C = np.linalg.solve(basis(n, 3, closed, t), P)
+    if closed:
+        # every row the first one turned (uniform knots, a node at each knot): a sparse cyclic solve, so a trim
+        # loop sampled at a car's gap width (thousands of points) is not an n x n dense one
+        from scipy import sparse
+        from scipy.sparse.linalg import splu
+        b = basis(n, 3, True, t[:1])[0]
+        nz = np.nonzero(np.abs(b) > 1e-14)[0]
+        A = sparse.csc_matrix((np.tile(b[nz], n), (np.repeat(np.arange(n), len(nz)),
+                                                    ((np.arange(n)[:, None] + nz[None, :]) % n).ravel())), (n, n))
+        C = splu(A).solve(P)
+    else:
+        C = np.linalg.solve(basis(n, 3, closed, t), P)
     arr = Array1_gp_Pnt2d(1, n)
     for i, c in enumerate(C):
         arr.SetValue(i + 1, gp_Pnt2d(float(c[0]), float(c[1])))

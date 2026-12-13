@@ -565,7 +565,7 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     `<out>/summary.json`): the report's verdicts and the truth distances.
     `pass` = every body panel read as a panel (`lost` empty: `BODY`, the
     theme's panels and the wing), every face valid, the shape gate passed
-    and every shut line continuous. `extra`: other pieces read as panels
+    and every shut line continuous but a join (a design crease). `extra`: other pieces read as panels
     (the vent's fin: docs/RESURFACE.md, Not there). Run: `python -m loadpath.benchmarks.panelcar [out]`."""
     import json
     import os
@@ -590,7 +590,8 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
              panels=len(r["panels"]), surfaces=[x["panels"] for x in r["surfaces"]],
              shapeGate={k: r["shapeGate"][k] for k in ("lostP99", "limit", "ratio", "pass")},
              panelGates={p["name"]: p["shapeGate"]["lostP99"] for p in r["panels"]},
-             shutLines=len(r["shutLines"]), continuous=sum(x["continuous"] for x in r["shutLines"]),
+             shutLines=len(r["shutLines"]), joins=sum(x["join"] for x in r["shutLines"]),
+             continuous=sum(x["continuous"] for x in r["shutLines"] if not x["join"]),
              worstLine={k: max(x[k] for x in r["shutLines"]) for k in ("G0", "G1", "stripeOffset", "stripeKink")},
              classA={p["name"]: p["quality"]["cls"] for p in r["panels"]},
              parts={k: [p["kind"] for p in r["parts"]].count(k) for k in sorted({p["kind"] for p in r["parts"]})},
@@ -599,7 +600,7 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
              tolerance=r["tolerance"],
              toTheme=dict(rms=round(float(np.sqrt((d ** 2).mean())), 4), p99=round(float(np.percentile(d, 99)), 4),
                           max=round(float(d.max()), 4)))
-    s["pass"] = bool(not s["lost"] and s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
+    s["pass"] = bool(not s["lost"] and s["valid"] and s["shapeGate"]["pass"] and s["continuous"] + s["joins"] == s["shutLines"])
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(s, f, indent=1, default=float)
     return s
