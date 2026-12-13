@@ -523,16 +523,16 @@ noise:
 - Widths, read against designed: V2 2.00-2.07 (split), V3 2.50-2.67 (split), V4 3.80-3.99, U4 4.47-4.88, U5 6.25,
   V6 6.25, U6 6.32-6.63 (all gaps). Depth (90th percentile) reads 0.6-0.9 of designed, the ball resting on the lips'
   rounding; the belt between quarter and trunk reads 1.3-1.6, where it runs into the deck's concave turn.
-- Time: the cut 48 s on one core; the whole eval 5.7 min (body 23 s, cut 48 s, panel path 273 s).
-- The panel path on the cut sheets, with 1cecbe0 (each group fitted once at its own span): not valid. One face, the
-  right fender on one surface with the right doors, is not valid; the floor (255 × 170 poles alone) does not mesh and is
-  a part. The shape gate passes (p99 0.26 mm against 6.67). 13 panels on 12 surfaces: only the right fender and doors
-  share one, the rest stay alone (their set's chart failed, its fit missed, or it needed a finer span). 2 of 18 shut
-  lines are continuous, both on that shared surface. The other seams read G0 0.07-0.50 mm, G1 2.5-10°; the gaps (front
-  bumper | fender 3.5-3.6 mm, deck and left middle door 6.25) G0 0.09-0.23 mm, G1 2.7-10.8°. The seams meet exactly
-  on the mesh (above), so what they read is two surfaces fitted apart at their edges: the panel path's grouping, for
-  its owner. With 0fb90ef the theme fit did not finish in an hour (all 14 panels one set at the hood's 8 mm span, the
-  fading groove's; 10 GB).
+- Time: the cut 50 s on one core; the whole eval 5.7 min (body 20 s, cut 50 s, panel path 273 s).
+- The panel path on the cut sheets, with 7c04b5d: valid, the shape gate passes (p99 0.34 mm against 6.67), 13 panels.
+  The floor does not mesh and is a part. 8 surfaces: one carries seven panels (floor, cabin, both fenders, trunk, both
+  rear doors), the rest stay alone (their set's chart failed, or they need a finer span, or the front bumper's line to
+  the fenders reads as a crease). 3 of 18 shut lines are continuous: the deck's gap and the cabin's seams to the rear
+  doors. The other seams read G0 0.06-0.48 mm, G1 4.5-11.6°; the middle doors' gaps G0 0.15-0.37 mm, G1 3.5-8.8°;
+  front bumper | fender G0 0.70-0.98 mm, G1 37-47°, the bumper alone against fenders on the shared surface. The
+  seams meet exactly on the mesh (above), so what they read is two surfaces fitted apart at their edges: the panel
+  path's grouping, for its owner. Its numbers move with each panels.py commit (with 1cecbe0: not valid, 2 of 18
+  continuous; with 0fb90ef the theme fit did not finish in an hour, all 14 panels one set at the hood's 8 mm span).
 - The panel path reads 13 of the 20 designed gaps and the 14 seams. It misses the rear bumper's (6.3-6.6 mm), the
   rear doors' (6.25) and bumper | hood: `_gap_candidates` looks among the 16 nearest boundary segments, and at the
   cut's 0.9 mm boundary spacing the far side of a gap over about 6 mm is not among them. Looking among 64, it reads
