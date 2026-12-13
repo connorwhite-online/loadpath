@@ -694,6 +694,128 @@ def test_a_fit_s_capped_rows_are_held_where_its_rms_lets_them_drift():
         assert d[rim].max() > worst if worst else d[rim].max() <= 0.1 + 1e-9 and info["capMiss"] == 0.0, (d[rim].max(), info)
 
 
+def _oval(group=False, sigma=0.3, gap=4.0):
+    """A sheet like a real car's body panel that missed its own edge (3_T_EXT_BODY_0.6: 0.79 m2, 1054 faces, its chart
+    44% of its box, its normals 95% within 71 deg): a 3:1 oval turned 45 deg in the flat, on a sheet wrapped 150 deg
+    round 420 mm, a jittered 30 mm grid inside and its outline every 60 mm, with `sigma` mm of noise on each axis; with
+    `group`, a 150 mm ring round it across a `gap` mm gap. Pieces with charts."""
+    import numpy as np
+    from scipy.spatial import Delaunay, cKDTree
+
+    from loadpath import panels as pn
+    R, La, W, a, b = 420.0, 420.0 * np.radians(150.0), 1300.0, 560.0, 187.0
+    c0, rot = np.array([La / 2, W / 2]), np.array([[1.0, -1.0], [1.0, 1.0]]) / np.sqrt(2.0)
+    s = np.linspace(0.0, 2.0 * np.pi, 40000, endpoint=False)
+    E = np.column_stack([a * np.cos(s), b * np.sin(s)]) @ rot.T + c0
+    N = np.column_stack([b * np.cos(s), a * np.sin(s)]) @ rot.T
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    tree = cKDTree(E)
+
+    def off(P):                                          # signed distance to the oval in the flat
+        Q = (P - c0) @ rot
+        return np.where((Q[:, 0] / a) ** 2 + (Q[:, 1] / b) ** 2 < 1.0, -1.0, 1.0) * tree.query(P)[0]
+
+    def outline(d):
+        O = E + d * N
+        L = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.vstack([O, O[:1]]), axis=0), axis=1))]
+        q = np.linspace(0.0, L[-1], int(round(L[-1] / 60.0)), endpoint=False)
+        return np.column_stack([np.interp(q, L, np.r_[O[:, k], O[0, k]]) for k in range(2)])
+    rng = np.random.default_rng(0)
+
+    def piece(name, inside, lines):
+        g = np.arange(-W, 2.0 * W, 30.0)
+        P = np.column_stack([x.ravel() for x in np.meshgrid(g, g, indexing="ij")]) + rng.uniform(-6.0, 6.0, (len(g) ** 2, 2))
+        B = np.vstack(lines)
+        P = P[inside(P)]
+        P = np.vstack([P[cKDTree(B).query(P)[0] > 36.0], B])
+        T = Delaunay(P).simplices
+        T = T[inside(P[T].mean(1))]
+        used = np.unique(T)
+        at = np.full(len(P), -1)
+        at[used] = np.arange(len(used))
+        u = P[used]
+        V = np.column_stack([R * np.sin(u[:, 0] / R), u[:, 1], R * (np.cos(u[:, 0] / R) - 1.0)]) + rng.normal(0.0, sigma, (len(u), 3))
+        p = pn.Piece(name, V, at[T].astype(np.int64), kind="panel")
+        p.area = float(p.mesh().area)
+        p.extra["uv"], _ = pn.chart_or_why(p)
+        return p
+    ps = [piece("oval", lambda P: off(P) < -gap / 2, [outline(-gap / 2)])]
+    if group:
+        ps.append(piece("ring", lambda P: (off(P) > gap / 2) & (off(P) < 150.0), [outline(gap / 2), outline(150.0)]))
+    return ps
+
+
+def _edge_miss(p, fit, chart, loops):
+    """How far the panel's own edge lies off its surface at the edge's own parameters (trim_loops' L[4], L[5])."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    out = pn.trim_loops(p, loops, fit, chart, 4.0)
+    return np.concatenate([np.linalg.norm(fit.eval(L[4]) - L[5], axis=1) for L in out])
+
+
+def test_a_panel_s_own_edge_is_held_between_its_vertices():
+    """Fitted to its vertices alone where their RMS was out of reach, a surface's span went finer than their spacing
+    and its fairness to its floor, and between them it swung: a real car's body panels lay 455 mm off their own edges,
+    this oval 148 mm (its vertices within 0.33). With the mesh between them as rows, the edge comes within half the
+    gap alone and with its ring in one surface, each fit judged in the chart and box it was made in."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    for group, sigma, tol in ((False, 0.3, 0.05), (True, 0.1, 0.05)):
+        ps = _oval(group, sigma)
+        run_tol = 2.0 * tol
+        spans = [pn._alone_span(p, tol, reach=shape_limit() * run_tol) for p in ps]
+        B, widths = pn.shut_lines(ps, seam=run_tol)
+        if not group:
+            _, _, fit, info = spans[0]
+            d = _edge_miss(ps[0], fit, ps[0].extra["uv"], B[0])
+            assert np.percentile(d, 99) <= 2.0, (np.percentile(d, 99), d.max(), info)
+            continue
+        assert abs(widths[(0, 1)] - 4.0) < 0.5, widths
+        groups, of = pn.theme(ps, B, widths, run_tol, spans=spans, rms=tol)
+        assert of[0] == of[1], [g["info"] for g in groups]
+        g = groups[of[0]]
+        for i, p in enumerate(ps):
+            t = g["fit"].t(g["chart"][i])
+            assert ((t >= 0.0) & (t <= 1.0)).all(), p.name
+            v = np.linalg.norm(g["fit"].eval(t) - p.V, axis=1)
+            assert np.percentile(v, 99) <= shape_limit() * run_tol, (p.name, np.percentile(v, 99))
+            d = _edge_miss(p, g["fit"], g["chart"][i], B[i])
+            assert np.percentile(d, 99) <= 0.5 * widths[(0, 1)], (p.name, np.percentile(d, 99), d.max(), g["info"])
+
+
+def test_a_fit_that_cannot_hold_its_caps_says_so():
+    """A rim with a 5 mm step in it, capped at 0.1 mm at a span that cannot turn that fast: the fit is kept, and says
+    how many of its capped points miss and by how far."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    g = np.linspace(0.0, 100.0, 41)
+    U = np.column_stack([a.ravel() for a in np.meshgrid(g, g, indexing="ij")])
+    rim = U[:, 1] >= 100.0
+    X = np.column_stack([U, np.where(rim & (U[:, 0] > 50.0), 5.0, 0.0)])
+    _, info = pn._fit(U, X, np.ones(len(U), bool), 0.1, (U.min(0) - 10.0, U.max(0) + 10.0), 20.0, 20.0,
+                      cap=np.where(rim, 0.1, np.inf))
+    assert info["capMiss"] > 0.1 and "past their cap" in info["why"] and "finest span, 20.000" in info["why"], info
+
+
+def test_a_lifted_point_lies_on_its_circle_to_its_own_estimate():
+    """A point between two on a circle, lifted off their chord by the corners' normals (`_phong`), lies on the circle
+    to second order (within the half angle squared of the chord's sag), and its own error estimate is within a sixth
+    of the truth to a 51 deg chord."""
+    import numpy as np
+
+    from loadpath.panels import _phong
+    R = 700.0
+    for half in (0.05, 0.2, 0.443):
+        P = np.array([[[-R * np.sin(half), 0.0, R * np.cos(half)], [R * np.sin(half), 0.0, R * np.cos(half)]]])
+        x, err = _phong(P, P / R, np.array([[0.5, 0.5]]))
+        off = R - np.linalg.norm(x[0])
+        assert off <= half * half * R * (1.0 - np.cos(half)) and abs(err[0] - off) <= off / 6.0, (half, off, err)
+
+
 def _wrapped_skin():
     """A coarse body skin wrapped over roof and sides with the side windows cut (boundary steps 94-116 mm), its
     chart and its own surface: (piece, chart, surface, loops, tol)."""
