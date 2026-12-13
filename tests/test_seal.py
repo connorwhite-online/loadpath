@@ -109,6 +109,19 @@ def test_a_mug_keeps_its_handle():
     assert abs(s.volume - (np.pi * 30 ** 2 * 80 + 0.5 * 2 * np.pi ** 2 * 22 * 5 ** 2)) / s.volume < 0.03   # roughly half the ring is outside
 
 
+def test_the_seal_does_not_depend_on_vertex_or_face_order():
+    m = mug()
+    rng = np.random.default_rng(3)
+    pv, pf = rng.permutation(len(m.vertices)), rng.permutation(len(m.faces))
+    inv = np.empty(len(pv), int)
+    inv[pv] = np.arange(len(pv))
+    other = trimesh.Trimesh(m.vertices[pv], inv[m.faces[pf]], process=False)
+    a, b = R.canonical(m), R.canonical(other)
+    Fa, la, _, ra = seal(a.vertices, a.faces, pitch=2.0, limit=R.shape_limit() * 0.1)
+    Fb, lb, _, rb = seal(b.vertices, b.faces, pitch=2.0, limit=R.shape_limit() * 0.1)
+    assert np.array_equal(Fa, Fb) and np.array_equal(la, lb) and ra == rb
+
+
 def test_open_sheets_still_take_the_smallest_ball_that_closes_them():
     sph = trimesh.creation.icosphere(subdivisions=4, radius=30.0)
     c = sph.triangles_center

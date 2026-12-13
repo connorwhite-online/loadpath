@@ -531,6 +531,8 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
 
     if probe is not None:
         ladder = []
+        if float(probe) <= 0 and not isc.any():
+            raise ValueError("seal: probe 0 is the union of the closed parts, and this mesh has none (libigl missing, or all sheets)")
         c = cheap(max(float(probe), 0.0) / pitch)
         if c["euler"] is None:
             raise ValueError(f"seal: nothing is enclosed at a probe of {float(probe):g} mm")
