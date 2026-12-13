@@ -44,7 +44,7 @@ import time
 
 import numpy as np
 
-__all__ = ["Exterior", "load_exterior", "wrap_mesh", "mesh_from_sdf", "save_sdf", "load_sdf", "sdf_of"]
+__all__ = ["Exterior", "load_exterior", "load_mesh", "wrap_mesh", "mesh_from_sdf", "save_sdf", "load_sdf", "sdf_of"]
 
 MESH_EXT = (".stl", ".obj", ".ply", ".off", ".3mf", ".glb", ".gltf")
 STEP_EXT = (".step", ".stp")
@@ -89,13 +89,22 @@ def _occ_shape(obj):
 
 def load_mesh(source, **kw):
     """A mesh file as one mesh, welded by position (`_weld`): the one way
-    the package reads a mesh file, so no topology decision is made on a
-    glTF's or an OBJ's UV and normal splits. `kw` goes to trimesh.load
+    the package reads a mesh file whose topology matters, so no topology
+    decision is made on a glTF's or an OBJ's UV and normal splits. Read
+    unprocessed, then trimesh's own first step (non-finite vertices and the
+    faces on them dropped), then the weld in place of trimesh's merge,
+    whose 1e-8 rounding fuses positions an STL, OBJ or PLY at a
+    generator's unit scale stores apart (one float32 step at 0.01). On an
+    STL with no two positions within 1e-8 (any part in mm) it is bit-
+    identical to trimesh's processed load. `kw` goes to trimesh.load
     (file_type for a stream)."""
     import trimesh
 
-    m = trimesh.load(source, force="mesh", **kw)
-    return _weld(m) if len(getattr(m, "faces", [])) else m
+    m = trimesh.load(source, force="mesh", process=False, **kw)
+    if not len(getattr(m, "faces", [])):
+        return m
+    m.remove_infinite_values()
+    return _weld(m)
 
 
 def _weld(m):
@@ -163,10 +172,10 @@ def _from_source(src, *, bounds=None, pitch=None, name=None):
             lo, hi = g.bounds()
             return None, "sdf-grid", {**info, "pitch": g.pitch}, (g.sdf, (lo, hi), g.pitch)
         if ext in MESH_EXT:
-            m = trimesh.load(path, force="mesh", process=False)
+            m = load_mesh(path)
             if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
                 raise ValueError(f"exterior: {path} holds no triangles")
-            return _weld(m), "mesh", info, None
+            return m, "mesh", info, None
         raise ValueError(f"exterior: {ext} is not a known format (STEP, STL/OBJ/PLY/3MF/GLB, .npz/.vdb SDF, .py)")
     if isinstance(src, trimesh.Scene):
         return _weld(src.dump(concatenate=True)), "mesh", info, None

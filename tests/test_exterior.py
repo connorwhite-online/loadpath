@@ -150,6 +150,68 @@ def test_seam_split_glb_is_one_body():
     assert len(_weld(t).vertices) == 5
 
 
+def test_mesh_file_loaders_weld_by_position():
+    """A box GLB with its own UVs at every triangle's corners is 12 bodies
+    to trimesh's own load; the loaders that make a topology decision (the
+    study mesh shape, load_brep, the MCP tools, the CLI's part loads) read
+    one closed body. Two boxes written touching along an edge still read as
+    written (two closed bodies), and an STL reads bit for bit as trimesh's
+    processed load. A second."""
+    import contextlib
+    import io
+
+    import trimesh
+    from loadpath.__main__ import main as cli
+    from loadpath.brepio import load_brep
+    from loadpath.exterior import load_mesh
+    from loadpath.mcp_server import _load_mesh
+
+    box = trimesh.creation.box((20, 20, 20))
+    box.unmerge_vertices()
+    box.visual = trimesh.visual.TextureVisuals(uv=np.random.default_rng(1).random((len(box.vertices), 2)))
+    path = os.path.join(_DIR, "uvbox.glb")
+    box.export(path)
+    assert trimesh.load(path, force="mesh").body_count == 12
+    for name, m in [("load_mesh", load_mesh(path)), ("shape", shape_from_spec({"type": "mesh", "path": path}).mesh),
+                    ("load_brep", load_brep(path).mesh), ("mcp", _load_mesh(path))]:
+        assert m.is_watertight and m.body_count == 1 and m.euler_number == 2, (name, m.body_count)
+        assert abs(m.volume - 8000.0) < 1e-6, (name, m.volume)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = cli(["slices", path, "--layer", "2", "--hatch", "0", "--out", os.path.join(_DIR, "uvbox.cli")])
+    assert code == 0 and "not closed" not in buf.getvalue(), buf.getvalue()
+
+    a = trimesh.creation.box((10, 10, 10))
+    a.apply_translation((5, 5, 5))
+    b = a.copy()
+    b.apply_translation((10, 10, 0))               # meets a along the edge x = y = 10
+    two = trimesh.Trimesh(np.vstack([a.vertices, b.vertices]), np.vstack([a.faces, b.faces + len(a.vertices)]),
+                          process=False)
+    path = os.path.join(_DIR, "edge-boxes.ply")
+    two.export(path)
+    m = shape_from_spec({"type": "mesh", "path": path}).mesh
+    assert m.is_watertight and m.body_count == 2 and abs(m.volume - 2000.0) < 1e-6, (m.body_count, m.volume)
+    assert len(m.vertices) == 16
+
+    s = trimesh.creation.icosphere(subdivisions=3, radius=25.0)
+    s.apply_translation((3.0, -7.5, 40.0))
+    path = os.path.join(_DIR, "sphere.stl")
+    s.export(path)
+    ours, theirs = load_mesh(path), trimesh.load(path, force="mesh")
+    assert ours.vertices.dtype == theirs.vertices.dtype and np.array_equal(ours.vertices, theirs.vertices)
+    assert np.array_equal(ours.faces, theirs.faces)
+    # what the file stores apart stays apart at a generator's unit scale:
+    # trimesh's processed load (its merge rounds to 1e-8) fuses one float32
+    # step at 0.01
+    x = float(np.nextafter(np.float32(0.01), np.float32(1.0)))
+    t = trimesh.Trimesh([[0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01], [x, 0, 0], [0, -0.01, 0], [0, 0, -0.01]],
+                        [[0, 1, 2], [3, 4, 5]], process=False)
+    path = os.path.join(_DIR, "step-apart.ply")
+    t.export(path)
+    assert len(trimesh.load(path, force="mesh").vertices) == 5
+    assert len(load_mesh(path).vertices) == 6
+
+
 def test_handoff_takes_a_generated_exterior():
     """A generated pad exterior (a GLB at unit scale, Y-up, with a hole
     torn in it) through handoff: the wrap is in the report, the study's
