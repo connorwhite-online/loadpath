@@ -900,6 +900,40 @@ def test_a_hole_whose_edge_touches_itself_is_one_loop_round_it():
     assert len(steps) == len(rim) and set(steps) == rim
 
 
+def test_a_refined_fit_holds_its_edge_where_its_knots_are_finer_than_its_rows():
+    """A 2.4 x 1.4 m sheet with an L outline and an opening, 90 mm along and 120 across inside, whose last 12 mm turn
+    under at 2 mm rows, with 0.3 mm of noise against 0.03: knots halved for the turn run across the whole sheet, and its side edge, 40 mm between
+    vertices there, held no row in its 7-15 mm intervals (13.9 mm off). With rows in each refined cell, the edge
+    lies within its vertices' own noise and its cap."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    tol, Rl = 0.03, 12.0 / (np.pi / 2)
+    S, T = np.arange(0.0, 2401.0, 90.0), np.r_[np.arange(0.0, 1321.0, 120.0), 1360.0, 1388.0, np.arange(1390.0, 1401.0, 2.0)]
+    s, t = np.meshgrid(S, T, indexing="ij")
+    phi = np.clip(t - 1388.0, 0, None) / Rl
+    noise = np.random.default_rng(0).normal(0.0, 0.3, (s.size, 3))
+    V = np.column_stack([s.ravel(), np.where(t > 1388.0, 1388.0 + Rl * np.sin(phi), t).ravel(),
+                         (-(s - 1200.0) ** 2 / 16000.0 - (t - 700.0) ** 2 / 5000.0
+                          - np.where(t > 1388.0, Rl * (1 - np.cos(phi)), 0.0)).ravel()]) + noise
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    c = np.column_stack([s.ravel(), t.ravel()])[F].mean(1)            # an L outline and an opening
+    F = F[~(((c[:, 0] > 1700.0) & (c[:, 1] < 500.0)) | ((c[:, 0] > 300.0) & (c[:, 0] < 1200.0) & (c[:, 1] > 250.0)
+                                                        & (c[:, 1] < 900.0)))]
+    used = np.unique(F)
+    V, noise, F = V[used], noise[used], np.searchsorted(used, F)
+    p = pn.Piece("side", V, F, kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    _, _, fit, info = pn._alone_span(p, tol)
+    miss = _edge_miss(p, fit, p.extra["uv"], pn.shut_lines([p], seam=tol)[0][0])
+    assert sum(info.get("knots", [0])) > 0, info
+    assert miss.max() <= np.linalg.norm(noise, axis=1).max() + shape_limit() * tol, (miss.max(), info)
+
+
 def test_a_lifted_point_lies_on_its_circle_to_its_own_estimate():
     """A point between two on a circle, lifted off their chord by the corners' normals (`_phong`), lies on the circle
     to second order (within the half angle squared of the chord's sag), and its own error estimate is within a sixth

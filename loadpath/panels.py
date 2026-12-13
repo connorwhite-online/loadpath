@@ -1633,7 +1633,9 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     stop, inserted = "time" if short else "span", [0, 0]
     if over > 0 and not short and mesh is not None and capped is not None:
         knots = (_flat_knots(nu, 3, False), _flat_knots(nv, 3, False))
-        while over > 0:             # the knot intervals that hold its misses, along its edge only
+        rows = (uv, X, own, weight, cap)
+        state = (knots, nu, nv, uv, X, own, weight, cap, t, capped, R, solve, C, rms, over, [0, 0])
+        while over > 0:             # the knot intervals that hold its misses, on the axis it bends along there
             miss = np.linalg.norm(R[capped] @ C - X[capped], axis=1) - cap[capped]
             nxt, more = _refine(mesh, uv[capped], t[capped], size, knots, miss > 0)
             if nxt is None:
@@ -1642,10 +1644,22 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
             if not _affords(rate, until, (len(nxt[0]) - 4) * (len(nxt[1]) - 4)):
                 stop, short = "time", True
                 break
+            Uc, Xc, rc, ec, hc = _cell_rows(mesh[0], mesh[1], mesh[2], mesh[3], nxt, lo, size, 0.75 * span)
+            k = rc | (cKDTree(rows[0][rows[2]]).query(Uc)[0] > 0.5 * hc)    # inside, where no vertex is (as above)
+            Uc, Xc, rc, ec = Uc[k], Xc[k], rc[k], ec[k]
+            uv, X, own, weight, cap = (np.vstack([rows[0], Uc]), np.vstack([rows[1], Xc]),
+                                       np.r_[rows[2], np.zeros(len(Uc), bool)], np.r_[rows[3], np.ones(len(Uc))],
+                                       np.r_[rows[4], np.where(rc, mesh[4] + ec, np.inf)])
+            t, capped = (uv - lo) / size, np.nonzero(np.isfinite(cap))[0]
             knots, inserted = nxt, [inserted[0] + more[0], inserted[1] + more[1]]
             nu, nv = len(knots[0]) - 4, len(knots[1]) - 4
             R, _, solve = setup(nu, nv, knots, t, X, own, weight, cap, capped, lam0)
             C, rms, over = solve(-6.0)
+            if over >= state[14]:   # halving brought its misses in no further: they are not its knots' to meet
+                (knots, nu, nv, uv, X, own, weight, cap, t, capped, R, solve, C, rms, over, inserted) = state
+                stop = "still"
+                break
+            state = (knots, nu, nv, uv, X, own, weight, cap, t, capped, R, solve, C, rms, over, inserted)
         if not any(inserted):
             knots = None
     lo_g, hi_g = -6.0, 3.0
@@ -1686,7 +1700,10 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
                      "span": f"at its finest span, {span:.3f} mm (the floor its vertices set)",
                      "edge": f"at its finest span, {span:.3f} mm, and its knots where it bends and misses at "
                              f"{info.get('finest', span):.3f} mm at the finest (the floor: half its own vertex spacing "
-                             "there)"}[stop]
+                             "there)",
+                     "still": f"at its finest span, {span:.3f} mm, and its knots where it bends and misses at "
+                              f"{info.get('finest', span):.3f} mm at the finest, where halving them brought its "
+                              "misses in no further"}[stop]
             info["why"] = (f"{int((miss > 0).sum())} of its {len(capped)} capped points (on its edge or its loops) lie "
                            f"past their cap, more than the gate's share, {over:.2f} mm at that share and "
                            f"{float(miss.max()):.2f} at most, " + limit)
@@ -2003,6 +2020,114 @@ def _normals(V, F):
         ang = np.arccos(np.clip(np.einsum("nd,nd->n", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-300), -1, 1))
         np.add.at(N, F[:, c], ang[:, None] * n)
     return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+
+
+def _locate(P, F, Q):
+    """The triangle of a flat mesh (places P (n, 2), faces F) holding each
+    point Q (k, 2) and its barycentrics there: (k,) index, -1 where none
+    holds it, and (k, 3)."""
+    from scipy.spatial import cKDTree
+    A, B, C = P[F[:, 0]], P[F[:, 1]], P[F[:, 2]]
+
+    def bary(t, q):
+        a, b, c = A[t], B[t], C[t]
+        d = (b[..., 1] - c[..., 1]) * (a[..., 0] - c[..., 0]) + (c[..., 0] - b[..., 0]) * (a[..., 1] - c[..., 1])
+        d = np.where(np.abs(d) > 1e-300, d, 1e-300)
+        l1 = ((b[..., 1] - c[..., 1]) * (q[..., 0] - c[..., 0]) + (c[..., 0] - b[..., 0]) * (q[..., 1] - c[..., 1])) / d
+        l2 = ((c[..., 1] - a[..., 1]) * (q[..., 0] - c[..., 0]) + (a[..., 0] - c[..., 0]) * (q[..., 1] - c[..., 1])) / d
+        return np.stack([l1, l2, 1.0 - l1 - l2], -1)
+
+    tri, out = np.full(len(Q), -1), np.zeros((len(Q), 3))
+    if not len(Q) or not len(F):
+        return tri, out
+    k = min(12, len(F))
+    _, cand = cKDTree((A + B + C) / 3.0).query(Q, k=k)
+    cand = cand.reshape(len(Q), k)
+    w = bary(cand, Q[:, None, :])
+    inside = (w >= -1e-9).all(-1)
+    hit = inside.any(1)
+    first = np.argmax(inside, 1)
+    tri[hit] = cand[hit, first[hit]]
+    out[hit] = w[hit, first[hit]]
+    lo, hi = np.minimum(np.minimum(A, B), C), np.maximum(np.maximum(A, B), C)
+    for i in np.nonzero(~hit)[0]:           # a long sliver's centre can lie far off: every triangle whose box holds it
+        t = np.nonzero((lo <= Q[i]).all(1) & (hi >= Q[i]).all(1))[0]
+        if len(t):
+            wi = bary(t, np.broadcast_to(Q[i], (len(t), 2)))
+            ok = np.nonzero((wi >= -1e-9).all(1))[0]
+            if len(ok):
+                tri[i], out[i] = t[ok[0]], wi[ok[0]]
+    return tri, out
+
+
+def _cell_rows(V, F, uv, keep, knots, lo, size, coarse):
+    """Points of the mesh in each knot cell finer than `coarse` mm (a cell
+    `_refine` made): inside, at a quarter and three quarters of the cell
+    each way (two a span, as `_mesh_rows` puts them every half span); on
+    the boundary, at a quarter and three quarters of each piece of a
+    boundary edge between the knot lines it crosses. Lifted as `_mesh_rows`
+    lifts them. A knot line runs across the whole surface, so a cell made
+    for one place's miss is thin everywhere along it, and where the rows
+    were placed for the uniform span it held none: a 2.4 m panel's fit,
+    refined to 7-15 mm intervals for a lip, ran 13.9 mm off its own side
+    edge between two vertices 40 mm apart, every capped row held. Returns
+    (places (n, 2), points (n, 3), on the boundary (n,), errors (n,), the
+    smaller side of each one's cell (n,), mm)."""
+    F = np.asarray(F, np.int64)
+    N = _normals(V, F)
+    E, c = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    E = E[c == 1]
+    if keep is not None:
+        k = np.asarray(keep, bool)
+        F, E = F[k[F].all(1)], E[k[E].all(1)]
+    F, E = F[np.isfinite(uv[F]).all((1, 2))], E[np.isfinite(uv[E]).all((1, 2))]
+    br = [np.unique(k) for k in knots]
+    h = [np.diff(b) * s for b, s in zip(br, size)]
+    U, X, B, S, H = [np.empty((0, 2))], [np.empty((0, 3))], [np.empty(0, bool)], [np.empty(0)], [np.empty(0)]
+    iu, iv = np.meshgrid(np.arange(len(h[0])), np.arange(len(h[1])), indexing="ij")
+    fine = np.minimum(h[0][iu], h[1][iv]) < coarse
+    if fine.any() and len(F):
+        a, b = iu[fine], iv[fine]
+        q = np.array([0.25, 0.75])
+        su, sv = np.meshgrid(q, q, indexing="ij")
+        tu = (br[0][a][:, None] + np.diff(br[0])[a][:, None] * su.ravel()[None]).ravel()
+        tv = (br[1][b][:, None] + np.diff(br[1])[b][:, None] * sv.ravel()[None]).ravel()
+        Q = lo + np.column_stack([tu, tv]) * size
+        tri, w = _locate(uv, F, Q)
+        ok = tri >= 0
+        if ok.any():
+            x, err = _phong(V[F[tri[ok]]], N[F[tri[ok]]], w[ok])
+            U.append(Q[ok])
+            X.append(x)
+            S.append(err)
+            B.append(np.zeros(int(ok.sum()), bool))
+            H.append(np.repeat(np.minimum(h[0][a], h[1][b]), 4)[ok])
+    if len(E):
+        ta, tb = (uv[E[:, 0]] - lo) / size, (uv[E[:, 1]] - lo) / size
+        for e in range(len(E)):
+            cut = [0.0, 1.0]
+            for ax in (0, 1):
+                d = tb[e, ax] - ta[e, ax]
+                if abs(d) > 1e-15:
+                    r = (br[ax] - ta[e, ax]) / d
+                    cut.extend(r[(r > 0.0) & (r < 1.0)].tolist())
+            cut = np.unique(cut)
+            mid = 0.5 * (cut[1:] + cut[:-1])
+            tm = ta[e] + mid[:, None] * (tb[e] - ta[e])
+            j = [np.clip(np.searchsorted(br[ax], tm[:, ax], side="right") - 1, 0, len(h[ax]) - 1) for ax in (0, 1)]
+            thin = np.minimum(h[0][j[0]], h[1][j[1]]) < coarse
+            if not thin.any():
+                continue
+            s_ = np.concatenate([[c0 + 0.25 * (c1 - c0), c0 + 0.75 * (c1 - c0)]
+                                 for c0, c1 in zip(cut[:-1][thin], cut[1:][thin])])[:, None]
+            x, err = _phong(np.broadcast_to(V[E[e]], (len(s_), 2, 3)), np.broadcast_to(N[E[e]], (len(s_), 2, 3)),
+                            np.hstack([1 - s_, s_]))
+            U.append((1 - s_) * uv[E[e, 0]] + s_ * uv[E[e, 1]])
+            X.append(x)
+            S.append(err)
+            B.append(np.ones(len(s_), bool))
+            H.append(np.repeat(np.minimum(h[0][j[0]], h[1][j[1]])[thin], 2))
+    return np.vstack(U), np.vstack(X), np.concatenate(B), np.concatenate(S), np.concatenate(H)
 
 
 def _mesh_rows(V, F, uv, h, keep=None, hr=None):
