@@ -40,6 +40,12 @@ in `porsche-throughput.json`, including decoding once per batch
 versus once per window. It checks that reuse preserves the selected pole
 counts, validation errors and outcome.
 
+To inspect a specific layer, pass its exact name with `--material` or
+`load_panel_mesh(path, material="paint")`. This selects triangles before
+placing instances. The selected material must cover the entire rectangle.
+The union of its projected triangles catches gaps even between rays.
+Other parts of the same material can still be visible through an opening.
+
 The default `--grid 49` sets 49 × 49 fitting rays. The first fit uses the
 fewest tested poles that meet the p99 tolerance, penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.
@@ -106,6 +112,14 @@ continuity claim across body gaps, glass edges or trim.
 | windshield (−565…535, 295…730) | 13 × 21 | 0.474 | 0.457 | 0.697 | pass |
 | rear glass (−460…430, −1490…−940) | 7 × 7 | 0.453 | 0.455 | 0.585 | pass |
 | hood into wipers (−365…335, 920…1850) | 7 × 8 | 14.977 | 14.906 | 22.034 | fail |
+
+Run `python bench/porsche_panels.py carrera.glb joined-results --joined --paint`
+to include a separate hood paint audit. Two of the 50,000 full-scene rays
+reach paint through the clearcoat. The largest error is at X −285.564,
+Z 1761.010 mm. Isolating `coat` on this window rejects 19.25 mm² of
+uncovered area. Isolating `paint` fits a different surface about 3 mm deeper.
+It grades A+ on all four joins with 0.331 mm p99 and 0.534 mm maximum
+on the same 50,000 rays. The original hood result stays in the report.
 
 ## From a concept silhouette
 

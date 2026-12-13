@@ -1,7 +1,9 @@
 """Fit one rectangular window of visible skin without sealing an assembly.
 
 Assumes a single height field viewed along a coordinate axis. The first
-hit wins even when there is another sheet immediately behind it. Check
+hit wins even when there is another sheet immediately behind it. When
+isolating a material, require its projected triangles to cover the window
+between rays too (the Carrera clearcoat has sub-grid gaps). Check
 the STEP on staggered rays, independently of the fit and curvature comb.
 Optional joins are knots of one C3 fit. Check the uncut comb as well so
 a ripple cannot disappear by straddling a seam. Checked on overlapping
@@ -17,21 +19,60 @@ def _grid(a, b):
     return np.stack(np.meshgrid(a, b, indexing="ij"), axis=-1).reshape(-1, 2)
 
 
-def load_panel_mesh(source):
+def _material_scene(source, name):
+    """Select faces before flattening instances, without packing their textures."""
+    import trimesh
+
+    scene = source if isinstance(source, trimesh.Scene) else trimesh.Scene(source)
+    selected = trimesh.Scene()
+    choices = set()
+    for node in scene.graph.nodes_geometry:
+        transform, key = scene.graph[node]
+        part = scene.geometry[key]
+        if not isinstance(part, trimesh.Trimesh):
+            continue
+        mat = getattr(part.visual, "material", None)
+        materials = getattr(mat, "materials", [mat])
+        names = [getattr(m, "name", None) for m in materials]
+        choices.update(n for n in names if n)
+        if name not in names:
+            continue
+        faces = part.faces
+        if len(names) > 1:
+            ids = getattr(part.visual, "face_materials", None)
+            if ids is None or len(ids) != len(faces):
+                raise ValueError("missing per-face material assignments")
+            faces = faces[np.isin(ids, [i for i, n in enumerate(names) if n == name])]
+        if len(faces):
+            mesh = trimesh.Trimesh(part.vertices, faces, process=False)
+            mesh.remove_unreferenced_vertices()
+            selected.add_geometry(mesh, transform=transform)
+    if not selected.geometry:
+        raise ValueError(f"no triangles with material {name!r}, available: {', '.join(sorted(choices)) or 'none'}")
+    return selected
+
+
+def load_panel_mesh(source, *, material=None):
     """Decode a file or place a scene's instances once for repeated panel_step calls.
 
-    Keep the original axes and units. Ray queries need neither materials nor
-    a topology weld. A supplied Trimesh is returned unchanged.
+    Keep the original axes and units. With no material filter, a supplied
+    Trimesh is returned unchanged. Otherwise select by exact material name.
     """
     import trimesh
     from .exterior import _scene_mesh
 
     if isinstance(source, (str, os.PathLike)):
-        source = trimesh.load_scene(source, process=False, skip_materials=True)
+        source = trimesh.load_scene(source, process=False, skip_materials=material is None)
+    if material is not None:
+        if isinstance(source, trimesh.Trimesh) and source.metadata.get("loadpath_material") == material:
+            return source
+        source = _material_scene(source, material)
     if isinstance(source, trimesh.Scene):
         source = _scene_mesh(source)
     if not isinstance(source, trimesh.Trimesh) or source.is_empty:
         raise ValueError("expected a triangle mesh")
+    if material is not None:
+        source.metadata["loadpath_material"] = material
     return source
 
 
@@ -61,6 +102,20 @@ def _heights(mesh, xy):
     z = np.empty(len(xy))
     z[ids] = hit[:, 2]
     return z
+
+
+def _check_coverage(mesh, x, y, material):
+    """Union projected triangles of either winding so overlaps cannot cancel."""
+    from .m3dcompat import cross_section
+
+    tri = mesh.triangles[:, :, :2].copy()
+    a, b, c = tri.transpose(1, 0, 2)
+    flip = (b[:, 0]-a[:, 0]) * (c[:, 1]-a[:, 1]) < (c[:, 0]-a[:, 0]) * (b[:, 1]-a[:, 1])
+    tri[flip] = tri[flip, ::-1]
+    window = cross_section([[(x[0], y[0]), (x[-1], y[0]), (x[-1], y[-1]), (x[0], y[-1])]])
+    gap = window - cross_section(tri)
+    if not gap.is_empty():
+        raise ValueError(f"material {material!r} leaves {gap.area():.6g} mm² uncovered in the window")
 
 
 def _layout(view, window, seams):
@@ -182,11 +237,12 @@ class _PanelMap:
         return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
-def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=()):
+def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None):
     """View from signed axis, window (lo, hi, lo, hi) on remaining XYZ axes in mm.
     Output stays in the source frame scaled to mm. Each (axis, mm) in seams
     requests a full join at that coordinate, for example [("x", 0)].
-    For multiple windows, pass the same load_panel_mesh(source) to each call.
+    For multiple windows, pass the same load_panel_mesh(source, material=...)
+    to each call. An explicit material must cover the entire window.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
@@ -208,8 +264,12 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
         mids = (t[:-1] + t[1:]) / 2
         if any(not np.any((mids > lo) & (mids < hi)) for lo, hi in zip(a, a[1:])):
             raise ValueError("each panel span needs validation rays; increase grid or separate the seams")
+    source = load_panel_mesh(source, material=material)
+    material = source.metadata.get("loadpath_material")
     mesh = _visible_mesh(source, scale, frame, x, y)
     loaded = time.perf_counter()
+    if material is not None:
+        _check_coverage(mesh, x, y, material)
     train = _grid(x, y)
     # Complete the half-step lattice. Centres alone can miss a feature
     # aligned with a fitting row but lying between two columns.
@@ -249,6 +309,8 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
                   window=list(window), scale=scale, grid=grid, tolerance=tolerance, fit=fit,
                   validation=check, quality=quality, seconds=float(times.sum()),
                   stages=dict(zip(("load", "sample", "fit", "exportAndCheck"), times.tolist())))
+    if material is not None:
+        report["material"] = material
     if joined:
         report["wholePanel"] = whole
         report["seams"] = [[str(axis), float(value)] for axis, value in seams]

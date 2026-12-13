@@ -52,6 +52,56 @@ def test_panel_mesh_reused_across_instances():
         np.testing.assert_allclose(mesh.bounds, scene.bounds)
 
 
+def test_panel_material_selection_preserves_instances_and_rejects_subgrid_gaps():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import panel, step
+
+    def layer(name, lo, hi, z):
+        box = trimesh.creation.box([hi-lo, 2, 1])
+        box.apply_translation([(lo+hi)/2, 0, z])
+        box.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(name=name))
+        return box
+
+    scene = trimesh.Scene()
+    scene.add_geometry(layer("paint", -1, 1, 0), geom_name="base")
+    scene.graph.update(frame_to="copy", geometry="base", translation=[4, 0, 0])
+    # Both sampling lattices miss the slot. Below it the paint is intact.
+    scene.add_geometry(layer("coat", -1, .004, 3))
+    scene.add_geometry(layer("coat", .005, 1, 3))
+    with TemporaryDirectory() as folder:
+        tmp_path = Path(folder)
+        path = tmp_path / "layers.glb"
+        scene.export(path)
+        paint = panel.load_panel_mesh(path, material="paint")
+        np.testing.assert_allclose(paint.bounds, [[-1, -1, -.5], [5, 1, .5]])
+        args = dict(view="+z", window=(-.9, .9, -.9, .9), tolerance=.01)
+        for source, height in [(path, 3.5), (paint, .5)]:
+            out = tmp_path / "panel.step"
+            r = panel.panel_step(source, out, **args)
+            assert r["ok"] and r.get("material") == ("paint" if source is paint else None)
+            p = panel._PanelMap(step.read_step(str(out)), *panel._layout("+z", args["window"], ()))
+            np.testing.assert_allclose(p.evaluate(np.zeros((1, 2)))[0][0], [0, 0, height], atol=1e-8)
+        with np.testing.assert_raises_regex(ValueError, "uncovered"):
+            panel.panel_step(path, tmp_path / "gap.step", material="coat", **args)
+    with np.testing.assert_raises_regex(ValueError, "coat, paint"):
+        panel.load_panel_mesh(scene, material="glass")
+    assert len(scene.geometry) == 3
+
+
+def test_panel_material_selection_per_face():
+    import trimesh
+    from loadpath.panel import load_panel_mesh
+
+    mesh = trimesh.creation.box()
+    mats = [trimesh.visual.material.PBRMaterial(name=n) for n in ("base", "cover")]
+    mesh.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.MultiMaterial(mats),
+                                               face_materials=np.arange(len(mesh.faces)) % 2)
+    selected = load_panel_mesh(mesh, material="cover")
+    np.testing.assert_allclose(selected.triangles, mesh.triangles[1::2])
+
+
 def _panel_sheet(x, z, rows, omit=()):
     import trimesh
 
