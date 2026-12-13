@@ -9,7 +9,7 @@ then builds a sparse surface that follows the mesh loosely:
 
 | step | module | what decides |
 |---|---|---|
-| symmetry | `symmetry.py` | mirror planes / axis accepted by a test against random planes, then held to one lump level: a mesh has one lump field, so every accepted symmetry, mirror or axis, competes in one F test against the best; mesh-vs-image mismatch / sqrt 2 is the lump size |
+| symmetry | `symmetry.py` | mirror planes / axis accepted by a test against random planes, then held to one lump level: a mesh has one lump field, so every accepted symmetry, mirror or axis, competes in one test (the worst ln scale against the mean of the others, spread from a block bootstrap, not an F test on a 1/e N_eff); a lone axis must keep its scale at every rotation angle; mesh-vs-image mismatch / sqrt 2 is the lump size |
 | lines | `featurelines.py` | crest lines above what lumps of that size produce; found lines guide the layout and stay smooth, marked lines (`--lines`) are held sharp |
 | families | `families.py` | plane / cylinder / revolution / freeform by BIC with the lumps' correlation length setting the sample count |
 | cage | `sparsecage.py` | eight star points (the fewest on a closed form), symmetric loops, density from the symmetric part of the misfit |
@@ -153,5 +153,11 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
 - Fixed 2026-12-13: a mesh is put in a canonical vertex and face order at intake (`resurface.canonical`), so two
   files of one mesh that differ only in order give the same seal and the same result (the character took a 10.7
   and an 8 mm seal and came out 0.60 and 0.32 mm from its skin before). Not yet re-run on that character.
+- Fixed 2026-12-13 (symmetry.py, Vizcom item 7): the one-lump-level test no longer uses an F test on a 1/e N_eff
+  against the minimum (it dropped the axis of a true revolution at pitch 1.5, seed 1; now 20 of 20 keep it at
+  pitch 1.0 and 1.5), and a lone axis must match its own scale at every turn (a twisted elliptic section, a 2-fold
+  turn matching at pi, was accepted at a third of its true mismatch). Open: planes of such a twisted form still
+  beat the random-plane null and are reported with their (large) noise; a mirror reads about 0.09 low in ln scale
+  against an axis, so the test cannot tell a 10% worse symmetry from a true one.
 - The bench's lump sizes are assumed, not measured on real generated meshes (none with a free licence and a
   known truth was at hand).

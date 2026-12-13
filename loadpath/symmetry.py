@@ -55,23 +55,49 @@ Method
   no lump (assumption, see the constant).
 - One noise level: a mesh has one lump field, so every true symmetry's
   mismatch measures the same sigma. Every candidate that beat its null and
-  the gate, mirror or axis, goes into one competition: the smallest scale
-  sets the floor and a candidate significantly worse is dropped (F test on
-  the variance ratio, both df the N_eff independent lump patches of the
-  best one's mismatch autocorrelation, Bonferroni over the candidates).
-  The x plane of the mouse (narrower at the front) is a near-symmetry 2x
-  worse than y; the remote's long axis (a 2-fold turn, not a revolution)
-  is 18x worse than its mirrors. The axis used to be compared only with
-  the mirrors a geometric test put through it, at an angle tolerance of
-  3 s / (L / 2) from the mirror's own scale: a generated character made
-  mirror-exact by its generator (mirror scale 0.044 mm, 0.04% of its size)
-  had its plane 0.57 deg off the axis fit against a 0.14 deg tolerance, so
-  nothing compared them and an axis 32x worse made the fit a spindle
-  (pikmin, 2026-12-12). ASSUMED: lumps are not made symmetric by the
-  generator about only some of a form's symmetries; where they are (a
-  mirror-exact generator and a true revolution) the axis is dropped, as
-  the test against its own planes already did: a symmetry missed, never a
-  false one imposed.
+  the gate, mirror or axis, goes into one competition: the worst ln scale
+  is tested against the mean ln scale of the others, one-sided, and dropped
+  when significantly larger (repeat on the rest). The spread comes from a
+  block bootstrap of ln scale over 16 compact surface patches (a patch is
+  several correlation lengths across, so the correlation of the lump field
+  is inside it); t quantile on the 15 df, Bonferroni over the candidates
+  left. Replaces an F test on the variance ratio with N_eff = area / (pi l^2),
+  l the 1/e lag of the autocorrelation: that count is quantised by the lag
+  bins (117 or 193 for one form), it ignores that the scale is a MAD (about
+  2.7x the variance of the sample variance), and a floor taken as the
+  minimum of m candidates is biased low by the selection (a normal-vote
+  mirror is picked for matching): a true revolution lost its axis at pitch
+  1.5, seed 1 (axis 0.532 against a floor of 0.396, p 1e-4). Checked
+  against truth: 24 lumped revolutions (test_symmetry's form, pitch 1.5),
+  D = ln s(axis at pi) - ln s(mirror through the axis): sd over seeds 0.071;
+  the block bootstrap's sd 0.057 (RMS over seeds; 0.053 to 0.058 for 8 to
+  128 blocks, so the block count is not a tuned number), a 20% underestimate
+  the t quantile on 15 df answers. 20 of 20 revolutions keep their axis alone
+  at pitch 1.0 and at 1.5 (19 of 20 at 1.5 before). The x plane of the mouse
+  (narrower at the front) is a near-symmetry 2x worse than y; the remote's
+  long axis (a 2-fold turn, not a revolution) is 18x worse than its mirrors.
+  An axis is compared with every mirror, not only those through it: a
+  generated character made mirror-exact by its generator (mirror scale 0.044
+  mm, 0.04% of its size) had its plane 0.57 deg off the axis fit against a
+  0.14 deg angle tolerance from the mirror's own scale, so nothing compared
+  them and an axis 32x worse made the fit a spindle (pikmin, 2026-12-12).
+  ASSUMED: lumps are not made symmetric by the generator about only some of
+  a form's symmetries; where they are (a mirror-exact generator and a true
+  revolution) the axis is dropped: a symmetry missed, never a false one
+  imposed. Limit, measured: the mismatch of a mirror is a little smaller
+  than 2 sigma^2 near its plane (the two lumps are correlated), so against
+  an axis the mirrors read about 0.09 low in ln scale; the test has that
+  much margin to spare against forms 2x or more worse, not against 10%.
+- A lone axis (no mirror to compete with) used to face only the random-line
+  null and the 2% gate, with noise read at pi alone: a twisted elliptic
+  section (a 2-fold turn matches at pi, 3 to 6x worse at other angles; no
+  mirror through the axis) was accepted at 0.37 mm "noise" for lumps of
+  0.4 mm that carried a 2 mm lobe. Now the axis's scale must agree at all
+  three rotation angles (`_turns_agree`: pairwise, larger against smaller
+  ln scale, block bootstrap spread of the smaller, Bonferroni over the pairs).
+  A revolution has one scale at every turn. Not fixed: the mirror planes through such
+  a twisted form still beat the random-plane null (every plane is a mirror
+  for a slab of z), reported with their true, large noise.
 - Axis noise: the mismatch at rotation by pi (the sides are as far apart as
   they can be, arc pi r, so the lumps are independent when pi r exceeds
   the lump correlation length); same factor sqrt(2).
@@ -375,28 +401,6 @@ def _summ(ctx, d, s):
     return rms, cov
 
 
-def _n_eff(ctx, d, n=2500):
-    """Independent lump patches on the surface: area / (pi l^2), l the lag where the autocorrelation of the
-    mismatch d (measured, at n samples) first falls below 1/e."""
-    i = np.arange(0, len(ctx.S), max(1, len(ctx.S) // n))[:n]
-    P, v = ctx.S[i], d[i]
-    v = v - v.mean()
-    rmax = 0.3 * ctx.L
-    D = cKDTree(P).sparse_distance_matrix(cKDTree(P), rmax, output_type="coo_matrix")
-    m = D.row < D.col
-    r, prod = D.data[m], v[D.row[m]] * v[D.col[m]]
-    edges = np.linspace(0, rmax, 31)
-    k = np.digitize(r, edges) - 1
-    c0 = (v ** 2).mean()
-    ell = rmax
-    for b in range(30):
-        sel = k == b
-        if sel.sum() > 30 and prod[sel].mean() / c0 < np.exp(-1):
-            ell = 0.5 * (edges[b] + edges[b + 1])
-            break
-    return float(max(1.0, ctx.area / (np.pi * ell ** 2)))
-
-
 def _null_mirror(ctx, n, rng):
     out = []
     for _ in range(n):
@@ -443,8 +447,9 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
         pt, a = _refine_axis(ctx, pt0, a0, idx=ctx.fit)
         sc, d_pi = _axis_stats(ctx, pt, a, fine=True)
         rms, cov = _summ(ctx, d_pi, _scale(d_pi))
-        if rms < MAX_MISMATCH * ctx.L:
-            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), d_pi))
+        turns = [d_pi] + [ctx.mismatch(_rodrigues(ctx.S, pt, a, t), True) for t in ROT_ANGLES[1:]]
+        if rms < MAX_MISMATCH * ctx.L and _turns_agree(ctx, turns):
+            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), turns))
 
     # ---- mirrors: (plane n, d, refined scale, mismatch, unrefined scale)
     cands = []
@@ -471,7 +476,7 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
             rms, cov = _summ(ctx, dm, s)
             if rms > MAX_MISMATCH * ctx.L:
                 continue
-            passed.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), dm))
+            passed.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), [dm]))
 
     found = _one_noise_level(ctx, passed)
     ax = next((z for z in found if z.kind == "axis"), None)
@@ -484,21 +489,99 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
     return found
 
 
+def _blocks(P, n_blocks):
+    """Index sets of a spatial partition of the sample points P into n_blocks compact patches (recursive
+    bisection at the median of the longest extent; deterministic)."""
+    parts = [np.arange(len(P))]
+    while len(parts) < n_blocks:
+        parts.sort(key=len)
+        i = parts.pop()
+        q = P[i]
+        o = np.argsort(q[:, int(np.argmax(np.ptp(q, axis=0)))], kind="stable")
+        h = len(o) // 2
+        parts += [i[o[:h]], i[o[h:]]]
+    return parts
+
+
+N_BLOCKS = 16        # patches of the block bootstrap; 8 to 128 gave the same sd (see "One noise level")
+N_BOOT = 100         # block resamples
+
+
+def _ln_stat_sd(ctx, fields, seed=0):
+    """(ln of the test scale of a candidate, its standard error) from the candidate's mismatch fields at
+    ctx.S (a mirror has one, an axis one per rotation angle; the scale is the largest, as in the accept
+    test). The standard error is the spread of ln scale over a block bootstrap: the patches of the surface
+    are resampled with replacement, so the spatial correlation of the lump field (a patch is several
+    correlation lengths across) is inside the patch and the variance of the scale comes out as it is, not
+    as a count of independent samples that has to be guessed from a correlation length."""
+    parts = _blocks(ctx.S, N_BLOCKS)
+    A = [[np.abs(f[i]) for i in parts] for f in fields]
+    x0 = np.log(max(_scale(f) for f in fields))
+    rng = np.random.default_rng(seed)
+    out = np.empty(N_BOOT)
+    for r in range(N_BOOT):
+        k = rng.integers(0, len(parts), len(parts))
+        out[r] = np.log(max(_scale(np.concatenate([a[j] for j in k])) for a in A))
+    return float(x0), float(out.std(ddof=1))
+
+
+def _turns_agree(ctx, fields):
+    """True when the mismatch scale of the axis is the same at every rotation angle in `fields` (the
+    mismatch at ctx.S after each turn of ROT_ANGLES). A revolution with lumps has one scale whatever the
+    angle (the lumps at two azimuths are independent once the chord is longer than their correlation
+    length), so the fields' ln scales agree up to the sampling spread; a form that is only a revolution
+    in a rough sense (an elliptic or lobed section, twisted: no mirror, a 2-fold turn that matches
+    perfectly at pi) has a scale that depends on the angle. Each pair is tested one-sided (the larger ln
+    scale against the smaller, t quantile on the block count, Bonferroni over the pairs) with the block
+    bootstrap spread of the smaller one (under the null they share it), taking the two as independent
+    (conservative). This is the mirror test's footing for a lone axis: the number it has to match is not
+    random lines but the axis's own scale at the other turns."""
+    parts = _blocks(ctx.S, N_BLOCKS)
+    A = [[np.abs(f[i]) for i in parts] for f in fields]
+    x = np.log([_scale(f) for f in fields])
+    rng = np.random.default_rng(0)
+    boot = np.empty((N_BOOT, len(fields)))
+    for r in range(N_BOOT):
+        k = rng.integers(0, len(parts), len(parts))
+        boot[r] = [np.log(_scale(np.concatenate([a[j] for j in k]))) for a in A]
+    sd = boot.std(axis=0, ddof=1)
+    n_pairs = len(fields) * (len(fields) - 1) // 2
+    for i in range(len(fields)):
+        for j in range(len(fields)):
+            if x[i] > x[j]:
+                se = np.sqrt(2.0) * sd[j]
+                if stats.t.sf((x[i] - x[j]) / max(se, 1e-9), N_BLOCKS - 1) < ALPHA / n_pairs:
+                    return False
+    return True
+
+
 def _one_noise_level(ctx, passed):
-    """The symmetries in `passed` ((Symmetry, mismatch at ctx.S)) that agree
-    with one lump level: the smallest scale is the floor, and one whose
-    scale is significantly larger is dropped (F test on the variance ratio,
-    Bonferroni over the candidates). Both degrees of freedom are the best
-    one's N_eff: under the null both mismatches are differences of the same
-    lump field, so they have its correlation length; a candidate's own
-    longer one (the form's asymmetry is broad) is evidence against it, not
-    fewer samples. See "One noise level" in the module docstring."""
+    """The symmetries in `passed` ((Symmetry, mismatch fields at ctx.S)) that
+    agree with one lump level. Every accepted symmetry measures the same
+    sigma, so ln scale of each is the same number up to the sampling
+    spread of the lump field. The worst candidate is tested against the mean
+    ln scale of the others (not the minimum: the floor of m candidates is
+    biased low by the selection, and a mirror found by a normal vote is
+    picked for matching), one-sided, with a t quantile on the block count
+    and Bonferroni over the candidates left. The standard error is the
+    others' (under the null the tested one has the same spread; its own is
+    inflated by the asymmetry that is the evidence against it) and takes
+    them as independent (conservative: they share the lump field, their
+    errors are positively correlated). Dropped, the test
+    repeats on the rest. See "One noise level" in the module docstring."""
     if len(passed) < 2:
         return [z for z, _ in passed]
-    best, d_best = min(passed, key=lambda c: c[0].scale)
-    neff = _n_eff(ctx, d_best)
-    return [z for z, _ in passed
-            if z.scale <= best.scale or stats.f.sf((z.scale / best.scale) ** 2, neff, neff) >= ALPHA / len(passed)]
+    live = [(z, *_ln_stat_sd(ctx, f)) for z, f in passed]
+    while len(live) > 1:
+        w = max(range(len(live)), key=lambda i: live[i][1])
+        rest = [c for i, c in enumerate(live) if i != w]
+        d = live[w][1] - np.mean([c[1] for c in rest])
+        se = np.sqrt(np.mean([c[2] ** 2 for c in rest]) * (1 + 1 / len(rest)))
+        p = float(stats.t.sf(d / max(se, 1e-9), N_BLOCKS - 1))
+        if p >= ALPHA / len(live):
+            break
+        live = rest
+    return [z for z, _, _ in live]
 
 
 # ---------------------------------------------------------------- spectrum
