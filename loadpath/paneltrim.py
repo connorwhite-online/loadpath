@@ -563,7 +563,7 @@ def _centre_angles(panel, surface, face):
     return _normal_error(panel, uv, d)
 
 
-def _regular_trim(face, reference_turns=None, *, nested_comb=False):
+def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None):
     from . import classa
 
     # Check every density, without computing dimensional curvature
@@ -574,7 +574,7 @@ def _regular_trim(face, reference_turns=None, *, nested_comb=False):
         # exactly twice as many points would shift the original lines.
         grids += (2 * (grids[-1] - 1) + 1,)
     for grid in grids:
-        metrics = classa._comb_metrics(face, grid, [face])
+        metrics = classa._comb_metrics(face, grid, [face], panel_loops=loops)
         if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
             return False
         if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:
@@ -590,12 +590,12 @@ def _refine_region(panel, surface, face, max_normal_deg=None):
     reference_turns = classa._comb_metrics(face, 72, [face])[0]["extrema"]
     for candidate in surfacing.scattered_refinements(panel.vertices, surface):
         try:
-            trim = surfacing.trim_panel(candidate, panel.faces)
+            trim, loops = surfacing._trim_panel_with_loops(candidate, panel.faces)
         except ValueError:
             continue
         if max_normal_deg is not None and _centre_angles(panel, candidate, trim).max() > max_normal_deg:
             continue
-        if _regular_trim(trim, reference_turns):
+        if _regular_trim(trim, reference_turns, loops=loops):
             return panel, candidate, trim
     return panel, surface, face
 
@@ -612,8 +612,8 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangl
         except ValueError:
             continue
         # A fold or pinched boundary is independent of the pole count.
-        face = surfacing.trim_panel(s, panel.faces)
-        if _regular_trim(face, nested_comb=nested_comb):
+        face, loops = surfacing._trim_panel_with_loops(s, panel.faces)
+        if _regular_trim(face, nested_comb=nested_comb, loops=loops):
             return panel, s, face
     raise ValueError("no regular face met both the RMS and curvature checks")
 

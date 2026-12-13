@@ -2407,6 +2407,11 @@ def trim_panel(panel, triangles):
     concavities and corner locations without interpolating a curve across
     a gap or pulling the surface back to noisy boundary heights.
     """
+    return _trim_panel_with_loops(panel, triangles)[0]
+
+
+def _trim_panel_with_loops(panel, triangles):
+    """Return the face and the exact straight-sided UV loops used to build it."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepLib import BRepLib
@@ -2430,7 +2435,7 @@ def trim_panel(panel, triangles):
         face.Reverse()
     if not BRepLib.BuildCurves3d_s(face) or not BRepCheck_Analyzer(face).IsValid():
         raise ValueError("invalid panel trim, check for intersecting outlines")
-    return face
+    return face, loops
 
 
 def fair_patch(x_range, z_range, pins, poles=(24, 24), fair=1e-3, soft=None, degree=3, slopes=None, pin_weight=1e4,

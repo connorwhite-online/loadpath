@@ -117,6 +117,8 @@ through a STEP round trip.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
+Candidate panel grid masks are checked against pointwise classification
+on notched and perforated sheets.
 """
 from __future__ import annotations
 
@@ -943,7 +945,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
     return _comb_metrics(shape, grid, faces, size)
 
 
-def _comb_metrics(shape, grid, faces, size=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -964,7 +966,12 @@ def _comb_metrics(shape, grid, faces, size=None):
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
-        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
+        if _uv_rectangle(f, u0, u1, v0, v1):
+            inside = np.ones(g * g, bool)
+        elif checks_only and panel_loops is not None and len(faces) == 1:
+            inside = _panel_inside(f, uv, us, vs, panel_loops)
+        else:
+            inside = _inside(f, uv)
         if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
             # A planar rim can be thinner than the pitch of the full
             # bounding-box grid. Its curvature is constant everywhere,
@@ -1183,13 +1190,43 @@ def _plane_grid(face, evaluator, us, vs):
     return None
 
 
+_UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
+
+
+def _panel_inside(face, uv, us, vs, loops):
+    """Classify runs of a candidate panel grid between straight UV edges.
+
+    A segment stays within its endpoint box. Mark every station in each
+    box and the stations bracketing it, even for a sub-grid hole. Ask
+    OpenCascade at every marked station and once per intervening run.
+    Only for the exact polygon used by trim_panel. Reopened STEP faces
+    and independent grades use the ordinary classifier.
+    """
+    near = np.zeros((len(us), len(vs)), bool)
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        lo = np.minimum(loop, other) - _UV_TOL
+        hi = np.maximum(loop, other) + _UV_TOL
+        left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
+        right = np.searchsorted(us, hi[:, 0], side="right") + 1
+        bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
+        top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+        for a, b, c, d in zip(left, right, bottom, top):
+            near[a:b, c:d] = True
+    query = near.copy()
+    query[:, 0] = True
+    query[:, 1:] |= near[:, :-1]
+    samples = _inside(face, uv[query.ravel()])
+    return samples[np.cumsum(query) - 1]
+
+
 def _inside(face, uv):
     """Which (u, v) lie on the face (inside its outline or on it), by
     OpenCascade's 2D classifier."""
     from OCP.IntTools import IntTools_FClass2d
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = IntTools_FClass2d(face, 1e-9)
+    c = IntTools_FClass2d(face, _UV_TOL)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)
