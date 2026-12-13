@@ -23,7 +23,7 @@ off no sheet.
 
 The mesh: the theme marched at `coarse` mm (`panelcar.theme_mesh`), then
 refined by longest-edge bisection (conforming, angles bounded: Rivara
-1984) to `fine` mm across each channel, grading back to `coarse` at half a
+1984) to `fine` mm across each channel, grading back to `coarse` at a
 millimetre per millimetre; every vertex put back on the theme, then moved
 in along its normal by the channels' depth, out by the fender line, and by
 `jitter` mm of white noise (the noise floor `subd.noise` reads).
@@ -42,7 +42,9 @@ import numpy as np
 from . import panelcar as pc
 
 SIZE = 1100.0                  # mm, the body's length: the panel car at a quarter (its CI test runs at --size 1100)
-FINE, COARSE, GRADE = 1.5, 5.0, 1.0     # edge lengths, mm: across a channel (the 2-4 mm grooves split, the wider gap), away from one; growth per mm
+# edge lengths, mm: across a channel (the 2-4 mm grooves split, the wider gap), away from one (the panel
+# test car's 40 mm at this quarter scale); growth per mm
+FINE, COARSE, GRADE = 1.5, 10.0, 1.0
 JITTER = 0.01                  # mm, white noise along the normal
 FENDER_Z, FENDER_TURN, FENDER_SPAN, FENDER_RADIUS = 760.0, 0.15, 160.0, 1.0   # panel-car mm; tan of the turn; mm, mm (absolute)
 X, Y, Z = np.eye(3)
@@ -315,7 +317,7 @@ def score(mesh, info, sheets, report):
                 fenderOnEdge=int((edge | ~kept)[on_fender].sum()), fenderVertices=int(on_fender.sum()))
 
 
-def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER, progress=print):
+def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER, progress=print, deadline=None):
     """The eval: the fused body written to `out`/car.ply, cut (`cut.cut`) and
     scored against the design (`score`), then `loadpath resurface --panels`'s
     path on it (the STEP, .json and zebra sheet in `out`): each shut line's
@@ -323,7 +325,9 @@ def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER,
     `<out>/summary.json`). `pass`: every designed panel found once and pure
     (95% of its sheet's area), nothing extra, the fading crease kept, the
     fender line on no sheet's edge, every face valid and every shut line
-    continuous. Run: `python -m loadpath.benchmarks.fusedcar [out]`."""
+    continuous. `deadline`: seconds for the panel path (its `--deadline`);
+    when it passes, the summary's `resurface` holds the error. Run:
+    `python -m loadpath.benchmarks.fusedcar [out [deadline]]`."""
     import json
     import os
     import time
@@ -346,7 +350,7 @@ def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER,
              cut={k: v for k, v in report.items() if k not in ("cuts", "areas")}, **sc)
     t = time.time()
     try:
-        r = resurface_panels(src, out=os.path.join(out, "car.step"), progress=progress)
+        r = resurface_panels(src, out=os.path.join(out, "car.step"), progress=progress, deadline=deadline)
         write_report(r, os.path.join(out, "car.step"))
         name = {f"car.{k}": row["panel"] for k, row in enumerate(sc["sheets"])}
         s["resurface"] = dict(
@@ -356,7 +360,7 @@ def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER,
                             G0=x["G0"], G1=x["G1"], continuous=x["continuous"]) for x in r["shutLines"]],
             classA={name.get(p["name"], p["name"]): p["quality"]["cls"] for p in r["panels"]})
         s["resurface"]["continuous"] = sum(x["continuous"] for x in s["resurface"]["shutLines"])
-    except (ValueError, RuntimeError) as e:
+    except (ValueError, RuntimeError, TimeoutError) as e:
         s["resurface"] = dict(error=f"{type(e).__name__}: {e}")
     s["seconds"]["resurface"] = round(time.time() - t, 1)
     rs = s["resurface"]
@@ -372,6 +376,7 @@ def evaluate(out="fusedcar", size=SIZE, fine=FINE, coarse=COARSE, jitter=JITTER,
 if __name__ == "__main__":
     import json
     import sys
-    summary = evaluate(sys.argv[1] if len(sys.argv) > 1 else "fusedcar")
+    summary = evaluate(sys.argv[1] if len(sys.argv) > 1 else "fusedcar",
+                       deadline=float(sys.argv[2]) if len(sys.argv) > 2 else None)
     print(json.dumps(summary, indent=1, default=float))
     sys.exit(0 if summary["pass"] else 1)

@@ -451,7 +451,7 @@ A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers
   - Tyres (A_Tyre_*) and a non-manifold rim (0_T1_RIM_0) counted in the skin's share. The wheel rules now read every seen sheet, a tyre round a rim's axis is a wheel's part, and the wheels' parts are out of the share.
 
 Not there:
-- Fused meshes. A car modelled as one welded skin, with grooves where its shut lines are, has no panels and is refused (exit 2). Cutting it at the grooves, or at the caller's `lines`/`view_lines`, is the next step.
+- Fused meshes with no groove that closes off a sheet (a box; a skin whose shut lines are only drawn) are refused (exit 2). One with grooves is cut first: below.
 - Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
 - Glass and the other parts are passed through, not surfaced. A panel modelled closed (both skins of a sheet) is a part.
 - Wiggle on doubly curved panels (above) is reported. Whether Class A should read it along the form's own flow is open.
@@ -462,6 +462,75 @@ Not there:
 - With no jump in the gap widths above their median, every matched pairing is bridged as a shut line: on a car whose pairings run on to 300 mm, a pairing that is not a shut line would be.
 - Welding by position (the GLB read) can join a near-duplicate vertex into an edge on three faces: the 10 mm panel car's trunk comes out `nonmanifold` that way (on the branch before this change too). The 20 mm car does not.
 - A seam is read from width alone: boundaries within the tolerance of each other. Two pieces of one node whose tessellations part by more than that read as a narrow gap, and enough of them would pull the natural break between gaps and steps down.
+
+### Fused bodies: cut at the grooves (2026-12-13)
+
+A generator hands a car over as one closed skin with its shut lines moulded in as shallow V or U channels.
+`read_pieces` now cuts a source that is one closed piece before classifying it (`loadpath/cut.py`; its docstring has
+the rules; the hook is one line at the end of `read_pieces`). What it cuts:
+
+- Grooves, read with a rolling ball. A ball dropped onto a vertex along the envelope's normal rests on the channel's
+  lips; the vertex's depth below it is the channel's. Balls double from twice the 5th-percentile edge to half the
+  body's smallest extent. A groove is a channel whose depth settles as the ball doubles and whose stretch below the
+  threshold keeps its width; a one-sided concave crease or a concave form tighter than the ball fails one or the other.
+  The depth must clear z × `subd.noise`, z = sqrt(2 ln N) for N vertices. No constant sets a depth or a width.
+- Only grooves that close off a sheet. A groove vertex is cut where sheets lie on both sides of it within the channel's
+  crossing (its width and walls, at the graph's 2/sqrt 3 excess over the geodesic). A groove that fades out, a pit or a
+  channel inside one panel is put back uncut.
+- Gap or split, per shut line, from its measured width w (lip to lip) against how well the mesh places its lips (h, the
+  run across the surface of the edges from a sheet's rim into the channel). w ≥ 3h: the floor and walls are removed
+  where the depth crosses the threshold, and the panels keep a gap of about w. Narrower: the channel is filled to the
+  resting ball and split down its centre line; the panels meet at a seam on the envelope.
+- Clean edges: each cut follows the zero set of a field interpolated along the crossing edges, and a crossing within a
+  quarter edge of a vertex moves onto it. Without that the car's cut edges ran down to 0.03 mm between points (median
+  0.38 against 1.5 mm edges): slivers made three sheets `unchartable`, and points that close hid the far side of every
+  gap over 4 mm from the panel path's gap search (203 candidates, none over 4 mm; with it 5175, 3-7 mm).
+- Drawn lines (`cut(V, F, lines=...)`, polylines on the surface, for the 3D Studio): split like a narrow groove, and
+  only where they close off a sheet with the grooves and the other lines.
+- Report per cut, on each piece's `extra["cut"]`: its panels, kind (groove or line), mode, width, depth, edges across.
+
+Measured on the fused car, `python -m loadpath.benchmarks.fusedcar` (`loadpath/benchmarks/fusedcar.py`): the panel car's
+theme at 1100 mm, closed underneath, 14 panels designed between 2-6 mm grooves (V2 belt, V3 cowl and front door, V4
+front bumper, U4 sill, U5 deck and middle door, V6 rear door, U6 rear bumper), a convex fender line (1 mm crease), and
+a V3 groove down the hood that fades out halfway. 138,827 vertices (1.5 mm across a channel, 10 mm elsewhere), 0.01 mm
+noise:
+- Cut: 14 of 14 panels. Each sheet is one designed panel to 99.94% of its area or better and covers 93-99% of it
+  (the rest is channel). All 34 designed adjacencies are cut. One more: hood | right front door, where the cowl, belt
+  and door lines meet at a point (kind `line`, width 0, a seam). The fading groove is 96% put back; no vertex of the
+  fender line is on a sheet's edge (0 of 1472).
+- Widths, read against designed: V2 2.00-2.07 (split), V3 2.50-2.67 (split), V4 3.80-3.99, U4 4.47-4.88, U5 6.25,
+  V6 6.25, U6 6.32-6.63 (all gaps). Depth (90th percentile) reads 0.6-0.9 of designed, the ball resting on the lips'
+  rounding; the belt between quarter and trunk reads 1.3-1.6, where it runs into the deck's concave turn.
+- Time: the cut is 46 s of the 47 s read (one core).
+- The panel path on the cut sheets (with 0fb90ef) did not finish in an hour: read 47 s, classify 5 s, alone fits
+  7 s, shut lines 0.2 s, then the theme fit was still running at 3,600 s, at up to 10 GB. With the gaps found, the 14
+  panels are one connected set, and `theme` fits it (whole, then a shut line at a time) at the finest span any one
+  panel needs alone: the hood's 8.0 mm, set by the fading groove it keeps (the next finest 14.4 mm). So this run
+  grades no shut line. That cost is `panels.py`'s, for its owner.
+- The panel path reads 13 of the 20 designed gaps and the 14 seams. It misses the rear bumper's (6.3-6.6 mm), the
+  rear doors' (6.25) and bumper | hood: `_gap_candidates` looks among the 16 nearest boundary segments, and at the
+  cut's 0.9 mm boundary spacing the far side of a gap over about 6 mm is not among them. Looking among 64, it reads
+  all 20 and 34 lines. A count of neighbours stands where the gap's width should set the reach: also for its owner.
+- The one run that finished came before the clean-edge fix (theme fit 218 s; few gaps seen, so small sets; three
+  sheets `unchartable`). Of its 14 lines, 10 were continuous: nine belt, cowl and front-door seams at G0 0, G1 0°,
+  and the left middle door line, read 0.30 mm wide against 6.25. Not continuous: quarter | trunk, a seam, G0 0.13 mm, G1 5.3°; front bumper | fender, gaps of 3.4 mm,
+  G0 0.31-0.49 mm, G1 7.7°; cabin | trunk, read 0.34 mm wide against the deck's 6.25, G0 0.35 mm, G1 11.3°.
+
+Not there:
+- A fused body open underneath (a generator that leaves the floor off) is one open piece, not one closed one: the hook
+  does not run. The ball also needs the body closed to have an outside.
+- The CLI reads no drawn lines yet: `read_pieces` cuts at grooves only. Drawn lines go through `cut` directly.
+- The cut report is on each piece but not in `resurface --panels`' JSON, which `panels.py` writes. Its docstring's
+  "Not built: a fused mesh ..." note predates this, and is its owner's to drop.
+- Widths are read at vertices, lip to lip from the rim vertices: within an edge of the groove's (above). The panel path
+  measures its own width across the gap that is cut.
+- A groove is read only where the mesh carries it: edges finer than the groove across, and deeper than z × noise. A
+  groove under that is no groove; a drawn line can stand in.
+- Grooves a few edges across are split, not gapped: the panels meet at a seam, and the panel path's seam rules apply.
+- The ladder runs to half the body's smallest extent: a wide, shallow concave form whose depth settles and which keeps
+  its width at a large ball reads as a groove.
+- Where channels meet, crumbs smaller than the widest crossing go to the nearest panel; three panels meeting at a point
+  can leave a seam a few edges long between two that were not designed to touch (hood | front door, above).
 
 ## Exit codes of `loadpath resurface`
 
