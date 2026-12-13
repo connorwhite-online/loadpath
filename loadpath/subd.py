@@ -544,8 +544,10 @@ def _instant_quads(mesh, kw):
     with tempfile.TemporaryDirectory() as td:
         src, dst = os.path.join(td, "in.obj"), os.path.join(td, "out.obj")
         with open(src, "w") as fh:
-            np.savetxt(fh, np.asarray(mesh.vertices, float), fmt="v %.6f %.6f %.6f")
-            np.savetxt(fh, np.asarray(mesh.faces, np.int64) + 1, fmt="f %d %d %d")
+            # one format call a block: the text np.savetxt writes, in a third of its time
+            V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64) + 1
+            fh.write(("v %.6f %.6f %.6f\n" * len(V)) % tuple(V.ravel().tolist()))
+            fh.write(("f %d %d %d\n" * len(F)) % tuple(F.ravel().tolist()))
         out = os.dup(1)
         null = os.open(os.devnull, os.O_WRONLY)
         os.dup2(null, 1)                      # Instant Meshes logs to stdout

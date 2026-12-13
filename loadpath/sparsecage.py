@@ -1695,9 +1695,9 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     pool = subd._samples(mesh, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
 
-    def lay(n):
+    def lay(n, tries=(1.0, 1.08, 0.93, 1.25, 1.5)):
         if plane is not None:
-            for f in (1.0, 1.08, 0.93, 1.25, 1.5):          # a hole the plane runs through closes at a nearby density
+            for f in tries:          # a hole the plane runs through closes at a nearby density
                 try:
                     return subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True)
                 except ValueError:
@@ -1726,7 +1726,7 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     last = None                     # (quads, error) of the lay before
     splits = 0
     for rnd in range(4):
-        c0, m0 = lay(n)
+        c0, m0 = lay(n) if rnd else lay(n, (1.0,))       # the first guess is only measured: not worth five lays
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
