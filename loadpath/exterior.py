@@ -153,7 +153,15 @@ def _weld(m):
     used[F] = True
     idx = np.nonzero(used)[0]
     v32 = np.ascontiguousarray(np.asarray(m.vertices, np.float32)[idx] + np.float32(0.0))   # -0 welds to +0
-    _, first, inv = np.unique(v32.view(np.dtype((np.void, 12))).ravel(), return_index=True, return_inverse=True)
+    # A numeric sort is much faster than comparing 12-byte records.
+    # Mix the three words into one, then check every assignment against
+    # the actual position. Any hash collision falls back to exact keys.
+    x, y, z = v32.view(np.uint32).T
+    key = (x.astype(np.uint64) << 32) | y
+    key ^= z.astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)
+    _, first, inv = np.unique(key, return_index=True, return_inverse=True)
+    if not np.array_equal(v32[first[inv]], v32):
+        _, first, inv = np.unique(v32.view(np.dtype((np.void, 12))).ravel(), return_index=True, return_inverse=True)
     order = np.argsort(first)                  # positions in the order they first appear
     rank = np.empty_like(order)
     rank[order] = np.arange(len(order))

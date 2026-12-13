@@ -824,6 +824,81 @@ fit time across the 34 cuts increased from 166 to 179 ms over seven
 warm trials, excluding selection, trimming and STEP. A fresh search can select
 different cuts.
 
+### Limiting error between vertices
+
+To enforce the same peak limit on the interiors and edges of the source
+triangles, add `--triangle-precision` in mm. It must be positive and below
+`--max-deviation`. The search also supports `--fill` with these limits.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --repeats 3
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --spline-normals
+```
+
+On the Carrera, the 2 mm vertex fit reached 2.142 mm on an edge of
+triangle 48535 in `boot.008_0`. With the extra check, the largest upper
+bound on STEP readback was 1.999946 mm. The same 34 faces passed A+
+individually and covered the same 52,372 triangles. Their area-weighted
+centre RMS fell from 0.475 to 0.473 mm.
+
+In Python, pass `triangle_precision` and `max_deviation` to
+`paneltrim.fit_panel_regions`. For `surfacing.fit_scattered_panel` also
+pass `triangles=mesh.faces`. The fit adds peak constraints at the worst
+points while keeping the original vertex RMS objective. The precision
+is reserved inside the peak limit. A fit whose bound cannot be resolved
+is rejected.
+
+`panelerror.triangle_peak(face, points, triangles, uv, precision)` compares
+each point on a source triangle with the spline at its linearly interpolated
+UV. It bounds the distance using second derivatives on the intersected
+knot spans and subdivides until the peak is bracketed to the requested
+precision. The calculation uses double precision. It assumes the trim
+matches the projection and measures corresponding points. Check trim
+topology and panel joins separately.
+
+The default `backoff` reduces smoothing across the panel. With
+`--peak-method project`, each worst point supplies a linear constraint
+on the pole heights. Project from the original fit every time the
+constraint set grows. Only the original vertex residuals enter the RMS.
+
+On the same 34 Carrera trims and pole counts with both methods enforcing
+the 2 mm triangle limit, 12 fits changed. Projection reduced curvature
+variation energy at grid 72 on all 12. The median reduction was 29.7%
+and median centre RMS increased by 9.4% on those faces. The other 22
+fits were unchanged. A fresh search with projection selected 30 trims
+and covered 70.26% of the paint and glazing. All 30 passed the comb
+check at grids 72 and 143 on STEP readback.
+
+For broader coverage, add `--detail-areas 25000 10000 4000 --max-normal-deg 10`
+to the triangle-limited command above, keeping the default backoff.
+The Carrera yielded 162 trims covering 88.80% of the selected paint and
+glass. All passed A+ individually and passed the comb at grid 143.
+Across 100,479 triangles the largest position bound was 1.999948 mm.
+At the centres, position RMS was 0.447 mm and the largest normal
+difference was 9.999°. The angle limit applies at centres only.
+
+In `trimmed.json`, each `trianglePeak` gives a measured `lower`, an
+`upper` bound and the source point and UV attaining the lower value.
+`triangle` indexes the patch and `sourceTriangle` indexes the original
+node, both from zero. The `validation` fields and colour maps still
+measure triangle centres.
+
+### Catching ripples between curvature samples
+
+Add `--nested-comb` to a `--wraps` run to check grid 143 during selection
+and again after STEP readback. In Python use
+`paneltrim.fit_panel_regions(..., nested_comb=True)`. Each direction
+retains the 72 original stations and inserts a midpoint in each of the
+71 gaps. A failed candidate leaves the other pole counts and trim
+proposals available. A failed readback stops the benchmark.
+
+In the 34-face triangle-limited run, one trim on `boot.008_0` had three
+significant curvature extrema at grid 143. Grids 72 and 216 both saw
+only two. The extra check kept 33 trims, replaced the remaining trim
+and reduced coverage from 70.12% to 70.04%. All 34 reopened faces
+passed at both 72 and 143. Sampling can still miss
+features between the finer stations.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

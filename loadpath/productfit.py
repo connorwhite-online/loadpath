@@ -14,6 +14,12 @@ import numpy as np
 from . import subd
 
 
+class _Crossing(ValueError):
+    def __init__(self, points):
+        self.points = points
+        super().__init__(f"{len(points)} triangles cross other walls after tessellation")
+
+
 def _layout(mesh, tol):
     if mesh.body_count > 1:
         from . import lathefit
@@ -68,8 +74,9 @@ def _measure(shape, patch, source, trial, tol, target, check, stages):
     # Very close webs can intersect between a patch's control rows,
     # or after a pair of independently fitted profiles move together.
     from .selfx import crossing_faces
-    if len(crossing_faces(surface.vertices, surface.faces, np.arange(len(surface.faces)))):
-        raise ValueError("fitted walls intersect after tessellation")
+    crossed = crossing_faces(surface.vertices, surface.faces, np.arange(len(surface.faces)))
+    if len(crossed):
+        raise _Crossing(surface.vertices[surface.faces[crossed]].mean(axis=1))
     stages["patches"] = round(time.perf_counter()-start, 3)
     start = time.perf_counter()
     x, _ = R.source_samples(source)
@@ -122,7 +129,24 @@ def recover(source, out, tolerance, target, check, progress):
             progress(f"{patch['layout']}: fitted in {stages['fit']} s")
         with TemporaryDirectory(dir=Path(out).parent if out else None) as tmp:
             trial = Path(tmp) / Path(out).name if out else None
-            r = _measure(shape, patch, source, trial, tol, target, check, stages)
+            try:
+                r = _measure(shape, patch, source, trial, tol, target, check, stages)
+            except _Crossing as error:
+                # The exporter can choose a different diagonal from
+                # the fit's conforming grid. Pin those local webs and
+                # subject the replacement to the full readback again.
+                if patch["layout"] != "housing" or "corners" not in patch:
+                    raise
+                from . import housingfit
+                if progress:
+                    progress(f"{error}, refitting the affected supports")
+                replacement = housingfit.recover(source, tol, crossings=error.points)
+                if replacement is None:
+                    raise
+                shape, patch = replacement
+                patch["crossingTrianglesRefitted"] = len(error.points)
+                stages["retry"] = round(time.perf_counter()-start-stages["fit"], 3)
+                r = _measure(shape, patch, source, trial, tol, target, check, stages)
             if trial:
                 trial.replace(out)
             r["step"] = str(out) if out else None

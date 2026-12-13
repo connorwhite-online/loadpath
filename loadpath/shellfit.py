@@ -1,10 +1,11 @@
 """Recover a rolled rectangular cover from a tessellated parting plane.
 
 Assumes a single convex roll section around a flat centre with the mould
-split parallel to XY, back facing +Z, straight-draw stepped pockets and optional chamfered obround
-tabs. Fit the roll to the front, never to the back of the pocket. Checked
-against a watertight enclosure and the Dream Recorder front, including its
-recess, stepped cable relief and raised tabs. The caller still measures the
+split parallel to a coordinate plane, straight-draw stepped pockets and
+optional chamfered obround tabs. Fit the roll to the front, never to
+the back of the pocket. Checked on an enclosure in all six coordinate
+orientations and the Dream Recorder front, including its recess, stepped
+cable relief and raised tabs. The caller still measures the
 written solid against the original triangles and grades its highlight lines.
 """
 import numpy as np
@@ -288,37 +289,77 @@ def _cover(V, F, deck, loops, front, tolerance):
     return S.sew_solid(faces, tol=1.e-6), dict(layout="rolled-cover", tabs=tabs, pocketFloors=len(pockets))
 
 
-def recover(mesh, tolerance):
-    """Fit an axis-aligned moulded cover. Decline unsupported layouts."""
-    V, F = np.asarray(mesh.vertices), np.asarray(mesh.faces)
-    if tolerance <= 0 or not len(F) or np.ptp(V[:, 2]) <= tolerance:
-        return None
-    z = V[:, 2]
-    flat = F[np.ptp(z[F], axis=1) == 0.]
-    if not len(flat):
-        return None
-    groups = z[flat[:, 0]]
-    extent = np.ptp(V[:, :2], axis=0)
-    heights, counts = np.unique(groups, return_counts=True)
-    for deck in heights[np.argsort(-counts)]:
-        if deck <= z.min() + tolerance:
+def _decks(V, F, tolerance):
+    """A deck spans the part in its own plane. Its signed projected
+    area selects the outward normal, even with a flipped sliver.
+    Only try frames supported by measured coplanar triangles.
+    """
+    from .exterior import _up_matrix
+
+    span = np.ptp(V, axis=0)
+    if span.min() <= tolerance:
+        return
+    for axis in np.argsort(span):
+        h = V[:, axis]
+        a = h[F[:, 0]]
+        flat = F[(a == h[F[:, 1]]) & (a == h[F[:, 2]])]
+        if not len(flat):
             continue
-        facets = flat[groups == deck]
-        bounds = V[facets.ravel(), :2]
-        if not np.allclose(np.ptp(bounds, axis=0), extent, rtol=0, atol=tolerance):
+        ij = [(axis + 1) % 3, (axis + 2) % 3]
+        # Compute all spans in one pass, including on staircase meshes
+        # with a different height at every ledge.
+        flat = flat[np.argsort(h[flat[:, 0]], kind="stable")]
+        levels, start, count = np.unique(h[flat[:, 0]], return_index=True, return_counts=True)
+        points = V[flat.ravel()]
+        extent = np.maximum.reduceat(points, 3*start) - np.minimum.reduceat(points, 3*start)
+        candidates = np.flatnonzero((count >= 2) & np.all(span[ij] - extent[:, ij] <= tolerance, axis=1))
+        for k in candidates[np.argsort(-count[candidates])]:
+            facets = flat[start[k]:start[k]+count[k]]
+            x, y = V[facets, ij[0]], V[facets, ij[1]]
+            area = ((x[:, 1]-x[:, 0])*(y[:, 2]-y[:, 0]) - (x[:, 2]-x[:, 0])*(y[:, 1]-y[:, 0])).sum()
+            if area == 0.:
+                continue
+            up = ("+" if area > 0 else "-") + "xyz"[axis]
+            frame = _up_matrix(up)[:3, :3]
+            yield facets, levels[k] * np.sign(area), frame
+
+
+def recover(mesh, tolerance):
+    """Fit a moulded cover and return the solid in the source frame."""
+    source, F = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    if not np.isfinite(tolerance) or tolerance <= 0 or not len(F):
+        return None
+    for facets, deck, frame in _decks(source, F, tolerance):
+        aligned = frame[2, 2] == 1.
+        V = source if aligned else source @ frame.T
+        z = V[:, 2]
+        if deck <= z.min() + tolerance:
             continue
         try:
             loops = _loops(facets)
+            if not loops:
+                continue
             rim = V[loops.pop(int(np.argmax([np.prod(np.ptp(V[k, :2], axis=0)) for k in loops])))]
             t = z[F]
             skin = F[(t.min(1) < deck) & (t.max(1) <= deck)]
             x, y = V[skin, 0], V[skin, 1]
             down = (x[:, 1]-x[:, 0])*(y[:, 2]-y[:, 0]) < (x[:, 2]-x[:, 0])*(y[:, 1]-y[:, 0])
             if not np.any(down):
-                return None
+                continue
             front = _roll(V[np.unique(skin[down])], rim, tolerance)
-            if front is not None:
-                return _cover(V, F, deck, loops, front, tolerance)
+            if front is None:
+                continue
+            fitted = _cover(V, F, deck, loops, front, tolerance)
+            if fitted is None:
+                continue
+            if aligned:
+                return fitted
+            from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+            from OCP.gp import gp_Trsf
+            shape, report = fitted
+            transform = gp_Trsf()
+            transform.SetValues(*np.column_stack((frame.T, np.zeros(3))).ravel())
+            return BRepBuilderAPI_Transform(shape, transform, True).Shape(), report
         except (ValueError, RuntimeError, np.linalg.LinAlgError):
-            return None
+            continue
     return None

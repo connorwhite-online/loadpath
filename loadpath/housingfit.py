@@ -5,7 +5,8 @@ source, checked for connectivity and bidirectional error. Each edge has
 one fitted midpoint on the source, shared even where a strip meets a
 three-sided corner. Fit adjacent triangles together where the patch is
 regular and does not straddle a design crease. Else use a triangular
-quadratic in tensor form with a single collapsed side. Only positions
+quadratic in tensor form with a single collapsed side. Planar corners
+with straight edges become exact trimmed planes. Only positions
 are shared. The usual STEP shape, topology and Class A checks still
 decide independently. Checked on a perforated solid and CAD housings.
 """
@@ -19,7 +20,7 @@ def _regions(mesh):
     return connected_component_labels(adj, node_count=len(mesh.faces))
 
 
-def _has_seats(mesh, labels, eps):
+def _seats(mesh, labels, eps):
     """CAD evidence for the automatic route: a flat seat around an
     aperture and a second, opposed parallel support. A coarse torus
     or a noisy scan can have many creases without either kind of seat.
@@ -34,7 +35,7 @@ def _has_seats(mesh, labels, eps):
     # least one interior rim has Euler <= 0, a disk has Euler 1.
     holes = 2 * vertices <= count + boundary
     if not holes.any():
-        return False
+        return None
     normal = np.zeros((len(count), 3))
     np.add.at(normal, labels, mesh.face_normals * mesh.area_faces[:, None])
     length = np.linalg.norm(normal, axis=1)
@@ -53,8 +54,8 @@ def _has_seats(mesh, labels, eps):
         parallel = np.linalg.norm(normal[flat] + normal[i], axis=1) * span <= eps
         separation = (centre[flat] - centre[i]) @ normal[i]
         if np.any(parallel & (separation < -eps)):
-            return True
-    return False
+            return flat, normal, centre
+    return None
 
 
 def _plate(mesh, labels, tolerance):
@@ -162,7 +163,7 @@ def _edges(source, layout, tolerance, blocked):
             return None
 
 
-def _pairs(source, q, labels, poles, tolerance, blocked):
+def _pairs(source, q, labels, poles, tolerance, blocked, flat):
     """A regular four-sided patch is eligible if its centre lies within
     the fitting tolerance and its diagonal belongs to one smooth region.
     Prefer rectangles (large ratio of projected area to side lengths)."""
@@ -193,7 +194,11 @@ def _pairs(source, q, labels, poles, tolerance, blocked):
     P[:, 1, 1] = 2*poles[cuts].mean(axis=1)-mid
     base = (mid+P[:, 1, 1])*.5
     centres, dist, _ = _nearest(source, base)
+    # Projecting each centre independently can pull it to a nearby
+    # upright. Across a planar support keep the bilinear centre.
     P[:, 1, 1] += 4*(centres-base)
+    on_plane = flat[adj[idx]].all(1)
+    P[on_plane, 1, 1] = mid[on_plane]
     du = np.diff(P, axis=1).reshape(len(idx), -1, 3)
     dv = np.diff(P, axis=2).reshape(len(idx), -1, 3)
     ok = _positive(du, dv, n) & (dist <= tolerance)
@@ -244,7 +249,7 @@ def _crossings(panels, steps):
     return np.unique(np.flatnonzero(keep)[crossing] // (steps*steps*2))
 
 
-def _fit(source, q, tags, tolerance):
+def _fit(source, q, tags, tolerance, flat, crossings=None):
     """Local regularity cannot detect one web reaching across a slot to
     another. Revert those faces to their measured support on both banks,
     then refit neighbours sharing the changed edges."""
@@ -257,11 +262,17 @@ def _fit(source, q, tags, tolerance):
     blocked = narrow.copy()
     around = q.face_adjacency
     blocked[around[narrow[around].any(1)]] = True
+    if crossings is not None:
+        # Use coordinates, not STEP indices. A reader may reorder the
+        # faces. Hold the one-ring on both banks of every crossing.
+        from .resurface import _nearest
+        affected = _nearest(q, crossings)[2]
+        blocked |= np.isin(q.faces, q.faces[affected]).any(axis=1)
     while True:
-        poles = _edges(source, q, tolerance, blocked)
+        poles = _edges(source, q, tolerance, blocked | flat)
         if poles is None:
             return None
-        paired, unused, ids = _pairs(source, q, tags, poles, tolerance, blocked)
+        paired, unused, ids = _pairs(source, q, tags, poles, tolerance, blocked, flat)
         if not len(paired):
             return None
         corners = _corners(q, unused, poles)
@@ -276,7 +287,35 @@ def _fit(source, q, tags, tolerance):
         blocked[failed] = True
 
 
-def recover(mesh, tolerance):
+def _solid(panels):
+    """Straight-sided planar corners have no physical pole. Trim a
+    plane there instead of collapsing one side of a rectangular patch,
+    which can fold triangles during STEP meshing on a thin wedge."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.Precision import Precision
+    from . import step, subd, surfacing
+
+    a, b, c = panels[:, 0, 0], panels[:, -1, 0], panels[:, -1, -1]
+    u, v = np.mgrid[0:1:4j, 0:1:4j]
+    # Degree-elevated controls of (1-v)((1-u)a+u b)+v c.
+    base = a[:, None, None] + u[..., None]*(b-a)[:, None, None]
+    expected = (1-v[..., None])*base + v[..., None]*c[:, None, None]
+    distance = np.linalg.norm(panels-expected, axis=3)
+    flat = np.max(distance, axis=(1, 2)) < Precision.Confusion_s()
+    faces = []
+    for p, planar in zip(panels, flat):
+        if planar:
+            poly = BRepBuilderAPI_MakePolygon()
+            for pt in (p[0, 0], p[-1, 0], p[-1, -1]):
+                poly.Add(step._pnt(pt))
+            poly.Close()
+            faces.append(BRepBuilderAPI_MakeFace(poly.Wire(), True).Face())
+        else:
+            faces.append(surfacing.Surface(p, 3, 3).face())
+    return surfacing.sew_solid(faces, tol=subd.SEW), int(flat.sum())
+
+
+def recover(mesh, tolerance, *, crossings=None):
     """A connected solid with through holes only. No hole filling or
     automatic union. Use when a conventional quad layout cannot close."""
     from . import subd
@@ -286,7 +325,8 @@ def recover(mesh, tolerance):
             or not np.isfinite(tolerance) or tolerance <= 0):
         return None
     labels = _regions(mesh)
-    if not _has_seats(mesh, labels, min(subd.SEW, tolerance)):
+    seats = _seats(mesh, labels, min(subd.SEW, tolerance))
+    if seats is None:
         return None
     plate = _plate(mesh, labels, tolerance)
     if plate is not None:
@@ -295,15 +335,18 @@ def recover(mesh, tolerance):
     if reduced is None:
         return None
     q, tags = reduced
-    fit = _fit(mesh, q, tags, tolerance)
+    # A collapse can land off the original supporting plane. Hold the
+    # shared straight edges only where every corner remains within budget.
+    support, normal, centre = seats
+    offsets = np.einsum("ijk,ik->ij", q.triangles-centre[tags, None], normal[tags])
+    flat = support[tags] & (np.abs(offsets).max(axis=1) <= tolerance)
+    fit = _fit(mesh, q, tags, tolerance, flat, crossings)
     if fit is None:
         return None
     panels, paired, held = fit
     # Degree-elevate both directions for the native bicubic B-spline writer.
     E = np.array([[1., 0., 0.], [1/3, 2/3, 0.], [0., 2/3, 1/3], [0., 0., 1.]])
     panels = np.einsum("ui,nijc,vj->nuvc", E, panels, E)
-    shape, free = subd.to_brep([("bspline", p, (1, 1)) for p in panels])
-    if free:
-        return None
-    return shape, dict(layout="housing", regions=int(labels.max()+1), paired=paired, held=held,
+    shape, planes = _solid(panels)
+    return shape, dict(layout="housing", regions=int(labels.max()+1), paired=paired, held=held, planes=planes,
                        corners=len(panels)-paired, openings=int(1-mesh.euler_number//2))

@@ -115,7 +115,10 @@ On B-spline faces we also probe knot spans missed by the uniform samples,
 checked on a localized tangent break with linear and nonlinear pcurves
 through a STEP round trip.
 A narrow diagonal trim checks that a grid of isolated points cannot be
-graded as a smooth set of sections.
+graded as a smooth set of sections. Open comb grids are checked against
+the same rows with a trimmed end, including turns at the angular limit.
+Candidate panel grid masks are checked against pointwise classification
+on notched and perforated sheets.
 """
 from __future__ import annotations
 
@@ -943,7 +946,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
     return _comb_metrics(shape, grid, faces, size)
 
 
-def _comb_metrics(shape, grid, faces, size=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -964,7 +967,12 @@ def _comb_metrics(shape, grid, faces, size=None):
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
-        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
+        if _uv_rectangle(f, u0, u1, v0, v1):
+            inside = np.ones(g * g, bool)
+        elif checks_only and panel_loops is not None and len(faces) == 1:
+            inside = _panel_inside(f, uv, us, vs, panel_loops)
+        else:
+            inside = _inside(f, uv)
         if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
             # A planar rim can be thinner than the pitch of the full
             # bounding-box grid. Its curvature is constant everywhere,
@@ -1021,29 +1029,18 @@ def _comb_metrics(shape, grid, faces, size=None):
                 if r_ > rate:
                     rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
                 cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
-            seg = SP * h
-            for r in range(g):
-                for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
-                    if len(idx) < 3:
-                        continue
-                    sections[tag] += 1
-                    kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
-                    tn = []
-                    if (kr.max() - kr.min()) * sr.sum() >= eps:
-                        tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
-                    lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                    if not loop and len(tn) > lim:
-                        tn = _turns_between_rests(kr, sr, tn, eps)
-                    count = len(tn)
-                    if (count - lim, count) > rep[:2]:
-                        j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                        rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
-                    if checks_only:
-                        continue
-                    kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
-                    sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
-                    amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
-                    infl_max = max(infl_max, int((sc & amp).sum()))
+            for r, loop, turns, inflections in _comb_sections(K, SP * h, closed, eps, checks_only):
+                sections[tag] += 1
+                infl_max = max(infl_max, inflections)
+                count = len(turns)
+                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                if (count - lim, count) > rep[:2]:
+                    # The middle turn in the original grid, including wrapped trims.
+                    marker = None
+                    if count:
+                        j = int(turns[count // 2])
+                        marker = r * g + j if tag == "v" else j * g + r
+                    rep = (count - lim, count, bool(loop), marker)
         excess, ext, loop, wig_at = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
@@ -1065,6 +1062,56 @@ def _closed(P, T, gap, bend):
     a, b = T[:, 0], T[:, -1]
     ang = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), _dot(a, b)))
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
+
+
+def _inflections(k, ds, eps):
+    """Count visible changes in curvature sign along the last axis."""
+    a, b = k[..., :-1], k[..., 1:]
+    changes = np.sign(a) * np.sign(b) < 0
+    visible = np.maximum(np.abs(a), np.abs(b)) * ds >= eps
+    return (changes & visible).sum(axis=-1)
+
+
+def _open_turns(k, ds, eps):
+    turns = _turns(k, ds, eps)
+    if len(turns) > EXTREMA_OPEN:
+        return _turns_between_rests(k, ds, turns, eps)
+    return turns
+
+
+def _comb_sections(K, seg, closed, eps, checks_only):
+    """Yield row, closure, original turn indices and inflections per usable stretch.
+
+    Complete open grids have one stretch per row. Batch the range test
+    and sign changes, retaining the same arclength walk for each turn.
+    Trim gaps, singular samples and loops still need individual indexing.
+    """
+    if not closed.any() and not np.isnan(K).any():
+        # In either direction reduce along contiguous rows, as when
+        # gathering each stretch by its sample indices.
+        K = np.ascontiguousarray(K)
+        ds = np.ascontiguousarray(seg[:, :-1])
+        active = np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+        if not checks_only:
+            inflections = _inflections(K, ds, eps)
+        for r, walk in enumerate(active):
+            turns = _open_turns(K[r], ds[r], eps) if walk else []
+            yield r, False, turns, 0 if checks_only else int(inflections[r])
+        return
+
+    for r, mask in enumerate(~np.isnan(K)):
+        for idx, loop in _stretches(mask, closed[r]):
+            if len(idx) < 3:
+                continue
+            k = K[r, idx]
+            ds = seg[r, idx if loop else idx[:-1]]
+            turns = []
+            if (k.max() - k.min()) * ds.sum() >= eps:
+                turns = _turns_closed(k, ds, eps) if loop else _open_turns(k, ds, eps)
+            infl = 0
+            if not checks_only:
+                infl = int(_inflections(np.r_[k, k[:1]] if loop else k, ds, eps))
+            yield r, loop, idx[turns], infl
 
 
 def _stretches(mask, closed):
@@ -1144,13 +1191,43 @@ def _plane_grid(face, evaluator, us, vs):
     return None
 
 
+_UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
+
+
+def _panel_inside(face, uv, us, vs, loops):
+    """Classify runs of a candidate panel grid between straight UV edges.
+
+    A segment stays within its endpoint box. Mark every station in each
+    box and the stations bracketing it, even for a sub-grid hole. Ask
+    OpenCascade at every marked station and once per intervening run.
+    Only for the exact polygon used by trim_panel. Reopened STEP faces
+    and independent grades use the ordinary classifier.
+    """
+    near = np.zeros((len(us), len(vs)), bool)
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        lo = np.minimum(loop, other) - _UV_TOL
+        hi = np.maximum(loop, other) + _UV_TOL
+        left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
+        right = np.searchsorted(us, hi[:, 0], side="right") + 1
+        bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
+        top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+        for a, b, c, d in zip(left, right, bottom, top):
+            near[a:b, c:d] = True
+    query = near.copy()
+    query[:, 0] = True
+    query[:, 1:] |= near[:, :-1]
+    samples = _inside(face, uv[query.ravel()])
+    return samples[np.cumsum(query) - 1]
+
+
 def _inside(face, uv):
     """Which (u, v) lie on the face (inside its outline or on it), by
     OpenCascade's 2D classifier."""
     from OCP.IntTools import IntTools_FClass2d
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = IntTools_FClass2d(face, 1e-9)
+    c = IntTools_FClass2d(face, _UV_TOL)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)

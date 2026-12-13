@@ -2076,7 +2076,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     raise ValueError("could not resolve max_deviation with this panel net")
 
 
-def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff"):
+def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
+                        triangles=None, triangle_precision=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -2089,6 +2090,9 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     'project' constrains individual heights in the fairing metric and
     reduces smoothing only if that correction consumes too much RMS.
     Check the resulting trim for ripple and between-sample error.
+    Supply triangles and triangle_precision together to bound the same
+    peak over the entire piecewise planar mesh. Only the peak constraints
+    use new samples. The RMS budget still applies to input vertices.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     from scipy.linalg import eigh
@@ -2101,6 +2105,10 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     if peak_method not in ("backoff", "project"):
         raise ValueError("peak_method must be 'backoff' or 'project'")
     _check_peak(max_deviation)
+    if triangles is not None or triangle_precision is not None:
+        from . import panelerror
+        panelerror._check_precision(triangle_precision, max_deviation)
+        triangles = panelerror._indices(triangles, len(P))
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0 or min(nu, nv) < 6:
         raise ValueError("fit_scattered_panel needs a positive RMS budget and at least six poles per direction")
     centre = P.mean(axis=0)
@@ -2190,8 +2198,14 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     X = x.min() + sx * _greville(nu, 5)
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
-    if (max_deviation is not None and peak_method == "project"
-            and np.max(np.abs(evaluate(heights) - z)) > max_deviation):
+    mesh = None
+    if triangles is not None:
+        mesh = panelerror._MeshPeak(np.column_stack((u, v)), z, triangles, (nu, nv),
+                                    max_deviation, triangle_precision)
+    limit = mesh.target if mesh is not None else max_deviation
+    if (limit is not None and peak_method == "project"
+            and (np.max(np.abs(evaluate(heights) - z)) > limit
+                 or (mesh is not None and mesh.add_violation(heights)))):
         # On a thin trim, cancellation in 1 - e can leave a negative
         # sample eigenvalue. Shift the lower projection weight past this
         # roundoff before taking the inverse square root of the metric.
@@ -2215,7 +2229,10 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
             if metric.min() <= 0:
                 raise ValueError("cannot resolve a positive metric for max_deviation")
             modes = Q * np.sqrt((1 - weight) / metric)
-            candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
+            if mesh is not None:
+                candidate, rms = mesh.project(solve(weight), evaluate, row, modes)
+            else:
+                candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
             if rms <= rms_tolerance:
                 t, heights = weight, candidate
             return rms - rms_tolerance
@@ -2224,6 +2241,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
             if constrained(np.log(lower)) > 0:
                 raise ValueError("could not meet both max_deviation and RMS with this panel net")
             brentq(constrained, np.log(lower), np.log(upper))
+    elif mesh is not None and peak_method == "backoff":
+        t, heights = mesh.backoff(solve, t, floor, evaluate, heights)
     elif max_deviation is not None and peak_method == "backoff":
         # Keep the weight of the actual peak-limited fit for subsequent refinement.
         t, heights = _limit_peak(lambda w: (max(w, floor), solve(max(w, floor))), t, (t, heights),
@@ -2235,6 +2254,13 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     # lengths, and the dimensional penalty instead of the balanced one.
     penalty = scale * t / (1 - t) if 1 - t > floor else None
     s._scattered = centre, axes, X[0], Y[0], sx, sy, penalty
+    if triangles is not None:
+        # Translating the poles back to world coordinates can lose more
+        # than the available headroom on a small, far-off-origin panel.
+        check = panelerror.triangle_peak(s.face(), P, triangles, s.sample_uv, triangle_precision/2)
+        if check["upper"] > max_deviation:
+            raise ValueError("world-space panel exceeds max_deviation")
+        s._peak_triangles = triangles.copy(), triangle_precision
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
@@ -2252,6 +2278,7 @@ def scattered_refinements(points, base):
     Halve the original jerk penalty to allow a closer fit. Try the whole
     move, then halve it back towards the original until the improvement
     is lost to roundoff. No candidate may increase the actual vertex RMS.
+    Recheck the full triangle constraint if the base supplied one.
 
     Trim and grade each candidate before accepting it. The stronger pull
     towards isolated samples can introduce a ripple. Keep base if none
@@ -2312,7 +2339,18 @@ def scattered_refinements(points, base):
             candidate = Surface(base.poles + (step*move).reshape(nu, nv, 1) * axes[2], 5, 5)
             candidate.sample_uv = uv.copy()
             candidate.fit = dict(base.fit, maxDeviation=high, meanDeviation=float(d.mean()), rmsDeviation=error)
-            yield candidate
+            if hasattr(base, "_peak_triangles"):
+                from .panelerror import triangle_peak
+                triangles, precision = base._peak_triangles
+                try:
+                    check = triangle_peak(candidate.face(), P, triangles, uv, precision/2)
+                except ValueError:
+                    # An unresolved bound disqualifies only this trial.
+                    check = None
+                if check is not None and check["upper"] <= base.fit["maxDeviationLimit"] - precision/2:
+                    yield candidate
+            else:
+                yield candidate
         step *= .5
 
 
@@ -2369,6 +2407,11 @@ def trim_panel(panel, triangles):
     concavities and corner locations without interpolating a curve across
     a gap or pulling the surface back to noisy boundary heights.
     """
+    return _trim_panel_with_loops(panel, triangles)[0]
+
+
+def _trim_panel_with_loops(panel, triangles):
+    """Return the face and the exact straight-sided UV loops used to build it."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.BRepLib import BRepLib
@@ -2392,7 +2435,7 @@ def trim_panel(panel, triangles):
         face.Reverse()
     if not BRepLib.BuildCurves3d_s(face) or not BRepCheck_Analyzer(face).IsValid():
         raise ValueError("invalid panel trim, check for intersecting outlines")
-    return face
+    return face, loops
 
 
 def fair_patch(x_range, z_range, pins, poles=(24, 24), fair=1e-3, soft=None, degree=3, slopes=None, pin_weight=1e4,
