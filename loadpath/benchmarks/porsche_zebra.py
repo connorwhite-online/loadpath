@@ -7,6 +7,8 @@ Use --regions on both commands to compare the larger paint and glazing set.
 Add --deviation here to map the absolute error at source triangle centres.
 With --bands the scale follows the vertex RMS budget across runs, checked
 at the band boundaries and on 52,223 Porsche triangles.
+Add --spline-normals for a separate set of comparisons using the STEP
+derivatives at the interpolated UV of every visible fitted sample.
 The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
@@ -130,7 +132,53 @@ def _match(vertices, faces, panel, node):
     return np.asarray(ids), mapped[ids]
 
 
-def _car(scene, out, report=None):
+class _SplineNormals:
+    """Keep the STEP evaluator and UVs of each block of replacement
+    vertices. Original triangles still use their own shading normals.
+    Tested on a quadratic whose corner normals miss an interior tilt."""
+
+    def __init__(self):
+        self.starts, self.patches = [], []
+
+    def add(self, start, face, uv, sign):
+        self.starts.append(start)
+        self.patches.append((classa._face_eval(face), uv, sign))
+
+    def evaluate(self, triangles, a, b, interpolated):
+        """At each ray hit a, b are barycentric weights for vertices 1, 2.
+        The triangles give visibility and the spline gives the normal."""
+        result = interpolated.copy()
+        block = np.searchsorted(self.starts, triangles[:, 0], side="right") - 1
+        for k in np.unique(block):
+            if k < 0:
+                continue
+            live = np.flatnonzero(block == k)
+            ev, uv, sign = self.patches[k]
+            i, j, last = (triangles[live] - self.starts[k]).T
+            s, t = a[live], b[live]
+            params = (1-s-t) * uv[i] + s * uv[j] + t * uv[last]
+            d = ev.derivs(params, order=1)
+            result[live] = sign * _unit(np.cross(d[1, 0], d[0, 1]))
+        return result
+
+    def measure(self, mesh):
+        """Area-weighted normal error of vertex interpolation, in degrees,
+        at all fitted triangle centres on the display mesh."""
+        xyz, n, triangles = mesh
+        f = triangles[triangles[:, 0] >= self.starts[0]]
+        weights = trimesh.triangles.area(xyz[f])
+        mid = np.full((len(f), 1), 1/3)
+        approx = _unit(n[f].mean(axis=1))
+        exact = self.evaluate(f, mid, mid, approx)
+        angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(exact, approx), axis=1),
+                                      (exact * approx).sum(axis=1)))
+        order = np.argsort(angle)
+        p99 = np.searchsorted(np.cumsum(weights[order]), .99 * weights.sum())
+        return dict(samples=len(f), rmsDeg=float(np.sqrt(np.average(angle**2, weights=weights))),
+                    p99Deg=float(angle[order[p99]]), maxDeg=float(angle.max()))
+
+
+def _car(scene, out, report=None, spline=None):
 
     # Honour node transforms and the GLB's original shading normals.
     vertices, normals, triangles, materials = [], [], [], []
@@ -168,9 +216,10 @@ def _car(scene, out, report=None):
         fitted_faces[ids] = mapped + offset
         vertices.append(xyz)
         # Keep the outward side lit even if STEP parameter axes are reversed.
-        if (normal * panel.vertex_normals).sum() < 0:
-            normal = -normal
-        normals.append(normal)
+        sign = -1 if (normal * panel.vertex_normals).sum() < 0 else 1
+        if spline is not None:
+            spline.add(offset, face, uv, sign)
+        normals.append(sign * normal)
         offset += len(xyz)
         mat[ids] = "paint"  # the same striped finish on glass in both views
     weights = trimesh.triangles.area(v[f[claimed]])
@@ -210,7 +259,7 @@ def _studio(ray, n, mat):
     return colors
 
 
-def _render(mesh, materials, source, direction, width, colours=None):
+def _render(mesh, materials, source, direction, width, colours=None, spline=None):
     from embreex import mesh_construction, rtcore_scene
     from PIL import Image
 
@@ -246,6 +295,8 @@ def _render(mesh, materials, source, direction, width, colours=None):
             i, j, k = faces[p].T
             n = _unit(normals[i]*(1-a-b) + normals[j]*a + normals[k]*b)
             if colours is None:
+                if spline is not None:
+                    n = spline.evaluate(faces[p], a, b, n)
                 rgb[hit] = _studio(ray[hit], n, materials[p])
             else:
                 grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
@@ -327,15 +378,22 @@ def main():
     parser.add_argument("out", type=Path, help="output directory from porsche_vertices")
     parser.add_argument("--width", type=int, default=1600)
     parser.add_argument("--regions", action="store_true", help="read a porsche_vertices --regions run")
-    parser.add_argument("--deviation", action="store_true", help="render source triangle centre errors instead of stripes")
     parser.add_argument("--bands", action="store_true", help="use fixed bands relative to the vertex RMS budget")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--deviation", action="store_true", help="render source triangle centre errors instead of stripes")
+    mode.add_argument("--spline-normals", action="store_true", help="evaluate STEP normals at visible fitted samples")
     args = parser.parse_args()
     if args.bands and not args.deviation:
         parser.error("--bands requires --deviation")
     if args.deviation and not args.regions:
         parser.error("--deviation requires --regions")
     report = json.loads((args.out / "trimmed.json").read_text()) if args.regions else None
-    source, fair, materials, errors = _car(trimesh.load_scene(args.model, process=False), args.out, report)
+    spline = _SplineNormals() if args.spline_normals else None
+    source, fair, materials, errors = _car(trimesh.load_scene(args.model, process=False), args.out, report, spline)
+    if spline is not None:
+        metrics = spline.measure(fair)
+        print("Vertex normal interpolation error at triangle centres", metrics)
+        (args.out / "normals.json").write_text(json.dumps(metrics, indent=2, allow_nan=False) + "\n")
     width = args.width
     font = ImageFont.truetype(font_manager.findfont("DejaVu Sans Mono"), round(.013*width))
     title = ImageFont.truetype(font_manager.findfont("DejaVu Sans:bold"), round(.024*width))
@@ -353,17 +411,21 @@ def main():
             continue
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
         for index, mesh in enumerate([source, fair]):
-            pic = _render(mesh, materials, source[0], direction, 2*width)
+            pic = _render(mesh, materials, source[0], direction, 2*width, spline=spline if index else None)
             pic = pic.resize((width, pair.height//2), Image.Resampling.LANCZOS)
             draw = ImageDraw.Draw(pic)
             label = caption if index else "SOURCE MESH"
             draw.text((width*.05, width*.04), "911 Carrera 4S", font=title, fill="#e6f0f5", anchor="lm")
             draw.text((width*.95, width*.04), label, font=font, fill="#a0d8e2", anchor="rm")
             if index:
+                if spline is not None:
+                    draw.text((width*.05, pic.height-width*.022), "STEP NORMALS AT VISIBLE SAMPLES",
+                              font=font, fill="#90a5b6", anchor="lm")
                 draw.text((width*.95, pic.height-width*.022), "MODEL BY KAROL MIKLAS   /   CC BY-SA 4.0",
                           font=font, fill="#90a5b6", anchor="rm")
             pair.paste(pic, (0, index*pic.height))
-        pair.save(args.out / f"{view}-pair.png")
+        suffix = "spline" if spline is not None else "pair"
+        pair.save(args.out / f"{view}-{suffix}.png")
 
 
 if __name__ == "__main__":

@@ -515,6 +515,19 @@ It compares the source with the fitted patches in front, rear and side
 views under the same lights. It checks the source triangle assignments
 and covered area before rendering, leaving all other triangles unchanged.
 
+Add `--spline-normals` to the renderer to get `front-spline.png`,
+`rear-spline.png` and `side-spline.png`. The triangles still determine
+visibility. Each fitted hit interpolates the parameter coordinates
+within that triangle and uses the two STEP partial derivatives there
+to compute the reflection. This keeps a coarse triangle from hiding a
+change of slope. The source view and unfitted parts keep their shading.
+
+`normals.json` compares the default interpolated vertex normals with
+these STEP normals at the fitted triangle centres. On the 30-face
+`--wraps` run, interpolation differed by 0.053° RMS, 0.192° at p99 and
+0.655° at worst, weighted by triangle area on the display mesh. These
+angles measure the rendering approximation. The STEP grade is unchanged.
+
 To locate the errors, rerun the renderer with `--regions --deviation`.
 It writes `front-deviation.png`, `rear-deviation.png` and
 `side-deviation.png` without overwriting the zebra pairs. Grey shows

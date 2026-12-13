@@ -37,6 +37,26 @@ def test_porsche_deviation_bands_keep_the_same_scale_across_runs():
     np.testing.assert_array_equal(scaled, colours)
 
 
+def test_porsche_spline_normals_evaluate_the_visible_side_at_interpolated_uv():
+    """The normal of z=4u(1-u)v is parallel to [-4(1-2u)v, -4u(1-u), 1]."""
+    from loadpath.benchmarks.porsche_zebra import _SplineNormals
+    from loadpath.surfacing import Surface
+
+    poles = np.array([[[u/2, v, 2*v if u == 1 else 0] for v in range(2)] for u in range(3)])
+    face = Surface(poles, udeg=2, vdeg=1).face()
+    uv = np.array([[0., 0.], [1., 0.], [1., 1.]])
+    spline = _SplineNormals()
+    spline.add(3, face, uv, 1)
+    spline.add(6, face, uv, -1)
+    # The original mesh and two fitted blocks are interleaved in hit order.
+    triangles = np.array([[6, 7, 8], [0, 1, 2], [3, 4, 5]])
+    original = np.array([[0., 1., 0.]] * 3)
+    result = spline.evaluate(triangles, np.full((3, 1), .25), np.full((3, 1), .5), original)
+    expected = np.array([1., -.75, 1.])  # u=.75 and v=.5
+    expected /= np.linalg.norm(expected)
+    np.testing.assert_allclose(result, [-expected, original[1], expected], atol=1e-12)
+
+
 def test_draco_glb_instances_keep_their_transforms():
     """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
     from pathlib import Path
