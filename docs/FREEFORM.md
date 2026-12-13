@@ -133,6 +133,27 @@ fell by 63–91% per panel. Only the hood passed the dense check.
 Times in the JSON are medians of seven warm calls per panel, excluding
 file I/O, sampling and rendering.
 
+The zebra renders use `surfacequality.zebra_surface(surface, camera)`.
+It computes normals from the surface derivatives at the tessellation
+vertices, then interpolates them for the reflection calculation.
+
+Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
+The benchmark splits each panel down the middle and fits each half
+independently using a 9 × 17 training grid, 9 × 12 poles and the specified
+RMS budget before matching. These are test seams inside the four crops.
+Each run starts from the same fits, times `match_all` including its
+in-memory checks, then grades the reopened STEP at 64 edge samples and a
+36 × 36 face grid. The chart shows the centre section. The reported
+comb angle is the worst sampled anywhere along the seam.
+
+| Match | Reopened grade | Worst comb kink | Withheld RMS (mm) | Largest measured move (mm) |
+|---|---|---:|---:|---:|
+| G2 | 4/4 A | 59.58° | 0.228 | 0.143 |
+| [C3](SURFACE-EDIT.md#c3-on-aligned-patch-grids) | 4/4 A+ | < 0.0001° | 0.228 | 0.343 |
+
+These results use the default 0.25 mm budget. RMS pools the 3,200
+withheld points. Both methods reached a maximum error of 1.017 mm.
+
 ## From a document
 
 An agent that writes JSON, not Python, gives the same steps as a document

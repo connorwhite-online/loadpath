@@ -128,6 +128,40 @@ def test_nonfinite_seam_cannot_pass():
         C.check(shape, target="A+")
 
 
+def test_tangent_break_between_regular_samples():
+    # The middle basis function vanishes outside (.48, .52), between
+    # 6/13 and 7/13. At .5 its value is 2/3, so dz/dy = 3 * .02 * 2/3.
+    from OCP.gp import gp_Pnt
+    a = _graph(lambda x, y: 0., 0, 1, -1, 0)
+    b = _graph(lambda x, y: 0., 0, 1, 0, 1)
+    for u in (.48, .49, .5, .51, .52):
+        b.geom.InsertUKnot(u, 1, 1e-10)
+    p = b.geom.Pole(5, 2)
+    b.geom.SetPole(5, 2, gp_Pnt(p.X(), p.Y(), .02))
+    for panels in ([a, b], [b, a]):
+        sh = _shell(panels)
+        report = C.check(sh)
+        assert not report["pass"] and report["counts"]["fail"]["G1"] == 1, report
+        worst = report["worst"]["G1"]
+        assert abs(worst["value"] - np.degrees(np.arctan(.04))) < 1e-9, worst
+        assert worst["point"] == [.5, 0., 0.]
+        row, = C.edge_metrics(sh)[0]
+        np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13) / 13)
+
+    # An invalid extra probe still belongs to this edge.
+    from unittest.mock import patch
+    local = C.local
+
+    def invalid_probe(*args):
+        values = local(*args)
+        values["k3"][-1] = np.nan
+        return values
+
+    with patch.object(C, "local", invalid_probe), np.testing.assert_raises_regex(
+            ValueError, f"Non-finite G3 at edge {row['edge']}"):
+        C.edge_metrics(sh)
+
+
 def test_tangent_angle_is_read_back():
     th = np.radians(7.0)
     a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
@@ -519,6 +553,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span,
+         test_tangent_break_between_regular_samples,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,

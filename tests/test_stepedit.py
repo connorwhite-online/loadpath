@@ -260,6 +260,26 @@ def test_a_side_with_two_neighbours_and_a_wrong_edge_are_refused_plainly():
         raise AssertionError("G3 should be refused")
 
 
+def test_c3_repairs_a_comb_break_after_roundtrip():
+    # z is zero to second order on both sides. The second patch has a
+    # cubic departure. Its seam passes G2 but breaks the A+ comb.
+    a, b = _plane(-10, 0), _plane(0, 10)
+    P = b.poles.copy()
+    P[-1, :, 2] = .05
+    src = _file("comb.step", a, b.with_poles(P))
+    out = os.path.join(TMP, "comb-out.step")
+    first = int(_poles(src, 0)[0, 0, 0] > -5)
+    code, r = _cli("surface-edit", "match-all", src, "--faces", f"{first};{1-first}",
+                   "--continuity", "C3", "--class", "A+", "--out", out)
+    assert code == 0 and r["file"]["valid"] and r["ok"], r
+    assert r["gate"]["before"]["class"] == "A" and r["gate"]["after"]["class"] == "A+"
+    join = r["gate"]["touched"][0]
+    assert join["before"]["combKink"] > 1 and join["after"]["combKink"] < 1e-5
+    assert join["after"]["G3"] < 1e-10
+    report = classa.check_file(out, target="A+", samples=64, grid=36)
+    assert report["pass"] and report["counts"]["graded"] == 1
+
+
 def test_match_all_grid_and_a_turned_grid_is_refused():
     a, b = _plane(-10, 0), _plane(0, 10, 2.0)
     src = _file("grid.step", a, b)

@@ -489,16 +489,19 @@ def _gate_summary(rep):
             "graded": rep["counts"]["graded"], "creases": rep["counts"]["creases"], "openEdges": rep["counts"]["openEdges"]}
 
 
+_JOIN_METRICS = ("G0", "G1", "G2", "stripeKink", "G3", "combKink")
+
+
 def _pairs(rep, faces):
-    """Worst G0 / G1 / G2 / stripe kink per neighbour face of `faces`."""
+    """Worst geometric and highlight breaks per neighbour face of `faces`."""
     out = {}
     for r in rep.get("edges", ()):
         a, b = r["faces"]
         for f, o in ((a, b), (b, a)):
             if f in faces:
-                q = out.setdefault((f, o), {"edges": [], "G0": 0.0, "G1": 0.0, "G2": 0.0, "stripeKink": 0.0})
+                q = out.setdefault((f, o), {"edges": [], **dict.fromkeys(_JOIN_METRICS, 0.0)})
                 q["edges"].append(r["edge"])
-                for k in ("G0", "G1", "G2", "stripeKink"):
+                for k in _JOIN_METRICS:
                     q[k] = max(q[k], r[k])
     return out
 
@@ -512,8 +515,8 @@ def _gate(before, after, touched, fmap):
         o2 = o if fmap is None else fmap[o]
         a = na.get((inv[f], o2))
         rows.append({"face": f, "neighbour": o, "edges": q["edges"],
-                     "before": {k: q[k] for k in ("G0", "G1", "G2", "stripeKink")},
-                     "after": None if a is None else {k: a[k] for k in ("G0", "G1", "G2", "stripeKink")},
+                     "before": {k: q[k] for k in _JOIN_METRICS},
+                     "after": None if a is None else {k: a[k] for k in _JOIN_METRICS},
                      "afterEdges": None if a is None else a["edges"]})
     rows.sort(key=lambda r: -(r["after"] or r["before"])["G1"])
     fails = [x for x in after["failures"] if set(x.get("faces", [x.get("face")])) & set(inv.values())]

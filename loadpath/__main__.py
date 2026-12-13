@@ -1097,7 +1097,7 @@ def main(argv=None):
     se.add_argument("--side", choices=["u0", "u1", "v0", "v1"], help="match: the side of --face, instead of --edge")
     se.add_argument("--to-face", type=int, help="match: the face to match to (default: the one across --edge)")
     se.add_argument("--to-side", choices=["u0", "u1", "v0", "v1"], help="match: which side of --to-face")
-    se.add_argument("--continuity", default="G1", help="match, match-all: G0, G1 or G2 (default G1)")
+    se.add_argument("--continuity", default="G1", help="G0, G1 or G2 (default G1). C3 for match-all on aligned polynomial grids")
     se.add_argument("--max-move", type=float, help="fair: how far, mm, any point may move (required)")
     se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
                                       "[u, v] are 0..1 on the face")

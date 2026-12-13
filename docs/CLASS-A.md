@@ -26,7 +26,12 @@ the edge, in the surface). II in the frame (T, d) has components W_TT, W_Td,
 W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
-edge draws. Per edge (worst over the samples, 12 by default):
+edge draws. Each edge uses 12 uniform interior samples by default. Where
+the edge maps to a straight line in a B-spline face's parameter space,
+the check also probes the midpoint and interior endpoints of any knot
+span the uniform samples missed. These probes contribute to the worst
+values and preserve the original comb scale. Curved parameter traces
+still use uniform samples. The maxima are sampled estimates.
 
 | number | meaning |
 |---|---|

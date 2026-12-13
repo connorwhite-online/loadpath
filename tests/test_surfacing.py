@@ -267,6 +267,13 @@ def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
     exact = S.fit_panel(crown, 0.01)
     assert exact.fit["maxDeviation"] < 1e-10
 
+    # A dense interpolating basis can amplify roundoff between samples.
+    # A quadratic has zero jerk everywhere, even halfway between stations.
+    u2, v2 = np.meshgrid(*[np.linspace(-1, 1, 127)] * 2, indexing="ij")
+    dense = np.stack((100*u2, 40*v2, 8*u2*u2 + 3*u2*v2 - v2*v2), axis=-1)
+    smooth = S.fit_panel(dense[::2, ::2], 0.01, poles=(64, 64))
+    assert np.max(np.abs(smooth.grid(127, 127)[2] - dense)) < 1e-10
+
     points[..., 2] += 3*u**3
     tight = S.fit_panel(points, 0.15)
     assert 0.14999 < tight.fit["rmsDeviation"] <= 0.15
@@ -625,6 +632,22 @@ def test_edit_stays_fair():
     assert np.all(np.diff(d) < 1e-9) and d[-1] == 0.0 and d.min() > -1e-9
     assert Q.surface_curvature(e, (30, 30))["minRadius"] > 15.0
     print("edit ok")
+
+
+def test_zebra_surface():
+    from loadpath.raster import Camera
+    # Quadratic Bezier panel z = .2 v² - .14 v. The reflected ray
+    # rotates through twice the tangent angle, even at the outer rows.
+    poles = np.array([[[x, -.5, 0], [x, 0, -.07], [x, .5, .06]] for x in (-.5, .5)])
+    s = S.Surface(poles, udeg=1, vdeg=2)
+    cam = Camera(direction="top", width=81, height=81, ortho=81 / 80)
+    v = np.linspace(1, 0, 81)
+    angle = -2 * np.arctan(.4 * v - .14)
+    expected = (140 + 100 * np.tanh(6 * np.sin(16 * angle))).astype(np.uint8)
+    for n in ((6, 9), (26, 41)):
+        image = Q.zebra_surface(s, cam, stripes=16, n=n)
+        # Even between grid rows, the reflection agrees within one grey level.
+        assert np.allclose(image[:, :, 0], expected[:, None], atol=1)
 
 
 def test_perspective_zebra():

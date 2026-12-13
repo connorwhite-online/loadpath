@@ -15,7 +15,8 @@ so an edit is never taken on trust. No hidden state, deterministic.
   an edge to G0 / G1 / G2, changing as little of `a` as possible.
 - `match_all(grid, continuity)`: the same for a regular grid of patches,
   every interior edge at once (corners are shared, so twist compatibility
-  is solved for, not hoped for).
+  is solved for, not hoped for). Aligned polynomial grids also support
+  C3, checked on a four-way corner and split Porsche panels.
 - `fair(s, max_move=...)`: remove wobble: the least variation of curvature
   the allowed movement buys, edges' continuity held.
 - `move(s, targets)`: pull points to places, exactly, the edges untouched.
@@ -750,6 +751,74 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
 
 # ---- match_all --------------------------------------------------------------
 
+def _c3_strip(patches, axis):
+    """Project one strip onto C3 in unit patch parameters. Each column
+    along a seam has the same constraints, so factor once for all XYZs
+    and all columns. Only the four pole rows at each join can move."""
+    from scipy.linalg import block_diag, solve_triangular
+
+    blocks, rows, ends = [], [], []
+    start = 0
+    for i, s in enumerate(patches):
+        _, degree, _ = s._axis(axis)
+        if degree < 3:
+            raise ValueError("C3 requires degree at least three across each join")
+        n = s.poles.shape[0 if axis == "u" else 1]
+        free = np.arange(n)
+        free = free[((i > 0) & (free < 4)) | ((i + 1 < len(patches)) & (free >= n - 4))]
+        rows.append(free + start)
+        start += n
+        t, w = s.quadrature(axis)
+        B = s._basis(axis, t, 0)[:, free]
+        blocks.append(np.linalg.cholesky(B.T @ (w[:, None] * B)))
+        ends.append(np.stack([s._basis(axis, [0., 1.], k)[:, free] for k in range(4)], axis=1))
+
+    # J P is the discontinuity in position and the first three derivatives.
+    # In coordinates L.T P the integrated displacement norm is Euclidean.
+    # Remove the row space of J L^-T, avoiding squared condition numbers.
+    L = block_diag(*blocks)
+    J = np.zeros((4 * (len(patches) - 1), len(L)))
+    offsets = np.cumsum([0] + [len(r) for r in rows])
+    for i, (left, right) in enumerate(ends):
+        cols = slice(offsets[i], offsets[i + 1])
+        if i:
+            J[4 * (i - 1):4 * i, cols] = -left
+        if i + 1 < len(patches):
+            J[4 * i:4 * (i + 1), cols] = right
+    W = solve_triangular(L, J.T, lower=True)
+    Q, _ = np.linalg.qr(W / np.linalg.norm(W, axis=0))
+    correction = solve_triangular(L.T, Q)
+    return np.concatenate(rows), correction, Q.T @ L.T
+
+
+def _match_c3(grid, pairs):
+    """Tensor-product projections commute. Applying one in each direction
+    preserves all mixed partials at a four-way corner without iteration."""
+    if any(s.weights is not None for row in grid for s in row):
+        raise ValueError("C3 requires polynomial patches without rational weights")
+    for (i, j), sa, (k, l), sb in pairs:
+        a, b = grid[i][j], grid[k][l]
+        along = _along(sa)
+        ka, da, _ = a._axis(along)
+        kb, db, _ = b._axis(along)
+        if da != db or not np.array_equal(ka, kb):
+            raise ValueError("C3 requires identical degrees and knot vectors along each shared edge")
+        if _reversed(a, sa, b, sb):
+            raise ValueError("C3 requires matching parameter directions along each shared edge")
+
+    P = np.concatenate([np.concatenate([s.poles for s in row], axis=1) for row in grid], axis=0)
+    axes = ([row[0] for row in grid], grid[0])
+    for dim, strip in enumerate(axes):
+        if len(strip) < 2:
+            continue
+        take, left, right = _c3_strip(strip, "uv"[dim])
+        V = np.swapaxes(P, 0, dim)
+        X = V[take].reshape(len(take), -1)
+        V[take] -= (left @ (right @ (X - X[0]))).reshape(len(take), *V.shape[1:])
+    u, v = [np.cumsum([p.poles.shape[i] for p in strip])[:-1] for i, strip in enumerate(axes)]
+    return [part for row in np.split(P, u) for part in np.split(row, v, axis=1)]
+
+
 def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30):
     """Make a regular grid of patches continuous across every interior edge
     at once. `grid[i][j]` is a Surface; patch (i, j)'s u = 1 edge is patch
@@ -766,13 +835,22 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     T-junctions. Patches are refined together (every patch halves its spans)
     until the measured gaps are inside `tol`.
 
+    For C3, one parameter unit on either side must mean the same step.
+    Use only on aligned polynomial grids with common knots along each
+    edge. The four pole rows each side of a join are projected together
+    onto equal derivatives through third order. This stronger condition
+    needs no refinement. It may move outer boundaries. The sewn edges
+    are checked against the Class A+ continuity limits.
+
     Returns {"surfaces": grid of new Surfaces, "moved", "before"/"after":
     {"edges": [{"between", "G0", "G1", "G2"}], "worst": {...}}, "ok",
     "occt": {"before", "after"}, "seconds", ...}. Each newly opened seam
     fails the edit and is listed with patch indices and axis in "openedSeams"."""
     t0 = time.perf_counter()
     tol = _tol(tol)
-    level = _level(continuity)
+    level = 3 if continuity == "C3" else _level(continuity)
+    if len(grid) == 0 or len(grid[0]) == 0 or len(grid) * len(grid[0]) == 1:
+        raise ValueError("match_all needs at least two patches")
     ni, nj = len(grid), len(grid[0])
     if any(len(r) != nj for r in grid):
         raise ValueError("match_all: grid must be rectangular")
@@ -790,12 +868,11 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
         worst = {k: max(r[k] for r in rows) for k in ("G0", "G1", "G2")}
         return {"edges": rows, "worst": worst}
 
-    before = measure(grid)
-    cur = [list(r) for r in grid]
-    refined = 0
-    while True:
-        patches = [cur[i][j] for i in range(ni) for j in range(nj)]
-        index = {(i, j): i * nj + j for i in range(ni) for j in range(nj)}
+    index = {(i, j): i * nj + j for i in range(ni) for j in range(nj)}
+
+    def solve(cur, patches):
+        if level == 3:
+            return _match_c3(cur, pairs), {"iterations": 1}
         edges = []
         free = [np.zeros(p.poles.shape[:2], bool) for p in patches]
         for (p, sp, q, sq) in pairs:
@@ -808,13 +885,19 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
                           "level": level, "L": float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())})
             for idx, sd in ((index[p], sp), (index[q], sq)):
                 free[idx] |= _Side.free_rows(_Shim(patches[idx], sd), level + 1)
-        newP, info = _newton(patches, edges, free, level, max_it=max_it)
+        return _newton(patches, edges, free, level, max_it=max_it)
+
+    before = measure(grid)
+    cur = [list(r) for r in grid]
+    refined = 0
+    while True:
+        patches = [cur[i][j] for i in range(ni) for j in range(nj)]
+        newP, info = solve(cur, patches)
         new = [p.with_poles(P) for p, P in zip(patches, newP)]
         G = [[new[index[(i, j)]] for j in range(nj)] for i in range(ni)]
         after = measure(G)
-        w = after["worst"]
-        good = w["G0"] <= tol["g0"] and (level < 1 or w["G1"] <= tol["g1"]) and (level < 2 or w["G2"] <= tol["g2"])
-        if good or any(_refined_count(p, axis) > max_poles for p in patches for axis in ("u", "v")):
+        good = _within(after["worst"], level, tol)
+        if good or level == 3 or any(_refined_count(p, axis) > max_poles for p in patches for axis in ("u", "v")):
             break
         cur = [[refine(cur[i][j]) for j in range(nj)] for i in range(ni)]
         refined += 1
@@ -829,6 +912,11 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
            "refined": refined}
     res["occt"] = {"before": _occt(*flat0, tol=max(tol["g0"], 1.5 * before["worst"]["G0"])),
                    "after": _occt(*[G[i][j] for i in range(ni) for j in range(nj)], tol=tol["g0"])}
+    if level == 3:
+        from . import classa
+        gate = classa.check(S.sew(new, tol=tol["g0"]), target="A+", faces=False, samples=64)
+        res["joinCheck"] = gate
+        res["ok"] = bool(res["ok"] and gate["pass"] and gate["counts"]["graded"] == len(pairs))
     res["seconds"] = time.perf_counter() - t0
     return _finish(res, check)
 

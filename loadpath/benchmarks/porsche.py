@@ -56,7 +56,7 @@ def _median_ms(fn, repeats=7):
     return result, float(np.median(times) * 1000)
 
 
-def benchmark(path, out, rms=0.25):
+def benchmark(path, out, rms=0.25, *, joins=False):
     """Compare the freeform default, equal-RMS fairing and a user budget."""
     import json
     from pathlib import Path
@@ -66,7 +66,8 @@ def benchmark(path, out, rms=0.25):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     results, surfaces = {}, {}
-    for name, grid in panels(path).items():
+    grids = panels(path)
+    for name, grid in grids.items():
         train = grid[::2, ::2]
         test = np.ones(grid.shape[:2], bool)
         test[::2, ::2] = False
@@ -93,26 +94,21 @@ def benchmark(path, out, rms=0.25):
                 pass36=rep["pass"], pass12=classa.check(shape)["pass"])
     (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     _sheet(surfaces, results, out / "zebra.png", rms)
+    if joins:
+        _joined_panels(grids, out, rms)
     return results
 
 
 def _sheet(surfaces, results, path, rms):
     import matplotlib.pyplot as plt
-    import trimesh
     from ..raster import Camera
-    from ..surfacequality import zebra_image
+    from ..surfacequality import zebra_surface
 
     fig, axes = plt.subplots(len(surfaces), 3, figsize=(14, 14), facecolor="#e4ebef")
     for row, (name, fits) in enumerate(surfaces.items()):
-        # Same regular tessellation and camera for all three fits. No
-        # additional normal smoothing that might hide the fitted ripple.
-        n = 161
-        i = np.arange(n * n).reshape(n, n)[:-1, :-1].ravel()[:, None]
-        faces = np.vstack([i + [0, n, n + 1], i + [0, n + 1, 1]])
         cam = Camera(direction=[0, 0, -1], width=720, height=460)
         for col, (mode, s) in enumerate(fits.items()):
-            mesh = trimesh.Trimesh(s.grid(n, n)[2].reshape(-1, 3), faces, process=False)
-            img = zebra_image(mesh, cam, stripes=64, axis=[1, .35, 0], smooth=0, background=(228, 235, 239))
+            img = zebra_surface(s, cam, stripes=64, axis=[1, .35, 0], background=(228, 235, 239))
             ax = axes[row, col]
             ax.imshow(img)
             ax.set_axis_off()
@@ -130,11 +126,102 @@ def _sheet(surfaces, results, path, rms):
     plt.close(fig)
 
 
+def _joined_panels(grids, out, rms):
+    """Compare edits of the same two independently fitted half panels.
+    The split is a test joint within the panel, not a vehicle part line.
+    """
+    import json
+    from .. import classa, step, stepedit, surfaceedit, surfacing
+
+    results, pairs = {}, {}
+    for name, grid in grids.items():
+        mid = len(grid) // 2
+        halves = (grid[:mid + 1], grid[mid:])
+        fits = [[surfacing.fit_panel(h[::2, ::2], rms, poles=(mid // 2 + 1, 12))] for h in halves]
+        results[name], pairs[name] = {}, {}
+        for mode in ("G2", "C3"):
+            match, ms = _median_ms(lambda: surfaceedit.match_all(fits, mode))
+            shape = surfacing.sew([row[0] for row in match["surfaces"]])
+            path = out / f"{name}-{mode}.step"
+            with stepedit._quiet():
+                surfacing.write_step(shape, path)
+            back = step.read_step(path)
+            report = classa.check(back, target="A+", samples=64, grid=36, detail=True)
+            if not match["ok"] or report["counts"]["graded"] != 1 or report["counts"]["openEdges"] != 6:
+                raise RuntimeError(f"{path}: expected one matched seam and six outer edges")
+            edge, = report["edges"]
+            pair = [stepedit.to_surface(f, nurbs=True)[0] for f in classa._topology(back)[0]]
+            pair.sort(key=lambda s: s.poles[:, :, 0].mean())
+            pairs[name][mode] = pair
+            # Keep the split row once. As on the single face, withhold
+            # every other row and column, including points on the join.
+            left, right = [s.grid(*h.shape[:2])[2] for s, h in zip(pair, halves)]
+            d = np.linalg.norm(np.concatenate([left[:-1], right]) - grid, axis=2)
+            test = np.ones_like(d, dtype=bool)
+            test[::2, ::2] = False
+            results[name][mode] = dict(
+                joinMs=ms, grade=report["class"], maxMove=match["moved"]["max"],
+                testRms=float(np.sqrt(np.mean(d[test] ** 2))), testMax=float(d[test].max()),
+                **{key: edge[key] for key in ("G0", "G1", "G2", "G3", "stripeKink", "combKink")})
+    (out / "joins.json").write_text(json.dumps(results, indent=2) + "\n")
+    _join_sheet(pairs, results, out / "joins.png")
+
+
+def _join_sheet(pairs, results, path):
+    """Top view and the normal curvature of the central transverse section.
+    A comb slope break can be hard to see in the reflections alone.
+    """
+    import matplotlib.pyplot as plt
+    from ..raster import Camera
+    from ..surfacequality import zebra_surface
+
+    fig, axes = plt.subplots(len(pairs), 3, figsize=(15, 13), facecolor="#eef3f5")
+    fig.suptitle("Porsche 911 Carrera 4S    /    Joins across the panel centre", fontsize=21, color="#203746")
+    for row, (name, modes) in enumerate(pairs.items()):
+        cam = Camera(direction="top", width=720, height=420)
+        cam.fit(np.concatenate([s.poles for pair in modes.values() for s in pair]))
+        ax = axes[row, 2]
+        ax.set_facecolor("white")
+        ax.axvline(0, color="#9daab4", lw=1, ls=":")
+        for col, (mode, pair) in enumerate(modes.items()):
+            left, right = [zebra_surface(s, cam, stripes=64, axis=[1, .35, 0]) for s in pair]
+            tile = axes[row, col]
+            tile.imshow(np.minimum(left, right))
+            tile.set_axis_off()
+            r = results[name][mode]
+            tile.set_title(f"{name.replace('_', ' ').title()}    /    {r['grade']}    /    "
+                           f"{r['testRms']:.3f} mm", color="#203746", fontsize=12)
+            for index, s in enumerate(pair):
+                t = np.linspace(0, 1, 301)
+                du = s.derivative(t, .5, du=1)[:, 0]
+                normal = np.cross(du, s.derivative(t, .5, dv=1)[:, 0])
+                normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+                k = (normal * s.derivative(t, .5, du=2)[:, 0]).sum(1) / (du * du).sum(1)
+                x = s(t, .5)[:, 0, 0]
+                ax.plot(x - x[-1 if index == 0 else 0], 1000 * k, lw=2, color=("#bf581f", "#06757d")[col],
+                        label=mode if index == 0 else None)
+        ax.spines[:].set_visible(False)
+        ax.tick_params(labelsize=9, colors="#315b70")
+        kink = results[name]['C3']['combKink']
+        label = "< 0.0001°" if kink < .0001 else f"{kink:.4f}°"
+        ax.set_title(f"Worst comb kink    /    {results[name]['G2']['combKink']:.2f}° → {label}",
+                     fontsize=12, color="#203746")
+        ax.legend(loc="best", ncol=2, frameon=False)
+    for col, label in enumerate(("G2 match", "C3 match", "Normal curvature  (1/m)")):
+        fig.text((col + .5) / 3, .92, label, fontsize=15, ha="center", weight="bold", color="#203746")
+    fig.text(.5, .022, "Two fitted halves    /    Reopened STEP grade and withheld RMS    /    "
+             "Centre section, distance from the join in mm", ha="center", fontsize=12, color="#315b70")
+    fig.subplots_adjust(left=.025, right=.975, bottom=.065, top=.87, wspace=.16, hspace=.41)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-check")
     parser.add_argument("--rms", type=float, default=.25)
+    parser.add_argument("--joins", action="store_true", help="compare G2 and C3 joins of independently fitted halves")
     args = parser.parse_args()
-    benchmark(args.glb, args.out, args.rms)
+    benchmark(args.glb, args.out, args.rms, joins=args.joins)

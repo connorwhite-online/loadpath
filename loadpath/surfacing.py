@@ -805,6 +805,31 @@ class Surface:
         return face(self, tol)
 
 
+@lru_cache(maxsize=16)
+def _panel_quadratics(samples, poles):
+    """Discrete orthogonal quadratics on a uniform grid and their exact
+    cubic pole coordinates. Checked on a dense interpolating crown."""
+    t = np.linspace(-1., 1., samples)
+    mean_square = np.mean(t * t)
+    modes = np.stack([np.ones_like(t), t, t * t - mean_square])
+    # The coefficients of t and t² are the means of three interior
+    # knots and their pairwise products. Inverting the collocation
+    # matrix instead can amplify roundoff between sample stations.
+    k = 2 * _flat_knots(poles, 3, False) - 1
+    a, b, c = k[1:-3], k[2:-2], k[3:-1]
+    net = np.column_stack([np.ones_like(a), (a + b + c) / 3, (a*b + b*c + c*a) / 3 - mean_square])
+    return modes / np.sum(modes**2, axis=1, keepdims=True), net
+
+
+def _panel_base(X, nu, nv):
+    """Project onto the six total-degree ≤ 2 modes of a sampled panel."""
+    u, U = _panel_quadratics(len(X), nu)
+    v, V = _panel_quadratics(X.shape[1], nv)
+    C = u @ (X - X[0, 0]).transpose(2, 0, 1) @ v.T
+    C[:, 1, 2] = C[:, 2, 1:] = 0.
+    return (U @ C @ V.T).transpose(1, 2, 0) + X[0, 0]
+
+
 def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=None):
     """Minimum integrated energy at a given grid RMS. The residual grows
     monotonically with the multiplier of E (discrepancy principle). Remove
@@ -816,6 +841,14 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
         raise ValueError("rms_tolerance requires bending or jerk energy")
     if any(np.linalg.matrix_rank(B) < B.shape[1] for B in (Bu, Bv)):
         raise ValueError("rms_tolerance needs independent samples for every pole in each direction")
+
+    if lengths is not None:  # fit_panel's uniform open cubic grid
+        mu, nu = Bu.shape
+        mv, nv = Bv.shape
+        base = _panel_base(X.reshape(mu, mv, 3), nu, nv)
+        if np.linalg.norm(Bu @ base.transpose(2, 0, 1) @ Bv.T - X.T.reshape(3, mu, mv)) <= np.sqrt(len(X)) * tolerance:
+            return base.reshape(-1, 3)
+        return _rms_solve(X, base.reshape(-1, 3), Bu, Bv, up, vp, degree, energy, tolerance, lengths)
 
     # The kernel consists of affine maps for bending, quadratics for
     # jerk. A periodic polynomial can only be constant on that axis.
@@ -838,9 +871,7 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
         return base
 
     nu, nv = Bu.shape[1], Bv.shape[1]
-    if lengths is not None or (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
-        # Measured span lengths vary by panel, so their modes cannot
-        # be reused across fits. Keep large nets sparse as well.
+    if (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
         return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths)
 
     # Diagonalize once per layout. The eigenvectors are orthonormal
@@ -937,12 +968,12 @@ def _rms_limit(trial, tolerance, nu, nv):
             best = candidate
         return rms - tolerance
 
-    hi = 1.
+    lo, hi = 0., 1.
     while residual(hi) < 0:
-        hi *= 16
+        lo, hi = hi, 16 * hi
         if hi > 1 / np.finfo(float).eps:
             raise ValueError("cannot resolve the RMS budget near the polynomial fit")
-    brentq(residual, 0., hi, xtol=np.finfo(float).tiny, rtol=1e-7)
+    brentq(residual, lo, hi, xtol=np.finfo(float).tiny, rtol=1e-7)
     return best
 
 

@@ -69,6 +69,42 @@ def test_match_preserves_rational_arc_and_nonuniform_knots():
     assert r["occt"]["after"]["G2"] <= r["tol"]["g2"]
 
 
+def test_c3_matches_all_jets_at_a_four_way_corner_and_preserves_the_far_rim():
+    # Each adjoining strip has its own span layout. Cross-derivatives
+    # must agree as functions along the join, even between knot lines.
+    g = S._greville(9, 3)
+    rng = np.random.default_rng(4)
+
+    def panel(i, j):
+        x, y = np.meshgrid(g + i, g + j, indexing="ij")
+        z = .1 * x * y + rng.normal(0, .0003, x.shape)
+        return S.Surface(np.stack([x, y, z], -1)).insert_knots(u=.25 if i else .75, v=.25 if j else .75)
+
+    grid = [[panel(i, j) for j in range(2)] for i in range(2)]
+    result = E.match_all(grid, "C3")
+    assert result["ok"] and result["joinCheck"]["counts"]["graded"] == 4
+    new = result["surfaces"]
+    assert np.array_equal(new[0][0].poles[:-4, :-4], grid[0][0].poles[:-4, :-4])
+    t = np.linspace(0, 1, 57)
+    for i in (0, 1):
+        for du, dv in np.ndindex(4, 4):
+            if du + dv <= 3:
+                np.testing.assert_allclose(new[0][i].derivative(1, t, du, dv),
+                                           new[1][i].derivative(0, t, du, dv), atol=1e-8)
+                np.testing.assert_allclose(new[i][0].derivative(t, 1, du, dv),
+                                           new[i][1].derivative(t, 0, du, dv), atol=1e-8)
+    assert E.match_all(new, "C3")["moved"]["max"] < 1e-12
+
+
+def test_c3_requires_compatible_parameterizations():
+    a, b = _plane(-10, 0), _plane(0, 10)
+    for other, why in [(b.insert_knots(v=.4), "knot vectors"),
+                       (b.with_poles(b.poles[:, ::-1]), "directions"),
+                       (S.Surface(b.poles, weights=np.ones((4, 4))), "polynomial")]:
+        with np.testing.assert_raises_regex(ValueError, why):
+            E.match_all([[a], [other]], "C3")
+
+
 def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
     a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
     # Put the shared arc on v1/v0 and reverse its direction on b.

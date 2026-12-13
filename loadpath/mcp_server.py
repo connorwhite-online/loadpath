@@ -1952,7 +1952,9 @@ def build_server():
         little as possible; or side u0|u1|v0|v1 with to_face / to_side); 'fair' (face, max_move in mm,
         REQUIRED: remove wobble, no point moves further); 'move' (face, targets [{"at": [u, v] in 0..1 or [x,
         y, z], "to": [x, y, z]}], keep [[u, v]]: pull points there exactly); 'match-all' (faces: a grid of
-        face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). hold: which
+        face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). For
+        'match-all' only, continuity 'C3' requires polynomial patches with equal parameter steps and the same
+        knots and degrees along each edge. Check combKink and the A+ gate after editing. hold: which
         rows of the face's other sides stay: 'auto' (the continuity the file has there), 'none', 'G0' | 'G1'
         | 'G2', or 'u1=G1,v0=G0'. Returns ok (the edit held, the shell is as closed as before), edit
         (before, after: G0 mm, G1 degrees, G2 1/mm; moved: max and rms mm), file (valid, openEdges), gate

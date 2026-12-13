@@ -95,7 +95,7 @@ independent of pole count. One sparse KKT factorisation per step. Between
 collocation points the gap is the interpolation error; poles are added
 (`refine`, exact) until the measured gaps meet `tol`, up to `max_poles`.
 
-`match_all` is the same system over every interface of the grid with all
+For G0 through G2, `match_all` uses the same system over every interface of the grid with all
 poles unknown, so corner poles shared by two or four edges are solved with
 everything else (the twist at a valence-4 vertex is a constraint, not a
 hope).
@@ -112,6 +112,31 @@ pole rows at every side, which keeps G2 with the neighbours exactly.
 
 `move` uses `surfacing.edit` to minimise the energy of the displacement
 through the handles. The number of frozen rows per side comes from `hold`.
+
+## C3 on aligned patch grids
+
+For a curvature comb that changes slope abruptly at a G2 join, try
+`surfaceedit.match_all(grid, continuity="C3")`. One parameter unit must
+represent the same step on both sides. Use non-periodic polynomial patches
+of degree three or higher across each join, with identical degrees, knots
+and directions along it. If the two sides use different parameter speeds,
+prefer G2. For two patches meeting at the first patch's u = 1 edge, run
+
+```sh
+loadpath surface-edit match-all panel.step --faces "0;1" --continuity C3 --class A+ --out joined.step
+```
+
+The solver projects the four rows of poles on either side of each join
+onto equal position and first through third derivatives. A QR factorization
+per axis handles all columns at once. The two projections commute, so a
+four-way corner keeps both sets of constraints. No knot insertion is needed.
+Check `moved.max` and inspect the outer boundaries, which can move too.
+
+The Python result includes `joinCheck`, an A+ check of the sewn interior
+edges. The file editor also grades the reopened STEP and reports G3 and
+`combKink` before and after on touched edges. Check the face interiors
+separately. Simple knots inside a cubic patch still give only C2 continuity.
+See the [Porsche comparison](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison).
 
 ## What it was checked against
 
@@ -164,11 +189,9 @@ order-2 curve constraints driven directly (the filling is built on it).
 
 ## Limits
 
-- G3 is not offered: after G2 holds, the third-order condition (the
-  derivative of the cross curvature, with the mixed terms) is not linear in
-  the poles, and a parametric C3 stand-in would be stricter than G3 and
-  would fail whenever the two sides are not parametrised alike. It raises
-  `NotImplementedError` rather than approximating.
+- General geometric G3 matching remains unsupported. The C3 option in
+  `match_all` imposes a stricter parametric condition on aligned grids.
+  The single-edge `match` supports G0 through G2.
 - Surfaces must be non-periodic across an edge being matched (a tube's seam
   is not an edge to match); periodic along an edge is not supported either.
 - `match` matches a's edge along its whole length, corresponding to the far
@@ -200,7 +223,7 @@ loadpath surface-edit info  part.step [--list]
 loadpath surface-edit match part.step --face 12 --edge 628 [--continuity G0|G1|G2] [--to-face N --to-side u1] [--hold auto]
 loadpath surface-edit fair  part.step --face 12 --max-move 0.02 [--hold G1]
 loadpath surface-edit move  part.step --face 12 --targets targets.json [--keep '[[0.5, 0.9]]']
-loadpath surface-edit match-all part.step --faces "12,13;20,21" [--continuity G2]
+loadpath surface-edit match-all part.step --faces "12,13;20,21" [--continuity G0|G1|G2|C3]
 ```
 
 Each writes `--out` (default `<part>-edit.step`; the input is overwritten only

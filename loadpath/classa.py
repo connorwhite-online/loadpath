@@ -106,6 +106,8 @@ panel with a transverse ripple under two knot scalings.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a parabola trimmed back to a short panel.
+For linear pcurves we also probe knot spans missed by the uniform samples, checked
+on a bicubic patch with a tangent break localized to one pole's support.
 """
 from __future__ import annotations
 
@@ -451,19 +453,70 @@ def _pcurve_samples(e, f, t):
 def edge_samples(shape, samples=12, faces_cache=None):
     """Everything the checks need at `samples` points inside every shared
     edge, as flat arrays (one row per sample) with per-edge bookkeeping."""
+    return _edge_samples(_topology(shape), samples, {})
+
+
+def _span_probes(e, f, ev, t0, t1, t):
+    """Probe missed spans on a linear pcurve, where the inverse map
+    from a surface knot to the common edge parameter is exact."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom2d import Geom2d_Line
+    if not isinstance(ev, _BSplineFace) or ev.A.shape[:2] == (ev.p + 1, ev.q + 1):
+        return []
+    c = BRep_Tool.CurveOnSurface_s(e, f, 0., 0.)
+    if not isinstance(c, Geom2d_Line):
+        return []
+    cuts = []
+    for k, (origin, slope, knots, degree) in enumerate(zip(
+            c.Location().Coord(), c.Direction().Coord(), (ev.tu, ev.tv), (ev.p, ev.q))):
+        if not slope:
+            continue
+        inner = knots[degree + 1:-degree - 1]
+        if ev.wrap and ev.wrap[k]:
+            start, period = ev.wrap[k]
+            lo, hi = sorted((origin + slope * t0, origin + slope * t1))
+            periods = np.arange(np.floor((lo - start) / period), np.ceil((hi - start) / period))
+            inner = (np.r_[start, inner][:, None] + periods * period).ravel()
+        if len(inner):
+            params = (inner - origin) / slope
+            cuts.extend(params[(params > t0) & (params < t1)])
+    if not cuts:
+        return []
+    bounds = np.unique([t0, *cuts, t1])
+    left, right = bounds[:-1], bounds[1:]
+    empty = np.searchsorted(t, left, 'right') == np.searchsorted(t, right)
+    if not empty.any():
+        return []
+    # The peak of a symmetric basis function can lie right on a knot.
+    return np.r_[left[empty], right[empty], (left[empty] + right[empty]) / 2]
+
+
+def _edge_samples(topology, samples, ev):
     from OCP.BRep import BRep_Tool
     from OCP.TopAbs import TopAbs_REVERSED
-    faces, edges, openEdges = _topology(shape)
-    ne = len(edges)
+    faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
-    UV = [np.empty((ne * samples, 2)) for _ in range(2)]
-    DUV = np.empty((ne * samples, 2))
-    fid = np.empty((ne * samples, 2), int)
-    sgn = np.empty((ne * samples, 2))
-    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+    params = []
+    for idx, e, fa, fb, ids in edges:
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
-        s = slice(r * samples, (r + 1) * samples)
+        if ev:
+            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t0, t1, t)]
+            if extra:
+                probes = np.setdiff1d(extra, t)
+                t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
+        params.append(t)
+    offsets = np.cumsum([0] + [len(t) for t in params])
+    n = offsets[-1]
+    UV = [np.empty((n, 2)) for _ in range(2)]
+    DUV = np.empty((n, 2))
+    fid = np.empty((n, 2), int)
+    sgn = np.empty((n, 2))
+    regular = np.zeros(n, bool)
+    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+        t = params[r]
+        s = slice(offsets[r], offsets[r + 1])
+        regular[s.start:s.start + samples] = True
         for side, f in enumerate((fa, fb)):
             uv, duv = _pcurve_samples(e, f, t)
             UV[side][s] = uv
@@ -472,7 +525,7 @@ def edge_samples(shape, samples=12, faces_cache=None):
             sgn[s, side] = -1.0 if f.Orientation() == TopAbs_REVERSED else 1.0
             fid[s, side] = ids[side]
     return {"faces": faces, "edges": edges, "open": openEdges, "samples": samples, "UV": UV, "DUV": DUV,
-            "fid": fid, "sgn": sgn}
+            "fid": fid, "sgn": sgn, "offsets": offsets, "regular": regular}
 
 
 def _evaluators(faces, need):
@@ -508,18 +561,19 @@ def part_size(shape):
 
 
 def edge_metrics(shape, samples=12, size=None):
-    """Per shared edge, worst over `samples` points: {"edge" (index as
+    """Per shared edge, worst over `samples` points plus missed knot spans
+    on linear pcurves: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
-    "centre"} plus arrays under "_pts". Returns (rows, info)."""
-    S = edge_samples(shape, samples)
-    faces, edges = S["faces"], S["edges"]
+    "centre"} plus the uniform samples under "points". Returns (rows, info)."""
+    topology = _topology(shape)
+    faces, edges, nopen = topology
     if not edges:
-        return [], {"faces": faces, "open": S["open"], "size": size or part_size(shape), "evalFaces": 0}
+        return [], {"faces": faces, "open": nopen, "size": size or part_size(shape), "evalFaces": 0}
     size = size or part_size(shape)
-    need = set(np.unique(S["fid"]).tolist())
-    ev = _evaluators(faces, need)
+    ev = _evaluators(faces, {i for *_, ids in edges for i in ids})
+    S = _edge_samples(topology, samples, ev)
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
     nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
     nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
@@ -538,7 +592,8 @@ def edge_metrics(shape, samples=12, size=None):
     WA = np.stack([a["TT"], a["Td"], a["dd"]], -1)
     WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
     kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
-    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb)), 99)), 1e-12)
+    # Local probes must not change the comb reference or the join centre.
+    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb))[S["regular"]], 99)), 1e-12)
     # The comb tangents are (1, scale * k'). Subtract their signed
     # inclinations so opposite slopes can meet at more than 90 degrees.
     scale = COMB_HEIGHT * size / kref
@@ -548,19 +603,18 @@ def edge_metrics(shape, samples=12, size=None):
                            ("G3", g3), ("stripeKink", kink), ("stripeJump", jump), ("combKink", combk)):
         invalid = np.flatnonzero(~np.isfinite(values))
         if invalid.size:
-            edge = edges[invalid[0] // S["samples"]][0]
+            edge = edges[np.searchsorted(S["offsets"], invalid[0], side="right") - 1][0]
             raise ValueError(f"Non-finite {metric} at edge {edge}")
     P = DA[(0, 0)]
-    n = len(edges)
     rows = []
     sm = S["samples"]
     for r, (idx, e, fa, fb, ids) in enumerate(edges):
-        s = slice(r * sm, (r + 1) * sm)
-        pts = P[s]
-        nm = nA[s].mean(0)
+        s = slice(S["offsets"][r], S["offsets"][r + 1])
+        pts = P[s][:sm]
+        nm = nA[s][:sm].mean(0)
 
         def peak(values):
-            return np.round(pts[np.argmax(values[s])], 2).tolist()
+            return np.round(P[s][np.argmax(values[s])], 2).tolist()
 
         rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
                      "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
@@ -569,7 +623,7 @@ def edge_metrics(shape, samples=12, size=None):
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(need), "kref": kref}
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------

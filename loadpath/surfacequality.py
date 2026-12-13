@@ -22,7 +22,8 @@ catch a phantom ridge or a lump before anyone looks:
   lumps, dips and phantom ridges a blend leaves). Each is a cluster with
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
-- `zebra_image` / `curvature_image` and `quality_sheet`: the pictures a
+- `zebra_surface` on a spline, `zebra_image` / `curvature_image` and
+  `quality_sheet` on a mesh: the pictures a
   designer would ask for, from any camera (raster.Camera). Perspective
   reflections checked against a flat mirror in tests/test_surfacing.py.
 """
@@ -639,6 +640,29 @@ def _pixel_interp(mesh, r, X):
     return out if X.ndim == 2 else out[..., 0]
 
 
+def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255)):
+    """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
+    analytic unit normals on an n=(nu, nv) parameter grid, with no normal
+    smoothing. This keeps the edge of a curved panel from looking flat
+    where facet normals would have neighbours on only one side. Checked
+    against a quadratic panel in tests/test_surfacing.py."""
+    import trimesh
+    nu, nv = n
+    if min(nu, nv) < 2:
+        raise ValueError("zebra grid needs at least two samples per axis")
+    u, v = np.linspace(0, 1, nu), np.linspace(0, 1, nv)
+    points = surface(u, v)
+    normals = np.cross(surface.derivative(u, v, du=1), surface.derivative(u, v, dv=1))
+    lengths = np.linalg.norm(normals, axis=-1, keepdims=True)
+    if not np.all(lengths > 0):
+        raise ValueError("undefined surface normal on the zebra grid")
+    i = np.arange(nu * nv).reshape(nu, nv)[:-1, :-1].reshape(-1, 1)
+    faces = np.vstack([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
+    mesh = trimesh.Trimesh(points.reshape(-1, 3), faces, process=False,
+                           vertex_normals=(normals / lengths).reshape(-1, 3))
+    return zebra_image(mesh, camera, stripes, axis, smooth=0, background=background)
+
+
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255)):
     """Zebra stripes (H, W, 3 uint8): the reflection of a row of parallel
     strip lights, as a car designer's studio shows them. The lights run
@@ -646,10 +670,11 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     the form; they stay smooth over a G2 surface, bend sharply at a
     curvature break, kink at a tangent break, and wobble over a lump."""
     from .raster import render
-    import scipy.sparse  # noqa: F401
     r = render(mesh, camera)
-    A, _ = _adjacency(mesh)
-    N = _smooth(A, np.asarray(mesh.vertex_normals, float), smooth)
+    N = np.asarray(mesh.vertex_normals, float)
+    if smooth:
+        A, _ = _adjacency(mesh)
+        N = _smooth(A, N, smooth)
     m = r["mask"]
     n = _pixel_interp(mesh, r, N)[m]
     n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
