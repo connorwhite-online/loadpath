@@ -449,6 +449,9 @@ def test_turned_meridian_and_rejection_of_a_false_axis():
     sym = Symmetry("axis", origin, axis, 0., 0., 1., 1.)
     sphere = trimesh.creation.icosphere(subdivisions=4, radius=25.)
     sphere.apply_translation(origin)
+    from loadpath.axisfit import direct_candidate
+    direct = direct_candidate(sphere, sym, 0., 0.1, "A")
+    assert direct is not None and direct[2]["direct"]
     result = turned_surface(sphere, sym, 0.1, "A")
     assert result is not None
     shape, faces, report = result
@@ -460,6 +463,35 @@ def test_turned_meridian_and_rejection_of_a_false_axis():
         assert check_file(path, grid=36)["pass"]
     sphere.vertices[:, 0] = origin[0] + (sphere.vertices[:, 0] - origin[0]) * 1.4
     assert turned_surface(sphere, sym, 0.1, "A") is None
+    assert direct_candidate(sphere, sym, 0., 0.1, "A") is None
+
+
+def test_outline_step_reports_supplied_depth_and_reopened_projection():
+    from loadpath.outlinefit import outline_step
+    from loadpath.stepedit import Model
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "outline.step")
+        a = np.linspace(0, 2 * np.pi, 256, endpoint=False)
+        contour = np.column_stack([110 + 45 * np.cos(a), 210 + 180 * np.sin(a)])
+        rep = outline_step(None, path, length=120, depth=18, outline=contour)
+        assert rep["valid"] and not rep["freeEdges"] and rep["faces"] == 4
+        assert rep["outline"]["pass"] and abs(rep["widthMm"] - 30) < 0.1, rep
+        assert rep["depthMm"] == 18 and rep["quality"]["counts"]["openEdges"] == 0
+        # Both pole coordinates must land on the original outline.
+        x, y = np.array(rep["projection"]) @ [[0, 0], [0, 120], [1, 1]]
+        assert np.allclose(x, 110, atol=0.1) and np.allclose(sorted(y), [30, 390], atol=0.1)
+        assert Model.read(path).solids == 1
+        y, x = np.mgrid[:160, :220]
+        mask = ((x - 110)/90) ** 2 + ((y - 80)/40) ** 2 <= 1
+        auto = outline_step(mask, path, length=100, depth=20)
+        assert auto["valid"] and auto["outline"]["pass"]
+        for invalid in (dict(depth=0), dict(depth=10, outline=[[1, 1], [12, 13], [1, 13], [12, 1]])):
+            try:
+                outline_step(mask, path, length=100, **invalid)
+            except ValueError:
+                continue
+            raise AssertionError("invalid assumptions or a crossed contour must not reach STEP")
 
 
 def test_reject_self_crossing_meridian_with_positive_radii():

@@ -36,7 +36,7 @@ jobs:
         run: |
           python -u - <<'PY'
           import json, os
-          from loadpath.benchmarks.generated import generate
+          from loadpath.benchmarks.generated import generate, to_truth
           from loadpath.resurface import resurface
           from loadpath.classa import check_file
           seed = int(os.environ['CASE'].split('-')[-1])
@@ -46,6 +46,7 @@ jobs:
           stats = {k:report.get(k) for k in ('valid','freeEdges','faces','inspection','shapeGate','deviation','patches','seconds')}
           stats['checks'] = report['quality']['counts']
           stats['dense'] = dense['counts']
+          stats['toTruthMm'] = to_truth(report['surface'], 'bottle', pitch=0.5, n=10000)
           stats['stages'] = report['stages']
           stats['route'] = report['cage'].get('route')
           print(json.dumps(stats, default=float))
