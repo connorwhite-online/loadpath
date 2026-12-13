@@ -18,7 +18,10 @@ Pieces (`PANELS`, `GLASS`; wheels and mirrors are closed solids): hood,
 roof, trunk lid, front and rear bumper, and per side the fender, front door,
 rear door and rear quarter (13 panels); windshield, backlight and the two
 side windows (glass, a transparent material in the GLB); four wheels, two
-mirrors. The underside below the sill and the wheel arches are open.
+mirrors; the hood vent (`vent`: one node that is three sheets joined at
+edges only, one of them louvres standing on a slotted plate, as a real
+car's vent crashed the panel path). The underside below the sill and the
+wheel arches are open.
 
     from loadpath.benchmarks.panelcar import write_glb, theme_distance
     info = write_glb("car.glb")            # glTF axes: y up, as a GLB comes
@@ -45,6 +48,7 @@ X_DOOR = (900.0, 0.0, -900.0)                               # fender | front doo
 Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
 WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
 GAP = 4.0
+VENT_X, VENT_Y, VENT_CELL, VENT_LIFT, VENT_FIN = 1350.0, 250.0, 10.0, 3.0, 12.0   # the hood vent: centre, cell, height off the hood, louvre height
 
 PANELS = ["hood", "roof", "trunk", "front_bumper", "rear_bumper"] + [
     f"{p}_{s}" for s in ("left", "right") for p in ("fender", "front_door", "rear_door", "quarter")]
@@ -200,8 +204,9 @@ def _arches(P):
 
 
 def pieces(pitch=20.0, gap=GAP):
-    """{name: (V, F, kind)}: kind "panel", "glass" or "part" (a closed
-    solid). Panels and glass are the theme marched at `pitch`, cut."""
+    """{name: (V, F, kind)}: kind "panel", "glass", "part" (a closed
+    solid) or "trim" (the hood vent, `vent`). Panels and glass are the
+    theme marched at `pitch`, cut."""
     import trimesh
 
     m = theme_mesh(pitch)
@@ -225,7 +230,63 @@ def pieces(pitch=20.0, gap=GAP):
         e.apply_scale([80.0, 100.0, 60.0])
         e.apply_translation([X_COWL - 60.0, sy * (0.5 * WIDTH * 0.93 + 60.0), Z_BELT + 60.0])
         out[f"mirror_{'left' if sy > 0 else 'right'}"] = (np.asarray(e.vertices), np.asarray(e.faces), "part")
+    out["hood_vent"] = (*vent(), "trim")
     return out
+
+
+def vent():
+    """The hood vent: one node holding what a modeller's vent often is,
+    none of it one sheet. A slotted plate (18 x 12 cells, three slots)
+    lying `VENT_LIFT` mm off the hood, two louvres standing on interior
+    edges of it (each edge then on three faces), a fin touching the plate
+    at one corner only, and a small cover plate apart from them. (V, F),
+    mm, z up. Its pieces as `loadpath resurface --panels` should take them:
+    the plate with its louvres is not one sheet (a part); the fin and the
+    cover are sheets of their own (each its own panel, if seen)."""
+    c = project(np.array([[VENT_X, VENT_Y, Z0 + C_HOOD + 50.0]]))[0]
+    n = _grad(c[None])[0]
+    n /= np.linalg.norm(n)
+    t1 = np.array([1.0, 0.0, 0.0]) - n[0] * n
+    t1 /= np.linalg.norm(t1)
+    t2 = np.cross(n, t1)
+
+    def lift(P):
+        P = project(P)
+        N = _grad(P)
+        return P + VENT_LIFT * N / np.linalg.norm(N, axis=1, keepdims=True)
+
+    def grid(i0, j0, ni, nj):
+        i, j = np.meshgrid(np.arange(i0, i0 + ni + 1), np.arange(j0, j0 + nj + 1), indexing="ij")
+        P = c + VENT_CELL * (i.reshape(-1, 1) * t1 + j.reshape(-1, 1) * t2)
+        return lift(P), (lambda a, b: (a - i0) * (nj + 1) + (b - j0))
+
+    V, idx = grid(-9, -6, 18, 12)
+    F = []
+    slots = {(a, b) for a in range(-7, 7) for b in (-4, 0, 3)}
+    for a in range(-9, 9):
+        for b in range(-6, 6):
+            if (a, b) not in slots:
+                F += [[idx(a, b), idx(a + 1, b), idx(a + 1, b + 1)], [idx(a, b), idx(a + 1, b + 1), idx(a, b + 1)]]
+    Vs, Fs = [V], [np.array(F)]
+    off = len(V)
+    for b in (-2, 2):                     # louvres on the plate's interior edges between the slots
+        base = np.array([idx(a, b) for a in range(-7, 8)])
+        top = V[base] + VENT_FIN * n
+        k = len(base)
+        Ff = [[base[m], base[m + 1], off + m + 1] for m in range(k - 1)] + [[base[m], off + m + 1, off + m] for m in range(k - 1)]
+        Vs.append(top)
+        Fs.append(np.array(Ff))
+        off += k
+    corner = V[idx(9, 6)]                 # a fin on the plate's corner vertex only
+    fin = np.array([corner + VENT_CELL * 4 * t1, corner + VENT_CELL * 4 * t1 + VENT_FIN * n, corner + VENT_FIN * n])
+    Vs.append(fin)
+    Fs.append(np.array([[idx(9, 6), off, off + 1], [idx(9, 6), off + 1, off + 2]]))
+    off += 3
+    Vc, idc = grid(-9, -16, 6, 6)          # the cover plate, apart
+    Vs.append(Vc)
+    Fs.append(np.array([[idc(a, b), idc(a + 1, b), idc(a + 1, b + 1)] for a in range(-9, -3) for b in range(-16, -10)]
+                       + [[idc(a, b), idc(a + 1, b + 1), idc(a, b + 1)] for a in range(-9, -3) for b in range(-16, -10)]) + off)
+    return np.vstack(Vs), np.vstack(Fs)
 
 
 def write_glb(path, pitch=20.0, gap=GAP):
@@ -236,7 +297,8 @@ def write_glb(path, pitch=20.0, gap=GAP):
 
     mats = {"panel": PBRMaterial(name="paint", baseColorFactor=[200, 40, 40, 255], metallicFactor=0.3),
             "glass": PBRMaterial(name="glass", baseColorFactor=[40, 60, 80, 90], alphaMode="BLEND"),
-            "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255])}
+            "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255]),
+            "trim": PBRMaterial(name="black plastic", baseColorFactor=[20, 20, 20, 255])}
     scene = trimesh.Scene()
     kinds = {}
     for name, (V, F, kind) in pieces(pitch, gap).items():
@@ -252,8 +314,8 @@ def write_glb(path, pitch=20.0, gap=GAP):
 def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     """The eval: the car written at `pitch`, `loadpath resurface --panels`'s
     path on it (the STEP, the .json report and the zebra sheet in `out`),
-    and the delivered surface measured against the theme it was cut from
-    (its tessellation sampled, `theme_distance`). Returns the summary (also
+    and the delivered surface of the theme's panels measured against the
+    theme they were cut from (its tessellation sampled, `theme_distance`). Returns the summary (also
     `<out>/summary.json`): the report's verdicts and the truth distances.
     `pass` = every face valid, the shape gate passed and every shut line
     continuous. Run: `python -m loadpath.benchmarks.panelcar [out]`."""
@@ -272,8 +334,10 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     r = resurface_panels(src, out=step, progress=progress)
     sec = time.time() - t
     write_report(r, step)
-    X, _ = trimesh.sample.sample_surface(r["surface"], 30000, seed=0)
-    d = theme_distance(X)
+    names = [p["name"] for p in r["panels"]]
+    on = np.isin(np.asarray(r["surfacePanel"]), [k for k, n in enumerate(names) if n in PANELS])
+    X, _ = trimesh.sample.sample_surface(r["surface"].submesh([np.nonzero(on)[0]], append=True), 30000, seed=0)
+    d = theme_distance(X)                       # the theme's panels (the vent's sheets stand off it by design)
     s = dict(pitch=pitch, gap=gap, seconds=round(sec, 1), stages=r["stages"], valid=r["valid"],
              panels=len(r["panels"]), surfaces=[x["panels"] for x in r["surfaces"]],
              shapeGate={k: r["shapeGate"][k] for k in ("lostP99", "limit", "ratio", "pass")},

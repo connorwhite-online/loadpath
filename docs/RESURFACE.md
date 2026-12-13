@@ -351,12 +351,17 @@ A modeller's car comes as panels: open sheets with a shut-line gap between them,
 mirrors. Sealing that into one skin loses the layout Class A is judged on. `loadpath resurface car.glb --panels`
 (`loadpath/panels.py`; its docstring has the rules) keeps it:
 
-- Pieces are classified by measurement, as listed below. Parts go to `car.parts.glb` and the JSON's `parts`, never into the body.
+- Pieces are a node's parts joined through shared edges, so two sheets touching at a point are two pieces. They are classified by measurement, as listed below. Parts go to `car.parts.glb` and the JSON's `parts`, never into the body.
   - Closed: a wheel or a mirror.
   - Transparent material: glass.
-  - Open sheet seen from outside over most of its area: a panel. Rays are cast over the upper hemisphere, with every piece occluding.
+  - Open, seen from outside over most of its area (rays cast over the upper hemisphere, every piece occluding), one sheet, and laid flat by its chart: a panel.
+  - Seen but not one sheet (an edge on three faces, sheets meeting at a point, faces turned against each other): `nonmanifold`.
+  - A sheet LSCM cannot chart, or whose chart turns a triangle over: `unchartable`.
+  - A panel no surface fits: `unfitted`.
   - Seen in part: recessed.
   - Never seen: hidden.
+
+  The `nonmanifold`, `unchartable` and `unfitted` kinds carry a `why` in the JSON. No one piece stops the run. Size and holes do not decide: a fuel door is a panel, and holes are trimmed.
 - Shut lines are found between facing panel edges. Each gap's width is measured and nothing is bridged further than that.
 - One theme surface across the gaps:
   - Panels joined by shut lines are merged with a strip across each gap, charted as one with LSCM, and fitted with one cubic B-spline.
@@ -378,25 +383,38 @@ mirrors. Sealing that into one skin loses the layout Class A is judged on. `load
 Measured on the synthetic car with `python -m loadpath.benchmarks.panelcar` (`loadpath/benchmarks/panelcar.py`), on 4 cores. The car:
 - generated in code: a 4.4 m superquadric theme with a cabin ramp and tumblehome, marched at 20 mm;
 - 13 panels at 4 mm shut lines, measured along the surface;
-- 4 glass, 4 wheels, 2 mirrors.
+- 4 glass, 4 wheels, 2 mirrors;
+- a hood vent: one node that is three sheets joined at edges only. One is a slotted plate with louvres standing on its interior edges, the shape that crashed a real car (below). The others are a fin touching the plate at a corner and a cover plate.
 
 The same eval runs in CI as surfacing.yml's `panelcar` case.
 
 | | |
 |---|---|
-| classified | 13 panels, 4 glass, 6 closed parts: as generated |
+| classified | 13 theme panels, 4 glass, 6 closed parts: as generated. The vent: the plate with its louvres is `nonmanifold` (28 edges on three faces); the fin and the cover are panels of their own (2 more faces) |
 | shut lines | 16, widths 3.99-4.05 mm (generated 4.0) |
 | theme | 2 surfaces. The 12 panels below the roof: one 140 × 87 B-spline, RMS 0.098 mm. The roof alone (its lines run only to glass): 51 × 38, RMS 0.095 mm. Tolerance 0.1 mm. |
-| faces | 13 valid open shells |
-| shape gate | pass on every panel, p99 0.09-0.58 mm against 0.67; whole car 0.42 mm (4.2 tau against 6.7) |
+| faces | 15 valid open shells |
+| shape gate | pass on every panel, p99 0.00-0.59 mm against 0.67; whole car 0.42 mm (4.2 tau against 6.7) |
 | continuity | 16 of 16 lines: G0, G1, stripe offset and kink all 0 (same surface) |
-| to the theme | RMS 0.077, p99 0.33, max 0.81 mm (delivered surface sampled, to the implicit theme) |
-| Class A | 9 of 13. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
-| time | 29 s: fit 14, gates 8, write 3 |
+| to the theme | RMS 0.077, p99 0.33, max 0.81 mm (the theme panels' delivered surface sampled, to the implicit theme; unchanged by the vent) |
+| Class A | 11 of 15. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
+| time | 31 s: classify 1, alone fits 5, fit 10, gates 9, write 3 |
 
 Readings checked:
 - The wiggle is the theme's own. The true theme, sampled along the same iso-curve directions, has the same counts (quarters 4, bumpers 3). The rule reads a doubly curved panel in chart directions that do not follow its form; it is not ripple from the fit.
 - On the zebra sheet the stripes cross every line unbroken. The ragged outlines and wavy stripe edges come from the 0.1 mm tessellation: they look the same when those triangles are drawn with the theme's exact normals. So does the bright patch at the left A-pillar base, which is the theme's form.
+
+A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers relayed):
+- The run exited 2 with `igl::lscm failed` after 74 s.
+- The cause was one node classified as a panel: 4479 vertices, 126 × 178 × 173 mm, a vent on a 4.5 m car. It had 4 edge-connected components, 4 non-manifold edges and 57 boundary loops. The split joined faces through shared vertices, so it reached LSCM as one piece, and LSCM's two pins left three components free.
+- The fix:
+  - split through edges;
+  - make the sheet and chart tests part of what a panel is;
+  - pass any piece that fails them through with its reason.
+
+  The hood vent reproduces the failure: on the old split the same LSCM error is raised (`tests/test_panels.py`).
+- Classify took 66 of the 74 s. The depth of each part (its distance to the panels) was one nearest-point query per part, each building its search tree over the whole body. With 412 parts on a 385k-face car (the 10 mm eval car plus 400 clips) those queries took 81 s; as one query, classify takes 4.1 s.
+- Not yet re-run on the Porsche.
 
 Not there:
 - Fused meshes. A car modelled as one welded skin, with grooves where its shut lines are, has no panels and is refused (exit 2). Cutting it at the grooves, or at the caller's `lines`/`view_lines`, is the next step.

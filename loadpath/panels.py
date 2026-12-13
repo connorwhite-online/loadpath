@@ -5,16 +5,24 @@ lamps and mirrors left as parts of their own.
 
 1. Pieces. A mesh file's pieces: each primitive of a glTF scene (with its
    material) or the file's one mesh, welded by position
-   (exterior.load_mesh's weld) and split into connected parts.
+   (exterior.load_mesh's weld) and split into parts joined through shared
+   edges (two sheets touching at a point are two pieces).
 2. Classified by measurement (`classify`). A closed piece is a part (a
    wheel, a lamp, a mirror body). A transparent material is glass. An open
-   sheet is a panel when most of its area is seen from outside by an
-   observer standing on the ground: rays cast from samples of every piece
-   towards directions of the upper hemisphere (the ground blocks every ray
-   that goes down), each piece an occluder. A sheet seen only in part (a
-   grille behind its opening) is a recessed part; one never seen (a cabin)
-   is hidden. Parts are reported and passed through to a mesh file beside
-   the STEP, never sealed into the body.
+   piece is a panel when most of its area is seen from outside by an
+   observer standing on the ground (rays cast from samples of every piece
+   towards directions of the upper hemisphere, the ground blocking every
+   ray that goes down, each piece an occluder), it is one sheet (no edge on
+   three faces, no sheets meeting at a point, no two faces turned against
+   each other: `sheet_defects`) and its chart lays it flat (LSCM runs and
+   turns no triangle over: `chart_or_why`). Seen but not one sheet (a
+   vent's louvres on their plate) is "nonmanifold"; a sheet no chart lays
+   flat is "unchartable"; a panel no surface fits is "unfitted": each a
+   part, with its reason (`why`), so no one piece stops the run. Neither a
+   panel's size (a fuel door is a panel) nor its holes (trimmed) decide.
+   A sheet seen only in part (a grille behind its opening) is a recessed
+   part; one never seen (a cabin) is hidden. Parts are reported and passed
+   through to a mesh file beside the STEP, never sealed into the body.
 3. Shut lines (`shut_lines`). For every panel boundary vertex, the nearest
    point on another panel's boundary. A pair is a gap when the gap vector
    is square to both boundaries and lies in both tangent planes (each
@@ -109,25 +117,56 @@ class Piece:
 
 # ---- reading --------------------------------------------------------------------
 
+def _edges(F):
+    """Each face's three edges as ids into the unique undirected edges:
+    (ids (len(F), 3), unique edges (E, 2))."""
+    e = np.sort(np.stack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1).reshape(-1, 2), axis=1)
+    u, inv = np.unique(e, axis=0, return_inverse=True)
+    return inv.reshape(-1, 3), u
+
+
 def _components(V, F):
-    """(V, F) of each connected part (faces joined through shared vertices), compact."""
+    """(V, F) of each connected part, compact. Faces are joined through
+    shared edges, not lone vertices: two sheets that touch at a point (a
+    louvre's corner on its plate, a node's separate pieces welded where
+    they meet) are two sheets."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     n = len(V)
-    a = np.concatenate([F[:, 0], F[:, 1], F[:, 2]])
-    b = np.concatenate([F[:, 1], F[:, 2], F[:, 0]])
-    k, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
-    flab = lab[F[:, 0]]
+    if not len(F):
+        return []
+    ids, u = _edges(F)
+    M = coo_matrix((np.ones(ids.size), (np.repeat(np.arange(len(F)), 3), ids.ravel())), shape=(len(F), len(u))).tocsr()
+    _, flab = connected_components(M @ M.T, directed=False)
+    order = np.argsort(flab, kind="stable")
+    cuts = np.cumsum(np.bincount(flab))[:-1]
+    remap = -np.ones(n, np.int64)
     out = []
-    for c in range(k):
-        fs = F[flab == c]
-        if not len(fs):
-            continue
+    for fi in np.split(order, cuts):
+        fs = F[fi]
         used = np.unique(fs)
-        remap = -np.ones(n, np.int64)
         remap[used] = np.arange(len(used))
         out.append((V[used], remap[fs]))
+        remap[used] = -1
     return out
+
+
+def sheet_defects(F):
+    """What keeps a piece from being one surface sheet, counted: edges on
+    three or more faces, vertices where sheets meet at a point (a fan that
+    is not one), and edges whose two faces run it the same way (turned
+    against each other). All zero for a sheet a chart can lay flat."""
+    import igl
+    F = np.asarray(F, np.int64)
+    ids, u = _edges(F)
+    per_edge = np.bincount(ids.ravel(), minlength=len(u))
+    d = np.stack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1).reshape(-1, 2)
+    _, dc = np.unique(d, axis=0, return_counts=True)
+    vm = np.asarray(igl.is_vertex_manifold(F), bool)
+    used = np.unique(F)
+    return {"edges on three or more faces": int((per_edge > 2).sum()),
+            "vertices where sheets meet at a point": int((~vm[used]).sum()),
+            "edges turned against their neighbours": int((dc > 1).sum())}
 
 
 def _transparent(material):
@@ -234,13 +273,48 @@ def exposure(pieces, n=SAMPLES, k=DIRECTIONS, seed=0):
     return shares, seen_by
 
 
+def chart_or_why(p):
+    """A panel's chart (`_chart`), or why it has none: LSCM failed, the
+    chart is not finite, or it folds (a triangle turned over: one surface
+    over that chart would cover the panel twice). Returns (uv, None) or
+    (None, why)."""
+    try:
+        uv = _chart(p.V, p.F)
+    except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
+        return None, f"no chart: {e}"
+    if not np.isfinite(uv).all():
+        return None, "no chart: LSCM left vertices unplaced"
+    turned = _turned(uv, p.F)
+    if turned:
+        return None, f"the chart folds: {turned} of {len(p.F)} triangles turned over or flat"
+    return uv, None
+
+
+def _turned(uv, F):
+    """Triangles of F a chart turns over (the minority orientation) or flattens."""
+    e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
+    a = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    return int(min((a > 0).sum(), (a < 0).sum()) + (a == 0).sum())
+
+
+def demote(p, kind, why):
+    p.kind = kind
+    p.extra["why"] = why
+    p.extra.pop("uv", None)
+
+
 def classify(pieces, n=SAMPLES, k=DIRECTIONS):
     """Each piece's kind, in place: "panel" (an open sheet seen from outside
-    over most of its area), "glass" (a transparent material), "closed" (a
-    closed solid: a wheel, a lamp, a mirror), "recessed" (an open sheet seen
-    over less than half its area: a grille behind an opening) or "hidden"
-    (never seen: a cabin). `depth`: median distance of a non-panel's samples
-    to the nearest panel, mm."""
+    over most of its area that a chart lays flat), "glass" (a transparent
+    material), "closed" (a closed solid: a wheel, a lamp, a mirror),
+    "recessed" (an open sheet seen over less than half its area: a grille
+    behind an opening), "hidden" (never seen: a cabin), "nonmanifold" (seen,
+    but not one sheet: `sheet_defects`, a vent's louvres on their plate) or
+    "unchartable" (a sheet `chart_or_why` cannot lay flat). The last two
+    carry `extra["why"]`; a panel carries its chart in `extra["uv"]`.
+    `depth`: median distance of a non-panel's samples to the nearest panel,
+    mm. A panel is not judged by its size (a fuel door is a panel) nor by
+    its holes (`trim_face` trims them): by whether one surface can carry it."""
     shares, seen = exposure(pieces, n, k)
     for p, s in zip(pieces, shares):
         p.exposure = round(s, 4)
@@ -250,20 +324,42 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS):
             p.kind = "glass"
         elif s >= 0.5:
             p.kind = "panel"
+            bad = sheet_defects(p.F)
+            if any(bad.values()):
+                demote(p, "nonmanifold", "not one sheet: " + "; ".join(f"{v} {k_}" for k_, v in bad.items() if v))
+                continue
+            uv, why = chart_or_why(p)
+            if why:
+                demote(p, "unchartable", why)
+            else:
+                p.extra["uv"] = uv
         elif s > 0.0:
             p.kind = "recessed"
         else:
             p.kind = "hidden"
-    panels = [p for p in pieces if p.kind == "panel"]
-    if panels:
-        import trimesh
-
-        from .resurface import _nearest
-        body = trimesh.util.concatenate([p.mesh() for p in panels])
-        for p in pieces:
-            if p.kind != "panel":
-                p.depth = round(float(np.median(_nearest(body, seen[p.name][0])[1])), 3)
+    for p in pieces:
+        p.extra["samples"] = seen[p.name][0]
+    depths(pieces)
     return pieces
+
+
+def depths(pieces):
+    """Each non-panel's `depth`: median distance of its exposure samples to
+    the nearest panel, mm."""
+    panels = [p for p in pieces if p.kind == "panel"]
+    if not panels:
+        return
+    import trimesh
+
+    from .resurface import _nearest
+    body = trimesh.util.concatenate([p.mesh() for p in panels])
+    rest = [p for p in pieces if p.kind != "panel"]
+    if not rest:
+        return
+    X = [p.extra["samples"] for p in rest]           # one query: the search tree over the body is built once
+    d = np.split(_nearest(body, np.vstack(X))[1], np.cumsum([len(x) for x in X])[:-1])
+    for p, dp in zip(rest, d):
+        p.depth = round(float(np.median(dp)), 3)
 
 
 # ---- shut lines -----------------------------------------------------------------
@@ -643,18 +739,15 @@ def _band_fit(p, uv, Yuv, Y, tol, span, span_min):
     return _fit(U, X, own, tol, box, span, span_min)
 
 
-def _alone_spans(panels, tol):
-    """The knot span each panel's own vertices need (`_fit` on its own
-    chart), and its mean edge length."""
-    edge = [float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1))) for p in panels]
-    spans = []
-    for i, p in enumerate(panels):
-        uv = _chart(p.V, p.F)
-        ext = np.ptp(uv, axis=0)
-        span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge[i])))
-        _, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0, edge[i])
-        spans.append(float(info["span"]))
-    return spans, edge
+def _alone_span(p, tol):
+    """The knot span a panel's own vertices need (`_fit` on its own chart,
+    `extra["uv"]`), and its mean edge length."""
+    edge = float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1)))
+    uv = p.extra["uv"]
+    ext = np.ptp(uv, axis=0)
+    span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge)))
+    _, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0, edge)
+    return float(info["span"]), edge
 
 
 def _carry(panels, B, members, tol, span, span_min):
@@ -665,14 +758,9 @@ def _carry(panels, B, members, tol, span, span_min):
     V, F, off, nown = _merge(panels, B, members)
     try:
         uv = _patch_chart(V, F, nown)
-    except RuntimeError:                       # igl::lscm on a mesh it cannot chart
+    except (RuntimeError, ValueError):         # igl::lscm on a mesh it cannot chart
         return None
-    if not np.isfinite(uv).all():
-        return None
-    Fo = F[:nown]
-    e1, e2 = uv[Fo[:, 1]] - uv[Fo[:, 0]], uv[Fo[:, 2]] - uv[Fo[:, 0]]
-    signed = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
-    if min((signed > 0).sum(), (signed < 0).sum()) > 0:
+    if not np.isfinite(uv).all() or _turned(uv, F[:nown]):
         return None
     f, info = _fit(uv, V, np.ones(len(V), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, span_min)
     if info["rms"] > tol:
@@ -690,7 +778,7 @@ def _components_of(n, pairs):
     return [list(np.nonzero(lab == k)[0]) for k in np.unique(lab)]
 
 
-def theme(panels, B, widths, tol, progress=None):
+def theme(panels, B, widths, tol, progress=None, spans=None):
     """The theme surfaces: panels joined by shut lines grouped onto one
     B-spline each, so a shut line inside a group is continuous by
     construction (both panels are trimmed from the same surface). A
@@ -700,9 +788,10 @@ def theme(panels, B, widths, tol, progress=None):
     finest any panel needs alone. A group with neighbouring groups is
     fitted again with their vertices within two spans of each line (a
     cubic's reach) charted with it across the bridged gaps (`_patch`), so
-    the surfaces carry on into each other there. Returns ([group dict],
+    the surfaces carry on into each other there. `spans`: each panel's
+    `_alone_span` (computed if not given). Returns ([group dict],
     {panel: group index})."""
-    spans, edge = _alone_spans(panels, tol)
+    spans, edge = (list(x) for x in zip(*(spans or [_alone_span(p, tol) for p in panels])))
     length = {}
     for i, loops in enumerate(B):
         for L in loops:
@@ -736,7 +825,7 @@ def theme(panels, B, widths, tol, progress=None):
             g = _carry(panels, B, members, tol, span, smin) if len(members) > 1 else None
             if g is None:
                 p = panels[members[0]]
-                uv = _chart(p.V, p.F)
+                uv = p.extra["uv"]
                 f, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, smin)
                 info.pop("lam", None)
                 g = dict(members=[members[0]], fit=f, info=info, chart={members[0]: uv})
@@ -753,10 +842,10 @@ def theme(panels, B, widths, tol, progress=None):
         Vp, Fp, ids, rows = _patch(panels, B, i, 2.0 * span)
         try:
             uvp = _patch_chart(Vp, Fp, len(panels[i].F))
-        except RuntimeError:
+        except (RuntimeError, ValueError):
             continue
         n = len(panels[i].V)
-        if not np.isfinite(uvp[:n]).all():
+        if not np.isfinite(uvp[:n]).all() or _turned(uvp, panels[i].F):
             continue
         Y, Yuv = [], []
         for j in sorted(ids):
@@ -929,14 +1018,29 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         kinds = sorted({p.kind for p in pieces})
         raise ValueError(f"panels: no open panel seen from outside among {len(pieces)} pieces ({', '.join(kinds)}); a fused "
                          "closed body has no panels to trim: resurface it without --panels")
-    t = time.time()
-    B, widths = shut_lines(panels)
-    stage("shut lines", t)
     body = trimesh.util.concatenate([p.mesh() for p in panels])
     floor = subd.pick_tolerance(noise=subd.noise(body))[0]
     tol = float(tolerance) if tolerance else floor
     t = time.time()
-    groups, of = theme(panels, B, widths, tol, progress)
+    spans = []
+    for p in panels:                    # no one panel stops the run: one no surface fits is passed through
+        try:
+            spans.append(_alone_span(p, tol))
+        except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
+            demote(p, "unfitted", f"no surface fits it: {type(e).__name__}: {e}")
+            spans.append(None)
+    if any(x is None for x in spans):
+        spans = [x for x in spans if x is not None]
+        panels = [p for p in panels if p.kind == "panel"]
+        depths(pieces)
+        if not panels:
+            raise ValueError("panels: no panel a surface fits; see the pieces' `why`")
+    stage("alone fits", t)
+    t = time.time()
+    B, widths = shut_lines(panels)
+    stage("shut lines", t)
+    t = time.time()
+    groups, of = theme(panels, B, widths, tol, progress, spans=spans)
     fits = [groups[of[i]]["fit"] for i in range(len(panels))]
     charts = [groups[of[i]]["chart"][i] for i in range(len(panels))]
     stage("fit", t)
@@ -1012,7 +1116,8 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     stage("shut line grades", t)
 
     parts = [dict(name=p.name, kind=p.kind, area=round(p.area, 1), closed=p.closed, transparent=p.transparent,
-                  exposure=p.exposure, depth=p.depth, lo=np.round(p.V.min(0), 2).tolist(), hi=np.round(p.V.max(0), 2).tolist())
+                  exposure=p.exposure, depth=p.depth, lo=np.round(p.V.min(0), 2).tolist(), hi=np.round(p.V.max(0), 2).tolist(),
+                  **({"why": p.extra["why"]} if "why" in p.extra else {}))
              for p in pieces if p.kind != "panel"]
     surfaces = [dict(panels=[panels[m].name for m in g["members"]], neighbours=g.get("neighbours", []), **g["info"])
                 for g in groups]
@@ -1024,6 +1129,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                         "panelsClassA": sum(r["quality"]["passed"] for r in rows)},
                step=None, zebra=None, partsFile=None)
     rep["surface"] = surface
+    rep["surfacePanel"] = face_ids             # each tessellation triangle's panel (index into `panels`)
     rep["shape"] = faces
     if out:
         t = time.time()
@@ -1059,7 +1165,7 @@ def write_report(r, out):
     """The report of `resurface_panels` without its shapes, written as .json
     beside the STEP `out`; returns it."""
     import json
-    rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
+    rep = {k: v for k, v in r.items() if k not in ("surface", "shape", "surfacePanel")}
     with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
         json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rep
