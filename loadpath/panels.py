@@ -14,11 +14,13 @@ lamps and mirrors left as parts of their own.
    towards directions of the upper hemisphere, the ground blocking every
    ray that goes down, each piece an occluder), it is one sheet (no edge on
    three faces, no sheets meeting at a point, no two faces turned against
-   each other: `sheet_defects`) and its chart lays it flat (LSCM runs and
-   turns no triangle over: `chart_or_why`; where a tessellation's fold
-   turns a few over, the panel is charted again around them and they are
-   relaxed flat, `_unfold`; where that does not lay them flat, it is given
-   a chart that cannot fold, `_embed`, before it is given up). Seen but not one sheet (a
+   each other: `sheet_defects`) and its chart lays it flat (LSCM runs,
+   turns no triangle over and lays no two parts of it on each other:
+   `chart_or_why`, `_overlapped`; where a tessellation's fold turns a few
+   over, the panel is charted again around them and they are relaxed flat,
+   `_unfold`; where that does not lay them flat, or the chart overlaps, it
+   is given a chart that cannot fold, `_embed`, before it is given up).
+   Seen but not one sheet (a
    vent's louvres on their plate) is "nonmanifold"; a sheet no chart lays
    flat is "unchartable"; a panel no surface fits is "unfitted": each a
    part, with its reason (`why`), so no one piece stops the run. Neither a
@@ -98,16 +100,22 @@ lamps and mirrors left as parts of their own.
 5. Trimmed at the shut lines: at the gap's centreline (the midpoint of each
    gap pair) where a neighbour is, at the panel's own edge where none is
    (an arch, the sill, the glass opening), drawn every gap width along it
-   and projected onto the surface (`trim_loops`). One open face per panel,
-   one shell each, all in one STEP. Each loop is checked before a face is
-   built from it (`_loop_problem`: not run to the surface's domain edge,
-   not crossing itself), OpenCascade failing to build or fix the face is a
-   why, not the run's end (`_trimmed`), and each face's edges are checked
-   before it is meshed (`trim_problem`: each pcurve in its surface's
-   domain, each 3D curve on its loop, the surface reaching its loops). A
-   face that fails or is not valid is tried once more on a surface of the
-   panel's own fitted to hold its loops (`_held`; the row says `held`,
-   why). Each face is meshed on its own, watched (`_tessellate`: a face not
+   and projected onto the surface from its own place in the chart, half a
+   gap past the edge's (`trim_loops`, `_chart_map`; at its chart places
+   where the projection crosses itself). One open face per panel, one
+   shell each, all in one STEP; ShapeFix only on a face not valid as
+   built. Each loop is checked before a face is built from it
+   (`_loop_problem`: not run to the surface's domain edge, not crossing
+   itself), OpenCascade failing to build or fix the face is a why, not the
+   run's end (`_trimmed`), and each face is checked before it is meshed,
+   both ways: its edges (`trim_problem`: each pcurve in its surface's
+   domain, each 3D curve on its loop, the surface reaching its loops), and
+   its surface (`_extra_surface`: its area the panel's and the gap's band,
+   and its points on the panel's source within the shape gate; the gate
+   measures the source to the result and passed faces 100-200 times their
+   panel's area). A face that fails or is not valid is tried once more on
+   a surface of the panel's own fitted to hold its loops (`_held`; the row
+   says `held`, why). Each face is meshed on its own, watched (`_tessellate`: a face not
    done in `FACE_SECONDS` is given up); a face that still fails either
    makes its panel an "unmeshable" part. `deadline` bounds the whole run.
 6. Graded like a design review. Per shut line, at its centreline points:
@@ -137,9 +145,8 @@ refused; cutting one at grooves found in the mesh or at a caller's
 Assumed: the input is in mm once scaled and turned up (`size`, `scale`,
 `up`, as `loadpath resurface`); a gap's two edges are flush to well under
 its width; no body panel turns onto itself (a round or square flap on a
-flat stretch would read as turned) or lies on another seen sheet; a set of panels merged across its gaps charts without
-overlapping itself where no triangle turns over (the fit's tolerance
-catches the rest). Checked against
+flat stretch would read as turned) or lies on another seen sheet. Checked
+against
 the code-generated panel car (benchmarks/panelcar.py, theme known): see
 docs/RESURFACE.md, "Panels".
 """
@@ -340,7 +347,8 @@ def chart_or_why(p):
     over that chart would cover the panel twice) where charting it again
     around the folded triangles (`_unfold`) does not lay them flat and
     neither does a chart that cannot fold (`_embed`, marked
-    `p.extra["embedded"]`). A chart relaxed counts the triangles it
+    `p.extra["embedded"]`), or it lays two parts of the panel on each
+    other (`_overlapped`: a ramp past a full turn) and so does `_embed`. A chart relaxed counts the triangles it
     unfolded in `p.extra["relaxed"]` and marks the vertices it placed
     rather than charted in `p.extra["made"]` (for `_embed`, the folded
     triangles' vertices: a chart that cannot fold cannot put a vertex
@@ -353,6 +361,12 @@ def chart_or_why(p):
     if not np.isfinite(uv).all():
         return None, "no chart: LSCM left vertices unplaced"
     turned = _turned(uv, p.F, p.V)
+    if not turned and _overlapped(uv, p.F).any():     # no triangle over, but parts of it laid on each other
+        emb = _embed(p.V, p.F)
+        if emb is None or _overlapped(emb, p.F).any():
+            return None, "the chart lays parts of it over each other, and a chart that cannot fold does too"
+        p.extra["embedded"] = True
+        return emb, None
     if turned:
         fixed = _unfold(p.V, p.F, uv)
         if fixed is None:
@@ -390,6 +404,60 @@ def _folded(uv, F, V=None):
 def _turned(uv, F, V=None):
     """How many triangles of F a chart turns over or flattens (`_folded`)."""
     return int(_folded(uv, F, V).sum())
+
+
+def _overlapped(uv, F):
+    """Per triangle of F, whether another triangle of the chart (sharing
+    none of its vertices) covers its centroid: the chart lays two parts of
+    the sheet on the same place without turning any triangle over (LSCM on
+    a set that wraps round a car can), and one surface over it would have to
+    pass through both. Triangles are bucketed on a grid twice their median
+    size; one over 64 cells is tested against every centroid."""
+    T = uv[F]
+    ok = np.isfinite(T).all((1, 2))
+    n = len(F)
+    out = np.zeros(n, bool)
+    if ok.sum() < 2:
+        return out
+    c = T.mean(1)
+    lo, hi = T.min(1), T.max(1)
+    h = max(2.0 * float(np.median((hi - lo)[ok].max(1))), 1e-12)
+    base = np.nanmin(lo[ok], axis=0)
+    i0 = np.floor((lo - base) / h).astype(np.int64)
+    i1 = np.floor((hi - base) / h).astype(np.int64)
+    ny = int(np.nanmax(i1[ok][:, 1])) + 2
+    span = (i1 - i0 + 1).prod(1)
+    small = ok & (span <= 64)
+    tri, key = [], []
+    for j in np.nonzero(small)[0]:
+        for a in range(i0[j, 0], i1[j, 0] + 1):
+            for b in range(i0[j, 1], i1[j, 1] + 1):
+                tri.append(j)
+                key.append(a * ny + b)
+    tri, key = np.array(tri, np.int64), np.array(key, np.int64)
+    o = np.argsort(key, kind="stable")
+    tri, key = tri[o], key[o]
+    ci = np.floor((c - base) / h).astype(np.int64)
+    ck = ci[:, 0] * ny + ci[:, 1]
+    l, r = np.searchsorted(key, ck, "left"), np.searchsorted(key, ck, "right")
+    l, r = np.where(ok, l, 0), np.where(ok, r, 0)
+    cnt = r - l
+    I = np.repeat(np.arange(n), cnt)
+    J = tri[np.repeat(l - np.cumsum(cnt) + cnt, cnt) + np.arange(cnt.sum())] if cnt.sum() else np.zeros(0, np.int64)
+    big = np.nonzero(ok & ~small)[0]
+    if len(big):
+        I = np.r_[I, np.repeat(np.nonzero(ok)[0], len(big))]
+        J = np.r_[J, np.tile(big, int(ok.sum()))]
+    share = (F[I][:, :, None] == F[J][:, None, :]).any((1, 2))
+    I, J = I[~share], J[~share]
+    a, b, d = T[J, 0], T[J, 1], T[J, 2]
+    p = c[I]
+    o2 = lambda q, r_, s: (r_[:, 0] - q[:, 0]) * (s[:, 1] - q[:, 1]) - (r_[:, 1] - q[:, 1]) * (s[:, 0] - q[:, 0])  # noqa: E731
+    w1, w2, w3 = o2(a, b, p), o2(b, d, p), o2(d, a, p)
+    inside = ((w1 > 0) & (w2 > 0) & (w3 > 0)) | ((w1 < 0) & (w2 < 0) & (w3 < 0))
+    out[np.unique(I[inside])] = True
+    out[np.unique(J[inside])] = True
+    return out
 
 
 def _weights(F, n):
@@ -1617,13 +1685,13 @@ def _alone_span(p, tol, rate=None):
 
 def _carry(panels, B, members, tol, span, span_min, rate=None, until=None, rms=None):
     """One surface for several panels, if it carries them: their merged mesh
-    (`_merge`) charted as one (no triangle of theirs lost or turned over in
-    the chart) and fitted within `tol` by one B-spline at `span` (finer to
-    `span_min` if needed; to `rms`, default `tol`, which also stitches
-    seams). A fit the time left (`until`, by `rate`) does not
-    afford at `span` is not started. Returns (group dict, None), or (None,
-    why): ("chart", [the members the chart lost or turned a triangle of]:
-    all if it failed), ("time", the poles the fit would have), or {member:
+    (`_merge`) charted as one (no triangle of theirs lost, turned over, or
+    laid over another's place: `_overlapped`) and fitted within `tol` by
+    one B-spline at `span` (finer to `span_min` if needed; to `rms`,
+    default `tol`, which also stitches seams). A fit the time left
+    (`until`, by `rate`) does not afford at `span` is not started. Returns
+    (group dict, None), or (None, why): ("chart", [the members the chart
+    lost, turned or overlapped a triangle of]: all if it failed), ("time", the poles the fit would have), or {member:
     RMS of its own vertices} when the fit missed."""
     V, F, off, nown, alias = _merge(panels, B, members, eps=tol)
     try:
@@ -1633,7 +1701,7 @@ def _carry(panels, B, members, tol, span, span_min, rate=None, until=None, rms=N
     except (RuntimeError, ValueError):         # igl::lscm on a mesh it cannot chart
         return None, ("chart", list(members))
     own = F[:nown]
-    bad = ~np.isfinite(uv[own]).all((1, 2)) | _folded(np.nan_to_num(uv), own, V)
+    bad = ~np.isfinite(uv[own]).all((1, 2)) | _folded(np.nan_to_num(uv), own, V) | _overlapped(uv, own)
     if bad.any():
         first = np.r_[0, np.cumsum([len(panels[m].F) for m in members])]
         return None, ("chart", [m for n, m in enumerate(members) if bad[first[n]:first[n + 1]].any()])
@@ -1899,47 +1967,92 @@ LOOP_MIN = 48           # the fewest points a trim loop is drawn through (the ol
                         # circle holds it to 8e-7 of its radius)
 
 
-def _loop_points(L, chart, step):
+def _chart_map(V, F, uv):
+    """Per vertex, the chart's linear map from steps in 3D to steps in the
+    chart (n, 2, 3): over its triangles, area-weighted, W (E'E)^-1 E' (E
+    the triangle's edges in 3D, W in the chart; a step along the normal
+    maps to none). Carries a point just off the mesh, a shut line's
+    centreline half a gap past the edge, to its own place in the chart:
+    past the edge, not on it."""
+    F = np.asarray(F, np.int64)
+    uv = np.nan_to_num(np.asarray(uv, float))
+    E = np.stack([V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]], -1)             # (m, 3, 2)
+    W = np.stack([uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]], -1)         # (m, 2, 2)
+    G = np.einsum("mki,mkj->mij", E, E)
+    det = G[:, 0, 0] * G[:, 1, 1] - G[:, 0, 1] ** 2
+    ok = det > 1e-24 * np.einsum("mii->m", G) ** 2
+    Gi = np.stack([np.stack([G[:, 1, 1], -G[:, 0, 1]], -1), np.stack([-G[:, 1, 0], G[:, 0, 0]], -1)], -2)
+    Gi /= np.where(ok, det, 1.0)[:, None, None]
+    a = np.where(ok, 0.5 * np.sqrt(np.maximum(det, 0.0)), 0.0)
+    J = np.einsum("mij,mjk,mlk->mil", W, Gi, E) * a[:, None, None]
+    out, w = np.zeros((len(V), 2, 3)), np.zeros(len(V))
+    for k in range(3):
+        np.add.at(out, F[:, k], J)
+        np.add.at(w, F[:, k], a)
+    return out / np.maximum(w, 1e-300)[:, None, None]
+
+
+def _loop_points(L, chart, step, J=None):
     """One boundary loop as points on its shut line: the gap's centreline
     where a neighbour is across, the panel's own edge where none is, drawn
     every `step` mm along it. (points (K, 3), places in `chart` (K, 2),
-    slack (K,): how far each lies off the panel's own edge, half the gap)."""
+    slack (K,): how far each lies off the panel's own edge, half the gap,
+    and the edge's own places (K, 2)). With the chart's map `J`
+    (`_chart_map`) a centreline point's place is its own, half a gap past
+    the edge's; without it, the edge's."""
     V = L["x"]
     x = V.copy()
     g = L["q"] >= 0
     x[g] = 0.5 * (L["x"][g] + L["foot"][g])
     slack = np.linalg.norm(x - V, axis=1)
+    edge = chart[L["v"]]
+    place = edge if J is None else edge + np.einsum("kij,kj->ki", J[L["v"]], x - V)
     n = max(LOOP_MIN, int(np.ceil(float(np.linalg.norm(np.roll(x, -1, 0) - x, axis=1).sum()) / step)))
-    rs = _resample_closed(np.column_stack([x, chart[L["v"]], slack]), n)
-    return rs[:, :3], rs[:, 3:5], rs[:, 5]
+    rs = _resample_closed(np.column_stack([x, place, slack, edge]), n)
+    return rs[:, :3], rs[:, 3:5], rs[:, 5], rs[:, 6:8]
 
 
 def trim_loops(p, loops, fit, chart, step):
     """Each boundary loop as points on the shut line (`_loop_points`), drawn
     every `step` mm along it (the run's gap width: a shut line's centreline
     is not known closer than its gap) and each projected onto the panel's
-    surface. A mesh's own boundary can step 200 mm at a time; a trim curve
-    through those points alone cut across a wrapped piece's surface 116 mm
-    off its loop, and OpenCascade's 3D curve over so long a span left its
-    own surface by 32 mm. [(points (K, 3), t (K, 2), slack (K,), chart
-    (K, 2))]."""
+    surface from its own place in the chart. A mesh's own boundary can step
+    200 mm at a time; a trim curve through those points alone cut across a
+    wrapped piece's surface 116 mm off its loop, and OpenCascade's 3D curve
+    over so long a span left its own surface by 32 mm. Where the projected
+    loop crosses itself in the surface's parameters (two parts of it nearer
+    than the gap, each pulled across), the loop is drawn at its places in
+    the chart instead, past the edge or else at it (a chart that neither
+    turns nor overlaps a triangle has an edge that does not cross); the
+    trim checks (`trim_problem`) still judge it. [(points (K, 3), t (K, 2),
+    slack (K,), chart (K, 2))]."""
+    J = _chart_map(p.V, p.F, chart)
     out = []
     for L in loops:
-        xs, uv, sl = _loop_points(L, chart, step)
-        out.append((xs, fit.project(xs, fit.t(uv)), sl, uv))
+        xs, uv, sl, edge = _loop_points(L, chart, step, J)
+        t = fit.project(xs, fit.t(uv))
+        for alt in (uv, edge):
+            if not _crosses(t):
+                break
+            t = np.clip(fit.t(alt), 0.0, 1.0)
+        out.append((xs, t, sl, uv))
     return out
 
 
 def _held(p, loops, tol, span, edge, step, rate=None):
     """A panel's own surface refitted to hold its trim loops, for a panel
     whose trimmed face failed `trim_problem`: its own vertices and its
-    loops' points (`_loop_points`, at their places in its own chart), the
+    loops' points (`_loop_points`, each at its own place in the chart,
+    half a gap past the edge's: at the edge's, the vertex there and the
+    centreline asked for two places at one parameter, and where the half
+    gap was over a knot span the centreline lay past the domain), the
     loops weighted to count as much as all its vertices together (the rim
     and the area have an equal say), from its own knot span. (_Fit, chart,
     info)."""
     uv = p.extra["uv"]
     k = ~p.extra.get("made", np.zeros(len(uv), bool))
-    pts = [_loop_points(L, uv, step) for L in loops]
+    J = _chart_map(p.V, p.F, uv)
+    pts = [_loop_points(L, uv, step, J) for L in loops]
     Xl, Ul = np.vstack([q[0] for q in pts]), np.vstack([q[1] for q in pts])
     nk, nl = int(k.sum()), len(Xl)
     U, X = np.vstack([uv[k], Ul]), np.vstack([p.V[k], Xl])
@@ -2007,15 +2120,68 @@ def _loop_problem(loops):
     return None
 
 
+def _extra_surface(face, fit, p, loops, tol, grid=32):
+    """Why a trimmed face carries surface its panel does not (the shape
+    gate's other side: it measures the source to the result, so a face
+    trimmed to more than its loop passes it), or None:
+
+    - its area (BRepGProp, to 1e-3) is off the panel's own plus the band
+      its trim adds (each loop's length x its slack, the half gap) by more
+      than that band's give (the loops' length x the shape gate's limit x
+      tol);
+    - its points (a grid over its loops' parameter box and one over the
+      whole domain, those on the face) lie off the panel's source by more
+      than the half gap plus the gate's limit, on more than the gate's
+      share.
+
+    The why says what the face is: its area against the panel's, its
+    wires, and how much of the domain it covers."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+
+    from .classa import _inside
+    from .resurface import SHAPE_SHARE, _nearest, shape_limit
+    k = shape_limit() * tol
+    g = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, g, 1e-3)    # relative: 1e-10 off 1e-6's on the eval car, at half
+    area = float(g.Mass())                          # the time; without it the integral is up to 20% off
+    length = sum(float(np.linalg.norm(np.roll(L[0], -1, 0) - L[0], axis=1).sum()) for L in loops)
+    band = sum(float((np.linalg.norm(np.roll(L[0], -1, 0) - L[0], axis=1) * np.asarray(L[2], float)).sum()) for L in loops)
+    want, give = p.area + band, length * k
+    T = np.vstack([np.asarray(L[1], float) for L in loops])
+    lo, hi = T.min(0), T.max(0)
+    s = np.linspace(0.0, 1.0, grid)
+    G = np.vstack([np.column_stack([a.ravel(), b.ravel()]) for a, b in
+                   (np.meshgrid(lo[0] + s * (hi[0] - lo[0]), lo[1] + s * (hi[1] - lo[1])), np.meshgrid(s, s))])
+    on = _inside(face, G)
+    wires, ex = 0, TopExp_Explorer(face, TopAbs_WIRE)
+    while ex.More():
+        wires, _ = wires + 1, ex.Next()
+    what = (f"(face {area / 1e6:.4g} m2 for a {p.area / 1e6:.4g} m2 panel, {wires} wire(s) for {len(loops)} loop(s), "
+            f"on {on[grid * grid:].mean():.0%} of its surface's domain)")
+    if abs(area - want) > give:
+        return f"the trimmed face's area is {area / max(want, 1e-300):.3g} x its panel's with the gap's band {what}"
+    if on.any():
+        d = _nearest(p.mesh(), fit.eval(G[on]))[1]
+        slack = max(float(np.max(L[2])) for L in loops)
+        q = float(np.percentile(d, 100.0 * (1.0 - SHAPE_SHARE)))
+        if q > slack + k:
+            return f"the trimmed face runs {q:.1f} mm off its panel's source (the half gap and the gate allow {slack + k:.1f}) {what}"
+    return None
+
+
 def _occ_failure(e):
     """Whether an exception is OpenCascade failing on the data (Standard_Failure and the rest of OCP's), not a bug."""
     return type(e).__module__.startswith("OCP") or isinstance(e, (RuntimeError, ValueError, np.linalg.LinAlgError))
 
 
-def _trimmed(fit, loops, tol):
+def _trimmed(fit, loops, tol, p=None):
     """The panel's trimmed face, whether it is valid, and why it should not
     be meshed (None if it may): its loops checked first (`_loop_problem`),
-    then built (`trim_face`) and checked (`trim_problem`). OpenCascade
+    then built (`trim_face`) and checked (`trim_problem`, and with the
+    panel `p`, `_extra_surface`). OpenCascade
     failing to build or fix it (a real car's carbon piece raised
     Geom_TrimmedCurve's "parameters out of range" in ShapeFix_Face) is a
     why, never the run's end. (face or None, valid, why)."""
@@ -2024,7 +2190,10 @@ def _trimmed(fit, loops, tol):
         return None, False, why
     try:
         face, valid = trim_face(fit, loops)
-        return face, valid, trim_problem(face, loops, tol)
+        why = trim_problem(face, loops, tol)
+        if not why and p is not None:
+            why = _extra_surface(face, fit, p, loops, tol)
+        return face, valid, why
     except Exception as e:      # noqa: BLE001
         if not _occ_failure(e):
             raise
@@ -2061,6 +2230,8 @@ def trim_face(fit, loops):
         else:
             mf.Add(w)
     face = mf.Face()
+    if BRepCheck_Analyzer(face).IsValid():      # ShapeFix only where needed: it can turn a wire round, drop
+        return face, True                       # one or add the surface's natural bounds (`_extra_surface`)
     fx = ShapeFix_Face(face)
     fx.Perform()
     face = fx.Face()
@@ -2446,13 +2617,13 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     for i, p in enumerate(panels):
         clock.check("trimming")
         loops = trim_loops(p, B[i], fits[i], charts[i], step)
-        face, valid, why = _trimmed(fits[i], loops, tol)
+        face, valid, why = _trimmed(fits[i], loops, tol, p)
         held = None
         if why or not valid:            # a surface of its own that holds the loops, before giving the panel up
             try:
                 f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate)
                 loops2 = trim_loops(p, B[i], f, chart, step)
-                face2, valid2, why2 = _trimmed(f, loops2, tol)
+                face2, valid2, why2 = _trimmed(f, loops2, tol, p)
             except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
                 f, face2, valid2, why2 = None, None, False, f"no surface holds them: {type(e).__name__}: {e}"
             if why2 or not valid2:

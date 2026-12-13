@@ -473,6 +473,127 @@ def test_a_trim_loop_past_its_surface_s_domain_is_held_inside_it_not_clamped():
     assert valid and why is None, why
 
 
+def _fender(tol=0.1):
+    """The eval car's fender (its 20 mm pitch: at 40 its facets lie 1.6 mm off a smooth surface, past the shape gate
+    at 0.1 mm both ways), held to its outline: (piece, surface, loops)."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    V, F, _ = pc.pieces(20.0)["fender_left"]
+    p = pn.Piece("fender_left", np.asarray(V, float), np.asarray(F, np.int64), kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    span, edge, _, _ = pn._alone_span(p, tol)
+    B, _ = pn.shut_lines([p], seam=tol)
+    fit, _, _ = pn._held(p, B[0], tol, span, edge, 4.0)
+    return p, fit, B[0]
+
+
+def test_a_face_carrying_more_surface_than_its_panel_is_not_passed():
+    """The shape gate measures the source to the result, so a face with surface its panel does not have passed it (a
+    real car's trim pieces came out 100-200 times their area). Half a fender given the whole one's surface and loop,
+    and a fender face that is its surface's whole domain but the panel, are caught; the fender's own face is not."""
+    import numpy as np
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+
+    from loadpath import panels as pn
+    from loadpath.surfacing import _edge_on
+    tol = 0.1
+    p, fit, B = _fender(tol)
+    loops = pn.trim_loops(p, B, fit, p.extra["uv"], 4.0)
+    face, valid, why = pn._trimmed(fit, loops, tol, p)
+    assert valid and why is None, why
+    keep = (p.V[p.F, 0] < np.median(p.V[:, 0])).all(1)
+    used = np.unique(p.F[keep])
+    at = np.full(len(p.V), -1)
+    at[used] = np.arange(len(used))
+    half = pn.Piece("half", p.V[used], at[p.F[keep]], kind="panel")
+    half.area = float(half.mesh().area)
+    _, valid, why = pn._trimmed(fit, loops, tol, half)
+    assert valid and "area is 1.9" in why, why                     # the half by x is 51% of it
+    mf = BRepBuilderAPI_MakeFace(fit.S.geom, 1e-7)                 # the natural bounds, the loop a hole in them
+    mf.Add(BRepBuilderAPI_MakeWire(_edge_on(fit.S.geom, loops[0][1][::-1], True)).Wire())
+    why = pn._extra_surface(mf.Face(), fit, p, loops, tol)
+    assert why and "2 wire(s) for 1 loop(s)" in why, why
+
+
+def test_a_gap_wider_than_the_knot_span_is_held_at_its_centreline_s_own_place():
+    """A panel held to its loops put each centreline point at its edge vertex's place in the chart: the vertex and
+    the centreline half a gap off asked for two places at one parameter, and where the half gap (6 mm here) was over
+    the knot span (3 mm), the centreline lay past the surface's domain and its trim ran 23 mm off its loop."""
+    import numpy as np
+
+    from loadpath import panels as pn
+
+    def strip(a0, a1, r=200.0, n=16):
+        a, z = np.meshgrid(np.linspace(a0, a1, n), np.linspace(0.0, 30.0, n), indexing="ij")
+        i = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)[None, :]).ravel()
+        return (np.column_stack([r * np.sin(a).ravel(), z.ravel(), r * np.cos(a).ravel()]),
+                np.vstack([np.column_stack([i, i + n, i + 1]), np.column_stack([i + 1, i + n, i + n + 1])]))
+    ps = []
+    for name, (a0, a1) in (("a", (-0.18, -0.03)), ("b", (0.03, 0.18))):     # 30 mm strips, 12 mm apart
+        V, F = strip(a0, a1)
+        p = pn.Piece(name, V, F.astype(np.int64), kind="panel")
+        p.area = float(p.mesh().area)
+        p.extra["uv"], _ = pn.chart_or_why(p)
+        ps.append(p)
+    tol, span = 0.1, 3.0
+    B, _ = pn.shut_lines(ps, seam=tol)
+    held, chart, info = pn._held(ps[0], B[0], tol, span, span / 4, 1.0)
+    _, valid, why = pn._trimmed(held, pn.trim_loops(ps[0], B[0], held, chart, 1.0), tol, ps[0])
+    assert valid and why is None and info["span"] == span and info["rms"] <= tol, (why, info)
+
+
+def test_a_chart_that_lays_a_panel_over_itself_is_not_used():
+    """A ramp turning 1.2 times: LSCM lays it flat as a ring sector of 430 degrees, its ends on each other, no
+    triangle turned. Alone, the panel gets a chart that cannot fold; as a group of two, the group is not carried."""
+    import numpy as np
+
+    from loadpath import panels as pn
+
+    def ramp(a0, a1, nr=6):
+        na = round((a1 - a0) * 20) + 1
+        a, r = np.meshgrid(np.linspace(a0, a1, na), np.linspace(200.0, 260.0, nr), indexing="ij")
+        V = np.column_stack([(r * np.cos(a)).ravel(), (r * np.sin(a)).ravel(), (50.0 * a / (2 * np.pi)).ravel()])
+        i = (np.arange(na - 1)[:, None] * nr + np.arange(nr - 1)[None, :]).ravel()
+        return V, np.vstack([np.column_stack([i, i + nr, i + 1]), np.column_stack([i + 1, i + nr, i + nr + 1])])
+    V, F = ramp(0.0, 2.4 * np.pi)
+    assert pn._overlapped(pn._chart(V, F), F).sum() > 0.2 * len(F)
+    p = pn.Piece("ramp", V, F, kind="panel")
+    p.area = float(p.mesh().area)
+    uv, why = pn.chart_or_why(p)
+    assert why is None and p.extra["embedded"] and not pn._overlapped(uv, F).any()
+    ps = []
+    for k, (a0, a1) in enumerate(((0.0, 1.2 * np.pi), (1.2 * np.pi, 2.4 * np.pi))):
+        V, F = ramp(a0, a1)
+        q = pn.Piece(f"ramp{k}", V, F, kind="panel")
+        q.area = float(q.mesh().area)
+        q.extra["uv"], why = pn.chart_or_why(q)
+        assert why is None and not q.extra.get("embedded")
+        ps.append(q)
+    B, _ = pn.shut_lines(ps, seam=0.5)
+    assert pn._carry(ps, B, [0, 1], 0.5, 40.0, 10.0) == (None, ("chart", [0, 1]))
+
+
+def test_a_trim_loop_its_projection_crosses_is_drawn_at_its_chart_places():
+    """Two parts of a loop nearer than the gap can each be pulled across the other by projecting them onto the
+    surface; the loop is then drawn at its own places in the chart, which do not cross, and its face is built."""
+    from loadpath import panels as pn
+    tol = 0.1
+    p, fit, B = _fender(tol)
+
+    class Pulled(pn._Fit):
+        def project(self, X, t0, **kw):
+            t = super().project(X, t0, **kw)
+            t[10:20] = t[10:20][::-1]
+            return t
+    pulled = Pulled(fit.S.poles, fit.lo, fit.size)
+    loops = pn.trim_loops(p, B, pulled, p.extra["uv"], 4.0)
+    assert pn._loop_problem(loops) is None
+    _, valid, why = pn._trimmed(pulled, loops, tol, p)
+    assert valid and why is None, why
+
+
 def test_a_trim_loop_that_crosses_itself_is_caught_before_a_face_is_built():
     import numpy as np
 
