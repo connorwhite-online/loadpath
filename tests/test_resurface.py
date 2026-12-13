@@ -570,12 +570,45 @@ def test_panel_fairing_recovers_a_crown_inside_the_error_band():
         return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
 
     with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
-        r = panel.panel_step(trimesh.creation.box([120, 80, 50]), Path(folder) / "crown.step",
-                             view="+z", window=(-50, 50, -35, 35), grid=25, tolerance=.1,
-                             seams=[("x", 0), ("y", 0)])
+        sheet = trimesh.creation.box([120, 80, 50])
+        r, polished = [
+            panel.panel_step(sheet, Path(folder) / "crown.step", view="+z",
+                             window=(-50, 50, -35, 35), grid=25, tolerance=.1,
+                             seams=[("x", 0), ("y", 0)], polish=flag)
+            for flag in (False, True)]
+    # A blend that reintroduces the ripple must leave the band fit intact.
+    assert polished["ok"] and polished["fit"] == r["fit"]
     assert r["ok"] and r["fit"]["method"] == "band", r
     assert r["quality"]["counts"]["graded"] == 4 and r["validation"]["p99"] <= .1
     assert r["quality"]["worst"]["G3"]["value"] < 1e-8
+
+
+def test_panel_polish_reduces_corner_peaks_on_a_crown():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # Four corner peaks are less than 1% of the fit grid. The unpolished
+    # p99 passes even though the corners exceed the tolerance.
+    def heights(mesh, xy):
+        x, y = xy.T / 50
+        return 3*(x*x + y*y) + (x*y)**8
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        sheet = trimesh.creation.box([120, 120, 20])
+        base, polished = [
+            panel.panel_step(sheet, Path(folder) / "crown.step", view="+z",
+                             window=(-50, 50, -50, 50), grid=25, tolerance=.1,
+                             seams=[("x", 0), ("y", 0)], polish=flag)
+            for flag in (False, True)]
+    assert base["ok"] and polished["ok"]
+    assert base["fit"]["max"] > .1 > polished["fit"]["max"]
+    assert polished["fit"]["p99"] < base["fit"]["p99"]
+    assert 0 < polished["fit"]["leastSquaresFraction"] < 1
+    assert polished["validation"]["max"] < .1
+    assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
 
 
 def test_panel_fold_cannot_be_exempted_as_a_crease():

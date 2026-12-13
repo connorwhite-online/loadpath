@@ -136,6 +136,31 @@ uncovered area. Isolating `paint` fits a different surface about 3 mm deeper.
 It grades A+ on all four joins with 0.331 mm p99 and 0.534 mm maximum
 on the same 50,000 rays. The original hood result stays in the report.
 
+### Optional peak reduction
+
+Add `--polish` to `panel-step` or to the joined benchmark. When the first
+fit fails or its peak exceeds the p99 tolerance, this mode tries up to six
+steps per quintic layout from the least-squares net toward the smooth
+band fit. The first trial is halfway. Each step halves the remaining
+least-squares contribution, reported as `fit.leastSquaresFraction`.
+A blend must lower both training p99 and maximum relative to the band
+fit and any passing initial fit. It must pass whole-face A+ comb checks
+at 12, 36 and 72 samples per axis. The original fitting path remains
+available if the extra trials fail. Withheld rays stay out of this search.
+
+These are the same 50,000 random rays per window after STEP export.
+The extra checks cost time and can raise RMS or p99 on unseen rays.
+The roof uses 7 × 7 poles instead of 6 × 6 and its random RMS rises from
+0.163 to 0.223 mm. The hood retains the original fit. The wiper control
+still fails the distance check.
+
+| Window | Default → polished p99 (mm) | Default → polished peak (mm) | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| Roof | 0.424 → 0.440 | 1.244 → 0.499 | 90 → 0 |
+| Hood | 0.357 → 0.357 | 2.973 → 2.973 | 5 → 5 |
+| Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
+| Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
+
 ## From a concept silhouette
 
 ```sh

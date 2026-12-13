@@ -317,12 +317,14 @@ class _PanelMap:
         return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
-def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None):
+def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None, polish=False):
     """View from signed axis, window (lo, hi, lo, hi) on remaining XYZ axes in mm.
     Output stays in the source frame scaled to mm. Each (axis, mm) in seams
     requests a full join at that coordinate, for example [("x", 0)].
     For multiple windows, pass the same load_panel_mesh(source, material=...)
     to each call. An explicit material must cover the entire window.
+    With polish=True, try to reduce training peaks on a faired patch.
+    This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
@@ -368,10 +370,22 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     face, fit = fit_panel(x, y, z, tolerance, seams=cuts)
     world = place(face)
     whole = turned.grade(world, "A")
-    if not whole["pass"] or not fit["pass"]:
-        for candidate, stats in _refair(x, y, z, tolerance, cuts):
+    accepted = whole["pass"] and fit["pass"]
+    if not accepted or (polish and fit["max"] > tolerance):
+        for candidate, stats in _refair(x, y, z, tolerance, cuts, polish=polish):
+            blended = "leastSquaresFraction" in stats
+            if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
+                if blended:
+                    continue
+                break
             trial = place(candidate)
-            grade = turned.grade(trial, "A")
+            if blended or accepted:
+                from . import classa
+                grade = turned.grade(trial, "A+")
+                if not grade["pass"] or not classa.check(trial, target="A+", grid=72)["pass"]:
+                    continue
+            else:
+                grade = turned.grade(trial, "A")
             if grade["pass"]:
                 world, fit, whole = trial, stats, grade
                 break
