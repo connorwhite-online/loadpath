@@ -17,16 +17,28 @@ def _grid(a, b):
     return np.stack(np.meshgrid(a, b, indexing="ij"), axis=-1).reshape(-1, 2)
 
 
-def _visible_mesh(source, scale, frame, x, y):
-    """Ray queries need triangles only, with neither materials nor a topology weld."""
+def load_panel_mesh(source):
+    """Decode a file or place a scene's instances once for repeated panel_step calls.
+
+    Keep the original axes and units. Ray queries need neither materials nor
+    a topology weld. A supplied Trimesh is returned unchanged.
+    """
     import trimesh
+    from .exterior import _scene_mesh
 
     if isinstance(source, (str, os.PathLike)):
-        mesh = trimesh.load(source, force="mesh", process=False, skip_materials=True)
-    else:
-        mesh = source
-    if not isinstance(mesh, trimesh.Trimesh) or mesh.is_empty:
+        source = trimesh.load_scene(source, process=False, skip_materials=True)
+    if isinstance(source, trimesh.Scene):
+        source = _scene_mesh(source)
+    if not isinstance(source, trimesh.Trimesh) or source.is_empty:
         raise ValueError("expected a triangle mesh")
+    return source
+
+
+def _visible_mesh(source, scale, frame, x, y):
+    import trimesh
+
+    mesh = load_panel_mesh(source)
     vertices = (np.asarray(mesh.vertices) @ frame.T) * scale
     # Reject a triangle only if all three vertices lie beyond the same
     # side. A triangle can cover the entire window with no vertex inside.
@@ -159,6 +171,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     """View from signed axis, window (lo, hi, lo, hi) on remaining XYZ axes in mm.
     Output stays in the source frame scaled to mm. Each (axis, mm) in seams
     requests a full join at that coordinate, for example [("x", 0)].
+    For multiple windows, pass the same load_panel_mesh(source) to each call.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf

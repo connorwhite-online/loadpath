@@ -25,6 +25,33 @@ def test_draco_glb_instances_keep_their_transforms():
     np.testing.assert_allclose(m.bounds, [[-5, -15, -10], [45, 15, 10]])
 
 
+def test_panel_mesh_reused_across_instances():
+    """Read compressed geometry once. Two windows keep the original units and axes."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import sys
+    import trimesh
+    from loadpath.panel import load_panel_mesh, panel_step
+
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box(), geom_name="panel")
+    scene.graph.update(frame_to="right", geometry="panel", translation=[4, 0, 0])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "panels.glb"
+        scene.export(path, extension_draco=True)
+        with patch.dict(sys.modules, {"DracoPy": None}):
+            with np.testing.assert_raises_regex(ValueError, "DracoPy"):
+                load_panel_mesh(path)
+        mesh = load_panel_mesh(path)
+        path.unlink()
+        for x in (0, 40):
+            report = panel_step(mesh, path.with_suffix(".step"), scale=10, view="+y",
+                                window=(x - 4, x + 4, -4, 4), tolerance=.01)
+            assert report["ok"] and report["validation"]["max"] < 1e-6
+        np.testing.assert_allclose(mesh.bounds, scene.bounds)
+
+
 def test_panel_step_first_hit_and_readback():
     """Two skins in the same view. Looking from opposite sides must switch sheets."""
     from pathlib import Path

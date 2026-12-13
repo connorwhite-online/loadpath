@@ -1,19 +1,21 @@
 """Repeat the Carrera panel evaluation in docs/RESURFACE.md.
 
 Pass the pinned GLB as a local file. A wider hood crop is a negative
-control: a single faired panel should not follow the wipers.
+control: a single faired panel should not follow the wipers. Compare
+loading for each window against decoding once per batch.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
 from statistics import median
+from time import perf_counter, process_time
 
 import numpy as np
 
 from loadpath import classa, step
 from loadpath.__main__ import _surface_stdout
-from loadpath.panel import _layout, _PanelMap, panel_step
+from loadpath.panel import _layout, _PanelMap, load_panel_mesh, panel_step
 
 WINDOWS = {"roof": (-440, 410, -680, 80), "hood": (-365, 335, 1020, 1850),
            "hood-wipers": (-365, 335, 920, 1850)}
@@ -70,8 +72,6 @@ def audit(mesh, shape, panel, tolerance):
 
 
 def main():
-    import trimesh
-
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
     p.add_argument("out", type=Path)
@@ -82,20 +82,40 @@ def main():
         p.error("expected the PlayCanvas Carrera GLB linked in docs/RESURFACE.md")
     args.out.mkdir(parents=True, exist_ok=True)
 
-    def run(name):
+    def run(name, source):
         a, b, c, d = windows[name]
         seams = [("x", (a+b)/2), ("z", (c+d)/2)] if args.joined else []
         with _surface_stdout():
-            return panel_step(args.source, args.out / (name + ".step"), view="+y", scale=1000,
+            return panel_step(source, args.out / (name + ".step"), view="+y", scale=1000,
                               window=windows[name], tolerance=.5, seams=seams)
 
-    run("roof")  # warm imports, kernel and file cache
+    run("roof", args.source)  # warm imports, kernel and file cache
     results = {name: [] for name in windows}
-    for _ in range(3):
-        for name in windows:
-            results[name].append(run(name))
+    batches = {"reload": [], "reuse": []}
+    cpu = {mode: [] for mode in batches}
+    for trial in range(3):
+        for mode in (("reload", "reuse") if trial % 2 == 0 else ("reuse", "reload")):
+            start, start_cpu = perf_counter(), process_time()
+            source = args.source
+            if mode == "reuse":
+                mesh = source = load_panel_mesh(args.source)
+            batch = {name: run(name, source) for name in windows}
+            batches[mode].append(perf_counter() - start)
+            cpu[mode].append(process_time() - start_cpu)
+            if mode == "reload":
+                for name, report in batch.items():
+                    results[name].append(report)
+            else:
+                for name, report in batch.items():
+                    ref = results[name][0]
+                    if (report["ok"], report["fit"]["poles"], report["validation"]) != (
+                            ref["ok"], ref["fit"]["poles"], ref["validation"]):
+                        raise RuntimeError(f"panel differed after reuse: {name}")
     (args.out / "porsche-benchmark.json").write_text(json.dumps(results, indent=2, default=float))
-    mesh = trimesh.load(args.source, force="mesh", process=False, skip_materials=True)
+    throughput = {"windows": list(windows), "batchSeconds": batches, "batchCpuSeconds": cpu,
+                  "panelsPerSecond": {k: len(windows) / median(v) for k, v in batches.items()}}
+    (args.out / "porsche-throughput.json").write_text(json.dumps(throughput, indent=2))
+    print("panels per second including decode", throughput["panelsPerSecond"])
     mesh.apply_scale(1000)
     audits = {}
     for name, runs in results.items():
