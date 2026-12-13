@@ -228,6 +228,7 @@ def join_sheet(shape, path, mesh=None, limit=12, stripes=16, size=520, **grade):
     """A close-up of every join (`joins`), zebra-striped, each framed on
     its own edge and titled with its grade and numbers: the check a
     surfacing artist makes by eye, for every opening and mount at once.
+    With no shared edges, show the whole surface shaded and striped.
     Returns the joins."""
     from .surfacing import mesh as _mesh
     js = joins(shape, **grade)
@@ -248,12 +249,25 @@ def _closeups(m, items, titles, path, stripes=16, size=520, overview=False):
     import matplotlib.pyplot as plt
 
     from .raster import Camera, render, shade_image
-    n0 = 2 if overview else 0
+    whole = not items and not overview
+    n0 = 2 if overview or whole else 0
     cols = min(4, max(1, len(items) + n0))
     rws = int(np.ceil((len(items) + n0) / cols)) or 1
     fig, axes = plt.subplots(rws, cols, figsize=(3.6 * cols, 3.9 * rws), squeeze=False)
     for ax in axes.ravel():
         ax.set_axis_off()
+    if whole:
+        # A single NURBS face has no joins to frame. Choose the oblique
+        # view with the most projected area so a flat patch stays visible.
+        views = np.array([[x, -1, z] for x in (-1, 1) for z in (-1, 1)])
+        projected = np.abs(m.face_normals @ views.T)
+        view = views[np.argmax(m.area_faces @ projected)]
+        cam = Camera(direction=view, width=size, height=size)
+        clay, zebra = axes.ravel()
+        clay.imshow(shade_image(render(m, cam), background=(255, 255, 255)))
+        clay.set_title("Shaded surface", fontsize=10)
+        zebra.imshow(zebra_image(m, cam, stripes))
+        zebra.set_title("Zebra reflections", fontsize=10)
     if overview:
         mid, span = m.bounds.mean(0), float(np.linalg.norm(np.ptp(m.bounds, axis=0)))
         for ax, d in zip(axes.ravel(), ((1.0, -1.0, 0.8), (-1.0, 1.0, -0.8))):

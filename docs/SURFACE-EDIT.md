@@ -1,4 +1,4 @@
-# Surface editing by intent
+# Editing B-splines and NURBS by intent
 
 `loadpath/surfaceedit.py`: an agent says what it wants of a B-spline surface
 and gets it back with the measured proof. Each tool adjusts control points
@@ -27,6 +27,40 @@ here); `ok` is the and of both.
 | `refine(s)` | exact knot halving, the freedom an edit needs |
 | `curvature_variation(s)` | rms and max of the surface gradient of mean curvature, and the isophote bend |
 
+## Working with a NURBS patch
+
+`surfacing.Surface` takes Cartesian poles in mm, one positive weight per
+pole and a full knot vector per direction, including repetitions. Both
+parameters run from 0 to 1. Omit weights for a polynomial surface or a knot
+vector for uniform spacing in that direction.
+
+For example, pull the centre of a quarter-cylinder out while keeping its
+circular end curves. Add a span near one end first so the edit has more
+freedom there.
+
+```python
+import numpy as np
+from loadpath import surfacing, surfaceedit
+
+poles = np.array([[[x, y, z] for z in (0, 4, 8, 12)]
+                  for x, y in [(6, 0), (6, 6), (0, 6)]])
+weights = np.repeat([[1], [np.sqrt(0.5)], [1]], 4, axis=1)
+wall = surfacing.Surface(poles, udeg=2, vdeg=3, weights=weights)
+wall = wall.insert_knots(v=[0.25])
+target = wall(0.5, 0.5)[0, 0] + [0.1, 0.1, 0]
+result = surfaceedit.move(wall, [((0.5, 0.5), target)], hold="G0")
+assert result["ok"]
+edited = result["surface"]
+```
+
+Knot insertion acts on weighted coordinates and preserves the surface.
+Editing moves only Cartesian poles. A rational basis function is the
+polynomial basis times its weight divided by the sum of all weighted
+basis functions. For fixed weights it is linear in the pole coordinates.
+The position and derivative operators use that quotient, including
+derivatives of the denominator. The positive basis still sums to one,
+so bounding each pole displacement also bounds the surface displacement.
+
 ## The maths
 
 Turn the edge to u = 0. At sample points along it the jets (position,
@@ -45,8 +79,9 @@ an OpenCascade face, or the other patch of a grid):
   W_A(A_u, A_uu); they are found, not set. With G0 and G1 holding along the
   edge, the other entries of the curvature tensor follow.
 
-Residuals are taken at as many collocation points as the edge has poles, so
-they can always hold together. Each is differentiated by the complex step
+Residuals are taken at the Greville abscissae. Tangent and curvature
+matching on rational patches also use the midpoints between them. A grid
+join uses sites from both sides. Each residual is differentiated by the complex step
 (exact to rounding) on the six jets and chained through the linear jet
 operators. The solve is Gauss-Newton on the constraint manifold, staged (G0,
 then G1, then G2, each from the last: curvature is far from linear at a rough
@@ -65,19 +100,18 @@ poles unknown, so corner poles shared by two or four edges are solved with
 everything else (the twist at a valence-4 vertex is a constraint, not a
 hope).
 
-`fair`: the energy is the jerk of `surfacing._energy` (the integral of the
-squared third derivatives, the variation of curvature). Poles move along
+`fair` uses `Surface.energy("jerk")`, the integral of squared third
+derivatives over the knot spans. Poles move along
 their control-net normals, each at most `max_move`; as B-spline weights sum
 to one the surface cannot move more than that anywhere, so the bound is
-certified, not sampled. Inside that box the energy is minimised exactly (a
-convex quadratic program, projected Newton): a ripple the size of the band is
-taken out whole. A band larger than the ripple flattens the shape's own
+certified by the control net. For rational surfaces, Gauss quadrature
+approximates the energy on each knot cell. Projected Newton minimises
+this quadratic form within the displacement bound. A band larger than the ripple flattens the shape's own
 variation too, so give the ripple's amplitude. `hold_edges="G2"` freezes 3
 pole rows at every side, which keeps G2 with the neighbours exactly.
 
-`move` is `surfacing.edit` (minimal-energy displacement through the handles)
-with `freeze` given per side (the one additive change to `surfacing.py`: a
-dict of rows by side, as well as a count), rows from `hold`.
+`move` uses `surfacing.edit` to minimise the energy of the displacement
+through the handles. The number of frozen rows per side comes from `hold`.
 
 ## What it was checked against
 
@@ -148,11 +182,11 @@ order-2 curve constraints driven directly (the filling is built on it).
   wobble (a normal deviation) and does not reparametrise; its energy is the
   parametric jerk, which is the variation of curvature when the
   parametrisation is near arc length.
-- Uniform clamped knots only (what `surfacing.Surface` is); `refine` halves
-  every span. No degree elevation.
-- Tolerances are on 64 samples along the edge, and OpenCascade's reading on
-  its own 24; between samples a spline cannot do worse than its
-  interpolation error.
+- Open directions require clamped knots. `refine` halves every nonempty
+  span and leaves the degree unchanged. Repeated interior knots can lower
+  smoothness inside a face. Matching an edge does not remove these knots.
+- Measurements use at least 64 samples along each edge, with additional
+  samples in narrow spans. The reported maxima are sampled values.
 
 ## From the command line and MCP
 
@@ -182,12 +216,18 @@ face the edge runs along (`u0`, `u1`, `v0`, `v1`) and the neighbour across it
 are read off the B-rep. `move` targets are `{"at": [u, v] (0..1 on the face) or
 [x, y, z] (a point on it), "to": [x, y, z]}`.
 
-The report: `ok` (the edit's own measured verdict, the shell as closed as it
-was and valid), `edit` (the `surfaceedit` result: `before`, `after`, `moved`),
-`file` (valid, open edges, sewing tolerance, whether face order was kept) and
-`gate`: `classa.check` on the input and on the file as read back (pass and
-class), each neighbour of the edited face with its worst G0 / G1 / G2 before and
-after, and the gate's failures at the edited face. The other sides of the
+Read both `ok` and `gate.after.pass`. The first requires the measured edit
+to hold, a valid file with the same solid count and no more open edges,
+and a successful readback of the edited faces. `file.readbackMax` is the
+largest position change in mm between the intended surface and a fresh
+OpenCascade evaluation from disk. It samples the knots, span midpoints and
+Greville abscissae in each direction. The limit `file.readbackTol` is the
+edit's G0 tolerance. If face mapping fails the maximum is null and `ok`
+is false.
+
+`gate` gives the Class A checks of both files, each neighbour's worst
+G0 / G1 / G2 before and after and the failures at the edited face. A move
+can hit a target exactly and still add a curvature wiggle. The other sides of the
 face stay as they are (`hold auto`: three pole rows where the file has G2 with
 the neighbour, two for G1, one, the edge curve, otherwise; relaxed one
 level at a time when the face has too few poles, and said in `note`), so an
@@ -209,47 +249,56 @@ $ loadpath surface-check kink-fixed.step    # exit 0, class A
 
 ### Which faces can be edited
 
-Only a face that is a B-spline surface of uniform clamped knots, not
-rational, not periodic and untrimmed (its boundary is the four sides of the
-parameter rectangle). Anything else is refused with the reason, never
-approximated, and `info` counts them. The face a `match` is matched *to* can be
-any face (a plane, a cone, a trimmed B-spline): it is only read. A side that
-meets several faces (a T-junction) is refused for `match`; `match-all` needs
-the faces' parameter directions to agree across the grid (face a's `u1` meets
-face c's `u0`) and says which sides it found if they do not; it does not turn
-faces.
+The file editor accepts non-periodic, clamped B-spline and NURBS faces
+whose four boundary edges follow the full parameter rectangle.
+`surface-edit info --list` gives each editable face's degrees, pole and
+span counts, `uniform` knot flag and `rational` weight flag. For other
+faces it explains the refusal. A `match` can use any neighbour as its
+reference, including trimmed or analytic faces. T-junctions are excluded.
+`match-all` requires parameter directions that agree across the grid.
 
-On `pebble-after.step` (`loadpath surface`'s class-A example, 508 faces,
-measured with `surface-edit info`): **1 of 508** can be edited (face 18, a
-bicubic 7 x 9 with uniform knots). The other 507:
+The CLI, MCP, `stepedit.info` and `stepedit.edit` use the full NURBS basis.
+For direct conversion use `surface, reasons = stepedit.to_surface(face,
+nurbs=True)`. Omitting the flag keeps the older uniform polynomial
+restriction for callers that retain only poles and degrees.
 
-| Faces | Why |
-|---|---|
-| 312 | the bi-6 cap faces: degree 6 with interior knots of multiplicity 4 (a C2 piecewise surface); not one uniform-knot span set, and no exact re-expression as one (it would be C5) |
-| 192 | trimmed (a rectangle with a corner cut out, an L) and also graded knots (1/16, 1/8, 1/4, 1/2, ... toward the edges) |
-| 1 | trimmed, uniform knots |
-| 2 | untrimmed bicubic with graded knots (exactly re-expressible with uniform knots by knot insertion; not done, two faces) |
+Here are three generated STEP solids from the fixtures in
+`tests/test_subdg2.py`. For each, write the first result of
+`_solid(fixture())` with `surfacing.write_step` and run `surface-edit info`.
+The newly editable faces are degree-six caps with repeated knots. The
+remaining faces have trimmed corners.
 
-So on a part from `loadpath surface` the intent tools reach the plain bicubic
-patches and not its caps or trimmed faces; they are made for a part whose
-faces came from `surfacing.Surface` (a fitted, lofted or blended skin) or from
-a designer's CAD of uniform-knot patches. Supporting non-uniform knots means
-`surfaceedit` carrying a knot vector through its basis and refinement code;
-not done. Further limits of this layer:
+| Fixture | Uniform polynomial only | NURBS |
+|---|---:|---:|
+| `_cube` | 0 / 30 | 24 / 30 |
+| `_icosahedron` | 0 / 180 | 120 / 180 |
+| `_hexagonal_prism` | 0 / 66 | 48 / 66 |
 
-- STEP names, colours and assembly structure are not carried (the file is read
-  as one shape, as everywhere in loadpath); the shape type (a solid, a shell)
-  and the face order are kept, so indices stay valid (`file.faceOrderKept`).
-- The whole shape is sewn again and graded twice (5 to 11 s for the pebble's
-  508 faces, 1 s for two patches); other faces keep their surfaces exactly.
+Moving the first editable cap's centre at (0.5, 0.5) by +0.01 mm in Z
+with automatic holds left all three solids valid and closed on readback.
+The icosahedron kept its Class A grade. The cube kept four faces with
+wiggle failures. The prism gained one such failure and lost its grade.
+
+The taper test in `tests/test_stepedit.py` joins a conical band to a
+quarter-cylinder. Their rational circular edge has extra knots at 0.22
+and 0.59. Matching to G2 reduced the angle between normals from 2.29°
+to below 0.000001° on STEP readback. The curvature jump was below
+1e-9 /mm and the result passed Class A.
+
+### File limitations
+
+- The editor reads a single shape, discarding STEP names, colours and
+  assembly structure. Check `file.faceOrderKept` before reusing a face
+  index. If the order changed, `file.faceMap` gives each new index.
+- The editor sews the whole shape again and grades both files. Faces
+  outside the edit keep their original surfaces.
 - A face with few poles cannot keep every side's G2 and also match an edge:
   `hold auto` relaxes, and when even the edge curves cannot be kept it says so.
   Where the held sides' own edges meet the matched edge at a kink (the corner
   of two kinked patches), G1 at that corner is infeasible with those sides
   held and the report says `ok: false` with the numbers.
-- `ok` is the tolerance of the `--class` asked (G0, G1 as the class limits,
-  G2 as `surfacequality.joins`), not 1e-9; the report carries the measured
-  values.
+- The requested `--class` can tighten the default G0 and G1 tolerances.
+  The G2 tolerance comes from `surfacequality.joins`.
 
 Not exposed yet: `blend` (it takes a face and an edge on each side, which the
 file route would need a second face-and-edge addressing for) and the

@@ -16,12 +16,11 @@ edges the 1-based `edge` index it reports (the order of
 side, are read off the B-rep; or name `side` ("u0": u = 0, "u1", "v0", "v1")
 and, for a match, the face to match to.
 
-What can be edited (anything else is refused, with the reason, never
-approximated): a face whose surface is a B-spline (a) of uniform clamped knots
-(one knot per span, degree + 1 at both ends: what `surfacing.Surface` is,
-and what the loadpath surfacers write), (b) not rational, (c) not periodic,
-(d) untrimmed: its single boundary wire is the four sides of the parameter
-rectangle. The face it is matched to can be any face (plane, cone, trimmed
+Editing accepts clamped non-periodic NURBS with a single boundary wire
+along the four sides of the parameter rectangle. Uneven knot spacing,
+interior multiplicities and rational weights survive conversion, checked
+against a STEP quarter-cylinder and a degree-six cap in test_stepedit.
+The face it is matched to can be any face (plane, cone, trimmed
 B-spline, ...): it is only read. Parameters of the face are renormalised to
 0..1 (the geometry is unchanged); a `move` target given as [u, v] means that.
 
@@ -38,9 +37,9 @@ it, else G1, else G0: `hold` "auto"), so the neighbours are not disturbed;
 `hold` can name the level per side instead.
 
 Assumptions (said once, here): the side of a face is matched whole, so a side
-shared with several faces (a T-junction) is refused for `match`; `ok` is the
-edit's own measured verdict (surfaceedit) and a shell that is as closed as the
-input was, not the Class A gate, which is reported beside it.
+shared with several faces (a T-junction) is refused for `match`. `ok` requires
+the edit's own verdict (surfaceedit), a valid result as closed as the input,
+and positions preserved on STEP readback. Class A is reported separately.
 """
 from __future__ import annotations
 
@@ -153,37 +152,35 @@ def _trim_reason(face, bounds):
     return None
 
 
-def to_surface(face):
-    """(Surface, None) for an editable face, else (None, [reasons])."""
+def to_surface(face, *, nurbs=False):
+    """(Surface, None) or (None, [reasons]). Pass nurbs=True for the full
+    file editor basis. The default keeps the uniform polynomial contract
+    for callers that only carry poles and degrees forward."""
     g, is_bs = _bspline_of(face)
     if not is_bs:
         return None, [f"not a B-spline: the surface is a {g.DynamicType().Name().replace('Geom_', '')}"]
     reasons = []
     if g.IsUPeriodic() or g.IsVPeriodic():
         reasons.append("periodic: the surface wraps round (a tube or a ring), which surfaceedit does not edit")
-    if g.IsURational() or g.IsVRational():
-        reasons.append("rational: it has weights (an exact circle or cone patch), which a pole grid does not hold")
+    if not nurbs and (g.IsURational() or g.IsVRational()):
+        reasons.append("rational: pass nurbs=True to keep the weights")
     u0, u1, v0, v1 = g.Bounds()
     pu, pv, nu, nv = g.UDegree(), g.VDegree(), g.NbUPoles(), g.NbVPoles()
-    if not reasons:
+    if not nurbs and not reasons:
         for name, kn, p, n, a, b in (("u", g.UKnotSequence(), pu, nu, u0, u1), ("v", g.VKnotSequence(), pv, nv, v0, v1)):
             flat = np.array([kn.Value(i) for i in range(kn.Lower(), kn.Upper() + 1)])
             want = a + (b - a) * S._flat_knots(n, p, False)
             if len(flat) != len(want) or np.abs(flat - want).max() > _REL * (b - a):
-                reasons.append(f"non-uniform knots in {name} (degree {p}, {n} poles): interior knots repeated or "
-                               "unevenly spaced, which a uniform-knot Surface cannot hold")
+                reasons.append(f"non-uniform knots in {name} (degree {p}, {n} poles): pass nurbs=True to keep the knots")
     tr = _trim_reason(face, (u0, u1, v0, v1))
     if tr:
         reasons.append(tr)
     if reasons:
         return None, reasons
-    pts = g.Poles()
-    P = np.empty((nu, nv, 3))
-    for i in range(nu):
-        for j in range(nv):
-            q = pts.Value(i + 1, j + 1)
-            P[i, j] = (q.X(), q.Y(), q.Z())
-    return S.Surface(P, pu, pv), None
+    try:
+        return S.Surface.from_geom(g), None
+    except ValueError as exc:
+        return None, [f"unsupported B-spline: {exc}"]
 
 
 def load_json(x):
@@ -225,7 +222,7 @@ def info(path, faces=False):
     rows, reasons, degs = [], {}, {}
     ok = 0
     for i, f in enumerate(m.faces):
-        s, why = to_surface(f)
+        s, why = to_surface(f, nurbs=True)
         if s is not None:
             ok += 1
             k = f"{s.udeg}x{s.vdeg}"
@@ -234,8 +231,12 @@ def info(path, faces=False):
             for w in why:
                 reasons[_category(w)] = reasons.get(_category(w), 0) + 1
         if faces:
-            rows.append({"face": i, "editable": s is not None,
-                         **({"poles": list(s.poles.shape[:2]), "degree": [s.udeg, s.vdeg]} if s is not None else {"reasons": why})})
+            detail = {"reasons": why} if s is None else {
+                "poles": list(s.poles.shape[:2]), "degree": [s.udeg, s.vdeg],
+                "rational": s.weights is not None, "uniform": bool(s.uniform),
+                "spans": [len(s.breaks(axis)) - 1 for axis in ("u", "v")],
+            }
+            rows.append({"face": i, "editable": s is not None, **detail})
     out = {"ok": True, "op": "info", "faces": len(m.faces), "editable": ok, "share": ok / max(len(m.faces), 1),
            "reasons": reasons, "degrees": degs, "edges": len(m.edges), "shape": _kind(m.shape)}
     if faces:
@@ -364,22 +365,25 @@ def _resolve_hold(m, i, s, spec, rows_by_edge, tol, matched=None, level=None):
 def _replace(m, new_surfaces):
     """The file's faces with `new_surfaces` {index: Surface} in place of the
     old ones, sewn again."""
-    from OCP.TopAbs import TopAbs_REVERSED
-    from OCP.TopoDS import TopoDS
-    faces = list(m.faces)
-    for i, sf in new_surfaces.items():
-        nf = sf.face()
-        if m.faces[i].Orientation() == TopAbs_REVERSED:
-            nf = TopoDS.Face_s(nf.Reversed())
-        faces[i] = nf
-    last = None
+    from . import classa
+    faces = _replaced(m, new_surfaces)
+    sew = S.sew_solid if m.solids == 1 and _count(m.shape, "SHELL") == 1 else S.sew
+    last, why = None, None
     for tol in (1e-4, 1e-3):
-        shape = S.sew_solid(faces, tol) if m.solids == 1 and _count(m.shape, "SHELL") == 1 else S.sew(faces, tol)
-        from . import classa
-        free = classa._topology(shape)[2]
+        try:
+            shape = sew(faces, tol)
+        except RuntimeError as exc:
+            why = str(exc)
+            continue
+        sewn, _, free = classa._topology(shape)
+        if len(sewn) != len(faces):
+            why = f"sewing changed the face count from {len(faces)} to {len(sewn)}"
+            continue
         last = (shape, tol, free)
         if free <= m.open:
             break
+    if last is None:
+        raise NotEditable(f"could not sew the edited faces: {why}. No file written")
     return last
 
 
@@ -388,11 +392,22 @@ def _quiet():
     """OpenCascade's STEP writer prints a transfer report on the process's
     stdout (fd 1): off while it runs, so the JSON a CLI prints, and an MCP
     server's protocol stream, stay clean."""
+    import ctypes
+    # When stdout is a pipe OpenCascade buffers its report in C until
+    # process exit. Drain it while fd 1 is still redirected.
+    flush = getattr(ctypes.CDLL(None), "fflush", None)
     sys.stdout.flush()
+    if flush:
+        flush(None)
     keep, null = os.dup(1), os.open(os.devnull, os.O_WRONLY)
     os.dup2(null, 1)
     try:
-        yield
+        try:
+            yield
+        finally:
+            sys.stdout.flush()
+            if flush:
+                flush(None)
     finally:
         os.dup2(keep, 1)
         os.close(keep)
@@ -448,6 +463,23 @@ def _face_map(old_faces, new_faces):
     if d.max() > 1e-6 or len(set(k.tolist())) != len(k):
         return None
     return k.tolist()
+
+
+def _readback_error(s, face):
+    """Largest sampled position change in mm from writing and reading a
+    patch. Include every span, however narrow, and check the values with
+    OpenCascade's own evaluator in the file's parameter domain."""
+    from OCP.BRepTools import BRepTools
+
+    def sites(axis):
+        k = s.breaks(axis)
+        return np.unique(np.r_[k, (k[:-1] + k[1:]) / 2, s.greville(axis).clip(0, 1)])
+
+    u, v = sites("u"), sites("v")
+    g, _ = _bspline_of(face)
+    a, b, c, d = BRepTools.UVBounds_s(face)
+    xyz = np.array([[g.Value(x, y).Coord() for y in c + (d - c) * v] for x in a + (b - a) * u])
+    return float(np.linalg.norm(s(u, v) - xyz, axis=-1).max())
 
 
 # ---- the gate ---------------------------------------------------------------
@@ -516,7 +548,7 @@ def _tolerance(target, size):
 
 def _need_face(m, i):
     f = m.face(i)
-    s, why = to_surface(f)
+    s, why = to_surface(f, nurbs=True)
     if s is None:
         raise NotEditable(f"face {i} cannot be edited: " + "; ".join(why))
     return s
@@ -536,8 +568,9 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
          neighbour worst G0/G1/G2 before and after, "failures": the gate's
          failures at the edited faces}, "seconds"}
 
-    `ok` is the edit's own verdict (measured by surfaceedit) and the file as
-    closed as the input; the Class A verdict is in "gate". Raises ValueError
+    `ok` requires the edit's own verdict (measured by surfaceedit), a valid
+    file as closed as the input and the touched surfaces read back within
+    G0. The Class A verdict is in "gate". Raises ValueError
     (NotEditable is one) when the request cannot be done, naming why."""
     from . import classa
     t0 = time.perf_counter()
@@ -594,19 +627,26 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     after = classa.check(back.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
                          limit=50)
     valid = _valid(back.shape)
-    closed = back.open <= m.open
+    closed = back.open <= m.open and back.solids == m.solids
     ordered = fmap is not None and fmap == list(range(len(fmap)))
-    ok = bool(res["ok"] and valid and closed)
+    err = None if fmap is None else max(_readback_error(sf, back.faces[fmap[i]]) for i, sf in new.items())
+    ok = bool(res["ok"] and valid and closed and err is not None and err <= tol["g0"])
     rep = {"ok": ok, "op": op, "source": src, "out": dst, **meta,
            "edit": _plain({k: v for k, v in res.items() if k not in ("surfaces",)}),
            "file": {"valid": valid, "shape": _kind(back.shape), "faces": len(back.faces), "openEdges": back.open,
+                    "solids": back.solids, "solidsBefore": m.solids,
                     "openEdgesBefore": m.open, "sewTol": sew_tol, "faceOrderKept": bool(ordered),
-                    "faceMap": None if ordered else fmap},
+                    "faceMap": None if ordered else fmap, "readbackMax": err, "readbackTol": tol["g0"]},
            "gate": _gate(before, after, touched, fmap), "seconds": round(time.perf_counter() - t0, 3)}
     if note:
         rep["note"] = note
+    if before["pass"] and not after["pass"]:
+        rep["note"] = (rep.get("note", "") + f" The edit lost Class {target}. Check gate.failures.").strip()
     rep["face" if len(touched) == 1 else "faces"] = touched[0] if len(touched) == 1 else touched
-    if not ordered:
+    if fmap is None:
+        rep["note"] = (rep.get("note", "") + " Cannot identify every face in the reopened file. "
+                       "Edited positions and neighbour indices are unverified.").strip()
+    elif not ordered:
         rep["note"] = (rep.get("note", "") + " The sewn file numbers its faces differently from the input: face "
                        "indices in `gate` are the input's, `file.faceMap` gives the new index of each; run "
                        "surface-check on the output for the new numbering.").strip()

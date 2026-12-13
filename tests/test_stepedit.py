@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -135,6 +136,82 @@ def test_move_pulls_a_point_exactly_and_holds_the_edges():
     assert r["ok"] and r["edit"]["miss"] < 1e-9 and r["edit"]["moved"]["max"] >= 0.4 - 1e-9
     s = X.to_surface(X.Model.read(out).faces[i])[0]
     assert np.linalg.norm(s(np.array([0.5]), np.array([0.5]))[0, 0] - [5.0, 5.0, 0.4]) < 1e-9
+
+
+def test_move_on_a_rational_quarter_cylinder_preserves_its_circular_edges_and_knots():
+    """Build in OpenCascade with a non-unit domain and a repeated, off-centre knot."""
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.gp import gp_Pnt
+    from OCP.OCP.collections import Array2_double, Array2_gp_Pnt
+
+    poles, weights = Array2_gp_Pnt(1, 3, 1, 6), Array2_double(1, 3, 1, 6)
+    for i, (x, y, w) in enumerate(((6, 0, 1), (6, 6, np.sqrt(.5)), (0, 6, 1)), 1):
+        for j, z in enumerate((0, 1, 2, 5, 8, 10), 1):
+            poles.SetValue(i, j, gp_Pnt(x, y, z))
+            weights.SetValue(i, j, w)
+    g = Geom_BSplineSurface(poles, weights, S._arr1([-2, 2]), S._arr1([10, 13, 20]),
+                            S._arr1([3, 3], "int"), S._arr1([4, 2, 4], "int"), 2, 3)
+    src = _file("cylinder.step", S.face(g))
+    code, info = _cli("surface-edit", "info", src, "--list")
+    assert code == 0 and info["editable"] == 1
+    row = info["list"][0]
+    assert row["rational"] and not row["uniform"] and row["spans"] == [1, 2]
+    target = np.asarray(g.Value(0, 13).Coord()) + [0.1, 0.1, 0]
+    # Read from a real pipe. Native transfer logs buffered to process exit
+    # would corrupt this JSON without being seen by redirect_stdout.
+    run = subprocess.run([sys.executable, "-m", "loadpath", "surface-edit", "move", src,
+                          "--face", "0", "--hold", "G0", "--targets",
+                          json.dumps([{"at": [0.5, 0.3], "to": target.tolist()}])],
+                         text=True, capture_output=True)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    r = json.loads(run.stdout)
+    assert r["ok"] and r["file"]["readbackMax"] < 1e-9, r
+    s, why = X.to_surface(X.Model.read(r["out"]).faces[0], nurbs=True)
+    assert s is not None, why
+    assert np.abs(s.vknots - [0, 0, 0, 0, .3, .3, 1, 1, 1, 1]).max() < 1e-12
+    assert np.abs(s.weights[1] / s.weights[0] - np.sqrt(.5)).max() < 1e-12
+    assert np.linalg.norm(s(0.5, .3)[0, 0] - target) < 1e-9
+    t = np.linspace(0, 1, 31)
+    assert np.abs(np.linalg.norm(s(t, [0, 1])[..., :2], axis=-1) - 6).max() < 1e-9
+    assert X._readback_error(s, S.face(g)) >= 0.1
+
+
+def test_a_subd_cap_keeps_its_repeated_knots_and_g2_boundary_rows_through_step():
+    from loadpath import subdg2
+    t = subdg2.tables(2).t
+    x, y = np.meshgrid(t, t, indexing="ij")
+    c = np.array([0, 0, 0, 0.2, 0, -0.1])
+    data = np.stack([x, y, subdg2.qval(c, x, y)], -1)
+    P, _ = subdg2.cap(data, (np.zeros(3), np.eye(3)), c, 2)
+    knots = np.repeat(*subdg2.knots(2))
+    src = _file("cap.step", S.Surface(P, 6, 6, uknots=knots, vknots=knots))
+    goal = subdg2.evaluate(P, np.array([.32]), np.array([.6]))[0] + [0, 0, .002]
+    r = X.edit(src, "move", face=0, hold="G2", targets=[{"at": [.32, .6], "to": goal}])
+    assert r["ok"] and r["file"]["readbackMax"] < 1e-9, r
+    s, why = X.to_surface(X.Model.read(r["out"]).faces[0], nurbs=True)
+    assert s is not None, why
+    assert np.array_equal(s.uknots, knots) and np.array_equal(s.vknots, knots)
+    assert np.linalg.norm(s(.32, .6)[0, 0] - goal) < 1e-9
+    held = np.ones(P.shape[:2], bool)
+    held[3:-3, 3:-3] = False
+    assert np.abs(s.poles[held] - P[held]).max() < 1e-9
+
+
+def test_match_a_taper_to_a_cylinder_along_a_nonuniform_rational_edge():
+    def band(z, slope):
+        t = np.linspace(0, 10, 4)
+        profile = S.Curve(np.column_stack((6 + slope * t, np.zeros_like(t), z + t)))
+        return S.revolve(profile, angle=np.pi / 2).insert_knots(u=[.22, .59])
+
+    src = _file("taper.step", band(0, 0), band(10, .04))
+    m = X.Model.read(src)
+    i = next(k for k, f in enumerate(m.faces) if X.to_surface(f, nurbs=True)[0].poles[..., 2].mean() > 10)
+    r = X.edit(src, "match", face=i, edge=m.edges[0][0], continuity="G2")
+    assert r["ok"] and r["gate"]["after"]["pass"], r
+    join = r["gate"]["touched"][0]
+    assert abs(join["before"]["G1"] - np.degrees(np.arctan(.04))) < 1e-8
+    assert join["after"]["G1"] < 1e-6 and join["after"]["G2"] < 1e-9
+    assert X.info(r["out"], faces=True)["list"][i]["rational"]
 
 
 def test_a_trimmed_face_and_a_non_uniform_one_are_refused_with_the_reason():

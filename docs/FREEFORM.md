@@ -94,12 +94,12 @@ An agent that writes JSON, not Python, gives the same steps as a document
 loadpath freeform examples/freeform/pod.json --out out/pod
 ```
 
-`surfaces` are named: a `loft` through sections (each a list of points, or
-a ring `{centre, radii, x, y, exponent}`), a patch through a grid of
-`points`, a `flat`. `steps` then run in order, each one of `cut` (an
+`surfaces` names each `loft` through sections (a list of points or a ring
+`{centre, radii, x, y, exponent}`), grid of `points`, `flat`, `nurbs` patch
+or `revolve` surface. `steps` then run in order, each one of `cut` (an
 opening along a loop), `fillet` (two crossing surfaces), `blend` (across
 the gap between two open edges), `cap` (a loop of open edges closed by one
-patch) and `edit` (handles). An open edge is never numbered: it is named by
+patch), `refine` (knot insertion) and `edit` (handles). An open edge is named by
 a point near it (`{"surface": "body", "edge": [0, -10, 0]}` is the body's
 open end nearest that point), so a document survives a change of section
 count or pole count. Joins are G2 unless a step says otherwise.
@@ -109,6 +109,88 @@ and `<name>.json`: what each step measured (gap mm, tangent degrees,
 curvature jump 1/mm), every join graded, and `closed`. The pod document
 builds the eight-face solid of the example below in 10 s, all seven joins
 graded curvature.
+
+### Exact curves and NURBS
+
+```sh
+loadpath freeform examples/freeform/o-ring.json --out out/ring
+```
+
+This 16 mm bore O-ring closes as a single rational face. A 2 mm radius
+circle centred 10 mm from the rotation axis gives a 4 mm round section.
+The test reopens the STEP solid and measures section radii between knots.
+When there are no shared edges, the inspection sheet shows the entire
+shape shaded and striped. STEP readers may represent the closed seams as
+periodic. Edit the control net before export in that case.
+
+```python
+from loadpath import surfacing as S
+
+profile = S.arc([10, 0, 0], 2, y=[0, 0, 1])
+ring = S.revolve(profile)
+solid = S.sew_solid([ring])
+S.write_step(solid, "o-ring.step")
+```
+
+In JSON, `revolve.profile` accepts a circle or ellipse (`centre` and
+`radii`, optionally `x`, `y`, `start`, `angle`) or a curve with `poles`,
+`degree`, `knots` and `weights`. The JSON arc profile defaults to the XZ
+plane. Python's standalone `S.arc` defaults to XY. The rotation axis
+defaults to +Z through the origin. Set `revolve.axis` and `revolve.origin`
+to change it. All angles are signed radians. Both the profile arc and the
+revolution default to one full turn. Check the profile for overlap with
+its rotated copies, especially if it crosses the axis.
+
+For a control net, supply Cartesian poles indexed by u then v. This
+quarter cylinder has radius 3 mm, length 4 mm, and an axial knot at 0.2.
+
+```json
+{
+  "surfaces": {
+    "shell": {
+      "nurbs": {
+        "udeg": 2, "vdeg": 1,
+        "vknots": [0, 0, 0.2, 1, 1],
+        "poles": [
+          [[3,0,0], [3,0,1], [3,0,4]],
+          [[3,3,0], [3,3,1], [3,3,4]],
+          [[0,3,0], [0,3,1], [0,3,4]]
+        ],
+        "weights": [[1,1,1], [0.7071067811865476,0.7071067811865476,0.7071067811865476], [1,1,1]]
+      }
+    }
+  }
+}
+```
+
+`S.Surface` accepts the same fields. Each degree defaults to 3 and must
+be less than the corresponding pole count. Weights are positive and
+default to one. Omitted knot vectors are uniform. For n poles of degree p,
+give n + p + 1 nondecreasing knots, including p + 1 copies each of 0 and 1.
+Interior knots can repeat up to p times.
+
+By default `edit` freezes two rows along every side. To gain room for a
+handle on this 3 × 3 net, insert a step before the edit using
+`{"op":"refine","surface":"shell","u":[0.25,0.75],"v":[0.25,0.75]}`.
+It gives a 5 × 5 net with the same shape, equivalent to
+`s.insert_knots(u=[0.25, 0.75], v=[0.25, 0.75])`. Refine an untrimmed,
+nonperiodic surface before cutting it. The build stops before export if
+the handles miss their targets or the edit opens a closed seam.
+
+### Fitting measured points
+
+For a grid of at least four rows and four columns, add `"tolerance": 0.05`
+next to `points` to request a maximum grid error of 0.05 mm. This makes
+`poles` a pair of upper limits and `fair` the maximum smoothing weight.
+The `fits` report gives the chosen pole counts and the actual deviation
+before edits. An unmet tolerance stops export. The check covers the
+supplied samples only. In Python, inspect
+`S.fit_surface(grid, poles=(16, 12), tolerance=0.05).fit["withinTolerance"]`.
+
+To compare the original grid contraction with the two matrix products
+used by `Surface`, run `OPENBLAS_NUM_THREADS=1 python bench/nurbs.py`
+from an editable install. The benchmark also measures maximum error on a
+cubic shoulder for fixed and adaptive fits with the same 5 × 4 pole budget.
 
 ## Quality
 

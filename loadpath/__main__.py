@@ -28,7 +28,6 @@ Exit codes: 0 done, 2 the input is invalid.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -1047,9 +1046,9 @@ def main(argv=None):
                          "re-entrant root are found on its solid (no size is given), reported in the JSON's \"parts\" "
                          "and left out of the surface and of its shape gate")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
-                                         "patches and flats joined by cuts, fillets, blends, caps and edits, "
-                                         "curvature-continuous by default; writes STEP, STL, a report of every join "
-                                         "and a zebra close-up of each (docs/FREEFORM.md)")
+                                         "adaptive patches, NURBS, revolutions and flats. Refine, edit, cut, fillet, "
+                                         "blend and cap. Joins default to G2. Writes STEP, STL, a report and a "
+                                         "zebra sheet (docs/FREEFORM.md)")
     ff.add_argument("spec")
     ff.add_argument("--out", default="loadpath-freeform")
     jn = sub.add_parser("joins", help="every join of an exterior graded (crease, tangent, curvature) with a zebra "
@@ -1070,7 +1069,7 @@ def main(argv=None):
                                                                    "listed and not graded")
     sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
     sq.add_argument("--detail", action="store_true", help="every edge and face in the report")
-    se = sub.add_parser("surface-edit", help="edit one B-spline face of a STEP by intent and write the new STEP: match "
+    se = sub.add_parser("surface-edit", help="edit a STEP B-spline or NURBS face by intent and write the new STEP: match "
                                              "a face's edge to its neighbour (G0/G1/G2), fair it within a bound, move "
                                              "points, match a grid of faces; every result measured and graded Class A "
                                              "(docs/SURFACE-EDIT.md). Faces and edges are numbered as surface-check "
@@ -2678,20 +2677,10 @@ def _surface(args):
     return 0 if rep["ok"] else 1
 
 
-@contextmanager
 def _surface_stdout():
     """Drain native progress messages before restoring the CLI JSON stream."""
-    import ctypes
     from .stepedit import _quiet
-
-    with _quiet():
-        try:
-            yield
-        finally:
-            sys.stdout.flush()
-            flush = getattr(ctypes.CDLL(None), "fflush", None)
-            if flush:
-                flush(None)
+    return _quiet()
 
 
 def _outline_step(args):

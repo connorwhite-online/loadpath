@@ -11,6 +11,9 @@ flat spot where a fillet runs out. This module builds the skin the
 surfacing way, on OpenCascade, so a script can do what a surfacing artist
 does:
 
+- `Curve` / `Surface`: NURBS with explicit knots and positive weights.
+  `arc` and `revolve` construct exact conics and surfaces of revolution.
+  `Surface.insert_knots` adds local control without moving the skin.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -85,18 +88,21 @@ def _arr1(vals, kind="real"):
     return a
 
 
-def _curve(poles, degree=3, periodic=False):
-    """A Geom_BSplineCurve with uniform knots on 0..1."""
+def _curve(poles, degree=3, periodic=False, *, knots=None, weights=None):
+    """A Geom_BSplineCurve on 0..1, optionally rational."""
     from OCP.Geom import Geom_BSplineCurve
     from OCP.gp import gp_Pnt
     from OCP.OCP.collections import Array1_gp_Pnt as TColgp_Array1OfPnt
     P = np.asarray(poles, float)
     n = len(P)
-    k, m = _knots(n, degree, periodic)
+    k, m = _knots(n, degree, periodic) if periodic or knots is None else np.unique(knots, return_counts=True)
     a = TColgp_Array1OfPnt(1, n)
     for i, p in enumerate(P):
         a.SetValue(i + 1, gp_Pnt(*map(float, p)))
-    return Geom_BSplineCurve(a, _arr1(k), _arr1(m, "int"), degree, periodic)
+    args = (_arr1(k), _arr1(m, "int"), degree, periodic)
+    if weights is not None:
+        return Geom_BSplineCurve(a, _arr1(weights), *args)
+    return Geom_BSplineCurve(a, *args)
 
 
 def _flat_knots(n, degree, periodic):
@@ -107,6 +113,56 @@ def _flat_knots(n, degree, periodic):
         return (np.arange(n + 2 * degree + 1) - degree) / n
     k, m = _knots(n, degree, False)
     return np.repeat(k, m)
+
+
+def _validated_knots(knots, n, degree, periodic):
+    """Full (multiplicity-expanded) knots. Open axes are clamped on [0,1]."""
+    if not 1 <= degree <= 25 or n <= degree:
+        raise ValueError(f"need degree 1..25 and more poles than degree, got {n} poles, degree {degree}")
+    if knots is None:
+        return _flat_knots(n, degree, periodic)
+    t = np.array(knots, float)
+    if periodic:
+        if not np.array_equal(t, _flat_knots(n, degree, True)):
+            raise ValueError("only uniform periodic knots are supported")
+        return t
+    if t.shape != (n + degree + 1,) or not np.isfinite(t).all() or (np.diff(t) < 0).any():
+        raise ValueError(f"expected {n + degree + 1} finite, nondecreasing knots including repeats")
+    k, m = np.unique(t, return_counts=True)
+    if k[0] != 0 or k[-1] != 1 or m[0] != degree + 1 or m[-1] != degree + 1:
+        raise ValueError("knots must start at 0 and end at 1, each repeated degree + 1 times")
+    if (np.diff(k) <= np.spacing(k[1:])).any():
+        raise ValueError("distinct knots are too close to resolve")
+    if (m[1:-1] > degree).any():
+        raise ValueError("interior knot multiplicity cannot exceed degree")
+    return t
+
+
+def _validated_weights(weights, shape):
+    if weights is None:
+        return None
+    from OCP.gp import gp
+    w = np.array(weights, float)
+    if w.shape != shape or not np.isfinite(w).all() or (w <= gp.Resolution_s()).any():
+        raise ValueError(f"expected finite positive weights of shape {shape}")
+    return w
+
+
+def _axis_basis(knots, degree, periodic, t, deriv=0):
+    """Unweighted basis on one axis, including right derivatives at interior knots."""
+    t = np.atleast_1d(np.asarray(t, float))
+    if not isinstance(deriv, (int, np.integer)) or deriv < 0:
+        raise ValueError("derivative orders must be nonnegative integers")
+    if periodic:
+        return basis(len(knots) - 2 * degree - 1, degree, True, t, deriv)
+    return _coxdeboor(knots, degree, np.clip(t, 0, 1), deriv)
+
+
+def _quadrature(breaks, order):
+    """Gauss-Legendre abscissae and weights on each nonempty span."""
+    x, w = np.polynomial.legendre.leggauss(order)
+    r = np.diff(breaks)[:, None] / 2
+    return (breaks[:-1, None] + r * (1 + x)).ravel(), (r * w).ravel()
 
 
 def _coxdeboor(T, p, t, deriv=0):
@@ -210,10 +266,7 @@ def _gram(n, degree, periodic, a, b):
         return _BASIS_CACHE[key]
     T = _flat_knots(n, degree, periodic)
     br = np.unique(np.clip(T, 0.0, 1.0))
-    x, w = np.polynomial.legendre.leggauss(degree + 1)
-    h = np.diff(br)
-    t = (br[:-1, None] + 0.5 * h[:, None] * (x[None, :] + 1.0)).ravel()
-    wt = (0.5 * h[:, None] * w[None, :]).ravel()
+    t, wt = _quadrature(br, degree + 1)
     Ba = sparse.csr_matrix(basis(n, degree, periodic, t, a))
     Bb = Ba if a == b else sparse.csr_matrix(basis(n, degree, periodic, t, b))
     G = (Ba.T @ sparse.diags(wt) @ Bb).tocsr()
@@ -239,16 +292,24 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0):
     - (wb, wj): both, weighted (jerk in mm^2 against bending).
     """
     from scipy import sparse
+
+    def gram(a, b):
+        return sparse.kron(_gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b))
+
+    return _fairness_matrix(gram, nu * nv, energy, su, sv)
+
+
+def _fairness_matrix(gram, n, energy, su, sv):
+    from math import comb
+    from scipy import sparse
     wb, wj = _ENERGY[energy] if isinstance(energy, str) else map(float, energy)
-    g = lambda d, a, b: _gram(*((nu, udeg, up) if d == 0 else (nv, vdeg, vp)), a, b)   # noqa: E731
-    E = sparse.csr_matrix((nu * nv, nu * nv))
-    area = su * sv
-    if wb:
-        for (a, b, c) in ((2, 0, 1.0), (1, 1, 2.0), (0, 2, 1.0)):
-            E = E + (wb * c * area / (su ** (2 * a) * sv ** (2 * b))) * sparse.kron(g(0, a, a), g(1, b, b))
-    if wj:
-        for (a, b, c) in ((3, 0, 1.0), (2, 1, 3.0), (1, 2, 3.0), (0, 3, 1.0)):
-            E = E + (wj * c * area / (su ** (2 * a) * sv ** (2 * b))) * sparse.kron(g(0, a, a), g(1, b, b))
+    E = sparse.csr_matrix((n, n))
+    for order, weight in ((2, wb), (3, wj)):
+        if weight:
+            for a in range(order, -1, -1):
+                b = order - a
+                c = weight * comb(order, a) * (su * sv) / (su ** (2 * a) * sv ** (2 * b))
+                E = E + c * gram(a, b)
     return E.tocsr()
 
 
@@ -318,35 +379,48 @@ def resample(P, n, closed=False, start=None):
 
 
 class Curve:
-    """A fitted B-spline curve: `poles`, `degree`, `periodic`, and the
-    OpenCascade curve (`geom`). `__call__(t)` evaluates at parameters 0..1."""
+    """B-spline or NURBS curve on 0..1, with the OpenCascade curve in
+    `geom`. Optional `weights` are positive, one per 3D pole. Supply the
+    full clamped `knots` including repetitions for a non-uniform curve."""
 
-    def __init__(self, poles, degree=3, periodic=False):
+    def __init__(self, poles, degree=3, periodic=False, *, knots=None, weights=None):
         self.poles = np.asarray(poles, float)
+        if self.poles.ndim != 2 or self.poles.shape[1] != 3 or not np.isfinite(self.poles).all():
+            raise ValueError("curve poles must be finite xyz triples")
         self.degree, self.periodic = int(degree), bool(periodic)
-        self.geom = _curve(self.poles, self.degree, self.periodic)
+        if self.degree != degree:
+            raise ValueError("curve degree must be an integer")
+        if self.degree != degree:
+            raise ValueError("curve degree must be an integer")
+        self.knots = _validated_knots(knots, len(self.poles), self.degree, self.periodic)
+        self.weights = _validated_weights(weights, (len(self.poles),))
+        self.geom = _curve(self.poles, self.degree, self.periodic, knots=self.knots, weights=self.weights)
 
     def __call__(self, t):
-        t = np.atleast_1d(np.asarray(t, float))
-        if self.periodic:
-            t = np.mod(t, 1.0)
-        return np.array([[c.X(), c.Y(), c.Z()] for c in (self.geom.Value(float(a)) for a in t)])
+        return self.derivative(t, 0)
 
     def sample(self, n):
         return self(np.linspace(0, 1, n, endpoint=not self.periodic))
 
     def derivative(self, t, k=1):
-        from OCP.gp import gp_Pnt, gp_Vec
-        out = []
-        for a in np.atleast_1d(np.asarray(t, float)):
-            p, v1, v2 = gp_Pnt(), gp_Vec(), gp_Vec()
-            if k == 1:
-                self.geom.D1(float(a), p, v1)
-                out.append((v1.X(), v1.Y(), v1.Z()))
-            else:
-                self.geom.D2(float(a), p, v1, v2)
-                out.append((v2.X(), v2.Y(), v2.Z()))
-        return np.array(out)
+        """k-th parametric derivative, taking the right limit at internal knots."""
+        from math import comb
+        if not isinstance(k, (int, np.integer)) or k < 0:
+            raise ValueError("derivative order must be a nonnegative integer")
+        t = np.atleast_1d(np.asarray(t, float))
+        if self.weights is None:
+            return _axis_basis(self.knots, self.degree, self.periodic, t, k) @ self.poles
+        # Differentiate W C = sum_i B_i w_i P_i. Even a quadratic arc has
+        # nonzero derivatives above degree two because W varies along it.
+        w, c = [], []
+        for d in range(k + 1):
+            B = _axis_basis(self.knots, self.degree, self.periodic, t, d) * self.weights
+            w.append(B.sum(1, keepdims=True))
+            num = B @ self.poles
+            for j in range(1, min(d, self.degree) + 1):
+                num -= comb(d, j) * w[j] * c[d - j]
+            c.append(num / w[0])
+        return c[k]
 
     def curvature(self, n=200):
         """Curvature (1/mm) at n even parameters."""
@@ -357,6 +431,89 @@ class Curve:
     def edge(self):
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
         return BRepBuilderAPI_MakeEdge(self.geom).Edge()
+
+
+def _turn(angle):
+    """Unit arc as joined rational quadratics, each at most a quadrant.
+    The odd poles are the intersections of the two end tangents."""
+    if not np.isscalar(angle) or not 0 < abs(angle) <= 2 * np.pi:
+        raise ValueError("angle must be nonzero and at most one full turn in radians")
+    n = int(np.ceil(abs(angle) / (np.pi / 2)))
+    t = np.linspace(0, angle, 2 * n + 1)
+    w = np.ones(len(t))
+    w[1::2] = np.cos(angle / (2 * n))
+    poles = np.column_stack([np.cos(t), np.sin(t)]) / w[:, None]
+    if abs(angle) == 2 * np.pi:
+        poles[-1] = poles[0]
+    return poles, w, np.r_[0., np.repeat(np.linspace(0, 1, n + 1), 2), 1.]
+
+
+def _xyz(v):
+    v = np.asarray(v, float)
+    if v.shape != (3,) or not np.isfinite(v).all():
+        raise ValueError("expected a finite xyz triple")
+    return v
+
+
+def _direction(v):
+    v = _xyz(v)
+    length = np.linalg.norm(v)
+    if not 0 < length < np.inf:
+        raise ValueError("expected a nonzero direction, with independent axes for an arc")
+    return v / length
+
+
+def arc(centre, radii, x=(1, 0, 0), y=(0, 1, 0), start=0.0, angle=2 * np.pi):
+    """Exact circular or elliptical arc as a clamped quadratic Curve.
+    `radii` is one radius or a pair along x and the component of y normal
+    to x. `start` and signed sweep `angle` are in radians, from x toward y.
+    The curve parameter runs from 0 to 1 and is nonlinear in angle."""
+    r = np.asarray(radii, float)
+    if r.shape not in ((), (2,)) or not np.isfinite(r).all() or np.any(r <= 0):
+        raise ValueError("expected one or two finite positive radii")
+    if not np.isscalar(start) or not np.isfinite(start):
+        raise ValueError("expected a finite start angle in radians")
+    x = _direction(x)
+    normal = _direction(np.cross(x, _direction(y)))
+    y = np.cross(normal, x)
+    xy, w, knots = _turn(angle)
+    c, s = np.cos(start), np.sin(start)
+    xy = xy @ [[c, s], [-s, c]]
+    return Curve(_xyz(centre) + (xy * r) @ [x, y], 2, knots=knots, weights=w)
+
+
+def revolve(profile, origin=(0, 0, 0), axis=(0, 0, 1), angle=2 * np.pi):
+    """Sweep a Curve by a signed right-handed angle in radians about the
+    axis through origin. The returned Surface runs around the turn in u
+    and along the original profile in v. A full turn closes at a clamped
+    seam. As with a loft, the caller must check for self-intersections."""
+    from OCP.Precision import Precision
+    z, origin = _direction(axis), _xyz(origin)
+    d = profile.poles - origin
+    h = d @ z
+    radial = d - h[:, None] * z
+    tangent = np.cross(z, d)
+    eps = Precision.Confusion_s()
+    if np.linalg.norm(radial, axis=1).max() <= eps:
+        raise ValueError("cannot revolve a profile lying on the axis")
+    if np.ptp(h) <= eps:
+        # An arc concentric with the turn sweeps just a curve. Squared
+        # radius minus a constant has numerator of degree at most 2p on
+        # each span. Test 2p+1 points there, including the two endpoints.
+        breaks = np.unique(np.clip(profile.knots, 0, 1))
+        t = np.linspace(breaks[:-1], breaks[1:], 2 * profile.degree + 1).ravel()
+        points = np.array([profile.geom.Value(float(v)).Coord() for v in t])
+        if np.ptp(np.linalg.norm(np.cross(z, points - origin), axis=1)) <= eps:
+            raise ValueError("cannot revolve a profile of constant height and radius")
+    xy, w, knots = _turn(angle)
+    poles = (profile.poles + (xy[:, 0, None, None] - 1) * radial + xy[:, 1, None, None] * tangent)
+    # Each orbit shares the same denominator. Multiplying by the profile
+    # weights leaves its rational basis exactly unchanged on every meridian.
+    weights = np.broadcast_to(w[:, None], poles.shape[:2])
+    if profile.weights is not None:
+        weights = weights * profile.weights
+    return Surface(poles, 2, profile.degree, vperiodic=profile.periodic,
+                   uknots=knots, vknots=profile.knots, weights=weights)
 
 
 def fit_curve(points, n_poles=None, closed=False, degree=3, fair=0.02, params=None):
@@ -392,39 +549,224 @@ def spline(points, closed=False, degree=3):
 # ---- surfaces ---------------------------------------------------------------
 
 class Surface:
-    """A fitted B-spline surface. `poles` (nu, nv, 3), degrees, periodic
-    flags, the OpenCascade surface (`geom`). `__call__(u, v)` evaluates on
-    parameters 0..1 (a grid when both are 1-D arrays and grid=True)."""
+    """A tensor-product B-spline or NURBS. Poles (nu,nv,3) are Cartesian.
+    Optional positive weights have shape (nu,nv). Give full knot vectors
+    including repetitions, clamped at 0 and 1, or omit for uniform knots.
+    Periodic directions use the uniform basis. Checked against OpenCascade
+    jets and exact circles, including after homogeneous knot insertion."""
 
-    def __init__(self, poles, udeg=3, vdeg=3, uperiodic=False, vperiodic=False):
-        self.poles = np.asarray(poles, float)
+    def __init__(self, poles, udeg=3, vdeg=3, uperiodic=False, vperiodic=False, *,
+                 uknots=None, vknots=None, weights=None):
+        # Stable summation order even when a sparse solve returned column-major poles.
+        self.poles = np.ascontiguousarray(poles, float)
+        if self.poles.ndim != 3 or self.poles.shape[-1] != 3 or not np.isfinite(self.poles).all():
+            raise ValueError("expected a finite rectangular grid of [x, y, z] poles")
         self.udeg, self.vdeg = int(udeg), int(vdeg)
+        if (self.udeg, self.vdeg) != (udeg, vdeg):
+            raise ValueError("surface degrees must be integers")
         self.uperiodic, self.vperiodic = bool(uperiodic), bool(vperiodic)
+        nu, nv = self.poles.shape[:2]
+        self.uknots = _validated_knots(uknots, nu, self.udeg, self.uperiodic)
+        self.vknots = _validated_knots(vknots, nv, self.vdeg, self.vperiodic)
+        self.uniform = (np.array_equal(self.uknots, _flat_knots(nu, self.udeg, self.uperiodic)) and
+                        np.array_equal(self.vknots, _flat_knots(nv, self.vdeg, self.vperiodic)))
+        self.weights = _validated_weights(weights, (nu, nv))
         self.geom = self._build()
         self.fit = {}
+
+    @classmethod
+    def from_geom(cls, g):
+        """Copy an open clamped Geom_BSplineSurface, normalizing its UV domains.
+        Face trimming is a separate operation (see stepedit.to_surface)."""
+        from OCP.Geom import Geom_BSplineSurface
+        if not isinstance(g, Geom_BSplineSurface) or g.IsUPeriodic() or g.IsVPeriodic():
+            raise ValueError("expected a nonperiodic B-spline surface")
+
+        def normalized(seq):
+            t = np.array([seq.Value(i) for i in range(seq.Lower(), seq.Upper() + 1)])
+            return (t - t[0]) / (t[-1] - t[0])
+
+        P = np.empty((g.NbUPoles(), g.NbVPoles(), 3))
+        w = np.empty(P.shape[:2]) if g.IsURational() or g.IsVRational() else None
+        for i, j in np.ndindex(P.shape[:2]):
+            P[i, j] = g.Pole(i + 1, j + 1).Coord()
+            if w is not None:
+                w[i, j] = g.Weight(i + 1, j + 1)
+        return cls(P, g.UDegree(), g.VDegree(), uknots=normalized(g.UKnotSequence()),
+                   vknots=normalized(g.VKnotSequence()), weights=w)
 
     def _build(self):
         from OCP.Geom import Geom_BSplineSurface
         from OCP.gp import gp_Pnt
-        from OCP.OCP.collections import Array2_gp_Pnt as TColgp_Array2OfPnt
+        from OCP.OCP.collections import Array2_gp_Pnt, Array2_double
         nu, nv, _ = self.poles.shape
-        ku, mu = _knots(nu, self.udeg, self.uperiodic)
-        kv, mv = _knots(nv, self.vdeg, self.vperiodic)
-        a = TColgp_Array2OfPnt(1, nu, 1, nv)
+        ku, mu = _knots(nu, self.udeg, True) if self.uperiodic else np.unique(self.uknots, return_counts=True)
+        kv, mv = _knots(nv, self.vdeg, True) if self.vperiodic else np.unique(self.vknots, return_counts=True)
+        a = Array2_gp_Pnt(1, nu, 1, nv)
+        w = Array2_double(1, nu, 1, nv) if self.weights is not None else None
         for i in range(nu):
             for j in range(nv):
                 a.SetValue(i + 1, j + 1, gp_Pnt(*map(float, self.poles[i, j])))
-        return Geom_BSplineSurface(a, _arr1(ku), _arr1(kv), _arr1(mu, "int"), _arr1(mv, "int"),
+                if w is not None:
+                    w.SetValue(i + 1, j + 1, float(self.weights[i, j]))
+        args = (a,) if w is None else (a, w)
+        return Geom_BSplineSurface(*args, _arr1(ku), _arr1(kv), _arr1(mu, "int"), _arr1(mv, "int"),
                                    self.udeg, self.vdeg, self.uperiodic, self.vperiodic)
 
+    def with_poles(self, poles):
+        """Replace only the Cartesian control net. Keep the parameterization."""
+        out = Surface(poles, self.udeg, self.vdeg, self.uperiodic, self.vperiodic,
+                      uknots=self.uknots, vknots=self.vknots, weights=self.weights)
+        return self._copy_ranges(out)
+
+    def _copy_ranges(self, out):
+        for key in ("x_range", "z_range"):
+            if hasattr(self, key):
+                setattr(out, key, getattr(self, key))
+        return out
+
+    def insert_knots(self, u=(), v=()):
+        """Return the same open surface with extra interior knots (repeats add multiplicity)."""
+        if self.uperiodic or self.vperiodic:
+            raise ValueError("knot insertion requires an open surface")
+        g = self.geom.Copy()
+        for t, p, extra, insert in ((self.uknots, self.udeg, u, g.InsertUKnots),
+                                   (self.vknots, self.vdeg, v, g.InsertVKnots)):
+            extra = np.atleast_1d(np.asarray(extra, float))
+            if extra.size:
+                if extra.ndim != 1 or not ((0 < extra) & (extra < 1)).all():
+                    raise ValueError("insert knots strictly inside (0,1)")
+                _validated_knots(np.sort(np.r_[t, extra]), len(t) - p - 1 + len(extra), p, False)
+                k, m = np.unique(extra, return_counts=True)
+                insert(_arr1(k), _arr1(m, "int"), 0.0, True)
+        out = Surface.from_geom(g)
+        if (len(out.uknots) != len(self.uknots) + np.size(u) or
+                len(out.vknots) != len(self.vknots) + np.size(v)):
+            raise ValueError("OpenCascade could not resolve all requested knots")
+        return self._copy_ranges(out)
+
+    def _axis(self, axis):
+        if axis == "u":
+            return self.uknots, self.udeg, self.uperiodic
+        if axis == "v":
+            return self.vknots, self.vdeg, self.vperiodic
+        raise ValueError("axis must be 'u' or 'v'")
+
+    def breaks(self, axis):
+        return np.unique(np.clip(self._axis(axis)[0], 0, 1))
+
+    def greville(self, axis):
+        knots, p, periodic = self._axis(axis)
+        if periodic:
+            raise ValueError("expected an open axis")
+        return np.convolve(knots[1:-1], np.ones(p) / p, mode="valid")
+
+    def _basis(self, axis, t, d):
+        knots, p, periodic = self._axis(axis)
+        if self.uniform:
+            return basis(self.poles.shape[0 if axis == "u" else 1], p, periodic, t, d)
+        return _axis_basis(knots, p, periodic, t, d)
+
+    def _evaluate(self, u, v, du, dv, grid, rows):
+        # Differentiate W R = B w by Leibniz. R is either every control
+        # coefficient (sparse, for editing) or its contraction with the
+        # poles (separable grid evaluation, no sample x pole tensor).
+        from math import comb
+        if any(not isinstance(d, (int, np.integer)) or d < 0 for d in (du, dv)):
+            raise ValueError("derivative orders must be nonnegative integers")
+        u, v = (np.atleast_1d(np.asarray(x, float)) for x in (u, v))
+        if not grid:
+            u, v = (x.ravel() for x in np.broadcast_arrays(u, v))
+        rational = self.weights is not None
+        Bu = {a: self._basis("u", u, a) for a in (range(du + 1) if rational else [du])}
+        Bv = {b: self._basis("v", v, b) for b in (range(dv + 1) if rational else [dv])}
+        if rows:
+            from scipy import sparse
+            Bu = {a: sparse.csr_matrix(x) for a, x in Bu.items()}
+            Bv = {b: sparse.csr_matrix(x) for b, x in Bv.items()}
+        else:
+            P = self.poles
+            if rational:
+                w = self.weights[..., None]
+                P = np.concatenate((P * w, w), axis=2)
+        W, R = {}, {}
+        for a, A in Bu.items():
+            for b, B in Bv.items():
+                if rows:
+                    x = _rowkron(A, B)
+                    if not rational:
+                        return x
+                    x = x.multiply(self.weights.ravel()).tocsr()
+                    W[a, b] = np.asarray(x.sum(axis=1))
+                else:
+                    # Contract one direction first for grids, so cost grows
+                    # with the sum and not the product of the pole counts.
+                    if grid:
+                        x = np.moveaxis((A @ P.transpose(2, 0, 1)) @ B.T, 0, -1)
+                    else:
+                        x = np.einsum("ai,ijc,aj->ac", A, P, B)
+                    if not rational:
+                        return x
+                    W[a, b], x = x[..., 3:], x[..., :3]
+                for i, j in np.ndindex(a + 1, b + 1):
+                    if i or j:
+                        factor = comb(a, i) * comb(b, j) * W[i, j]
+                        r = R[a - i, b - j]
+                        x = x - (r.multiply(factor) if rows else r * factor)
+                R[a, b] = x.multiply(1 / W[0, 0]).tocsr() if rows else x / W[0, 0]
+        return R[du, dv]
+
+    def rows(self, u, v, du=0, dv=0):
+        """CSR operator on flattened Cartesian poles, one row per (u,v) pair."""
+        return self._evaluate(u, v, du, dv, False, True)
+
+    def derivative(self, u, v, du=0, dv=0, grid=True):
+        """Partial derivative, on a tensor grid or at paired parameters."""
+        return self._evaluate(u, v, du, dv, grid, False)
+
     def __call__(self, u, v, grid=True):
-        u, v = np.atleast_1d(np.asarray(u, float)), np.atleast_1d(np.asarray(v, float))
-        nu, nv, _ = self.poles.shape
-        Bu = basis(nu, self.udeg, self.uperiodic, np.mod(u, 1.0) if self.uperiodic else u)
-        Bv = basis(nv, self.vdeg, self.vperiodic, np.mod(v, 1.0) if self.vperiodic else v)
-        if grid:
-            return np.einsum("ai,ijk,bj->abk", Bu, self.poles, Bv)
-        return np.einsum("ai,ijk,aj->ak", Bu, self.poles, Bv)
+        return self.derivative(u, v, grid=grid)
+
+    def quadrature(self, axis):
+        """Nodes and weights of the fairness integral along one axis.
+        Double the polynomial rule for a varying rational denominator."""
+        _, degree, _ = self._axis(axis)
+        order = (degree + 1) * (2 if self.weights is not None else 1)
+        return _quadrature(self.breaks(axis), order)
+
+    def gram(self, du, dv):
+        """Integral of products of basis derivatives on the knot cells.
+
+        Polynomial products separate exactly by axis. Rational products
+        couple both parameters, so integrate the quotient derivatives
+        directly, in batches. Quadrature here approximates the energy,
+        never the geometry or the bound on pole displacement.
+        """
+        from scipy import sparse
+        if self.weights is None:
+            def one(axis, d):
+                t, p, periodic = self._axis(axis)
+                if self.uniform:
+                    return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d)
+                x, w = self.quadrature(axis)
+                B = sparse.csr_matrix(self._basis(axis, x, d))
+                return B.T @ sparse.diags(w) @ B
+
+            return sparse.kron(one("u", du), one("v", dv), format="csr")
+
+        u, wu = self.quadrature("u")
+        v, wv = self.quadrature("v")
+        n = self.poles.size // 3
+        G = sparse.csr_matrix((n, n))
+        for start in range(0, u.size * v.size, 4096):
+            i, j = np.divmod(np.arange(start, min(start + 4096, u.size * v.size)), v.size)
+            B = self.rows(u[i], v[j], du, dv)
+            G = G + B.T @ sparse.diags(wu[i] * wv[j]) @ B
+        return G.tocsr()
+
+    def energy(self, energy="bending", su=1.0, sv=1.0):
+        """Fairness quadratic form in the Cartesian poles with knots and weights fixed."""
+        return _fairness_matrix(self.gram, self.poles.size // 3, energy, su, sv)
 
     def grid(self, nu=60, nv=60):
         u = np.linspace(0, 1, nu, endpoint=not self.uperiodic)
@@ -436,26 +778,138 @@ class Surface:
 
 
 def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree=3, fair=1e-5,
-                u=None, v=None, energy="bending"):
+                u=None, v=None, energy="bending", *, tolerance=None):
     """One C2 B-spline surface near a grid of points `points` (mu, mv, 3)
     (rows along u, columns along v; a periodic direction does not repeat
     its first row). `fair` (relative to the data) weighs the fairness
     energy (`energy`: "bending", "jerk" or weights of both, see `_energy`)
     against the points: 0 follows them as closely as the poles allow, more
-    smooths. The fit's deviation is in `.fit`."""
+    smooths. The fit's deviation is in `.fit`.
+
+    With `tolerance` in mm, use an open grid with `u` and `v` increasing
+    strictly from 0 to 1. Here `poles` sets upper limits. Start with one
+    span each way, adding simple knots where they reduce squared error
+    most per pole. Once the maximum miss fits, smooth up to `fair` within
+    the budget. Check `.fit["withinTolerance"]` for the result at the grid
+    samples. On a miss the best measured fit is returned with that flag
+    false. Checked on a C2 shoulder with a known off-centre knot."""
     from scipy import sparse
     X = np.asarray(points, float)
     mu, mv, _ = X.shape
     nu, nv = int(poles[0]), int(poles[1])
     u = np.linspace(0, 1, mu, endpoint=not uperiodic) if u is None else np.asarray(u, float)
     v = np.linspace(0, 1, mv, endpoint=not vperiodic) if v is None else np.asarray(v, float)
+    if tolerance is not None:
+        if uperiodic or vperiodic:
+            raise ValueError("adaptive fitting requires an open grid")
+        return _adaptive_surface(X, (nu, nv), degree, float(fair), u, v, energy, float(tolerance))
     Bu, Bv = basis(nu, degree, uperiodic, u), basis(nv, degree, vperiodic, v)
     R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
     E = _energy(nu, nv, degree, degree, uperiodic, vperiodic, energy)
     P = _solve_sparse(R, X.reshape(-1, 3), (fair * mu * mv) * E).reshape(nu, nv, 3)
     s = Surface(P, degree, degree, uperiodic, vperiodic)
-    d = np.linalg.norm(np.einsum("ai,ijk,bj->abk", Bu, P, Bv) - X, axis=-1)
+    d = np.linalg.norm(s(u, v) - X, axis=-1)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": [nu, nv]}
+    return s
+
+
+def _knot_gain(t, degree, knots, Q, residual):
+    """Adding a simple knot k adds just (t-k)_+^degree to the spline space.
+    Project it off the old space and normalise it. The residual along that
+    direction gives the exact least-squares gain without a refit per knot."""
+    # Subsets of the interpolation knots (averages of consecutive interior
+    # parameters) admit independent columns, up to a square interpolation.
+    sites = np.lib.stride_tricks.sliding_window_view(t[1:-1], degree).mean(axis=1)
+    candidates = np.setdiff1d(sites, knots)
+    # Bound scratch space on long, narrow grids.
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // t.nbytes)
+    best = (-1.0, None)
+    for start in range(0, len(candidates), step):
+        k = candidates[start:start + step]
+        # Either half truncated power gives the same new direction modulo
+        # a polynomial. Use the shorter half to reduce cancellation.
+        H = np.maximum((t[:, None] - k) * np.where(k < 0.5, -1, 1), 0) ** degree
+        H -= Q @ (Q.T @ H)
+        H /= np.maximum(np.linalg.norm(H, axis=0), np.finfo(float).tiny)
+        gains = np.square(H.T @ residual).sum(axis=1)
+        i = gains.argmax()
+        if gains[i] > best[0]:
+            best = gains[i], k[i]
+    return best
+
+
+def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
+    from scipy import sparse
+    from scipy.optimize import brentq
+
+    if not (np.isfinite(tolerance) and tolerance > 0 and np.isfinite(fair) and fair >= 0):
+        raise ValueError("need finite positive tolerance and nonnegative fair")
+    if X.shape[2] != 3 or not np.isfinite(X).all():
+        raise ValueError("expected a finite grid of 3D points")
+    if not isinstance(degree, (int, np.integer)) or not 1 <= degree <= 25 or min(*budget, *X.shape[:2]) <= degree:
+        raise ValueError("need degree 1..25 and more samples and poles than the degree on both axes")
+    for t, n in zip((u, v), X.shape):
+        if t.shape != (n,) or t[0] != 0 or t[-1] != 1 or not np.all(np.diff(t) > 0):
+            raise ValueError("adaptive grid parameters must increase strictly from 0 to 1")
+
+    centre = X.mean(axis=(0, 1))
+    Y = X - centre
+    knots = [_flat_knots(degree + 1, degree, False) for _ in range(2)]
+    best = None
+    while True:
+        Bu, Bv = [_axis_basis(k, degree, False, t) for k, t in zip(knots, (u, v))]
+        Qu, Ru = np.linalg.qr(Bu)
+        Qv, Rv = np.linalg.qr(Bv)
+        P = np.einsum("ai,ijc,bj->abc", np.linalg.solve(Ru, Qu.T), Y, np.linalg.solve(Rv, Qv.T), optimize=True)
+        trial = Surface(P + centre, degree, degree, uknots=knots[0], vknots=knots[1])
+        error = X - trial(u, v)
+        peak = np.linalg.norm(error, axis=2).max()
+        if best is None or peak < best[0]:
+            best = peak, trial
+        if peak <= tolerance:
+            break
+        gains = []
+        # A new row of poles can only fix the part of the residual in the
+        # existing column space of the other axis (and conversely).
+        for axis, (t, Q, other) in enumerate(((u, Qu, Qv), (v, Qv, Qu))):
+            if Q.shape[1] >= min(len(t), budget[axis]):
+                continue
+            projected = np.einsum("ijc,jb->ibc", error.swapaxes(0, axis), other, optimize=True)
+            gain, k = _knot_gain(t, degree, knots[axis], Q, projected.reshape(len(t), -1))
+            if k is not None:
+                gains.append((gain / other.shape[1], axis, k))
+        if not gains:
+            break
+        _, axis, k = max(gains)
+        knots[axis] = np.sort(np.append(knots[axis], k))
+
+    peak, s = best
+    weight = 0.0
+    if fair and peak <= tolerance:
+        # The passing trial was the last. Its two QR factors reduce the
+        # entire data term to one row per pole for the smoothing search.
+        R = sparse.kron(sparse.csr_matrix(Ru), sparse.csr_matrix(Rv), format="csr")
+        rhs = np.einsum("ia,ijc,jb->abc", Qu, Y, Qv, optimize=True).reshape(-1, 3)
+        E = s.energy(energy) * (len(u) * len(v))
+
+        def excess(w):
+            nonlocal s, weight
+            if w == 0:
+                return peak - tolerance
+            poles = _solve_sparse(R, rhs, w * E).reshape(P.shape) + centre
+            trial = s.with_poles(poles)
+            miss = np.linalg.norm(trial(u, v) - X, axis=2).max() - tolerance
+            # Keep only measured feasible trials. The largest miss need
+            # not increase monotonically with smoothing.
+            if miss <= 0 and w > weight:
+                s, weight = trial, float(w)
+            return miss
+
+        if excess(fair) > 0:
+            brentq(excess, 0.0, fair)
+    d = np.linalg.norm(s(u, v) - X, axis=2)
+    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": list(s.poles.shape[:2]),
+             "tolerance": tolerance, "withinTolerance": bool(d.max() <= tolerance), "fair": weight}
     return s
 
 
@@ -857,24 +1311,35 @@ def boundary_edges(shape):
 
 def sew_solid(faces, tol=1e-3):
     """Faces sewn into one closed solid (raises if they do not close)."""
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+    from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.ShapeFix import ShapeFix_Solid
-    from OCP.TopAbs import TopAbs_SHELL
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopoDS import TopoDS
-    sw = BRepBuilderAPI_Sewing(tol)
-    for f in faces:
-        sw.Add(f.face() if isinstance(f, Surface) else f)
-    sw.Perform()
-    sh = sw.SewedShape()
-    ex = TopExp_Explorer(sh, TopAbs_SHELL)
-    if not ex.More():
-        raise RuntimeError("sew_solid: the faces did not sew into a shell")
-    shell = TopoDS.Shell(ex.Current())
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopoDS import TopoDS, TopoDS_Shell
+    sh = sew(faces, tol)
+    if not sh.IsNull() and sh.ShapeType() == TopAbs_FACE:
+        # A single closed revolution (e.g. a torus) sews to the face itself.
+        # Only a shell lets IsClosed check whether every edge is paired.
+        shell = TopoDS_Shell()
+        builder = BRep_Builder()
+        builder.MakeShell(shell)
+        builder.Add(shell, sh)
+    elif not sh.IsNull() and sh.ShapeType() == TopAbs_SHELL:
+        shell = TopoDS.Shell(sh)
+    else:
+        # Taking just the first shell of a compound would discard other faces.
+        raise RuntimeError("sew_solid: the faces did not sew into one shell")
+    if not BRep_Tool.IsClosed_s(shell):
+        raise RuntimeError("sew_solid: the shell has unpaired edges")
+    shell.Closed(True)
     solid = BRepBuilderAPI_MakeSolid(shell).Solid()
     fx = ShapeFix_Solid(solid)
     fx.Perform()
-    return fx.Solid()
+    result = fx.Solid()
+    if not BRepCheck_Analyzer(result).IsValid():
+        raise RuntimeError("sew_solid: the sewn solid is invalid")
+    return result
 
 
 def sew(faces, tol=1e-3):
@@ -1618,6 +2083,13 @@ def hole_edges(face_):
     return out
 
 
+def _opened_seams(old, new):
+    """Closed directions lost in the edit, using OpenCascade's closure test."""
+    return [axis for axis, was, now in (("u", old.geom.IsUClosed, new.geom.IsUClosed),
+                                        ("v", old.geom.IsVClosed, new.geom.IsVClosed))
+            if was() and not now()]
+
+
 def edit(s, moves, hold=(), freeze=2, energy="bending"):
     """Move a surface by handles and leave it as fair as it was.
 
@@ -1631,11 +2103,11 @@ def edit(s, moves, hold=(), freeze=2, energy="bending"):
     3 its curvature too, so joins made with `blend`/`cap` keep their
     continuity; 0 lets the sides move; a dict {"u0": n, "u1": n, "v0": n,
     "v1": n} sets each side on its own). Returns a new Surface; `.fit`
-    reports the largest handle miss."""
-    from scipy import sparse
+    reports the largest handle miss and any formerly closed directions
+    opened by the edit. Knot vectors and rational weights stay fixed,
+    so the displacement uses the surface's own basis."""
     nu, nv, _ = s.poles.shape
     N = nu * nv
-    E = _energy(nu, nv, s.udeg, s.vdeg, s.uperiodic, s.vperiodic, energy)
     free = np.ones((nu, nv), bool)
     # `freeze`: one count for every open side, or {"u0": n, "u1": n, "v0": n, "v1": n} (a side left out is free)
     fz = freeze if isinstance(freeze, dict) else dict.fromkeys(("u0", "u1", "v0", "v1"), freeze)
@@ -1654,17 +2126,18 @@ def edit(s, moves, hold=(), freeze=2, energy="bending"):
     u = np.array([p[0] for p in pts], float)
     v = np.array([p[1] for p in pts], float)
     d = np.array([p[2] for p in pts], float)
-    Bu = sparse.csr_matrix(basis(nu, s.udeg, s.uperiodic, np.mod(u, 1.0) if s.uperiodic else u))
-    Bv = sparse.csr_matrix(basis(nv, s.vdeg, s.vperiodic, np.mod(v, 1.0) if s.vperiodic else v))
-    H = _rowkron(Bu, Bv)[:, idx]
-    Ef = E[idx][:, idx]
+    H = s.rows(u, v)[:, idx]
     dP = np.zeros((N, 3))
-    dP[idx] = _solve_sparse(None, np.zeros((0, 3)), Ef, (H, d))
-    out = Surface(s.poles + dP.reshape(nu, nv, 3), s.udeg, s.vdeg, s.uperiodic, s.vperiodic)
-    out.fit = {"handleError": float(np.linalg.norm(H @ dP[idx] - d, axis=1).max()) if len(pts) else 0.0}
-    for k in ("x_range", "z_range"):
-        if hasattr(s, k):
-            setattr(out, k, getattr(s, k))
+    if len(idx) and len(pts):
+        Ef = s.energy(energy)[idx][:, idx]
+        # If the requested derivative vanishes identically (e.g. jerk
+        # on a bilinear patch), minimise the displacement itself.
+        if not Ef.diagonal().any():
+            Ef = s.gram(0, 0)[idx][:, idx]
+        dP[idx] = _solve_sparse(None, np.zeros((0, 3)), Ef, (H, d))
+    out = s.with_poles(s.poles + dP.reshape(nu, nv, 3))
+    out.fit = {"handleError": float(np.linalg.norm(H @ dP[idx] - d, axis=1).max()) if len(pts) else 0.0,
+               "openedSeams": _opened_seams(s, out)}
     return out
 
 
