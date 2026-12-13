@@ -190,24 +190,28 @@ class _BSplineFace:
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
-    def derivs(self, uv, *, grid=False):
+    def derivs(self, uv, left=None, *, grid=False):
         """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
         uv = np.array(uv, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
             x = uv[:, k]
-            upper = self.bounds[2 * k + 1] if self.bounds is not None else None
-            at_upper = x == upper if upper is not None else None
+            # scipy takes the right limit at interior knots. On an edge
+            # follow the local trim into the face: at a notch its UV box
+            # extends past the edge. For the face grid use the box ends.
+            if left is not None:
+                from_left = left[:, k]
+            elif self.bounds is not None:
+                from_left = x == self.bounds[2 * k + 1]
+            else:
+                from_left = False
             w = self.wrap[k] if self.wrap is not None else None
             if w is not None:
                 x[:] = w[0] + np.mod(x - w[0], w[1])
-                if upper is not None:
-                    upper = w[0] + np.mod(upper - w[0], w[1])
-                    if upper == w[0]:
-                        x[at_upper] = hi  # the other end of the same period
-            # scipy evaluates an interior knot from the right. At the
-            # upper trim the kept span is on the left, so take its limit.
-            if upper is not None and lo < upper < hi and upper in knots:
-                x[at_upper] = np.nextafter(upper, -np.inf)
+                x[from_left & (x == lo)] = hi
+            interior = from_left & (lo < x) & (x < hi)
+            if interior.any():
+                take = interior & np.isin(x, knots)
+                x[take] = np.nextafter(x[take], -np.inf)
         u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
         K = len(u)
         Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(4)]
@@ -493,6 +497,7 @@ def _span_probes(e, f, ev, t0, t1, t):
 
 def _edge_samples(topology, samples, ev):
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     from OCP.TopAbs import TopAbs_REVERSED
     faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
@@ -510,6 +515,7 @@ def _edge_samples(topology, samples, ev):
     n = offsets[-1]
     UV = [np.empty((n, 2)) for _ in range(2)]
     DUV = np.empty((n, 2))
+    left = [np.empty_like(a, dtype=bool) for a in UV]
     fid = np.empty((n, 2), int)
     sgn = np.empty((n, 2))
     regular = np.zeros(n, bool)
@@ -520,12 +526,17 @@ def _edge_samples(topology, samples, ev):
         for side, f in enumerate((fa, fb)):
             uv, duv = _pcurve_samples(e, f, t)
             UV[side][s] = uv
+            # A forward wire keeps the face to its left in UV, so the
+            # inward direction is (-dv, du), independent of face reversal.
+            rev = BRepTools.OriEdgeInFace_s(e, f) == TopAbs_REVERSED
+            left[side][s, 0] = duv[:, 1] < 0 if rev else duv[:, 1] > 0
+            left[side][s, 1] = duv[:, 0] > 0 if rev else duv[:, 0] < 0
             if side == 0:
                 DUV[s] = duv
             sgn[s, side] = -1.0 if f.Orientation() == TopAbs_REVERSED else 1.0
             fid[s, side] = ids[side]
     return {"faces": faces, "edges": edges, "open": openEdges, "samples": samples, "UV": UV, "DUV": DUV,
-            "fid": fid, "sgn": sgn, "offsets": offsets, "regular": regular}
+            "fid": fid, "sgn": sgn, "offsets": offsets, "regular": regular, "left": left}
 
 
 def _evaluators(faces, need):
@@ -542,7 +553,10 @@ def _derivs_for(S, ev, side):
     ids = S["fid"][:, side]
     for k in np.unique(ids):
         rows = np.nonzero(ids == k)[0]
-        D = ev[int(k)].derivs(S["UV"][side][rows])
+        evaluator = ev[int(k)]
+        uv = S["UV"][side][rows]
+        D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
+             else evaluator.derivs(uv))
         for key in _DERIV:
             out[key][rows] = D[key]
     return out

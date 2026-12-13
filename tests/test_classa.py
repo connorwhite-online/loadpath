@@ -127,6 +127,25 @@ def test_nonfinite_seam_cannot_pass():
     with patch.object(C, "local", invalid_rate), np.testing.assert_raises_regex(ValueError, "Non-finite G3 at edge"):
         C.check(shape, target="A+")
 
+def test_notch_at_a_knot_reads_the_local_side_of_the_join():
+    """An L and its missing corner on z = max(x - 1/2, 0)^2.
+    Only one of their two shared edges has a curvature break."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    net = np.array([[[x, y, 0.25 if x == 1 else 0.] for y in np.linspace(0, 1, 4)]
+                    for x in [0., 0.25, 0.75, 1.]])
+    for along_u in (True, False):
+        g = SU.Surface(net, 2, 3).geom if along_u else SU.Surface(net.transpose(1, 0, 2), 3, 2).geom
+        path = [(0, 0), (1, 0), (1, 0.5), (0.5, 0.5), (0.5, 1), (0, 1), (0, 0)]
+        wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+        notch = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+        corner = BRepBuilderAPI_MakeFace(g, 0.5, 1., 0.5, 1., 1e-7).Face()
+        shell = _shell([notch, corner])
+        for sh in (shell, shell.Reversed()):
+            rep = C.check(sh, detail=True)
+            smooth, jump = sorted(rep["edges"], key=lambda r: r["G2"])
+            assert smooth["G2"] < 1e-10 and abs(jump["G2"] - 2) < 1e-10, rep["edges"]
+            assert jump["pointJump"][0] == 0.5 and rep["counts"]["fail"]["kink"] == 1, rep
+
 
 def test_tangent_break_between_regular_samples():
     # The middle basis function vanishes outside (.48, .52), between
@@ -552,7 +571,7 @@ def test_failure_sheet_shows_comb_turns_and_disappearing_stripes():
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
-         test_split_at_a_knot_reads_each_faces_own_span,
+         test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel,
