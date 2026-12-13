@@ -17,29 +17,35 @@ lamps and mirrors left as parts of their own.
    each other: `sheet_defects`) and its chart lays it flat (LSCM runs and
    turns no triangle over: `chart_or_why`; where a tessellation's fold
    turns a few over, the panel is charted again around them and they are
-   relaxed flat, `_unfold`, before it is given up). Seen but not one sheet (a
+   relaxed flat, `_unfold`; where that does not lay them flat, it is given
+   a chart that cannot fold, `_embed`, before it is given up). Seen but not one sheet (a
    vent's louvres on their plate) is "nonmanifold"; a sheet no chart lays
    flat is "unchartable"; a panel no surface fits is "unfitted": each a
    part, with its reason (`why`), so no one piece stops the run. Neither a
    panel's size (a fuel door is a panel) nor its holes (trimmed) decide.
    A sheet seen only in part (a grille behind its opening) is a recessed
    part; one never seen (a cabin) is hidden. Then whether a sheet is skin
-   (`mounted`): one that turns onto itself by 1/n of a turn, n >= 3, about
-   a principal axis within the shape gate is "turned" (a rim: `turned`);
-   one inside the cylinder a turned piece sweeps (a closed tyre's too) is
-   "wheel" (a caliper behind the spokes); one lying on a larger seen
-   sheet (nearer its normal than its tangent plane, inside it, no further
-   off it than the car's widest shut-line gap: `gap_width`) on most of its
-   area is "attached" (a badge, a trim bit). Parts are reported and passed
-   through to a mesh file beside the STEP, never sealed into the body.
-   A run whose seen sheets are not mostly panels, or whose largest seen
-   sheet is not one, stops (`skin`): no rule drops a car's body silently.
+   (`mounted`, over the panels and the seen parts that are not one sheet
+   or have no chart): one that turns onto itself by 1/n of a turn, n >= 3,
+   about a principal axis within the shape gate is "turned" (a rim:
+   `turned`); one inside the cylinder a turned piece sweeps (a closed
+   tyre's too), or going round its axis (`_round_about`: an open tyre), is
+   "wheel" (a caliper behind the spokes); then a panel lying on a larger
+   seen sheet (nearer its normal than its tangent plane, inside it, no
+   further off it than the car's shut-line gap: `gap_width`) on most of
+   its area is "attached" (a badge, a trim bit). Parts are reported and
+   passed through to a mesh file beside the STEP, never sealed into the
+   body. A run whose seen sheets (a wheel's parts left out) are not
+   mostly panels, or whose largest seen sheet is not one, stops (`skin`):
+   no rule drops a car's body silently.
 3. Shut lines (`shut_lines`). For every panel boundary vertex, the nearest
    point on another panel's boundary. A pair is a gap when the gap vector
    is square to both boundaries and lies in both tangent planes (each
    within 45 degrees: nearer square than parallel, nearer tangent than
-   normal); an opening across the underside, or between a free edge and a
-   neighbour's corner, is not. Among those, a run of gap widths a decade
+   normal), the two edges run alongside each other (within 45 degrees) and
+   the match is mutual (the edge across has this panel across it too); an
+   opening across the underside, or between a free edge and a neighbour's
+   corner, is not. Among those, a run of gap widths a decade
    wider than the rest (a window opening without its glass) is cut off at
    the widest jump in sorted widths when that jump exceeds the narrow
    class's own spread. Each pair's width is the median of its runs. Where
@@ -121,6 +127,7 @@ import numpy as np
 SAMPLES = 20000          # exposure samples over all pieces, by area
 DIRECTIONS = 64          # upper-hemisphere directions each sample is tried in
 SQUARE = np.cos(np.radians(45.0))   # nearer square than parallel, nearer tangent than normal
+WHEEL_KINDS = ("turned", "wheel")   # a wheel's parts: not body, in or out of the skin's share
 
 
 @dataclass
@@ -303,10 +310,14 @@ def chart_or_why(p):
     """A panel's chart (`_chart`), or why it has none: LSCM failed, the
     chart is not finite, or it folds (a triangle turned over: one surface
     over that chart would cover the panel twice) where charting it again
-    around the folded triangles (`_unfold`) does not lay them flat. A chart relaxed counts the
-    triangles it unfolded in `p.extra["relaxed"]` and marks the vertices it
-    placed rather than charted in `p.extra["made"]`. Returns (uv, None) or
-    (None, why)."""
+    around the folded triangles (`_unfold`) does not lay them flat and
+    neither does a chart that cannot fold (`_embed`, marked
+    `p.extra["embedded"]`). A chart relaxed counts the triangles it
+    unfolded in `p.extra["relaxed"]` and marks the vertices it placed
+    rather than charted in `p.extra["made"]` (for `_embed`, the folded
+    triangles' vertices: a chart that cannot fold cannot put a vertex
+    pushed past its neighbour where its 3D point lies either). Returns
+    (uv, None) or (None, why)."""
     try:
         uv = _chart(p.V, p.F, relax=False)
     except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
@@ -317,8 +328,15 @@ def chart_or_why(p):
     if turned:
         fixed = _unfold(p.V, p.F, uv)
         if fixed is None:
-            return None, (f"the chart folds: {turned} of {len(p.F)} triangles turned over or flat, and relaxing them "
-                          "does not lay them flat")
+            folded = _folded(uv, p.F, p.V)
+            emb = _embed(p.V, p.F)
+            if emb is None:
+                return None, (f"the chart folds: {turned} of {len(p.F)} triangles turned over or flat, and neither "
+                              "relaxing them nor a chart that cannot fold (Tutte, then SLIM) lays them flat")
+            made = np.zeros(len(p.V), bool)
+            made[np.unique(p.F[folded])] = True
+            fixed = (emb, made)
+            p.extra["embedded"] = True
         p.extra["relaxed"] = turned
         uv, p.extra["made"] = fixed
     return uv, None
@@ -452,6 +470,81 @@ def _unfold(V, F, uv):
     return _relax(V, F, uv)
 
 
+def _dirichlet(V, F, uv):
+    """A chart's area-weighted mean symmetric Dirichlet energy, sum of
+    s^2 + 1/s^2 over each triangle's two singular values s of its map:
+    4 where the chart is an isometry, unbounded as a triangle flattens."""
+    d1, d2 = V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
+    a3 = 0.5 * np.linalg.norm(np.cross(d1, d2), axis=1)
+    e = np.maximum(np.linalg.norm(d1, axis=1), 1e-300)
+    x2, y2 = (d1 * d2).sum(1) / e, np.maximum(2.0 * a3 / e, 1e-300)
+    inv = np.zeros((len(F), 2, 2))
+    inv[:, 0, 0], inv[:, 0, 1], inv[:, 1, 1] = 1.0 / e, -x2 / (e * y2), 1.0 / y2
+    J = np.stack([uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]], -1) @ inv
+    sv = np.maximum(np.linalg.svd(J, compute_uv=False), 1e-300)
+    return float((a3 * (sv ** 2 + sv ** -2).sum(1)).sum() / max(a3.sum(), 1e-300))
+
+
+def _embed(V, F, rounds=100):
+    """A chart that cannot fold, for a sheet whose LSCM chart folds where
+    `_unfold` cannot lay it flat (a real car's wrapped body piece, a hem
+    folded back over its panel). Its holes are filled, each with a fan
+    to a vertex at its centroid; its longest loop is put on a circle by
+    arc length and every other vertex at the mean of its neighbours
+    (Tutte's embedding: a disk on a convex boundary cannot fold); then
+    SLIM (libigl) lowers its symmetric Dirichlet energy without letting a
+    triangle turn over, while an iteration still takes 1% off its excess
+    over an isometry's (at most `rounds`). On the panel car's panels it
+    ends at 4.00-4.03 against LSCM's 4.00-4.05. Turned to its principal
+    axes, scaled to the panel's area. Returns the chart, or None."""
+    import igl
+    V, F = np.asarray(V, float), np.asarray(F, np.int64)
+    loops = [np.asarray(L, np.int64) for L in igl.boundary_loop_all(F)]
+    if not loops:
+        return None
+    o = int(np.argmax([np.linalg.norm(V[np.roll(L, -1)] - V[L], axis=1).sum() for L in loops]))
+    directed = set(map(tuple, np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]).tolist()))
+    Vx, Fx, n = [V], [F], len(V)
+    for k, L in enumerate(loops):
+        if k == o:
+            continue
+        a, b, c = L, np.roll(L, -1), np.full(len(L), n)
+        Fx.append(np.column_stack([b, a, c] if (int(a[0]), int(b[0])) in directed else [a, b, c]))
+        Vx.append(V[L].mean(0)[None])
+        n += 1
+    Vx, Fx = np.vstack(Vx), np.vstack(Fx)
+    W, _, edge = _weights(Fx, n)
+    if edge.sum() != len(loops[o]):           # not a disk once filled
+        return None
+    x = np.zeros((n, 2))
+    x[loops[o]] = np.asarray(igl.map_vertices_to_circle(Vx, loops[o].astype(np.int32)))
+    x = _free_mean(x, ~edge, W)
+    if x is None or _folded(x, Fx, Vx).any():
+        return None
+    try:
+        data = igl.slim_precompute(Vx, Fx.astype(np.int32), x, igl.SYMMETRIC_DIRICHLET, np.empty(0, np.int32),
+                                   np.empty((0, 2)), 0.0)
+        e = _dirichlet(Vx, Fx, x)
+        for _ in range(rounds):
+            y = np.asarray(igl.slim_solve(data, 1), float)[:, :2]
+            if not np.isfinite(y).all() or _folded(y, Fx, Vx).any():
+                break
+            ey = _dirichlet(Vx, Fx, y)
+            x, step, e = y, e - ey, ey
+            if step < 0.01 * (e + step - 4.0):
+                break
+    except (RuntimeError, ValueError):
+        pass
+    uv = x[:len(V)]
+    a3 = 0.5 * np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum()
+    e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
+    a2 = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
+    uv = (uv - uv.mean(0)) * np.sqrt(a3 / max(a2, 1e-300))
+    _, _, Wt = np.linalg.svd(uv, full_matrices=False)
+    uv = uv @ Wt.T
+    return None if _turned(uv, F, V) else uv
+
+
 def demote(p, kind, why):
     p.kind = kind
     p.extra["why"] = why
@@ -509,13 +602,15 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
 def skin(pieces):
     """Whether the body came out as panels. A car's skin is most of what
     is seen of it, and its largest seen sheet is skin: over the seen sheets
-    (open, not glass, seen over most of their area), the share of their
-    seen area (area x exposure) that is panels, and the largest one's kind.
+    (open, not glass, seen over most of their area, not a wheel's part:
+    `WHEEL_KINDS`), the share of their seen area (area x exposure) that is
+    panels, and the largest one's kind.
     `pass` when the share is most of it and the largest is a panel, so a
     rule that takes the body for parts fails the run instead of passing
     it silently; `lost`: the five largest seen sheets that are not
     panels, with why."""
-    sheets = [p for p in pieces if not p.closed and not p.transparent and p.exposure >= 0.5]
+    sheets = [p for p in pieces if not p.closed and not p.transparent and p.exposure >= 0.5
+              and p.kind not in WHEEL_KINDS]
     if not sheets:
         return {"share": 0.0, "largest": None, "largestKind": None, "lost": [], "pass": False}
     seen = np.array([p.area * p.exposure for p in sheets])
@@ -688,19 +783,40 @@ def _over(pieces, cands, bound):
     return over, near
 
 
+def _round_about(p, w):
+    """Whether a piece goes round a turned piece's axis: its area centroid
+    lies within the turned piece's radius of the axis, and its vertices
+    take every one of `DIRECTIONS` turns of angle about it (a tyre round
+    its rim, whatever its tread or lettering)."""
+    a = np.asarray(w["axis"], float)
+    _, g, _, _ = _moments(p.V, p.F)
+    r = g - w["centre"]
+    if np.linalg.norm(r - (r @ a) * a) > w["radius"]:
+        return False
+    b1 = _unit(np.cross(a, np.eye(3)[int(np.argmin(np.abs(a)))]))
+    b2 = np.cross(a, b1)
+    R = p.V - w["centre"]
+    phi = np.arctan2(R @ b2, R @ b1)
+    return bool(len(np.unique(np.floor((phi + np.pi) / (2 * np.pi) * DIRECTIONS).astype(int) % DIRECTIONS)) == DIRECTIONS)
+
+
 def mounted(pieces, tolerance=None):
-    """The sheets that pass as panels, read against the rest, in place.
-    Skin is what the body's surface is made of; a wheel's parts and what
-    is fixed on the skin are not:
-    - "turned": the piece turns onto itself (`turned`): a rim, a disc.
-    - "wheel": most of its samples lie in the cylinder a turned piece
-      (any kind: a closed tyre too) sweeps about its axis: a caliper
-      seen through the spokes.
-    - "attached": most of its samples lie on a larger seen sheet, no
-      further off it than the car's widest shut-line gap (`_over`,
-      `gap_width` over the sheets left): a badge, a trim bit, a cover
-      plate. Skin a few cm or more over another piece (an upper body
-      panel over a lower one) is not on it.
+    """The sheets that pass as panels, and the seen parts that are not one
+    sheet or have no chart, read against the rest, in place. Skin is what
+    the body's surface is made of; a wheel's parts and what is fixed on
+    the skin are not:
+    - "turned": the piece turns onto itself (`turned`): a rim, a disc;
+      a rim that is not one sheet too.
+    - "wheel": it goes round a turned piece's axis (`_round_about`: a
+      tyre whose tread or lettering does not turn onto itself), or most
+      of its samples lie in the cylinder a turned piece (any kind: a
+      closed tyre too) or such a tyre sweeps about that axis (a caliper
+      seen through the spokes).
+    - "attached" (panels only, after the wheels): most of its samples lie
+      on a larger seen sheet, no further off it than the car's shut-line
+      gap (`_over`, `gap_width` over the panels left): a badge, a trim
+      bit, a cover plate. Skin a few cm or more over another piece (an
+      upper body panel over a lower one) is not on it.
     `tolerance`: the gate's for `turned`, and the width under which an edge
     pair is a seam, not a gap; by default the one the panel candidates' own
     noise sets (`subd.pick_tolerance`)."""
@@ -710,6 +826,7 @@ def mounted(pieces, tolerance=None):
     cands = [p for p in pieces if p.kind == "panel"]
     if not cands:
         return pieces
+    seen = [p for p in pieces if p.kind in ("panel", "nonmanifold", "unchartable")]
     tol = float(tolerance) if tolerance else subd.pick_tolerance(
         noise=subd.noise(trimesh.util.concatenate([p.mesh() for p in cands])))[0]
     turns = {}
@@ -723,11 +840,25 @@ def mounted(pieces, tolerance=None):
             t["radius"] = float(np.linalg.norm(R - np.outer(z, t["axis"]), axis=1).max())
             t["span"] = (float(z.min()), float(z.max()))
             turns[p.name] = t
-    for p in cands:
+    sweeps = dict(turns)
+    for p in seen:                           # a tyre round a rim's axis sweeps a cylinder of its own about it
         if p.name in turns:
             continue
+        g = _moments(p.V, p.F)[1]
+        for name, w in sorted(turns.items(), key=lambda kv: float(np.linalg.norm(g - kv[1]["centre"]))):
+            if _round_about(p, w):
+                demote(p, "wheel", f"goes round the axis {name} turns about, centred within its radius "
+                                   f"({w['radius']:.0f} mm): a wheel's part (a tyre), not skin")
+                R = p.V - w["centre"]
+                z = R @ w["axis"]
+                sweeps[p.name] = dict(w, radius=float(np.linalg.norm(R - np.outer(z, w["axis"]), axis=1).max()),
+                                      span=(float(z.min()), float(z.max())))
+                break
+    for p in seen:
+        if p.name in turns or p.kind == "wheel":
+            continue
         X = p.extra["samples"]
-        for name, w in turns.items():
+        for name, w in sweeps.items():
             R = X - w["centre"]
             z = R @ w["axis"]
             r = np.linalg.norm(R - np.outer(z, w["axis"]), axis=1)
@@ -736,6 +867,11 @@ def mounted(pieces, tolerance=None):
                 demote(p, "wheel", f"inside the cylinder {name} sweeps turning (r {w['radius']:.0f} mm) on "
                                    f"{share:.0%} of its area: a wheel's part, not skin")
                 break
+    for p in seen:
+        if p.kind in ("nonmanifold", "unchartable") and p.name in turns:
+            t = turns[p.name]
+            demote(p, "turned", f"turns onto itself by 1/{t['order']} of a turn about an axis (p99 {t['p99']:.2f} mm): "
+                                f"a turned part (a rim, a disc), not skin; and {p.extra.get('why')}")
     rest = [p for p in cands if p.kind == "panel"]
     bound = gap_width([p for p in rest if p.name not in turns], seam=tol)
     over, near = _over(pieces, rest, bound) if bound > 0.0 else ({}, {})
@@ -746,12 +882,15 @@ def mounted(pieces, tolerance=None):
             names = [h for h, _ in hits]
             host = max(set(names), key=names.count)
             d = float(np.median([dd for h, dd in hits if h == host]))
-            demote(p, "attached", f"lies {d:.1f} mm on {host} on {share:.0%} of its area, within the car's widest "
-                                  f"shut-line gap ({bound:.1f} mm): fixed on the skin, not skin")
+            demote(p, "attached", f"lies {d:.1f} mm on {host} on {share:.0%} of its area, within the car's shut-line "
+                                  f"gap ({bound:.1f} mm): fixed on the skin, not skin")
         elif p.name in turns:
             t = turns[p.name]
             demote(p, "turned", f"turns onto itself by 1/{t['order']} of a turn about an axis (p99 {t['p99']:.2f} mm): "
                                 "a turned part (a rim, a disc), not skin")
+    for p in pieces:
+        if p.kind == "turned" and p.name in turns:
+            t = turns[p.name]
             p.extra["turn"] = dict(order=t["order"], centre=[round(float(x), 2) for x in t["centre"]],
                                    axis=[round(float(x), 4) for x in t["axis"]])
     return pieces
@@ -780,11 +919,15 @@ def _boundary(p):
 def _natural_break(w):
     """The widths of the narrow class: everything below the widest jump in
     sorted log width when that jump exceeds the narrow class's own spread
-    (log), else all of them."""
+    (log), else all of them. The narrow class holds at least half of them
+    (the gaps along the body's shut lines are most of its boundary): a
+    jump among a few near-seam pairs at the bottom does not cut the gaps
+    off."""
     if len(w) < 2:
         return np.inf
     lw = np.sort(np.log(np.maximum(w, 1e-12)))
     jump = np.diff(lw)
+    jump[:(len(lw) - 1) // 2] = -np.inf
     i = int(np.argmax(jump))
     if jump[i] > lw[i] - lw[0]:
         return float(np.exp(0.5 * (lw[i] + lw[i + 1])))
@@ -820,20 +963,28 @@ def shut_lines(panels, seam=0.0):
 
 
 def gap_width(panels, seam=0.0):
-    """The widest shut-line gap between `panels`, mm: the top of the narrow
-    class of the gap widths at their boundary vertices (`_gap_candidates`,
-    `_natural_break`), each vertex one count, so the long lines between
-    the body's panels outweigh a few small pieces' edges. 0 when there is
-    no gap."""
+    """The car's shut-line gap between `panels`, mm: the median of the gap
+    widths at their matched boundary vertices (`_gap_candidates`), each
+    vertex one count, so the long lines between the body's panels outweigh
+    a few pieces' edges, and edges matched across something that is not a
+    gap (a window opening, a tyre and its arch) move it only while they
+    are under half of them. The top of the widths' narrow class
+    (`_natural_break`) read 324 mm on a real car, and a few near-seam
+    pairs can put the class's cut under the gaps themselves. 0 when there
+    is no gap."""
     _, w = _gap_candidates(panels, seam)
-    if not len(w):
-        return 0.0
-    return float(w[w <= _natural_break(w)].max(initial=0.0))
+    return float(np.median(w)) if len(w) else 0.0
 
 
 def _gap_candidates(panels, seam=0.0):
-    """Every panel boundary vertex's neighbour across a gap (square to both
-    edges and in both tangent planes) or a seam: (B, the gaps' widths)."""
+    """Every panel boundary vertex's neighbour across a gap or a seam: (B,
+    the gaps' widths). Across a gap the two edges face each other: the
+    way across is square to both edges and in both tangent planes, the
+    edges run alongside each other (nearer parallel than square), and the
+    match is mutual (the edge across has the vertex's panel across it
+    too, at one end of the segment found), as two panels' edges along a
+    shut line are; a tyre's edge and its wheel arch's, a lamp's and the
+    body panel over it, are not matched that way along their length."""
     from scipy.spatial import cKDTree
     B = [_boundary(p) for p in panels]
     seg_a, seg_b, seg_t, seg_na, seg_nb, owner = [], [], [], [], [], []
@@ -851,7 +1002,12 @@ def _gap_candidates(panels, seam=0.0):
     seg_t = _unit(Bb - A)
     tree = cKDTree(0.5 * (A + Bb))
     kq = min(16, len(A))
-    cand_w = []
+    nxt, o = [], 0
+    for loops in B:
+        for L in loops:
+            nxt.append(o + (np.arange(len(L["x"])) + 1) % len(L["x"]))
+            o += len(L["x"])
+    nxt = np.concatenate(nxt)
     for i, loops in enumerate(B):
         for L in loops:
             x = L["x"]
@@ -874,10 +1030,21 @@ def _gap_candidates(panels, seam=0.0):
             ok = np.isfinite(w) & (w > seam)
             square = (np.abs((L["t"] * g).sum(1)) < SQUARE) & (np.abs((seg_t[sid] * g).sum(1)) < SQUARE)
             tangent = (np.abs((L["n"] * g).sum(1)) < SQUARE) & (np.abs((nf * g).sum(1)) < SQUARE)
+            along = np.abs((L["t"] * seg_t[sid]).sum(1)) >= SQUARE
             on = np.isfinite(w) & (w <= seam)
-            cand = (ok & square & tangent) | on
-            L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf), seam=on)
-            cand_w.append(w[cand & ~on])
+            cand = (ok & square & tangent & along) | on
+            L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf), seam=on, sid=sid)
+    q = np.concatenate([L["q"] for loops in B for L in loops])
+    cand_w = []
+    for i, loops in enumerate(B):
+        for L in loops:
+            gap = (L["q"] >= 0) & ~L["seam"]
+            back = (q[L["sid"]] == i) | (q[nxt[L["sid"]]] == i)
+            drop = gap & ~back
+            L["q"] = np.where(drop, -1, L["q"])
+            L["w"] = np.where(drop, np.inf, L["w"])
+            del L["sid"]
+            cand_w.append(L["w"][gap & back])
     return B, (np.concatenate(cand_w) if cand_w else np.empty(0))
 
 
@@ -1795,7 +1962,8 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
             bad[i] = why
         faces.append(face)
         rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i],
-                         **({"relaxed": p.extra["relaxed"]} if p.extra.get("relaxed") else {})))
+                         **({"relaxed": p.extra["relaxed"]} if p.extra.get("relaxed") else {}),
+                         **({"chart": "embedded"} if p.extra.get("embedded") else {})))
     stage("trim", t)
     size_mm = float(np.linalg.norm(np.ptp(body.vertices, axis=0)))
 
