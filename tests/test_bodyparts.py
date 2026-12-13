@@ -183,6 +183,31 @@ def test_rolled_cover_keeps_the_centre_and_grades_the_written_edges():
     assert shellfit.recover(trimesh.creation.box([120., 60., 6.]), .1) is None
 
 
+def test_rolled_cover_uses_the_measured_deck_in_all_six_directions():
+    from loadpath import classa, resurface, shellfit, subd
+
+    source = _rolled_cover()
+    for axis in range(3):
+        for sign in (-1, 1):
+            mesh = source.copy()
+            # Cycle the axes and flip two signs together to keep winding.
+            vertices = np.roll(np.asarray(mesh.vertices) * [sign, 1., sign], axis+1, axis=1)
+            mesh.vertices = vertices + [11., -7., 31.]
+            shape, report = shellfit.recover(resurface.canonical(mesh), .1)
+            assert report == dict(layout="rolled-cover", tabs=0, pocketFloors=0)
+            grade = classa.check(shape, target="A+")
+            assert grade["pass"] and grade["counts"]["openEdges"] == 0
+            skin, _ = subd.tessellate(shape, deflection=.01)
+            np.testing.assert_allclose(skin.bounds, mesh.bounds, atol=.01, rtol=0.)
+            # A reversed front and back can have exactly the same bounds.
+            assert resurface.deviation(mesh, skin, n=2000)["p99"] < .1
+
+    # A broad planar surface that is oblique to all three axes cannot
+    # establish one of these signed frames.
+    source.apply_transform(trimesh.transformations.rotation_matrix(.23, [.1, .3, .4]))
+    assert shellfit.recover(source, .1) is None
+
+
 def test_pocket_relief_eases_into_a_straight_rail():
     from loadpath.shellfit import _blend, _bernstein
     from loadpath.surfacing import chord_params

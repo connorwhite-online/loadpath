@@ -1130,6 +1130,62 @@ def test_image_alone_compares_the_written_step_in_the_inputs_camera():
     assert view.compare(mesh.copy().apply_translation([80, 0, 0])) == dict(iou=0., residual_px=None, residual_mm=None)
 
 
+def test_unscaled_stl_tries_original_before_decimation():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import exterior, productfit, symmetry
+
+    box = trimesh.creation.box([10., 8., 6.]).apply_translation([15., 7., 4.])
+    with tempfile.TemporaryDirectory() as tmp:
+        source, dest = Path(tmp)/"case.stl", Path(tmp)/"case.step"
+        box.export(source)
+        with patch.object(R, "_input_meshes", wraps=R._input_meshes) as intake, \
+             patch.object(productfit, "recover", return_value={"valid": True}) as direct:
+            R.resurface_file(source, dest)
+            intake.assert_not_called()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, box.bounds)
+            R.resurface_file(source, dest, size=20.)
+            intake.assert_called_once()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, [[-10., -8., 0.], [10., 8., 12.]])
+            box.invert()
+            box.export(source)
+            R.resurface_file(source, dest)
+            assert direct.call_args.args[0].volume > 0
+            box.invert()
+            box.export(source)
+
+        # A declined layout must return to the usual simplified mesh.
+        # Stop before fitting, at symmetry detection on that mesh.
+        other = trimesh.creation.box([9., 7., 5.])
+        with patch.object(R, "_input_meshes", return_value=(other, box)) as intake, \
+             patch.object(productfit, "recover", return_value=None) as direct, \
+             patch.object(symmetry, "find_symmetries", side_effect=RuntimeError("end of intake")) as read:
+            with np.testing.assert_raises_regex(RuntimeError, "end of intake"):
+                R.resurface_file(source, dest)
+            direct.assert_called_once()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, box.bounds)
+            np.testing.assert_equal(read.call_args.args[0].bounds, other.bounds)
+            with np.testing.assert_raises_regex(RuntimeError, "end of intake"):
+                R.resurface_file(source, dest, lines=[{"points": [[1, 0, 0], [2, 0, 0]]}])
+            assert intake.call_count == 2 and direct.call_count == 1
+
+
+def test_weld_verifies_colliding_position_keys_and_keeps_first_occurrences():
+    import trimesh
+    from loadpath import exterior
+
+    # The low and high halves of the mixed Z word cancel X and Y
+    # exactly. These three finite coordinates share the origin's key.
+    collision = np.array([0x40657ae3, 0x41ed015f, 0x3f8000a3], np.uint32).view(np.float32)
+    v = np.array([[0., -0., 0.], collision, [1., 2., 3.], [0., 0., 0.], collision])
+    mesh = trimesh.Trimesh(v, [[0, 1, 2], [2, 4, 3]], process=False)
+    exterior._weld(mesh)
+    np.testing.assert_equal(mesh.vertices, v[:3])
+    np.testing.assert_equal(mesh.faces, [[0, 1, 2], [2, 1, 0]])
+
+
 def test_preprocessing_cannot_discard_form_before_grading():
     import tempfile
     from unittest.mock import patch
