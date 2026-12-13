@@ -33,6 +33,88 @@ def _ends(face):
     return [e for e in be if mid(e) > 50], [e for e in be if mid(e) < 50]
 
 
+def test_exact_arcs_and_rational_curve_derivatives():
+    c = S.arc([1, 2, 3], 7)
+    assert c.geom.IsClosed() and c.geom.IsRational()
+    assert np.max(np.abs(c.curvature(101) - 1 / 7)) < 1e-13
+    t = np.linspace(0, 1, 25)
+    for k in (1, 2, 3):
+        ref = [c.geom.DN(float(u), k).Coord() for u in t]
+        np.testing.assert_allclose(c.derivative(t, k), ref, atol=1e-11, rtol=1e-12)
+    a = S.arc([1, 0, 0], [5, 3], x=[0, 2, 0], y=[0, 4, -3], start=np.pi / 2, angle=-np.pi / 2)
+    p = a(t)
+    np.testing.assert_allclose(p[[0, -1]], [[1, 0, -3], [1, 5, 0]], atol=1e-14)
+    assert np.max(np.abs((p[:, 1] / 5) ** 2 + (p[:, 2] / 3) ** 2 - 1)) < 1e-14
+    with np.testing.assert_raises(ValueError):
+        S.arc([0, 0, 0], 2, y=[-2, 0, 0])
+
+
+def test_exact_revolution_keeps_rational_profile_and_closed_seams():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from scipy.spatial.transform import Rotation
+
+    profile = S.Curve([[4, 0, 0], [5, 0, 1], [5, 0, 4], [3, 0, 5]], 2,
+                      knots=[0, 0, 0, 0.2, 1, 1, 1], weights=[1, 0.8, 1.4, 1])
+    origin, axis, angle = np.array([0, 1, 1]), np.array([1, -2, 3]), -5 * np.pi / 6
+    s = S.revolve(profile, origin, axis, angle)
+    v = np.linspace(0, 1, 21)
+    q = np.array([profile.geom.Value(float(t)).Coord() for t in v])
+    for u, theta in ((0, 0), (0.5, angle / 2), (1, angle)):
+        rot = Rotation.from_rotvec(axis * theta / np.linalg.norm(axis))
+        np.testing.assert_allclose(s(u, v)[0], origin + rot.apply(q - origin), atol=1e-13)
+
+    # A torus needs both seams to close, with exact circles in both directions.
+    torus = S.revolve(S.arc([6, 0, 0], 2, y=[0, 0, 1]))
+    x, y, z = torus(v, v).T
+    assert np.abs((np.hypot(x, y) - 6) ** 2 + z ** 2 - 4).max() < 1e-13
+    assert torus.geom.IsUClosed() and torus.geom.IsVClosed()
+    assert BRepCheck_Analyzer(torus.face()).IsValid()
+    with np.testing.assert_raises(ValueError):
+        S.revolve(S.arc([0, 0, 0], 2))  # every point sweeps the same circle
+    with np.testing.assert_raises(ValueError):
+        S.revolve(S.Curve([origin, origin + axis], 1), origin, axis)
+    annulus = S.revolve(S.Curve([[1, 0, 0], [3, 0, 0]], 1))
+    assert np.max(np.abs(np.linalg.norm(annulus(v, v), axis=2) - (1 + 2 * v))) < 1e-13
+
+
+def test_nurbs_jets_and_knot_insertion_match_opencascade():
+    """Mixed derivatives with coupled weights, including above the v degree."""
+    rng = np.random.default_rng(13)
+    s = S.Surface(rng.normal(size=(7, 4, 3)), 3, 2, weights=rng.uniform(.5, 1.5, (7, 4)),
+                  uknots=[0]*4 + [.12, .12, .76] + [1]*4, vknots=[0]*3 + [.35] + [1]*3)
+    r = s.insert_knots(u=[.12, .7], v=[.1, .55])
+    assert r.poles.shape == (9, 6, 3)
+    u, v = np.array([0, .04, .35, .92, 1]), np.array([.52, .1, .45, 0, 1])
+    for a, b in [(0, 0), (1, 0), (0, 1), (0, 2), (2, 1), (1, 2), (0, 3)]:
+        ref = np.array([(s.geom.DN(x, y, a, b) if a+b else s.geom.Value(x, y)).Coord()
+                        for x, y in zip(u, v)])
+        for q in (s, r):
+            op = q.rows(u, v, a, b)
+            paired = q.derivative(u, v, a, b, grid=False)
+            grid = q.derivative(u, v, a, b)
+            for val in (paired, grid[np.arange(len(u)), np.arange(len(v))], op @ q.poles.reshape(-1, 3)):
+                np.testing.assert_allclose(val, ref, atol=1e-9, rtol=1e-10)
+    assert np.allclose(s.rows(.12, v).sum(axis=1), 1)
+    assert np.allclose(s.rows(u, .35, 1, 1).sum(axis=1), 0)
+    assert np.isclose(s.gram(0, 0).sum(), 1)
+
+
+def test_nurbs_input_errors_are_caught_before_occ():
+    P = np.ones((6, 3, 3))
+    for bad in ({"weights": np.zeros((6, 3))}, {"weights": np.ones(6)},
+                {"weights": np.full((6, 3), np.nan)}, {"weights": np.full((6, 3), 1e-320)},
+                {"udeg": 2.5},
+                {"uknots": [0]*3 + [.4]*3 + [1]*3}, {"uknots": [0]*3 + [.5, .2, .6] + [1]*3},
+                {"vknots": [0, 0, .1, 1, 1, 1]}):
+        with np.testing.assert_raises(ValueError):
+            S.Surface(P, vdeg=2, **{"udeg": 2, **bad})
+    s = S.Surface(P, 2, 2)
+    with np.testing.assert_raises(ValueError):
+        s.insert_knots(v=[.5]*3)
+    with np.testing.assert_raises(ValueError):
+        s.insert_knots(u=0)
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)
@@ -426,6 +508,123 @@ def test_freeform_document_builds_a_closed_g2_solid_and_audits():
         e = mcp_server.guarded(mcp_server.check_joins)("nope.step", base_dir=tmp)
         assert e["ok"] is False and "no such file" in e["error"], e
     print("freeform document ok")
+
+
+def test_adaptive_surface_finds_a_shoulder_and_reports_budget_misses():
+    """A C2 cubic shoulder at u=.2 must cost one extra row, no columns."""
+    u, v = np.linspace(0, 1, 81), np.linspace(0, 1, 21)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((50*x, 10*y, 600 * np.maximum(0.2 - x, 0)**3 * (1 + y)), axis=2)
+    tol = 0.01
+    fixed = S.fit_surface(X, (5, 4), fair=0)
+    s = S.fit_surface(X, (5, 4), tolerance=tol)
+    miss = np.linalg.norm(s(u, v) - X, axis=2).max()
+    assert s.fit["withinTolerance"] and s.fit["maxDeviation"] == miss <= tol
+    assert s.fit["poles"] == [5, 4] and 0 < s.fit["fair"] < 1e-5
+    assert np.allclose(s.breaks("u"), [0, 0.2, 1])
+    assert fixed.fit["maxDeviation"] > tol
+    # With no smoothing, exchanging the grid axes finds the same knot
+    # and reproduces the known surface even between the samples.
+    exact = S.fit_surface(X.swapaxes(0, 1), tolerance=tol, fair=0)
+    assert exact.fit["poles"] == [4, 5]
+    assert np.allclose(exact.geom.Value(.53, .135).Coord(), [6.75, 5.3, 600 * .065**3 * 1.53], atol=1e-10, rtol=0)
+    short = S.fit_surface(X, (4, 4), tolerance=tol)
+    assert not short.fit["withinTolerance"] and short.fit["maxDeviation"] > tol
+    assert short.fit["maxDeviation"] == np.linalg.norm(short(u, v) - X, axis=2).max()
+
+
+def test_adaptive_surface_two_axes_and_parameters():
+    u, v = np.linspace(0, 1, 13)**2, np.linspace(0, 1, 10)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((x, y, np.sin(x * 9) * np.cos(y * 13)), axis=2)
+    s = S.fit_surface(X, (len(u), len(v)), tolerance=1e-9, fair=0, u=u, v=v)
+    assert s.fit["withinTolerance"] and np.linalg.norm(s(u, v) - X, axis=2).max() <= 1e-9
+    for bad in ({"uperiodic": True}, {"u": u[::-1]}, {"poles": (3, 8)}):
+        with np.testing.assert_raises(ValueError):
+            S.fit_surface(X, tolerance=0.1, **bad)
+    for tol in (-1, np.nan, np.inf):
+        with np.testing.assert_raises(ValueError):
+            S.fit_surface(X, tolerance=tol)
+
+
+def test_freeform_ring_round_trip_is_one_exact_solid():
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from loadpath import freeform
+    from loadpath.step import read_step
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with tempfile.TemporaryDirectory() as tmp:
+        r = freeform.build(os.path.join(root, "examples", "freeform", "o-ring.json"), tmp)
+        assert r["ok"] and r["closed"] and r["watertight"] and r["faces"] == 1, r
+        shape = read_step(r["step"])
+        # No shared edges on this single face. Both inspection panels still show the part.
+        from PIL import Image
+        with Image.open(r["sheet"]) as image:
+            for panel in np.array_split(np.asarray(image.convert("L")), 2, axis=1):
+                assert panel[panel.shape[0] // 2].min() < 128
+    assert BRepCheck_Analyzer(shape).IsValid() and TopExp_Explorer(shape, TopAbs_SOLID).More()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    g = BRep_Tool.Surface_s(TopoDS.Face(faces.Current()))
+    faces.Next()
+    assert not faces.More() and g.IsURational() and g.IsVRational()
+    u0, u1, v0, v1 = g.Bounds()
+    for u in np.linspace(u0, u1, 16):
+        for v in np.linspace(v0, v1, 18):
+            x, y, z = g.Value(float(u), float(v)).Coord()
+            assert abs(np.hypot(np.hypot(x, y) - 10, z) - 2) < 1e-9
+
+
+def test_freeform_control_net_matches_revolved_profile_and_checks_inputs():
+    from loadpath import freeform
+    from loadpath.schema import lint
+    # A quarter cylinder, with a knot at 1/5 of the axial parameter range.
+    net = {"udeg": 2, "vdeg": 1, "vknots": [0, 0, 0.2, 1, 1],
+           "poles": [[[x, y, z] for z in (0, 1, 4)] for x, y in ((3, 0), (3, 3), (0, 3))],
+           "weights": [[1] * 3, [2**-0.5] * 3, [1] * 3]}
+    sweep = {"angle": np.pi / 2, "profile": {"poles": net["poles"][0], "knots": net["vknots"], "degree": 1}}
+    doc = {"surfaces": {"a": {"nurbs": net}, "b": {"revolve": sweep}}}
+    assert not lint(doc, "freeform")
+    a, b = map(freeform._surface, doc["surfaces"].values())
+    u = np.linspace(0, 1, 11)
+    np.testing.assert_allclose(a(u, u), b(u, u), atol=1e-12)
+    np.testing.assert_allclose(a(u, 0.2)[..., 2], 1)
+    with np.testing.assert_raises(RuntimeError):
+        S.sew_solid([a])
+    # With two rows frozen on each side this three-row net has no free poles.
+    with tempfile.TemporaryDirectory() as tmp:
+        edit = {"op": "edit", "surface": "a", "moves": [{"at": a(0.5, 0.5)[0, 0].tolist(), "by": [1, 0, 0]}]}
+        patch = {"surfaces": {"a": {"nurbs": net}}, "steps": [edit]}
+        r = freeform.build(patch, tmp)
+        assert not r["ok"] and not os.listdir(tmp) and r["steps"][0]["handleError"] == 1, r
+        patch["steps"].insert(0, {"op": "refine", "surface": "a", "u": [0.25, 0.75], "v": [0.25, 0.75]})
+        r = freeform.build(patch, tmp)
+        assert r["ok"] and r["steps"][0]["poles"] == [5, 5] and r["steps"][1]["handleError"] < 1e-9, r
+    net["weights"][1][1] = 0
+    assert any(i["level"] == "error" for i in lint(doc, "freeform"))
+    net["weights"] = [[1] * 3] * 2
+    with tempfile.TemporaryDirectory() as tmp:
+        r = freeform.build(doc, tmp)
+        assert not r["ok"] and not os.listdir(tmp)
+        assert any(i["path"] == "$.surfaces.a" and "weights" in i["message"] for i in r["issues"]), r
+
+
+def test_freeform_grid_reports_measured_tolerance_before_export():
+    from loadpath import freeform
+    pts = [[[x, y, int(x == 2)] for y in range(5)] for x in range(5)]
+    grid = {"points": pts, "tolerance": 0.01, "poles": [4, 4]}
+    with tempfile.TemporaryDirectory() as tmp:
+        doc = {"surfaces": {"ridge": grid}}
+        r = freeform.build(doc, tmp)
+        assert not r["ok"] and not os.listdir(tmp)
+        fit = r["fits"]["ridge"]
+        assert not fit["withinTolerance"] and fit["maxDeviation"] > grid["tolerance"]
+        grid["poles"] = [5, 4]
+        r = freeform.build(doc, tmp)
+        assert r["ok"] and r["fits"]["ridge"]["maxDeviation"] <= grid["tolerance"], r
 
 
 if __name__ == "__main__":

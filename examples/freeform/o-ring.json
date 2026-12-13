@@ -1,0 +1,13 @@
+{
+  "name": "o-ring",
+  "description": "16 mm bore, 4 mm round section. A single exact NURBS face closes along both seams.",
+  "closed": true,
+  "surfaces": {
+    "ring": {
+      "revolve": {
+        "axis": [0, 0, 1],
+        "profile": {"centre": [10, 0, 0], "radii": 2, "y": [0, 0, 1]}
+      }
+    }
+  }
+}

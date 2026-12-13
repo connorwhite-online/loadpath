@@ -1892,12 +1892,13 @@ def build_server():
     @tool
     def loadpath_freeform(spec: dict | str, out_dir: str | None = None, base_dir: str | None = None) -> dict:
         """Curve-driven surfaces from a document (loadpath_schema('freeform')), for a form no primitive
-        draws: `surfaces` (a loft through sections, a patch through a grid of points, a flat) and `steps`,
+        draws: `surfaces` (a loft through sections, an adaptive grid fit, a flat, a NURBS control net
+        or a revolution of a profile) and `steps`,
         each what a surfacing artist does by hand: cut an opening along a loop, fillet two crossing
         surfaces (each cut back and blended, leaving both with their own curvature, unlike an arc), blend
-        across a gap between two open edges, cap a loop of open edges with one patch, edit a surface by
-        handles and keep it fair. Joins are curvature-continuous (G2) unless a step asks for G1 or G0. An
-        open edge is named by a point near it, never by number. spec: the object, its JSON text or a path.
+        across a gap between two open edges, cap a loop of open edges with one patch, refine a control net
+        by exact knot insertion or edit a surface by handles and keep it fair. Joins default to G2, with
+        G1 and G0 available. Name each open edge by a point near it. spec: the object, JSON text or path.
         Writes out_dir/<name>.step, .stl, .json and <name>-joins.png (a zebra close-up of every join) and
         returns each step's measured gap (mm), tangent angle (degrees) and curvature jump (1/mm), every
         join graded crease | tangent | curvature, and closed (the faces sew into a solid). Seconds to a
@@ -1945,8 +1946,8 @@ def build_server():
         changes ONE B-spline face (or a grid of them), writes a new STEP (out, default <path>-edit.step; never
         the input unless overwrite) and grades it again. Faces and edges are numbered as loadpath_check_surface
         reports them ("faces": [a, b], "edge": e), so a failure feeds straight in. op: 'info' (which faces can
-        be edited, and why not: only an untrimmed, non-rational, non-periodic B-spline face of uniform knots
-        can; anything else is refused with the reason, never approximated; list_faces=true one row per face);
+        be edited and why: untrimmed, nonperiodic clamped B-splines including weighted NURBS and repeated
+        knots are supported. Unsupported faces give a reason. list_faces=true gives one row per face).
         'match' (face, edge: make that edge meet the face across it to continuity G0 | G1 | G2, moving as
         little as possible; or side u0|u1|v0|v1 with to_face / to_side); 'fair' (face, max_move in mm,
         REQUIRED: remove wobble, no point moves further); 'move' (face, targets [{"at": [u, v] in 0..1 or [x,
