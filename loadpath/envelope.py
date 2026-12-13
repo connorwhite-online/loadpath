@@ -170,11 +170,19 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     scan's answer upward are tried on the fine grid (cropped to the ball's reach): the first closed
     there is the probe, so a result differs from a scan of the whole ladder on the fine grid only by
     the fine grid's own rung-to-rung resolution (the rung below the fine answer is not rerun)."""
+    import trimesh
+
     V = np.asarray(vertices, float)
     ext = float(np.ptp(V, axis=0).max())
     pitch = float(pitch) if pitch else ext / 300.0
+    src = trimesh.Trimesh(V, np.asarray(faces), process=False)
+    return _envelope(src, _samples(V, faces, pitch / 3.0), pitch, probe, progress)
+
+
+def _envelope(src, P, pitch, probe=None, progress=None):
+    """One probe or a ladder. All probes in a seal share the same source
+    samples and the closest-triangle grid cached on the source mesh."""
     ladder = [float(probe) / pitch] if probe else list(LADDER)
-    P = _samples(V, faces, pitch / 3.0)
     lo0 = P.min(0) - 0.37 * pitch               # no grid node on a flat of the form (generated._field)
     order = list(range(len(ladder)))
     if len(ladder) > 1 and np.prod(np.ptp(P, axis=0) / pitch + 2.0 * (max(ladder) + 3.0)) > COARSE_ABOVE:
@@ -199,14 +207,16 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
         if shells == 1 and euler == 2:
             break
     r, inside, _, dc, g, topo = got
-    F, buried = _project_ball(V, faces, r, g, dc, topo, _grid_field(inside, pitch))
+    F, buried = _project_ball(src, r, g, dc, topo, _grid_field(inside, pitch))
     rep = dict(probe=r * pitch, pitch=pitch, tried=tried, closed=bool(got[2] == (True, 2)), buried=buried)
     return F, g.lo, pitch, rep
 
 
-def _project_ball(V, faces, r, g, dc, topo, F):
+def _project_ball(src, r, g, dc, topo, F):
     """Refine a ball's grid field against the triangles, preserving the ball's topology."""
     from scipy import ndimage
+
+    from . import subd
 
     pitch, lo = g.pitch, g.lo
     # On the source where the skin lies on it: the exact distance. The two transforms place the skin to a
@@ -218,9 +228,6 @@ def _project_ball(V, faces, r, g, dc, topo, F):
     # (a node's source within 3 pitches is within 3.2 of a sample (the samples are a third of a pitch apart), and its node distance g.D within sqrt(3)/2 of that)
     near = np.argwhere((np.abs(F) < 4.0 * pitch) & (g.D < 3.2 + 0.87))
     X = near * pitch + lo
-    import trimesh
-    from . import subd
-    src = trimesh.Trimesh(V, np.asarray(faces), process=False)
     q = subd._closest(src, X, 2.0 * pitch)[0]                    # the triangles themselves, not their samples
     d = np.linalg.norm(X - q, axis=1)
     use = (d < 3.0 * pitch) & (d > 1e-9 * pitch)
@@ -491,7 +498,8 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
     Fc = np.where((vol[lab] < 0)[:, None], Fa[:, ::-1], Fa)[isc]
     P = _samples(V, Fa, pitch / 3.0)
     lo0 = P.min(0) - 0.37 * pitch
-    X = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(V, Fa, process=False), int(n), seed=0)[0], float)
+    src = trimesh.Trimesh(V, Fa, process=False)
+    X = np.asarray(trimesh.sample.sample_surface(src, int(n), seed=0)[0], float)
     unions = {}
 
     def union(c):
@@ -564,11 +572,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
             F, lo = u[2].copy(), u[0].lo
         elif last_ball is not None and last_ball[0] == r:
             lo = last_ball[1].lo
-            F, _ = _project_ball(V, Fa, *last_ball)
+            F, _ = _project_ball(src, *last_ball)
             last_ball = None
         else:
             last_ball = None
-            F, lo = outer_envelope(V, Fa, pitch, r * pitch)[:2]
+            F, lo = _envelope(src, P, pitch, r * pitch)[:2]
             if u is not None:
                 gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
                 F = np.minimum(F, _embed(u[2], u[0].lo, gg, float(np.abs(u[2]).max())))
@@ -668,7 +676,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         # is, so a caller that fits the skin regardless gets the skin it got before), for the caller to refuse
         if probe is None:
             last_ball = None
-            F0, l0, _, rep0 = outer_envelope(V, Fa, pitch)
+            F0, l0, _, rep0 = _envelope(src, P, pitch)
             r0 = rep0["probe"] / pitch
             if not any(abs(c["r"] - r0) < 1e-9 for c in cands):
                 c = dict(probe=r0 * pitch, r=r0, kept=False)

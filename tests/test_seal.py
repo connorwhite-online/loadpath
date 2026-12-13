@@ -156,7 +156,9 @@ def test_coarse_loss_does_not_mean_no_ball_encloses_the_sheet():
     m = trimesh.util.concatenate([sheet, tab])
     # The loose tab is always lost, but either ball encloses the shell.
     with patch.object(envelope, "COARSE_ABOVE", 0), patch.object(envelope, "LADDER", (1.5, 3.0)):
-        skin, rep = seal_mesh(m.vertices, m.faces, pitch=1.0, limit=0.1)
+        with patch.object(envelope, "_samples", wraps=envelope._samples) as sample:
+            skin, rep = seal_mesh(m.vertices, m.faces, pitch=1.0, limit=0.1)
+    assert sample.call_count == 1  # coarse scan and the exact fallback share one source
     assert skin.is_watertight and not rep["kept"] and rep["lostP99"] > rep["limit"]
 
 
