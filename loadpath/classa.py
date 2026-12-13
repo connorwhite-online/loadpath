@@ -167,6 +167,12 @@ class _BSplineFace:
             for j in range(nv):
                 p = surf.Pole(i + 1, j + 1)
                 P[i, j] = (p.X(), p.Y(), p.Z())
+        # Differentiate in a local frame. A world offset times roundoff in
+        # the basis derivatives can dominate the comb on an almost flat seam.
+        # For rational patches translate before weighting and restore the
+        # origin only after the entire quotient recurrence.
+        self.origin = P[0, 0].copy()
+        P -= self.origin
         self.rational = bool(surf.IsURational() or surf.IsVRational())
         if self.rational:
             w = np.empty((nu, nv))
@@ -213,6 +219,7 @@ class _BSplineFace:
         contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
         raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in _DERIV}
         if not self.rational:
+            raw[0, 0] += self.origin
             return raw
         from math import comb
         w = {k: raw[k][:, 3] for k in raw}
@@ -223,6 +230,7 @@ class _BSplineFace:
                     if (i, j) != (0, 0):
                         num -= comb(a, i) * comb(b, j) * w[(i, j)][:, None] * out[(a - i, b - j)]
             out[(a, b)] = num / w[(0, 0)][:, None]
+        out[0, 0] += self.origin
         return out
 
 
@@ -340,6 +348,10 @@ def stripe_kink(WA, WB, visible=0.0):
     side only is not a kink but a stripe that ends: `stripeJump`.)"""
     def mat(W):
         return np.stack([np.stack([W[:, 0], W[:, 1]], -1), np.stack([W[:, 1], W[:, 2]], -1)], -2)
+    # NaN gradients would otherwise fail both visibility tests and report
+    # a perfect zero kink.
+    if not (np.isfinite(WA).all() and np.isfinite(WB).all() and np.isfinite(visible).all()):
+        raise ValueError("Non-finite shape operator or stripe visibility at a seam")
     A, B = mat(WA), mat(WB)
     K = len(A)
     R = np.array([[0.0, 1.0], [-1.0, 0.0]])
@@ -531,6 +543,13 @@ def edge_metrics(shape, samples=12, size=None):
     # inclinations so opposite slopes can meet at more than 90 degrees.
     scale = COMB_HEIGHT * size / kref
     combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
+    jump = g2 * size / STRIPE_PITCH
+    for metric, values in (("G0", g0), ("G1", g1), ("G2", g2), ("G2rel", g2rel), ("G2share", share),
+                           ("G3", g3), ("stripeKink", kink), ("stripeJump", jump), ("combKink", combk)):
+        invalid = np.flatnonzero(~np.isfinite(values))
+        if invalid.size:
+            edge = edges[invalid[0] // S["samples"]][0]
+            raise ValueError(f"Non-finite {metric} at edge {edge}")
     P = DA[(0, 0)]
     n = len(edges)
     rows = []
@@ -546,7 +565,7 @@ def edge_metrics(shape, samples=12, size=None):
         rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
                      "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
                      "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
-                     "stripeKink": float(kink[s].max()), "stripeJump": float(g2[s].max() * size / STRIPE_PITCH), "combKink": float(combk[s].max()),
+                     "stripeKink": float(kink[s].max()), "stripeJump": float(jump[s].max()), "combKink": float(combk[s].max()),
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})

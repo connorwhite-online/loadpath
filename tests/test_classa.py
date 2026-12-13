@@ -95,6 +95,39 @@ def test_split_at_a_knot_reads_each_faces_own_span():
                 assert C.check(sh, "A+")["class"] == "A"
 
 
+def test_translated_planar_seam_keeps_its_flat_comb():
+    # Exactly representable poles. The second case reparameterizes the
+    # plane with rational weights along the seam.
+    for rational in (False, True):
+        patches = []
+        for start in (-3, 0):
+            patch = SU.Surface([[(x, y, 2000 + x / 8 + y / 16) for y in range(start, start + 4)]
+                                for x in range(4)])
+            if rational:
+                for j in range(1, 5):
+                    patch.geom.SetWeight(2, j, 0.5)
+            patches.append(patch)
+        report = C.check(_shell(patches), target="A+")
+        assert report["counts"]["graded"] == 1 and report["pass"], report
+
+
+def test_nonfinite_seam_cannot_pass():
+    from unittest.mock import patch
+    with np.testing.assert_raises_regex(ValueError, "Non-finite"):
+        C.stripe_kink(np.array([[np.nan, 0., 1.]]), np.ones((1, 3)), 0.1)
+
+    shape = _shell([_graph(lambda x, y: 0., i, i + 1, 0, 1) for i in (-1, 0)])
+    local = C.local
+
+    def invalid_rate(*args):
+        values = local(*args)
+        values["k3"][0] = np.nan
+        return values
+
+    with patch.object(C, "local", invalid_rate), np.testing.assert_raises_regex(ValueError, "Non-finite G3 at edge"):
+        C.check(shape, target="A+")
+
+
 def test_tangent_angle_is_read_back():
     th = np.radians(7.0)
     a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
@@ -483,6 +516,7 @@ def test_failure_sheet_shows_comb_turns_and_disappearing_stripes():
 
 
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
+         test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
