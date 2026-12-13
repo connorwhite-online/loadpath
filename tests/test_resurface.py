@@ -213,6 +213,7 @@ def test_panel_midpoints_locate_trim_missed_by_centres():
     assert r["fit"]["pass"] and v["groups"]["centres"]["pass"] and v["groups"]["vMidpoints"]["pass"]
     assert not r["ok"] and not v["groups"]["uMidpoints"]["pass"]
     assert v["samples"] == 21**2 - 11**2 and abs(v["p99"] - .5) < 1e-6
+    assert v["overTolerance"] == 3
     assert v["maxAt"][2] in (.5, 1.5, 2.5)
     np.testing.assert_allclose(v["maxAt"][:2], [2., 1.], atol=1e-6)
     np.testing.assert_allclose(v["stepPoint"], [2., .5, v["maxAt"][2]], atol=1e-6)

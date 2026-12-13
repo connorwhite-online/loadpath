@@ -53,7 +53,30 @@ def zebra(mesh, path, window, panel):
     Image.fromarray(np.vstack(rows)).save(path.with_suffix(".png"))
 
 
-def audit(mesh, shape, panel, tolerance):
+def deviation_map(path, xy, error, limits, tolerance):
+    """Plot the actual +Y hits in zebra orientation, largest errors on top."""
+    from matplotlib.figure import Figure
+    from matplotlib.colors import ListedColormap, BoundaryNorm
+
+    fig = Figure(figsize=(7, 6), layout="constrained")
+    ax = fig.subplots()
+    levels = np.array([0, .5, 1, 2]) * tolerance
+    colors = ListedColormap(["#c6e5ec", "#3887ab", "#ed9a27"])
+    colors.set_over("#a41942")
+    order = np.argsort(error)
+    dots = ax.scatter(xy[order, 1], xy[order, 0], c=error[order], s=3, linewidths=0,
+                      cmap=colors, norm=BoundaryNorm(levels, colors.N))
+    z, x = xy[order[-1]]
+    ax.scatter(x, z, s=120, facecolors="none", edgecolors="black", clip_on=False)
+    ax.set(xlim=(limits[1][0], limits[1][-1]), ylim=(limits[0][-1], limits[0][0]),
+           aspect="equal", xlabel="X (mm)", ylabel="Z (mm)",
+           title=f"{path.stem}   /   Peak {error.max():.3f} mm at X {x:.1f}, Z {z:.1f}")
+    fig.colorbar(dots, ax=ax, orientation="horizontal", extend="max",
+                 ticks=levels, label="Distance to reopened STEP (mm)")
+    fig.savefig(path, dpi=160)
+
+
+def audit(mesh, shape, panel, tolerance, map_path=None):
     """Off-grid rays and doubled comb density, separate from fitting and timings."""
     xy = np.random.default_rng(5731).uniform([a[0] for a in panel.lines], [a[-1] for a in panel.lines],
                                             size=(50_000, 2))
@@ -65,7 +88,9 @@ def audit(mesh, shape, panel, tolerance):
         raise ValueError("missing validation rays")
     heights = np.empty(len(ids))
     heights[ids] = hit[:, 1]
-    validation = panel.deviation(xy, heights, tolerance)
+    validation, error = panel.deviation(xy, heights, tolerance)
+    if map_path is not None:
+        deviation_map(map_path, xy, error, panel.lines, tolerance)
     grade = classa.check(shape, target="A+", crease_deg=180., grid=72, samples=72)
     return dict(validation=validation, quality=grade,
                 ok=validation["pass"] and grade["pass"] and grade["counts"]["graded"] == 4)
@@ -130,7 +155,8 @@ def main():
         shape = step.read_step(str(path))
         panel = _PanelMap(shape, *_layout("+y", windows[name], r.get("seams", [])))
         if args.joined:
-            audits[name] = audit(mesh, shape, panel, r["tolerance"])
+            audits[name] = audit(mesh, shape, panel, r["tolerance"],
+                                 path.with_suffix(".deviation.png"))
         if name != "hood-wipers":
             zebra(mesh, path, windows[name], panel)
     if args.paint:
@@ -142,7 +168,8 @@ def main():
         shape = step.read_step(str(path))
         panel = _PanelMap(shape, *_layout("+y", windows["hood"], r["seams"]))
         paint.apply_scale(1000)
-        audits["hood-paint"] = audit(paint, shape, panel, r["tolerance"])
+        audits["hood-paint"] = audit(paint, shape, panel, r["tolerance"],
+                                     path.with_suffix(".deviation.png"))
         print("hood-paint", audits["hood-paint"]["validation"])
         zebra(paint, path, windows["hood"], panel)
         results["hood-paint"] = [r]

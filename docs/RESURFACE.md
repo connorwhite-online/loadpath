@@ -105,6 +105,12 @@ seeded random rays per window cast on the full GLB. This extra check
 four internal joins. The windows are separate open skins. There is no
 continuity claim across body gaps, glass edges or trim.
 
+Each `*.deviation.png` plots the same random hits in the zebra view's
+X/Z orientation. The largest misses are drawn last and the peak is circled.
+Orange starts at 0.5 mm and dark red at 1 mm. The `overTolerance` count
+reports strictly larger distances than the requested tolerance. A passing
+p99 can still leave isolated misses. The maps are outside the timed runs.
+
 | +Y window in mm (X, Z) | poles before splitting | p99 at cell centres (mm) | random p99 (mm) | random max (mm) | result |
 |---|---:|---:|---:|---:|---|
 | roof (−470…440, −700…95) | 6 × 6 | 0.406 | 0.424 | 1.244 | pass |

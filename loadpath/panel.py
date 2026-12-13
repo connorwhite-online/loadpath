@@ -198,13 +198,14 @@ class _PanelMap:
             raise RuntimeError("missing STEP panel face")
 
     def deviation(self, xy, heights, tolerance, groups=None):
-        """Compare corresponding positions after STEP import, including lateral drift."""
+        """Return a summary and per-ray distances including lateral drift after STEP import."""
         points = self.evaluate(xy, normals=False)[0]
         source = np.column_stack((xy, heights)) @ self.frame
         error = np.linalg.norm(points - source, axis=1)
         worst = int(np.argmax(error))
         report = {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))),
                   "p99": float(np.percentile(error, 99)), "max": float(error[worst]),
+                  "overTolerance": int(np.count_nonzero(error > tolerance)),
                   "maxAt": source[worst].tolist(), "stepPoint": points[worst].tolist()}
         if groups is not None:
             # Keep the centre check independent. Pooling all samples can
@@ -219,7 +220,7 @@ class _PanelMap:
             report["groups"] = checks
             report["p99"] = max(c["p99"] for c in checks.values())
         report["pass"] = report["p99"] <= tolerance
-        return report
+        return report, error
 
     def evaluate(self, xy, *, normals=True):
         """Points and normals in the source frame from positions in the view plane."""
@@ -306,7 +307,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
         raise RuntimeError("panel STEP failed validation on readback")
     back = saved["readBackShape"]
     quality = _grade(back, lines)
-    check = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance, groups)
+    check, _ = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance, groups)
     times = np.diff([start, loaded, sampled, fitted, time.perf_counter()])
     report = dict(ok=bool(fit["pass"] and check["pass"] and quality["pass"]), view=view,
                   window=list(window), scale=scale, grid=grid, tolerance=tolerance, fit=fit,
