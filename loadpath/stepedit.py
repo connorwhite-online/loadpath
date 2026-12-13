@@ -627,10 +627,9 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     if dst == src and not overwrite:
         raise ValueError(f"out is the input file {src}: pass a different out, or overwrite=true")
     m = Model.read(src)
-    size = classa.part_size(m.shape)
-    tol = _tolerance(target, size)
     before = classa.check(m.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
                           samples=64 if c3 else 12, limit=50)
+    tol = _tolerance(target, before["size"])
     rows_by_edge = {r["edge"]: r for r in before["edges"]}
     new, res, meta, note = {}, None, {}, None
     if op == "match-all":

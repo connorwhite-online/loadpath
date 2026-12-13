@@ -283,6 +283,47 @@ def test_panel_box_resolves_interior_extrema_and_defers_trims():
     assert C._panel_size(s.insert_knots(u=[.08]).face()) is None
 
 
+def test_refined_shell_size_includes_extrema_in_both_local_frames():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+
+    def f(x, y):
+        return 12 - 3 * (x - .23)**2 - 5 * (y - .612)**2
+
+    def panel(lo, hi, du, dv):
+        s = _graph(f, lo, hi, 0, 1).insert_knots(u=[.08, .65, .68], v=[.1, .11, .75, .88])
+        geom = s.geom.Copy()
+        geom.IncreaseDegree(du, dv)
+        elevated = SU.Surface.from_geom(geom)
+        return elevated.with_poles(elevated.poles + [1250, -350, 800])
+
+    left, right = panel(-1, 0, 4, 5), panel(0, 1, 5, 4)
+    tol = Precision.Confusion_s()
+    diagonal = np.linalg.norm(np.array([2., 1., 12 - f(-1, 0)]) + 2 * tol)
+    for a, b in ((left, right), (right, left)):
+        size = C._panel_size(_shell([a, b]))
+        assert size is not None and abs(size - diagonal) < tol
+    # A single cropped face invalidates the shortcut for the entire shell.
+    crop = BRepBuilderAPI_MakeFace(right.geom, 0., .1, 0., 1., tol).Face()
+    assert C._panel_size(_shell([left, crop])) is None
+
+
+def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
+    from scipy.interpolate import BSpline
+    from scipy.special import comb
+
+    for p in (3, 4, 5):
+        t = np.r_[np.zeros(p + 1), .1, .1001, .63, .63, np.ones(p + 1)]
+        basis = BSpline(t, np.eye(len(t) - p - 1), p)
+        spans = C._bezier_spans(basis).reshape(-1, p + 1, len(basis.c))
+        x = np.linspace(0, 1, p + 3)[:, None]
+        j = np.arange(p + 1)
+        bernstein = comb(p, j) * x**j * (1 - x)**(p - j)
+        knots = np.unique(t)
+        for a, b, coefficients in zip(knots, knots[1:], spans):
+            np.testing.assert_allclose(bernstein @ coefficients, basis(a + x[:, 0] * (b - a)), atol=1e-12)
+
+
 def test_stripe_scale_uses_the_trimmed_panel():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     # Two unit-wide strips. Only the first unit of the parabola is kept.
@@ -698,6 +739,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
+         test_refined_shell_size_includes_extrema_in_both_local_frames,
+         test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,

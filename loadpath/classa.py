@@ -569,78 +569,121 @@ def _derivs_for(S, ev, side):
     return out
 
 
-# de Casteljau subdivision at 1/2, first the left cubic, then the right.
-_LEFT = np.array([[8, 0, 0, 0], [4, 4, 0, 0], [2, 4, 2, 0], [1, 3, 3, 1]]) / 8
-_HALVES = np.vstack((_LEFT, _LEFT[::-1, ::-1]))
+def _halves(p):
+    """de Casteljau at 1/2, first the left Bezier span, then the right."""
+    from math import comb
+    left = np.array([[comb(i, j) / 2**i for j in range(p + 1)] for i in range(p + 1)])
+    return np.vstack((left, left[::-1, ::-1]))
 
 
-def _cubic_spans(basis):
-    """B-spline poles to per-span Bezier poles, from endpoint values and slopes."""
+_HALVES = {p: _halves(p) for p in (3, 4, 5)}
+
+
+def _bezier_spans(basis):
+    """Extract cubic through quintic Bezier coefficients from endpoint jets."""
+    p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
-    if count[0] != 4 or count[-1] != 4 or np.any(count[1:-1] > 2):
-        return None                     # need clamped ends and at least C1
+    # Values and first derivatives must agree across cubic knots. For
+    # quartics and quintics we also use the second derivative.
+    if count[0] != p + 1 or count[-1] != p + 1 or np.any(count[1:-1] > p - p // 2):
+        return None
     B, D = basis(t), basis(t, 1)
-    h = np.diff(t)[:, None] / 3
-    return np.stack((B[:-1], B[:-1] + h * D[:-1], B[1:] - h * D[1:], B[1:]), axis=1).reshape(-1, B.shape[1])
+    h = np.diff(t)[:, None]
+    left = [B[:-1], B[:-1] + h / p * D[:-1]]
+    right = [B[1:], B[1:] - h / p * D[1:]]
+    if p >= 4:
+        # At the start P'' = p(p-1) (P2 - 2 P1 + P0) / h².
+        second = h**2 / (p * (p - 1))
+        D2 = basis(t, 2)
+        left.append(2 * left[1] - left[0] + second * D2[:-1])
+        if p == 5:
+            right.append(2 * right[1] - right[0] + second * D2[1:])
+    return np.stack(left + right[::-1], axis=1).reshape(-1, B.shape[1])
 
 
-def _panel_size(shape):
-    """Bound one full bicubic panel to kernel precision, or defer to OCCT.
+def _panel_extrema(face, tol):
+    """Attained maxima of -x, -y, -z, x, y, z on an entire spline rectangle.
 
-    For each signed coordinate a Bezier patch's corners give an attained
-    lower bound on its maximum and its control hull gives an upper bound.
-    Split only patches that could still change the box. A narrow knot
-    span gets the same guarantee as a wide one, without a fine UV grid.
+    A Bezier patch's corners give an attained lower bound on its maximum
+    and its control hull gives an upper bound. Split only patches that
+    could still change the box. A narrow knot span gets the same guarantee
+    as a wide one, without a fine UV grid.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.Geom import Geom_BSplineSurface
-    from OCP.Precision import Precision
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
-    from OCP.TopoDS import TopoDS, TopoDS_Iterator
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    if shape.ShapeType() == TopAbs_SHELL and shape.NbChildren() == 1:
-        shape = TopoDS_Iterator(shape).Value()
-    if shape.ShapeType() != TopAbs_FACE:
-        return None
-    face = TopoDS.Face(shape)
     s = BRep_Tool.Surface_s(face)
-    if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() != 3 or s.VDegree() != 3
+    if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() not in _HALVES or s.VDegree() not in _HALVES
             or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
         return None
     # Small patches are cheaper in OCCT. Bound the extraction matrices,
     # the control nets, and the work on long, nearly flat ridges.
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
-    if spans < 16 or max(4 * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * 16 * spans) * 8 > _BASIS_CACHE_MAX_ENTRY:
+    a, b = s.UDegree() + 1, s.VDegree() + 1
+    entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
+    if spans < 16 or entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
     bounds = BRepTools.UVBounds_s(face)
     if bounds != s.Bounds() or not _uv_rectangle(face, *bounds):
         return None
     e = _BSplineFace(s)
-    U, V = _cubic_spans(e._Bu), _cubic_spans(e._Bv)
+    U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
     if U is None or V is None:
         return None
     P = U @ e.A.transpose(2, 0, 1) @ V.T
-    nets = P.reshape(3, len(U) // 4, 4, len(V) // 4, 4).transpose(0, 1, 3, 2, 4).reshape(3, -1, 4, 4)
+    nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
     nets = np.concatenate((-nets, nets))
-    tol = Precision.Confusion_s()
-    best = nets[:, :, ::3, ::3].max(axis=(1, 2, 3))
+    best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
     axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
     nets = nets[axis, patch]
     for _ in range(np.finfo(float).nmant):
         if not len(nets):
-            # Match AddOptimal's expansion by the kernel confusion on both sides.
-            return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
+            return best, e.origin
         if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
-        kids = (_HALVES @ nets @ _HALVES.T).reshape(-1, 2, 4, 2, 4)
-        kids = kids.transpose(0, 1, 3, 2, 4).reshape(-1, 4, 4)
+        kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
+        kids = kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
         axis = axis.repeat(4)
-        np.maximum.at(best, axis, kids[:, ::3, ::3].max(axis=(1, 2)))
+        np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
         keep = kids.max(axis=(1, 2)) > best[axis] + tol
         axis, nets = axis[keep], kids[keep]
     return None
+
+
+def _panel_size(shape):
+    """Bound a full spline panel or shell of panels, or defer to OCCT."""
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+
+    def children(shell):
+        it = TopoDS_Iterator(shell)
+        while it.More():
+            yield it.Value()
+            it.Next()
+
+    tol = Precision.Confusion_s()
+    best = None
+    for f in children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]:
+        if f.ShapeType() != TopAbs_FACE:
+            return None
+        local = _panel_extrema(TopoDS.Face(f), tol)
+        if local is None:
+            return None
+        bounds, origin = local
+        if best is None:
+            best, reference = bounds, origin
+        else:
+            # Combine in the first panel's frame so a distant world
+            # origin cannot swamp small differences in the extrema.
+            delta = origin - reference
+            best = np.maximum(best, bounds + np.concatenate((-delta, delta)))
+    if best is None:
+        return None
+    # Match AddOptimal's expansion by the kernel confusion on both sides.
+    return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
 
 
 def part_size(shape):
