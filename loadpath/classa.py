@@ -96,8 +96,9 @@ number nobody publishes.
 limit, point, faces, edge}}, "failures": [...], "counts", "creases",
 "thresholds", "size", "seconds"} (`detail=True` adds every edge and face).
 Faces that are not B-splines are evaluated through OpenCascade's adaptor,
-sample by sample (still correct, slower). Grid points of a trimmed face are
-taken over its parameter box, not its trim.
+sample by sample (still correct, slower). A face's comb grid spans the box
+of its own outline and grades only the points on the face (a rectangle
+trimmed under a star point's cap answers for what it keeps).
 """
 from __future__ import annotations
 
