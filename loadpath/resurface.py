@@ -332,9 +332,12 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     return _sample_distances(source, skin, probe, n, seed)[:2]
 
 
-def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
+def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0, walls=None):
     """Keep the distances measured to select exposed samples. The first
-    seal gate uses exactly those triangles and points, in the same order."""
+    seal gate uses exactly those triangles and points, in the same order.
+    `walls`: the seal's report's, when it filled a room: a sample inside
+    the skin that bounds the room (`envelope.room_walls`) is buried at
+    any depth."""
     import trimesh
 
     # Same area-weighted draw as trimesh.sample_surface, but a dense upload
@@ -359,7 +362,12 @@ def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
         out = np.asarray(igl.fast_winding_number(np.asarray(skin.vertices, float), np.asarray(skin.faces, np.int64), X)) < 0.5
     except ImportError:
         out = np.einsum("ij,ij->i", X - q, skin.face_normals[tri]) > 0
-    reach = (d <= float(probe)) | out
+    reach = d <= float(probe)
+    if walls:
+        from .envelope import room_walls
+        inside = np.flatnonzero(reach & ~out)
+        reach[inside[room_walls(source, X[inside], walls)]] = False
+    reach |= out
     return X[reach], float(1.0 - reach.mean()), d[reach]
 
 
@@ -467,6 +475,8 @@ class SealLost(ValueError):
         g = report["gate"]
         ball = (f"the ball that loses least of it is {report['probe']:g} mm" if report["probe"]
                 else "its closed parts were united with no ball")
+        if report.get("rooms"):
+            ball += f" with {report['rooms']} room(s) filled"
         tried = "; ".join(f"{c['probe']:g} mm" + (" with rooms filled" if c.get("rooms") else "") + ": " +
                           ("nothing enclosed" if c["euler"] is None else
                           f"genus {(2 - c['euler']) // 2}, p99 {c['lostP99']} mm") for c in report["tried"])
@@ -563,7 +573,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     def intake(lim):
         """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
         what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
-        m, sealed, bparts = mesh, None, None
+        m, sealed, bparts, walls = mesh, None, None, None
         if body:
             from . import bodyparts
             t = time.time()
@@ -571,14 +581,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             stage("body", t)
             m, brep, bparts = b["mesh"], b["report"], b
             srep = brep.get("seal") or {}
+            walls = srep.get("walls")
             ball = max(float(brep["closing"] or 0.0), float(srep.get("probe") or 0.0))
             sealed = dict(probe=round(ball, 3), closed=True, kept=bool(brep["kept"]), genus=brep["genus"],
                           parts=int(srep.get("parts", 1)), closedParts=int(srep.get("closedParts", 0)), seconds=stages["body"],
                           pitch=round(b["pitch"], 4), faces=int(len(m.faces)), buried=round(float(srep.get("buried", 0.0)), 3),
                           reach=round(max(ball, b["pitch"]), 4), dropped=round(float(srep.get("dropped", 0.0)), 4),
-                          limit=round(float(lim), 4), solid=brep["solid"],
+                          limit=round(float(lim), 4), solid=brep["solid"], rooms=int(srep.get("rooms", 0)),
                           tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
-                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3),
+                                      **({"rooms": c["rooms"]} if c.get("rooms") else {}))
                                  for c in srep.get("tried", [])])
             bfound["body"] = dict(solid=brep["solid"], parts=brep["parts"], partsVolume=round(brep["partsVolume"], 4),
                                  partsArea=round(brep["partsArea"], 4), closing=brep["closing"], genus=brep["genus"],
@@ -591,6 +603,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             from .envelope import seal_mesh
             t = time.time()
             m, srep = seal_mesh(mesh.vertices, mesh.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            walls = srep.get("walls")
             stage("seal", t)
             sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
                           parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
@@ -617,7 +630,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # the seal against the source before anything is fitted to it: a skin that has already lost the
             # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
             t = time.time()
-            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"])
+            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"], walls=walls)
             if bparts is not None:
                 # the body's share of the source: a wheel's samples are not the body's to carry
                 own = bodyparts.assign(samples["X"], bparts["labels"], bparts["lo"], bparts["pitch"]) < 0

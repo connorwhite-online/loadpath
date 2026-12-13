@@ -282,10 +282,17 @@ that overlap. `loadpath resurface` seals such an input first (`resurface(seal="a
   `seal` tries rooms and doors (`envelope._rooms`). Of the centres a small ball reaches from outside, those the
   ladder's largest ball does not sweep fall into pieces, each meeting that sweep across a door. A piece wider
   and deeper behind its door than that ball is a room: it is filled, and the big ball's surface closes the door.
-  On the synthetic pod (`tests/test_seal.py`, pitch 5 mm, the pod's 3.95 mm limit), every ball misses (7.5-48 mm
-  by 550 mm, 96-160 mm by 68-99 mm). Rooms at 7.5 mm give genus 0, the inside filled and the bosses' gap open,
-  with a p99 of 3.40 mm. A room's walls count only within the small ball's reach. On a clean mesh the gate's floor
-  (0.67 mm) still counts a 2 mm wall's inner sheet against the seal, as the car's panels' inner faces below.
+  The door sits where the big ball's sweep ends; past it a lip thinner than the grid would be a fin outside the
+  skin. A sample that bounds a filled room (`envelope.room_walls`) is buried at any depth: the inner face of a
+  wall round it, a bore that opens into it. It must lie within reach of the room's centres with no source
+  between them, so the outer face of the same wall still counts, however thin the wall. With nothing kept, the
+  candidate that loses least is chosen from the room skins too, and `tried` lists them (`rooms`).
+  On the synthetic pod (`tests/test_seal.py`: walls 2 mm, 6 mm on one side, and 20 mm on another with a 40 mm
+  bore into the hollow), at pitch 5 mm and the pod's 3.95 mm limit, every ball misses. Balls to 80 mm miss by
+  510-550 mm, and 120-160 mm by 78-88 mm. Rooms at 7.5 mm give genus 0, the inside and the bore filled, and the
+  bosses' gap open. The p99 is 2.74 mm off the field and 3.19 mm by resurface's gate off the marched skin, with
+  49% of the samples buried as the room's walls. At 8 mm nothing is kept, and the refusal names the room skin
+  (5.66 mm) rather than the 96 mm ball (66 mm).
 
 `auto` seals when the mesh is not watertight, has more than one shell or an Euler number other than 2; `--seal`
 always; `--no-seal` never (the CLI then wraps an open mesh as before). The result's `seal` is `{probe (0: no
