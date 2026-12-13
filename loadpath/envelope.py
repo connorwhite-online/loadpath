@@ -228,32 +228,55 @@ def _project_ball(V, faces, r, g, dc, topo, F):
     side = [ndimage.map_coordinates(Gd, ((q + sg * 3.0 * pitch * nrm - lo) / pitch).T, order=1, mode="nearest") < -1.0
             for sg in (1.0, -1.0)]
     val = np.where(side[0], d, -d)
-    f = F[near[:, 0], near[:, 1], near[:, 2]]
     # A node changes side only where that is safe. The transforms place the skin to a node, so beside a
     # sheet the ball touches from one side only the nodes' true sides are the sheet's (outside on the side
     # the ball is), and taking them makes the skin the sheet itself, exact. Within two nodes of anything
     # else (a fin touched from both sides, a buried sheet, the edge of a bridge) no node changes side: there
     # the skin keeps the transforms' topology and is within half a pitch. If the changes cost the skin its
     # topology after all, none is made.
-    one = side[0] ^ side[1]
-    other = np.zeros(F.shape, bool)
-    other[near[~one, 0], near[~one, 1], near[~one, 2]] = True
-    other = ndimage.maximum_filter(other, size=5)
+    f = F[near[:, 0], near[:, 1], near[:, 2]]
     agree = np.sign(val) == np.sign(f)
-    free = one & ~other[near[:, 0], near[:, 1], near[:, 2]]
-    keep_ = (side[0] | side[1]) & agree
     F0 = F
-    on = free | keep_
-    F = F0.copy()
-    F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
-    if _topology(F < 0) != topo:
-        on = on & ~_unsafe(F0, F, near, on & ~agree)
+
+    def project(guard, one, keep_):
+        other = np.zeros(F0.shape, bool)
+        other[near[guard, 0], near[guard, 1], near[guard, 2]] = True
+        other = ndimage.maximum_filter(other, size=5)
+        on = (one & ~other[near[:, 0], near[:, 1], near[:, 2]]) | keep_
         F = F0.copy()
         F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
-        if _topology(F < 0) != topo:                                    # patches that only break it together
-            on = keep_
+        if _topology(F < 0) != topo:
+            on = on & ~_unsafe(F0, F, near, on & ~agree)
             F = F0.copy()
             F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
+            if _topology(F < 0) != topo:                                # patches that only break it together
+                on = keep_
+                F = F0.copy()
+                F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
+        return F, on
+
+    two = side[0] ^ side[1]
+    keep_ = (side[0] | side[1]) & agree
+    # A sheet buried just under the skin (a panel's own back face a millimetre or two behind its front, a
+    # coincident inner shell) reads inside from both sides at nodes already inside: nothing changes side
+    # there, so it need not make the sheet in front ambiguous. Guarding round it froze the front sheet to
+    # the transforms' staircase wherever a panel is thinner than two nodes (measured on a car body's
+    # panels). A node whose nearest source lies where the ball cannot reach (`deep`: the ball's skin is laid
+    # half a pitch past its centres' reach, and a node places it to half a diagonal) is that buried sheet's
+    # and keeps its side, since read three pitches off a back face the side past the front sheet looks
+    # outside. Where the back face is too close to tell by that and the skin as marched changes its Euler
+    # number (a void opened between the two), the guard stands as before.
+    deep = ndimage.map_coordinates(Gd, ((q - lo) / pitch).T, order=1, mode="nearest") > 0.5 + 0.5 * np.sqrt(3.0)
+    buried = ~side[0] & ~side[1] & (f < 0)
+    F, on = project(~two & ~buried, two & ~deep, keep_ & ~deep)
+    if buried.any():
+        ins = F < 0
+        keep, _ = _largest(ins)                          # a node the changes left alone outside the skin: as it was
+        void = _outer(keep) & ~keep                      # and pockets they opened under it
+        back = (ins & ~keep) | void
+        F[back] = F0[back]
+        if _euler(F) != _euler(F0):
+            F, on = project(~two, two, keep_)
     # no node on the skin itself: a zero at a node marches to a pinched vertex
     tiny = np.abs(F) < 1e-3 * pitch
     F[tiny] = np.where(F0[tiny] < 0, -1e-3, 1e-3) * pitch
