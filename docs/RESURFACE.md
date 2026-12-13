@@ -516,8 +516,16 @@ character as a spindle. The report said nothing about either. Four changes follo
   samples buried deeper under a sealed skin than the probe radius (a cabin) are left out and reported as
   `buried`. A failed gate makes `quality.pass` false, with a `shape` failure first.
 - The quad_cage route is tried when the box cage did not converge, its form error is over tolerance, and the
-  gate fails (`cage.fallback`, `cage.routes`). The result that passes the gate is kept, or else the one closer to
-  the source.
+  gate fails (`cage.fallback`, `cage.routes`). It is also tried when the box search's estimate met the form
+  but its result misses the skin it was laid on by the gate's measure. A loss over a small share of the
+  surface, such as a leg or a neck, does not move an RMS estimate (a generated pod: 5.94 mm estimated, 13.0 mm
+  measured, p99 89.8 mm). The result that passes the gate is kept, or else the one closer to the source. When
+  neither passes, the quad_cage cage is laid again with its edges cut where its result misses the skin
+  (`resurface._grown`). This repeats until the gate passes, the cage reaches 2000 quads, or two rounds running
+  are no closer. Each such cage carries as creases the found lines that its own span cannot carry smooth
+  (`edge_kind` at that span). Rounds are entered in `cage.routes` with `grown: true`. On
+  tests/test_cage_growth.py's box with a 60 mm leg, 64 quads lose the leg (p99 21.7 mm). Two rounds give 132
+  quads, p99 4.3 mm, with all 1714 mm of the lines taken as edges laid as creases.
 
 Measured with `resurface` from the CLI, the bench meshes byte-identical to `generate(name, level, seed=0)`, on 4
 cores shared with other runs. Before is a517d84, after is the four changes together:

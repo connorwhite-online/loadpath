@@ -1932,7 +1932,42 @@ def _layout_rank(cage, topology, error):
     return subd._genus(cage.n, cage.Q, euler) != topology, error
 
 
-def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None, draws=None):
+def _crease_lines(mesh, lines, size, tol):
+    """The `lines` (points, closed, kind, radius, angle) a cage laid to the
+    edge field `size` (subdsize.for_field's) is to carry as creases, as
+    (points, closed) pairs: those marked creases, and those the field's own
+    span along the line cannot carry smooth (featurelines.edge_kind at that
+    span, where resurface asked it at the shortest span the box search
+    lays; Instant Meshes lays the field's span over an edge, no shorter).
+    Checked on tests/test_cage_growth.py's box (edges of 84-91 degrees
+    read at 0-6 mm radius, a 2 mm tolerance): at the 16 mm shortest span a
+    4 mm edge is missed by 0.41 mm smooth (a blend), at the 62 mm span of
+    a 60-quad field by 3.84 smooth and 0.86 creased (an edge)."""
+    from scipy.spatial import cKDTree
+
+    from .featurelines import edge_kind
+
+    if not lines:
+        return []
+    tree = cKDTree(np.asarray(mesh.vertices, float))
+    out = []
+    for ln in lines:
+        P = np.asarray(_get(ln, "points"), float)
+        if len(P) < 2:
+            continue
+        kind = _get(ln, "kind", "crease")
+        if kind != "crease":
+            ang = _get(ln, "angle", None)
+            if ang is None or not np.isfinite(float(ang)):
+                continue
+            span = float(np.median(size["h"][tree.query(P)[1]]))
+            kind = edge_kind(float(_get(ln, "radius", 0.0) or 0.0), float(ang), tol, span)
+        if kind == "crease":
+            out.append((P, bool(_get(ln, "closed", False))))
+    return out
+
+
+def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None, draws=None, size=None, lines=None):
     """A subd.quad_cage laid coarse, star points cancelled, then grown by
     whichever of a split (every quad in four) and a fresh lay of as many
     quads measures closer.
@@ -1971,7 +2006,14 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     their images, so the cage is exactly symmetric in that plane and says
     so (`cage.mirror`, `cage.mirrors`). Where the halves do not close as
     one cage at any density tried the plain cage is laid instead
-    (report["mirrored"] False)."""
+    (report["mirrored"] False).
+
+    `size` (subdsize.for_field's): the cage laid once to that edge field
+    and fitted, no search: resurface's growth where a result missed
+    (`resurface._grown`) sets the field from the misses it measured, and
+    measures the result itself. Not mirrored: the field is the misses'.
+    The `lines` a span of the field cannot carry smooth (`_crease_lines`)
+    are laid on the cage's edges as creases (subdcrease.lay_creases)."""
     import os
     from concurrent.futures import ThreadPoolExecutor
 
@@ -2064,6 +2106,56 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             c0, c0.error = fit(c0, m0)
         return c0, m0
 
+    if size is not None:
+        from . import subdsize
+        from .subdcrease import lay_creases, network
+
+        edges = _crease_lines(mesh, lines, size, tol)
+        c0 = crep = None
+        for f in (1.0, 1.08, 0.93, 1.17):          # a torn extraction at this density: nudge it, as lay_one does
+            nf = int(size["faces"] * f)
+            hf = float(np.sqrt(mesh.area / nf))
+            try:
+                # with lines to carry, the quads' field turned along the skin's edges sharper than a face of
+                # the mean width rounds within the tolerance (subd.surface_mesh's rule)
+                c1 = subdsize.lay(mesh, size, nf, crease=np.degrees(8.0 * tol / hf) if edges else None)
+            except (ValueError, subd.CageTopologyError) as exc:
+                if progress:
+                    progress(f"sized quad layout at {nf} faces: {exc}; retrying")
+                continue
+            if not edges:
+                try:
+                    V, Q, _, _ = simplify(c1.V, c1.Q)
+                    c1 = subd.Cage(V, Q)
+                except Exception:
+                    pass
+                c0 = c1
+                break
+            # the lines laid on the cage's edges (no star points cancelled first: that moves the rows off
+            # them); Instant Meshes' rows fall differently a few per cent off, so the densities are tried
+            # until nearly all the length is laid (subd.CREASES_LAID), the lay that lays most kept
+            hc = float(np.sqrt(mesh.area / len(c1.Q)))
+            c1, r1 = lay_creases(c1, mesh, tol, h=hc, progress=progress, lines=network(edges, 0.5 * hc))
+            if crep is None or r1["takenLength"] > crep["takenLength"]:
+                c0, crep = c1, r1
+            if r1["takenLength"] >= subd.CREASES_LAID * r1["length"]:
+                break
+        if c0 is None:
+            raise LayoutRejected(f"no quad layout to the edge field ({size['faces']} faces)")
+        c0, e = fit(c0, None)
+        if progress:
+            progress(f"sparse cage (quad_cage route) laid to the edge field: {len(c0.Q)} quads, form error {e:.3f} mm"
+                     + (f", {crep['takenLength']:.0f} of {crep['length']:.0f} mm of sharp edge laid as creases"
+                        if crep else ""))
+        same = not _layout_rank(c0, topology, e)[0] if topology is not None else None
+        c0.mirror, c0.mirrors = None, []
+        report.update(route="quad_cage", formError=e, converged=e <= tol and same is not False, mirrored=False,
+                      splits=0, draws=1, handles=same, sized=int(size["faces"]),
+                      creases=None if crep is None else dict(lines=crep["lines"], taken=crep["taken"],
+                                                             length=round(crep["length"], 1),
+                                                             laid=round(crep["takenLength"], 1)))
+        return c0
+
     rank = None
     splits = 0
     cage = mir = e = None
@@ -2124,7 +2216,7 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
 
 
 def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma=None, max_rounds=16, progress=None,
-                max_quads=QUADS, route="auto", fallback=None):
+                max_quads=QUADS, route="auto", fallback=None, size=None):
     """An all-quad Catmull-Clark control cage over `mesh` (trimesh, mm)
     with the fewest quads whose fitted limit surface carries the form
     within `tolerance` mm (the estimated form error of every face, lumps
@@ -2143,7 +2235,8 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     "auto" (the box route, the quad_cage route where the box does not
     apply) or "quad_cage" (that route only, `fallback` the reason the
     report gives: resurface asks for it when the box cage's result lost
-    the source's shape).
+    the source's shape). `size`: with route "quad_cage", the cage laid to
+    that edge field (subdsize.for_field) and no search (`_quad_route`).
 
     Returns a subd.Cage, its control points fitted to the mesh (group
     average of a plain subd.fit_cage), with `cage.mirror` ((n,) vertex
@@ -2163,7 +2256,8 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
         cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress, max_quads)
     except _NoLayout as e:
         report["fallback"] = str(e)
-        cage = _quad_route(mesh, float(tolerance), sigma, report, progress, symmetry)
+        cage = _quad_route(mesh, float(tolerance), sigma, report, progress, symmetry, size=size if route == "quad_cage" else None,
+                           lines=lines)
     report.update(quads=int(len(cage.Q)), stars=int((cage.valence != 4).sum()), tolerance=float(tolerance),
                   seconds=round(time.time() - t0, 2))
     cage.report = report

@@ -448,6 +448,58 @@ def _quad_route_due(crep, gate, tol):
                 and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
 
 
+def _grown(first, laid, skin_gate, mesh, why, progress, cap=None, rounds=6):
+    """The quad_cage route's cage laid again, finer where its result misses the skin (`mesh`) by more than
+    the shape gate's bound: each round's (cage, report, fit report, surface, gate), until one passes the
+    gate, the cage reaches `cap` quads (sparsecage.QUADS_DENSE), or two rounds running miss the skin by
+    no less than the best before them (one may not: Instant Meshes' rows fall differently at each count,
+    sparsecage._quad_route). `first`: the route's own result (`laid`'s tuple).
+
+    Where the result misses (subd.deviation, both ways: the skin's samples off the limit surface and the
+    limit points off the skin) the edge is cut by subdsize.finer_where_missed, aimed at nine tenths of the
+    gate's bound, at most halved a round. The rate is the one subd.surface_mesh uses for a feature
+    narrower than a face, 2, until two rounds measure it (clipped to 2-4). The cage's quad count then
+    follows the field. The search that laid `first` stops on its RMS estimate of the form error, which a
+    loss over a small share of the surface does not move: a lost leg or neck, or flat walls rounded off
+    (a generated pod, 2026-12-13: 66 quads at 2.1 mm estimated for a 2.1 mm tolerance, p99 89.6 mm)."""
+    from . import sparsecage, subd, subdsize
+
+    cap = sparsecage.QUADS_DENSE if cap is None else int(cap)
+    area = float(mesh.area)
+    prev, size, hist = first, None, []
+    for _ in range(int(rounds)):
+        c, g = prev[0], prev[4]
+        if g["pass"] or len(c.Q) >= cap:
+            return
+        gs = skin_gate(prev[3], g)
+        hist.append((len(c.Q), gs["lostP99"]))
+        if len(hist) >= 3 and min(hist[-1][1], hist[-2][1]) >= min(h_[1] for h_ in hist[:-2]):
+            return
+        rate = 2.0
+        if len(hist) >= 2 and hist[-2][1] > hist[-1][1] > 0 and hist[-1][0] > hist[-2][0]:
+            rate = float(np.clip(2.0 * np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]), 2.0, 4.0))
+        H = subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), subd.LEVEL)
+        _, (d1, d2, Xc) = subd.deviation(H, c.V, mesh)
+        bound = float(g["limit"]) * float(g["noise"])
+        h = (np.full(len(mesh.vertices), np.sqrt(area / len(c.Q))) if size is None
+             else size["h"] * np.sqrt(size["faces"] / len(c.Q)))
+        h = subdsize.finer_where_missed(mesh, h, np.concatenate([Xc, H.M @ c.V]), np.concatenate([d2, d1]),
+                                        0.9 * bound, rate)
+        size = subdsize.for_field(mesh, h, budget=cap)
+        if size["faces"] <= len(c.Q):
+            return
+        if progress:
+            progress(f"growing the quad_cage cage where it misses the skin by over {bound:.2f} mm: {len(c.Q)} -> "
+                     f"~{size['faces']} quads (rate {rate:.1f})")
+        try:
+            prev = laid("quad_cage", why, size=size)
+        except (sparsecage.LayoutRejected, subd.CageTopologyError, ValueError) as e:
+            if progress:
+                progress(f"growth stopped: {type(e).__name__}: {e}")
+            return
+        yield prev
+
+
 def _closer(new, old):
     """`new` (a shape gate's report) is the better result than `old`: it
     passes where `old` fails, or neither passes and the source lies nearer
@@ -806,12 +858,12 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     tol = laid_to()
     stage("cage", t)
 
-    def laid(route="auto", why=None):
+    def laid(route="auto", why=None, size=None):
         """A cage by `route`, fair-fitted, its limit surface and the shape gate on it: (cage, report, fit
-        report, surface, gate)."""
+        report, surface, gate). `size`: the quad_cage route's cage laid to that edge field (`_grown`)."""
         t = time.time()
         c = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma,
-                                   route=route, fallback=why)
+                                   route=route, fallback=why, size=size)
         rep = dict(getattr(c, "report", {}) or {})
         stage("cage", t)
         t = time.time()
@@ -833,14 +885,43 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                      f"{'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
 
+    skin = {}
+
+    def skin_gate(surf, g):
+        """The shape gate of the skin the cage was laid on (`mesh`, sealed or not) against `surf`, with `g`'s
+        noise: whether the cage carries what it was given."""
+        if "X" not in skin:
+            skin["X"] = source_samples(mesh)[0]
+        return shape_gate(surf, skin["X"], g["sigma"], g["tolerance"])
+
+    def grow(base, best, routes, why):
+        """`best` (laid's tuple) or the closer of the quad_cage cages `_grown` lays from `base`, each entered in
+        `routes`."""
+        for g_ in _grown(base, laid, skin_gate, mesh, why, progress):
+            keep = g_[1].get("handles") is not False and _closer(g_[4], best[4])
+            routes.append(dict(_route_entry(g_[1], g_[4], len(g_[0].Q)), grown=True, kept=keep))
+            if keep:
+                for r_ in routes[:-1]:
+                    r_["kept"] = False
+                best = g_
+        return best
+
     if turned:
         cage, crep, frep = None, dict(route="axis", converged=True), dict(sigma=sigma)
     else:
         cage, crep, frep, surface, gate = laid()
-        if _quad_route_due(crep, gate, tol):
+        lost = None
+        if crep.get("route") == "box" and not gate["pass"] and not _quad_route_due(crep, gate, tol):
+            gs = skin_gate(surface, gate)
+            if not gs["pass"]:
+                lost = gs
+        if _quad_route_due(crep, gate, tol) or lost is not None:
             why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
                    f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
-                   f"limit {gate['limit']:.1f})")
+                   f"limit {gate['limit']:.1f})") if lost is None else (
+                   f"the box cage's result misses the skin it was laid on (p99 {lost['lostP99']:.2f} mm, {lost['ratio']:.1f} x "
+                   f"the noise, limit {lost['limit']:.1f}), though its estimate read {crep['formError']:.2f} mm RMS for "
+                   f"{tol:.2f} ({crep.get('stopped')})")
             if progress:
                 progress(f"{why}: trying the quad_cage route")
             routes = [_route_entry(crep, gate, len(cage.Q))]
@@ -855,7 +936,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             routes[0]["kept"] = not swap
             if swap:
                 cage, crep, frep, surface, gate = alt
+            if not gate["pass"] and alt is not None and alt[1].get("handles") is not False:
+                # neither passes: the quad_cage route's cage laid finer where its result misses the skin
+                cage, crep, frep, surface, gate = grow(alt, (cage, crep, frep, surface, gate), routes, why)
             crep["routes"] = routes
+        elif not gate["pass"] and crep.get("route") == "quad_cage" and crep.get("handles") is not False:
+            # the box did not apply and the quad_cage route's result fails: laid finer where it misses the skin
+            why = crep.get("fallback") or "the box route did not apply"
+            routes = [dict(_route_entry(crep, gate, len(cage.Q)), kept=True)]
+            got = grow((cage, crep, frep, surface, gate), (cage, crep, frep, surface, gate), routes, why)
+            if got[0] is not cage:
+                cage, crep, frep, surface, gate = got
+                crep["routes"] = routes
 
     t = time.time()
     if not turned and can_turn and gate["pass"] and not np.any(cage.crease):

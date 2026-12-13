@@ -1070,12 +1070,14 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
         r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
         assert asked == ["auto", "quad_cage"] and r["cage"]["route"] == "box"
         assert not r["cage"]["routes"][1]["handles"] and not r["shapeGate"]["pass"]
-        # a box search that met the form is not second-guessed: its result's verdict is reported as it is
+        # a box search whose estimate met the form is held to the skin it was laid on (here the source): a
+        # result that misses it is the cage's loss, not the seal's, and the quad_cage route is tried for it
         asked.clear()
         sparsecage.sparse_cage = cages(converged=True)
         r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
-        assert asked == ["auto"] and r["cage"]["route"] == "box" and "routes" not in r["cage"]
-        assert not r["shapeGate"]["pass"]
+        assert asked == ["auto", "quad_cage"], asked
+        assert r["cage"]["route"] == "quad_cage" and "misses the skin it was laid on" in r["cage"]["fallback"], r["cage"]
+        assert r["shapeGate"]["pass"]
     finally:
         sparsecage.sparse_cage, fairfit.fair_fit = keep
 
