@@ -127,8 +127,9 @@ def _sheet(surfaces, results, path, rms):
 
 
 def _joined_panels(grids, out, rms):
-    """Compare edits of the same two independently fitted half panels.
-    The split is a test joint within the panel, not a vehicle part line.
+    """Compare G2 and C3 on the same two independently fitted cubic
+    halves, then raise the degree at fixed pole count for C3. The split
+    is a test joint within the panel, not a vehicle part line.
     """
     import json
     from .. import classa, step, stepedit, surfaceedit, surfacing
@@ -137,10 +138,16 @@ def _joined_panels(grids, out, rms):
     for name, grid in grids.items():
         mid = len(grid) // 2
         halves = (grid[:mid + 1], grid[mid:])
-        fits = [[surfacing.fit_panel(h[::2, ::2], rms, poles=(mid // 2 + 1, 12))] for h in halves]
+
+        def fit(degree):
+            return [[surfacing.fit_panel(h[::2, ::2], rms, poles=(mid // 2 + 1, 12), degree=degree)]
+                    for h in halves]
+
+        fitted = {d: _median_ms(lambda: fit(d)) for d in (3, 5)}
         results[name], pairs[name] = {}, {}
-        for mode in ("G2", "C3"):
-            match, ms = _median_ms(lambda: surfaceedit.match_all(fits, mode))
+        for mode, continuity, degree in (("G2", "G2", 3), ("C3", "C3", 3), ("C3-quintic", "C3", 5)):
+            fits, fit_ms = fitted[degree]
+            match, ms = _median_ms(lambda: surfaceedit.match_all(fits, continuity))
             shape = surfacing.sew([row[0] for row in match["surfaces"]])
             path = out / f"{name}-{mode}.step"
             with stepedit._quiet():
@@ -160,7 +167,8 @@ def _joined_panels(grids, out, rms):
             test = np.ones_like(d, dtype=bool)
             test[::2, ::2] = False
             results[name][mode] = dict(
-                joinMs=ms, grade=report["class"], maxMove=match["moved"]["max"],
+                degree=degree, fitPairMs=fit_ms, joinMs=ms, grade=report["class"], maxMove=match["moved"]["max"],
+                meanCvEnergy=float(np.mean([f["cvEnergy"] for f in report["faceMetrics"]])),
                 testRms=float(np.sqrt(np.mean(d[test] ** 2))), testMax=float(d[test].max()),
                 **{key: edge[key] for key in ("G0", "G1", "G2", "G3", "stripeKink", "combKink")})
     (out / "joins.json").write_text(json.dumps(results, indent=2) + "\n")
@@ -175,12 +183,14 @@ def _join_sheet(pairs, results, path):
     from ..raster import Camera
     from ..surfacequality import zebra_surface
 
-    fig, axes = plt.subplots(len(pairs), 3, figsize=(15, 13), facecolor="#eef3f5")
+    labels = ("Cubic G2", "Cubic C3", "Quintic C3")
+    colors = ("#bc521a", "#536bae", "#067568")
+    fig, axes = plt.subplots(len(pairs), 4, figsize=(20, 13), facecolor="#eef3f5")
     fig.suptitle("Porsche 911 Carrera 4S    /    Joins across the panel centre", fontsize=21, color="#203746")
     for row, (name, modes) in enumerate(pairs.items()):
         cam = Camera(direction="top", width=720, height=420)
         cam.fit(np.concatenate([s.poles for pair in modes.values() for s in pair]))
-        ax = axes[row, 2]
+        ax = axes[row, -1]
         ax.set_facecolor("white")
         ax.axvline(0, color="#9daab4", lw=1, ls=":")
         for col, (mode, pair) in enumerate(modes.items()):
@@ -198,17 +208,15 @@ def _join_sheet(pairs, results, path):
                 normal /= np.linalg.norm(normal, axis=1, keepdims=True)
                 k = (normal * s.derivative(t, .5, du=2)[:, 0]).sum(1) / (du * du).sum(1)
                 x = s(t, .5)[:, 0, 0]
-                ax.plot(x - x[-1 if index == 0 else 0], 1000 * k, lw=2, color=("#bf581f", "#06757d")[col],
-                        label=mode if index == 0 else None)
+                ax.plot(x - x[-1 if index == 0 else 0], 1000 * k, lw=2, color=colors[col])
         ax.spines[:].set_visible(False)
         ax.tick_params(labelsize=9, colors="#315b70")
-        kink = results[name]['C3']['combKink']
+        kink = max(results[name][m]['combKink'] for m in ('C3', 'C3-quintic'))
         label = "< 0.0001°" if kink < .0001 else f"{kink:.4f}°"
         ax.set_title(f"Worst comb kink    /    {results[name]['G2']['combKink']:.2f}° → {label}",
                      fontsize=12, color="#203746")
-        ax.legend(loc="best", ncol=2, frameon=False)
-    for col, label in enumerate(("G2 match", "C3 match", "Normal curvature  (1/m)")):
-        fig.text((col + .5) / 3, .92, label, fontsize=15, ha="center", weight="bold", color="#203746")
+    for col, (label, color) in enumerate(zip((*labels, "Normal curvature  (1/m)"), (*colors, "#203746"))):
+        fig.text((col + .5) / 4, .92, label, fontsize=16, ha="center", weight="bold", color=color)
     fig.text(.5, .022, "Two fitted halves    /    Reopened STEP grade and withheld RMS    /    "
              "Centre section, distance from the join in mm", ha="center", fontsize=12, color="#315b70")
     fig.subplots_adjust(left=.025, right=.975, bottom=.065, top=.87, wspace=.16, hspace=.41)
@@ -222,6 +230,6 @@ if __name__ == "__main__":
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-check")
     parser.add_argument("--rms", type=float, default=.25)
-    parser.add_argument("--joins", action="store_true", help="compare G2 and C3 joins of independently fitted halves")
+    parser.add_argument("--joins", action="store_true", help="compare cubic G2, cubic C3 and quintic C3 joins of independently fitted halves")
     args = parser.parse_args()
     benchmark(args.glb, args.out, args.rms, joins=args.joins)

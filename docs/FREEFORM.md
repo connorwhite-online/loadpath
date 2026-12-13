@@ -141,18 +141,27 @@ Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
 independently using a 9 × 17 training grid, 9 × 12 poles and the specified
 RMS budget before matching. These are test seams inside the four crops.
-Each run starts from the same fits, times `match_all` including its
-in-memory checks, then grades the reopened STEP at 64 edge samples and a
+G2 and C3 use the same cubic fits. A third run raises the degree to five
+at the same pole count, then applies C3. The JSON separates the time to
+fit both halves from the time for `match_all` including its in-memory
+checks. It reports the reopened STEP grade at 64 edge samples and a
 36 × 36 face grid. The chart shows the centre section. The reported
 comb angle is the worst sampled anywhere along the seam.
 
 | Match | Reopened grade | Worst comb kink | Withheld RMS (mm) | Largest measured move (mm) |
 |---|---|---:|---:|---:|
-| G2 | 4/4 A | 59.58° | 0.228 | 0.143 |
-| [C3](SURFACE-EDIT.md#c3-on-aligned-patch-grids) | 4/4 A+ | < 0.0001° | 0.228 | 0.343 |
+| Cubic G2 | 4/4 A | 59.58° | 0.228 | 0.143 |
+| Cubic [C3](SURFACE-EDIT.md#c3-on-aligned-patch-grids) | 4/4 A+ | < 0.0001° | 0.228 | 0.343 |
+| Quintic C3 | 4/4 A+ | < 0.0001° | 0.228 | 0.282 |
 
 These results use the default 0.25 mm budget. RMS pools the 3,200
-withheld points. Both methods reached a maximum error of 1.017 mm.
+withheld points. Maximum error was 1.017 mm for both cubic fits and
+1.022 mm for quintic. Simple knots inside each quintic panel keep C4
+continuity. Compared with cubic C3, the mean curvature variation energy
+of the two reopened faces fell by 53% on the roof, 6% on the hood,
+26% on the windshield and 53% on the rear glass. Use
+`surfacing.fit_panel(points, 0.25, poles=(9, 12), degree=5)` for each half,
+then `surfaceedit.match_all([[left], [right]], "C3")` for the join.
 
 ## From a document
 
