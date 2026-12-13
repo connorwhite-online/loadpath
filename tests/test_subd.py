@@ -420,6 +420,22 @@ def test_cage_edge_for_the_bicubics_own_curvature_ripple():
     assert abs(h / (th * 4.0) - 1) < 0.03 and h < subd._curvature_edge(m, 0.1), h
 
 
+
+def test_a_mirrored_quad_cage_is_exactly_symmetric_and_closed():
+    import trimesh
+    m = trimesh.creation.icosphere(subdivisions=5, radius=1.0)
+    m.apply_scale([30.0, 18.0, 12.0])
+    plain, _ = subd.mirrored_quad_cage(m, 300, [0, 0, 0], [0, 1, 0])
+    cage, mirror = subd.mirrored_quad_cage(m, 300, [0, 0, 0], [0, 1, 0], cancel=True)
+    assert (cage.valence != 4).sum() <= (plain.valence != 4).sum()             # star points cancelled, both sides alike
+    R = cage.V * [1, -1, 1]
+    assert np.abs(cage.V[mirror] - R).max() < 1e-9 and (mirror[mirror] == np.arange(cage.n)).all()
+    on = mirror == np.arange(cage.n)
+    assert on.sum() >= 8 and np.abs(cage.V[on, 1]).max() < 1e-12             # a ring of vertices on the plane
+    assert cage.n - len(cage.E) + len(cage.Q) == 2                             # one closed genus-0 cage
+    side = np.sign(cage.V[np.asarray(cage.Q)][:, :, 1].round(9))
+    assert not ((side.max(axis=1) > 0) & (side.min(axis=1) < 0)).any()          # no face straddles the plane
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

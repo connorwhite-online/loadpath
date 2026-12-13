@@ -331,6 +331,116 @@ def quad_cage(mesh, faces, crease=None, seed=0, finer=None):
     return _cage_from_quads(mesh, *_quads(mesh, faces, crease))
 
 
+def mirrored_quad_cage(mesh, faces, point, normal, cancel=False):
+    """An all-quad cage of about `faces` quads that is exactly symmetric
+    in the plane through `point` with `normal`: returns (cage, mirror),
+    mirror[i] the vertex that is vertex i's image (itself on the plane).
+
+    Instant Meshes knows nothing of a part's symmetry: laid over a
+    mirror-symmetric mesh its quads and star points fall differently on
+    the two sides, and a surface fitted to that cage is not symmetric
+    however symmetric the mesh. Here the mesh is cut at the plane, the
+    quads are laid over one half with their rows along the cut
+    (align_to_boundaries), the cut's vertices are put on the plane and the
+    half is reflected, the two sharing those vertices. The cage's edges
+    run along the plane, so a face never straddles it.
+
+    `cancel`: star points cancelled too (subdcoarse.simplify with the
+    plane's vertices held, one side's result reflected), where the two
+    sides still meet edge for edge after it.
+
+    Assumed: the plane cuts the mesh in loops Instant Meshes follows
+    (open edges of the half's quads within half a face of the plane are
+    taken as on it; other holes are closed as `quad_cage` closes them).
+    Raises ValueError when the two halves do not come out as one closed
+    cage. Checked against: an ellipsoid and a concept car's sealed body
+    (398 faces, images matched to 1e-14 mm: tests/test_subd.py)."""
+    import trimesh
+
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    p = np.asarray(point, float)
+    half = trimesh.intersections.slice_mesh_plane(mesh, n, p, cap=False)
+    half.merge_vertices()
+    kw = dict(target_face_count=max(8, int(faces) // 8), pure_quad=True, deterministic=True, smooth_iterations=2,
+              crease_angle=-1.0, extrinsic=False, align_to_boundaries=True)
+    v, f = _instant_quads(half, kw)
+    f = f[np.array([len(set(x)) == 4 for x in f.tolist()], bool)]
+    if not len(f):
+        raise ValueError("Instant Meshes extracted no faces")
+    used = np.unique(f)
+    remap = np.full(len(v), -1)
+    remap[used] = np.arange(len(used))
+    v, f = v[used], remap[f]
+
+    def open_vertices(f):
+        a, b = f.ravel(), np.roll(f, -1, axis=1).ravel()
+        twins = set(zip(b.tolist(), a.tolist()))
+        return np.unique(np.array([x for e in zip(a.tolist(), b.tolist()) if e not in twins for x in e], np.int64))
+    openv = open_vertices(f)
+    d = (v - p) @ n
+    on = np.zeros(len(v), bool)
+    on[openv] = np.abs(d[openv]) < 0.5 * float(np.sqrt(half.area / len(f)))
+    if not on.any():
+        raise ValueError("the half's quads do not reach the mirror plane")
+    v = v - np.where(on, d, 0.0)[:, None] * n
+    # the half's other holes are closed on the half (both sides then close
+    # alike); a hole the plane runs through stays for the whole cage's cleaning
+    nv = len(v)
+    v, f = _close_holes(v, f, leave=lambda loop: bool(on[np.asarray(loop)].any()))
+    on = np.r_[on, np.zeros(len(v) - nv, bool)]
+    img = np.where(on, np.arange(len(v)), len(v) + np.cumsum(~on) - 1)
+    v2 = np.concatenate([v, (v - 2.0 * ((v - p) @ n)[:, None] * n)[~on]])
+    cage = _cage_from_quads(mesh, v2, np.concatenate([f, img[f][:, ::-1]]))
+    # the cleaning (holes closed, pinches split, doublets dissolved) is not
+    # told about the plane: the images are found again, and must all be there
+    from scipy.spatial import cKDTree
+    dist, mirror = cKDTree(cage.V).query(cage.V - 2.0 * ((cage.V - p) @ n)[:, None] * n)
+    eps = 1e-9 * float(np.linalg.norm(mesh.extents))
+    if dist.max() > eps or (mirror[mirror] != np.arange(cage.n)).any():
+        raise ValueError("the mirrored quad cage is not symmetric after its holes were closed")
+    if cancel:
+        # star points cancelled over the whole cage with the plane's
+        # vertices held (subdcoarse.simplify does not know the plane, so
+        # its moves differ on the two sides), then one side's quads
+        # reflected again: both sides get that side's moves. Kept only
+        # if the two halves still share every edge on the plane
+        from .subdcoarse import simplify
+        try:
+            # (held with the faces round them, as are the faces that lie
+            # across the plane, a small hole closed there: a move beside
+            # the plane can leave a face across it)
+            onp = mirror == np.arange(cage.n)
+            d0 = (cage.V - p) @ n
+            across = (d0[cage.Q].max(axis=1) > eps) & (d0[cage.Q].min(axis=1) < -eps)
+            Vs, Qs = simplify(cage.V, cage.Q, frozen=np.unique(cage.Q[onp[cage.Q].any(axis=1) | across]))[:2]
+            ds = (Vs - p) @ n
+            hi, lo = ds[Qs].max(axis=1), ds[Qs].min(axis=1)
+            side, both = Qs[(lo >= -eps) & (hi > eps)], Qs[(lo < -eps) & (hi > eps)]
+            # each vertex's image among the simplified vertices (a kept side's vertex need not have one)
+            dist, im = cKDTree(Vs).query(Vs - 2.0 * ds[:, None] * n)
+            plus = np.unique(np.concatenate([side.ravel(), both[ds[both] >= -eps]]))
+            new = np.full(len(Vs), -1)
+            new[plus] = np.arange(len(plus))
+            onh = np.abs(ds[plus]) < eps
+            img = np.where(onh, np.arange(len(plus)), len(plus) + np.cumsum(~onh) - 1)
+            minus = both[ds[both] < -eps]
+            if len(side) and (dist[minus] <= eps).all() and (new[im[minus]] >= 0).all():
+                tab = new.copy()
+                tab[minus] = img[new[im[minus]]]                 # a face across the plane: its far vertices are images
+                vh = Vs[plus]
+                c2 = Cage(np.concatenate([vh, (vh - 2.0 * ds[plus][:, None] * n)[~onh]]),
+                          np.concatenate([new[side], img[new[side]][:, ::-1], tab[both].reshape(-1, 4)]))
+                d2, m2 = cKDTree(c2.V).query(c2.V - 2.0 * ((c2.V - p) @ n)[:, None] * n)
+                twice = np.unique(np.sort(np.stack([c2.Q.ravel(), np.roll(c2.Q, -1, axis=1).ravel()], 1), axis=1),
+                                  axis=0, return_counts=True)[1]
+                if d2.max() <= eps and (m2[m2] == np.arange(c2.n)).all() and (twice == 2).all():
+                    cage, mirror = c2, m2
+        except Exception:
+            pass                # the cage as laid: symmetric, its star points not cancelled
+    return cage, mirror
+
+
 def _quads(mesh, faces, crease):
     # Instant Meshes' pure-quad mode subdivides its quad-dominant mesh once,
     # so ask for a quarter of the faces; the in-memory call hands back
@@ -613,13 +723,16 @@ def _hole_loops(f):
     return loops
 
 
-def _close_holes(v, f):
+def _close_holes(v, f, leave=None):
     """Instant Meshes can leave a small hole where its extraction gives up;
     a hole with an even number of sides closes with quads round a new
-    centre vertex. Returns (v, f); an odd or very long hole raises."""
+    centre vertex. Returns (v, f); an odd or very long hole raises.
+    `leave(loop)`: true for a loop that is to stay open (a half's cut)."""
     n = len(v)
     new_v, new_f = [], []
     for loop in _hole_loops(f):
+        if leave is not None and leave(loop):
+            continue
         L = len(loop)
         if L % 2 or L > 64:
             raise ValueError(f"quad cage has a hole of {L} sides")

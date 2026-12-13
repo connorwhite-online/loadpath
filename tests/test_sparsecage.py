@@ -317,6 +317,18 @@ def test_the_search_stops_at_max_quads_and_says_so():
     assert all(v["quads"] <= 64 for v in r["visited"])
 
 
+
+def test_the_quad_cage_route_is_exactly_symmetric_in_a_mirror_plane_given():
+    import trimesh
+    m = trimesh.creation.icosphere(subdivisions=5, radius=1.0)
+    m.apply_scale([40.0, 22.0, 14.0])
+    m.vertices[:, 2] += 0.004 * m.vertices[:, 0] ** 2                      # bent: only y = 0 is a mirror plane
+    c = sc.sparse_cage(m, 0.1, symmetry=[{"kind": "mirror", "point": [0, 0, 0], "normal": [0, 1, 0]}],
+                               route="quad_cage")
+    assert c.report["route"] == "quad_cage" and c.report["mirrored"] and c.mirror is not None
+    assert np.abs(c.V[c.mirror] - c.V * [1, -1, 1]).max() < 1e-9
+    assert np.abs(c.V[c.mirror == np.arange(len(c.V)), 1]).max() < 1e-12
+
 if __name__ == "__main__":
     import time
 

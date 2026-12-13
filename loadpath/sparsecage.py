@@ -1638,25 +1638,51 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     return cage
 
 
-def _quad_route(mesh, tol, sigma, report, progress):
+def _quad_route(mesh, tol, sigma, report, progress, symmetry=None):
     """subd.quad_cage at the face count the h^4 law gives from one measured
-    fit (error ~ h^4 ~ faces^-2), star points cancelled."""
+    fit (error ~ h^4 ~ faces^-2), star points cancelled. With a mirror
+    plane in `symmetry` the cage is laid on one half and reflected
+    (subd.mirrored_quad_cage) and its fitted control points are averaged
+    with their images, so the cage is exactly symmetric in that plane and
+    says so (`cage.mirror`, `cage.mirrors`); its star points are cancelled
+    on one side and reflected. Where the halves
+    do not close as one cage the plain cage is laid instead
+    (report["mirrored"] False)."""
     from .subdcoarse import simplify
+
+    plane = next((s for s in (symmetry or []) if _get(s, "kind") == "mirror"), None)
+    if plane is not None:
+        pp, pn = np.asarray(_get(plane, "point"), float), _unit(np.asarray(_get(plane, "normal"), float))
 
     ext = float(np.linalg.norm(mesh.extents))
     n = max(24, int(mesh.area / (ext / 8.0) ** 2))          # a first guess, only to be measured
     pool = subd._samples(mesh, POOL)
     order = np.random.default_rng(0).permutation(len(pool[0]))
     cage = None
+    mir = None
     for rnd in range(4):
-        c0 = subd.quad_cage(mesh, n)
-        try:
-            V, Q, _, _ = simplify(c0.V, c0.Q)
-            c0 = subd.Cage(V, Q)
-        except Exception:
-            pass
+        mir = None
+        if plane is not None:
+            for f in (1.0, 1.08, 0.93):          # a hole the plane runs through closes at a nearby density
+                try:
+                    c0, mir = subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True)
+                    break
+                except ValueError:
+                    mir = None
+        if mir is None:
+            c0 = subd.quad_cage(mesh, n)
+            try:
+                V, Q, _, _ = simplify(c0.V, c0.Q)
+                c0 = subd.Cage(V, Q)
+            except Exception:
+                pass
         k = order[:4 * len(c0.Q) * 4 ** LEVEL_S]
         c0, H = subd.fit_cage(c0, mesh, level=LEVEL_S, data=(pool[0][k], pool[1][k]))
+        if mir is not None:
+            # each control point and its image's reflection, averaged: on
+            # the plane a vertex is its own image and lands on it exactly
+            R = c0.V[mir] - 2.0 * ((c0.V[mir] - pp) @ pn)[:, None] * pn
+            c0.V[:] = 0.5 * (c0.V + R)
         r, b2, _ = _form_error(H, c0.V, mesh, [((0, 1, 2), (1, 1, 1))], sigma)
         D = b2[H.G].mean(axis=(1, 2))
         e = float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
@@ -1667,7 +1693,9 @@ def _quad_route(mesh, tol, sigma, report, progress):
             break
         n = int(np.ceil(n * np.sqrt(e / tol)))
     cage.mirror, cage.mirrors = None, []
-    report.update(route="quad_cage", formError=e, converged=e <= tol)
+    if mir is not None:
+        cage.mirror, cage.mirrors = mir, [{"point": pp, "normal": pn, "index": mir}]
+    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None)
     return cage
 
 
@@ -1711,7 +1739,7 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
         cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress, max_quads)
     except _NoLayout as e:
         report["fallback"] = str(e)
-        cage = _quad_route(mesh, float(tolerance), sigma, report, progress)
+        cage = _quad_route(mesh, float(tolerance), sigma, report, progress, symmetry)
     report.update(quads=int(len(cage.Q)), stars=int((cage.valence != 4).sum()), tolerance=float(tolerance),
                   seconds=round(time.time() - t0, 2))
     cage.report = report
