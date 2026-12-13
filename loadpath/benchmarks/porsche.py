@@ -249,6 +249,27 @@ def _join_metrics(patches, grid):
                 testRmsMm=float(np.sqrt(np.mean(d**2))), testMaxMm=float(d.max()))
 
 
+def _join_zebra(patches, grid):
+    """Orthographic +Z, 4° pitch. Sample each patch's own normal field,
+    without blending the two normals on either side of a join."""
+    from PIL import Image
+
+    x, y = np.ptp(grid[:, :, :2], axis=(0, 1))
+    w, h = np.rint(400 * np.array([x, y]) / max(x, y)).astype(int)
+    u, v = [(np.arange(2*n) + .5) / (2*n) for n in (w, h)]
+    light = np.radians(35)
+
+    def stripes(s):
+        n = np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1))
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        r = 2 * n[:, :, 2:3] * n - [0, 0, 1]
+        angle = np.arctan2(r[:, :, 0]*np.sin(light) + r[:, :, 1]*np.cos(light), r[:, :, 2])
+        return np.where(np.cos(90*angle) > 0, 240, 16).astype(np.uint8)
+
+    pixels = np.vstack([np.hstack([stripes(s) for s in row]) for row in patches]).T
+    return Image.fromarray(pixels).resize((2*w, 2*h), Image.Resampling.LANCZOS)
+
+
 def benchmark_network(path, out, rms=0.25):
     """Fit each panel as four independent or four jointly constrained faces.
     Same local net sizes. Independent fits each have their own RMS budget,
@@ -289,6 +310,7 @@ def benchmark_network(path, out, rms=0.25):
             faces = sum(patches, [])
             file = out / f"{name}-{key}.step"
             S.write_step(S.sew(faces) if whole else faces, file)
+            _join_zebra(patches, grid).save(file.with_suffix(".png"))
             if whole:
                 # Grading only the pieces can split a ripple across faces.
                 stats["wholeGrade"] = classa.check(whole, target="A+", grid=36)["class"]

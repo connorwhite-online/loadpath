@@ -32,6 +32,14 @@ python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -440 4
 python bench/porsche_panels.py carrera.glb panel-results
 ```
 
+For several windows, call `mesh = loadpath.panel.load_panel_mesh(path)`
+once, then pass `mesh` to each `panel_step` call with the same scale you
+would use for the file. This places all scene instances in their original
+units. The benchmark also reports the median throughput of batches
+in `porsche-throughput.json`, including decoding once per batch
+versus once per window. It checks that reuse preserves the selected pole
+counts, validation errors and outcome.
+
 The default `--grid 49` sets 49 × 49 fitting rays. The first fit uses the
 fewest tested poles that meet the p99 tolerance, penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.

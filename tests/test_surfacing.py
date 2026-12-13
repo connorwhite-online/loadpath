@@ -211,6 +211,11 @@ def test_panel_grid_preserves_third_derivatives_on_unequal_patches():
     X = np.stack((80*x, 50*y, 5*x**3 + 3*y**3 + x*y + x*y**2), axis=-1)
     whole, patches = S.fit_panel_grid(X, 0.03, u_seams=[12], v_seams=[8], poles=(8, 7))
     assert whole.poles.shape == (12, 10, 3)
+    # Force the large-network solver on the same unequal knot spans.
+    from unittest.mock import patch
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, 0.03, u_seams=[12], v_seams=[8], poles=(8, 7))
+    np.testing.assert_allclose(sparse.poles, whole.poles, atol=1e-7)
     assert 0.02999 < whole.fit["rmsDeviation"] <= 0.03
     t = np.linspace(0., 1., 7)
     for i, (u, du) in enumerate(((0., 12/32), (12/32, 20/32))):

@@ -289,7 +289,7 @@ def _gram(n, degree, periodic, a, b, knots=None):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
-def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, ku=None, kv=None):
+def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, knots=(None, None)):
     """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
     side `su` mm long, the v side `sv`):
@@ -306,7 +306,7 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
     from scipy import sparse
 
     def gram(a, b):
-        U, V = _gram(nu, udeg, up, a, a, ku), _gram(nv, vdeg, vp, b, b, kv)
+        U, V = _gram(nu, udeg, up, a, a, knots[0]), _gram(nv, vdeg, vp, b, b, knots[1])
         return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
     return _fairness_matrix(gram, nu * nv, energy, su, sv, packed=dense)
@@ -830,7 +830,7 @@ def _panel_base(X, nu, nv):
     return (U @ C @ V.T).transpose(1, 2, 0) + X[0, 0]
 
 
-def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=None):
+def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=None, *, knots=(None, None)):
     """Minimum integrated energy at a given grid RMS. The residual grows
     monotonically with the multiplier of E (discrepancy principle). Remove
     the zero-energy polynomial first so strong fairing cannot shrink a
@@ -842,13 +842,13 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
     if any(np.linalg.matrix_rank(B) < B.shape[1] for B in (Bu, Bv)):
         raise ValueError("rms_tolerance needs independent samples for every pole in each direction")
 
-    if lengths is not None:  # fit_panel's uniform open cubic grid
+    if lengths is not None and degree == 3:  # fit_panel's uniform open cubic grid
         mu, nu = Bu.shape
         mv, nv = Bv.shape
         base = _panel_base(X.reshape(mu, mv, 3), nu, nv)
         if np.linalg.norm(Bu @ base.transpose(2, 0, 1) @ Bv.T - X.T.reshape(3, mu, mv)) <= np.sqrt(len(X)) * tolerance:
             return base.reshape(-1, 3)
-        return _rms_solve(X, base.reshape(-1, 3), Bu, Bv, up, vp, degree, energy, tolerance, lengths)
+        return _rms_solve(X, base.reshape(-1, 3), Bu, Bv, up, vp, degree, energy, tolerance, lengths, knots)
 
     # The kernel consists of affine maps for bending, quadratics for
     # jerk. A periodic polynomial can only be constant on that axis.
@@ -871,8 +871,10 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
         return base
 
     nu, nv = Bu.shape[1], Bv.shape[1]
-    if (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
-        return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths)
+    if lengths is not None or (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
+        # Measured span lengths vary by panel, so their modes cannot
+        # be reused across fits. Keep large nets sparse as well.
+        return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths, knots)
 
     # Diagonalize once per layout. The eigenvectors are orthonormal
     # in the sample metric A. The increase in squared residual is the
@@ -897,7 +899,7 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
     return base + modes @ _rms_limit(trial, tolerance, nu, nv)
 
 
-def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
+def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths, knots):
     """Banded or sparse normal equations for a layout without cached modes."""
     from scipy import sparse
     from scipy.linalg import solveh_banded
@@ -910,7 +912,7 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
         return ((U @ xyz) @ V.T).transpose(1, 2, 0).reshape(-1, 3)
 
     residual = Y - apply(Bu, Bv, base)
-    if lengths is not None and max(nu, nv) <= 20:
+    if lengths is not None and degree == 3 and max(nu, nv) <= 20:
         # fit_panel supplies physical lengths and a uniform open cubic layout.
         A, terms = _panel_bands(len(Bu), len(Bv), nu, nv)
         E = _fairness_matrix(lambda a, b: terms[a, b], nu * nv, energy, *lengths, packed=True)
@@ -926,7 +928,7 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
 
     lengths = lengths or (1., 1.)
     A, rhs = _grid_normal(Bu, Bv, residual.reshape(len(Bu), len(Bv), 3))
-    E = _energy(nu, nv, degree, degree, up, vp, energy, *lengths).tocsc()
+    E = _energy(nu, nv, degree, degree, up, vp, energy, *lengths, knots=knots).tocsc()
     E *= A.diagonal().mean() / E.diagonal().mean()
 
     # On open axes only degree + 1 consecutive functions overlap.
@@ -1276,7 +1278,7 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     sample enters the global RMS budget once. `poles` is the net size per
     patch. Return (whole, patches), with patches[i][j] normalized to [0,1]
     in each direction. Check the whole for ripple across seams and sew
-    the pieces to check the joins. Intended for small nets (dense solve).
+    the pieces to check the joins. Large networks use a sparse solve.
     Assumes one smooth skin with no designed creases or missing samples.
     """
     X = np.asarray(points, float)
@@ -1303,7 +1305,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
-    the aspect ratio. Intended for modest control nets (dense eigensolve).
+    the aspect ratio. Small nets use a dense eigensolve.
     Checked against a sampled quadratic crown and noisy panel in test_surfacing.
     """
     from scipy.linalg import eigh
@@ -1331,10 +1333,21 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
 
     Bu, gu = axis(nu, mu, ku)
     Bv, gv = axis(nv, mv, kv)
-    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths, ku=ku, kv=kv)
+
+    # As in _fair_to_rms, avoid a dense eigenbasis for large networks.
+    if (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
+        P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, np.linspace(0, 1, mu), np.linspace(0, 1, mv),
+                         False, False, degree, "jerk", rms_tolerance, lengths, knots=(ku, kv))
+        s = Surface(P.reshape(nu, nv, 3), degree, degree, uknots=ku, vknots=kv)
+        d = np.linalg.norm(s.grid(mu, mv)[2] - X, axis=2)
+        s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
+                     maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
+        return s
+
+    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths, dense=True, knots=(ku, kv))
     # In modes orthonormal on the samples, the penalty is diagonal.
     # The six quadratic modes (1, u, v, uu, uv, vv) cost exactly zero.
-    w, V = eigh(E.toarray(), np.kron(Bu.T @ Bu, Bv.T @ Bv))
+    w, V = eigh(E, np.kron(Bu.T @ Bu, Bv.T @ Bv))
     w[:6] = 0
     if w[6] <= 0:
         raise ValueError("ill-conditioned panel basis")

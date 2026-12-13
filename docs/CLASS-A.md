@@ -255,8 +255,8 @@ integral of squared third derivatives using mean section lengths along
 each axis. This approximates curvature variation on shallow panels.
 The RMS bound applies at the input parameters. Check maximum deviation
 separately, especially where a grid crosses a seam. An unattainable
-tolerance raises an error with the best RMS for this net. The dense
-eigensolve is intended for small control nets. A single face has no joins
+tolerance raises an error with the best RMS for this net. Large nets
+use sparse normal equations in place of a dense eigensolve. A single face has no joins
 to grade. Check the sewn shape separately for continuity.
 
 To reproduce the Porsche comparison, install the surface extra and use the
@@ -274,6 +274,56 @@ of 20 alternating warm fits in milliseconds, excluding import, sampling,
 rendering, STEP export and inspection. Grades and curvature variation
 come from a 36 × 36 check of each reopened STEP face. The images show
 four-degree reflection stripes under identical lighting.
+
+## Fit adjoining patches on one skin
+
+Use `fit_panel_grid` for a uniformly sampled, continuous panel where the
+delivered STEP needs several editable faces. A seam is a shared sample row
+or column. Keep intentional character edges and physical gaps out of the grid.
+
+```python
+from loadpath import classa, surfacing as S
+
+# points has shape (33, 33, 3), in mm
+whole, patches = S.fit_panel_grid(points, 0.25, u_seams=[16], v_seams=[16])
+print(whole.fit, classa.check(whole, target="A+", grid=36))
+S.write_step(S.sew([s for row in patches for s in row]), "panel.step")
+print(classa.check_file("panel.step", target="A+", grid=36, samples=36))
+```
+
+Each face has 8 × 8 poles by default. A double knot on a quintic leaves
+three continuous derivatives in the original grid parameters. Knot
+insertion extracts the faces exactly. Each local parameter then runs
+from 0 to 1, so scale derivatives by interval length when comparing
+unequal patches. The solver charges each shared sample once against
+one RMS budget. Check the unsplit surface too, since a ripple may span
+two faces. On readback, verify the number of graded edges. Four loose
+faces could pass a face check without a single join being tested.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche.glb --network --out network
+```
+
+This uses the Carrera file above. Each 65 × 65 window supplies a 33 × 33
+training grid and 1,024 withheld cell centres. The comparison fits the
+four quadrants independently at 0.25 mm RMS each, then jointly at
+0.25 mm RMS overall. `network.json` reports peak gaps and normal angles at
+201 samples along each shared edge before sewing, errors on withheld
+points, and the median of ten warm fits in alternating order. STEP I/O,
+grading, sampling and rendering are outside those times. A separate
+36 × 36 check on the reopened shell grades all four joins at 36 samples
+each. The PNGs show reflections at a four-degree pitch.
+
+| Panel interior | Independent gap (mm) | Joint gap (mm) | Independent RMS (mm) | Joint RMS (mm) | Joint STEP |
+|---|---:|---:|---:|---:|---|
+| Roof | 0.553 | 0.000 | 0.191 | 0.216 | A+ |
+| Hood | 0.431 | 0.000 | 0.208 | 0.204 | A+ |
+| Windshield | 0.315 | 0.000 | 0.233 | 0.233 | A+ |
+| Rear glass | 0.541 | 0.000 | 0.180 | 0.205 | A+ |
+
+The joins run through the middle of each window. The largest withheld
+error was 0.983 mm on the roof. No grade here covers the joints between
+the glass and bodywork.
 
 ## Fairing a shallow panel from mesh vertices
 

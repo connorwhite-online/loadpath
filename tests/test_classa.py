@@ -127,6 +127,7 @@ def test_nonfinite_seam_cannot_pass():
     with patch.object(C, "local", invalid_rate), np.testing.assert_raises_regex(ValueError, "Non-finite G3 at edge"):
         C.check(shape, target="A+")
 
+
 def test_notch_at_a_knot_reads_the_local_side_of_the_join():
     """An L and its missing corner on z = max(x - 1/2, 0)^2.
     Only one of their two shared edges has a curvature break."""
