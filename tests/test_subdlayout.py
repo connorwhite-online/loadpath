@@ -163,6 +163,33 @@ def test_resurface_keeps_the_coarse_layout_only_when_it_holds_the_shape():
     assert out[0] is None and isinstance(out[-2], str), out
 
 
+def test_faces_fitted_to_the_source_follow_it_closer_than_the_fine_surface():
+    # the source is a sharper bump than the fine cage's limit surface carries; fitted to the source's own
+    # points the faces come closer to it than S is
+    import trimesh
+
+    from loadpath import fairfit
+
+    layout = _cube()
+    fine = _fine(layout)
+    H = subd.Hierarchy(subd.Cage(fine.V, fine.Q), 5)
+    truth = fairfit.limit_mesh(H, fine.V)
+    V = truth.vertices.copy()
+    r2 = V[:, 0] ** 2 + V[:, 1] ** 2
+    V[:, 2] += np.where(V[:, 2] > 5, 0.6 * np.exp(-r2 / 8.0), 0.0)
+    src = trimesh.Trimesh(V, truth.faces, process=False)
+    pts = trimesh.sample.sample_surface(src, 60000, seed=1)[0]
+    check = trimesh.sample.sample_surface(src, 20000, seed=2)[0]
+    S = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(fine.V, fine.Q), 4), fine.V)
+    on_s = trimesh.proximity.closest_point(S, check)[1]
+    surfaces, rep = sl.lay_on(fine, layout, 0.02, level=4, source=pts)
+    shape, free = subd.to_brep(surfaces)
+    assert free == 0 and rep["folded"] == 0
+    on_faces = trimesh.proximity.closest_point(sl.tessellate(surfaces, 120), check)[1]
+    assert np.percentile(on_faces, 99) < 0.5 * np.percentile(on_s, 99), (np.percentile(on_faces, 99),
+                                                                          np.percentile(on_s, 99))
+
+
 if __name__ == "__main__":
     import time
 

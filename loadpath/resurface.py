@@ -270,7 +270,7 @@ def _brep(cage, tolerance, g2=True, progress=None, mesh=None, families=None, lin
     return shape, int(len(b)), int(free), bool(BRepCheck_Analyzer(shape).IsValid()), q
 
 
-def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None):
+def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, mesh=None):
     """The box cage's rectangles on the fine cage's limit surface
     (subdlayout.lay_on), as (shape, faces, free, valid, quality) when it
     sews into a valid solid whose shape gate reads no worse than the limit
@@ -283,8 +283,17 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None):
 
     from . import subd
     from .subdlayout import LayoutError, lay_on, tessellate
+    src = None
+    if mesh is not None:
+        # fitted to the mesh's own points (one per facet of S at the level the layout reads it), not to
+        # S: S's comb (its span ripple) is not copied, and the crisp edges S rounds are read off the mesh
+        # (car: input p99 0.99 -> 0.28 mm at 57k -> 128k poles; 11.7k poles unrefined already 0.83). A
+        # point counts as missed only past S's own miss of it plus the tolerance. Drawn apart from the
+        # gate's samples (seed 1), so the gate reads points the fit did not see
+        import trimesh
+        src = trimesh.sample.sample_surface(mesh, 256 * len(cage.Q), seed=1)[0]
     try:
-        surfaces, rep = lay_on(cage, box, tolerance)
+        surfaces, rep = lay_on(cage, box, tolerance, source=src)
     except LayoutError as e:
         return None, None, None, None, f"refused: {e}", None
     shape, free = subd.to_brep(surfaces)
@@ -897,7 +906,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     else:
         coarse, read_on = None, None
         if layout and box is not None:
-            coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress)
+            coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress,
+                                  mesh=mesh)
         if coarse is not None and coarse[0] is not None:
             shape, faces, free, valid, q, read_on = coarse
         else:

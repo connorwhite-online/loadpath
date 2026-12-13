@@ -545,9 +545,12 @@ def _loop_uv(Vg, paths, smooth):
     return np.concatenate(ids), np.concatenate(uv)
 
 
-def _harmonic(P, Tr, bid, buv, N):
+def _harmonic(P, Tr, bid, buv, N, fix=None):
     """Tutte/harmonic map of a disk of triangles onto its boundary's
-    polygon: (vertices, uv, folded triangles)."""
+    polygon: (vertices, uv, folded triangles). `fix`: {0 or 1: (S vertex
+    ids, values)}, inner vertices whose u (0) or v (1) is held too (a line
+    of S laid on an iso-line of the map); each coordinate is its own
+    harmonic function, so the other stays free."""
     sp = _sp()
     from scipy.sparse.linalg import spsolve
     vs = np.unique(Tr)
@@ -575,8 +578,18 @@ def _harmonic(P, Tr, bid, buv, N):
     isb[bl] = True
     UV = np.zeros((n, 2))
     UV[bl] = buv
-    f = ~isb
-    UV[f] = spsolve(Lp[f][:, f].tocsc(), -(Lp[f][:, isb] @ UV[isb]))
+    for c in range(2):
+        held = isb.copy()
+        if fix and c in fix:
+            ids, val = fix[c]
+            li = loc[np.asarray(ids)]
+            ok_ = li >= 0
+            li, val = li[ok_], np.asarray(val, float)[ok_]
+            li_free = ~isb[li]
+            UV[li[li_free], c] = val[li_free]
+            held[li[li_free]] = True
+        f = ~held
+        UV[f, c] = spsolve(Lp[f][:, f].tocsc(), -(Lp[f][:, held] @ UV[held, c]))
     a = UV[t]
     ar = (a[:, 1, 0] - a[:, 0, 0]) * (a[:, 2, 1] - a[:, 0, 1]) - (a[:, 1, 1] - a[:, 0, 1]) * (a[:, 2, 0] - a[:, 0, 0])
     # |dX/du|, |dX/dv| on each triangle (X linear on it), area-averaged to the vertices
@@ -611,6 +624,19 @@ class _Surface:
         self.P, self.T, self.N = np.ascontiguousarray(P, float), np.ascontiguousarray(T, np.int64), N
         self.tree = igl.AABB()
         self.tree.init(self.P, self.T)
+
+    def barycentric(self, X):
+        """(triangle, barycentric weights, distance) of each point's closest point."""
+        X = np.ascontiguousarray(X, float)
+        d2, f, C = self.tree.squared_distance(self.P, self.T, X)
+        tri = self.P[self.T[f]]
+        v0, v1, v2 = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0], C - tri[:, 0]
+        d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+        d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+        den = np.maximum(d00 * d11 - d01 * d01, 1e-300)
+        b1 = (d11 * d20 - d01 * d21) / den
+        b2 = (d00 * d21 - d01 * d20) / den
+        return f, np.clip(np.stack([1 - b1 - b2, b1, b2], 1), 0, 1), np.sqrt(np.maximum(d2, 0))
 
     def project(self, X):
         X = np.ascontiguousarray(X, float)
@@ -654,6 +680,43 @@ def _straighten(chains, paths, node, P, surf, fixed, rounds=SMOOTHING):
             Y[mov] += 0.5 * (0.5 * (Y[pv] + Y[nv]) - Y[mov])
             Y[mov] = surf.project(Y[mov])[0]
     return {k: Y[p] for k, p in paths.items()}, mov, Y[mov]
+
+
+ALIGN = 0.2          # a line is laid on an iso-line when it strays across less than this share of its run along one
+
+
+def _aligned(P, vs, UV, lines, nu, nv, reach):
+    """Lines of S (polylines, mm) that cross a rectangle nearly along one
+    of its directions, held on the iso-line at their median: ({0 or 1:
+    (S vertex ids, values)}, (u knots, v knots)) for `_harmonic` and the
+    fit. A line counts where its points lie within `reach` of the region,
+    run at least one layout edge, and stray across by at most ALIGN of
+    their run; a loop (a wheel arch) does neither and is left."""
+    from scipy.spatial import cKDTree
+    tree = cKDTree(P[vs])
+    fix = {0: ([], []), 1: ([], [])}
+    knots = ([], [])
+    for pts in lines:
+        d, q = tree.query(np.asarray(pts, float))
+        q = np.unique(q[d < reach])
+        if len(q) < 3:
+            continue
+        uv = UV[q]
+        span = np.ptp(uv, axis=0)
+        for c in (1, 0):                    # c: the coordinate held (1: the line runs along u)
+            run, across = span[1 - c], span[c]
+            if run < 1.0 or across > ALIGN * run:
+                continue
+            val = float(np.median(uv[:, c]))
+            top = nv if c == 1 else nu
+            if not 0.05 < val < top - 0.05:
+                continue
+            fix[c][0].extend(vs[q].tolist())
+            fix[c][1].extend([val] * len(q))
+            knots[c].append(val)
+            break
+    fix = {c: (np.array(i, np.int64), np.array(v)) for c, (i, v) in fix.items() if i}
+    return fix, (knots[0], knots[1])
 
 
 def _arc(X):
@@ -730,7 +793,7 @@ def _fit_line(P, chain, smooth, node, tol, k0=None):
     return C, br, float(r.max())
 
 
-def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles=MAXPOLES):
+def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles=MAXPOLES, extra=((), ()), slack=None):
     """One B-spline over [0, nu] x [0, nv] through `sides` (bottom, right,
     top, left: (poles, breakpoints, (t0, +-1)) each, the line's curve and
     how the side's parameter runs on it), fitted inside to the samples X at
@@ -760,6 +823,8 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
         return x[(x > 1e-9) & (x < n - 1e-9)]
     bu = np.unique(np.r_[bu, side_knots(sides[0], nu), side_knots(sides[2], nu)])
     bv = np.unique(np.r_[bv, side_knots(sides[1], nv), side_knots(sides[3], nv)])
+    bu = np.unique(np.r_[bu, np.asarray(extra[0], float)])
+    bv = np.unique(np.r_[bv, np.asarray(extra[1], float)])
     for cu, cv in stars:
         f = 0.5 ** np.arange(1, GRADE + 1) / K0
         bu = np.unique(np.r_[bu, cu + f if cu == 0 else cu - f])
@@ -858,9 +923,17 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
             Cf[i + di, j + dj] = f if (creases[ka][i + di] or creases[kb][j + dj]) else f + Nm.T @ lam_
         C = solve(Cf, fix, A, D, lam).reshape(-1, 3)
         r = np.linalg.norm(A @ C - X, axis=1)
+        if slack is not None:
+            # samples of the source: the face is done once it reads them as well as S does at the
+            # percentile held (the fewest poles that keep the fine surface's accuracy); until then the
+            # knots are halved where it misses most and more than S does there
+            raw = r
+            r = np.maximum(raw - slack, 0.0)
+            reached = np.percentile(raw, STOP_Q) <= np.percentile(slack, STOP_Q)
         if log:
             log(f"  round {it}: {len(bu) - 1} x {len(bv) - 1} spans, p99 {np.percentile(r, 99):.3f} max {r.max():.3f} mm")
-        if np.percentile(r, STOP_Q) <= tol or mu * mv > maxpoles or it == ROUNDS - 1:
+        done = reached if slack is not None else np.percentile(r, STOP_Q) <= tol
+        if done or mu * mv > maxpoles or it == ROUNDS - 1:
             break
         # halve only spans with samples enough to hold the finer poles (a span the samples' spacing
         # wide has none to fit and folds)
@@ -877,11 +950,18 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
     return C.reshape(mu, mv, 3), bu, bv, r
 
 
-def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=None):
+def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=None, align=None, source=None):
     """The layout cage's rectangles as B-spline faces of the fine cage's
     limit surface: (surfaces, report), a surface ("nurbs", poles, u
     breakpoints, v breakpoints) as subd.to_brep takes it. Raises
-    LayoutError where the layout does not lay on the surface."""
+    LayoutError where the layout does not lay on the surface. `piece`:
+    also cut every rectangle along its own layout lines every `piece`
+    edges. `align`: polylines (mm) of S laid on iso-lines of the faces
+    they run along (`_aligned`). `source`: points of the source mesh the
+    faces are fitted to instead of S's own points, each carried to its
+    rectangle through S's closest triangle; a point counts as missed only
+    past S's own miss of it (so the tolerance is held against S's reading
+    of the source, and the knots go where S reads it better than the face)."""
     from scipy.spatial import cKDTree
 
     from . import subd
@@ -990,8 +1070,13 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
             continue
         li, ta, sg = where[(a, b)]
         P[p[1:-1]] = _curve_eval(fitted[li][0], fitted[li][1], ta + sg * _arc(smooth[(a, b)])[1:-1])
+    if source is not None:
+        # the source's own points, carried into each rectangle's parameters through S's closest triangle
+        # (barycentric over the map's corners): the faces then follow the source, not S's comb
+        src = np.asarray(source, float)
+        sf, sw, sd = surf.barycentric(src)
     surfaces, rep_faces = [], []
-    worst, pole_count, folds, dropped = 0.0, 0, 0, 0
+    worst, pole_count, folds, dropped, aligned_n = 0.0, 0, 0, 0, 0
     allr = []
     for ri, Vg in enumerate(grids):
         if _only is not None and ri not in _only:
@@ -999,12 +1084,35 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
         nu, nv = Vg.shape[0] - 1, Vg.shape[1] - 1
         bid, buv = _loop_uv(Vg, paths, smooth)
         vs, UV, fold, J, tl, orient = _harmonic(P, T[lab == owner[ri]], bid, buv, NS)
+        extra = ((), ())
+        if align:
+            fix, extra = _aligned(P, vs, UV, align, nu, nv, reach)
+            if fix:
+                got = _harmonic(P, T[lab == owner[ri]], bid, buv, NS, fix=fix)
+                if got[2] <= fold:
+                    vs, UV, fold, J, tl, orient = got
+                    aligned_n += len(extra[0]) + len(extra[1])
+                else:
+                    extra = ((), ())
         folds += fold
         # every triangle's centroid too (the map is linear on a triangle, so its parameters are exact; the
         # point is the facet's, within its chord of S): twice the samples where the map stretches S
-        X = np.concatenate([P[vs], P[vs][tl].mean(axis=1)])
-        UV = np.concatenate([UV, UV[tl].mean(axis=1)])
-        J = np.concatenate([J, J[tl].mean(axis=1)])
+        if source is not None:
+            loc = np.full(len(P), -1)
+            loc[vs] = np.arange(len(vs))
+            mine = np.flatnonzero(lab[sf] == owner[ri])
+            corner = loc[T[sf[mine]]]
+            mine, corner = mine[(corner >= 0).all(1)], corner[(corner >= 0).all(1)]
+            w = sw[mine][:, :, None]
+            X = src[mine]
+            slack = sd[mine]
+            UV = (w * UV[corner]).sum(1)
+            J = (w * J[corner]).sum(1)
+        else:
+            X = np.concatenate([P[vs], P[vs][tl].mean(axis=1)])
+            UV = np.concatenate([UV, UV[tl].mean(axis=1)])
+            J = np.concatenate([J, J[tl].mean(axis=1)])
+            slack = None
         # a sample on the outer side of its rectangle's side goes: where a line was straightened through a
         # layout vertex the path vertex moved up to 2 mm (car), and its ring of S triangles with it, so a
         # few samples there sit across the side they were mapped inside of
@@ -1017,6 +1125,8 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
         inside |= (dist < 1e-9) | (dist > reach)
         dropped += int((~inside).sum())
         X, UV, J = X[inside], UV[inside], J[inside]
+        if slack is not None:
+            slack = slack[inside]
 
         sides = []
         for run in ([Vg[i, 0] for i in range(nu + 1)], [Vg[nu, j] for j in range(nv + 1)],
@@ -1027,7 +1137,7 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
             li, t, sg = ws[0]
             sides.append((fitted[li][0], fitted[li][1], (float(t), sg), nfields[li]))
         stars_at = [(i, j) for i in (0, nu) for j in (0, nv) if layout.valence[Vg[i, j]] != 4]
-        C, bu, bv, r = _fit_rect(UV, X, J, nu, nv, sides, tolerance, orient, stars_at, log=log)
+        C, bu, bv, r = _fit_rect(UV, X, J, nu, nv, sides, tolerance, orient, stars_at, log=log, extra=extra, slack=slack)
         worst = max(worst, float(r.max()))
         allr.append(r)
         pole_count += C.shape[0] * C.shape[1]
@@ -1038,7 +1148,7 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
             f"max {r.max():.3f} mm to the fine surface")
     allr = np.concatenate(allr)
     rep = dict(faces=len(surfaces), layoutQuads=len(layout.Q), layoutStars=int((layout.valence != 4).sum()),
-               lines=len(chains), poles=pole_count, folded=folds, outside=dropped, lineMiss=worst_line,
+               lines=len(chains), aligned=aligned_n, poles=pole_count, folded=folds, outside=dropped, lineMiss=worst_line,
                toFine=dict(p99=float(np.percentile(allr, 99)), max=float(allr.max())),
                nodeOffset=dict(p50=float(np.median(dn)), max=float(dn.max())),
                seconds=dict(map=round(t_map - t0, 2), fit=round(time.time() - t_map, 2)), rectangles=rep_faces)
