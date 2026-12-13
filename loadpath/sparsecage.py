@@ -2006,9 +2006,19 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         if plane is not None:
             for f in tries:          # a hole the plane runs through closes at a nearby density
                 try:
-                    return subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True, seed=seed)
+                    c0, m0 = subd.mirrored_quad_cage(mesh, int(n * f), pp, pn, cancel=True, seed=seed)
                 except (ValueError, subd.CageTopologyError):
-                    pass
+                    continue
+                if topology is None or not _layout_rank(c0, topology, 0.0)[0]:
+                    return c0, m0
+                # the half-and-mirror lay bridged a handle: the plain lay is
+                # taken where it keeps them (a Flipper hull's 12 mm gap: lost
+                # mirrored, kept plain at 2000 quads), else the mirrored one
+                try:
+                    c1, _ = lay_one(n, seed, ())
+                except subd.CageTopologyError:
+                    return c0, m0
+                return (c1, None) if not _layout_rank(c1, topology, 0.0)[0] else (c0, m0)
         c0 = subd.quad_cage(mesh, n, seed=seed)
         try:
             V, Q, _, _ = simplify(c0.V, c0.Q)
@@ -2096,7 +2106,17 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         proposed = _layout_rank(c0, topology, e0)
         if rank is not None and rank <= proposed:
-            break                   # a denser lay that is no closer: keep the one before
+            if not rank[0]:
+                break               # a denser lay that is no closer: keep the one before
+            # Without the mesh's handles no error says how close: a lay that bridges
+            # a gap misses its walls by the gap (a Flipper hull filled to its one
+            # 12 mm gap: 2.3 mm at 57 quads, 8.1 at 133, genus 1 and within the
+            # noise only at ~2000). Denser, keeping the best so far, to the cap.
+            asked = n
+            if n >= cap // 4:
+                break
+            n = min(4 * n, cap // 4)
+            continue
         cage, mir, e, asked, rank = c0, m0, e0, n, proposed
         if e <= tol or n >= cap // 4:
             break
@@ -2127,6 +2147,9 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         if progress:
             progress(f"sparse cage (quad_cage route) {how} at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         if rank <= proposed:
+            if rank[0]:
+                asked = n           # handles still lost: denser yet (above), the best kept
+                continue
             break
         cage, mir, e, asked, rank = c0, m0, e0, n, proposed
         splits += how == "split"

@@ -477,6 +477,39 @@ class SealLost(ValueError):
             "(the gap that needs that ball), or pass seal=True (--seal) to fit this skin as it is.")
 
 
+def _fill_gaps(mesh, progress=None):
+    """The skin's handles narrower than the densest quad cage carries, filled (handles.py): None when
+    there are none (genus 0, or every handle wide enough), else {mesh (the filled skin), handles, F, lo,
+    pitch, width (the narrowest gap carried, mm), inside (callable: which points are in a gap)}."""
+    from . import handles as hd
+    from . import sparsecage
+
+    if not mesh.is_watertight or mesh.euler_number >= 2 * mesh.body_count:
+        return None
+    w = hd.carried_width(float(mesh.area), sparsecage.QUADS_DENSE)
+    hs, F, lo, pitch = hd.find(mesh.vertices, mesh.faces, w)
+    if not hs:
+        return None
+    filled, _ = hd.fill(F, lo, pitch, hs)
+    gap = np.zeros(F.shape, bool)
+    for h in hs:
+        gap[tuple(h["voxels"].T)] = True
+
+    def inside(X):
+        i = np.round((np.asarray(X, float) - lo) / pitch).astype(np.int64)
+        ok = ((i >= 0) & (i < gap.shape)).all(axis=1)
+        r = np.zeros(len(i), bool)
+        # a sample on a gap's wall sits within a node of the gap's nodes
+        from scipy import ndimage
+        g1 = ndimage.binary_dilation(gap)
+        r[ok] = g1[tuple(i[ok].T)]
+        return r
+    if progress:
+        progress(f"handles: {len(hs)} narrower than the {w:.2f} mm the densest cage carries "
+                 f"({', '.join(f'{h['width']:.1f}' for h in hs)} mm), filled for the cage")
+    return dict(mesh=canonical(filled), handles=hs, F=F, lo=lo, pitch=pitch, width=w, inside=inside)
+
+
 def canonical(mesh):
     """The same mesh with its vertices and faces in an order that depends
     on the geometry alone: vertices sorted by (x, y, z), each triangle
@@ -503,7 +536,7 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False, source=None):
+              body=False, source=None, fill_handles=False):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
@@ -543,7 +576,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     "parts": [{kind ("revolution": a wheel, a knob; else "part"), lo, hi (bounding box, mm), centre, axis,
     radius (mm, the ball), share (of the solid's volume), area (of the source's surface)}], and "body":
     {solid ("winding" | "seal"), parts, partsVolume, partsArea, closing (mm), genus, seconds}. Off by
-    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake)."""
+    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake).
+    `fill_handles`: the skin's handles narrower than the densest quad cage keeps open (handles.py) are
+    filled for the cage, their source samples left out of the gates, and cut back out of the solid;
+    "handles" reports {carried (mm), pitch, cut, filled: [{width, centre}]}, None when off or none."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -647,6 +683,21 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
     if sealed is not None and not g0["pass"] and seal is not True:
         raise SealLost(sealed)
+    # `fill_handles`: handles narrower than the densest cage carries filled for the cage and cut back
+    # from the solid (handles.py). Off by default: the cut's tool is the gap's voxel skin, one STEP face a
+    # facet (Flipper hull: 8028 faces, 843 s, shape gate passes at 3.0 mm where it failed at 12.2)
+    gaps = _fill_gaps(mesh, progress) if fill_handles else None
+    if gaps is not None:
+        t = time.time()
+        # the cage is laid on the skin with the gaps it cannot carry filled; the source's samples in
+        # them are the cut's to give back, not the cage's to reach (handles.py)
+        mesh = gaps.pop("mesh")
+        if not samples:
+            samples["X"], samples["buried"] = source_samples(source)
+        out_ = ~gaps["inside"](samples["X"])
+        samples["buried"] = 1.0 - (1.0 - float(samples["buried"])) * float(out_.mean())
+        samples["X"] = samples["X"][out_]
+        stage("handles", t)
 
     def laid_to():
         """How far the cage may miss the form, mm (the comment at the cage stage says why)."""
@@ -810,6 +861,15 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
         shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+        if gaps is not None and valid:
+            from . import handles as hd
+            # each filled gap cut back out, its tool reaching past the result's skin by what the result
+            # was measured to stand off the filled skin's source (the gate's p99) and a node
+            reach = float(gate["lostP99"]) + gaps["pitch"]
+            shape, gaps["cut"] = hd.cut(shape, hd.tools(gaps["F"], gaps["lo"], gaps["pitch"], gaps["handles"], reach),
+                                       progress)
+            if progress:
+                progress(f"handles: {gaps['cut']} of {len(gaps['handles'])} gaps cut back as trimmed holes")
     step = None
     if out:
         from .step import write_step
@@ -882,6 +942,9 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
         "body": bfound.get("body"), "parts": bfound.get("parts"),
+        "handles": None if gaps is None else dict(
+            carried=round(gaps["width"], 3), pitch=round(gaps["pitch"], 4), cut=gaps.get("cut", 0),
+            filled=[dict(width=round(h["width"], 3), centre=np.round(h["centre"], 2).tolist()) for h in gaps["handles"]]),
     }
 
 
