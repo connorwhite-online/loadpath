@@ -536,7 +536,9 @@ def face_metrics(shape, grid=12, size=None, info=None):
     Open and closed iso-curves. A wiggle is curvature that turns more often
     than the curve's shape makes it. An open iso-curve may have one bump and
     one dip (`EXTREMA_OPEN`, 2); a third extremum is a second bump on its
-    comb. A closed one has no ends to start or stop on: its extrema
+    comb, unless the curve is straight between them (two rounded corners
+    with a flat between: `_most_between_rests`; the count is then the
+    most on one stretch between such rests). A closed one has no ends to start or stop on: its extrema
     alternate round it, so they come in pairs, and every closed plane curve
     that is not a circle has at least four (the four-vertex theorem:
     Mukhopadhyaya 1909 for convex curves, Kneser 1912 for simple ones). An
@@ -629,9 +631,10 @@ def face_metrics(shape, grid=12, size=None, info=None):
                 if (kr.max() - kr.min()) * sr.sum() >= eps:
                     tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
                 lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                if (len(tn) - lim, len(tn)) > rep[:2]:
+                count = len(tn) if loop or len(tn) <= lim else _most_between_rests(kr, sr, tn, eps)
+                if (count - lim, count) > rep[:2]:
                     j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                    rep = (len(tn) - lim, len(tn), bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
+                    rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
                 kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
                 sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
                 amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
@@ -735,6 +738,32 @@ def _turns_closed(k, ds, eps):
     i0 = int(np.argmax(k))
     idx = (i0 + np.arange(3 * n + 1)) % n
     return sorted(int(idx[t]) for t in _turns(k[idx], ds[idx[:-1]], eps) if n <= t < 2 * n)
+
+
+def _most_between_rests(k, ds, turns, eps):
+    """The most turns an open iso-curve has on any stretch between rests.
+    A rest is a turn, with a turn either side, where the curve is
+    straight by the measure `_turns` itself uses: its curvature there
+    times the arclength to the nearer neighbouring turn is under eps (had
+    it been exactly zero, the walk would not have told the difference). A
+    section through two rounded corners with a flat between them (a
+    rounded box, a remote's top from side to side) has three turns, a
+    bump, the flat, a bump, and no wobble: its comb is two separate teeth
+    with nothing between, and the face cut at the flat is two faces with
+    one bump each. A ripple's dips are not straight (a sine over a flat
+    dips as far below zero as it rises above; a wobble on a round stays
+    curved), so it is cut nowhere and counted whole. Not told apart:
+    bumps that each return to straight (ribs on a flat) read as form."""
+    if not turns:
+        return 0
+    s = np.r_[0.0, np.cumsum(ds)][: len(k)]
+    most, run = 0, 0
+    for j, t in enumerate(turns):
+        if 0 < j < len(turns) - 1 and abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
+            most, run = max(most, run), 0
+        else:
+            run += 1
+    return max(most, run)
 
 
 def _significant_extrema(k, ds, eps):

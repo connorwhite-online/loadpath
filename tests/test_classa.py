@@ -134,6 +134,30 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
 
+def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
+    # a section that runs flat, round, flat, round, flat (a rounded box's top from side to side, G2 ramps):
+    # three curvature turns, no wobble. The same with a wobble on one round still fails, and so does a
+    # ripple over a flat (its dips go below the level of its ends)
+    s = np.linspace(0, 1, 2001)
+
+    def face(k):
+        th = np.cumsum(k) * (s[1] - s[0])
+        x, z = np.cumsum(np.cos(th)) * (s[1] - s[0]), -np.cumsum(np.sin(th)) * (s[1] - s[0])
+        pick = np.linspace(0, len(s) - 1, 90).astype(int)
+        return SU.Surface(np.array([[[x[i], y, z[i]] for y in np.linspace(0, 0.3, 5)] for i in pick])).face()
+    bump = lambda c, w: np.where(np.abs(s - c) < w, np.cos(0.5 * np.pi * (s - c) / w) ** 2, 0.0)   # noqa: E731
+    form = 6.0 * (bump(0.25, 0.12) + bump(0.75, 0.12))
+    m = C.face_metrics(face(form), 24, size=1.5)[0]
+    assert not m["wiggle"] and m["extrema"] <= 2, m
+    wide = (5.0 * (bump(0.35, 0.3) + bump(0.85, 0.1))
+            + np.where(np.abs(s - 0.35) < 0.15, 2.0 * np.sin(2 * np.pi * (s - 0.2) / 0.1), 0.0))
+    m = C.face_metrics(face(wide), 48, size=1.5)[0]
+    assert m["wiggle"] and m["extrema"] >= 3, m
+    k = np.array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.4, 1.0, 0.0])
+    ds = np.ones(len(k) - 1)
+    assert C._most_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == 3      # rests at 2 and 4; bump, dip, bump after
+
+
 def test_a_trimmed_face_is_graded_on_what_it_keeps():
     # the rippled surface again, but the face keeps only a strip a sixth of a wave wide: what was cut
     # away is not the face's to answer for (rectangles under star-point caps are trimmed like this)
@@ -257,7 +281,8 @@ def test_grade_names_the_place_and_excludes_creases():
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_a_trimmed_face_is_graded_on_what_it_keeps,
+         test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
+         test_a_trimmed_face_is_graded_on_what_it_keeps,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases]
 

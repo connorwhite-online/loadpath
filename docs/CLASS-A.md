@@ -63,7 +63,11 @@ curvature times the arclength between them is over 1 degree of turning),
 iso-curve whose ends meet within the G0 and G1 limits is `closed` and is
 allowed the four extrema closure forces, failing at six: by the four-vertex
 theorem every closed plane curve but a circle has at least four, so an
-elliptic section is not a ripple; each face reports its `extremaLimit`),
+elliptic section is not a ripple; an open iso-curve that is straight
+between two bumps, two rounded corners with a flat between, is counted
+stretch by stretch between such rests, so a rounded box's section is not a
+ripple either, while a flat that carries a crown of its own still is; each
+face reports its `extremaLimit`),
 `turn` (where: the middle extremum of the iso-curve with the most) and
 `singular` (an iso-curve whose speed collapses near a corner, a star point;
 those samples are left out of the comb numbers and the faces are counted).
