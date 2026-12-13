@@ -249,7 +249,7 @@ def _crossings(panels, steps):
     return np.unique(np.flatnonzero(keep)[crossing] // (steps*steps*2))
 
 
-def _fit(source, q, tags, tolerance, flat):
+def _fit(source, q, tags, tolerance, flat, crossings=None):
     """Local regularity cannot detect one web reaching across a slot to
     another. Revert those faces to their measured support on both banks,
     then refit neighbours sharing the changed edges."""
@@ -262,6 +262,12 @@ def _fit(source, q, tags, tolerance, flat):
     blocked = narrow.copy()
     around = q.face_adjacency
     blocked[around[narrow[around].any(1)]] = True
+    if crossings is not None:
+        # Use coordinates, not STEP indices. A reader may reorder the
+        # faces. Hold the one-ring on both banks of every crossing.
+        from .resurface import _nearest
+        affected = _nearest(q, crossings)[2]
+        blocked |= np.isin(q.faces, q.faces[affected]).any(axis=1)
     while True:
         poles = _edges(source, q, tolerance, blocked | flat)
         if poles is None:
@@ -309,7 +315,7 @@ def _solid(panels):
     return surfacing.sew_solid(faces, tol=subd.SEW), int(flat.sum())
 
 
-def recover(mesh, tolerance):
+def recover(mesh, tolerance, *, crossings=None):
     """A connected solid with through holes only. No hole filling or
     automatic union. Use when a conventional quad layout cannot close."""
     from . import subd
@@ -334,7 +340,7 @@ def recover(mesh, tolerance):
     support, normal, centre = seats
     offsets = np.einsum("ijk,ik->ij", q.triangles-centre[tags, None], normal[tags])
     flat = support[tags] & (np.abs(offsets).max(axis=1) <= tolerance)
-    fit = _fit(mesh, q, tags, tolerance, flat)
+    fit = _fit(mesh, q, tags, tolerance, flat, crossings)
     if fit is None:
         return None
     panels, paired, held = fit

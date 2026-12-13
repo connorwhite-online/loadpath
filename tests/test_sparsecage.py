@@ -555,6 +555,43 @@ def test_housing_layout_respects_an_opening_through_tapered_walls():
         assert resurface.deviation(a, b)["rms"] < .1
 
 
+def test_housing_rechecks_a_local_refit_and_never_publishes_crossed_walls():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from loadpath import productfit, selfx
+
+    m = trimesh.creation.annulus(2., 6., 2., sections=64)
+    m.vertices[:, :2] *= 1. + m.vertices[:, 2:] * .08
+    skin, crossings = productfit._skin, selfx.crossing_faces
+    reads = []
+
+    def read(*args):
+        surface = skin(*args)
+        reads.append(surface)
+        return surface
+
+    def check(v, f, ids):
+        # Simulate an alternate diagonal on STEP readback only. The
+        # panel layout and the second readback still use the real test.
+        if reads and v is reads[-1].vertices and (persistent or len(reads) == 1):
+            return np.array([0, 1])
+        return crossings(v, f, ids)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(sc, "QUADS_DENSE", 96), \
+            patch.object(productfit, "_skin", read), patch.object(selfx, "crossing_faces", check):
+        out = Path(tmp) / "part.step"
+        persistent = False
+        result = productfit.recover(m, out, .1, "A", True, None)
+        assert len(reads) == 2 and result["patches"]["crossingTrianglesRefitted"] == 2
+        assert result["shapeGate"]["pass"] and result["inspection"]["basis"] == "step"
+        previous = out.read_bytes()
+        reads.clear()
+        persistent = True
+        assert productfit.recover(m, out, .1, "A", True, None) is None
+        assert len(reads) == 2 and out.read_bytes() == previous
+
+
 if __name__ == "__main__":
     import time
 
