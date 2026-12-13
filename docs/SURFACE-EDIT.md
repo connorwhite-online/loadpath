@@ -136,8 +136,8 @@ integral also accounts for the width.
 `c3_widths="auto"` estimates the ratio of adjacent widths from the ratio of
 the RMS transverse speeds along their shared edges, taking all patches
 in each strip together. This recovers unequal affine subdivisions even
-on curved panels. Check the reported `c3Widths` (normalized per axis) when the two sides come from
-independent fits. Prefer G2 for nonlinear changes in parameter speed.
+on curved panels. Check the reported `c3Widths` (normalized per axis)
+when the two sides come from independent fits. Prefer G2 for nonlinear changes in parameter speed.
 A sampled normal reversal or collapse relative to the input stops a C3
 edit before export. This local check cannot rule out all self-intersections.
 
@@ -155,6 +155,36 @@ An absent or failing join makes `ok` false. The whole-part grade is in
 `gate`, with one entry per affected pair in `gate.touched`. Check the face interiors
 separately. Simple knots inside a cubic patch still give only C2 continuity.
 See the [Porsche comparison](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison).
+
+### Porsche repair across unequal patches
+
+Run this on the [Porsche GLB](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
+with the surface and render extras, trimesh 5 and DracoPy.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_repair porsche.glb --out repairs
+```
+
+Each 11 × 11 cubic fit has eight spans per axis. Exact knot insertion
+splits those into strips of 2, 3 and 3 spans in u and 3, 3 and 2 in v.
+This exposes twelve C2 joins per panel without adding noise. The file
+editor reads that STEP, matches all nine faces and reopens the result.
+Both matching modes pass A+ on all four crops at 64 edge samples and
+36 × 36 samples per face. Their movement differs substantially.
+
+| Widths | Peak movement (mm) | Peak normal component (mm) | Withheld RMS (mm) |
+|---|---:|---:|---:|
+| Original split | 0 | 0 | 0.222 |
+| Unit | 10.228 | 0.328 | 2.401 |
+| Auto | 0.125 | 0.111 | 0.227 |
+
+The first two columns use a 257 × 257 grid at corresponding parameters
+and the original unit normals. Much of the displacement with unit
+widths is tangential. The RMS compares corresponding 3D positions with
+the 3,200 withheld mesh samples across all four panel interiors. The
+auto edit reduced the worst join angle on the curvature comb from
+16.47° to below 0.0001°. The output contains twelve STEP files,
+`repair.png` and `repair.json`. Edit times include file I/O and checks.
 
 ## What it was checked against
 
