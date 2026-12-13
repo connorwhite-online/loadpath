@@ -1334,12 +1334,19 @@ def _harmonic_free(C, nu, nv, su, sv, free):
     return C
 
 
-def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=None, cap=None):
+def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=None, cap=None, mesh=None):
     """Least squares B-spline over the chart box with the thin-plate
     energy: span divided by `REFINE` from `span0` until the panel's own
     points (`own`) can be met to `tol` (RMS) or the span reaches
     `span_min`, then the largest fairness weight that keeps them within
-    `tol`. The weight runs from 1e-6 of the data's own scale (trace of R'R
+    `tol`; where even the finest span's least fair fit misses `tol`
+    (info["floor"], its RMS), within that RMS and the share of the noise
+    such a fit takes up, sqrt(floor^2 + tol^2 min(1, poles / points)) (a
+    least squares fit of p poles to n points leaves the noise's variance
+    times 1 - p/n: the rest is what no fit at that span follows). Held to
+    `tol` instead, a panel with 0.5 mm of noise against 0.05 was faired at
+    the floor for 0.008 mm less RMS (-1.82 with this). The weight runs
+    from 1e-6 of the data's own scale (trace of R'R
     over trace of the energy): four decades above the 1e-10 ridge
     surfacing._solve_sparse adds, so the thin plate, not the ridge, sets
     the poles where no data is (with 1e-9 the margin's poles ran to 30 m on
@@ -1355,39 +1362,80 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     root), None for all one. Each solve is timed into `rate` (a `_Rate`);
     with `until` (a time.time()), a finer span or a fairness step `rate`
     says would end past it is not started: the fit returns as it stands
-    (info["short"]). With `cap` (per row, inf where none), each capped
-    row's miss must also be within its cap (surfacing.fit_panel's
-    `max_deviation`, on scattered rows at chart places: fairing backs off,
-    then the span refines, until they are; info["capMiss"], the worst
-    over). Returns (_Fit, info)."""
+    (info["short"]). With `cap` (per row, inf where none), the capped
+    rows' misses must also be within their caps on all but the gate's
+    share of them (`resurface.SHAPE_SHARE`, as the gate and the reach
+    check judge; surfacing.fit_panel's `max_deviation` is a maximum, and
+    on the panel car one rim vertex a surface cannot follow held a theme
+    set's fit at the fairness floor): fairing backs off, then the span
+    refines, until they are, and where the finest span's least fair fit
+    leaves them over, fairing may not leave them further over (left at
+    its floor, a fit swung 44 mm off a coarse rim between its caps);
+    info["capMiss"], mm over at that share, and
+    where it is still over at the finest span or when the time ran out,
+    info["why"]. `mesh` (V, F, chart, keep, rim cap): the panel's mesh
+    between its vertices (`_mesh_rows`) as rows of weight one, inside it
+    every half span where no own row lies within half a span in the
+    chart, along a boundary edge over half a span long every quarter
+    span, those capped at `rim cap` plus the point's own error. Fitted to its vertices alone, a
+    span finer than their spacing was left to the thin plate between
+    them, and where the RMS was out of reach the fairness ended at its
+    floor: on a real car's mesh (the public Carrera, 0.23 mm tolerance)
+    surfaces held their loop vertices to 0.03-4 mm and swung 208-2762 mm
+    off the edges between them (now 0.09-7.7 mm; a 28-triangle underbody
+    whose boundary edges cross 66 deg folds, 31 mm: no fairness holds it,
+    and its caps say so). Inside, only where no vertex is: with every
+    point a row, tight bumpers' fits refined to a third of their span to
+    reach the noise and left their theme set. Along a sparse boundary,
+    every quarter span: at half, a 9 by 8 pole fit met its caps at the
+    two rows on each 300 mm edge and swung 100 mm between them (a cubic
+    turns within half a span); along every edge, the eval car's doors and
+    quarters read 8-18% higher on their shape gates (a quarter past its
+    limit). The RMS stays over the own rows.
+    Returns (_Fit, info)."""
     from scipy import sparse
+    from scipy.spatial import cKDTree
 
+    from .resurface import SHAPE_SHARE
     from .surfacing import _energy, _rowbasis, _solve_sparse
     lo, hi = box
     size = np.maximum(hi - lo, 1e-9)
-    Xw = X if weight is None else X * np.sqrt(weight)[:, None]
-    capped = None if cap is None else np.nonzero(np.isfinite(cap))[0]
-    capped = None if capped is None or not len(capped) else capped
-    t = (uv - lo) / size
+    base = (np.asarray(uv, float), np.asarray(X, float), np.asarray(own, bool),
+            np.ones(len(uv)) if weight is None else np.asarray(weight, float),
+            np.full(len(uv), np.inf) if cap is None else np.asarray(cap, float))
     span = float(span0)
     short = False
     while True:
+        uv, X, own, weight, cap = base
         nu, nv = _poles(box, span)
+        if mesh is not None:
+            Um, Xm, rim, err = _mesh_rows(mesh[0], mesh[1], mesh[2], 0.5 * span, mesh[3], 0.25 * span)
+            if len(Um):                 # on the rim all; inside, where no own row is within half a span
+                k = rim | (cKDTree(uv[own]).query(Um)[0] > 0.5 * span)
+                Um, Xm, rim, err = Um[k], Xm[k], rim[k], err[k]
+            uv, X, own = np.vstack([uv, Um]), np.vstack([X, Xm]), np.r_[own, np.zeros(len(Um), bool)]
+            weight = np.r_[weight, np.ones(len(Um))]
+            cap = np.r_[cap, np.where(rim, mesh[4] + err, np.inf)]
+        Xw = X * np.sqrt(weight)[:, None]
+        capped = np.nonzero(np.isfinite(cap))[0]
+        capped = capped if len(capped) else None
+        t = (uv - lo) / size
         R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
         Ro = R[np.nonzero(own)[0]]
         E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
-        Rw = R if weight is None else sparse.diags(np.sqrt(weight)) @ R
+        Rw = sparse.diags(np.sqrt(weight)) @ R
         lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300))
 
         Rc = None if capped is None else R[capped]
 
-        def solve(lg, Rw=Rw, E=E, Ro=Ro, Rc=Rc, lam0=lam0, P=nu * nv):
+        def solve(lg, Rw=Rw, Xw=Xw, E=E, Ro=Ro, Rc=Rc, lam0=lam0, P=nu * nv, X=X, own=own, cap=cap, capped=capped):
             t0 = time.time()
             C = _solve_sparse(Rw, Xw, (lam0 * 10.0 ** lg) * E)
             if rate is not None:
                 rate.record(P, time.time() - t0)
             rms = float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
-            over = -np.inf if Rc is None else float((np.linalg.norm(Rc @ C - X[capped], axis=1) - cap[capped]).max())
+            over = -np.inf if Rc is None else \
+                float(np.percentile(np.linalg.norm(Rc @ C - X[capped], axis=1) - cap[capped], 100.0 * (1.0 - SHAPE_SHARE)))
             return C, rms, over
 
         C, rms, over = solve(-6.0)
@@ -1397,9 +1445,12 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
                 continue
             short = True
         lo_g, hi_g = -6.0, 3.0
-        if rms <= tol and over <= 0 and _affords(rate, until, nu * nv):
+        bound = max(over, 0.0)          # caps out of reach: fairing may not leave them further past than this
+        floor = rms
+        aim = tol if rms <= tol else float(np.sqrt(rms * rms + tol * tol * min(1.0, nu * nv / max(int(own.sum()), 1))))
+        if _affords(rate, until, nu * nv):
             Ch, rh, oh = solve(hi_g)
-            if rh <= tol and oh <= 0:
+            if rh <= aim and oh <= bound:
                 C, rms, over, lo_g = Ch, rh, oh, hi_g
             else:
                 for _ in range(FAIR_STEPS):
@@ -1408,18 +1459,26 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
                         break
                     mid = 0.5 * (lo_g + hi_g)
                     Cm, rm, om = solve(mid)
-                    if rm <= tol and om <= 0:
+                    if rm <= aim and om <= bound:
                         lo_g, C, rms, over = mid, Cm, rm, om
                     else:
                         hi_g = mid
-        elif rms <= tol and over <= 0:
+        else:
             short = True
         free = np.asarray(abs(R).sum(0)).ravel() == 0
         C = _harmonic_free(np.array(C, float), nu, nv, float(size[0]), float(size[1]), free)
         fit = _Fit(C.reshape(nu, nv, 3), lo, size)
         info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+        if floor > tol:
+            info["floor"] = round(floor, 4)
         if capped is not None:
             info["capMiss"] = round(max(over, 0.0), 4)
+            if over > 0:
+                miss = np.linalg.norm(fit.eval(t[capped]) - X[capped], axis=1) - cap[capped]
+                info["why"] = (f"{int((miss > 0).sum())} of its {len(capped)} capped points (on its edge or its loops) lie "
+                               f"past their cap, more than the gate's share, {over:.2f} mm at that share and "
+                               f"{float(miss.max()):.2f} at most, "
+                               + ("when the time ran out" if short else f"at its finest span, {span:.3f} mm"))
         if short:
             info["short"] = True
         return fit, info
@@ -1667,36 +1726,144 @@ def _patch_chart(V, F, own):
     return uv, placed
 
 
-def _band_fit(p, uv, Yuv, Y, tol, span, span_min, keep=None, rate=None, until=None):
+def _band_fit(p, uv, Yuv, Y, tol, span, span_min, keep=None, rate=None, until=None, reach=None):
     """A panel's B-spline through its own vertices (those in `keep`: not
-    placed by `_unfold`) and its neighbours' points across the gaps (`Y`
+    placed by `_unfold`) and the mesh between them (`_fit`'s `mesh`), its
+    edge held within `reach` (default the gate's limit at `tol`), and its
+    neighbours' points across the gaps (`Y`
     at chart places `Yuv`), on a box a span past all of them; the span
     made finer (to `span_min`) where the panel's own vertices ask for it
     on this box. None if the time left (`until`, by `rate`) does not
     afford the fit at `span` (`_fit`'s first solve and fairness search)."""
+    from .resurface import shape_limit
+    reach = shape_limit() * tol if reach is None else reach
     box = (np.vstack([uv, Yuv]).min(0) - span, np.vstack([uv, Yuv]).max(0) + span) if len(Y) else \
         (uv.min(0) - span, uv.max(0) + span)
     if not _affords(rate, until, int(np.prod(_poles(box, span))), 2 + FAIR_STEPS):
         return None
     keep = np.ones(len(uv), bool) if keep is None else keep
-    uv, V = uv[keep], p.V[keep]
-    U = np.vstack([uv, Yuv]) if len(Y) else uv
-    X = np.vstack([V, Y]) if len(Y) else V
-    own = np.r_[np.ones(len(uv), bool), np.zeros(len(Y), bool)]
-    return _fit(U, X, own, tol, box, span, span_min, rate=rate, until=until)
+    rim = _rim(p.F, len(p.V))[keep]
+    U = np.vstack([uv[keep], Yuv]) if len(Y) else uv[keep]
+    X = np.vstack([p.V[keep], Y]) if len(Y) else p.V[keep]
+    own = np.r_[np.ones(int(keep.sum()), bool), np.zeros(len(Y), bool)]
+    cap = np.r_[np.where(rim, reach, np.inf), np.full(len(Y), np.inf)]
+    return _fit(U, X, own, tol, box, span, span_min, rate=rate, until=until, cap=cap, mesh=(p.V, p.F, uv, keep, reach))
 
 
-def _alone_span(p, tol, rate=None):
+def _rim(F, n):
+    """Which of n vertices lie on the boundary of F (an edge with one triangle)."""
+    F = np.asarray(F, np.int64)
+    E = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    E, c = np.unique(E, axis=0, return_counts=True)
+    out = np.zeros(n, bool)
+    out[E[c == 1].ravel()] = True
+    return out
+
+
+def _phong(P, N, b):
+    """Points of Phong tessellation (Boubekeur and Alexa 2008) at shape
+    factor 1/2: barycentric `b` (n, k) of the corners P (n, k, 3) with unit
+    normals N, the flat point less half the weighted offsets to its
+    projections on the corners' tangent planes. Along a chord of a circle
+    of radius R through half angle a the flat point lies 2 R a^2 s (1 - s)
+    inside (its sag), and this point on the circle to second order: at the
+    chord's middle 3/8 R a^4 inside, 3/16 of its lift times the corners'
+    widest normal angle squared, each point's own error estimate (within
+    10% to a 51 deg chord, 24% at 80 deg). Returns (points, errors)."""
+    p = np.einsum("nk,nkd->nd", b, P)
+    off = np.einsum("nkd,nkd->nk", p[:, None] - P, N)
+    lift = 0.5 * np.einsum("nk,nk,nkd->nd", b, off, N)
+    k = N.shape[1]
+    cos = np.min([np.einsum("nd,nd->n", N[:, i], N[:, j]) for i in range(k) for j in range(i + 1, k)], axis=0)
+    th = np.arccos(np.clip(cos, -1.0, 1.0))
+    return p - lift, 3.0 / 16.0 * np.linalg.norm(lift, axis=1) * th * th
+
+
+def _mesh_rows(V, F, uv, h, keep=None, hr=None):
+    """Points of the mesh between its vertices, where its chart is coarser
+    than `h` (chart mm): every `h` along each edge longer than that in the
+    chart (every `hr` along such a boundary edge), and inside each triangle of more
+    than h^2 there, as many as cells of h it holds (a Fibonacci lattice).
+    The chart is linear on a triangle, so each point's place in it is
+    exact. `_fit` asks for them at half its knot span, so every span the
+    panel covers holds a point. Triangles with a vertex not in `keep`
+    (placed, not charted) give none. Each point is lifted off its flat
+    facet onto the surface the facet's corners and their normals describe
+    (`_phong`): a chord lies its sag inside a curved sheet (0.27 mm at an
+    edge's midpoint on a sheet bent to 420 mm, 1.1 mm on a 60 mm boundary
+    step), and unlifted, those rows held the vertices off the noise and
+    theme sets missed. The normals are the facets' weighted by their
+    angles at the vertex (Thuermer and Wuethrich 1998): weighted by area,
+    the long slivers along a coarse boundary set them, and lifted points
+    lay up to 39 mm off a 700 mm cylinder (4.4 by angle). Returns (places
+    (n, 2), points (n, 3), on the boundary of F (n,), each point's own
+    error estimate (n,))."""
+    F = np.asarray(F, np.int64)
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    N = np.zeros((len(V), 3))
+    for c in range(3):
+        a, b = V[F[:, (c + 1) % 3]] - V[F[:, c]], V[F[:, (c + 2) % 3]] - V[F[:, c]]
+        ang = np.arccos(np.clip(np.einsum("nd,nd->n", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-300), -1, 1))
+        np.add.at(N, F[:, c], ang[:, None] * n)
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+    Eall = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
+    Eu, cnt = np.unique(Eall, axis=0, return_counts=True)
+    rim = {tuple(e) for e in Eu[cnt == 1].tolist()}
+    if keep is not None:
+        F = F[np.asarray(keep, bool)[F].all(1)]
+    F = F[np.isfinite(uv[F]).all((1, 2))]
+    U, X, B, S = [np.empty((0, 2))], [np.empty((0, 3))], [np.empty(0, bool)], [np.empty(0)]
+    if not len(F) or not h > 0:
+        return U[0], X[0], B[0], S[0]
+    E = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+    L = np.linalg.norm(uv[E[:, 1]] - uv[E[:, 0]], axis=1)
+    onrim = np.array([tuple(x) in rim for x in E.tolist()], bool)
+    m = np.where(L > h, np.ceil(L / np.where(onrim, h if hr is None else hr, h)) - 1, 0).astype(np.int64)
+    if (m > 0).any():
+        e = np.repeat(np.nonzero(m > 0)[0], m[m > 0])
+        j = np.arange(len(e)) - np.repeat(np.cumsum(m[m > 0]) - m[m > 0], m[m > 0]) + 1
+        s = (j / np.repeat(m[m > 0] + 1, m[m > 0]))[:, None]
+        x, err = _phong(V[E[e]], N[E[e]], np.hstack([1 - s, s]))
+        X.append(x)
+        S.append(err)
+        U.append((1 - s) * uv[E[e, 0]] + s * uv[E[e, 1]])
+        B.append(onrim[e])
+    e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
+    A = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0])
+    c = np.floor(A / h ** 2).astype(np.int64)
+    if (c > 0).any():
+        t = np.repeat(np.nonzero(c > 0)[0], c[c > 0])
+        k = np.arange(len(t)) - np.repeat(np.cumsum(c[c > 0]) - c[c > 0], c[c > 0])
+        n = np.repeat(c[c > 0], c[c > 0])
+        r1, r2 = np.mod((k + 0.5) * 0.6180339887498949, 1.0), (k + 0.5) / n
+        flip = r1 + r2 > 1.0
+        r1, r2 = np.where(flip, 1.0 - r1, r1), np.where(flip, 1.0 - r2, r2)
+        b = np.column_stack([1.0 - r1 - r2, r1, r2])
+        x, err = _phong(V[F[t]], N[F[t]], b)
+        X.append(x)
+        S.append(err)
+        U.append(np.einsum("nk,nkd->nd", b, uv[F[t]]))
+        B.append(np.zeros(len(t), bool))
+    return np.vstack(U), np.vstack(X), np.concatenate(B), np.concatenate(S)
+
+
+def _alone_span(p, tol, rate=None, reach=None):
     """The knot span a panel's own vertices need (`_fit` on its own chart,
-    `extra["uv"]`, solves timed into `rate`), its mean edge length, and the
-    fit itself with its info: (span, edge, _Fit, info)."""
+    `extra["uv"]`, with the mesh between them and its edge held within
+    `reach`, default the gate's limit at `tol`; solves timed into `rate`),
+    its mean edge length, and the fit itself with its info: (span, edge,
+    _Fit, info)."""
+    from .resurface import shape_limit
+    reach = shape_limit() * tol if reach is None else reach
     edge = float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1)))
     uv = p.extra["uv"]
     ext = np.ptp(uv, axis=0)
     span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge)))
     k = ~p.extra.get("made", np.zeros(len(uv), bool))
-    f, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0,
-                   edge, rate=rate)
+    cap = np.where(_rim(p.F, len(p.V))[k], reach, np.inf)
+    f, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0, edge,
+                   rate=rate, cap=cap, mesh=(p.V, p.F, uv, k, reach))
     info.pop("lam", None)
     return float(info["span"]), edge, f, info
 
@@ -1708,9 +1875,11 @@ def _carry(panels, B, members, tol, span, span_min, rate=None, until=None, rms=N
     one B-spline at `span` (finer to `span_min` if needed; to `rms`,
     default `tol`, which also stitches seams). A fit the time left
     (`until`, by `rate`) does not afford at `span` is not started. Returns
-    (group dict, None), or (None, why): ("chart", [the members the chart
+    (group dict, None), or (None, why), its members' edges held within the
+    gate's limit at `tol` (`_fit`'s `cap`): ("chart", [the members the chart
     lost, turned or overlapped a triangle of]: all if it failed), ("time", the poles the fit would have), or {member:
     RMS of its own vertices} when the fit missed."""
+    from .resurface import shape_limit
     V, F, off, nown, alias = _merge(panels, B, members, eps=tol)
     try:
         uv, placed = _patch_chart(V, F, nown)
@@ -1729,7 +1898,10 @@ def _carry(panels, B, members, tol, span, span_min, rate=None, until=None, rms=N
         return None, ("time", P)
     k = ~placed                                # a vertex `_unfold` placed is no evidence of the surface
     rms = tol if rms is None else rms
-    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), rms, box, span, span_min, rate=rate, until=until)
+    reach = shape_limit() * tol
+    cap = np.where(_rim(own, len(V))[k], reach, np.inf)
+    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), rms, box, span, span_min, rate=rate, until=until, cap=cap,
+                   mesh=(V, own, uv, k, reach))
     if info["rms"] > rms:
         miss = {}
         for n, m in enumerate(members):
@@ -1850,10 +2022,11 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
     panel on its own, why ("alone": "finer", "crease", "chart", "missed",
     "time", or "none" for a panel with no shut line) and `judged`: {"a |
     b": each of its lines' `_carries` miss, mm}."""
+    from .resurface import shape_limit
     n = len(panels)
     rms = tol if rms is None else float(rms)
     rate = rate if rate is not None else _Rate()
-    alone = spans or [_alone_span(p, rms, rate) for p in panels]
+    alone = spans or [_alone_span(p, rms, rate, reach=shape_limit() * tol) for p in panels]
     spans = np.array([a[0] for a in alone], float)
     edge = [a[1] for a in alone]
     own = [a[2] for a in alone]
@@ -1951,7 +2124,8 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
             Y.append(panels[j].V[ids[j][ok]])
             Yuv.append(uvp[rows[j]][ok])
         Y, Yuv = np.vstack(Y), np.vstack(Yuv)
-        r = _band_fit(panels[i], uvp[:m], Yuv, Y, rms, span, smin, keep=~placed[:m], rate=rate, until=until)
+        r = _band_fit(panels[i], uvp[:m], Yuv, Y, rms, span, smin, keep=~placed[:m], rate=rate, until=until,
+                      reach=shape_limit() * tol)
         if r is None or (r[1].get("short") and r[1]["rms"] > rms):     # cut short missing: its own fit stays
             g["info"]["noBand"] = "time"
             continue
@@ -2079,20 +2253,23 @@ def trim_loops(p, loops, fit, chart, step):
     return out
 
 
-def _held(p, loops, tol, span, edge, step, rate=None):
+def _held(p, loops, tol, span, edge, step, rate=None, reach=None):
     """A panel's own surface refitted to hold its trim loops, for a panel
-    whose trimmed face failed `trim_problem`: its own vertices and its
-    loops' points (`_loop_points`, each at its own place in the chart,
+    whose trimmed face failed `trim_problem`: its own vertices, the mesh
+    between them (`_fit`'s `mesh`) and its loops' points (`_loop_points`,
+    each at its own place in the chart,
     half a gap past the edge's: at the edge's, the vertex there and the
     centreline asked for two places at one parameter, and where the half
     gap was over a knot span the centreline lay past the domain), each
     held there within the reach check's allowance (`_fit`'s `cap`: half
-    the gap and the gate's limit; an RMS over the vertices alone let the
-    loop drift), the
+    the gap and `reach`, the gate's limit, default at `tol`: the run's
+    tolerance, which `_loop_miss` judges by; an RMS over the vertices
+    alone let the loop drift), its own edge within `reach`, the
     loops weighted to count as much as all its vertices together (the rim
     and the area have an equal say), from its own knot span. (_Fit, chart,
     info)."""
     from .resurface import shape_limit
+    reach = shape_limit() * tol if reach is None else reach
     uv = p.extra["uv"]
     k = ~p.extra.get("made", np.zeros(len(uv), bool))
     M = _chart_map(p.V, p.F, uv)
@@ -2101,9 +2278,10 @@ def _held(p, loops, tol, span, edge, step, rate=None):
     Sl = np.concatenate([q[2] for q in pts])
     nk, nl = int(k.sum()), len(Xl)
     U, X = np.vstack([uv[k], Ul]), np.vstack([p.V[k], Xl])
-    cap = np.r_[np.full(nk, np.inf), Sl + shape_limit() * tol]
+    cap = np.r_[np.where(_rim(p.F, len(p.V))[k], reach, np.inf), Sl + reach]
     f, info = _fit(U, X, np.r_[np.ones(nk, bool), np.zeros(nl, bool)], tol, (U.min(0) - span, U.max(0) + span), span,
-                   edge, rate=rate, weight=np.r_[np.ones(nk), np.full(nl, nk / nl)], cap=cap)
+                   edge, rate=rate, weight=np.r_[np.ones(nk), np.full(nl, nk / nl)], cap=cap,
+                   mesh=(p.V, p.F, uv, k, reach))
     info.pop("lam", None)
     return f, uv, info
 
@@ -2603,7 +2781,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
 
     from . import classa, subd
     from .classa import CLASSES, CREASE_DEG, KINK_DEG
-    from .resurface import _distance_gate, _nearest
+    from .resurface import _distance_gate, _nearest, shape_limit
 
     t0 = time.time()
     stages = {}
@@ -2644,7 +2822,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     for p in panels:                    # no one panel stops the run: one no surface fits is passed through
         clock.check("the panels' own fits")
         try:
-            spans.append(_alone_span(p, rms, rate))
+            spans.append(_alone_span(p, rms, rate, reach=shape_limit() * tol))
         except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
             demote(p, "unfitted", f"no surface fits it: {type(e).__name__}: {e}")
             spans.append(None)
@@ -2675,10 +2853,13 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         face, valid, why = _trimmed(fits[i], loops, tol, p)
         held = None
         if why or not valid:            # a surface of its own that holds the loops, before giving the panel up
+            fw = groups[of[i]]["info"].get("why")       # its surface missed its caps at the finest span
+            why = f"{why} (its surface: {fw})" if why and fw else why
             try:
-                f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate)
+                f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate, reach=shape_limit() * tol)
                 loops2 = trim_loops(p, B[i], f, chart, step)
                 face2, valid2, why2 = _trimmed(f, loops2, tol, p)
+                why2 = f"{why2} (its surface: {info['why']})" if why2 and info.get("why") else why2
             except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
                 f, face2, valid2, why2 = None, None, False, f"no surface holds them: {type(e).__name__}: {e}"
             if why2 or not valid2:
@@ -2698,6 +2879,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         faces.append(face)
         rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i],
                          **({"held": held} if held else {}),
+                         **({"fitWhy": groups[of[i]]["info"]["why"]} if "why" in groups[of[i]]["info"] else {}),
                          **({"relaxed": p.extra["relaxed"]} if p.extra.get("relaxed") else {}),
                          **({"chart": "embedded"} if p.extra.get("embedded") else {})))
     stage("trim", t)
