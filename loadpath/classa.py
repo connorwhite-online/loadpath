@@ -949,7 +949,7 @@ def thresholds(cls="A", size=1.0, scale_g0=True):
 
 
 def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
-          faces=True, limit=8):
+          faces=True, limit=8, refine_grid=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
     "A", or "none"), "target", "size", "worst": {metric: {"value", "limit",
@@ -957,7 +957,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     "counts", "creases", "thresholds", "seconds"}. See the module docstring
     for each limit and its source. `creases`: edge indices (as
     surfacequality.edge_continuity numbers them) that are meant to be sharp;
-    edges turning more than `crease_deg` are creases too."""
+    edges turning more than `crease_deg` are creases too. If `refine_grid`
+    exceeds `grid` and the first grade passes, return the grade on the
+    finer face grid. Both grids use the same edge samples and part size."""
     t0 = time.perf_counter()
     rows, info = edge_metrics(shape, samples)
     size = info["size"]
@@ -976,6 +978,10 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         if th["G3kink"] is not None:
             bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
         return th, bad
+
+    if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
+        fm = face_metrics(shape, refine_grid, size, info)
+        wig = [f for f in fm if f["wiggle"]]
 
     best = "none"
     for cls in _ORDER[::-1]:

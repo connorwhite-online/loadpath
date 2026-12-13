@@ -447,6 +447,22 @@ def test_ripple_on_the_shorter_arm_of_a_notched_face():
     m, = C.face_metrics(face, grid=48, size=1.5)
     assert m["wiggle"] and m["turn"][0] > 0.68 and m["turn"][1] > 0.01, m
 
+    # The normal grid misses this ripple. A finer comb must veto the
+    # pass and locate it exactly as an independent inspection would.
+    from unittest.mock import patch
+    assert C.check(face)["pass"]
+    dense = C.check(face, grid=36, detail=True)
+    assert not dense["pass"]
+    with patch.object(C, "edge_metrics", wraps=C.edge_metrics) as edges:
+        refined = C.check(face, refine_grid=36, detail=True)
+        edges.assert_called_once()
+    dense.pop("seconds")
+    refined.pop("seconds")
+    assert refined == dense
+    # A failure on the first grid stands even if a later grid differs.
+    first = C.check(face, grid=36, refine_grid=48)
+    assert first["worst"] == dense["worst"]
+
 
 def _tube(section, phase=0.0, n=64, length=30.0):
     """A periodic bicubic tube along z, its poles round section(theta) -> (k, 2), the seam at theta = phase."""
