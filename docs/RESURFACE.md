@@ -20,8 +20,8 @@ then builds a sparse surface that follows the mesh loosely:
 ## One visible panel of an assembly
 
 For a roof or hood with a second skin behind it, select a rectangle **inside**
-the panel. `panel-step` samples the first triangle on each ray and fits one
-open B-spline face. It keeps the source origin and axes, scaled to mm.
+the panel. `panel-step` samples the first triangle on each ray and fits an
+open B-spline skin. It keeps the source origin and axes, scaled to mm.
 The view is the axis you look **from**. Give the two remaining axis ranges
 in XYZ order, in mm. Use `--view=-z` for a view from below.
 
@@ -32,18 +32,37 @@ python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -440 4
 python bench/porsche_panels.py carrera.glb panel-results
 ```
 
-The 49 × 49 fitting rays set heights. The smallest tested control net that
-meets the p99 tolerance wins, with a penalty on third derivatives to reduce
-curvature variation. XY in the viewing plane stays linear. A separate set
-of 48 × 48 rays through cell centres checks the reopened STEP. A missed ray
-is an input error. A ray through a gap can still hit another part, so inspect
-the reported maximum too. Small features can fall between both sets of rays.
+The default `--grid 49` sets 49 × 49 fitting rays. The first fit uses the
+fewest tested poles that meet the p99 tolerance, penalizing third derivatives
+to reduce curvature variation. Coordinates in the viewing plane stay linear.
+If that fit misses the tolerance or ripples, a second solver smooths quintic
+splines inside a height band (`fit.method = band`). It penalizes excursions
+outside the band and estimates how much tolerance to reserve for interpolation
+from the fitting grid's second differences. Both paths leave the 48 × 48
+cell centres out of the fit, then use them to check the reopened STEP.
+A missed ray is an input error. A ray through a gap can hit another part.
+Inspect `validation.max` and `validation.maxAt` (source XYZ in mm) too.
+Small features can fall between both sets of rays.
 
-Exit 0 requires the fit and readback p99 errors to meet the tolerance and
-the reopened face to pass the Class A check at grids 12 and 36. Exit 1
-keeps a failed candidate for inspection. Exit 2 reports an input or export
-error. This checks face fairness only. The four edges are open and there
-are no joins to grade for G1 or G2. Use `resurface` for a closed body.
+The default output is one face. To make four joined faces, place two seams
+at fixed coordinates in the scaled source frame. Each seam runs the full
+width of the window. Use `--seam` again for additional cuts.
+
+```sh
+python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -565 535 295 730 --seam x -15 --seam z 512.5 --tolerance 0.5 --out windshield.step
+python bench/porsche_panels.py carrera.glb joined-results --joined
+```
+
+One simultaneous fit shares derivatives through order three at the specified
+knots. The solver checks the uncut surface (`wholePanel`) before separating
+and sewing the faces. This catches a ripple that spans several faces.
+After STEP import, every internal edge must be present and graded, even
+if it bends enough to look like a deliberate crease. The outside rim stays
+open. Use `resurface` for a closed body.
+
+Exit 0 requires both p99 checks and Class A at grids 12 and 36, including
+the whole-panel check for joined faces. Exit 1 keeps a failed candidate for
+inspection. Exit 2 reports an input or export error.
 
 ### PlayCanvas Carrera 4S
 
@@ -59,6 +78,21 @@ on the 2,304 withheld samples, with a 0.5 mm p99 limit.
 | roof (−440…410, −680…80) | 5 × 5 | 0.155 | 0.394 | 0.480 | 1 | 0.61 | pass |
 | hood (−365…335, 1020…1850) | 6 × 5 | 0.065 | 0.163 | 0.240 | 1 | 0.58 | pass |
 | hood into wipers (−365…335, 920…1850) | 21 × 21 | 1.801 | 8.682 | 24.368 | 7 | 0.72 | fail |
+
+The `--joined` benchmark puts two seams through each window's centre.
+It repeats the fit three times, then checks the STEP against 50,000
+seeded random rays per window cast on the full GLB. This extra check
+(`audit.json`) requires A+ at a 72 × 72 grid with 72 samples on each of
+four internal joins. The windows are separate open skins. There is no
+continuity claim across body gaps, glass edges or trim.
+
+| +Y window in mm (X, Z) | poles before splitting | p99 at cell centres (mm) | random p99 (mm) | random max (mm) | result |
+|---|---:|---:|---:|---:|---|
+| roof (−470…440, −700…95) | 6 × 6 | 0.406 | 0.424 | 1.244 | pass |
+| hood (−470…440, 980…1850) | 6 × 7 | 0.346 | 0.357 | 2.973 | pass |
+| windshield (−565…535, 295…730) | 13 × 21 | 0.474 | 0.457 | 0.697 | pass |
+| rear glass (−460…430, −1490…−940) | 7 × 7 | 0.453 | 0.455 | 0.585 | pass |
+| hood into wipers (−365…335, 920…1850) | 7 × 8 | 14.977 | 14.906 | 22.034 | fail |
 
 ## From a concept silhouette
 

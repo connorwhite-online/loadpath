@@ -75,6 +75,80 @@ def test_panel_fit_anisotropic_crown_and_unresolved_ripple():
     assert not bad["pass"]
 
 
+def test_panel_joins_track_the_requested_axes_on_readback():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import classa, step
+    from loadpath.panel import panel_step
+
+    sheet = trimesh.creation.box([12, 2, 14])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "joined.step"
+        args = dict(window=(-5, 5, -6, 6), tolerance=.001, grid=17)
+        for view in ("+y", "-y"):
+            r = panel_step(sheet, path, view=view, seams=[("z", 3), ("x", -1), ("z", -2)], **args)
+            assert r["ok"] and r["wholePanel"]["pass"] and r["validation"]["max"] < 1e-6
+            counts = r["quality"]["counts"]
+            assert counts["faces"] == 6 and counts["graded"] == 7 and counts["openEdges"] == 10
+            rows, _ = classa.edge_metrics(step.read_step(str(path)))
+            assert sum(np.allclose(e["points"][:, 0], -1) for e in rows) == 3
+            for z in (3, -2):
+                assert sum(np.allclose(e["points"][:, 2], z) for e in rows) == 2
+        for seams in [[("x", -5)], [("y", 0)], [("z", 1), ("z", 1)], [("z", 5.99)]]:
+            with np.testing.assert_raises(ValueError):
+                panel_step(sheet, path, view="+y", seams=seams, **args)
+
+
+def test_split_cannot_hide_a_whole_panel_wiggle():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # The quartic has three extrema. Each half sees only one.
+    def heights(mesh, xy):
+        x, y = xy.T
+        return .4*(x**4 - 2*x**2) + .1*y**2
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        r = panel.panel_step(trimesh.creation.box([4, 4, 2]), Path(folder) / "ripple.step",
+                             view="+z", window=(-1.4, 1.4, -1, 1), tolerance=.0001, seams=[("x", 0)])
+    assert r["quality"]["pass"] and r["validation"]["pass"]
+    assert not r["ok"] and r["wholePanel"]["counts"]["wiggleFaces"] == 1
+
+
+def test_panel_fairing_recovers_a_crown_inside_the_error_band():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # Independent analytic heights on the fit and staggered grids.
+    def heights(mesh, xy):
+        x, y = xy.T
+        return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        r = panel.panel_step(trimesh.creation.box([120, 80, 50]), Path(folder) / "crown.step",
+                             view="+z", window=(-50, 50, -35, 35), grid=25, tolerance=.1,
+                             seams=[("x", 0), ("y", 0)])
+    assert r["ok"] and r["fit"]["method"] == "band", r
+    assert r["quality"]["counts"]["graded"] == 4 and r["validation"]["p99"] <= .1
+    assert r["quality"]["worst"]["G3"]["value"] < 1e-8
+
+
+def test_panel_fold_cannot_be_exempted_as_a_crease():
+    from loadpath import panel, surfacing as sf
+
+    faces = [sf.Surface([[(x, y, .2*max(x, 0)) for y in range(4)]
+                         for x in range(start, start + 4)]) for start in (-3, 0)]
+    q = panel._grade(sf.sew(faces), ([-3, 0, 3], [0, 3]))
+    assert not q["pass"] and q["counts"]["graded"] == 1 and q["counts"]["fail"]["G1"] == 1
+
+
 def _mouse():
     if not _RUN:
         m, info = g.generate("mouse", "typical", 0, 1.0)

@@ -13,14 +13,17 @@ import numpy as np
 
 from loadpath import classa, step
 from loadpath.__main__ import _surface_stdout
-from loadpath.panel import panel_step
+from loadpath.panel import _layout, _PanelMap, panel_step
 
 WINDOWS = {"roof": (-440, 410, -680, 80), "hood": (-365, 335, 1020, 1850),
            "hood-wipers": (-365, 335, 920, 1850)}
+JOINED = {"roof": (-470, 440, -700, 95), "hood": (-470, 440, 980, 1850),
+          "windshield": (-565, 535, 295, 730), "rear": (-460, 430, -1490, -940),
+          "hood-wipers": WINDOWS["hood-wipers"]}
 SHA256 = "84d4d99f2b36d5b191e91dbd28d96669b5ea94810ca3a336714fe18db4beb0fa"
 
 
-def zebra(mesh, path, window):
+def zebra(mesh, path, window, panel):
     """Left: first-hit triangle normals. Right: analytic STEP normals.
     Same +Y orthographic camera, diagonal strip lights, 7.5 degree pitch.
     """
@@ -31,8 +34,6 @@ def zebra(mesh, path, window):
         angle = np.arctan2(2*y*(.8*x + .6*z), 2*y*y - 1)
         return np.where(np.sin(48*angle + .5) > 0, 240, 20).astype(np.uint8)
 
-    face = classa._topology(step.read_step(str(path)))[0][0]
-    surface = classa._face_eval(face)
     x0, x1, z0, z1 = window
     # One pixel per millimetre. The panel's U follows Z and V follows X.
     w, h = x1 - x0, z1 - z0
@@ -45,11 +46,27 @@ def zebra(mesh, path, window):
         ids = mesh.ray.intersects_first(origin, np.broadcast_to([0., -1., 0.], origin.shape))
         if (ids < 0).any():
             raise ValueError("missing source rays")
-        D = surface.derivs(uv)
-        n = np.cross(D[1, 0], D[0, 1])
-        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        _, n = panel.evaluate(origin @ panel.frame[:2].T)
         rows.append(np.hstack([stripes(a).reshape(-1, w) for a in (mesh.face_normals[ids], n)]))
     Image.fromarray(np.vstack(rows)).save(path.with_suffix(".png"))
+
+
+def audit(mesh, shape, panel, tolerance):
+    """Off-grid rays and doubled comb density, separate from fitting and timings."""
+    xy = np.random.default_rng(5731).uniform([a[0] for a in panel.lines], [a[-1] for a in panel.lines],
+                                            size=(50_000, 2))
+    # Cast on the full assembly independently of panel_step's triangle rejection.
+    origins = np.column_stack((xy[:, 1], np.full(len(xy), mesh.bounds[1, 1] + mesh.scale), xy[:, 0]))
+    hit, ids, _ = mesh.ray.intersects_location(origins, np.broadcast_to([0., -1., 0.], origins.shape),
+                                               multiple_hits=False)
+    if len(ids) != len(xy):
+        raise ValueError("missing validation rays")
+    heights = np.empty(len(ids))
+    heights[ids] = hit[:, 1]
+    validation = panel.deviation(xy, heights, tolerance)
+    grade = classa.check(shape, target="A+", crease_deg=180., grid=72, samples=72)
+    return dict(validation=validation, quality=grade,
+                ok=validation["pass"] and grade["pass"] and grade["counts"]["graded"] == 4)
 
 
 def main():
@@ -58,31 +75,45 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--joined", action="store_true", help="wider panels and glass, each with four graded joins")
     args = p.parse_args()
+    windows = JOINED if args.joined else WINDOWS
     if hashlib.sha256(args.source.read_bytes()).hexdigest() != SHA256:
         p.error("expected the PlayCanvas Carrera GLB linked in docs/RESURFACE.md")
     args.out.mkdir(parents=True, exist_ok=True)
 
     def run(name):
+        a, b, c, d = windows[name]
+        seams = [("x", (a+b)/2), ("z", (c+d)/2)] if args.joined else []
         with _surface_stdout():
             return panel_step(args.source, args.out / (name + ".step"), view="+y", scale=1000,
-                              window=WINDOWS[name], tolerance=.5)
+                              window=windows[name], tolerance=.5, seams=seams)
 
     run("roof")  # warm imports, kernel and file cache
-    results = {name: [] for name in WINDOWS}
+    results = {name: [] for name in windows}
     for _ in range(3):
-        for name in WINDOWS:
+        for name in windows:
             results[name].append(run(name))
     (args.out / "porsche-benchmark.json").write_text(json.dumps(results, indent=2, default=float))
     mesh = trimesh.load(args.source, force="mesh", process=False, skip_materials=True)
     mesh.apply_scale(1000)
+    audits = {}
     for name, runs in results.items():
         r = runs[0]
         print(name, "pass" if r["ok"] else "fail", r["fit"]["poles"], r["validation"],
+              "graded joins", r["quality"]["counts"]["graded"],
               "median seconds", round(median(t["seconds"] for t in runs), 3))
+        path = args.out / (name + ".step")
+        shape = step.read_step(str(path))
+        panel = _PanelMap(shape, *_layout("+y", windows[name], r.get("seams", [])))
+        if args.joined:
+            audits[name] = audit(mesh, shape, panel, r["tolerance"])
         if name != "hood-wipers":
-            zebra(mesh, args.out / (name + ".step"), WINDOWS[name])
-    return int(any(r["ok"] != (name != "hood-wipers") for name, runs in results.items() for r in runs))
+            zebra(mesh, path, windows[name], panel)
+    if audits:
+        (args.out / "audit.json").write_text(json.dumps(audits, indent=2, default=float))
+    return int(any(r["ok"] != (name != "hood-wipers")
+                   for name, runs in results.items() for r in runs + ([audits[name]] if audits else [])))
 
 
 if __name__ == "__main__":

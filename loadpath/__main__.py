@@ -1010,11 +1010,14 @@ def main(argv=None):
                                                  "surface's own curvature ripple over one cage edge turns less "
                                                  "than this (1 is what surface-check counts as a wiggle; more "
                                                  "faces and time)")
-    pn = sub.add_parser("panel-step", help="fit a visible rectangular skin of an assembly as one open B-spline face")
+    pn = sub.add_parser("panel-step", help="fit a visible panel as one or more smoothly joined B-spline faces")
     pn.add_argument("source", help="mesh file in its original world axes")
     pn.add_argument("--view", required=True, help="look from a signed axis, e.g. +y or --view=-z")
     pn.add_argument("--window", type=float, nargs=4, required=True, metavar=("MIN1", "MAX1", "MIN2", "MAX2"),
                     help="mm bounds on remaining axes in XYZ order, e.g. X and Z for +y")
+    pn.add_argument("--grid", type=int, default=49, help="fitting rays per axis (default 49)")
+    pn.add_argument("--seam", action="append", default=[], nargs=2, metavar=("AXIS", "MM"),
+                    help="join patches along a fixed coordinate, e.g. --seam x 0 (repeatable)")
     pn.add_argument("--scale", type=float, default=1., help="mm per source unit (1000 for GLB in metres)")
     pn.add_argument("--tolerance", type=float, required=True, help="maximum p99 height error in mm")
     pn.add_argument("--out", required=True, help="output STEP file")
@@ -2699,7 +2702,7 @@ def _panel_step(args):
     try:
         with _surface_stdout():
             report = panel_step(args.source, args.out, view=args.view, window=args.window,
-                                tolerance=args.tolerance, scale=args.scale)
+                                tolerance=args.tolerance, scale=args.scale, seams=args.seam, grid=args.grid)
     except (ValueError, RuntimeError, OSError) as e:
         print(json.dumps(dict(ok=False, error=str(e))))
         return 2
