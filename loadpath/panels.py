@@ -59,13 +59,22 @@ lamps and mirrors left as parts of their own.
    cubic B-spline whenever one carries them: their meshes merged with a
    strip of triangles across every gap between them (`_merge`), charted
    as one (libigl LSCM, scaled to mm), and fitted to all their vertices
-   within the tolerance (`_carry`). A connected set is tried whole first;
-   if no one surface carries it, panels are merged a shut line at a time,
-   longest first, while the merged surface still does. A surface is
-   refused when the chart turns a triangle over or the fit misses the
-   tolerance at half the vertex spacing. Knot span: the coarsest that
-   meets the tolerance on each panel alone, the finest of those taken
-   for the set; fairness (thin plate) the largest that keeps the RMS to
+   within the tolerance (`_carry`). Groups are judged before any is
+   solved: a shut line joins its panels unless one surface would turn
+   across it by more than a design crease (classa.CREASE_DEG), judged
+   from the two panels' own fits (`_turn`: the angle between their
+   normals plus the angle of the step over the gap, median along the
+   line); a panel leaves its set while the set's surface would need over
+   REFINE^2 the poles its panels need alone (`_by_span`: a trim bit does
+   not set a body's knots). Each group is fitted once; one whose chart
+   turns a panel's triangles over, or whose fit misses some panels, loses
+   them and the rest are fitted again. With a deadline each fit is priced
+   before it is solved (`_Rate`, from the run's own timed solves) against
+   its share of the time left (by area, of 1 / (1 + AFTER_FIT) of it),
+   and a group over its share loses its finest panels until it fits.
+   Knot span: the coarsest that meets the tolerance on each panel alone,
+   the finest of those taken for the group, refined by at most one step;
+   fairness (thin plate) the largest that keeps the RMS to
    the vertices within the tolerance (Morozov's discrepancy principle: as
    fair as the measurement allows). A gap is bridged only where its two
    edges are a shut line: up to its measured width. A seam is stitched,
@@ -75,8 +84,9 @@ lamps and mirrors left as parts of their own.
    pieces keep their own surfaces). A panel left on a
    surface of its own is fitted with its neighbours' vertices within two
    knot spans of each shut line (a cubic's reach), charted with it across
-   the bridged gaps (`_patch`), so its surface carries on into theirs;
-   never across a seam (a crease stays sharp).
+   the bridged gaps (`_patch`), so its surface carries on into theirs
+   (when its share of a deadline affords it); never across a seam (a
+   crease stays sharp).
 5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
    each gap pair) where a neighbour is, at the panel's own edge where none
    is (an arch, the sill, the glass opening). One open face per panel, one
@@ -1118,51 +1128,108 @@ class _Fit:
         return t
 
 
-def _fit(uv, X, own, tol, box, span0, span_min):
+REFINE = 1.5            # a knot span refined is divided by this (`_fit`)
+FAIR_STEPS = 8          # bisections of the fairness weight's decade (-6 to 3): to 0.04 of a decade (`_fit`)
+AFTER_FIT = 1.6         # the stages after the theme surfaces (trim, mesh, gates, grades, write) took 1.6 x their
+                        # time on the panel car (17.0 against 10.95 s at 0fb90ef): of a deadline's time left, the
+                        # theme surfaces get 1 / (1 + AFTER_FIT)
+
+
+def _poles(box, span):
+    """(nu, nv) of a cubic B-spline over a chart box (lo, hi) at a knot span."""
+    return tuple(int(np.ceil(s / span)) + 3 for s in np.maximum(np.asarray(box[1]) - np.asarray(box[0]), 1e-9))
+
+
+class _Rate:
+    """Seconds one spline solve (`surfacing._solve_sparse`) takes by its
+    pole count, from the solves this run has timed: the largest so far,
+    scaled by the square of the pole ratio above it (SuperLU's fill on a
+    grid of poles is at most the band, three times the grid's shorter
+    side, per row: P x band^2, P^2 on a square grid; 1.7 was measured
+    between 6,400 and 78,400 poles, so the square errs long) and in
+    proportion below it."""
+
+    def __init__(self):
+        self.P, self.t = 0, 0.0
+
+    def record(self, P, seconds):
+        if P > self.P or (P == self.P and seconds > self.t):
+            self.P, self.t = int(P), float(seconds)
+
+    def predict(self, P, solves=1):
+        if not self.P:
+            return 0.0
+        r = P / self.P
+        return solves * self.t * (r * r if r > 1.0 else r)
+
+
+def _affords(rate, until, P, solves=1):
+    """Whether `solves` solves of P poles end before `until` (no deadline: always)."""
+    return until is None or rate is None or time.time() + rate.predict(P, solves) <= until
+
+
+def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None):
     """Least squares B-spline over the chart box with the thin-plate
-    energy: span halved from `span0` until the panel's own points (`own`)
-    can be met to `tol` (RMS) or the span reaches `span_min`, then the
-    largest fairness weight that keeps them within `tol`. The weight runs
-    from 1e-6 of the data's own scale (trace of R'R over trace of the
-    energy): four decades above the 1e-10 ridge surfacing._solve_sparse
-    adds, so the thin plate, not the ridge, sets the poles where no data
-    is (with 1e-9 the margin's poles ran to 30 m on a door). Returns
-    (_Fit, info)."""
+    energy: span divided by `REFINE` from `span0` until the panel's own
+    points (`own`) can be met to `tol` (RMS) or the span reaches
+    `span_min`, then the largest fairness weight that keeps them within
+    `tol`. The weight runs from 1e-6 of the data's own scale (trace of R'R
+    over trace of the energy): four decades above the 1e-10 ridge
+    surfacing._solve_sparse adds, so the thin plate, not the ridge, sets
+    the poles where no data is (with 1e-9 the margin's poles ran to 30 m on
+    a door). Each solve is timed into `rate` (a `_Rate`); with `until` (a
+    time.time()), a finer span or a fairness step `rate` says would end
+    past it is not started: the fit returns as it stands (info["short"]).
+    Returns (_Fit, info)."""
     from .surfacing import _energy, _rowbasis, _solve_sparse
     lo, hi = box
     size = np.maximum(hi - lo, 1e-9)
     t = (uv - lo) / size
     span = float(span0)
+    short = False
     while True:
-        nu, nv = (int(np.ceil(s / span)) + 3 for s in size)
+        nu, nv = _poles(box, span)
         R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
         E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
         lam0 = float((R.multiply(R)).sum() / max(E.diagonal().sum(), 1e-300))
         Ro = R[np.nonzero(own)[0]]
 
-        def solve(lg, R=R, E=E, Ro=Ro, lam0=lam0):
+        def solve(lg, R=R, E=E, Ro=Ro, lam0=lam0, P=nu * nv):
+            t0 = time.time()
             C = _solve_sparse(R, X, (lam0 * 10.0 ** lg) * E)
+            if rate is not None:
+                rate.record(P, time.time() - t0)
             return C, float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
 
         C, rms = solve(-6.0)
-        if rms > tol and span / 1.5 >= span_min:
-            span /= 1.5
-            continue
+        if rms > tol and span / REFINE >= span_min:
+            if _affords(rate, until, int(np.prod(_poles(box, span / REFINE)))):
+                span /= REFINE
+                continue
+            short = True
         lo_g, hi_g = -6.0, 3.0
-        if rms <= tol:
+        if rms <= tol and _affords(rate, until, nu * nv):
             Ch, rh = solve(hi_g)
             if rh <= tol:
                 C, rms, lo_g = Ch, rh, hi_g
             else:
-                for _ in range(8):                      # to 0.04 of a decade
+                for _ in range(FAIR_STEPS):
+                    if not _affords(rate, until, nu * nv):
+                        short = True
+                        break
                     mid = 0.5 * (lo_g + hi_g)
                     Cm, rm = solve(mid)
                     if rm <= tol:
                         lo_g, C, rms = mid, Cm, rm
                     else:
                         hi_g = mid
+        elif rms <= tol:
+            short = True
         fit = _Fit(np.asarray(C).reshape(nu, nv, 3), lo, size)
-        return fit, dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+        info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+        if short:
+            info["short"] = True
+        return fit, info
 
 
 def _runs(mask):
@@ -1407,134 +1474,255 @@ def _patch_chart(V, F, own):
     return uv, placed
 
 
-def _band_fit(p, uv, Yuv, Y, tol, span, span_min, keep=None):
+def _band_fit(p, uv, Yuv, Y, tol, span, span_min, keep=None, rate=None, until=None):
     """A panel's B-spline through its own vertices (those in `keep`: not
     placed by `_unfold`) and its neighbours' points across the gaps (`Y`
     at chart places `Yuv`), on a box a span past all of them; the span
     made finer (to `span_min`) where the panel's own vertices ask for it
-    on this box."""
+    on this box. None if the time left (`until`, by `rate`) does not
+    afford the fit at `span` (`_fit`'s first solve and fairness search)."""
     box = (np.vstack([uv, Yuv]).min(0) - span, np.vstack([uv, Yuv]).max(0) + span) if len(Y) else \
         (uv.min(0) - span, uv.max(0) + span)
+    if not _affords(rate, until, int(np.prod(_poles(box, span))), 2 + FAIR_STEPS):
+        return None
     keep = np.ones(len(uv), bool) if keep is None else keep
     uv, V = uv[keep], p.V[keep]
     U = np.vstack([uv, Yuv]) if len(Y) else uv
     X = np.vstack([V, Y]) if len(Y) else V
     own = np.r_[np.ones(len(uv), bool), np.zeros(len(Y), bool)]
-    return _fit(U, X, own, tol, box, span, span_min)
+    return _fit(U, X, own, tol, box, span, span_min, rate=rate, until=until)
 
 
-def _alone_span(p, tol):
+def _alone_span(p, tol, rate=None):
     """The knot span a panel's own vertices need (`_fit` on its own chart,
-    `extra["uv"]`), and its mean edge length."""
+    `extra["uv"]`, solves timed into `rate`), its mean edge length, and the
+    fit itself with its info: (span, edge, _Fit, info)."""
     edge = float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1)))
     uv = p.extra["uv"]
     ext = np.ptp(uv, axis=0)
     span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge)))
     k = ~p.extra.get("made", np.zeros(len(uv), bool))
-    _, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0,
-                   edge)
-    return float(info["span"]), edge
+    f, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0,
+                   edge, rate=rate)
+    info.pop("lam", None)
+    return float(info["span"]), edge, f, info
 
 
-def _carry(panels, B, members, tol, span, span_min):
+def _carry(panels, B, members, tol, span, span_min, rate=None, until=None):
     """One surface for several panels, if it carries them: their merged mesh
     (`_merge`) charted as one (no triangle of theirs lost or turned over in
     the chart) and fitted within `tol` by one B-spline at `span` (finer to
-    `span_min` if needed). Returns a group dict, or None."""
+    `span_min` if needed). A fit the time left (`until`, by `rate`) does not
+    afford at `span` is not started. Returns (group dict, None), or (None,
+    why): ("chart", [the members the chart lost or turned a triangle of]:
+    all if it failed), ("time", the poles the fit would have), or {member:
+    RMS of its own vertices} when the fit missed."""
     V, F, off, nown, alias = _merge(panels, B, members, eps=tol)
     try:
         uv, placed = _patch_chart(V, F, nown)
         for r, m in alias.items():          # a seam's vertex made one with its twin: its chart point too
             uv[r], placed[r] = uv[m], placed[m]
     except (RuntimeError, ValueError):         # igl::lscm on a mesh it cannot chart
-        return None
-    if not np.isfinite(uv).all() or _turned(uv, F[:nown], V):
-        return None
+        return None, ("chart", list(members))
+    own = F[:nown]
+    bad = ~np.isfinite(uv[own]).all((1, 2)) | _folded(np.nan_to_num(uv), own, V)
+    if bad.any():
+        first = np.r_[0, np.cumsum([len(panels[m].F) for m in members])]
+        return None, ("chart", [m for n, m in enumerate(members) if bad[first[n]:first[n + 1]].any()])
+    box = (uv.min(0) - span, uv.max(0) + span)
+    P = int(np.prod(_poles(box, span)))
+    if not _affords(rate, until, P, 2 + FAIR_STEPS):
+        return None, ("time", P)
     k = ~placed                                # a vertex `_unfold` placed is no evidence of the surface
-    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span, uv.max(0) + span), span,
-                   span_min)
+    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), tol, box, span, span_min, rate=rate, until=until)
     if info["rms"] > tol:
-        return None
+        miss = {}
+        for n, m in enumerate(members):
+            r = np.arange(off[n], off[n + 1])
+            r = r[k[r]]
+            miss[m] = float(np.sqrt(((f.eval(f.t(uv[r])) - V[r]) ** 2).sum(1).mean())) if len(r) else 0.0
+        return None, miss
     info.pop("lam", None)
-    return dict(members=list(members), fit=f, info=info, chart={m: uv[off[k]:off[k + 1]] for k, m in enumerate(members)})
+    return dict(members=list(members), fit=f, info=info,
+                chart={m: uv[off[n]:off[n + 1]] for n, m in enumerate(members)}), None
 
 
-def _components_of(n, pairs):
+def _components_of(n, pairs, members=None):
+    """Connected sets of `members` (default: all n) joined by `pairs`, each sorted."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
+    members = list(range(n)) if members is None else sorted(int(m) for m in members)
+    inside = set(members)
+    pairs = [(i, j) for i, j in pairs if i in inside and j in inside]
     a = np.array([i for i, _ in pairs] + [0], np.int64)
     b = np.array([j for _, j in pairs] + [0], np.int64)
     _, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
-    return [list(np.nonzero(lab == k)[0]) for k in np.unique(lab)]
+    out = {}
+    for m in members:
+        out.setdefault(int(lab[m]), []).append(m)
+    return list(out.values())
 
 
-def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
+def _turn(panels, B, fits, charts, i, j, w, tol):
+    """How far one surface carried across the shut line from panel i to
+    panel j would have to turn there, judged from the two panels' own fits
+    without a solve: along the line's centreline, the median of the angle
+    between the fits' normals (G1, `shut_line_metrics`) plus, across a gap
+    of width `w`, the angle of the step between them over the gap
+    (atan(G0 / w)); at a seam (w <= tol) the angle alone. Degrees; NaN where
+    panel i holds under two points of the line."""
+    vals = []
+    for L in B[i]:
+        sel = L["q"] == j
+        if sel.sum() < 2:
+            continue
+        c = 0.5 * (L["x"][sel] + L["foot"][sel])
+        tP = fits[i].project(c, fits[i].t(charts[i][L["v"][sel]]))
+        tQ = _params(fits[j], charts[j], panels[j].V, c)
+        m = shut_line_metrics(c, tP, tQ, fits[i], fits[j], 1.0)
+        vals.append(m["G1"] + (np.degrees(np.arctan2(m["G0"], w)) if w > tol else 0.0))
+    return float(np.median(np.concatenate(vals))) if vals else float("nan")
+
+
+def _by_span(members, joined, spans, area, why=None):
+    """Panels joined by shut lines (`joined`) put in groups whose one knot
+    span costs about what their panels need: one surface over a set takes
+    the finest of its panels' own spans (`spans`), so it has area / span^2
+    poles where its panels alone need the sum of theirs (each one's area
+    over its own span^2); while that is more than one refinement step's
+    worth over (REFINE^2), the finest panel leaves the set. A trim bit
+    much finer than the body it sits in costs the body most of its poles
+    and leaves; a body panel a little finer than the rest is most of what
+    they need and stays. The sets left, and the panels that left, are
+    grouped again the same way, each among themselves. `why` (a dict) gets
+    "finer" for each panel that left a set. Returns [[member]]."""
+    out = []
+    for comp in _components_of(len(spans), joined, members):
+        keep = sorted(comp, key=lambda m: (spans[m], area[m]))
+        fine = []
+        while len(keep) > 1 and area[keep].sum() / spans[keep[0]] ** 2 > REFINE ** 2 * (area[keep] / spans[keep] ** 2).sum():
+            fine.append(keep.pop(0))
+        if not fine:
+            out.append(sorted(comp))
+            continue
+        if why is not None:
+            why.update({m: "finer" for m in fine})
+        out += _by_span(keep, joined, spans, area, why) + _by_span(fine, joined, spans, area, why)
+    return out
+
+
+def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=None):
     """The theme surfaces: panels joined by shut lines grouped onto one
     B-spline each, so a shut line inside a group is continuous by
-    construction (both panels are trimmed from the same surface). A
-    connected set of panels is first tried whole (`_carry`); if one surface
-    cannot carry it, panels are merged a shut line at a time, longest line
-    first, while the merged surface still carries them. Knot span: the
-    finest any panel needs alone. A group with neighbouring groups is
-    fitted again with their vertices within two spans of each line (a
-    cubic's reach) charted with it across the bridged gaps (`_patch`), so
-    the surfaces carry on into each other there. `spans`: each panel's
-    `_alone_span` (computed if not given). Returns ([group dict],
-    {panel: group index})."""
-    spans, edge = (list(x) for x in zip(*(spans or [_alone_span(p, tol) for p in panels])))
-    length = {}
-    for i, loops in enumerate(B):
-        for L in loops:
-            for j in np.unique(L["q"][L["q"] >= 0]):
-                c = 0.5 * (L["x"][L["q"] == j] + L["foot"][L["q"] == j])
-                key = tuple(sorted((i, int(j))))
-                length[key] = length.get(key, 0.0) + float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
-    groups = []
+    construction (both panels are trimmed from the same surface).
+
+    Groups are judged before any is solved. Each shut line is judged from
+    its two panels' own fits (`_turn`): a line one surface would have to
+    turn across by more than a design crease (classa.CREASE_DEG) does not
+    join its panels. The joined sets are split by knot span (`_by_span`):
+    a panel much finer than its set's body leaves it. Each group is then
+    fitted once (`_carry`) at the finest of its panels' own spans, refined
+    by at most one `REFINE` step. With a deadline (`clock`), the theme
+    surfaces get 1 / (1 + AFTER_FIT) of the time left, each group its share
+    of that by area, and a group whose fit `rate` (the run's timed solves,
+    `_Rate`) says would not end within its share is split before it is
+    solved: its finest panel leaves. A group whose chart fails leaves its
+    panels each on its own; one the fit misses loses the panels it misses
+    and the rest are tried again, within the first one's share. A panel on
+    its own keeps its own fit (`_alone_span`), and with neighbours is
+    fitted again with their vertices within two of its spans of each line
+    (a cubic's reach), charted with it across the bridged gaps (`_patch`),
+    so its surface carries on into theirs, when its share affords it.
+
+    `spans`: each panel's `_alone_span` (computed if not given). Returns
+    ([group dict], {panel: group index}); each group's info says, for a
+    panel on its own, why ("alone": "finer", "crease", "chart", "missed",
+    "time", or "none" for a panel with no shut line)."""
+    from .classa import CREASE_DEG
+    n = len(panels)
+    rate = rate if rate is not None else _Rate()
+    alone = spans or [_alone_span(p, tol, rate) for p in panels]
+    spans = np.array([a[0] for a in alone], float)
+    edge = [a[1] for a in alone]
+    own = [a[2] for a in alone]
+    area = np.array([p.area for p in panels], float)
+    charts = [p.extra["uv"] for p in panels]
     clock = clock or _Clock()
-    for comp in _components_of(len(panels), sorted(widths)):
+    end = time.time() + clock.left() / (1.0 + AFTER_FIT)
+    turn = {}
+    for (i, j), w in sorted(widths.items()):
         clock.check("the theme surfaces")
-        span = float(min(spans[m] for m in comp))
-        smin = 0.5 * float(min(edge[m] for m in comp))      # half the vertex spacing: below it no vertex sets a pole
-        whole = _carry(panels, B, comp, tol, span, smin) if len(comp) > 1 else None
-        if whole is not None:
-            groups.append(dict(whole, span=span, smin=smin))
+        t = _turn(panels, B, own, charts, i, j, w, tol)
+        turn[(i, j)] = t if np.isfinite(t) else _turn(panels, B, own, charts, j, i, w, tol)
+    joined = [k for k, t in turn.items() if t <= CREASE_DEG]
+    why = {m: "crease" for k in turn for m in k}
+    for k in joined:
+        why.pop(k[0], None), why.pop(k[1], None)
+    todo = [(g, None) for g in _by_span(range(n), joined, spans, area, why)]
+    for g, _ in todo:               # a panel its set's spans left on its own
+        if len(g) == 1 and g[0] not in why and any(g[0] in k for k in joined):
+            why[g[0]] = "span"
+    groups = []
+
+    def on_its_own(m):
+        info = dict(alone[m][3])
+        return dict(members=[m], fit=own[m], info=info, chart={m: charts[m]}, span=float(spans[m]),
+                    smin=0.5 * edge[m])
+
+    def share(members, rest):
+        left = end - time.time()
+        return None if not np.isfinite(left) else \
+            time.time() + left * area[members].sum() / max(area[members].sum() + sum(area[g].sum() for g in rest), 1e-300)
+
+    while todo:
+        todo.sort(key=lambda x: -area[x[0]].sum())
+        members, until = todo.pop(0)
+        clock.check("the theme surfaces")
+        if len(members) == 1:
+            groups.append(on_its_own(members[0]))
             continue
-        part = {m: [m] for m in comp}
-        for (i, j) in sorted((k for k in length if k[0] in part), key=lambda k: -length[k]):
-            clock.check("the theme surfaces")
-            gi, gj = part[i], part[j]
-            if gi is gj:
-                continue
-            g = _carry(panels, B, gi + gj, tol, span, smin)
-            if g is not None:
-                merged = gi + gj
-                for m in merged:
-                    part[m] = merged
-        seen = []
-        for m in comp:
-            if not any(part[m] is x for x in seen):
-                seen.append(part[m])
-        for members in seen:
-            g = _carry(panels, B, members, tol, span, smin) if len(members) > 1 else None
-            if g is None:
-                p = panels[members[0]]
-                uv = p.extra["uv"]
-                k = ~p.extra.get("made", np.zeros(len(uv), bool))
-                f, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span, uv.max(0) + span),
-                               span, smin)
-                info.pop("lam", None)
-                g = dict(members=[members[0]], fit=f, info=info, chart={members[0]: uv})
-            groups.append(dict(g, span=span, smin=smin))
+        until = until if until is not None else share(members, [g for g, _ in todo])
+        if until is not None and time.time() >= until:      # its share is spent: its panels keep their own fits
+            why.update({m: "time" for m in members})
+            todo += [([m], None) for m in members]
+            continue
+        span = float(spans[members].min())
+        g, miss = _carry(panels, B, members, tol, span, span / REFINE, rate=rate, until=until)
+        if g is not None:
+            groups.append(dict(g, span=span, smin=span / REFINE))
+            continue
+        if isinstance(miss, tuple) and miss[0] == "chart":
+            drop, reason = miss[1] or list(members), "chart"
+        elif isinstance(miss, tuple):       # over its share: its finest panels leave until, by this chart's
+            rest = sorted(members, key=lambda m: (spans[m], area[m]))      # poles per area and span, it fits
+            drop = []
+            while len(rest) > 1:
+                drop.append(rest.pop(0))
+                P = miss[1] * area[rest].sum() / area[members].sum() * (span / spans[rest].min()) ** 2
+                if _affords(rate, until, P, 2 + FAIR_STEPS):
+                    break
+            drop += rest if len(rest) == 1 else []
+            reason = "time"
+        else:
+            drop = [m for m in members if miss[m] > tol] or [max(members, key=lambda m: miss[m])]
+            reason = "missed"
+        why.update({m: reason for m in drop})
+        rest = [m for m in members if m not in drop]
+        todo += [([m], None) for m in drop] + [(c, until) for c in _by_span(rest, joined, spans, area, why)]
     of = {m: k for k, g in enumerate(groups) for m in g["members"]}
-    # between groups: refit each group with its neighbours' vertices across the gaps
+    # between groups: refit a panel on its own with its neighbours' vertices across the gaps
+    band = [k for k, g in enumerate(groups) if len(g["members"]) == 1]
     for k, g in enumerate(groups):
+        g["neighbours"] = sorted({of[int(j)] for m in g["members"] for L in B[m] for j in L["q"][L["q"] >= 0]} - {k})
+        if len(g["members"]) == 1:
+            g["info"]["alone"] = why.get(g["members"][0], "none")
+    band = [k for k in band if groups[k]["neighbours"]]
+    for b, k in enumerate(band):
         clock.check("the theme surfaces")
-        nb = sorted({of[int(j)] for m in g["members"] for L in B[m] for j in L["q"][L["q"] >= 0]} - {k})
-        g["neighbours"] = nb
-        if not nb or len(g["members"]) > 1:
-            continue
+        g = groups[k]
         i = g["members"][0]
         span, smin = g["span"], g["smin"]
+        until = share([i], [groups[x]["members"] for x in band[b + 1:]])
         Vp, Fp, ids, rows = _patch(panels, B, i, 2.0 * span)
         if not ids:                     # its neighbours are across seams only: a crease is not carried across
             continue
@@ -1542,8 +1730,8 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
             uvp, placed = _patch_chart(Vp, Fp, len(panels[i].F))
         except (RuntimeError, ValueError):
             continue
-        n = len(panels[i].V)
-        if not np.isfinite(uvp[:n]).all() or _turned(uvp, panels[i].F, panels[i].V):
+        m = len(panels[i].V)
+        if not np.isfinite(uvp[:m]).all() or _turned(uvp, panels[i].F, panels[i].V):
             continue
         Y, Yuv = [], []
         for j in sorted(ids):
@@ -1551,14 +1739,19 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
             Y.append(panels[j].V[ids[j][ok]])
             Yuv.append(uvp[rows[j]][ok])
         Y, Yuv = np.vstack(Y), np.vstack(Yuv)
-        f, info = _band_fit(panels[i], uvp[:n], Yuv, Y, tol, span, smin, keep=~placed[:n])
+        r = _band_fit(panels[i], uvp[:m], Yuv, Y, tol, span, smin, keep=~placed[:m], rate=rate, until=until)
+        if r is None or (r[1].get("short") and r[1]["rms"] > tol):     # cut short missing: its own fit stays
+            g["info"]["noBand"] = "time"
+            continue
+        f, info = r
         info.pop("lam", None)
-        g.update(fit=f, info=dict(info, band=len(Y)), chart={i: uvp[:n]})
+        g.update(fit=f, info=dict(info, band=len(Y), alone=g["info"]["alone"]), chart={i: uvp[:m]})
     for k, g in enumerate(groups):
         g["info"].update(rms=round(float(g["info"]["rms"]), 4), aloneSpans=[round(spans[m], 3) for m in g["members"]])
         if progress:
             progress(f"theme surface {k}: {', '.join(panels[m].name for m in g['members'])}: "
-                     f"{g['info']['poles']} poles, RMS {g['info']['rms']} mm")
+                     f"{g['info']['poles']} poles, RMS {g['info']['rms']} mm"
+                     + (f" (alone: {g['info']['alone']})" if "alone" in g["info"] else ""))
     return groups, of
 
 
@@ -1927,11 +2120,11 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     floor = subd.pick_tolerance(noise=subd.noise(body))[0]
     tol = float(tolerance) if tolerance else floor
     t = time.time()
-    spans = []
+    spans, rate = [], _Rate()
     for p in panels:                    # no one panel stops the run: one no surface fits is passed through
         clock.check("the panels' own fits")
         try:
-            spans.append(_alone_span(p, tol))
+            spans.append(_alone_span(p, tol, rate))
         except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
             demote(p, "unfitted", f"no surface fits it: {type(e).__name__}: {e}")
             spans.append(None)
@@ -1947,7 +2140,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     stage("shut lines", t)
     clock.check("finding the shut lines")
     t = time.time()
-    groups, of = theme(panels, B, widths, tol, progress, spans=spans, clock=clock)
+    groups, of = theme(panels, B, widths, tol, progress, spans=spans, clock=clock, rate=rate)
     fits = [groups[of[i]]["fit"] for i in range(len(panels))]
     charts = [groups[of[i]]["chart"][i] for i in range(len(panels))]
     stage("fit", t)

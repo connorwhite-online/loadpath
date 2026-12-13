@@ -112,6 +112,7 @@ STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stri
 COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
 G0_PER_MM = 0.01 / 4000.0              # mm of gap allowed per mm of part: 0.01 mm on a 4 m car body
 KINK_DEG = 1.0                         # stripe / comb kink the eye sees (perceptual, see docstring)
+CREASE_DEG = 10.0                      # an edge turning more is a design crease, not graded (a design-intent switch)
 SINGULAR = 0.3                         # iso-curve speed under this share of the face's median: a collapsed corner
 INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
@@ -807,7 +808,7 @@ def thresholds(cls="A", size=1.0, scale_g0=True):
     return t
 
 
-def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
+def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
           faces=True, limit=8):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
