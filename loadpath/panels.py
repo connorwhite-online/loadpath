@@ -281,6 +281,7 @@ def read_pieces(source, size=None, scale=None, up=None):
         m = p.mesh()
         p.closed = bool(m.is_watertight)
         p.area = float(m.area)
+    raw = __import__("loadpath.cut", fromlist=["fused"]).fused(raw)   # one closed skin: cut at its grooves (cut.py)
     return raw, T
 
 
