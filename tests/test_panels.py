@@ -398,6 +398,56 @@ def test_a_trim_edge_that_runs_off_is_caught_before_meshing():
     assert "domain" in pn.trim_problem(face, loops, 0.1)
 
 
+def test_a_wrapped_piece_with_holes_comes_out_as_one_valid_trimmed_face():
+    """A coarse body skin wrapped over roof and sides (27% of its area facing away from its mean normal) with the side
+    windows cut: its boundary steps 94-116 mm. A pcurve through those vertices alone made an invalid face."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    m = pc.theme_mesh(80.0)
+    V, F = pc.clip(np.asarray(m.vertices), np.asarray(m.faces), lambda P: P[:, 2] - (pc.Z_SILL - 50.0))
+    V, F = pc.clip(V, F, pc._arches)
+    for sy in (1, -1):
+        V, F = pc.clip(V, F, lambda P, sy=sy: np.maximum.reduce([np.abs(P[:, 0]) - 400.0, np.abs(P[:, 2] - 1100.0) - 120.0,
+                                                                -sy * P[:, 1]]))
+    p = pn.Piece("skin", pc.project(V), np.asarray(F, np.int64), kind="panel")
+    m = p.mesh()
+    p.area = float(m.area)
+    n = (m.face_normals * m.area_faces[:, None]).sum(0)
+    assert m.area_faces[m.face_normals @ n < 0].sum() > 0.25 * m.area
+    uv, why = pn.chart_or_why(p)
+    assert why is None
+    p.extra["uv"] = uv
+    tol = 2.0
+    _, _, fit, info = pn._alone_span(p, tol)
+    assert info["rms"] <= tol, info
+    B, _ = pn.shut_lines([p], seam=tol)
+    assert len(B[0]) == 3                                           # the outline and the two windows
+    loops = pn.trim_loops(p, B[0], fit, uv, 4.0)
+    face, valid = pn.trim_face(fit, loops)
+    assert valid and pn.trim_problem(face, loops, tol) is None
+
+
+def test_a_surface_that_misses_its_trim_loops_is_refitted_to_hold_them():
+    import numpy as np
+
+    from loadpath import panels as pn
+    V, F, _ = pc.pieces(PITCH)["fender_left"]
+    p = pn.Piece("fender_left", np.asarray(V, float), np.asarray(F, np.int64), kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    tol = 0.1
+    span, edge, fit, _ = pn._alone_span(p, tol)
+    B, _ = pn.shut_lines([p], seam=tol)
+    off = pn._Fit(fit.S.poles + [0.0, 0.0, 10.0], fit.lo, fit.size)  # the surface 10 mm off its rim
+    loops = pn.trim_loops(p, B[0], off, p.extra["uv"], 4.0)
+    assert "off its loop at the loop's own parameters" in pn.trim_problem(pn.trim_face(off, loops)[0], loops, tol)
+    held, chart, info = pn._held(p, B[0], tol, span, edge, 4.0)
+    loops = pn.trim_loops(p, B[0], held, chart, 4.0)
+    face, valid = pn.trim_face(held, loops)
+    assert valid and pn.trim_problem(face, loops, tol) is None and info["rms"] <= tol, info
+
+
 def test_a_face_that_does_not_mesh_is_given_up_and_the_rest_are_meshed():
     import time
 
@@ -418,9 +468,9 @@ def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out()
     from loadpath import panels as pn
     real, seen = pn.trim_problem, []
 
-    def flag(face, loops, tol):
+    def flag(face, loops, tol):         # the fifth panel's face fails, and again once held to its loops
         seen.append(1)
-        return "forced" if len(seen) == 5 else real(face, loops, tol)
+        return "forced" if len(seen) in (5, 6) else real(face, loops, tol)
     pn.trim_problem = flag
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -428,7 +478,7 @@ def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out()
     finally:
         pn.trim_problem = real
     dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
-    assert len(dropped) == 1 and dropped[0]["why"] == "forced", dropped
+    assert len(dropped) == 1 and dropped[0]["why"] == "forced; held to its loops: forced", dropped
     name = dropped[0]["name"]
     assert len(r["panels"]) == 15 and r["valid"] and r["shapeGate"]["pass"]
     assert all(name not in x["panels"] for x in r["shutLines"]) and all(x["continuous"] for x in r["shutLines"])

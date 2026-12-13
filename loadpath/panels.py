@@ -52,7 +52,11 @@ lamps and mirrors left as parts of their own.
    two panels' edges lie within the tolerance of each other there is no
    gap: a seam (pieces of one sheet a modeller's export cut apart, each
    tessellated on its own; or a crease). Seams are left out of the
-   widest-jump cut.
+   widest-jump cut. A boundary's normals are the plane through the
+   panel's vertices within two mean edges, and its tangents the chord
+   between the points one edge either side (`_boundary`): a noisy mesh's
+   slivers turned single triangles' normals and segments past the 45
+   degree tests and broke its lines into runs.
 4. One theme surface across the gaps (`theme`). Class A trims panels from
    theme surfaces that run across the shut lines, so two panels' highlights
    are one highlight; here panels joined by shut lines are put on one
@@ -60,11 +64,12 @@ lamps and mirrors left as parts of their own.
    strip of triangles across every gap between them (`_merge`), charted
    as one (libigl LSCM, scaled to mm), and fitted to all their vertices
    within the tolerance (`_carry`). Groups are judged before any is
-   solved: a shut line joins its panels unless one surface would turn
-   across it by more than a design crease (classa.CREASE_DEG), judged
-   from the two panels' own fits (`_turn`: the angle between their
-   normals plus the angle of the step over the gap, median along the
-   line); a panel leaves its set while the set's surface would need over
+   solved: a shut line joins its panels when one smooth surface carries
+   both sides of it within the tolerance where it is (`_carries`: a
+   quadric through both panels' vertices around each centreline point,
+   median of its RMS along the line; the panels' own fits read a noisy
+   car's lines as 10-30 degree creases); a panel leaves its set while the
+   set's surface would need over
    REFINE^2 the poles its panels need alone (`_by_span`: a trim bit does
    not set a body's knots). Each group is fitted once; one whose chart
    turns a panel's triangles over, or whose fit misses some panels, loses
@@ -74,9 +79,12 @@ lamps and mirrors left as parts of their own.
    and a group over its share loses its finest panels until it fits.
    Knot span: the coarsest that meets the tolerance on each panel alone,
    the finest of those taken for the group, refined by at most one step;
-   fairness (thin plate) the largest that keeps the RMS to
-   the vertices within the tolerance (Morozov's discrepancy principle: as
-   fair as the measurement allows). A gap is bridged only where its two
+   fairness (thin plate) the largest that keeps the RMS to the vertices
+   within the noise where the tolerance is the noise's (twice its scatter)
+   and within the tolerance where it was given (Morozov's discrepancy
+   principle: as fair as the measurement allows, through the middle of the
+   scatter). Poles no vertex reaches are set to the control net's
+   membrane over the rest (`_harmonic_free`). A gap is bridged only where its two
    edges are a shut line: up to its measured width. A seam is stitched,
    not bridged (`_stitch`: each side's edges split at the other side's
    vertices), so its pieces chart as one sheet; whether one surface
@@ -89,13 +97,16 @@ lamps and mirrors left as parts of their own.
    crease stays sharp).
 5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
    each gap pair) where a neighbour is, at the panel's own edge where none
-   is (an arch, the sill, the glass opening). One open face per panel, one
-   shell each, all in one STEP. Each face's edges are checked before it is
-   meshed (`trim_problem`: each pcurve in its surface's domain, each 3D
-   curve on its loop), and each face is meshed on its own, watched
-   (`_tessellate`: a face not done in `FACE_SECONDS` is given up); a face
-   that fails either makes its panel an "unmeshable" part. `deadline`
-   bounds the whole run.
+   is (an arch, the sill, the glass opening), drawn every gap width along
+   it and projected onto the surface (`trim_loops`). One open face per
+   panel, one shell each, all in one STEP. Each face's edges are checked
+   before it is meshed (`trim_problem`: each pcurve in its surface's
+   domain, each 3D curve on its loop, the surface reaching its loops). A
+   face that fails is tried once more on a surface of the panel's own
+   fitted to hold its loops (`_held`; the row says `held`, why). Each face
+   is meshed on its own, watched (`_tessellate`: a face not done in
+   `FACE_SECONDS` is given up); a face that still fails either makes its
+   panel an "unmeshable" part. `deadline` bounds the whole run.
 6. Graded like a design review. Per shut line, at its centreline points:
    the gap between the two panels' surfaces (G0), the angle between their
    normals (G1), the zebra stripe's offset across it (2 G1 of reflected
@@ -105,7 +116,10 @@ lamps and mirrors left as parts of their own.
    zebra close-up of each line (`surfacequality._closeups`). A line is
    continuous when the offset is within Class A's tangent limit (2 x 0.1
    degrees) and the stripes bend less than 1 degree and gain or lose under
-   one stripe (classa's thresholds and sources). Per panel the Class-A
+   one stripe (classa's thresholds and sources). A line whose surfaces turn
+   by more than a design crease (classa.CREASE_DEG; median G1 along it) is
+   a join (trim against a lamp lens, a bumper's lip), reported as one and
+   not graded for continuity. Per panel the Class-A
    face checks (wiggle; one face has no inner edge for G0/G1/kink), and
    the shape gate (`resurface._distance_gate`) on the panel's own area,
    not a filled volume: samples of the source panel to their closest
@@ -913,16 +927,42 @@ def _unit(a):
 
 
 def _boundary(p):
-    """Boundary loops of a panel: [{"v": vertex ids, "x": points, "t": tangents, "n": normals}]."""
+    """Boundary loops of a panel: [{"v": vertex ids, "x": points, "t":
+    tangents, "n": normals}]. A tangent is the chord between the loop's
+    points one edge length either way along it, in the plane of the
+    normal; a normal is the panel's, not the vertex's:
+    the plane through the panel's vertices within two edge lengths (the
+    neighbourhood `subd.noise` reads), turned to the vertex normal's side.
+    An edge vertex's own normal averages the two or three triangles there,
+    and a cut leaves slivers along an edge: with 0.5 mm of scatter on the
+    panel car, 43 of the hood's 324 gap vertices had normals tilted past
+    45 degrees and failed the shut-line test."""
     import igl
+    from scipy.spatial import cKDTree
     vn = p.mesh().vertex_normals
+    edge = float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1)))
+    tree = cKDTree(p.V)
     out = []
     for L in igl.boundary_loop_all(np.asarray(p.F, np.int64)):
         L = np.asarray(L, np.int64)
         if len(L) < 3:
             continue
         x = p.V[L]
-        out.append({"v": L, "x": x, "t": _unit(np.roll(x, -1, 0) - np.roll(x, 1, 0)), "n": _unit(vn[L])})
+        n = _unit(vn[L])
+        for k, near in enumerate(tree.query_ball_point(x, 2.0 * edge)):
+            if len(near) >= 3:
+                Y = p.V[near] - p.V[near].mean(0)
+                m = np.linalg.svd(Y, full_matrices=False)[2][-1]
+                n[k] = m if m @ n[k] >= 0 else -m
+        s_ = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.vstack([x, x[:1]]), axis=0), axis=1))]
+        ring = np.vstack([x, x[:1]])
+
+        def at(q, ring=ring, s_=s_):
+            q = np.mod(q, s_[-1])
+            return np.column_stack([np.interp(q, s_, ring[:, c]) for c in range(3)])
+        t = at(s_[:-1] + edge) - at(s_[:-1] - edge)
+        t = _unit(t - (t * n).sum(1, keepdims=True) * n)
+        out.append({"v": L, "x": x, "t": t, "n": n})
     return out
 
 
@@ -997,19 +1037,20 @@ def _gap_candidates(panels, seam=0.0):
     body panel over it, are not matched that way along their length."""
     from scipy.spatial import cKDTree
     B = [_boundary(p) for p in panels]
-    seg_a, seg_b, seg_t, seg_na, seg_nb, owner = [], [], [], [], [], []
+    seg_a, seg_b, seg_ta, seg_tb, seg_na, seg_nb, owner = [], [], [], [], [], [], []
     for j, loops in enumerate(B):
         for L in loops:
             seg_a.append(L["x"])
             seg_b.append(np.roll(L["x"], -1, 0))
+            seg_ta.append(L["t"])
+            seg_tb.append(np.roll(L["t"], -1, 0))
             seg_na.append(L["n"])
             seg_nb.append(np.roll(L["n"], -1, 0))
             owner.append(np.full(len(L["x"]), j))
     if not seg_a:
         return B, np.empty(0)
-    A, Bb, NA, NB, own = (np.vstack(seg_a), np.vstack(seg_b), np.vstack(seg_na), np.vstack(seg_nb),
-                          np.concatenate(owner))
-    seg_t = _unit(Bb - A)
+    A, Bb, TA, TB, NA, NB, own = (np.vstack(seg_a), np.vstack(seg_b), np.vstack(seg_ta), np.vstack(seg_tb),
+                                  np.vstack(seg_na), np.vstack(seg_nb), np.concatenate(owner))
     tree = cKDTree(0.5 * (A + Bb))
     kq = min(16, len(A))
     nxt, o = [], 0
@@ -1036,11 +1077,12 @@ def _gap_candidates(panels, seam=0.0):
             foot = f[r, best]
             tf = t[r, best][:, None]
             nf = _unit((1 - tf) * NA[sid] + tf * NB[sid])
+            tq = _unit((1 - tf) * TA[sid] + tf * TB[sid])      # the edge across: its tangent there (`_boundary`)
             g = _unit(foot - x)
             ok = np.isfinite(w) & (w > seam)
-            square = (np.abs((L["t"] * g).sum(1)) < SQUARE) & (np.abs((seg_t[sid] * g).sum(1)) < SQUARE)
+            square = (np.abs((L["t"] * g).sum(1)) < SQUARE) & (np.abs((tq * g).sum(1)) < SQUARE)
             tangent = (np.abs((L["n"] * g).sum(1)) < SQUARE) & (np.abs((nf * g).sum(1)) < SQUARE)
-            along = np.abs((L["t"] * seg_t[sid]).sum(1)) >= SQUARE
+            along = np.abs((L["t"] * tq).sum(1)) >= SQUARE
             on = np.isfinite(w) & (w <= seam)
             cand = (ok & square & tangent & along) | on
             L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf), seam=on, sid=sid)
@@ -1168,7 +1210,30 @@ def _affords(rate, until, P, solves=1):
     return until is None or rate is None or time.time() + rate.predict(P, solves) <= until
 
 
-def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None):
+def _harmonic_free(C, nu, nv, su, sv, free):
+    """The poles no point reaches (`free`, (nu*nv,) bool) set to the control
+    net's membrane over the others: each the aspect-weighted mean of its
+    four neighbours on the net (the discrete Laplace equation on a cubic's
+    uniform knots, `su` x `sv` mm), so, harmonic, none lies outside the
+    poles around the free region (the maximum principle). No point lies in
+    such a pole's support, so the fit to the points is the same. C (nu*nv,
+    3), changed in place and returned."""
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+    idx = np.arange(nu * nv).reshape(nu, nv)
+    hu, hv = su / max(nu - 3, 1), sv / max(nv - 3, 1)
+    a, b = np.r_[idx[:-1, :].ravel(), idx[:, :-1].ravel()], np.r_[idx[1:, :].ravel(), idx[:, 1:].ravel()]
+    w = np.r_[np.full((nu - 1) * nv, hv / hu), np.full(nu * (nv - 1), hu / hv)]
+    W = sparse.csr_matrix((np.r_[w, w], (np.r_[a, b], np.r_[b, a])), (nu * nv, nu * nv))
+    L = (sparse.diags(np.asarray(W.sum(1)).ravel()) - W).tocsr()
+    f, k = np.nonzero(free)[0], np.nonzero(~free)[0]
+    if not len(f) or not len(k):
+        return C
+    C[f] = splu(L[f][:, f].tocsc()).solve(-(L[f][:, k] @ C[k]))
+    return C
+
+
+def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=None):
     """Least squares B-spline over the chart box with the thin-plate
     energy: span divided by `REFINE` from `span0` until the panel's own
     points (`own`) can be met to `tol` (RMS) or the span reaches
@@ -1177,26 +1242,40 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None):
     over trace of the energy): four decades above the 1e-10 ridge
     surfacing._solve_sparse adds, so the thin plate, not the ridge, sets
     the poles where no data is (with 1e-9 the margin's poles ran to 30 m on
-    a door). Each solve is timed into `rate` (a `_Rate`); with `until` (a
-    time.time()), a finer span or a fairness step `rate` says would end
-    past it is not started: the fit returns as it stands (info["short"]).
-    Returns (_Fit, info)."""
+    a door). Where no point reaches (a pole whose support holds none: 69% of
+    a wrapped 4 m piece's poles, its chart a ring in its box) the thin plate
+    carries the surface's slope on, and those poles ran 384-491 mm outside
+    the points' box (100-169 mm after); they are set to the net's membrane
+    over the rest once the fit is done (`_harmonic_free`), which keeps them
+    within the poles around them. In the energy instead, the membrane
+    changed the plate's pull at the data's edge and cost the fit its
+    fairness (-0.38 to -1.3 on the panel car's body, whose doors then
+    failed their gates). `weight`: each point's weight (rows scaled by its
+    root), None for all one. Each solve is timed into `rate` (a `_Rate`);
+    with `until` (a time.time()), a finer span or a fairness step `rate`
+    says would end past it is not started: the fit returns as it stands
+    (info["short"]). Returns (_Fit, info)."""
+    from scipy import sparse
+
     from .surfacing import _energy, _rowbasis, _solve_sparse
     lo, hi = box
     size = np.maximum(hi - lo, 1e-9)
+    Xw = X if weight is None else X * np.sqrt(weight)[:, None]
     t = (uv - lo) / size
     span = float(span0)
     short = False
     while True:
         nu, nv = _poles(box, span)
         R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
+        Ro = R[np.nonzero(own)[0]]
+        if weight is not None:
+            R = sparse.diags(np.sqrt(weight)) @ R
         E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
         lam0 = float((R.multiply(R)).sum() / max(E.diagonal().sum(), 1e-300))
-        Ro = R[np.nonzero(own)[0]]
 
         def solve(lg, R=R, E=E, Ro=Ro, lam0=lam0, P=nu * nv):
             t0 = time.time()
-            C = _solve_sparse(R, X, (lam0 * 10.0 ** lg) * E)
+            C = _solve_sparse(R, Xw, (lam0 * 10.0 ** lg) * E)
             if rate is not None:
                 rate.record(P, time.time() - t0)
             return C, float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
@@ -1225,7 +1304,9 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None):
                         hi_g = mid
         elif rms <= tol:
             short = True
-        fit = _Fit(np.asarray(C).reshape(nu, nv, 3), lo, size)
+        free = np.asarray(abs(R).sum(0)).ravel() == 0
+        C = _harmonic_free(np.array(C, float), nu, nv, float(size[0]), float(size[1]), free)
+        fit = _Fit(C.reshape(nu, nv, 3), lo, size)
         info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
         if short:
             info["short"] = True
@@ -1508,11 +1589,12 @@ def _alone_span(p, tol, rate=None):
     return float(info["span"]), edge, f, info
 
 
-def _carry(panels, B, members, tol, span, span_min, rate=None, until=None):
+def _carry(panels, B, members, tol, span, span_min, rate=None, until=None, rms=None):
     """One surface for several panels, if it carries them: their merged mesh
     (`_merge`) charted as one (no triangle of theirs lost or turned over in
     the chart) and fitted within `tol` by one B-spline at `span` (finer to
-    `span_min` if needed). A fit the time left (`until`, by `rate`) does not
+    `span_min` if needed; to `rms`, default `tol`, which also stitches
+    seams). A fit the time left (`until`, by `rate`) does not
     afford at `span` is not started. Returns (group dict, None), or (None,
     why): ("chart", [the members the chart lost or turned a triangle of]:
     all if it failed), ("time", the poles the fit would have), or {member:
@@ -1534,8 +1616,9 @@ def _carry(panels, B, members, tol, span, span_min, rate=None, until=None):
     if not _affords(rate, until, P, 2 + FAIR_STEPS):
         return None, ("time", P)
     k = ~placed                                # a vertex `_unfold` placed is no evidence of the surface
-    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), tol, box, span, span_min, rate=rate, until=until)
-    if info["rms"] > tol:
+    rms = tol if rms is None else rms
+    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), rms, box, span, span_min, rate=rate, until=until)
+    if info["rms"] > rms:
         miss = {}
         for n, m in enumerate(members):
             r = np.arange(off[n], off[n + 1])
@@ -1563,25 +1646,37 @@ def _components_of(n, pairs, members=None):
     return list(out.values())
 
 
-def _turn(panels, B, fits, charts, i, j, w, tol):
-    """How far one surface carried across the shut line from panel i to
-    panel j would have to turn there, judged from the two panels' own fits
-    without a solve: along the line's centreline, the median of the angle
-    between the fits' normals (G1, `shut_line_metrics`) plus, across a gap
-    of width `w`, the angle of the step between them over the gap
-    (atan(G0 / w)); at a seam (w <= tol) the angle alone. Degrees; NaN where
-    panel i holds under two points of the line."""
-    vals = []
+def _carries(panels, B, i, j, w):
+    """How closely one smooth surface could carry both panels across the
+    shut line from panel i to panel j, judged where the line is, without a
+    solve: at each of the line's centreline points, the quadric height
+    field (over the plane of the points) through both panels' vertices
+    within half the gap plus two of their edge lengths (two rings: the
+    neighbourhood `subd.noise` reads the scatter in), and its RMS miss;
+    the median along the line, mm. A crease, a step or a lens set into
+    trim misses by its own size; noise by about its RMS (the scatter the
+    tolerance is twice). NaN where the line has no point with three
+    vertices of each panel near it."""
+    from scipy.spatial import cKDTree
+    P, Q = panels[i], panels[j]
+    edge = max(float(np.mean(np.linalg.norm(X.V[X.F[:, 1]] - X.V[X.F[:, 0]], axis=1))) for X in (P, Q))
+    r = 0.5 * w + 2.0 * edge
+    tP, tQ = cKDTree(P.V), cKDTree(Q.V)
+    miss = []
     for L in B[i]:
         sel = L["q"] == j
-        if sel.sum() < 2:
-            continue
-        c = 0.5 * (L["x"][sel] + L["foot"][sel])
-        tP = fits[i].project(c, fits[i].t(charts[i][L["v"][sel]]))
-        tQ = _params(fits[j], charts[j], panels[j].V, c)
-        m = shut_line_metrics(c, tP, tQ, fits[i], fits[j], 1.0)
-        vals.append(m["G1"] + (np.degrees(np.arctan2(m["G0"], w)) if w > tol else 0.0))
-    return float(np.median(np.concatenate(vals))) if vals else float("nan")
+        for c in 0.5 * (L["x"][sel] + L["foot"][sel]):
+            a, b = tP.query_ball_point(c, r), tQ.query_ball_point(c, r)
+            if len(a) < 3 or len(b) < 3:
+                continue
+            X = np.vstack([P.V[a], Q.V[b]])
+            X = X - X.mean(0)
+            _, _, Vt = np.linalg.svd(X, full_matrices=False)
+            x, y, z = X @ Vt[0], X @ Vt[1], X @ Vt[2]
+            A = np.column_stack([np.ones_like(x), x, y, x * x, x * y, y * y])
+            res = z - A @ np.linalg.lstsq(A, z, rcond=None)[0]
+            miss.append(float(np.sqrt((res ** 2).mean())))
+    return float(np.median(miss)) if miss else float("nan")
 
 
 def _by_span(members, joined, spans, area, why=None):
@@ -1611,15 +1706,16 @@ def _by_span(members, joined, spans, area, why=None):
     return out
 
 
-def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=None):
+def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=None, rms=None):
     """The theme surfaces: panels joined by shut lines grouped onto one
     B-spline each, so a shut line inside a group is continuous by
     construction (both panels are trimmed from the same surface).
 
-    Groups are judged before any is solved. Each shut line is judged from
-    its two panels' own fits (`_turn`): a line one surface would have to
-    turn across by more than a design crease (classa.CREASE_DEG) does not
-    join its panels. The joined sets are split by knot span (`_by_span`):
+    Groups are judged before any is solved. Each shut line is judged
+    where it is (`_carries`): a line no smooth surface carries across
+    within the tolerance `tol`, from both panels' vertices beside it,
+    does not join its panels (a crease, a step, a lens set into trim).
+    The joined sets are split by knot span (`_by_span`):
     a panel much finer than its set's body leaves it. Each group is then
     fitted once (`_carry`) at the finest of its panels' own spans, refined
     by at most one `REFINE` step. With a deadline (`clock`), the theme
@@ -1634,14 +1730,18 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
     (a cubic's reach), charted with it across the bridged gaps (`_patch`),
     so its surface carries on into theirs, when its share affords it.
 
-    `spans`: each panel's `_alone_span` (computed if not given). Returns
+    Every fit aims at an RMS of `rms` (default `tol`): the input's noise
+    when the tolerance was set by it (discrepancy principle: through the
+    middle of the scatter). `spans`: each panel's `_alone_span` (computed
+    if not given). Returns
     ([group dict], {panel: group index}); each group's info says, for a
     panel on its own, why ("alone": "finer", "crease", "chart", "missed",
-    "time", or "none" for a panel with no shut line)."""
-    from .classa import CREASE_DEG
+    "time", or "none" for a panel with no shut line) and `judged`: {"a |
+    b": each of its lines' `_carries` miss, mm}."""
     n = len(panels)
+    rms = tol if rms is None else float(rms)
     rate = rate if rate is not None else _Rate()
-    alone = spans or [_alone_span(p, tol, rate) for p in panels]
+    alone = spans or [_alone_span(p, rms, rate) for p in panels]
     spans = np.array([a[0] for a in alone], float)
     edge = [a[1] for a in alone]
     own = [a[2] for a in alone]
@@ -1652,9 +1752,9 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
     turn = {}
     for (i, j), w in sorted(widths.items()):
         clock.check("the theme surfaces")
-        t = _turn(panels, B, own, charts, i, j, w, tol)
-        turn[(i, j)] = t if np.isfinite(t) else _turn(panels, B, own, charts, j, i, w, tol)
-    joined = [k for k, t in turn.items() if t <= CREASE_DEG]
+        t = _carries(panels, B, i, j, w)
+        turn[(i, j)] = t if np.isfinite(t) else _carries(panels, B, j, i, w)
+    joined = [k for k, t in turn.items() if t <= tol]
     why = {m: "crease" for k in turn for m in k}
     for k in joined:
         why.pop(k[0], None), why.pop(k[1], None)
@@ -1687,7 +1787,7 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
             todo += [([m], None) for m in members]
             continue
         span = float(spans[members].min())
-        g, miss = _carry(panels, B, members, tol, span, span / REFINE, rate=rate, until=until)
+        g, miss = _carry(panels, B, members, tol, span, span / REFINE, rate=rate, until=until, rms=rms)
         if g is not None:
             groups.append(dict(g, span=span, smin=span / REFINE))
             continue
@@ -1704,7 +1804,7 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
             drop += rest if len(rest) == 1 else []
             reason = "time"
         else:
-            drop = [m for m in members if miss[m] > tol] or [max(members, key=lambda m: miss[m])]
+            drop = [m for m in members if miss[m] > rms] or [max(members, key=lambda m: miss[m])]
             reason = "missed"
         why.update({m: reason for m in drop})
         rest = [m for m in members if m not in drop]
@@ -1739,8 +1839,8 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
             Y.append(panels[j].V[ids[j][ok]])
             Yuv.append(uvp[rows[j]][ok])
         Y, Yuv = np.vstack(Y), np.vstack(Yuv)
-        r = _band_fit(panels[i], uvp[:m], Yuv, Y, tol, span, smin, keep=~placed[:m], rate=rate, until=until)
-        if r is None or (r[1].get("short") and r[1]["rms"] > tol):     # cut short missing: its own fit stays
+        r = _band_fit(panels[i], uvp[:m], Yuv, Y, rms, span, smin, keep=~placed[:m], rate=rate, until=until)
+        if r is None or (r[1].get("short") and r[1]["rms"] > rms):     # cut short missing: its own fit stays
             g["info"]["noBand"] = "time"
             continue
         f, info = r
@@ -1752,6 +1852,9 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None, rate=No
             progress(f"theme surface {k}: {', '.join(panels[m].name for m in g['members'])}: "
                      f"{g['info']['poles']} poles, RMS {g['info']['rms']} mm"
                      + (f" (alone: {g['info']['alone']})" if "alone" in g["info"] else ""))
+    for g in groups:
+        g["info"]["judged"] = {f"{panels[i].name} | {panels[j].name}": round(t, 4) for (i, j), t in turn.items()
+                               if i in g["members"] or j in g["members"]}
     return groups, of
 
 
@@ -1766,18 +1869,58 @@ def _resample_closed(P, n):
     return np.column_stack([np.interp(q, s, Pc[:, k]) for k in range(P.shape[1])])
 
 
-def trim_loops(p, loops, fit, chart):
-    """Each boundary loop as points on the shut line: the gap's centreline
-    where a neighbour is across, the panel's own edge where none is; with
-    their parameters on the panel's surface. [(points (K, 3), t (K, 2))]."""
+LOOP_MIN = 48           # the fewest points a trim loop is drawn through (the old floor; a periodic cubic through 48 on a
+                        # circle holds it to 8e-7 of its radius)
+
+
+def _loop_points(L, chart, step):
+    """One boundary loop as points on its shut line: the gap's centreline
+    where a neighbour is across, the panel's own edge where none is, drawn
+    every `step` mm along it. (points (K, 3), places in `chart` (K, 2),
+    slack (K,): how far each lies off the panel's own edge, half the gap)."""
+    V = L["x"]
+    x = V.copy()
+    g = L["q"] >= 0
+    x[g] = 0.5 * (L["x"][g] + L["foot"][g])
+    slack = np.linalg.norm(x - V, axis=1)
+    n = max(LOOP_MIN, int(np.ceil(float(np.linalg.norm(np.roll(x, -1, 0) - x, axis=1).sum()) / step)))
+    rs = _resample_closed(np.column_stack([x, chart[L["v"]], slack]), n)
+    return rs[:, :3], rs[:, 3:5], rs[:, 5]
+
+
+def trim_loops(p, loops, fit, chart, step):
+    """Each boundary loop as points on the shut line (`_loop_points`), drawn
+    every `step` mm along it (the run's gap width: a shut line's centreline
+    is not known closer than its gap) and each projected onto the panel's
+    surface. A mesh's own boundary can step 200 mm at a time; a trim curve
+    through those points alone cut across a wrapped piece's surface 116 mm
+    off its loop, and OpenCascade's 3D curve over so long a span left its
+    own surface by 32 mm. [(points (K, 3), t (K, 2), slack (K,), chart
+    (K, 2))]."""
     out = []
     for L in loops:
-        x = L["x"].copy()
-        g = L["q"] >= 0
-        x[g] = 0.5 * (L["x"][g] + L["foot"][g])
-        t0 = fit.t(chart[L["v"]])
-        out.append((x, fit.project(x, t0), g))
+        xs, uv, sl = _loop_points(L, chart, step)
+        out.append((xs, fit.project(xs, fit.t(uv)), sl, uv))
     return out
+
+
+def _held(p, loops, tol, span, edge, step, rate=None):
+    """A panel's own surface refitted to hold its trim loops, for a panel
+    whose trimmed face failed `trim_problem`: its own vertices and its
+    loops' points (`_loop_points`, at their places in its own chart), the
+    loops weighted to count as much as all its vertices together (the rim
+    and the area have an equal say), from its own knot span. (_Fit, chart,
+    info)."""
+    uv = p.extra["uv"]
+    k = ~p.extra.get("made", np.zeros(len(uv), bool))
+    pts = [_loop_points(L, uv, step) for L in loops]
+    Xl, Ul = np.vstack([q[0] for q in pts]), np.vstack([q[1] for q in pts])
+    nk, nl = int(k.sum()), len(Xl)
+    U, X = np.vstack([uv[k], Ul]), np.vstack([p.V[k], Xl])
+    f, info = _fit(U, X, np.r_[np.ones(nk, bool), np.zeros(nl, bool)], tol, (U.min(0) - span, U.max(0) + span), span,
+                   edge, rate=rate, weight=np.r_[np.ones(nk), np.full(nl, nk / nl)])
+    info.pop("lam", None)
+    return f, uv, info
 
 
 def trim_face(fit, loops):
@@ -1791,9 +1934,10 @@ def trim_face(fit, loops):
     from .surfacing import _edge_on
 
     wires = []
-    for x, t, _ in loops:
-        n = max(48, min(400, 2 * len(t)))
-        tt = _resample_closed(t, n)
+    for L in loops:
+        tt = np.asarray(L[1], float)
+        if len(tt) < LOOP_MIN:
+            tt = _resample_closed(tt, LOOP_MIN)
         area = 0.5 * float(np.sum(tt[:, 0] * np.roll(tt[:, 1], -1) - np.roll(tt[:, 0], -1) * tt[:, 1]))
         wires.append((abs(area), area, tt))
     wires.sort(key=lambda w: -w[0])
@@ -1852,39 +1996,75 @@ def _params(fit, chart, V, X):
     return fit.project(X, fit.t(chart[k]))
 
 
+def _loop_miss(S, loops, tol):
+    """How far a surface misses its trim loops, or None if it reaches them:
+    at the loops' parameters (its points there, `S`, stacked) it lies off
+    the loops' points by more than their slack (half the gap) plus what the
+    shape gate lets a source point lie off its surface
+    (`resurface.shape_limit` x tol) on more than the gate's share of them.
+    The rim is a sliver of a panel's area, so the area's gate does not see a
+    surface that flares off there. Returns (mm at that share, limit)."""
+    from .resurface import SHAPE_SHARE, shape_limit
+    X = np.vstack([L[0] for L in loops])
+    slack = np.concatenate([np.asarray(L[2], float) for L in loops])
+    d = np.linalg.norm(S - X, axis=1) - slack
+    p, lim = float(np.percentile(d, 100.0 * (1.0 - SHAPE_SHARE))), shape_limit() * tol
+    return (p, lim) if p > lim else None
+
+
 def trim_problem(face, loops, tol):
-    """Why a trimmed face's edges should not be meshed, or None. Every edge's
-    pcurve must stay in its surface's domain, and its 3D curve must follow
-    the loop it was built from: no sample of it farther from the loop's
-    points than the loop's longest step (a point between two neighbours is
-    never farther from both) plus `tol`. A curve that runs off (a pcurve
-    interpolated through clamped or repeated parameters overshoots and
-    loops) is what BRepMesh's tangential deflection subdivides without end
-    (a real car's run sat in GCPnts_TangentialDeflection for 2 h 20 min)."""
+    """Why a trimmed face's edges should not be meshed, or None:
+
+    - each edge's pcurve stays in its surface's domain;
+    - each edge's 3D curve follows its loop: no sample of it farther from
+      the surface's points at the loops' parameters than the loops' longest
+      step plus `tol` (a point between two neighbours is never farther from
+      both). A curve that runs off is what BRepMesh's tangential deflection
+      subdivides without end (a real car's run sat in
+      GCPnts_TangentialDeflection for 2 h 20 min). The why says where (the
+      worst sample's parameters) and which part left: the 3D curve its own
+      surface (OpenCascade's approximation of it), or the pcurve the loops'
+      parameters;
+    - the surface reaches its loops (`_loop_miss`)."""
+    from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
     from scipy.spatial import cKDTree
 
-    X = np.vstack([x for x, _, _ in loops])
-    step = max(float(np.linalg.norm(np.roll(x, -1, 0) - x, axis=1).max()) for x, _, _ in loops)
-    tree = cKDTree(X)
+    surf = BRep_Tool.Surface_s(face)
+    on = lambda Q: np.array([[q.X(), q.Y(), q.Z()] for q in (surf.Value(float(u), float(v)) for u, v in Q)])  # noqa: E731
+    T = np.vstack([np.clip(np.asarray(L[1], float), 0.0, 1.0) for L in loops])
+    S = on(T)
+    step = max(float(np.linalg.norm(np.roll(s, -1, 0) - s, axis=1).max())
+               for s in np.split(S, np.cumsum([len(L[1]) for L in loops])[:-1]))
+    tree, tree_t = cKDTree(S), cKDTree(T)
+    n = max(257, 2 * len(T))
     ex = TopExp_Explorer(face, TopAbs_EDGE)
     while ex.More():
         e = TopoDS.Edge(ex.Current())
         ex.Next()
         c2 = BRepAdaptor_Curve2d(e, face)
-        Q = np.array([[q.X(), q.Y()] for q in (c2.Value(u) for u in np.linspace(c2.FirstParameter(), c2.LastParameter(), 257))])
+        us = np.linspace(c2.FirstParameter(), c2.LastParameter(), n)
+        Q = np.array([[q.X(), q.Y()] for q in (c2.Value(u) for u in us)])
         if not np.isfinite(Q).all() or Q.min() < -1e-6 or Q.max() > 1.0 + 1e-6:
             return "a trim edge leaves its surface's domain"
         c = BRepAdaptor_Curve(e)
-        P = np.array([[q.X(), q.Y(), q.Z()] for q in (c.Value(u) for u in np.linspace(c.FirstParameter(), c.LastParameter(), 257))])
+        P = np.array([[q.X(), q.Y(), q.Z()] for q in (c.Value(u) for u in np.linspace(c.FirstParameter(), c.LastParameter(), n))])
         if not np.isfinite(P).all():
             return "a trim edge is not finite"
-        off = float(tree.query(P)[0].max())
-        if off > step + tol:
-            return f"a trim edge runs {off:.1f} mm off its loop (longest step {step:.1f} mm)"
+        d = tree.query(P)[0]
+        k = int(np.argmax(d))
+        if d[k] > step + tol:
+            own = float(np.linalg.norm(P - on(Q), axis=1).max())
+            return (f"a trim edge runs {d[k]:.1f} mm off its loop (longest step {step:.1f} mm) at ({Q[k, 0]:.3f}, "
+                    f"{Q[k, 1]:.3f}): its 3D curve {own:.2f} mm off its surface, its pcurve "
+                    f"{float(tree_t.query(Q)[0].max()):.3g} off the loop's parameters")
+    miss = _loop_miss(S, loops, tol)
+    if miss:
+        return (f"the surface runs {miss[0]:.1f} mm off its loop at the loop's own parameters (past the half gap, on all "
+                f"but the shape gate's share; the gate allows {miss[1]:.1f} mm)")
     return None
 
 
@@ -2088,7 +2268,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     import trimesh
 
     from . import classa, subd
-    from .classa import CLASSES, KINK_DEG
+    from .classa import CLASSES, CREASE_DEG, KINK_DEG
     from .resurface import _distance_gate, _nearest
 
     t0 = time.time()
@@ -2117,14 +2297,19 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     if not sk["pass"]:
         raise ValueError(_skin_error(sk))
     body = trimesh.util.concatenate([p.mesh() for p in panels])
-    floor = subd.pick_tolerance(noise=subd.noise(body))[0]
+    noise = subd.noise(body)
+    floor = subd.pick_tolerance(noise=noise)[0]
     tol = float(tolerance) if tolerance else floor
+    # what the fits aim at: the tolerance, or where the tolerance is the noise's (twice its scatter), the scatter
+    # itself, so the surface runs through the middle of it (on the panel car with 0.5 mm noise added, aiming at
+    # 2 x noise left the surfaces 0.74-0.82 mm RMS off the true theme, at the noise 0.11-0.19 mm)
+    rms = noise if not tolerance and 2.0 * noise >= floor else tol
     t = time.time()
     spans, rate = [], _Rate()
     for p in panels:                    # no one panel stops the run: one no surface fits is passed through
         clock.check("the panels' own fits")
         try:
-            spans.append(_alone_span(p, tol, rate))
+            spans.append(_alone_span(p, rms, rate))
         except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
             demote(p, "unfitted", f"no surface fits it: {type(e).__name__}: {e}")
             spans.append(None)
@@ -2140,21 +2325,41 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     stage("shut lines", t)
     clock.check("finding the shut lines")
     t = time.time()
-    groups, of = theme(panels, B, widths, tol, progress, spans=spans, clock=clock, rate=rate)
+    groups, of = theme(panels, B, widths, tol, progress, spans=spans, clock=clock, rate=rate, rms=rms)
     fits = [groups[of[i]]["fit"] for i in range(len(panels))]
     charts = [groups[of[i]]["chart"][i] for i in range(len(panels))]
     stage("fit", t)
     t = time.time()
+    # the trim loops are drawn at the car's gap (the median shut-line width; the tolerance where there is none)
+    gaps = [w for w in widths.values() if w > tol]
+    step = max(tol, float(np.median(gaps))) if gaps else tol
     faces, rows, bad = [], [], {}
     for i, p in enumerate(panels):
         clock.check("trimming")
-        loops = trim_loops(p, B[i], fits[i], charts[i])
+        loops = trim_loops(p, B[i], fits[i], charts[i], step)
         face, valid = trim_face(fits[i], loops)
-        why = trim_problem(face, loops, tol)
-        if why:
-            bad[i] = why
+        why, held = trim_problem(face, loops, tol), None
+        if why:                         # a surface of its own that holds the loops, before giving the panel up
+            f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate)
+            loops2 = trim_loops(p, B[i], f, chart, step)
+            face2, valid2 = trim_face(f, loops2)
+            why2 = trim_problem(face2, loops2, tol)
+            if why2:
+                bad[i] = f"{why}; held to its loops: {why2}"
+            else:
+                held, face, valid = why, face2, valid2
+                g = groups[of[i]]
+                if g["members"] == [i]:
+                    groups[of[i]] = dict(g, fit=f, chart={i: chart}, info=dict(info, held=why))
+                else:
+                    g["members"] = [m for m in g["members"] if m != i]
+                    g["chart"] = {m: c for m, c in g["chart"].items() if m != i}
+                    groups.append(dict(members=[i], fit=f, chart={i: chart}, info=dict(info, held=why), neighbours=[]))
+                    of[i] = len(groups) - 1
+                fits[i], charts[i] = f, chart
         faces.append(face)
         rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i],
+                         **({"held": held} if held else {}),
                          **({"relaxed": p.extra["relaxed"]} if p.extra.get("relaxed") else {}),
                          **({"chart": "embedded"} if p.extra.get("embedded") else {})))
     stage("trim", t)
@@ -2225,6 +2430,8 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                 m = shut_line_metrics(c, tP, tQ, fits[i], fits[j], size_mm)
                 offset, kink, jump = float(m["offset"].max()), float(m["kink"].max()), float(m["jump"].max())
                 cont = bool(offset <= lim_off and kink <= KINK_DEG and jump <= 1.0)
+                turn = float(np.median(m["G1"]))
+                join = turn > CREASE_DEG    # a design crease (a lens in trim): listed, not graded (classa's convention)
                 worst = int(np.argmax(np.maximum(m["offset"] / lim_off, m["kink"] / KINK_DEG)))
                 length = float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
                 lines.append(dict(panels=[p.name, panels[j].name], width=round(widths.get((i, j), float("nan")), 3),
@@ -2232,14 +2439,14 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                                   length=round(length, 1), samples=len(c), G0=round(float(m["G0"].max()), 4),
                                   G1=round(float(m["G1"].max()), 4), stripeOffset=round(offset, 4),
                                   stripeOffsetStripes=round(float(m["stripes"].max()), 4), stripeKink=round(kink, 3),
-                                  stripeJump=round(jump, 3), continuous=cont,
+                                  stripeJump=round(jump, 3), continuous=cont, join=join, turn=round(turn, 3),
                                   point=np.round(m["points"][worst], 2).tolist()))
                 mid = len(c) // 2
                 items.append(dict(centre=m["points"][mid], normal=m["normal"][mid],
                                   radius=float(np.clip(0.2 * length, 6.0 * max(widths.get((i, j), 1.0), 1.0), 0.5 * length))))
                 titles.append(f"{p.name} | {panels[j].name}: gap {widths.get((i, j), 0):.1f} mm\n"
                               f"stripe offset {offset:.3f} deg ({float(m['stripes'].max()):.3f} stripe), "
-                              f"kink {kink:.2f} deg{'' if cont else '  NOT CONTINUOUS'}")
+                              f"kink {kink:.2f} deg{'' if cont else ('  a join: turns %.0f deg' % turn) if join else '  NOT CONTINUOUS'}")
     stage("shut line grades", t)
 
     parts = [dict(name=p.name, kind=p.kind, area=round(p.area, 1), closed=p.closed, transparent=p.transparent,
@@ -2249,13 +2456,15 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     surfaces = [dict(panels=[panels[m].name for m in g["members"]], neighbours=g.get("neighbours", []), **g["info"])
                 for g in groups]
     rep = dict(mode="panels", valid=bool(all(r["valid"] for r in rows)), faces=len(faces), panels=rows, surfaces=surfaces,
-               shutLines=lines, parts=parts, shapeGate=gate, tolerance=round(tol, 4), sigma=None,
+               shutLines=lines, parts=parts, shapeGate=gate, tolerance=round(tol, 4), fitRms=round(rms, 4), sigma=None,
                transform=np.round(T, 8).tolist(),
                gaps=dict(count=sum(w > tol for w in widths.values()),
                          widths=sorted(round(w, 3) for w in widths.values() if w > tol),
                          seams=sum(w <= tol for w in widths.values())),
-               quality={"pass": bool(gate["pass"] and all(r["quality"]["passed"] for r in rows) and all(x["continuous"] for x in lines)),
-                        "shutLines": len(lines), "continuous": sum(x["continuous"] for x in lines),
+               quality={"pass": bool(gate["pass"] and all(r["quality"]["passed"] for r in rows)
+                                     and all(x["continuous"] or x["join"] for x in lines)),
+                        "shutLines": len(lines), "joins": sum(x["join"] for x in lines),
+                        "continuous": sum(x["continuous"] for x in lines if not x["join"]),
                         "panelsClassA": sum(r["quality"]["passed"] for r in rows)},
                step=None, zebra=None, partsFile=None, skin=skin(pieces))
     rep["surface"] = surface
