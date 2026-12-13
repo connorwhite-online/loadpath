@@ -187,6 +187,31 @@ def test_curves():
     print("curves ok")
 
 
+def test_panel_aspect_ratio_and_freeform_report():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 21), np.linspace(-1, 1, 17), indexing="ij")
+    crown = np.stack([100 * x, 30 * y, 5 * x**2 + 2 * x * y - y**2], -1)
+    noisy = crown.copy()
+    noisy[..., 2] += .2 * np.cos(3 * np.pi * y)
+    spec = {"points": noisy.tolist(), "poles": [8, 10], "rmsTolerance": .1}
+    assert not lint({"surfaces": {"panel": spec}, "steps": []}, "freeform")
+    s = freeform._surface(spec)
+    err = np.linalg.norm(s.grid(21, 17)[2] - noisy) / np.sqrt(x.size)
+    assert .09999 < err <= .1 and np.isclose(err, s.fit["rmsDeviation"])
+    from loadpath import classa
+    before = classa.face_metrics(S.fit_surface(noisy, (8, 10), fair=1e-6), grid=36)[0]
+    after = classa.face_metrics(s, grid=36)[0]
+    assert after["extrema"] < before["extrema"] and after["cvEnergy"] < before["cvEnergy"]
+    # The same shape in different units and with swapped axes.
+    t = S.fit_panel(10 * noisy.transpose(1, 0, 2), 1., (10, 8))
+    assert np.allclose(t.poles, 10 * s.poles.transpose(1, 0, 2), atol=1e-6)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = freeform.build({"surfaces": {"panel": spec}}, tmp)
+        assert result["ok"] and result["fits"]["panel"] == s.fit
+
+
 def test_fit_and_fair_patch():
     s = _tube()
     assert s.fit["maxDeviation"] < 0.1
@@ -391,6 +416,32 @@ def test_edit_stays_fair():
     assert np.all(np.diff(d) < 1e-9) and d[-1] == 0.0 and d.min() > -1e-9
     assert Q.surface_curvature(e, (30, 30))["minRadius"] > 15.0
     print("edit ok")
+
+
+def test_perspective_zebra():
+    import trimesh
+    from loadpath.raster import Camera, render
+    cam = Camera(position=(0, 0, 0), direction="top", width=41, height=41, fov=90)
+    # On a flat mirror normal to the view, a row of vertical lights
+    # reflects at the horizontal ray angles, independent of image height.
+    mirror = trimesh.Trimesh([[-2, -2, -1], [2, -2, -1], [2, 2, -1], [-2, 2, -1]],
+                             [[0, 1, 2], [2, 3, 0]])
+    axis = 2 * cam.up
+    img = Q.zebra_image(mirror, cam, axis=axis, stripes=8)
+    assert np.array_equal(axis, 2 * cam.up)
+    angle = np.arctan((np.arange(41) - 20) / cam.focal)
+    expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
+    assert np.allclose(img[:, :, 0], expected, atol=1)
+
+    # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
+    # triangle at depth 2.5. The actual intersection is at depth 2,
+    # in front of the flat triangle at 2.25.
+    rays = np.array([[-0.8, -0.8, -1], [0.8, -0.8, -1], [0, 0.8, -1]])
+    V = np.vstack([rays * [[1], [3], [3]], rays * 2.25])
+    mesh = trimesh.Trimesh(V, [[0, 1, 2], [3, 4, 5]], process=False)
+    r = render(mesh, cam)
+    assert r["owner"][20, 20] == 0 and np.isclose(r["depth"][20, 20], 2)
+    assert np.allclose(Q._pixel_interp(mesh, r, V)[20, 20], (0, 0, -2))
 
 
 def test_mesh_fairness():

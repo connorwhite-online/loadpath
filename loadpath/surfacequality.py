@@ -23,7 +23,8 @@ catch a phantom ridge or a lump before anyone looks:
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
 - `zebra_image` / `curvature_image` and `quality_sheet`: the pictures a
-  designer would ask for, from any camera (raster.Camera).
+  designer would ask for, from any camera (raster.Camera). Perspective
+  reflections checked against a flat mirror in tests/test_surfacing.py.
 """
 from __future__ import annotations
 
@@ -616,8 +617,8 @@ def _pixel_interp(mesh, r, X):
     t = owner[m]
     F = np.asarray(mesh.faces)[t]
     V = np.asarray(mesh.vertices, float)
-    S = cam.project(V)[:, :2]
-    a, b, c = S[F[:, 0]], S[F[:, 1]], S[F[:, 2]]
+    S = cam.project(V)
+    a, b, c = S[F[:, 0], :2], S[F[:, 1], :2], S[F[:, 2], :2]
     px = np.column_stack([i + 0.5, j + 0.5])
     v0, v1, v2 = b - a, c - a, px - a
     den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
@@ -626,9 +627,13 @@ def _pixel_interp(mesh, r, X):
     wc = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
     wa = 1.0 - wb - wc
     W = np.clip(np.column_stack([wa, wb, wc]), 0, 1)
-    W /= np.maximum(W.sum(1, keepdims=True), 1e-12)
+    if cam.perspective:
+        # Recover barycentric weights in the surface plane from screen space.
+        W /= S[F, 2]
+    W /= W.sum(1, keepdims=True)
     X = np.asarray(X, float)
-    vals = (W[:, :, None] * X[F].reshape(len(F), 3, -1)).sum(1)
+    values = X if X.ndim == 2 else X[:, None]
+    vals = (W[:, :, None] * values[F]).sum(1)
     out = np.full(m.shape + (vals.shape[1],), np.nan)
     out[m] = vals
     return out if X.ndim == 2 else out[..., 0]
@@ -645,16 +650,28 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     r = render(mesh, camera)
     A, _ = _adjacency(mesh)
     N = _smooth(A, np.asarray(mesh.vertex_normals, float), smooth)
-    n = _pixel_interp(mesh, r, N)
     m = r["mask"]
+    n = _pixel_interp(mesh, r, N)[m]
     n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
-    refl = d - 2.0 * (n @ d)[..., None] * n
+    if camera.perspective:
+        # Invert Camera.project at the pixel centre. Only the reflected
+        # ray's angle matters, so its length can vary across the sensor.
+        j, i = np.nonzero(m)
+        x = (i + 0.5 - camera.width / 2) / camera.focal
+        y = (camera.height / 2 - j - 0.5) / camera.focal
+        d = d + x[:, None] * camera.right + y[:, None] * camera.up
+    refl = d - 2.0 * (n * d).sum(axis=1, keepdims=True) * n
     ax = np.asarray(axis if axis is not None else camera.right, float)
-    ax /= np.linalg.norm(ax)
+    length = np.linalg.norm(ax)
+    if ax.shape != (3,) or not np.isfinite(length) or length == 0:
+        raise ValueError("stripe axis must be a finite nonzero 3-vector")
+    ax = ax / length
     # strip lights running along `ax`: the stripe index is the reflected
     # ray's angle round `ax`
     up = camera.up - (camera.up @ ax) * ax
+    if np.linalg.norm(up) < np.sqrt(np.finfo(float).eps):
+        up = camera.right - (camera.right @ ax) * ax
     up /= np.linalg.norm(up)
     side = np.cross(ax, up)
     ang = np.arctan2(refl @ up, refl @ side)
@@ -662,7 +679,7 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     img = np.empty(m.shape + (3,), float)
     img[:] = background
     shade = 40 + 200 * val
-    img[m] = np.repeat(shade[m][:, None], 3, axis=1)
+    img[m] = shade[:, None]
     return np.clip(img, 0, 255).astype(np.uint8)
 
 

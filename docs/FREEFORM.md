@@ -95,6 +95,37 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   ducts) then runs unchanged on a surfaced skin, and blends between exact
   fields come out even.
 
+## Porsche 911 Carrera 4S zebra comparison
+
+This test uses the freeform document defaults for the baseline and
+compares two RMS budgets. For the denser Python API benchmark with
+16 × 16 poles, see [Class A](CLASS-A.md#porsche-panel-benchmark).
+
+Download the [PlayCanvas GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+and run with the surface and render extras, trimesh 5 and DracoPy installed.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche-911-carrera-4s.glb --out checks
+```
+
+The benchmark writes STEP patches, a zebra comparison and `results.json`.
+Each of four panel interiors (roof, hood, windshield and rear glass) uses
+a 17 × 17 fit grid and the remaining 800 points of a 33 × 33 grid for
+evaluation. Distances compare the fitted grid to the triangulated model.
+The Class A checks run on the reopened STEP faces. These open patches
+test ripple only. They have no shared seams to grade.
+
+| 12 × 12 poles | Withheld RMS (mm) | Withheld max (mm) | Pass at 12 × 12 | Pass at 36 × 36 |
+|---|---:|---:|---:|---:|
+| Freeform default | 0.140 | 0.605 | 1/4 | 0/4 |
+| Same training RMS per panel | 0.136 | 0.682 | 3/4 | 1/4 |
+| 0.25 mm RMS budget | 0.221 | 0.990 | 4/4 | 4/4 |
+
+At matched training RMS, curvature variation (`cvEnergy`, 36 × 36)
+fell by 63–91% per panel. Only the hood passed the dense check.
+Times in the JSON are medians of seven warm calls per panel, excluding
+file I/O, sampling and rendering.
+
 ## From a document
 
 An agent that writes JSON, not Python, gives the same steps as a document

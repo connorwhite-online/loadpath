@@ -18,6 +18,8 @@ the same cage with
    mid-point of every span. Each round solves a Gauss-Newton model of it
    about the surface as it is (the exact first variation, by complex
    step) and keeps the step as far as the round's objective falls.
+   Residuals and noise transfer follow the accepted step with the
+   round's pairs and step length held fixed (checked on an ellipsoid).
    Checked: the tensor against derivatives written out by hand (sphere
    and cylinder zero to rounding, a cubic graph's (a, b, c, d), the same
    through skewed parameters), the model's slope against a finite
@@ -1389,9 +1391,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         S = _Solver(rd.Kd, R, coupled, Z, c0, scale)
         b = _v(rd.Kd @ C + rd.load(rd.G1, rd.G2))
 
-        def probe_left(z1, z2):
+        def probe_left(z1, z2, step=1.0):
             D = _m(S.solve(_v(rd.load(z1[:, None] * rd.NP, z2[:, None] * rd.Nj)), affine=False))
-            return rd.left(z1, z2, D)
+            return rd.left(z1, z2, step * D)
 
         if (sigma_in is None or wavelength_in is None) and (rnd < READINGS or len(images) == 1):
             # the noise from the data, at the weight the last round chose (the first: equal traces). From
@@ -1517,6 +1519,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                     step = 0.0
                     break
             ev["C"] = C + step * (ev["C"] - C)
+            if step < 1.0:
+                # at() scored the full Gauss-Newton proposal, not the move kept.
+                ev["rho2"] = rd.mean_square(*rd.left(rd.g1, rd.g2, ev["C"] - C))
         move = float(np.abs(M @ (ev["C"] - C)).max())
         ds = np.inf if s is None or weight is not None else abs(ev["s"] - s)
         s, C = ev["s"], ev["C"]
@@ -1540,11 +1545,15 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
-    if rule == "cv" and weight is None:
-        # what the lumps' model says of the weight the held-out half chose (reported, not used)
-        S.factor(ev["s"])
+    if rule == "cv" or step < 1.0:
+        # CV skipped the probes even when the weight was supplied. A shortened
+        # step passes only that fraction of each probe's fitted displacement.
+        if weight is None:
+            S.factor(ev["s"])
+            factors += 1
+        ev["phi"] = ev["psi"] = 0.0
         for k in range(z1.shape[1]):
-            e1, e2 = probe_left(z1[:, k], z2[:, k])
+            e1, e2 = probe_left(z1[:, k], z2[:, k], step)
             ev["phi"] += rd.mean_square(e1, e2) / z1.shape[1]
             ev["psi"] += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
     cage.V = C

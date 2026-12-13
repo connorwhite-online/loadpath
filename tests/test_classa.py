@@ -73,6 +73,28 @@ def test_same_cubic_split_in_two_is_zero_everywhere():
         assert r[k] < 1e-7, (k, r[k])
 
 
+def test_split_at_a_knot_reads_each_faces_own_span():
+    """z = max(x - 1/2, 0)^p. Only the last B-spline basis function
+    contributes to z; the p-th derivative jumps by p! at the split."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    for p, xs in ((2, [0., 0.25, 0.75, 1.]), (3, [0., 1/6, 0.5, 5/6, 1.])):
+        net = np.array([[[x, y, 0.5 ** p if x == 1 else 0.] for y in np.linspace(0, 1, 4)] for x in xs])
+        for along_u in (True, False):
+            g = SU.Surface(net, p, 3).geom if along_u else SU.Surface(net.transpose(1, 0, 2), 3, p).geom
+            faces = []
+            for lo, hi in [(0., 0.5), (0.5, 1.)]:
+                box = (lo, hi, 0., 1.) if along_u else (0., 1., lo, hi)
+                faces.append(BRepBuilderAPI_MakeFace(g, *box, 1e-7).Face())
+            sh = _shell(faces)
+            r = _row(sh)
+            assert r["G0"] < 1e-12 and r["G1"] < 1e-10, r
+            if p == 2:
+                assert abs(r["G2"] - 2) < 1e-10 and not C.check(sh)["pass"], r
+            else:
+                assert r["G2"] < 1e-10 and abs(r["G3"] - 6) < 1e-10, r
+                assert C.check(sh, "A+")["class"] == "A"
+
+
 def test_tangent_angle_is_read_back():
     th = np.radians(7.0)
     a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
@@ -173,6 +195,11 @@ def test_a_periodic_seam_is_not_an_open_edge():
     assert C.check(sphere)["counts"]["openEdges"] == 0
     # Two open rims, one seam along the cylinder.
     assert C.check(_tube(_ellipse(12, 12)))["counts"]["openEdges"] == 2
+    # A periodic cubic is C2. Its constant third derivative on each
+    # span must be read from that span even where the parameters wrap.
+    ev = C._face_eval(_tube(_ellipse(12, 12), n=8))
+    d = ev.derivs([[u, 0.5] for u in (0., 1/16, 15/16, 1.)])[(3, 0)]
+    assert np.allclose(d[0], d[1]) and np.allclose(d[2], d[3]) and not np.allclose(d[0], d[3])
 
 
 def test_a_jump_is_marked_where_the_curvature_break_peaks():
@@ -394,6 +421,7 @@ def test_failure_sheet_shows_comb_turns_and_disappearing_stripes():
 
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
+         test_split_at_a_knot_reads_each_faces_own_span,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,

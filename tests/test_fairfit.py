@@ -143,6 +143,7 @@ def test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_fair
     assert r["rule"] == "cv" and r["weight"] < 2.0
     # the score ranks the two fits as the truth does, and is the lumps' own square plus what the fit is off by
     assert r["cv"] < r2["cv"] and off < off2
+    assert r2["lumpsLeft"] > 0 and r2["lumpsPassed"] > 0
     assert 0.5 * m["info"]["lumps"] ** 2 < r["cv"] < r["cvRaw"]
     # no symmetry, no held-out half: the risk rule stands
     cage, G = box_cage(m["mesh"], k)
@@ -341,6 +342,35 @@ def test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_
     print("  variation by weight 1, 1e2, 1e4:", np.round(v, 4))
 
 
+def test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface():
+    import trimesh
+
+    mesh = trimesh.creation.icosphere(subdivisions=2)
+    mesh.apply_scale([2, 1, 0.4])
+    cage, _ = box_cage(mesh, (3, 3, 2))
+    C = cage.V + np.random.default_rng(23).normal(size=cage.V.shape) * 0.09
+    cage, H, report = ff.fair_fit(subd.Cage(C.copy(), cage.Q), mesh, sigma=0.01, wavelength=2,
+                                  weight=0, level=1, rounds=1)
+    entry, = report["trail"]
+    assert 0 < entry["step"] < 1
+    # Reconstruct the round's closest pairs and score the cage we got back.
+    A = ff._fine_operators(H, H.M @ C)[2]
+    data = ff._Data(mesh, ff._isometries(None), None, [], 4 * H.M.shape[0])
+    rd = ff._Round(H, C, data, A)
+    rms = np.sqrt(rd.mean_square(*rd.left(rd.g1, rd.g2, cage.V - C)))
+    assert np.isclose(rms, report["residual"]) and entry["residual"] == report["residual"]
+    # Changing the accepted fraction scales the power passed quadratically.
+    z1, z2 = rd.probes(2, np.random.default_rng(0), ff.PROBES)
+    solver = ff._Solver(rd.Kd, *ff.fairness_matrix(H, C)[:2])
+    solver.factor(0)
+    power = []
+    for a, b in zip(z1.T, z2.T):
+        move = ff._m(solver.solve(ff._v(rd.load(a[:, None] * rd.NP, b[:, None] * rd.Nj))))
+        left1, left2 = rd.left(a, b, move)
+        power.append(rd.mean_square(a - left1, b - left2))
+    assert np.isclose(report["lumpsPassed"], np.mean(power) * entry["step"] ** 2)
+
+
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
     remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
@@ -380,6 +410,7 @@ if __name__ == "__main__":
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,
               test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy,
+              test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
         t = time.time()
         f()

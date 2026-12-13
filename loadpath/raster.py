@@ -158,7 +158,7 @@ class Camera:
 
 
 @njit(cache=True)
-def _raster(S, W, H, depth, owner):
+def _raster(S, W, H, depth, owner, perspective=False):
     """S: (n, 3, 3) screen x, y, depth per corner. Nearest depth wins."""
     for t in range(S.shape[0]):
         x0, y0, z0 = S[t, 0, 0], S[t, 0, 1], S[t, 0, 2]
@@ -166,6 +166,8 @@ def _raster(S, W, H, depth, owner):
         x2, y2, z2 = S[t, 2, 0], S[t, 2, 1], S[t, 2, 2]
         if z0 <= 1e-6 or z1 <= 1e-6 or z2 <= 1e-6:
             continue
+        if perspective:  # reciprocal depth varies linearly in screen space
+            z0, z1, z2 = 1.0 / z0, 1.0 / z1, 1.0 / z2
         den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
         if abs(den) < 1e-12:
             continue
@@ -183,6 +185,10 @@ def _raster(S, W, H, depth, owner):
                 if a < -1e-9 or b < -1e-9 or c < -1e-9:
                     continue
                 z = a * z0 + b * z1 + c * z2
+                if perspective:
+                    if z <= 0:
+                        continue
+                    z = 1.0 / z
                 if z < depth[j, i]:
                     depth[j, i] = z
                     owner[j, i] = t
@@ -210,7 +216,7 @@ def render(meshes, camera: Camera):
     depth = np.full((camera.height, camera.width), np.inf)
     owner = np.full((camera.height, camera.width), -1, np.int64)
     if len(S):
-        _raster(np.ascontiguousarray(S), camera.width, camera.height, depth, owner)
+        _raster(np.ascontiguousarray(S), camera.width, camera.height, depth, owner, camera.perspective)
     mask = owner >= 0
     normal = np.zeros((camera.height, camera.width, 3))
     normal[mask] = N[owner[mask]]

@@ -103,6 +103,8 @@ boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
 Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
+At a trim bound on a B-spline knot, each face takes its own side's derivatives,
+checked on a truncated quadratic and cubic split at the knot.
 """
 from __future__ import annotations
 
@@ -146,9 +148,9 @@ class _BSplineFace:
     derivative matrices (scipy BSpline of the identity), one contraction
     per derivative."""
 
-    def __init__(self, surf):
-        from OCP.Geom import Geom_BSplineSurface
+    def __init__(self, surf, bounds=None):
         from scipy.interpolate import BSpline
+        self.bounds = bounds
         self.wrap = None
         if surf.IsUPeriodic() or surf.IsVPeriodic():
             # a periodic face's pcurves may sit a period out: wrap them into the first period
@@ -181,10 +183,21 @@ class _BSplineFace:
 
     def derivs(self, uv):
         uv = np.array(uv, float)
-        if self.wrap is not None:
-            for k, w in enumerate(self.wrap):
-                if w is not None:
-                    uv[:, k] = w[0] + np.mod(uv[:, k] - w[0], w[1])
+        for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
+            x = uv[:, k]
+            upper = self.bounds[2 * k + 1] if self.bounds is not None else None
+            at_upper = x == upper if upper is not None else None
+            w = self.wrap[k] if self.wrap is not None else None
+            if w is not None:
+                x[:] = w[0] + np.mod(x - w[0], w[1])
+                if upper is not None:
+                    upper = w[0] + np.mod(upper - w[0], w[1])
+                    if upper == w[0]:
+                        x[at_upper] = hi  # the other end of the same period
+            # scipy evaluates an interior knot from the right. At the
+            # upper trim the kept span is on the left, so take its limit.
+            if upper is not None and lo < upper < hi and upper in knots:
+                x[at_upper] = np.nextafter(upper, -np.inf)
         u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
         K = len(u)
         Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(4)]
@@ -233,10 +246,11 @@ class _AdaptorFace:
 
 def _face_eval(face):
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     from OCP.Geom import Geom_BSplineSurface
     s = BRep_Tool.Surface_s(face)
     if isinstance(s, Geom_BSplineSurface):
-        return _BSplineFace(s)
+        return _BSplineFace(s, BRepTools.UVBounds_s(face))
     return _AdaptorFace(face)
 
 
