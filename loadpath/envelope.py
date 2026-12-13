@@ -97,9 +97,9 @@ def _unsafe(F0, F1, near, flip):
     return np.isin(lab[near[:, 0], near[:, 1], near[:, 2]], bad[1:])
 
 
-def _rung(g, r):
+def _ball(g, r):
     """The ball of r pitches rolled round the outside of grid g: (inside, centres, distance of every node
-    to the centres, (shells, Euler number) of the skin)."""
+    to the centres)."""
     from scipy import ndimage
 
     lab, _ = ndimage.label(g.D > r)
@@ -109,6 +109,12 @@ def _rung(g, r):
     # nodes either side of the sheet and not half a pitch outside it)
     dc = edtjit.distance(centres)
     inside = ndimage.binary_opening(dc > r + 0.5, np.ones((3, 3, 3), bool))
+    return inside, centres, dc
+
+
+def _rung(g, r):
+    """`_ball` and the (shells, Euler number) of its skin."""
+    inside, centres, dc = _ball(g, r)
     return inside, centres, dc, _topology(inside)
 
 
@@ -245,4 +251,270 @@ def envelope_mesh(vertices, faces, pitch=None, probe=None, progress=None):
     F, lo, pitch, rep = outer_envelope(vertices, faces, pitch, probe, progress)
     m = _march(F, lo, pitch)
     rep.update(faces=int(len(m.faces)), euler=int(m.euler_number), watertight=bool(m.is_watertight))
+    return m, rep
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Sealing per part: the union of the closed parts needs no ball; a ball only where sheets are open, and
+# only as large as the source's shape allows (see `seal`).
+
+def parts(vertices, faces):
+    """The connected parts of a mesh (faces joined through shared vertices): (label per face, closed per
+    part, signed volume per part). A part is closed when every edge of it is shared by exactly two of its
+    triangles, wound opposite ways: a solid on its own, whatever its genus. Assumed: vertices are welded by
+    position (exterior._weld), or a glTF's seam splits read as open sheets."""
+    from scipy import sparse
+
+    V = np.asarray(vertices, float)
+    F = np.asarray(faces, np.int64)
+    n = len(V)
+    _, vl = sparse.csgraph.connected_components(
+        sparse.coo_matrix((np.ones(2 * len(F)), (np.r_[F[:, 0], F[:, 1]], np.r_[F[:, 1], F[:, 2]])), shape=(n, n)), directed=False)
+    used = np.unique(vl[F[:, 0]])
+    lab = np.searchsorted(used, vl[F[:, 0]])
+    k = len(used)
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    key = np.minimum(e[:, 0], e[:, 1]) * n + np.maximum(e[:, 0], e[:, 1])
+    _, inv, cnt = np.unique(key, return_inverse=True, return_counts=True)
+    way = np.bincount(inv, weights=np.where(e[:, 0] < e[:, 1], 1.0, -1.0))
+    bad = (cnt[inv] != 2) | (way[inv] != 0)
+    closed = np.bincount(np.tile(lab, 3), weights=bad, minlength=k) == 0
+    T = V[F] - V.mean(0)
+    vol = np.bincount(lab, weights=np.einsum("ij,ij->i", T[:, 0], np.cross(T[:, 1], T[:, 2])) / 6.0, minlength=k)
+    return lab, closed, vol
+
+
+def _outer(inside):
+    """A voxel set with its enclosed voids filled: what cannot be reached from the grid's corner through
+    face neighbours."""
+    from scipy import ndimage
+
+    lab, _ = ndimage.label(~inside)
+    return lab != lab[0, 0, 0]
+
+
+def _largest(inside):
+    """(the largest face-connected piece of a voxel set, the share of the set's nodes in the others)."""
+    from scipy import ndimage
+
+    lab, k = ndimage.label(inside)
+    if k <= 1:
+        return inside, 0.0
+    n = np.bincount(lab.ravel())[1:]
+    return lab == 1 + int(np.argmax(n)), float(1.0 - n.max() / n.sum())
+
+
+def _union(V, Fc, g):
+    """The union of closed, outward-wound shells `Fc` on grid g: (inside, F), F the signed distance in mm
+    (negative inside), exact to the triangles (closest points on them) at the nodes within two pitches of
+    the surface and the grid's distance transform beyond. A node is inside when its generalized winding
+    number (libigl; Jacobson et al. 2013) is over a half: the number of shells round it, so parts that
+    overlap or pierce each other need no boolean and no ball. The winding is read at the nodes near the
+    surface and once per region between (no surface crosses a region farther than two nodes from every
+    sample, so it has one answer). Triangles wholly inside another shell (winding over 1.25 at their
+    corners and centre, where their own shell gives a half) are left out of the distances."""
+    import igl
+    from scipy import ndimage
+
+    pitch = g.pitch
+    band = g.D <= 2.1                       # a node beside a surface crossing is within 0.5 + 1/3 + 0.87 of a sample's node
+    lab, k = ndimage.label(~band)
+    first = np.unique(lab.ravel(), return_index=True)
+    reps = np.stack(np.unravel_index(first[1][first[0] > 0], lab.shape), 1)
+    near = np.argwhere(band)
+    X = np.concatenate([near, reps]) * pitch + g.lo
+    w = np.asarray(igl.fast_winding_number(V, Fc, X)) > 0.5
+    inside = np.zeros(lab.shape, bool)
+    inside[near[:, 0], near[:, 1], near[:, 2]] = w[:len(near)]
+    region = np.zeros(k + 1, bool)
+    region[1:] = w[len(near):]
+    inside |= region[lab]
+    inside = _outer(inside)
+    C = V[Fc]
+    Q = np.concatenate([C.reshape(-1, 3), C.mean(1)])
+    deep = (np.asarray(igl.fast_winding_number(V, Fc, Q)) > 1.25)
+    deep = deep[:3 * len(Fc)].reshape(-1, 3).all(1) & deep[3 * len(Fc):]
+    Fs = Fc[~deep] if (~deep).any() else Fc
+    F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
+    F -= np.sign(F) * 0.5 * pitch
+    d = np.sqrt(igl.point_mesh_squared_distance(X[:len(near)], V, Fs)[0])
+    d = np.maximum(d, 1e-3 * pitch)         # no node on the skin itself (a zero at a node marches to a pinched vertex)
+    F[near[:, 0], near[:, 1], near[:, 2]] = np.where(inside[near[:, 0], near[:, 1], near[:, 2]], -d, d)
+    return inside, F
+
+
+def _embed(A, lo_a, g, fill):
+    """Array A (on the lattice, origin lo_a) laid into grid g's frame; `fill` where A has no node."""
+    out = np.full(tuple(g.n), fill, A.dtype)
+    o = np.rint((lo_a - g.lo) / g.pitch).astype(int)
+    a0, b0 = np.maximum(-o, 0), np.maximum(o, 0)
+    m = np.minimum(np.array(A.shape) - a0, g.n - b0)
+    out[b0[0]:b0[0] + m[0], b0[1]:b0[1] + m[1], b0[2]:b0[2] + m[2]] = A[a0[0]:a0[0] + m[0], a0[1]:a0[1] + m[1], a0[2]:a0[2] + m[2]]
+    return out
+
+
+def _lost(F, lo, pitch, X, reach, share):
+    """How far the source's samples X lie from the skin F < 0 (`resurface.source_samples`' rule: a sample
+    inside the skin and deeper than `reach` is buried, not lost): (the 1 - share quantile, RMS, buried
+    share), read off the field, so good to what the field is (a pitch off the source triangles)."""
+    from scipy import ndimage
+
+    f = ndimage.map_coordinates(F, ((X - lo) / pitch).T, order=1, mode="nearest")
+    keep = f > -reach
+    if not keep.any():
+        return float("inf"), float("inf"), 1.0
+    d = np.abs(f[keep])
+    return float(np.quantile(d, 1.0 - share)), float(np.sqrt((d ** 2).mean())), float(1.0 - keep.mean())
+
+
+def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progress=None, n=30000):
+    """One closed skin of a mesh of parts and sheets, changed as little as closing it needs. Returns
+    (F, lo, pitch, report) as `outer_envelope`.
+
+    - Closed parts (`parts`) are solids already: their union is taken exactly (`_union`), whatever its
+      genus. A figure of overlapping shells (body, arms, petals) is sealed with no ball at all, a handle
+      stays a handle.
+    - Open sheets (panels with gaps, a shell with a hole) have no inside until a ball rolled round them
+      cannot get behind them (`outer_envelope`): the ball's skin at a probe on the ladder, united with the
+      closed parts.
+    - Which probe: a ball of radius r fills every hollow narrower than 2 r and webs parts nearer than 2 r,
+      and too small a ball gets behind the sheets, which then enclose nothing and are not in the skin. Both
+      show as source the skin does not carry, so the test of a probe is the one the pipeline already makes
+      of a result (`resurface.shape_gate`): the `1 - share` quantile of the source's samples' distance to
+      the skin, against `limit` (mm; resurface passes shape_limit() times its tolerance floor). Among the
+      candidates that keep the source (the union alone as probe 0, then the ladder) the one with the
+      fewest handles is taken (largest Euler number; a tunnel through two panel gaps is closed by the
+      next ball up if the source allows it, a kettle's handle is not, since filling it loses the handle),
+      then the smallest probe. With none that keeps it: the candidate that loses least, `kept` False,
+      and the caller refuses it (resurface does, before any fitting). `limit` None: no test, the first
+      candidate with genus 0 (the old rule), else the largest Euler number.
+    - A piece not joined to the largest one (a floating button) is dropped and counts as lost source.
+
+    report: probe (0.0: no ball), pitch, closed (always True: the skin is the boundary of a voxel set),
+    kept, euler, genus, parts, closedParts, lostP99, lostRms (mm, off the field), buried, dropped (volume
+    share of the pieces dropped), limit, tried: [{probe, euler, lostP99, kept}], reach (mm: how deep under
+    the skin a source sample still counts, max(probe, pitch))."""
+    import trimesh
+
+    V = np.asarray(vertices, float)
+    Fa = np.asarray(faces, np.int64)
+    ext = float(np.ptp(V, axis=0).max())
+    pitch = float(pitch) if pitch else ext / 300.0
+    lab, closed, vol = parts(V, Fa)
+    try:
+        import igl  # noqa: F401
+    except ImportError:                     # without libigl every part is a sheet to the ball
+        closed = np.zeros(len(closed), bool)
+    isc = closed[lab]
+    Fc = np.where((vol[lab] < 0)[:, None], Fa[:, ::-1], Fa)[isc]
+    P = _samples(V, Fa, pitch / 3.0)
+    lo0 = P.min(0) - 0.37 * pitch
+    X = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(V, Fa, process=False), int(n), seed=0)[0], float)
+    g0 = _Grid(P, pitch, lo0, 3.0)
+    W = FW = None
+    if isc.any():
+        W, FW = _union(V, Fc, g0)
+    rungs = ([0.0] if W is not None and probe is None else []) + ([float(probe) / pitch] if probe is not None and probe > 0
+                                                                  else ([] if probe is not None else list(LADDER)))
+    if probe is not None and probe <= 0:
+        rungs = [0.0]
+    if not rungs or (rungs == [0.0] and W is None):
+        raise ValueError("seal: no closed part to unite and no probe to roll (libigl missing, or probe 0 on open sheets)")
+
+    def cheap(r):
+        """The candidate at r pitches off the transforms alone: (inside, grid, euler, lost p99, dropped)."""
+        if r == 0.0:
+            g, ins = g0, W
+        else:
+            g = _Grid(P, pitch, lo0, r + 3.0)
+            ins = _ball(g, r)[0]
+            if W is not None:
+                ins = ins | _embed(W, g0.lo, g, False)
+            ins = _outer(ins)
+        ins, drop = _largest(ins)
+        if not ins.any():
+            return None
+        Fd = (edtjit.distance(ins) - edtjit.distance(~ins)) * pitch
+        Fd -= np.sign(Fd) * 0.5 * pitch
+        p99, rms, _ = _lost(Fd, g.lo, pitch, X, max(r, 1.0) * pitch, share)
+        return dict(probe=r * pitch, r=r, euler=_topology(ins)[1], lostP99=p99, dropped=drop)
+
+    def exact(c):
+        """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it."""
+        r = c["r"]
+        if r == 0.0:
+            g, F = g0, FW.copy()
+            lo = g.lo
+        else:
+            F, lo, _, _ = outer_envelope(V, Fa, pitch, r * pitch)
+            if FW is not None:
+                gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
+                F = np.minimum(F, _embed(FW, g0.lo, gg, float(np.abs(FW).max())))
+        ins = F < 0
+        void = _outer(ins) & ~ins
+        F[void] = -np.maximum(np.abs(F[void]), 1e-3 * pitch)
+        keep, drop = _largest(F < 0)
+        off = (F < 0) & ~keep
+        F[off] = np.abs(F[off])
+        p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share)
+        return F, lo, dict(c, euler=_topology(F < 0)[1], lostP99=p99, lostRms=rms, buried=buried, dropped=drop)
+
+    tried, done = [], {}
+    for r in rungs:
+        c = cheap(r)
+        if c is None:
+            tried.append(dict(probe=r * pitch, euler=None, lostP99=None, kept=False))
+            continue
+        # the transforms place the skin to a pitch: a candidate within a pitch of the limit is settled on the exact field
+        c["kept"] = True if limit is None else bool(c["lostP99"] <= limit + pitch)
+        if limit is not None and not c["kept"] and any(t["kept"] for t in tried):
+            break                           # past a probe that kept the source a larger ball only fills more of it
+        tried.append(c)
+        if progress:
+            progress(f"seal probe {c['probe']:.2f} mm: Euler number {c['euler']}, the source's p{100 * (1 - share):g} "
+                     f"{c['lostP99']:.2f} mm off the skin" + ("" if limit is None else f" (limit {limit:.2f})"))
+        if c["kept"] and c["euler"] == 2:
+            if limit is None or c["lostP99"] <= limit - pitch:
+                break                       # nothing better up the ladder: the same topology with more filled
+            F, lo, e = exact(c)
+            done[r] = (F, lo, e)
+            c.update(euler=e["euler"], lostP99=e["lostP99"], kept=bool(e["lostP99"] <= limit))
+            if c["kept"] and c["euler"] == 2:
+                break
+    cands = [c for c in tried if c.get("euler") is not None]
+    if not cands:
+        raise ValueError("seal: nothing is enclosed at any probe on the ladder (the input has a gap wider than the largest "
+                         f"ball, {max(rungs) * pitch:.1f} mm)")
+    got = None
+    for c in sorted((c for c in cands if c["kept"]), key=lambda c: (-c["euler"], c["r"])):
+        if c["r"] not in done:
+            done[c["r"]] = exact(c)
+        F, lo, e = done[c["r"]]
+        c.update(euler=e["euler"], lostP99=e["lostP99"], kept=bool(limit is None or e["lostP99"] <= limit))
+        if c["kept"]:
+            got = (F, lo, e)
+            break
+    kept = got is not None
+    if got is None:                         # nothing keeps the source: the one that loses least, for the report
+        c = min(cands, key=lambda c: (c["lostP99"], c["r"]))
+        if c["r"] not in done:
+            done[c["r"]] = exact(c)
+        got = done[c["r"]]
+    F, lo, e = got
+    tiny = np.abs(F) < 1e-3 * pitch
+    F[tiny] = np.where(F[tiny] < 0, -1e-3, 1e-3) * pitch
+    rep = dict(probe=e["probe"], pitch=pitch, closed=True, kept=bool(kept), euler=int(e["euler"]), genus=int((2 - e["euler"]) // 2),
+               parts=int(len(closed)), closedParts=int(closed.sum()), lostP99=e["lostP99"], lostRms=e["lostRms"],
+               buried=e["buried"], dropped=e["dropped"], limit=limit, reach=max(e["probe"], pitch),
+               tried=[{k: c.get(k) for k in ("probe", "euler", "lostP99", "kept")} for c in tried])
+    return F, lo, pitch, rep
+
+
+def seal_mesh(vertices, faces, pitch=None, limit=None, probe=None, progress=None):
+    """`seal` as a closed mesh: (mesh, report)."""
+    from .benchmarks.generated import _march
+
+    F, lo, pitch, rep = seal(vertices, faces, pitch, limit, probe=probe, progress=progress)
+    m = _march(F, lo, pitch)
+    rep.update(faces=int(len(m.faces)), meshEuler=int(m.euler_number), watertight=bool(m.is_watertight))
     return m, rep
