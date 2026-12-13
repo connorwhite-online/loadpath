@@ -1,0 +1,108 @@
+name: Compare product surfacing
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/nurbs-performance]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [adept, dream, knob, bottle-0, bottle-1]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      NUMBA_NUM_THREADS: "1"
+      CASE: ${{ matrix.case }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d96bd62aed1f6a4673e10f47862b9821dbd412f6
+          path: baseline
+          sparse-checkout: loadpath
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[render,surface]'
+      - name: Run both revisions on the same runner
+        shell: bash
+        run: |
+          fetch_part() {
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://raw.githubusercontent.com/$folder/$1" -o "$2"
+            test "$(git hash-object "$2")" = "$3"
+          }
+          options=()
+          case "$CASE" in
+            adept)
+              # BTU variant by bomtarnes in Ploopy's hardware repository
+              folder=ploopyco/adept-trackball/2ec4576a19aecee365bd91e4b1fba142079a8d20/hardware/mechanicals-btu-mod
+              fetch_part adept-btu-top-v1.stl input.stl 0f4af4cecfdd3722ead51fe87993f792efbba37a
+              fetch_part adept-btu-top-v1.step reference.step 6e7efbbf55d945ce527d0aabbbf157b0ba0e4e8c
+              options=(--reference reference.step)
+              ;;
+            dream)
+              folder=modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets
+              fetch_part dream-recorder_front.stl input.stl 430117f602a4448ad81507db51b4462d279af47d
+              ;;
+            knob)
+              folder=ploopyco/knob/ecfe3936857fd7d0a135246dfd3b1dbcca83795a/hardware/mechanicals
+              fetch_part knob.STL input.stl dc42ef9e5c0202783f42c265a80dd5d6979f0ef1
+              fetch_part knob.STEP reference.step 4b2d87e2f122d05f4e4ce12c6ac4dc5c2543d689
+              options=(--reference reference.step)
+              ;;
+          esac
+          source_args=(input.stl)
+          if [[ "$CASE" == bottle-* ]]; then
+            source_args=(--bottle-seed "${CASE#bottle-}")
+          fi
+          for revision in baseline candidate; do
+            root="$PWD"
+            if [[ "$revision" == baseline ]]; then root="$PWD/baseline"; fi
+            export PYTHONPATH="$root"
+            python -P -c 'import loadpath, os, pathlib; assert pathlib.Path(loadpath.__file__).parent.parent == pathlib.Path(os.environ["PYTHONPATH"])'
+            python -u tools/consumer_product_bench.py "${source_args[@]}" "results/$revision" "${options[@]}"
+          done
+      - name: Report comparable outputs
+        shell: bash
+        run: |
+          python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os
+          from pathlib import Path
+
+          def passed(r):
+              if r["status"] != "ok" or not r["valid"] or r["freeEdges"]:
+                  return False
+              f = r["features"]
+              return (all(r[k] and r[k].get("pass") for k in ("shapeGate", "quality", "dense"))
+                      and f["silhouette"]["ok"] and f["step"]["watertight"]
+                      and all(f["source"][k] is None or f["source"][k] == f["step"][k]
+                              for k in ("components", "genus")))
+
+          print("###", os.environ["CASE"])
+          a, b = (json.loads(Path(f"results/{v}/summary.json").read_text()) for v in ("baseline", "candidate"))
+          for label, r in [("Baseline", a), ("Candidate", b)]:
+              print(label, r["status"], round(r["seconds"], 3), "s", "pass" if passed(r) else "unqualified",
+                    r.get("error") or "", r["stages"], r.get("patches"), r["accuracy"], r["shapeGate"], r["features"])
+              print()
+          if passed(a) and passed(b):
+              print("End-to-end speedup", round(a["seconds"] / b["seconds"], 2))
+          if passed(a) and not passed(b):
+              raise SystemExit("Lost a previously passing product")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.case }}-reports
+          path: results/*/summary.json
+          retention-days: 7

@@ -466,6 +466,24 @@ def test_turned_meridian_and_rejection_of_a_false_axis():
     assert direct_candidate(sphere, sym, 0., 0.1, "A") is None
 
 
+def test_flat_meridian_refit_leaves_the_adjacent_blends_free():
+    from scipy.interpolate import BSpline
+    from loadpath.axisfit import _straighten
+
+    # The radius is constant on the middle spans. Noisy observations of
+    # the cylinder should tie the poles there and retain the rounded ends.
+    r = [0., 4., 8., 10., 10., 10., 10., 10., 10., 10., 8., 4., 0.]
+    h = [0., 0., 1., 3., 6., 9., 12., 15., 18., 21., 23., 24., 24.]
+    curve = BSpline([0.] * 3 + list(np.linspace(0, 1, 11)) + [1.] * 3, np.c_[r, h], 3)
+    u = np.linspace(0, 1, 501)
+    mean = curve(u)
+    mean[:, 0] += 0.02 * np.sin(10 * np.pi * u)
+    fit = _straighten(curve, u, mean, 0.05, by_pole=True)
+    assert np.ptp(fit.c[4:9, 0]) == 0
+    assert np.max(np.linalg.norm(curve(u) - fit(u), axis=1)) < 0.05
+    assert np.allclose(fit([0, 1], 1)[:, 1], 0.)
+
+
 def test_outline_step_reports_supplied_depth_and_reopened_projection():
     from loadpath.outlinefit import outline_step
     from loadpath.stepedit import Model
@@ -492,6 +510,37 @@ def test_outline_step_reports_supplied_depth_and_reopened_projection():
             except ValueError:
                 continue
             raise AssertionError("invalid assumptions or a crossed contour must not reach STEP")
+
+
+def test_outline_step_bowed_body_keeps_depth_and_falls_back_on_grade_failure():
+    from unittest.mock import patch
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from loadpath.outlinefit import _read_outline, outline_step
+    from loadpath.stepedit import Model
+
+    # The two ends are displaced 12 px relative to the middle. No straight
+    # centreline fits this projection within the marking uncertainty.
+    t = np.linspace(0, 2 * np.pi, 256, endpoint=False)
+    x = 110 + 45 * np.sin(t) + 6 * np.cos(2 * t)
+    contour = np.column_stack([x, 210 + 180 * np.cos(t)])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "bowed.step")
+        rep = outline_step(None, path, length=120, depth=18, outline=contour)
+        assert rep["valid"] and rep["quality"]["pass"] and rep["shiftedCenterline"], rep
+        assert rep["outline"]["pass"] and not rep["freeEdges"], rep
+        model = Model.read(path)
+        box = Bnd_Box()
+        BRepBndLib.AddOptimal_s(model.shape, box, False, False)
+        extent = np.array(box.CornerMax().Coord()) - box.CornerMin().Coord()
+        assert np.allclose(extent, [rep["widthMm"], 18, 120], atol=0.01)
+        assert abs(rep["widthMm"] - 30) < 0.1
+        # A closer projection cannot override a failed dense surface check.
+        with patch("loadpath.turned.grade", return_value={"pass": False}):
+            fallback = outline_step(None, path, length=120, depth=18, outline=contour[::-1])
+        assert fallback["valid"] and not fallback["shiftedCenterline"] and not fallback["outline"]["pass"]
+        right, left = np.split(_read_outline(Model.read(path), 33), 2)
+        assert np.allclose(right[:, 0], -left[::-1, 0])
 
 
 def test_reject_self_crossing_meridian_with_positive_radii():

@@ -61,7 +61,9 @@ def revolve(profile, origin, axis, breaks=(), *, depth_scale=1.0):
     """Clamped (radius, height) BSpline in mm about an axis through origin
     -> (outward solid, face count, free edge count, valid). Four quadrants
     keep each non-degenerate join between two distinct, inspectable faces.
-    depth_scale stretches the local Y axis, giving exact elliptical sections."""
+    depth_scale stretches the local Y axis, giving exact elliptical sections.
+    An optional third coordinate displaces their centres along local X.
+    It shares the meridian's knots and must have zero slope at the poles."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.Geom import Geom_BSplineSurface
@@ -75,8 +77,8 @@ def revolve(profile, origin, axis, breaks=(), *, depth_scale=1.0):
     from .step import _pnt
     from .subd import SEW
 
-    if profile.k != 3 or profile.c.shape[1:] != (2,):
-        raise ValueError("expected a cubic (radius, height) meridian")
+    if profile.k != 3 or profile.c.shape[1:] not in ((2,), (3,)):
+        raise ValueError("expected a cubic (radius, height[, offset]) meridian")
     origin, axis = np.asarray(origin, float), np.asarray(axis, float)
     length = np.linalg.norm(axis)
     if not np.isfinite(length) or length == 0:
@@ -91,6 +93,9 @@ def revolve(profile, origin, axis, breaks=(), *, depth_scale=1.0):
     faces = 0
     for controls, t in _bands(profile, breaks):
         kv, mv = _knots(t)
+        centres = origin + controls[:, 1:2] * z
+        if controls.shape[1] == 3:
+            centres += controls[:, 2:3] * x
         poles = Array2_gp_Pnt(1, 3, 1, len(controls))
         weights = Array2_double(1, 3, 1, len(controls))
         # A quadratic quarter circle. The middle pole is at the tangent
@@ -98,8 +103,8 @@ def revolve(profile, origin, axis, breaks=(), *, depth_scale=1.0):
         # same weights so the meridian is the original cubic.
         for first, last in ((x, y), (y, -x), (-x, -y), (-y, x)):
             for i, radial in enumerate((first, first + last, last), 1):
-                for j, (r, h) in enumerate(controls, 1):
-                    poles.SetValue(i, j, _pnt(origin + h * z + r * radial))
+                for j, point in enumerate(centres + controls[:, :1] * radial, 1):
+                    poles.SetValue(i, j, _pnt(point))
                     weights.SetValue(i, j, np.sqrt(0.5) if i == 2 else 1.0)
             surface = Geom_BSplineSurface(poles, weights, ku, kv, mu, mv, 2, 3)
             sw.Add(BRepBuilderAPI_MakeFace(surface, Precision.Confusion_s()).Face())

@@ -1,0 +1,99 @@
+"""Time STL to STEP, then inspect the written file against the original triangles
+and optional CAD. Inputs share a millimetre frame. No registration or scaling.
+Only the production resurface_file call counts toward the end-to-end time.
+An "ok" run produced a STEP. Its validity, shape and surface grades are separate.
+"""
+import argparse
+import json
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+
+from loadpath import classa, exterior, reference, resurface, subd
+from loadpath.stepedit import Model
+
+
+def _mesh(model, chord):
+    mesh, ids = subd.tessellate(model.shape, deflection=chord)
+    if len(np.unique(ids)) != len(model.faces):
+        raise RuntimeError("incomplete STEP tessellation in product benchmark")
+    # Each patch owns a copy of its boundary vertices.
+    mesh.merge_vertices()
+    return mesh
+
+
+def _features(mesh):
+    genus = components = None
+    if mesh.is_watertight:
+        genus, components = subd._genus(len(mesh.vertices), mesh.faces, mesh.euler_number)
+    return dict(triangles=len(mesh.faces), boundsMm=mesh.bounds.tolist(),
+                watertight=bool(mesh.is_watertight), genus=genus, components=components)
+
+
+def _inspect(source, step, cad, report):
+    # Grade the B-rep before tessellation changes OCCT's bounding box.
+    model = Model.read(step)
+    dense = classa.check(model.shape, samples=36, grid=36)
+    chord = report["inspection"]["deflection"]
+    result = _mesh(model, chord)
+    original = exterior._from_source(source)[0]  # before any decimation, seal or repair
+    features = dict(source=_features(original), step=_features(result),
+                    silhouette=reference.score_mesh(result, original))
+    accuracy = dict(sourceToStep=resurface.deviation(original, result),
+                    stepToSource=resurface.deviation(result, original))
+    if cad is not None:
+        truth = _mesh(Model.read(cad), chord) if isinstance(cad, Path) else cad
+        features["reference"] = _features(truth)
+        # Expose an STL/CAD mismatch separately from reconstruction error.
+        accuracy.update(sourceToReference=resurface.deviation(original, truth),
+                        referenceToStep=resurface.deviation(truth, result),
+                        stepToReference=resurface.deviation(result, truth))
+    return dict(dense=dense, accuracy=accuracy, features=features)
+
+
+def run(source, out, cad=None):
+    out.mkdir(parents=True, exist_ok=True)
+    step = out / "sample.step"
+    summary = dict(status="rejected", error=None, stages=None, valid=None, freeEdges=None,
+                   faces=None, inspection=None, quality=None, shapeGate=None, seal=None,
+                   dense=None, accuracy=None, features=None)
+    start = perf_counter()
+    try:
+        report = resurface.resurface_file(source, step, progress=print)
+    except resurface.SealLost as exc:
+        summary.update(error=str(exc), seal=exc.report, shapeGate=exc.report["gate"])
+    except ValueError as exc:
+        # A completely open input may leave no skin to grade on any probe.
+        if not str(exc).startswith("seal: nothing is enclosed at any probe"):
+            raise
+        summary.update(error=str(exc))
+    else:
+        summary.update(status="ok", **{k: report[k] for k in (
+            "stages", "valid", "freeEdges", "faces", "inspection", "quality", "shapeGate", "seal", "patches")})
+    summary["seconds"] = perf_counter() - start
+    if summary["status"] == "ok":
+        summary.update(_inspect(source, step, cad, report))
+    summary["auditSeconds"] = perf_counter() - start - summary["seconds"]
+    encoded = json.dumps(summary, indent=2, allow_nan=False, default=lambda value: value.tolist())
+    (out / "summary.json").write_text(encoded + "\n")
+    return summary
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input_stl", type=Path, nargs="?")
+    parser.add_argument("--bottle-seed", type=int)
+    parser.add_argument("output_dir", type=Path)
+    parser.add_argument("--reference", type=Path)
+    args = parser.parse_args()
+    if args.bottle_seed is not None:
+        from loadpath.benchmarks.generated import generate, truth
+        if args.input_stl or args.reference:
+            parser.error("generated cases supply their own source and reference")
+        source, _ = generate("bottle", seed=args.bottle_seed)
+        run(source, args.output_dir, truth("bottle", pitch=0.5))
+    elif args.input_stl:
+        run(args.input_stl, args.output_dir, args.reference)
+    else:
+        parser.error("provide an STL file or --bottle-seed")

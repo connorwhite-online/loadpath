@@ -99,6 +99,19 @@ def test_a_figure_of_closed_shells_keeps_its_arms_and_petals():
     assert np.percentile(_off(old, X2), 99) > 10.0 * rep["lostP99"]
 
 
+def test_coarse_union_preserves_the_full_mask_without_measuring_distances():
+    from loadpath.envelope import _Grid, _samples, _union
+
+    m = mug()
+    pitch = 3.0
+    points = _samples(m.vertices, m.faces, pitch / 3)
+    grid = _Grid(points, pitch, points.min(0) - 0.37 * pitch, 3)
+    full, field = _union(m.vertices, m.faces, grid)
+    coarse, skipped = _union(m.vertices, m.faces, grid, field=False)
+    assert field is not None and skipped is None
+    assert full.any() and np.array_equal(coarse, full)
+
+
 def test_a_mug_keeps_its_handle():
     m = mug()
     pitch = 1.0

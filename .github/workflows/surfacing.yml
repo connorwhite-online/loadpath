@@ -2,7 +2,7 @@ name: Inspect NURBS surfacing
 on:
   workflow_dispatch:
   push:
-    branches: [codex/class-a-surfacing]
+    branches: [codex/class-a-surfacing, codex/nurbs-performance]
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [classa, fairfit, seal, subd, resurface, viewlines, bodyparts, bottle-0, bottle-1]
+        case: [classa, fairfit, seal, subd, sparsecage, resurface, viewlines, bodyparts, bottle-0, bottle-1]
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"

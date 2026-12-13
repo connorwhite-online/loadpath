@@ -1817,7 +1817,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     return rep
 
 
-def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POINT_DECIMALS):
+def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POINT_DECIMALS, *, keep_readback=False):
     """Write an OpenCascade shape to STEP (mm, AP214), without the faces'
     2-D curves unless `pcurves` (readers rebuild them, and they are half the
     file), points rounded to `decimals` places (None: as OpenCascade writes
@@ -1830,7 +1830,9 @@ def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POI
     edges a few nm long, and rounding to 10 nm folded the bore faces), then
     both. The first that reads back valid is kept; if none does, the first.
     Returns {path, bytes, writeSeconds} (and with verify: pcurves,
-    roundedPoints, readBackValid)."""
+    roundedPoints, readBackValid). With keep_readback, include the
+    validated readBackShape for inspection without another file import.
+    It is absent when verification fails or was not requested."""
     import time
 
     t0 = time.time()
@@ -1846,6 +1848,8 @@ def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POI
         ok = bool(shape_valid(back) and _count(back, "solid") == want)
         out.update({"pcurves": bool(pc), "roundedPoints": dec is not None, "readBackValid": ok})
         if ok:
+            if keep_readback:
+                out["readBackShape"] = back
             break
     else:
         if len(tries) > 1:

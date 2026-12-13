@@ -97,6 +97,54 @@ def test_form_error_takes_the_lumps_out():
     assert abs(est - 0.04) < 0.004
 
 
+def test_scoring_grid_follows_new_controls_and_respects_creases_and_face_order():
+    box = sc._Box([[0, 0.3, 1], [0, 1], [0, 1]])
+    V = box.ijk.astype(float)
+    moved = V.copy()
+    moved[moved[:, 0] == 1, 0] = 1.4
+    base = sc._score_grid(subd.Hierarchy(subd.Cage(V, box.Q), sc.LEVEL_S))
+    for Q, sharp, reuse in ((box.Q, None, True), (box.Q, box.loop_sharp(0, [1]), False),
+                            (box.Q[::-1], None, False)):
+        H = subd.Hierarchy(subd.Cage(moved, Q, sharp=sharp), sc.LEVEL_S)
+        grid = sc._score_grid(H, base)
+        assert (grid is base) == reuse
+        fresh = subd.Hierarchy(H.cage, grid[0].level)
+        expected = fresh.M @ moved
+        points = grid[0].M @ moved
+        assert np.array_equal(points, expected)
+        assert np.array_equal(subd._limit_normals(grid[0], points), subd._limit_normals(fresh, expected))
+        face = np.zeros(len(points), int)
+        face[fresh.G.reshape(len(Q), -1)] = np.arange(len(Q))[:, None]
+        assert np.array_equal(grid[1], face)
+
+
+def test_cage_projections_match_all_triangles_on_flats_slivers_and_clipped_rings():
+    from loadpath import brep, closestjit
+    if not closestjit.available():
+        return
+    rng = np.random.default_rng(72)
+    # More overlapping triangles than the projection cache holds.
+    tri = rng.uniform(-3, 3, (35, 3, 3))
+    tri[0] = [[-5, -5, 0], [5, -5, 0], [0, 5, 0]]
+    tri[16] = [[-4, 0, 1], [4, 0, 1], [0, 0.002, 1]]
+    cell = 0.5
+    grid = closestjit.Grid(tri, cell, brep._reps(tri, cell / 2))
+    P = np.vstack([rng.uniform(-8, 8, (256, 3)), [0, 0.001, 1], [0, 0, 0]])
+    cand = np.tile(np.arange(len(tri)), (len(P), 1))
+    expected, ids = closestjit.closest_k(P, tri, cand)
+    for radius in (1, int(grid.dims.max()) + 1):
+        q, picked, done = grid.closest(P, max_ring=radius)
+        assert done.any() and (not done.all() if radius == 1 else done.all())
+        assert np.array_equal(picked[done], ids[done])
+        assert np.array_equal(q[done], expected[done])
+    # On a tie the first cell reached wins, even if its triangle number is higher.
+    wall = np.array([[0., 0, 0], [0., 2, 0], [0., 0, 2]])
+    tri = np.stack([wall + [4, 0, 0], wall])
+    grid = closestjit.Grid(tri, 1., brep._reps(tri, 0.5))
+    q, picked, done = grid.closest(np.array([[2., 0.5, 0.25]]))
+    assert done[0] and picked[0] == 1 and np.array_equal(q[0], [0., 0.5, 0.25])
+
+
 def test_mouse_sparse_symmetric_nearer_truth():
     mesh, info = g.generate("mouse", "typical", 0, 1.0)
     cage = sc.sparse_cage(mesh, info["lumps"], symmetry=_syms(info))

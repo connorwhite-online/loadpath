@@ -1098,21 +1098,27 @@ def _symmetrize(C, box, G):
 
 # ------------------------------------------------------------------ the measured form error
 
-def _form_error(H, C, mesh, G, sigma):
-    """At every fine limit point: the signed residual's mean over the
-    group and the unbiased estimate of the squared form error (mean^2 -
-    scatter^2 / g; r^2 - sigma^2 with no group). Also the lump RMS the
-    scatter reads."""
+def _limit_pairs(H, C, mesh, G):
+    """The form error and both half fits use the same symmetrized limit
+    points and closest triangles. Keep the pairs only for this candidate."""
     from scipy.spatial import cKDTree
 
     P = H.M @ C
     q, nq = subd._closest(mesh, P, subd._edge_for(mesh))
+    return P, q, nq, cKDTree(P) if len(G) > 1 else None
+
+
+def _form_error(H, C, mesh, G, sigma, *, pairs=None):
+    """At every fine limit point: the signed residual's mean over the
+    group and the unbiased estimate of the squared form error (mean^2 -
+    scatter^2 / g; r^2 - sigma^2 with no group). Also the lump RMS the
+    scatter reads."""
+    P, q, nq, tree = _limit_pairs(H, C, mesh, G) if pairs is None else pairs
     r = np.einsum("ij,ij->i", P - q, nq)
     far = np.linalg.norm(P - q, axis=1)
     r = np.where(np.abs(r) < 0.5 * far, np.sign(r + 1e-300) * far, r)     # off an edge: the distance itself
     if len(G) == 1:
         return r, r ** 2 - float(sigma or 0.0) ** 2, float(sigma or 0.0)
-    tree = cKDTree(P)
     R = np.stack([r[tree.query(P @ _matrix(g).T)[1]] for g in G])
     m = R.mean(0)
     s2 = R.var(0, ddof=1)
@@ -1309,6 +1315,23 @@ def _out_of_reach(history, tol, max_quads, confidence=0.975):
             f"(at {max_quads}: {np.exp(low):.2f} mm or more, {confidence:.1%} bound)")
 
 
+def _score_grid(H, previous=None):
+    """The scoring stencil and root face of each point. Removing different
+    loops often leaves the same connectivity. Keep only the last grid,
+    using its topology and always applying its stencil to the new controls."""
+    cage = H.cage
+    level = int(np.clip(np.ceil(np.log(FINE / len(cage.Q)) / np.log(4.0)), LEVEL_S, LEVEL_CV))
+    if previous is not None:
+        old = previous[0]
+        if (old.level == level and old.cage.n == cage.n and np.array_equal(old.cage.Q, cage.Q)
+                and np.array_equal(old.cage.crease, cage.crease)):
+            return previous
+    fine = H if level == H.level else subd.Hierarchy(cage, level)
+    face = np.zeros(fine.M.shape[0], int)
+    face[fine.G.reshape(len(fine.G), -1)] = np.arange(len(fine.G))[:, None]
+    return fine, face
+
+
 def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, max_quads=None):
     import trimesh
 
@@ -1406,8 +1429,13 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         # every scoring sample's image in one cell of the group: a lump and its images are one block
         Mg = np.stack([_matrix(g) for g in G])
         Xfold = np.einsum("nji,nj->ni", Mg[np.argmax(Xcv @ seeds.T, axis=1)], Xcv)
+        # Samples already in that cell have exactly the same nearest point.
+        moved = np.any(Xfold != Xcv, axis=1)
+        Xfold = Xfold[moved]
 
-    def crossval(box, H, C):
+    score_grid = None
+
+    def crossval(box, H, C, pairs):
         """Each half's fit (its data completed by its own image) against
         the samples of the other half: the score, its parts and its field
         at the scoring samples. A half's fit is one least-squares step of
@@ -1417,18 +1445,17 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         derivation is for."""
         from scipy.spatial import cKDTree
 
+        nonlocal score_grid
         sp = subd._sp()
-        cage = subd.Cage(C.copy(), box.Q, sharp=sharp_of(box))
+        cage = H.cage
         M = H.M
-        P = M @ C
+        P, q, nq, tree = pairs
         NP = subd._limit_normals(H, P)
-        q, nq = subd._closest(mf, P, subd._edge_for(mf))
         ok1 = np.einsum("ij,ij->i", nq, NP) > 0.3
         d1 = -np.where(ok1, np.einsum("ij,ij->i", P - q, nq), 0.0)[:, None] * nq       # each limit point's pull
         if cage.crease.any():
             cf = np.unique(H.fine.sharp)
             d1[cf] = np.where(ok1[cf, None], q[cf] - P[cf], 0.0)
-        tree = cKDTree(P)
         sP = side(P)
         twin = tree.query(P @ Mc)[1]                # the limit point at Mc^-1 P (the cage is symmetric)
         k = order[:4 * len(box.Q) * 4 ** LEVEL_S]
@@ -1442,15 +1469,15 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         Reg = (subd.SMOOTH * M.shape[0] / cage.n) * (Lap.T @ Lap)
         # scoring: every sample off the fine limit surface of the fit to both halves, then each half's move
         # (FINE limit points at least: a 60 mm form's are then 1 mm apart, a tenth of its shortest lump)
-        H4 = subd.Hierarchy(cage, int(np.clip(np.ceil(np.log(FINE / len(box.Q)) / np.log(4.0)), LEVEL_S, LEVEL_CV)))
+        score_grid = _score_grid(H, score_grid)
+        H4, face = score_grid
         P4 = H4.M @ C
         N4 = subd._limit_normals(H4, P4)
         tree4 = cKDTree(P4)
         jn = tree4.query(Xcv)[1]
         r0 = np.einsum("ij,ij->i", Xcv - P4[jn], N4[jn])
-        face = np.zeros(len(P4), int)
-        face[H4.G.reshape(len(H4.G), -1)] = np.arange(len(H4.G))[:, None]
-        blocks = face[tree4.query(Xfold)[1]]
+        blocks = face[jn]
+        blocks[moved] = face[tree4.query(Xfold)[1]]
         Cs, r = {}, {}
         for s in (1, -1):
             # limit points of the half pull to their own closest points, the others as their twins do
@@ -1490,7 +1517,8 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         cage, H = subd.fit_cage(cage, mf, level=LEVEL_S, data=data_for(box, LEVEL_S), settle=0.05 * tol)
         report["fits"] = report.get("fits", 0) + 1
         C = sym(cage.V, box)
-        m, b2, sg = _form_error(H, C, mf, G, sigma)
+        pairs = _limit_pairs(H, C, mf, G)
+        m, b2, sg = _form_error(H, C, mf, G, sigma, pairs=pairs)
         new, failing, worst, mean, score = _refine(box, H, b2, tol, G, lengths, min_len)
         folds = int(H.folds)
         rec = dict(quads=int(len(box.Q)), n=[int(x) for x in box.n], formError=mean, facesOver=failing, folds=folds)
@@ -1499,7 +1527,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         if cv_on and not folds:
             tc = time.time()
             report["cvSeconds"] = report.get("cvSeconds", 0.0) - tc
-            rec.update(crossval(box, H, C))
+            rec.update(crossval(box, H, C, pairs))
             report["cvSeconds"] += time.time()
             rec["probe2"] = report.pop("_probe2", None)
         got = (box, C, sg, worst, mean, failing, folds)
@@ -1627,6 +1655,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
 
     best = None
     search()
+    score_grid = None
     pick = _select([v for v in report.get("visited", []) if "cv" in v])
     if pick is not None:
         # the cage the held-out half likes best, or a sparser one it cannot tell from it; its control points the

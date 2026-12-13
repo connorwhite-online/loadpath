@@ -793,11 +793,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if out:
         from .step import write_step
         from .stepedit import Model
-        wrote = write_step(shape, str(out), verify=valid and not free, decimals=None)
+        wrote = write_step(shape, str(out), verify=valid and not free, decimals=None, keep_readback=True)
         step = str(out)
         # Verification checks BRep validity and the solid count. Count
         # open edges on the file, excluding seams and collapsed poles.
-        back = Model.read(step)
+        back = Model(wrote["readBackShape"]) if "readBackShape" in wrote else Model.read(step)
         shape, faces, free = back.shape, len(back.faces), back.open
         valid = bool(wrote.get("readBackValid") and back.solids and not free)
     stage("patches", t)

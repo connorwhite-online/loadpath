@@ -4,7 +4,9 @@ k candidate triangles in one pass (Ericson, Real-Time Collision Detection
 5.1.5), in parallel over the points. The numpy route (fields.
 _closest_on_triangles over k copies of every point) builds a dozen
 (N k, 3) temporaries per call; here nothing but the answer is written.
-None of it when numba is missing: brep._closest falls back to numpy.
+Grid traversal is checked against all triangles on flats and slivers,
+including a closest-point tie resolved by cell order. None of it when
+numba is missing: brep._closest falls back to numpy.
 """
 from __future__ import annotations
 
@@ -98,32 +100,39 @@ if _nb is not None:
             ck = min(max(int(np.floor((pz - lo[2]) / cell)), 0), nz - 1)
             dmin = np.inf
             ok = False
+            # A long triangle occurs in many cells. Keep a small table per
+            # query (128 bytes). A slot collision only costs another projection.
+            seen = np.full(16, -1, np.int64)
             for R in range(max_ring + 1):
-                for a in range(ci - R, ci + R + 1):
-                    if a < 0 or a >= nx:
-                        continue
-                    for b in range(cj - R, cj + R + 1):
-                        if b < 0 or b >= ny:
-                            continue
+                for a in range(max(0, ci - R), min(nx, ci + R + 1)):
+                    for b in range(max(0, cj - R), min(ny, cj + R + 1)):
+                        row = (a * ny + b) * nz
                         edge_ab = (a == ci - R) or (a == ci + R) or (b == cj - R) or (b == cj + R)
-                        step = 1 if edge_ab else 2 * R
-                        c = ck - R
-                        while c <= ck + R:
-                            if 0 <= c < nz:
-                                cid = (a * ny + b) * nz + c
-                                for s in range(start[cid], start[cid + 1]):
-                                    t = items[s]
-                                    qx, qy, qz = _one(px, py, pz, tri[t, 0, 0], tri[t, 0, 1], tri[t, 0, 2],
-                                                      tri[t, 1, 0], tri[t, 1, 1], tri[t, 1, 2],
-                                                      tri[t, 2, 0], tri[t, 2, 1], tri[t, 2, 2])
-                                    d = (qx - px) ** 2 + (qy - py) ** 2 + (qz - pz) ** 2
-                                    if d < dmin:
-                                        dmin = d
-                                        out[i, 0], out[i, 1], out[i, 2] = qx, qy, qz
-                                        best[i] = t
-                            if step == 0:
-                                break
-                            c += step
+                        # On the rim, all c cells in this row form one
+                        # contiguous slice of items, in the original visit
+                        # order. Interior rows contribute just their ends.
+                        for end in range(1 if edge_ab else 2):
+                            if edge_ab:
+                                left, right = max(0, ck - R), min(nz, ck + R + 1)
+                            else:
+                                left = ck - R if end == 0 else ck + R
+                                if left < 0 or left >= nz:
+                                    continue
+                                right = left + 1
+                            for s in range(start[row + left], start[row + right]):
+                                t = items[s]
+                                slot = t & 15
+                                if seen[slot] == t:
+                                    continue
+                                seen[slot] = t
+                                qx, qy, qz = _one(px, py, pz, tri[t, 0, 0], tri[t, 0, 1], tri[t, 0, 2],
+                                                  tri[t, 1, 0], tri[t, 1, 1], tri[t, 1, 2],
+                                                  tri[t, 2, 0], tri[t, 2, 1], tri[t, 2, 2])
+                                d = (qx - px) ** 2 + (qy - py) ** 2 + (qz - pz) ** 2
+                                if d < dmin:
+                                    dmin = d
+                                    out[i, 0], out[i, 1], out[i, 2] = qx, qy, qz
+                                    best[i] = t
                 # every cell R + 1 or more away is at least R cells' width
                 # from the point; a triangle there has all its points
                 # within delta of its cells

@@ -226,9 +226,13 @@ def test_written_step_decides_the_grade_and_both_distances():
     import tempfile
     import trimesh
 
+    from unittest.mock import patch
+    from loadpath import step
+
     mesh = trimesh.creation.box([20.] * 3)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, patch.object(step, "read_step", wraps=step.read_step) as read:
         fit = _box_file(tmp, mesh)
+        assert read.call_count == 1
         moved = _box_file(tmp, mesh, shift=3.)
     assert fit["inspection"]["basis"] == "step" and fit["inspection"]["triangles"] >= 12
     assert fit["valid"] and fit["freeEdges"] == 0 and fit["faces"] == 6

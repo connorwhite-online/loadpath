@@ -311,7 +311,7 @@ def _largest(inside):
     return lab == 1 + int(np.argmax(n)), float(1.0 - n.max() / n.sum())
 
 
-def _union(V, Fc, g):
+def _union(V, Fc, g, *, field=True):
     """The union of closed, outward-wound shells `Fc` on grid g: (inside, F), F the signed distance in mm
     (negative inside), exact to the triangles (closest points on them) at the nodes within two pitches of
     the surface and the grid's distance transform beyond. A node is inside when its generalized winding
@@ -319,7 +319,9 @@ def _union(V, Fc, g):
     overlap or pierce each other need no boolean and no ball. The winding is read at the nodes near the
     surface and once per region between (no surface crosses a region farther than two nodes from every
     sample, so it has one answer). Triangles wholly inside another shell (winding over a half just off
-    their outward side, at the centre and towards each corner) are left out of the distances."""
+    their outward side, at the centre and towards each corner) are left out of the distances.
+    The coarse probe scan uses only the inside mask, so `field=False` skips the distances and
+    returns (inside, None). Checked against the full union on a mug with an overlapping handle."""
     import igl
     from scipy import ndimage
 
@@ -337,6 +339,8 @@ def _union(V, Fc, g):
     region[1:] = w[len(near):]
     inside |= region[lab]
     inside = _outer(inside)
+    if not field:
+        return inside, None
     C = V[Fc]
     nrm = np.cross(C[:, 1] - C[:, 0], C[:, 2] - C[:, 0])
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-300)
@@ -449,14 +453,15 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
     unions = {}
 
     def union(c):
-        """(grid, inside, field) of the closed parts' union at c pitches a node, or None."""
+        """(grid, inside, field, dropped) of the closed parts, or None. Only the fine grid needs a field."""
         if c not in unions:
-            g = _Grid(P, pitch * c, lo0, 3.0)
             unions[c] = None
             if isc.any():
-                ins, F = _union(V, Fc, g)
+                g = _Grid(P, pitch * c, lo0, 3.0)
+                ins, F = _union(V, Fc, g, field=c == 1)
                 keep, drop = _largest(ins)          # one skin: a part that touches no other is left out, and counts as lost
-                F[ins & ~keep] = np.abs(F[ins & ~keep])
+                if F is not None:
+                    F[ins & ~keep] = np.abs(F[ins & ~keep])
                 unions[c] = (g, keep, F, drop)
         return unions[c]
 
