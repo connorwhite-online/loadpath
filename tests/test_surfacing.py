@@ -511,6 +511,29 @@ def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
         S.fit_scattered_panel(points + 1e13, **settings)
 
 
+def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
+    from loadpath import classa
+    from loadpath.panelerror import triangle_peak
+
+    # The quadratic meets both vertex limits. Its crest runs between
+    # samples and projecting it onto the peak limit consumes extra RMS.
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.17, poles=(7, 7), max_deviation=.25, peak_method="project")
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] < .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert triangle_peak(fit.face(), points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    np.testing.assert_array_equal(fit.sample_uv, vertex.sample_uv)
+    xyz = classa._face_eval(fit.face()).derivs(fit.sample_uv, order=0)[0, 0]
+    rms = np.sqrt(np.mean(np.sum((xyz - points)**2, axis=1)))
+    np.testing.assert_allclose(fit.fit["rmsDeviation"], rms, atol=1e-10)
+    assert fit.fit["rmsDeviation"] <= .17
+
+
 def test_panel_limit_between_samples_survives_step():
     from loadpath import classa, step
     from loadpath.panelerror import triangle_peak

@@ -151,36 +151,69 @@ def triangle_peak(face, points, triangles, uv, precision):
                 uv=sample[:2].tolist(), point=(sample[2:5] + ev.origin).tolist())
 
 
-def _limit_mesh(solve, t, floor, evaluate, z, uv, triangles, shape, limit, precision):
-    """Exchange worst points with the peak solver. Leave the RMS data untouched."""
-    from scipy.interpolate import BSpline
-    from .surfacing import _flat_knots, _limit_peak
+class _MeshPeak:
+    """Add constraints at the largest misses without reweighting the RMS data."""
 
-    U, V = [BSpline(_flat_knots(n, 5, False), np.eye(n), 5) for n in shape]
-    # Half the requested interval covers the final subdivision uncertainty.
-    # Keep the other half for the independent check after STEP conversion.
-    target = limit - precision
-    rows, values = [], []
+    def __init__(self, uv, z, triangles, shape, limit, precision):
+        from scipy.interpolate import BSpline
+        from .surfacing import _flat_knots
 
-    def peak(h):
-        worst = np.abs(evaluate(h) - z).max()
-        if rows:
-            worst = max(worst, np.abs(np.array(rows) @ h - values).max())
-        return worst
+        self.U, self.V = [BSpline(_flat_knots(n, 5, False), np.eye(n), 5) for n in shape]
+        self.shape, self.triangles = shape, triangles
+        self.uv, self.z = uv, z
+        self.rows, self.values = [], []
+        # Half the requested interval covers the subdivision uncertainty.
+        # Keep the other half for the independent STEP readback check.
+        self.target = limit - precision
+        self.gap = precision/2
 
-    def at(w):
-        w = max(w, floor)
-        return w, solve(w)
-
-    h = solve(t)
-    for _ in range(h.size):
-        t, h = _limit_peak(at, t, (t, h), lambda pair: peak(pair[1]), target)
-        _, hi, _, sample, _ = _bound(U, V, h.reshape(*shape, 1), uv, z[:, None], triangles, precision/2)
-        if hi <= limit - precision/2:
-            return t, h
-        # Only the peak constraint gains a row. The projected frame, the
-        # jerk matrix, and the original vertex RMS objective stay fixed.
+    def add_violation(self, h):
+        net = h.reshape(*self.shape, 1)
+        _, hi, _, sample, _ = _bound(self.U, self.V, net, self.uv, self.z[:, None], self.triangles, self.gap)
+        if hi <= self.target + self.gap:
+            return False
         u, v, value = sample[:3]
-        rows.append(np.outer(U(u), V(v)).ravel())
-        values.append(value)
-    raise ValueError("could not resolve the peak over the panel triangles")
+        self.rows.append(np.outer(self.U(u), self.V(v)).ravel())
+        self.values.append(value)
+        return True
+
+    def backoff(self, solve, t, floor, evaluate, h):
+        from .surfacing import _limit_peak
+
+        def peak(pair):
+            worst = np.abs(evaluate(pair[1]) - self.z).max()
+            if self.rows:
+                worst = max(worst, np.abs(np.array(self.rows) @ pair[1] - self.values).max())
+            return worst
+
+        def at(w):
+            w = max(w, floor)
+            return w, solve(w)
+
+        for _ in range(h.size):
+            t, h = _limit_peak(at, t, (t, h), peak, self.target)
+            if not self.add_violation(h):
+                return t, h
+        raise ValueError("could not resolve the peak over the panel triangles")
+
+    def project(self, h0, evaluate, row, modes):
+        from .surfacing import _project_heights
+
+        # Each new witness is a linear inequality in pole heights. Always
+        # project from the original unconstrained solution, allowing the
+        # active set to drop adjacent witnesses when one becomes redundant.
+        n = len(self.z)
+
+        def sample(i):
+            return row(i) if i < n else self.rows[i - n]
+
+        def heights(h):
+            return np.concatenate((evaluate(h), extra @ h))
+
+        for _ in range(h0.size):
+            extra = np.asarray(self.rows).reshape(-1, h0.size)
+            values = np.concatenate((self.z, self.values))
+            h, _ = _project_heights(h0, values, self.target, heights, sample, modes)
+            if not self.add_violation(h):
+                return h, np.sqrt(np.mean((evaluate(h) - self.z)**2))
+        raise ValueError("could not project the peak over the panel triangles")

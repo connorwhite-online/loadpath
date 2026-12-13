@@ -2198,8 +2198,14 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     X = x.min() + sx * _greville(nu, 5)
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
-    if (max_deviation is not None and peak_method == "project"
-            and np.max(np.abs(evaluate(heights) - z)) > max_deviation):
+    mesh = None
+    if triangles is not None:
+        mesh = panelerror._MeshPeak(np.column_stack((u, v)), z, triangles, (nu, nv),
+                                    max_deviation, triangle_precision)
+    limit = mesh.target if mesh is not None else max_deviation
+    if (limit is not None and peak_method == "project"
+            and (np.max(np.abs(evaluate(heights) - z)) > limit
+                 or (mesh is not None and mesh.add_violation(heights)))):
         # On a thin trim, cancellation in 1 - e can leave a negative
         # sample eigenvalue. Shift the lower projection weight past this
         # roundoff before taking the inverse square root of the metric.
@@ -2223,7 +2229,10 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
             if metric.min() <= 0:
                 raise ValueError("cannot resolve a positive metric for max_deviation")
             modes = Q * np.sqrt((1 - weight) / metric)
-            candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
+            if mesh is not None:
+                candidate, rms = mesh.project(solve(weight), evaluate, row, modes)
+            else:
+                candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
             if rms <= rms_tolerance:
                 t, heights = weight, candidate
             return rms - rms_tolerance
@@ -2232,9 +2241,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
             if constrained(np.log(lower)) > 0:
                 raise ValueError("could not meet both max_deviation and RMS with this panel net")
             brentq(constrained, np.log(lower), np.log(upper))
-    elif triangles is not None and peak_method == "backoff":
-        t, heights = panelerror._limit_mesh(solve, t, floor, evaluate, z, np.column_stack((u, v)), triangles,
-                                            (nu, nv), max_deviation, triangle_precision)
+    elif mesh is not None and peak_method == "backoff":
+        t, heights = mesh.backoff(solve, t, floor, evaluate, heights)
     elif max_deviation is not None and peak_method == "backoff":
         # Keep the weight of the actual peak-limited fit for subsequent refinement.
         t, heights = _limit_peak(lambda w: (max(w, floor), solve(max(w, floor))), t, (t, heights),

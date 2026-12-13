@@ -856,6 +856,27 @@ precision. The calculation uses double precision. It assumes the trim
 matches the projection and measures corresponding points. Check trim
 topology and panel joins separately.
 
+The default `backoff` reduces smoothing across the panel. With
+`--peak-method project`, each worst point supplies a linear constraint
+on the pole heights. Project from the original fit every time the
+constraint set grows. Only the original vertex residuals enter the RMS.
+
+On the same 34 Carrera trims and pole counts with both methods enforcing
+the 2 mm triangle limit, 12 fits changed. Projection reduced curvature
+variation energy at grid 72 on all 12. The median reduction was 29.7%
+and median centre RMS increased by 9.4% on those faces. The other 22
+fits were unchanged. A fresh search with projection selected 30 trims
+and covered 70.26% of the paint and glazing. All 30 passed the comb
+check at grids 72 and 143 on STEP readback.
+
+For broader coverage, add `--detail-areas 25000 10000 4000 --max-normal-deg 10`
+to the triangle-limited command above, keeping the default backoff.
+The Carrera yielded 162 trims covering 88.80% of the selected paint and
+glass. All passed A+ individually and passed the comb at grid 143.
+Across 100,479 triangles the largest position bound was 1.999948 mm.
+At the centres, position RMS was 0.447 mm and the largest normal
+difference was 9.999°. The angle limit applies at centres only.
+
 In `trimmed.json`, each `trianglePeak` gives a measured `lower`, an
 `upper` bound and the source point and UV attaining the lower value.
 `triangle` indexes the patch and `sourceTriangle` indexes the original
