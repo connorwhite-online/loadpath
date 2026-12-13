@@ -203,7 +203,7 @@ def _deviation(distance, area):
                 p99Mm=float(p99), maxMm=float(distance.max()))
 
 
-def body_regions(source, out, rms, min_area, trim_spurs, images=None):
+def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, split_returns=False):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -224,7 +224,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None):
     loaded = perf_counter()
     source_area = sum(m.area for m in meshes.values())
     regions = [(name, p) for name, m in meshes.items()
-               for p in paneltrim.panel_regions(m, min_area, trim_spurs=trim_spurs)]
+               for p in paneltrim.panel_regions(m, min_area, trim_spurs=trim_spurs, split_returns=split_returns)]
     split = perf_counter()
     shape = TopoDS_Compound()
     builder = BRep_Builder()
@@ -233,8 +233,11 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None):
     for name, panel in regions:
         row = dict(node=name, areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
         try:
-            surface = S.fit_scattered_panel(panel.vertices, rms)
-            face = S.trim_panel(surface, panel.faces)
+            if split_returns:
+                surface, face = paneltrim.fit_trimmed_panel(panel, rms)
+            else:
+                surface = S.fit_scattered_panel(panel.vertices, rms)
+                face = S.trim_panel(surface, panel.faces)
         except ValueError as exc:
             rejected.append(dict(row, reason=str(exc)))
             continue
@@ -276,7 +279,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None):
                          validation=_deviation(errors[-1], areas[-1])))
     end = perf_counter()
     times = np.diff([start, loaded, split, built, written, end]).tolist()
-    return dict(trimSpurs=trim_spurs, sourceMm2=float(source_area), nodes={k: float(v.area) for k, v in meshes.items()},
+    return dict(trimSpurs=trim_spurs, splitReturns=split_returns, sourceMm2=float(source_area),
+                nodes={k: float(v.area) for k, v in meshes.items()},
                 fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
                 validation=_deviation(np.concatenate(errors), np.concatenate(areas)),
                 seconds=end-start, stages=dict(zip(("load", "segment", "fitTrim", "step", "validate"), times)),
@@ -292,18 +296,21 @@ def main():
     parser.add_argument("--zebra", action="store_true", help="render both fits using the render extra")
     parser.add_argument("--regions", action="store_true", help="fit connected paint and glazing with their trims")
     parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
+    parser.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")
     parser.add_argument("--min-area", type=float, default=100000., help="minimum trimmed panel area in mm²")
     args = parser.parse_args()
     if args.repeats < 1 or not np.isfinite(args.rms) or args.rms <= 0:
         parser.error("repeats and RMS must be positive")
     if args.keep_spurs and not args.regions:
         parser.error("--keep-spurs requires --regions")
+    if args.split_returns and not args.regions:
+        parser.error("--split-returns requires --regions")
     args.out.mkdir(exist_ok=True, parents=True)
     if args.regions:
         params = args.source, args.out, args.rms, args.min_area, not args.keep_spurs
         images = [] if args.zebra else None
-        report = body_regions(*params, images=images)
-        runs = [body_regions(*params) for _ in range(args.repeats)]
+        report = body_regions(*params, images=images, split_returns=args.split_returns)
+        runs = [body_regions(*params, split_returns=args.split_returns) for _ in range(args.repeats)]
         ms = float(np.median([r["seconds"] for r in runs])) * 1000
         stages = {k: float(np.median([r["stages"][k] for r in runs])) * 1000 for k in report["stages"]}
         report.update(warmMedianMs=ms, warmStageMedianMs=stages, repeats=args.repeats)

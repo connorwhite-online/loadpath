@@ -466,6 +466,15 @@ fits and measures coverage against the full area of seven paint and glass
 nodes, including the bumpers and folded returns. It excludes the duplicate
 coat, ground, cabin and wheels.
 
+For broad returns, set `split_returns=True` in `panel_regions`. This
+preserves every original patch. Each unused connected region large
+enough for two more patches is split once along the principal direction
+of its surface normals, weighted by triangle area. The same crown and
+area checks then apply to each side. To check the trim before export,
+call `surface, face = paneltrim.fit_trimmed_panel(patch, 0.5)`. If the
+comb ripples, it tries smaller quintic nets while keeping the trim and
+vertex RMS budget fixed. It raises `ValueError` if none passes Class A.
+
 ```sh
 OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --regions --zebra --repeats 3
 OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions
@@ -477,8 +486,11 @@ views under the same lights. It checks the source triangle assignments
 and covered area before rendering, leaving all other triangles unchanged.
 
 The default cut removes triangles with two sides against the return.
-Use `--keep-spurs` to compare the original cut. With the 0.1 m² cutoff
-and a 0.5 mm RMS height budget at fitted vertices, both runs retained the
+Add `--split-returns` to the first command to try the extra cuts and
+check the trimmed fits before export. The second command reads the
+settings from the results. Use `--keep-spurs` to compare the original
+cut. With the 0.1 m² cutoff and a 0.5 mm RMS height budget at fitted
+vertices, the runs retained the
 door handle openings. Errors below compare the reopened STEP with source
 triangle centres, weighted by triangle area.
 
@@ -486,6 +498,12 @@ triangle centres, weighted by triangle area.
 |---|---:|---:|---:|---:|---:|
 | Default | 16 | 6.26 m² | 0.476 | 1.196 | 1.956 |
 | Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
+| Split returns | 21 | 7.27 m² | 0.474 | 1.201 | 2.569 |
+
+The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
+needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
+10 × 10. Three other candidates failed the outline or RMS checks.
+All 32,430 fitted triangles have distinct source assignments.
 
 `panels.step` contains separate open faces in world mm, Y up.
 `trims.png` shows their analytical reflections at independent scales.

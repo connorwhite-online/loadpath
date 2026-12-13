@@ -3,13 +3,14 @@
 A narrow return can turn through a whole right angle in sub-crease steps.
 Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
-sheet and PlayCanvas Carrera bodywork. All distances are in source units.
+sheet, a half-cylinder and PlayCanvas Carrera bodywork. All distances are
+in source units.
 """
 import numpy as np
 
 
-def _regions(mesh, links, min_area, mask=None):
-    """Large edge-connected regions, plus any small islands enclosed by one.
+def _region_masks(mesh, links, min_area, mask=None):
+    """Face masks for large edge-connected regions and their enclosed islands.
 
     A few skinny triangles can exceed the crease angle on every side.
     Reclaim them only if the rest of the mesh encloses them entirely,
@@ -42,7 +43,7 @@ def _regions(mesh, links, min_area, mask=None):
     attach = ~large & eligible[islands] & (first[islands] == last[islands])
     labels[attach] = first[islands[attach]]
     for idx in np.flatnonzero(area >= min_area):
-        yield mesh.submesh([labels == idx], append=True, repair=False)
+        yield labels == idx
 
 
 def _crown(mesh, angle, trim_spurs):
@@ -77,12 +78,65 @@ def _crown(mesh, angle, trim_spurs):
         keep[ears] = False
 
 
-def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True):
+def _split_returns(part, used, min_area):
+    """Bisect each large remainder along its principal variation in normal."""
+    from trimesh.constants import tol
+    from trimesh.graph import connected_components
+
+    adj = part.face_adjacency
+    free = adj[~used[adj].any(axis=1)]
+    side = np.zeros(len(part.faces), dtype=np.int8)
+    for group in connected_components(free):
+        w = part.area_faces[group]
+        if w.sum() < 2 * min_area:
+            continue
+        normals = part.face_normals[group]
+        d = normals - np.average(normals, axis=0, weights=w)
+        axis = np.linalg.eigh((d * w[:, None]).T @ d)[1][:, -1]
+        # Keep coplanar triangles exactly on the cut together despite roundoff.
+        positive = d @ axis > tol.zero
+        if positive.any() and not positive.all():
+            side[group] = np.where(positive, 1, -1)
+
+    # Disconnect the halves before fitting. An island on one side of the
+    # split must never be reclaimed by the other.
+    a, b = free.T
+    links = free[(side[a] != 0) & (side[a] == side[b])]
+    for group in connected_components(links):
+        if part.area_faces[group].sum() >= min_area:
+            yield part.submesh([group], append=True, repair=False)
+
+
+def _panels(part, angle, min_area, trim_spurs, split_returns):
+    if len(part.vertices) < 6 or len(part.faces) < 3:
+        return
+    keep = _crown(part, angle, trim_spurs)
+    adj = part.face_adjacency
+    links = adj[keep[adj].all(axis=1)]
+    if split_returns:
+        used = np.zeros_like(keep)
+    for mask in _region_masks(part, links, min_area, keep):
+        patch = part.submesh([mask], append=True, repair=False)
+        if len(patch.vertices) >= 6:
+            if split_returns:
+                # Count actual output, including reclaimed islands and
+                # excluding undersized fragments of the initial crown.
+                used |= mask
+            yield patch
+    if split_returns:
+        for half in _split_returns(part, used, min_area):
+            yield from _panels(half, angle, min_area, trim_spurs, False)
+
+
+def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_returns=False):
     """Yield disjoint shallow panels at least `min_area` in area.
 
     Input is an oriented triangle mesh. Stop at sharp edges and at gradual
     returns turning further from a quadratic crown than `crease_deg`.
     By default remove single-triangle spurs along the resulting cut.
+    With `split_returns`, split unused regions of at least twice the
+    minimum area once by surface normal and try the same crown test on
+    each connected piece. Already extracted panels stay intact.
     """
     from .exterior import _weld
 
@@ -94,11 +148,34 @@ def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True):
     m.update_faces(m.area_faces > 0)
     angle = np.radians(crease_deg)
     links = m.face_adjacency[m.face_adjacency_angles < angle]
-    for part in _regions(m, links, min_area):
-        if len(part.vertices) < 6 or len(part.faces) < 3:
-            continue
-        keep = _crown(part, angle, trim_spurs)
-        adj = part.face_adjacency
-        for patch in _regions(part, adj[keep[adj].all(axis=1)], min_area, keep):
-            if len(patch.vertices) >= 6:
-                yield patch
+    for mask in _region_masks(m, links, min_area):
+        part = m.submesh([mask], append=True, repair=False)
+        yield from _panels(part, angle, min_area, trim_spurs, split_returns)
+
+
+def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10)):
+    """Return a quintic support and its Class A trimmed face.
+
+    If the trimmed comb ripples, try one fewer pole in both directions
+    down to a single quintic span. Keep the same vertices, trim triangles
+    and vertex RMS limit throughout. A change of knot spacing can remove
+    a local oscillation even when the next smaller net misses the budget.
+    """
+    from . import surfacing as S, turned
+
+    surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance, poles)
+    face = S.trim_panel(surface, mesh.faces)
+    report = turned.grade(face, "A")
+    if report["pass"]:
+        return surface, face
+    if any(f["metric"] == "wiggle" for f in report["failures"]):
+        nu, nv = poles
+        for i in range(1, min(nu, nv) - 5):
+            try:
+                candidate = S.fit_scattered_panel(mesh.vertices, rms_tolerance, (nu-i, nv-i))
+                trim = S.trim_panel(candidate, mesh.faces)
+            except ValueError:
+                continue
+            if turned.grade(trim, "A")["pass"]:
+                return candidate, trim
+    raise ValueError(f"trimmed panel failed Class A: {report['failures']}")

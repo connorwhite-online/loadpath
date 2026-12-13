@@ -157,6 +157,45 @@ def test_panel_regions_stop_at_gradual_return():
     assert perimeter(clean) < perimeter(raw)
 
 
+def test_panel_regions_split_only_unused_faces():
+    """A half-cylinder needs two crowns at large panel sizes."""
+    from collections import Counter
+    from loadpath import paneltrim
+
+    a = np.deg2rad(np.arange(-90, 91, 5))
+    m = _panel_sheet(np.sin(a), np.cos(a), 3)
+
+    def triangles(parts):
+        return Counter(tuple(sorted(map(tuple, tri))) for part in parts for tri in part.triangles)
+
+    assert not list(paneltrim.panel_regions(m, min_area=2.))
+    halves = list(paneltrim.panel_regions(m, min_area=2., split_returns=True))
+    assert len(halves) == 2 and all(p.area >= 2. for p in halves)
+    assert triangles(halves) == triangles([m])
+
+    # A lower cutoff keeps some of the initial crown. The split can add
+    # panels around these but must leave the original faces untouched.
+    original = list(paneltrim.panel_regions(m, min_area=.1))
+    extended = list(paneltrim.panel_regions(m, min_area=.1, split_returns=True))
+    assert 0 < len(original) < len(extended)
+    assert all(triangles([p]) == triangles([q]) for p, q in zip(original, extended))
+    assert triangles(extended) == triangles([m])
+
+
+def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
+    from loadpath import paneltrim, turned
+
+    x = np.linspace(-10, 10, 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.75*np.pi*x/10), 3)
+    s, face = paneltrim.fit_trimmed_panel(sheet, .16)
+    assert s.fit["poles"] == [9, 9] and s.fit["rmsDeviation"] <= .16
+    assert turned.grade(face, "A")["pass"]
+    # With one more pair of curvature extrema no permitted net works.
+    ripple = _panel_sheet(x, .5*np.cos(2*np.pi*x/10), 3)
+    with np.testing.assert_raises_regex(ValueError, "failed Class A"):
+        paneltrim.fit_trimmed_panel(ripple, .20)
+
+
 def test_panel_step_first_hit_and_readback():
     """Two skins in the same view. Looking from opposite sides must switch sheets."""
     from pathlib import Path

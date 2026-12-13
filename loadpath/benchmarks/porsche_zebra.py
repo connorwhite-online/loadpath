@@ -63,7 +63,8 @@ def _patches(scene, out, report):
     for node in report["nodes"]:
         transform, key = scene.graph[node]
         mesh = scene.geometry[key].copy().apply_transform(transform).apply_scale(1000)
-        candidates[node] = list(paneltrim.panel_regions(mesh, report["minAreaMm2"], trim_spurs=report["trimSpurs"]))
+        candidates[node] = list(paneltrim.panel_regions(mesh, report["minAreaMm2"], trim_spurs=report["trimSpurs"],
+                                                         split_returns=report.get("splitReturns", False)))
     faces = classa._topology(read_step(out / "panels.step"))[0]
     for i, (row, face) in enumerate(zip(report["fits"], faces, strict=True), 1):
         node = row["node"]
