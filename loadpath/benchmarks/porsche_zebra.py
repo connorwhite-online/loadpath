@@ -9,6 +9,8 @@ With --bands the scale follows the vertex RMS budget across runs, checked
 at the band boundaries and on 52,223 Porsche triangles.
 Add --spline-normals for a separate set of comparisons using the STEP
 derivatives at the interpolated UV of every visible fitted sample.
+The two visibility tests share the same ray batches. Checked against
+independent renders of each camera on 34 reopened Carrera faces.
 The fitted faces replace positions and normals at their samples,
 keeping the GLB triangles. Interpolation between samples is for display.
 The printed grades inspect the trimmed STEP faces, never the joins
@@ -88,7 +90,14 @@ def _patches(scene, out, report):
                 if node not in meshes:
                     transform, key = scene.graph[node]
                     meshes[node] = _weld(scene.geometry[key].copy().apply_transform(transform).apply_scale(1000))
-                panel = meshes[node].submesh([cuts[str(i)]], append=True, repair=False)
+                ids = cuts[str(i)]
+                mesh = meshes[node]
+                if (ids.ndim != 1 or ids.dtype.kind not in "iu" or not len(ids)
+                        or ids.min() < 0 or ids.max() >= len(mesh.faces) or len(np.unique(ids)) != len(ids)):
+                    raise ValueError(f"invalid source triangle indices for {node}")
+                ids = ids.astype(np.intp, copy=False)
+                panel = mesh.submesh([ids], append=True, repair=False)
+                panel.face_attributes["source"] = ids
                 yield f"{i+1:02} {node}", node, panel, face
         return
 
@@ -116,6 +125,17 @@ def _match(vertices, faces, panel, node):
     """Map even UV-split seam copies at the same float32 precision and
     scale used for the weld. Region extraction welds in mm, legacy in m."""
     from scipy.spatial import cKDTree
+
+    if node and "source" in panel.face_attributes:
+        # _weld and submesh reindex vertices but preserve the order of
+        # triangle corners. Verify each corner directly instead of searching
+        # the entire GLB node again for each patch.
+        ids = panel.face_attributes["source"]
+        corners = vertices[faces[ids]] * 1000
+        if not np.array_equal(corners.astype("f"), panel.triangles.astype("f")):
+            raise ValueError(f"source triangle corners disagree for {node}")
+        order = np.argsort(ids)
+        return ids[order], panel.faces[order]
 
     v, p = (vertices*1000, panel.vertices) if node else (vertices, panel.vertices/1000)
     matches = cKDTree(v.astype(np.float32)).query_ball_point(p.astype(np.float32), 0)
@@ -278,13 +298,41 @@ def _studio(ray, n, mat):
     return colors
 
 
-def _render(mesh, materials, source, direction, width, colours=None, spline=None):
-    from embreex import mesh_construction, rtcore_scene
+class _ViewMesh:
+    """Build each Embree scene once and keep its per-triangle data for all cameras."""
+
+    def __init__(self, mesh, materials, spline=None):
+        from embreex import mesh_construction, rtcore_scene
+
+        vertices, self.normals, self.faces = mesh
+        self.scene = rtcore_scene.EmbreeScene()
+        mesh_construction.TriangleMesh(self.scene, vertices.astype("f"), self.faces.astype("i"))
+        self.materials = materials
+        self.spline = spline
+
+    def shade(self, eye, ray, directions, rgb, colours):
+        hits = self.scene.run(eye, directions, output=1)
+        hit = hits["primID"] >= 0
+        if not hit.any():
+            return
+        p = hits["primID"][hit]
+        a, b = hits["u"][hit, None], hits["v"][hit, None]
+        triangles = self.faces[p]
+        i, j, k = triangles.T
+        n = _unit(self.normals[i]*(1-a-b) + self.normals[j]*a + self.normals[k]*b)
+        if colours is None:
+            if self.spline is not None:
+                n = self.spline.evaluate(triangles, a, b, n)
+            rgb[hit] = _studio(ray[hit], n, self.materials[p])
+        else:
+            grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
+            rgb[hit] = np.where(np.isnan(colours[p, :1]), grey[:, None], colours[p])
+
+
+def _render(meshes, source, direction, width, colours=None):
+    """Trace both versions with exactly the same camera rays and floor."""
     from PIL import Image
 
-    vertices, normals, faces = mesh
-    scene = rtcore_scene.EmbreeScene()
-    mesh_construction.TriangleMesh(scene, vertices.astype("f"), faces.astype("i"))
     # Frame both views on the *source* bounds so the camera never moves.
     centre = (source.max(0) + source.min(0))/2
     span = np.ptp(source, axis=0)
@@ -296,32 +344,24 @@ def _render(mesh, materials, source, direction, width, colours=None, spline=None
     scale = max(np.ptp(xy, axis=0) / [.9, .41])
     ox, oy = (xy.min(0) + xy.max(0))/2
     height = round(width*9/16)
-    pixels = np.empty((height*width, 3), np.uint8)
-    for start in range(0, len(pixels), 100000):
-        ix = np.arange(start, min(start + 100000, len(pixels)))
+    frames = [np.empty((height*width, 3), np.uint8) for _ in meshes]
+    for start in range(0, height*width, 100000):
+        ix = np.arange(start, min(start + 100000, height*width))
         u, v = (ix % width + .5)/width - .5, (ix//width + .5 - height/2)/width
         ray = _unit(-back + (ox+scale*u[:, None])*right + (oy+scale*(.025-v[:, None]))*up)
-        hits = scene.run(np.broadcast_to(eye, ray.shape).astype("f"), ray.astype("f"), output=1)
-        floor = eye + ray*((-span[1]/2 + centre[1] - eye[1])/ray[:, 1:2])
-        x, _, z = ((floor-centre)/span).T
-        shadow = np.exp(-(x/.53)**6 - (z/.51)**8)
-        rgb = [7, 10, 16] + np.exp(-3*u[:, None]**2-30*(v[:, None]-.055)**2)*[39, 48, 57]
-        rgb *= 1 - .97*shadow[:, None]
-        hit = hits["primID"] >= 0
-        if hit.any():
-            p = hits["primID"][hit]
-            a, b = hits["u"][hit, None], hits["v"][hit, None]
-            i, j, k = faces[p].T
-            n = _unit(normals[i]*(1-a-b) + normals[j]*a + normals[k]*b)
-            if colours is None:
-                if spline is not None:
-                    n = spline.evaluate(faces[p], a, b, n)
-                rgb[hit] = _studio(ray[hit], n, materials[p])
-            else:
-                grey = 48 + 90 * np.maximum(0, n @ _unit(np.array([-.3, .88, .2])))
-                rgb[hit] = np.where(np.isnan(colours[p, :1]), grey[:, None], colours[p])
-        pixels[ix] = np.clip(rgb, 0, 255)
-    return Image.fromarray(pixels.reshape(height, width, 3))
+        eyes = np.broadcast_to(eye, ray.shape).astype("f")
+        directions = ray.astype("f")
+        distance = (-span[1]/2 + centre[1] - eye[1])/ray[:, 1]
+        x = (eye[0] + ray[:, 0]*distance - centre[0])/span[0]
+        z = (eye[2] + ray[:, 2]*distance - centre[2])/span[2]
+        shadow = np.exp(-(abs(x)/.53)**6 - (abs(z)/.51)**8)
+        floor = [7, 10, 16] + np.exp(-3*u[:, None]**2-30*(v[:, None]-.055)**2)*[39, 48, 57]
+        floor *= 1 - .97*shadow[:, None]
+        for mesh, pixels in zip(meshes, frames):
+            rgb = floor.copy()
+            mesh.shade(eyes, ray, directions, rgb, colours)
+            pixels[start:start+len(ix)] = np.clip(rgb, 0, 255)
+    return [Image.fromarray(pixels.reshape(height, width, 3)) for pixels in frames]
 
 
 _COLORS = np.array([[45, 119, 174], [67, 202, 196], [239, 218, 128], [250, 141, 76], [232, 64, 89]])
@@ -346,11 +386,11 @@ def _deviation_bands(errors, budget):
     return levels, colours
 
 
-def _band_map(source, materials, direction, width, errors, report, font, title):
+def _band_map(mesh, source, direction, width, errors, report, font, title):
     from PIL import Image, ImageDraw
 
     levels, colours = _deviation_bands(errors, report["budgetMm"])
-    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    pic, = _render([mesh], source, direction, 2*width, colours)
     pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(pic)
     draw.text((width*.05, width*.04), "911 Carrera 4S", font=title, fill="#e6f0f5", anchor="lm")
@@ -367,7 +407,7 @@ def _band_map(source, materials, direction, width, errors, report, font, title):
     return pic
 
 
-def _error_map(source, materials, direction, width, errors, report, font, title):
+def _error_map(mesh, source, direction, width, errors, report, font, title):
     from matplotlib import colormaps
     from PIL import Image, ImageDraw
 
@@ -377,7 +417,7 @@ def _error_map(source, materials, direction, width, errors, report, font, title)
     live = np.isfinite(errors)
     colours = np.full((len(errors), 3), np.nan)
     colours[live] = palette(errors[live] / (maximum or 1))[:, :3] * 255
-    pic = _render(source, materials, source[0], direction, 2*width, colours)
+    pic, = _render([mesh], source, direction, 2*width, colours)
     pic = pic.resize((width, round(width*9/16)), Image.Resampling.LANCZOS)
     sheet = Image.new("RGB", (width, pic.height + round(width*.075)), "#070a10")
     sheet.paste(pic)
@@ -432,16 +472,18 @@ def main():
     if report:
         views.append(("side", [-1., .20, .10]))
         caption = f"{len(report['fits'])} FAIRED PAINT + GLASS REGIONS   /   REST ORIGINAL"
+    meshes = [_ViewMesh(source, materials)]
+    if not args.deviation:
+        meshes.append(_ViewMesh(fair, materials, spline))
     for view, direction in views:
         if args.deviation:
             draw_map = _band_map if args.bands else _error_map
-            sheet = draw_map(source, materials, direction, width, errors, report, font, title)
+            sheet = draw_map(meshes[0], source[0], direction, width, errors, report, font, title)
             suffix = "bands" if args.bands else "deviation"
             sheet.save(args.out / f"{view}-{suffix}.png")
             continue
         pair = Image.new("RGB", (width, 2*round(width*9/16)))
-        for index, mesh in enumerate([source, fair]):
-            pic = _render(mesh, materials, source[0], direction, 2*width, spline=spline if index else None)
+        for index, pic in enumerate(_render(meshes, source[0], direction, 2*width)):
             pic = pic.resize((width, pair.height//2), Image.Resampling.LANCZOS)
             draw = ImageDraw.Draw(pic)
             label = caption if index else "SOURCE MESH"

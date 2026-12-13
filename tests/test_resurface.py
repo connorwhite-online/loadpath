@@ -21,6 +21,40 @@ def test_porsche_map_samples_inside_each_triangle_in_source_order():
     np.testing.assert_allclose(errors, [16/27, 8/27], atol=1e-10)
 
 
+def test_porsche_replay_keeps_glb_corner_order_and_rejects_changed_faces():
+    import trimesh
+    from loadpath.benchmarks.porsche_zebra import _match
+
+    # Two triangles with UV splits on their shared diagonal, cut in reverse order.
+    points = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]])
+    faces = np.array([[0, 1, 2], [0, 2, 3]])
+    glb = points[faces].reshape(-1, 3)
+    indices = np.arange(6).reshape(2, 3)
+    panel = trimesh.Trimesh(points * 1000, faces[::-1], process=False)
+    panel.face_attributes["source"] = np.array([1, 0])
+    ids, mapped = _match(glb, indices, panel, "body")
+    np.testing.assert_array_equal(ids, [0, 1])
+    np.testing.assert_array_equal(mapped, faces)
+    with np.testing.assert_raises_regex(ValueError, "corners"):
+        _match(glb, indices[:, ::-1], panel, "body")
+
+
+def test_porsche_paired_views_keep_independent_visibility():
+    import trimesh
+    from loadpath.benchmarks.porsche_zebra import _render, _ViewMesh
+
+    m = trimesh.creation.box()
+    paint = np.full(len(m.faces), "paint")
+    source = _ViewMesh((m.vertices, m.vertex_normals, m.faces), paint)
+    fitted = _ViewMesh((m.vertices * .7, m.vertex_normals, m.faces), paint)
+    for camera in ([-.89, .57, .83], [.72, .66, -.92]):
+        pair = _render([source, fitted], m.vertices, camera, 96)
+        assert not np.array_equal(*pair)
+        for image, mesh in zip(pair, [source, fitted]):
+            independent, = _render([mesh], m.vertices, camera, 96)
+            np.testing.assert_array_equal(image, independent)
+
+
 def test_porsche_deviation_bands_keep_the_same_scale_across_runs():
     from loadpath.benchmarks.porsche_zebra import _deviation_bands
 
