@@ -199,6 +199,19 @@ def test_falls_back_and_says_so():
     assert trimesh.Trimesh(cage.V, tri, process=False).is_watertight
 
 
+def test_the_quad_route_when_asked_and_why():
+    sphere = trimesh.creation.icosphere(subdivisions=4, radius=20.0)           # a form the box route would take
+    cage = sc.sparse_cage(sphere, 0.5, route="quad_cage", fallback="the box cage's result lost the shape")
+    r = cage.report
+    assert r["route"] == "quad_cage" and r["fallback"] == "the box cage's result lost the shape", r
+    assert cage.mirror is None and "visited" not in r
+    try:
+        sc.sparse_cage(sphere, 0.5, route="box")
+        raise AssertionError("an unknown route is an error")
+    except ValueError:
+        pass
+
+
 def _scored(quads, held, blocks):
     return dict(quads=quads, cv=float(held.mean()), _e=held, _blocks=blocks)
 

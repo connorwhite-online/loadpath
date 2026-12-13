@@ -115,6 +115,69 @@ def test_a_lost_shape_fails_the_quality_pass():
     assert ungraded == {"pass": None, "error": "x"}
 
 
+def test_the_quad_route_is_tried_only_where_the_box_missed_the_form_and_the_result_the_shape():
+    box = dict(route="box", converged=False, formError=1.92)
+    lost, kept = {"pass": False, "lostP99": 6.4}, {"pass": True, "lostP99": 1.0}
+    assert R._quad_route_due(box, lost, 0.26)
+    assert not R._quad_route_due(box, kept, 0.26)                                 # faces over, the shape carried
+    assert not R._quad_route_due(dict(box, formError=0.13), lost, 0.14)           # the skin met: the seal lost it
+    assert not R._quad_route_due(dict(box, converged=True), lost, 0.26)
+    assert not R._quad_route_due(dict(box, route="quad_cage"), lost, 0.26)
+    # the result that passes, else the one the source lies nearer; the box's where both pass
+    assert R._closer(kept, lost) and not R._closer(lost, kept)
+    assert R._closer({"pass": False, "lostP99": 3.0}, lost) and not R._closer({"pass": False, "lostP99": 9.0}, lost)
+    assert not R._closer(dict(kept, lostP99=0.5), kept)
+
+
+def _cube_cage(s):
+    """A Catmull-Clark cage of six quads, corners at +-s, faces outward."""
+    import itertools
+    from loadpath import subd
+    V = np.array(list(itertools.product((-s, s), repeat=3)), float)
+    Q = []
+    for f in ([0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]):
+        P = V[f]
+        Q.append(f if np.cross(P[1] - P[0], P[2] - P[0]) @ P.mean(0) > 0 else f[::-1])
+    return subd.Cage(V, np.array(Q))
+
+
+def test_resurface_keeps_the_route_whose_result_carries_the_source():
+    """The routing in resurface itself, the cage search and the fit stubbed: the source is the limit surface of a
+    cube cage; the "box" route returns that cage shrunk (a result that lost the shape, its search short of the
+    form), the "quad_cage" route the cage itself."""
+    from loadpath import fairfit, sparsecage, subd
+    source = fairfit.limit_mesh(subd.Hierarchy(_cube_cage(10.0), 3))
+    asked = []
+
+    def cages(converged):
+        def stub(mesh, tol, route="auto", fallback=None, **kw):
+            asked.append(route)
+            c = _cube_cage(10.0 if route == "quad_cage" else 8.0)
+            c.report = (dict(route="quad_cage", fallback=fallback, converged=True, formError=0.0) if route == "quad_cage"
+                        else dict(route="box", converged=converged, formError=2.0, stopped="no failing span has room"))
+            return c
+        return stub
+
+    keep = sparsecage.sparse_cage, fairfit.fair_fit
+    fairfit.fair_fit = lambda c, mesh, sigma, **kw: (c, None, {"sigma": 0.05})
+    try:
+        sparsecage.sparse_cage = cages(converged=False)
+        r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
+        assert asked == ["auto", "quad_cage"], asked
+        assert r["cage"]["route"] == "quad_cage" and "lost the source's shape" in r["cage"]["fallback"], r["cage"]
+        assert [(x["route"], x["kept"], x["shapeGate"]["pass"]) for x in r["cage"]["routes"]] == \
+            [("box", False, False), ("quad_cage", True, True)], r["cage"]["routes"]
+        assert r["shapeGate"]["pass"] and r["quads"] == 6
+        # a box search that met the form is not second-guessed: its result's verdict is reported as it is
+        asked.clear()
+        sparsecage.sparse_cage = cages(converged=True)
+        r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
+        assert asked == ["auto"] and r["cage"]["route"] == "box" and "routes" not in r["cage"]
+        assert not r["shapeGate"]["pass"]
+    finally:
+        sparsecage.sparse_cage, fairfit.fair_fit = keep
+
+
 def test_a_marked_line_is_taken_as_given():
     ln = R.marked_lines([{"points": [[0, 0, 0], [1, 0, 0], [2, 0, 0]], "kind": "crease"}])[0]
     assert ln.kind == "crease" and not ln.closed and ln.confidence == 1.0

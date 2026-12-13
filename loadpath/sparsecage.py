@@ -152,7 +152,9 @@ bench forms):
 - the form is the largest shell; smaller ones (a generator's floating
   debris) are named in `report["dropped"]`, and the route is left if one
   is larger than a face of the cage.
-Route "quad_cage" (anything else, said in `cage.report["fallback"]`):
+Route "quad_cage" (anything else, said in `cage.report["fallback"]`, or
+asked for: `route="quad_cage"`, which resurface asks for when the box
+cage stopped short of the form and its result lost the source's shape):
 subd.quad_cage at the face count the h^4 law gives from measured fits
 (error ~ faces^-2; a face's RMS to its max by the profile u^2 (1 - u)^2),
 star points cancelled by subdcoarse.simplify. Not symmetric, no lines.
@@ -1670,7 +1672,7 @@ def _quad_route(mesh, tol, sigma, report, progress):
 
 
 def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma=None, max_rounds=16, progress=None,
-                max_quads=QUADS):
+                max_quads=QUADS, route="auto", fallback=None):
     """An all-quad Catmull-Clark control cage over `mesh` (trimesh, mm)
     with the fewest quads whose fitted limit surface carries the form
     within `tolerance` mm (the estimated form error of every face, lumps
@@ -1685,7 +1687,11 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     that run along them and "crease" ones tagged sharp. `families` is
     accepted for the pipeline's sake and not used yet. `sigma`: the lump
     RMS (mm) when there is no symmetry to measure it from. `max_quads`:
-    the search lays no cage with more quads (None: no limit).
+    the search lays no cage with more quads (None: no limit). `route`:
+    "auto" (the box route, the quad_cage route where the box does not
+    apply) or "quad_cage" (that route only, `fallback` the reason the
+    report gives: resurface asks for it when the box cage's result lost
+    the source's shape).
 
     Returns a subd.Cage, its control points fitted to the mesh (group
     average of a plain subd.fit_cage), with `cage.mirror` ((n,) vertex
@@ -1695,9 +1701,13 @@ def sparse_cage(mesh, tolerance, symmetry=None, lines=None, families=None, sigma
     "quad_cage" with `fallback` saying why, quads, stars, knots, sigma,
     formError, facesOver, converged, stopped, unaligned lines, dropped
     shells, fits, seconds)."""
+    if route not in ("auto", "quad_cage"):
+        raise ValueError(f"route is 'auto' or 'quad_cage', not {route!r}")
     t0 = time.time()
     report = {}
     try:
+        if route == "quad_cage":
+            raise _NoLayout(fallback or "asked for")
         cage = _box_route(mesh, float(tolerance), symmetry, lines, sigma, max_rounds, report, progress, max_quads)
     except _NoLayout as e:
         report["fallback"] = str(e)

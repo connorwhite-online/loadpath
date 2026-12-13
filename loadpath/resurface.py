@@ -20,7 +20,11 @@ then build few patches that follow the mesh loosely.
    to the ideal surface, not to the mesh;
 4. cage (sparsecage.py): a symmetric all-quad layout with the fewest
    star points, loops on the lines, as dense as the form (not the lumps)
-   needs;
+   needs. Where the box cage's search stops short of the form and its
+   result fails the shape gate (a car body's arches and greenhouse), the
+   quad_cage route's cage is laid and fitted too, and the result the
+   source lies nearer is kept (`_quad_route_due`, `_closer`; the cage
+   report's "routes" says what each gave);
 5. fit (fairfit.py): least variation of curvature (what a highlight
    shows), the weight set by the measured lumps, exactly symmetric;
 6. patches (subdlines.py, subdg2.py): bicubic rectangles along the cage's
@@ -377,6 +381,39 @@ def _with_shape(quality, gate):
     return quality
 
 
+def _quad_route_due(crep, gate, tol):
+    """Whether the box cage is to be tried against the quad_cage route's
+    (`sparsecage`, `route="quad_cage"`): all three of the box route
+    taken, its search stopped short of the form it was laid on (not
+    converged, and its estimated RMS form error, `formError`, over the
+    tolerance the cage was laid to: the form missed on the whole, not a
+    few faces over), and its result failing the shape gate. Not on
+    `converged` alone: the bench's three forms all stop with faces still
+    over (the bottle at 400 quads, 0.13 mm for 0.14) and carry the shape.
+    Not on the gate alone: a cage that met the skin it was laid on and
+    still lost the source lost it in the seal, which no cage of that skin
+    gives back."""
+    return bool(crep.get("route") == "box" and not crep.get("converged", True)
+                and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
+
+
+def _closer(new, old):
+    """`new` (a shape gate's report) is the better result than `old`: it
+    passes where `old` fails, or neither passes and the source lies nearer
+    it (the p99). Where both pass `old` (the box cage: symmetric, fewer
+    faces) stays."""
+    if bool(new["pass"]) != bool(old["pass"]):
+        return bool(new["pass"])
+    return not old["pass"] and new["lostP99"] < old["lostP99"]
+
+
+def _route_entry(rep, gate, quads):
+    """What a route laid, for the report's "routes"."""
+    return dict(route=rep.get("route"), quads=int(quads), formError=round(float(rep.get("formError") or 0.0), 4),
+                converged=None if rep.get("converged") is None else bool(rep["converged"]), seconds=rep.get("seconds"),
+                shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
+
+
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto"):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
@@ -403,7 +440,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     stages = {}
 
     def stage(name, t):
-        stages[name] = round(time.time() - t, 2)
+        stages[name] = round(stages.get(name, 0.0) + time.time() - t, 2)
         if progress:
             progress(f"{name}: {stages[name]} s")
 
@@ -485,17 +522,57 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     for s_ in syms:
         g_img *= 8 if s_.kind == "axis" else 2
     tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
-    cage = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma)
-    crep = dict(getattr(cage, "report", {}) or {})
     stage("cage", t)
+    samples = {}
 
-    t = time.time()
-    cage, H, frep = fairfit.fair_fit(cage, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
-    # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
-    # 500 facets: 0.1 mm of chord on a mouse): at least FINE facets, each level four times the last
-    lv = int(np.clip(np.ceil(np.log(FINE / max(len(cage.Q), 1)) / np.log(4.0)), 2, 5))
-    surface = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(cage.V, cage.Q, sharp=cage.sharp), lv), cage.V)
-    stage("fit", t)
+    def laid(route="auto", why=None):
+        """A cage by `route`, fair-fitted, its limit surface and the shape gate on it: (cage, report, fit
+        report, surface, gate)."""
+        t = time.time()
+        c = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma,
+                                   route=route, fallback=why)
+        rep = dict(getattr(c, "report", {}) or {})
+        stage("cage", t)
+        t = time.time()
+        c, _, fr = fairfit.fair_fit(c, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
+        # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
+        # 500 facets: 0.1 mm of chord on a mouse): at least FINE facets, each level four times the last
+        lv = int(np.clip(np.ceil(np.log(FINE / max(len(c.Q), 1)) / np.log(4.0)), 2, 5))
+        surf = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), lv), c.V)
+        stage("fit", t)
+        t = time.time()
+        if not samples:
+            # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
+            samples["X"], samples["buried"] = source_samples(source, mesh if sealed is not None else None,
+                                                             sealed["probe"] if sealed else None)
+        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"])
+        stage("gates", t)
+        if progress:
+            progress(f"shape gate ({rep.get('route')} cage, {len(c.Q)} quads): the source's p99 {g['lostP99']:.3f} mm "
+                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f}): "
+                     f"{'pass' if g['pass'] else 'FAIL'}")
+        return c, rep, fr, surf, g
+
+    cage, crep, frep, surface, gate = laid()
+    if _quad_route_due(crep, gate, tol):
+        why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
+               f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
+               f"limit {gate['limit']:.1f})")
+        if progress:
+            progress(f"{why}: trying the quad_cage route")
+        routes = [_route_entry(crep, gate, len(cage.Q))]
+        try:
+            alt = laid("quad_cage", why)
+        except Exception as e:                   # the box's result stands; a second route is a chance, not a need
+            routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
+            alt = None
+        swap = alt is not None and _closer(alt[4], gate)
+        if alt is not None:
+            routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
+        routes[0]["kept"] = not swap
+        if swap:
+            cage, crep, frep, surface, gate = alt
+        crep["routes"] = routes
 
     t = time.time()
     shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
@@ -509,12 +586,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t = time.time()
     dev = deviation(surface, mesh)
-    # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
-    X, buried = source_samples(source, mesh if sealed is not None else None, sealed["probe"] if sealed else None)
-    gate = shape_gate(surface, X, sigma if sigma else frep.get("sigma"), tol, buried)
-    if progress:
-        progress(f"shape gate: the source's p99 {gate['lostP99']:.3f} mm off the result, {gate['ratio']:.1f} x its "
-                 f"noise {gate['noise']:.3f} mm (limit {gate['limit']:.1f}): {'pass' if gate['pass'] else 'FAIL'}")
     quality = None
     if check:
         from . import classa
