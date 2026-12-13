@@ -517,10 +517,10 @@ def test_a_face_may_turn_as_often_as_the_form_it_follows():
     own = C.face_metrics(rip, 24, size=1.5)[0]
     assert own["wiggle"], own
     m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(sine)))[0]
-    assert not m["wiggle"] and m["formExtrema"] >= m["extrema"], m
+    assert not m["wiggle"] and m["addedExtrema"] <= C.EXTREMA_OPEN, m
     for other in (lambda x: 0.0 * x, lambda x: 0.03 * np.sin(np.pi * x)):
         m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(other)))[0]
-        assert m["wiggle"] and m["formExtrema"] < m["extrema"], m
+        assert m["wiggle"] and m["addedExtrema"] > C.EXTREMA_OPEN, m
     rep = C.check(rip, grid=24, form=C.MeshForm(*_graph_mesh(sine)))
     assert rep["counts"]["wiggleFaces"] == 0 and rep["worst"]["wiggle"]["value"] <= rep["worst"]["wiggle"]["limit"], rep
 
