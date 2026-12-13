@@ -464,6 +464,33 @@ cores shared with other runs. Before is a517d84, after is the four changes toget
 The character still fails, correctly: the seal (see below) swallows the petals and webs the arms to the
 body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a spindle).
 
+## Coarse layout on the fine surface: `--layout` (2026-12-13)
+
+Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
+(8 star points) on the dense cage's limit surface as one B-spline each (`subdlayout.lay_on`, wired as
+`_layout_brep`; `--no-layout` turns it off). It is kept when the faces sew into a valid solid whose
+source p99 is no worse than the limit surface's own plus the tolerance; else today's export runs and
+`patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less the limit surface's
+comb (`classa.check(form=MeshForm(...))`), so a face that stands for a whole car side is not failed for
+the body's own shoulders and arches.
+
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (limit surface) | Class-A fails | s |
+|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 69k | 1.270 (1.328) | G1 4, wiggle 6/6, 8 creases | 202 |
+| Tripo truck body | 6, valid | 237k | 2.926 (2.934) | G1 1, wiggle 6/6, 11 creases | 298 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | wiggle 135 | 268 |
+
+What limits it (measured on the car):
+- The nets are heavy. Knots halved where the worst 1% miss (car 138k -> 57k poles, same accuracy) is the
+  best rule found. Uniform nets converge at first order in the spacing (28 faces: 2.4k poles 5.5 mm p99 off
+  the fine surface, 4.9k poles 3.1 mm): crisp edges of the fine surface lie across the knot lines.
+  Splitting each rectangle at its own layout lines gives the same poles (28 faces, 61k), and a 10-100x
+  stronger smoothing term does not cut them either. Light nets need the crisp lines as face boundaries or
+  knot lines (creases), not more faces.
+- The wiggle count stays 6/6 with the form: the faces copy the limit surface's comb (bicubic span ripple
+  of the 1900-quad cage included) but read narrow crisp-edge peaks sharper than the form's 0.9 mm facets,
+  and those differences exceed the 1 degree turn.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
