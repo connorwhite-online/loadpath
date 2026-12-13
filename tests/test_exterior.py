@@ -135,6 +135,12 @@ def test_seam_split_glb_is_one_body():
     assert raw.body_count == len(s.faces), raw.body_count
     m = _raw_mesh(path, 100, None, None)
     assert m.is_watertight and m.body_count == 1 and m.euler_number == 2, (m.body_count, m.euler_number)
+    # every mesh read in the package goes through the same weld (study mesh shapes, MCP, the CLI loads)
+    from loadpath.exterior import load_mesh
+    from loadpath.shapes import shape_from_spec
+    lm = load_mesh(path)
+    assert lm.is_watertight and lm.body_count == 1 and lm.euler_number == 2, (lm.body_count, lm.euler_number)
+    assert shape_from_spec({"type": "mesh", "path": path}).mesh.body_count == 1
     e = load_exterior(path, size=100, wrap="never")                  # clean: neither refused nor wrapped
     assert "wrap" not in e.report and e.report["defects"]["bodies"] == 1, e.report["defects"]
     # one float32 step apart is two vertices; -0 and +0 are one

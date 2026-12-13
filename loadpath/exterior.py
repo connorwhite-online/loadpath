@@ -87,6 +87,17 @@ def _occ_shape(obj):
     return None
 
 
+def load_mesh(source, **kw):
+    """A mesh file as one mesh, welded by position (`_weld`): the one way
+    the package reads a mesh file, so no topology decision is made on a
+    glTF's or an OBJ's UV and normal splits. `kw` goes to trimesh.load
+    (file_type for a stream)."""
+    import trimesh
+
+    m = trimesh.load(source, force="mesh", **kw)
+    return _weld(m) if len(getattr(m, "faces", [])) else m
+
+
 def _weld(m):
     """One vertex per position (in place, first copy's order kept),
     whatever texture coordinate or normal each copy carried. glTF/GLB and

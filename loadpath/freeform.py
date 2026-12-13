@@ -18,6 +18,11 @@ import os
 import numpy as np
 
 
+
+def _load_mesh_file(source, **kw):
+    from .exterior import load_mesh
+    return load_mesh(source, **kw)
+
 def _ring(d, n=96):
     """A closed section from {"centre", "radii": [a, b] | r, "x", "y",
     "exponent"}: a superellipse in the plane of x and y (exponent 2 an
@@ -228,7 +233,7 @@ def audit(path, out=None, limit=12, min_radius=None):
         kind, rows = "brep", [{k: j[k] for k in ("faces", "grade", "G0", "G1", "G2", "centre")} for j in js]
     else:
         import trimesh
-        m = trimesh.load(path, force="mesh")
+        m = _load_mesh_file(path)
         js = Q.mesh_join_sheet(m, out, limit=limit, min_radius=min_radius)
         kind = "mesh"
         rows = [{k: (round(v, 3) if isinstance(v, float) else v) for k, v in j.items() if k not in ("normal", "radius", "outward")}

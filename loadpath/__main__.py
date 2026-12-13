@@ -37,6 +37,11 @@ import time
 from .tasks import jsonable as _jsonable
 
 
+
+def _load_mesh_file(source, **kw):
+    from .exterior import load_mesh
+    return load_mesh(source, **kw)
+
 def _load(path):
     try:
         with open(path) as fh:
@@ -113,7 +118,7 @@ def _step(args):
 
     from . import step as stp
 
-    m = trimesh.load(args.part, force="mesh")
+    m = _load_mesh_file(args.part)
     out = args.out or os.path.splitext(args.part)[0] + ".step"
     name = os.path.splitext(os.path.basename(args.part))[0]
     rep = stp.export_step(m, out, faces=args.faces or stp.DEFAULT_FACES, name=name, surface=args.surface,
@@ -129,7 +134,7 @@ def _slices(args):
 
     from .layerfiles import export_layers
 
-    m = trimesh.load(args.part, force="mesh")
+    m = _load_mesh_file(args.part)
     if not m.is_watertight:
         print(json.dumps({"error": f"{args.part} is not closed: a powder-bed layer needs closed contours "
                                    "(run `loadpath exterior` on it first)"}))
@@ -153,7 +158,7 @@ def _nest(args):
     parts = []
     for item in args.parts:
         path, _, n = item.rpartition(":") if ":" in item and item.rsplit(":", 1)[1].isdigit() else (item, "", "1")
-        parts.append((trimesh.load(path, force="mesh"), int(n)))
+        parts.append((_load_mesh_file(path), int(n)))
     vol = args.volume
     if vol is None:
         from . import dfm_reference
@@ -180,7 +185,7 @@ def _external_flow(args):
 
     from .aero import external_flow
 
-    mesh = trimesh.load(args.part, force="mesh")
+    mesh = _load_mesh_file(args.part)
     axes = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 
     def vector(text):
@@ -224,7 +229,7 @@ def _fe_export(args):
     base = os.path.dirname(os.path.abspath(args.study))
     try:
         study = study_from_dict(raw, base_dir=base)
-        mesh = trimesh.load(args.part, force="mesh")
+        mesh = _load_mesh_file(args.part)
         out = args.out or os.path.splitext(args.part)[0] + (".inp" if args.format == "abaqus" else ".bdf")
         info = export_fe(study, mesh, out, fmt=args.format, size=args.size)
     except (ValueError, RuntimeError) as exc:
@@ -248,7 +253,7 @@ def _bundle(args):
     raw = _load(args.study)
     try:
         study = study_from_dict(raw, base_dir=args.base_dir or os.path.dirname(os.path.abspath(args.study)))
-        mesh = trimesh.load(args.part, force="mesh")
+        mesh = _load_mesh_file(args.part)
     except (ValueError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
@@ -542,7 +547,7 @@ def _verify(args):
         print(json.dumps({"ok": False, "error": f"no such part: {part}"}))
         return 2
     study = study_from_dict(raw, base_dir=base)
-    mesh = trimesh.load(part, force="mesh")
+    mesh = _load_mesh_file(part)
     pitch = choose_pitch(study)
     # the default grid matches the run's own check (no finer than half the
     # design cell); --cells asks for a grid, so it gets one: it used to be
@@ -1723,7 +1728,7 @@ def main(argv=None):
     if args.cmd == "lattice":
         import trimesh
         opts = _load(args.options) if args.options else raw.get("lattice") or {}
-        mesh = trimesh.load(args.part, force="mesh")
+        mesh = _load_mesh_file(args.part)
         stem = os.path.splitext(os.path.basename(args.part))[0]
         try:
             rep = _lattice(study, mesh, opts, args.out, stem, not args.no_render and _can_render())
@@ -2422,7 +2427,7 @@ def _kicad(args):
 def _load_part(path):
     import trimesh
 
-    m = trimesh.load(path, force="mesh")
+    m = _load_mesh_file(path)
     if not len(getattr(m, "faces", ())):
         raise ValueError(f"{path}: no triangles")
     return m
@@ -2668,9 +2673,30 @@ def _resurface(args):
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
-    rep["ok"] = bool(rep["valid"] and not rep["freeEdges"])
+    code, why = _resurface_exit(rep)
+    rep["ok"] = code == 0
+    if why:
+        rep["failed"] = why
     print(json.dumps(rep, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
-    return 0 if rep["ok"] else 1
+    if why:
+        print(f"loadpath resurface: FAILED: {why}", file=sys.stderr)
+    return code
+
+
+def _resurface_exit(rep):
+    """(exit code, reason) of a resurface report: 0 for a valid closed
+    solid that kept the source's shape; 1 when the solid is not valid or
+    has free edges; 3 when the shape gate failed (the result lost part of
+    the source: a tool downstream must not take it for the part). The
+    Class-A grade is not an exit code: a valid solid that kept the shape
+    and fails the highlight check is still the part, graded in "quality"."""
+    if not rep.get("valid") or rep.get("freeEdges"):
+        return 1, f"not a valid closed solid (valid {rep.get('valid')}, {rep.get('freeEdges')} free edges)"
+    gate = rep.get("shapeGate")
+    if isinstance(gate, dict) and gate.get("pass") is False:
+        return 3, (f"the result lost the source's shape (shape gate: {gate.get('lostP99')} mm of the source is "
+                   f"missing at the 99th percentile, {gate.get('ratio')} x the noise against a limit of {gate.get('limit')})")
+    return 0, None
 
 
 def _surface_quality(out, rep):
@@ -2993,8 +3019,8 @@ def _buildsim(args):
     try:
         setup = BuildSetup(process=args.process, material=args.material, plate=args.plate,
                            recoater_gap=args.recoater_gap, scale=args.scale)
-        mesh = trimesh.load(args.part, force="mesh")
-        nominal = trimesh.load(args.nominal, force="mesh") if args.nominal else mesh
+        mesh = _load_mesh_file(args.part)
+        nominal = _load_mesh_file(args.nominal) if args.nominal else mesh
         cells = quick.buildsim_cells(args.cells)
         pitch = args.pitch
         if pitch is None or quick.on():
@@ -3059,7 +3085,7 @@ def _orient(args):
     from .orient import rank_orientations
     from .spec import study_from_dict
 
-    mesh = trimesh.load(args.mesh, force="mesh")
+    mesh = _load_mesh_file(args.mesh)
     study = None
     if args.study:
         with open(args.study) as fh:

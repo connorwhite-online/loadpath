@@ -48,6 +48,11 @@ _VIEWER_NOTE = ("An interactive 3D page for the user: orbit the part, colour it 
                 "(or open it in a browser); it is one self-contained HTML file.")
 
 
+
+def _load_mesh_file(source, **kw):
+    from .exterior import load_mesh
+    return load_mesh(source, **kw)
+
 def _home() -> str:
     root = os.environ.get("LOADPATH_HOME") or os.path.join(os.path.expanduser("~"), ".loadpath", "jobs")
     os.makedirs(root, exist_ok=True)
@@ -741,7 +746,7 @@ def _load_mesh(path: str, base_dir: str | None = None):
     if full.lower().endswith((".step", ".stp")):
         from .cadimport import load_part
         return load_part(full).mesh
-    mesh = trimesh.load(full, force="mesh")
+    mesh = _load_mesh_file(full)
     if not len(getattr(mesh, "faces", [])):
         raise ValueError(f"{full} has no triangles")
     return mesh

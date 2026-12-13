@@ -32,6 +32,11 @@ __all__ = [
 _CIRCLE_SEGMENTS = 96
 
 
+
+def _load_mesh_file(source, **kw):
+    from .exterior import load_mesh
+    return load_mesh(source, **kw)
+
 def _vec(v, n=3, name="value"):
     a = np.asarray(v, float).reshape(-1)
     if a.shape != (n,) or not np.all(np.isfinite(a)):
@@ -1398,7 +1403,7 @@ def _shape(spec, base_dir):
             # Inline geometry: how a remote caller (a remote endpoint, an
             # agent over HTTP) hands over a mesh without touching our disk.
             data = base64.b64decode(spec["stlBase64"], validate=True)
-            mesh = trimesh.load(io.BytesIO(data), file_type="stl", force="mesh")
+            mesh = _load_mesh_file(io.BytesIO(data), file_type="stl")
             return MeshShape(mesh)
         path = spec.get("path")
         if not path:
@@ -1419,7 +1424,7 @@ def _shape(spec, base_dir):
             # CAD straight in: tessellated, healed if it was an open shell
             from .cadimport import load_part
             return MeshShape(load_part(path).mesh, spec["path"])
-        mesh = trimesh.load(path, force="mesh")
+        mesh = _load_mesh_file(path)
         if not mesh.is_watertight and not str(path).lower().endswith(".stl"):
             # a solid that touches itself (a skin whose openings meet at an
             # edge) is closed as written, with the touching corners kept

@@ -108,6 +108,15 @@ cores shared with other runs. Before is a517d84, after is the four changes toget
 The character still fails, correctly: the seal (see below) swallows the petals and webs the arms to the
 body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a spindle).
 
+## Exit codes of `loadpath resurface`
+
+0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
+(the error is in the JSON). 3: the shape gate failed, the result lost part of the source; the JSON carries
+`"ok": false` and `"failed"`, and one line goes to stderr. The Class-A grade (`quality`) is not an exit code.
+
+Every mesh file the package reads (study mesh shapes, MCP, the CLI's part loads, interface sources) is welded by
+position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits are not read as shells.
+
 ## Not there yet
 
 - REAL MESHES (2026-12-12, /mnt/project-files/resurface/real/, seven free artist meshes wrapped to one skin): the

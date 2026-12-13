@@ -47,6 +47,11 @@ _MESH_EXT = (".stl", ".3mf", ".obj", ".ply", ".glb", ".gltf", ".off")
 _STEP_EXT = (".step", ".stp")
 
 
+
+def _load_mesh_file(source, **kw):
+    from .exterior import load_mesh
+    return load_mesh(source, **kw)
+
 def _occ(obj):
     from .exterior import _occ_shape
 
@@ -296,7 +301,7 @@ def load_brep(src, base_dir=None, tolerance: float = DEFAULT_TOLERANCE) -> Brep:
 
                 src = read_step(path)
             elif ext in _MESH_EXT:
-                src = trimesh.load(path, force="mesh")
+                src = _load_mesh_file(path)
             else:
                 raise ValueError(f"interface source {text!r}: use file.py:name, a STEP file or a mesh file")
     if isinstance(src, dict) and "type" in src:
@@ -397,7 +402,7 @@ def outside_of(mesh, toward, center, size, spacing: float = 0.5, depth: float = 
     from build123d import Face, Vector, extrude
 
     if isinstance(mesh, str):
-        mesh = trimesh.load(mesh, force="mesh")
+        mesh = _load_mesh_file(mesh)
     sign = -1.0 if toward.startswith("-") else 1.0
     ax = "xyz".index(toward.lstrip("+-"))
     u, v = [i for i in range(3) if i != ax]

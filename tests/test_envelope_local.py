@@ -56,6 +56,18 @@ def test_the_cli_passes_seal_as_auto_true_or_false(monkeypatch=None):
     assert seen == ["auto", True, False]
 
 
+def test_the_cli_exit_says_when_the_shape_was_lost():
+    from loadpath.__main__ import _resurface_exit
+
+    good = dict(valid=True, freeEdges=0, shapeGate={"pass": True, "lostP99": 0.2, "ratio": 1.1, "limit": 4.0})
+    assert _resurface_exit(good) == (0, None)
+    assert _resurface_exit(dict(good, shapeGate=None))[0] == 0              # no gate run: nothing known lost
+    code, why = _resurface_exit(dict(good, shapeGate={"pass": False, "lostP99": 5.1, "ratio": 30.0, "limit": 4.0}))
+    assert code == 3 and "shape" in why and "5.1" in why
+    assert _resurface_exit(dict(good, freeEdges=2))[0] == 1
+    assert _resurface_exit(dict(good, valid=False))[0] == 1
+
+
 if __name__ == "__main__":
     for k, f in list(globals().items()):
         if k.startswith("test_"):
