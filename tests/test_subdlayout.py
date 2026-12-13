@@ -84,6 +84,59 @@ def test_cube_layout_on_a_bulged_surface():
     assert worst < 1.0, worst
 
 
+def test_a_layout_split_along_its_own_lines():
+    # the cube cage subdivided once: 6 rectangles of 2 x 2 layout edges, split at every layout edge into
+    # 24 faces laid inside their parents' regions; they sew and stay within the tolerance at p99
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    cube = _cube()
+    S, Q2, _ = subd.subdivision_matrix(cube)
+    layout = subd.Cage(S @ cube.V, Q2)
+    fine = _fine(layout, 1)
+    tol = 0.02
+    surfaces, rep = sl.lay_on(fine, layout, tol, level=4, piece=1)
+    assert rep["faces"] == 24 and rep["layoutStars"] == 8 and rep["folded"] == 0, rep
+    assert rep["toFine"]["p99"] <= tol, rep["toFine"]
+    shape, free = subd.to_brep(surfaces)
+    assert free == 0 and BRepCheck_Analyzer(shape).IsValid()
+
+
+def test_paths_that_want_one_lane_are_laid_apart():
+    # a grid whose middle row is ten times cheaper to walk: the shortest paths of two layout edges, from one
+    # side to the other in the rows either side of it, both take the lane and share its vertices; laid
+    # again they share none, and each still joins its own ends
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import dijkstra
+
+    n = 12
+    idx = np.arange(n * n).reshape(n, n)
+    rows, cols, w = [], [], []
+    for i in range(n):
+        for j in range(n):
+            for di, dj in ((1, 0), (0, 1)):
+                if i + di < n and j + dj < n:
+                    rows.append(idx[i, j])
+                    cols.append(idx[i + di, j + dj])
+                    w.append(0.1 if (di == 0 and i == n // 2) else 1.0)
+    A = sp.coo_matrix((w + w, (rows + cols, cols + rows)), shape=(n * n, n * n)).tocsr()
+    node = {0: int(idx[n // 2 - 1, 0]), 1: int(idx[n // 2 - 1, n - 1]), 2: int(idx[n // 2 + 1, 0]),
+            3: int(idx[n // 2 + 1, n - 1])}
+    edges = [(0, 1), (2, 3)]
+    _, pr = dijkstra(A, indices=[node[0], node[2]], return_predecessors=True)
+    first = []
+    for k, (a, b) in enumerate(edges):
+        p = [node[b]]
+        while p[-1] != node[a]:
+            p.append(int(pr[k, p[-1]]))
+        first.append(set(p[1:-1]))
+    assert first[0] & first[1]                      # the shortest paths meet in the lane
+    paths = {e: np.array([node[e[0]], node[e[1]]]) for e in edges}
+    out = sl._disjoint(A, paths, edges, node, np.array(sorted(node.values())))
+    p0, p1 = out[(0, 1)], out[(2, 3)]
+    assert p0[0] == node[0] and p0[-1] == node[1] and p1[0] == node[2] and p1[-1] == node[3]
+    assert not set(p0.tolist()) & set(p1.tolist())
+
+
 if __name__ == "__main__":
     import time
 

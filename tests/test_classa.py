@@ -475,6 +475,56 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
 
+def _graph_mesh(f, n=120):
+    """A fine triangle mesh of z = f(x) over the unit square, with exact normals."""
+    x, y = np.meshgrid(np.linspace(-0.1, 1.1, n), np.linspace(-0.1, 1.1, n), indexing="ij")
+    h = 1e-6
+    V = np.c_[x.ravel(), y.ravel(), f(x.ravel())]
+    N = np.c_[-(f(x.ravel() + h) - f(x.ravel() - h)) / (2 * h), np.zeros(n * n), np.ones(n * n)]
+    i = np.arange(n * n).reshape(n, n)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
+
+
+def test_mesh_form_reads_a_sphere_and_a_cylinder():
+    # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
+    u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
+    S = np.c_[(np.sin(u) * np.cos(v)).ravel(), (np.sin(u) * np.sin(v)).ravel(), np.cos(u).ravel()]
+    i = np.arange(90 * 180).reshape(90, 180)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    F = np.r_[np.c_[a, b, c], np.c_[a, c, d]]
+    sphere = C.MeshForm(10 * S, F, S)
+    p = 10 * S[i[45, ::20]]
+    t = np.cross(p, [0.3, 0.2, 1.0])
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    np.testing.assert_allclose(sphere(p, t), 0.1, rtol=2e-3)
+    Cy = np.c_[np.cos(v).ravel(), np.sin(v).ravel(), 4 * u.ravel()]
+    N = Cy * [1, 1, 0]
+    cyl = C.MeshForm(5 * Cy * [1, 1, 0.2] + [0, 0, 0], F, N)
+    for deg in (0, 30, 60, 90):
+        w = np.radians(deg)
+        q = np.array([[5.0, 0, 3.0]])
+        k = cyl(q, [[0, np.cos(w), np.sin(w)]])
+        assert abs(k[0] - np.cos(w) ** 2 / 5) < 2e-3, (deg, k)
+
+
+def test_a_face_may_turn_as_often_as_the_form_it_follows():
+    # the sine panel fails on its own (a ripple over a flat), but not judged against a sine body it
+    # follows; judged against a flat body, or a body with one bump, the ripple is still a wiggle
+    xs = np.linspace(0, 1, 40)
+    sine = lambda x: 0.03 * np.sin(3 * np.pi * x)          # noqa: E731
+    rip = SU.Surface(np.array([[[x, y, sine(x)] for y in np.linspace(0, 1, 6)] for x in xs])).face()
+    own = C.face_metrics(rip, 24, size=1.5)[0]
+    assert own["wiggle"], own
+    m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(sine)))[0]
+    assert not m["wiggle"] and m["formExtrema"] >= m["extrema"], m
+    for other in (lambda x: 0.0 * x, lambda x: 0.03 * np.sin(np.pi * x)):
+        m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(other)))[0]
+        assert m["wiggle"] and m["formExtrema"] < m["extrema"], m
+    rep = C.check(rip, grid=24, form=C.MeshForm(*_graph_mesh(sine)))
+    assert rep["counts"]["wiggleFaces"] == 0 and rep["worst"]["wiggle"]["value"] <= rep["worst"]["wiggle"]["limit"], rep
+
+
 def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
     # Stretch the ripple along its straight generators. A narrow strip still
     # has the same transverse curvature, even if its long axis uses [0, 1].

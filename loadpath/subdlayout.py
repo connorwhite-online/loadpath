@@ -12,9 +12,13 @@ fine limit surface S and each rectangle is one B-spline fitted to S:
 
 1. every layout vertex on a line goes to the S vertex nearest its own
    limit point; every layout edge on a line goes onto S as the shortest
-   path along S's edges (Dijkstra on the level-`level` limit mesh). Paths
-   that share a vertex, or run through another's end, refuse the layout
-   (a crossing makes a region that is no disk);
+   path along S's edges (Dijkstra on the level-`level` limit mesh). Where
+   shortest paths share a vertex they are laid again one by one, each
+   apart from the others and from every other node's two rings, with
+   rip-up and reroute (`_disjoint`: the truck's 54 shared vertices); a
+   crossing that cannot be laid apart refuses the layout. With `piece`,
+   every rectangle is also cut along its own layout lines every `piece`
+   edges, and those paths are laid inside their rectangle's region;
 2. the paths cut S into one disk per rectangle (flood fill, checked
    against each rectangle's own sides);
 3. each line's paths are straightened along S as one curve (Laplacian
@@ -41,7 +45,16 @@ fine limit surface S and each rectangle is one B-spline fitted to S:
    degrees across the line, each face keeps its own fit there (a crease);
 7. inside, the poles are fitted to S's limit points and facet centroids by
    least squares with a small second-difference term, knots halved in the
-   spans whose samples miss by more than the tolerance.
+   spans of the samples that miss most (the worst 1%) while the p99 miss
+   is over the tolerance.
+
+Light control nets are out of reach this way (2026-12-13, car): the misses
+spread over every face, and uniform nets converge only at first order in
+the knot spacing (28 faces split at every second layout edge: 2.4k poles
+5.5 mm p99 off S, 4.9k poles 3.1 mm; adaptive 61k poles 0.07 mm), the rate
+of crisp edges that lie across the knot lines. Splitting faces gives the
+same poles (6 faces 57k, 28 faces 61k): the crisp lines of S, not the
+layout, set the net.
 
 Checked on the CarConcept body (2026-12-13, box cage 112 quads, 8 stars,
 fine cage 1872 quads): 6 faces sew into a valid solid; the input mesh's
@@ -66,6 +79,8 @@ CREASE = 10.0        # degrees S turns across a line (within `reach` of it) abov
 GRADE = 3            # knot halvings toward a rectangle corner at a star point (cube test: max 0.022 -> 0.0185 mm)
 PER_SPAN = 8         # samples a span needs before it is halved
 MAXPOLES = 80000     # a rectangle's poles at most
+STOP_Q = 99.0        # the samples' miss percentile held to the tolerance: p99, as everywhere in resurface (max: car
+                     # 138k poles, input p99 1.022 mm; p99: 57k, 0.991 mm, gate p99 1.374 vs 1.387, 2026-12-13)
 
 
 class LayoutError(RuntimeError):
@@ -293,6 +308,9 @@ def lines(cage, cut):
         x, y = chain[-2], chain[-1]
         while True:
             p = opp.get((y, x))
+            if p is not None and p == chain[0] and (y, p) in drawn:
+                chain.append(p)          # a closed line (an edge loop with no star point): ends where it starts
+                break
             if p is None or (y, p) not in drawn or p == chain[0]:
                 break
             chain.append(p)
@@ -306,6 +324,27 @@ def lines(cage, cut):
     return out
 
 
+def _split(cage, grids, cut, piece):
+    """Every rectangle cut along its own interior layout lines, every
+    `piece` layout edges: (rectangles, cut, {added edge: the rectangle it
+    splits})."""
+    key = {(int(a), int(b)): e for e, (a, b) in enumerate(cage.E)}
+    key.update({(b, a): e for (a, b), e in list(key.items())})
+    cut = cut.copy()
+    parent = {}
+    for ri, Vg in enumerate(grids):
+        nu, nv = Vg.shape[0] - 1, Vg.shape[1] - 1
+        new = [(int(Vg[i, j]), int(Vg[i + 1, j])) for j in range(piece, nv, piece) for i in range(nu)]
+        new += [(int(Vg[i, j]), int(Vg[i, j + 1])) for i in range(piece, nu, piece) for j in range(nv)]
+        for a, b in new:
+            cut[key[(a, b)]] = True
+            parent[(min(a, b), max(a, b))] = ri
+    out, cut = rectangles(cage, cut)
+    if any(g is None for g in out):
+        raise LayoutError("a split piece is no rectangle")
+    return out, cut, parent
+
+
 # ------------------------------------------------------------- on S
 
 def _graph(P, T):
@@ -317,10 +356,17 @@ def _graph(P, T):
     return sp.coo_matrix((np.r_[w, w], (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), shape=(n, n)).tocsr()
 
 
-def _paths(P, T, node, edges):
-    """Shortest S-edge path between the two nodes of every layout edge."""
+def _paths(P, T, node, edges, allow=None):
+    """Shortest S-edge path between the two nodes of every layout edge
+    (through the vertices `allow`s, besides the nodes, where given)."""
     from scipy.sparse.csgraph import dijkstra
     A = _graph(P, T)
+    if allow is not None:
+        keep = allow.copy()
+        keep[list(node.values())] = True
+        D = _sp().diags(keep.astype(float))
+        A = (D @ A @ D).tocsr()
+        A.eliminate_zeros()
     srcs = np.array(sorted({node[a] for a, _ in edges} | {node[b] for _, b in edges}))
     _, pred = dijkstra(A, indices=srcs, return_predecessors=True)
     row = {int(s): i for i, s in enumerate(srcs)}
@@ -340,11 +386,103 @@ def _paths(P, T, node, edges):
         paths[(b, a)] = p[::-1]
         used[p[1:-1]] += 1
     ends = np.array(sorted(set(node.values())))
-    if (used > 1).any():
-        raise LayoutError(f"{int((used > 1).sum())} surface vertices on two layout paths")
-    if used[ends].any():
-        raise LayoutError("a layout path runs through another layout vertex")
+    if (used > 1).any() or used[ends].any():
+        paths = _disjoint(A, paths, edges, node, ends)
     return paths
+
+
+def _open_wedges(P, T, paths, node, base, edges, parent, lab, owner, reach=8):
+    """Where a split line starts on an outer line, its node is moved along
+    that line (up to `reach` S vertices) to the nearest vertex with a
+    free neighbour inside each rectangle that starts a split line there: a
+    path that kinks back at its node can leave a one-triangle wedge with
+    no way in (car). The two outer paths are re-cut at the new node."""
+    A = _graph(P, T)
+    on = np.zeros(len(P), bool)
+    for p in paths.values():
+        on[p] = True
+    by = {}
+    for a, b in base:
+        by.setdefault(a, []).append((a, b))
+        by.setdefault(b, []).append((b, a))
+    need = {}
+    for a, b in edges:
+        ri = parent.get((min(a, b), max(a, b)))
+        if ri is None:
+            continue
+        for v in (a, b):
+            if v in by:
+                need.setdefault(v, set()).add(ri)
+    for v, ris in need.items():
+        if len(by[v]) != 2:
+            continue
+        (_, x), (_, y) = by[v]
+        line = np.r_[paths[(x, v)], paths[(v, y)][1:]]
+        at = len(paths[(x, v)]) - 1
+
+        def free(c):
+            nb = A[line[c]].indices
+            return all(any(not on[w] and (lab[(T == w).any(1)] == owner[ri]).any() for w in nb) for ri in ris)
+        if free(at):
+            continue
+        for d in range(1, reach + 1):
+            pick = next((c for c in (at - d, at + d) if 0 < c < len(line) - 1 and free(c)), None)
+            if pick is not None:
+                paths[(x, v)], paths[(v, x)] = line[:pick + 1], line[:pick + 1][::-1]
+                paths[(v, y)], paths[(y, v)] = line[pick:], line[pick:][::-1]
+                node[v] = int(line[pick])
+                break
+
+
+def _disjoint(A, paths, edges, node, ends, tries=12, ring=2):
+    """Shortest paths that share no vertex: where the shortest paths of two
+    layout edges meet (beside a star point, where several leave one node in
+    narrow sectors), the edges are routed again one by one, shortest first,
+    each through the vertices no earlier path and no other node holds. The
+    `ring` rings of S vertices round a node are kept for the paths that end
+    there (a path passing beside a node walled it in on the car). An edge
+    that still finds no way through goes first and all are routed again
+    (rip-up and reroute), `tries` times; then LayoutError."""
+    from scipy.sparse.csgraph import dijkstra
+    sp = _sp()
+    n = A.shape[0]
+    owner = np.full(n, -1)
+    near = np.zeros(n, bool)
+    for v in ends:
+        near[:] = False
+        near[v] = True
+        for _ in range(ring):
+            near[A[near].indices] = True
+        owner[near & (owner == -1)] = v
+        owner[near & (owner != v)] = np.where(owner[near & (owner != v)] == -1, v, -2)   # shared by two: nobody's
+    order = sorted(edges, key=lambda e: len(paths[e]))
+    for _ in range(tries):
+        blocked = np.zeros(n, bool)
+        blocked[ends] = True
+        out, stuck = {}, None
+        for a, b in order:
+            na, nb = node[a], node[b]
+            keep = ~blocked & ((owner == -1) | (owner == na) | (owner == nb))
+            keep[[na, nb]] = True
+            D = sp.diags(keep.astype(float))
+            Ab = (D @ A @ D).tocsr()
+            Ab.eliminate_zeros()
+            dist, pr = dijkstra(Ab, indices=na, return_predecessors=True)
+            if not np.isfinite(dist[nb]):
+                stuck = (a, b)
+                break
+            p = [nb]
+            while p[-1] != na:
+                p.append(int(pr[p[-1]]))
+            p = np.array(p[::-1])
+            out[(a, b)] = p
+            out[(b, a)] = p[::-1]
+            blocked[p[1:-1]] = True
+        if stuck is None:
+            return out
+        order.remove(stuck)
+        order.insert(0, stuck)
+    raise LayoutError("two layout paths cannot be laid apart on the surface")
 
 
 def _regions(P, T, paths, grids):
@@ -567,7 +705,7 @@ def _normal_field(C, br, surf, reach, per=NPER, avg=NAVG):
     return field
 
 
-def _fit_line(P, chain, smooth, node, tol, k0=K0):
+def _fit_line(P, chain, smooth, node, tol, k0=None):
     """One cubic curve along a line's paths, t in [0, len(chain) - 1],
     through every layout vertex: (poles, breakpoints, max miss)."""
     X, t = [], []
@@ -576,7 +714,7 @@ def _fit_line(P, chain, smooth, node, tol, k0=K0):
         t.append(i + _arc(smooth[(a, b)]))
     X, t = np.concatenate(X), np.concatenate(t)
     k = len(chain) - 1
-    br = np.linspace(0, k, k * k0 + 1)
+    br = np.linspace(0, k, k * (k0 or K0) + 1)
     pins = np.arange(k + 1, dtype=float)
     Y = P[[node[v] for v in chain]]
     for _ in range(ROUNDS):
@@ -722,7 +860,7 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
         r = np.linalg.norm(A @ C - X, axis=1)
         if log:
             log(f"  round {it}: {len(bu) - 1} x {len(bv) - 1} spans, p99 {np.percentile(r, 99):.3f} max {r.max():.3f} mm")
-        if r.max() <= tol or mu * mv > maxpoles or it == ROUNDS - 1:
+        if np.percentile(r, STOP_Q) <= tol or mu * mv > maxpoles or it == ROUNDS - 1:
             break
         # halve only spans with samples enough to hold the finer poles (a span the samples' spacing
         # wide has none to fit and folds)
@@ -730,14 +868,16 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
         iv = np.clip(np.searchsorted(bv, uv[:, 1], side="right") - 1, 0, len(bv) - 2)
         cell = iu * len(bv) + iv
         cnt = np.bincount(cell, minlength=(len(bu) - 1) * len(bv))
-        bad = (r > tol) & (cnt[cell] >= PER_SPAN)
+        # halve where the worst (100 - STOP_Q) % miss, not every span with one sample over: a few samples
+        # at a crisp edge of S halved whole strips of knots across the face
+        bad = (r > max(tol, np.percentile(r, STOP_Q) if STOP_Q < 100 else 0)) & (cnt[cell] >= PER_SPAN)
         if not bad.any():
             break
         bu, bv = _halve(bu, uv[:, 0], bad), _halve(bv, uv[:, 1], bad)
     return C.reshape(mu, mv, 3), bu, bv, r
 
 
-def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None):
+def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=None):
     """The layout cage's rectangles as B-spline faces of the fine cage's
     limit surface: (surfaces, report), a surface ("nurbs", poles, u
     breakpoints, v breakpoints) as subd.to_brep takes it. Raises
@@ -754,6 +894,9 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None):
     grids, cut = rectangles(layout)
     if any(g is None for g in grids):
         raise LayoutError("the layout has a piece that is no rectangle")
+    base_grids, base_cut, parent = grids, cut, {}
+    if piece:
+        grids, cut, parent = _split(layout, grids, cut, piece)
     HL = subd.Hierarchy(layout, 1)
     XL = HL.M @ layout.V
     s = HL.G.shape[1] - 1
@@ -766,7 +909,34 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None):
     if len(set(nn.tolist())) != len(onl):
         raise LayoutError("two layout vertices on one surface vertex")
     edges = [(int(a), int(b)) for a, b in layout.E[cut]]
-    paths = _paths(P, T, node, edges)
+    base = [(a, b) for a, b in edges if (min(a, b), max(a, b)) not in parent]
+    paths = _paths(P, T, node, base)
+    if parent:
+        # the split lines inside each rectangle's own region: they cannot then cross the outer lines, or wall
+        # in a node of another rectangle (laid all at once, paths beside the car's star points did)
+        lab0, owner0 = _regions(P, T, paths, base_grids)
+        base_nodes = {v for e in base for v in e}
+        _open_wedges(P, T, paths, node, base, edges, parent, lab0, owner0)
+        for ri, own in enumerate(owner0):
+            mine = [(a, b) for a, b in edges if parent.get((min(a, b), max(a, b))) == ri]
+            if not mine:
+                continue
+            inside = np.zeros(len(P), bool)
+            inside[T[lab0 == own].ravel()] = True
+            on = np.zeros(len(P), bool)
+            for p in paths.values():
+                on[p] = True
+            inside &= ~on
+            sub = {v: node[v] for e in mine for v in e}
+            # a node inside the rectangle whose nearest S vertex fell outside its region (or on its sides)
+            # moves to the region's nearest vertex
+            loose = [v for v in sub if v not in base_nodes and not inside[sub[v]]]
+            if loose:
+                iv = np.flatnonzero(inside)
+                j = cKDTree(P[iv]).query(P[[sub[v] for v in loose]])[1]
+                for v, k in zip(loose, iv[j]):
+                    sub[v] = node[v] = int(k)
+            paths.update(_paths(P, T, sub, mine, allow=inside))
     lab, owner = _regions(P, T, paths, grids)
     NS = subd._limit_normals(H, P)
     surf = _Surface(P, T, NS)
