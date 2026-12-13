@@ -237,6 +237,35 @@ def test_panel_regions_split_only_unused_faces():
     assert triangles(extended) == triangles([m])
 
 
+def test_panel_regions_open_pinched_split_rim():
+    """A triangular opening touches the new split at exactly one vertex."""
+    from loadpath import paneltrim, surfacing
+
+    a = np.deg2rad(np.arange(-90, 91, 5))
+    m = _panel_sheet(np.sin(a), np.cos(a), 5)
+    m.vertices[m.vertices[:, 1] >= 3, 1] += 1  # larger fan above the pinch
+    hole = 2 * ((len(a) - 1) + len(a)//2) + 1
+    m.update_faces(np.arange(len(m.faces)) != hole)
+
+    def halves(min_area, **kwargs):
+        parts = paneltrim.panel_regions(m, min_area, split_returns=True, **kwargs)
+        return sorted(parts, key=lambda p: p.area)
+
+    raw, other = halves(5.)
+    with np.testing.assert_raises_regex(ValueError, "disjoint closed loops"):
+        surfacing._panel_loops(raw.vertices[:, :2], raw.faces)
+    clean, untouched = halves(5., trim_pinches=True)
+    loops, _ = surfacing._panel_loops(clean.vertices[:, :2], clean.faces)
+    assert len(loops) == 1 and clean.metadata["pinch_faces_removed"] == 1
+    assert clean.metadata["area_before_pinch_trim"] == raw.area
+    np.testing.assert_array_equal(other.triangles, untouched.triangles)
+    np.testing.assert_allclose(clean.area + untouched.area + m.area_faces.min(), m.area)
+
+    # A fix that leaves too little area must preserve the rejected input.
+    uncut, _ = halves((raw.area + clean.area)/2, trim_pinches=True)
+    np.testing.assert_array_equal(uncut.triangles, raw.triangles)
+
+
 def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
     from loadpath import paneltrim, turned
 

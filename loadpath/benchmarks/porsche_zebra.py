@@ -85,7 +85,8 @@ def _patches(scene, out, report):
             candidates[node] = primary + extra
         else:
             candidates[node] = list(paneltrim.panel_regions(mesh, report["minAreaMm2"], trim_spurs=report["trimSpurs"],
-                                                             split_returns=report.get("splitReturns", False)))
+                                                             split_returns=report.get("splitReturns", False),
+                                                             trim_pinches=report.get("trimPinches", False)))
     for i, (row, face) in enumerate(zip(report["fits"], faces, strict=True), 1):
         node = row["node"]
         matches = [j for j, m in enumerate(candidates[node])

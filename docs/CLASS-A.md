@@ -529,6 +529,7 @@ triangle centres, weighted by triangle area.
 | Default | 16 | 6.26 m² | 0.476 | 1.196 | 1.956 |
 | Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
 | Split returns | 21 | 7.27 m² | 0.474 | 1.201 | 2.569 |
+| Split returns and open pinched rims | 22 | 7.43 m² | 0.473 | 1.201 | 2.716 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
 
@@ -536,6 +537,14 @@ The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
 needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
 10 × 10. Three other candidates failed the outline or RMS checks.
 All 32,430 fitted triangles have distinct source assignments.
+
+Add `--trim-pinches` to `--split-returns` (Python `trim_pinches=True`)
+to allow a cut where rim loops meet at a vertex. Only new split patches
+are eligible. The extractor keeps the largest incident fan by area and
+requires the remaining panel to stay connected and above the area cutoff.
+On the Carrera this removed one 4.24 mm² triangle and recovered a
+0.152 m² trim. The original area stays in the denominator and
+`pinchTrim` records the omitted faces and area in `trimmed.json`.
 
 Add `--recover` to the first command in place of `--split-returns` to try `paneltrim.panel_region_groups`.
 It returns the original panels and a second list from unused triangles.

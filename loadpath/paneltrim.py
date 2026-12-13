@@ -145,6 +145,42 @@ def _split_returns(part, used, min_area):
             yield part.submesh([group], append=True, repair=False)
 
 
+def _trim_pinches(patch, min_area):
+    """Open a point contact between rim loops by keeping the largest fan."""
+    from trimesh.graph import connected_components
+
+    original = patch
+    while True:
+        counts = np.bincount(patch.edges_unique_inverse)
+        if (counts > 2).any():
+            return original
+        rim = patch.edges_unique[counts == 1]
+        branches = np.flatnonzero(np.bincount(rim.ravel()) > 2)
+        if not len(branches):
+            break
+        # A cut may leave several edge-disjoint fans at the same vertex.
+        # Recompute the rim after each cut, since adjacent fans may change.
+        incident = np.flatnonzero((patch.faces == branches[0]).any(axis=1))
+        fans = connected_components(patch.face_adjacency, nodes=incident)
+        if len(fans) < 2:
+            return original
+        keep = np.ones(len(patch.faces), bool)
+        keep[incident] = False
+        keep[max(fans, key=lambda g: patch.area_faces[g].sum())] = True
+        if patch.area_faces[keep].sum() < min_area:
+            return original
+        # Never reclaim the omitted fan as an island or lose a component.
+        if len(connected_components(patch.face_adjacency, nodes=np.flatnonzero(keep))) != 1:
+            return original
+        patch = patch.submesh([keep], append=True, repair=False)
+        if len(patch.vertices) < 6:
+            return original
+    if patch is not original:
+        patch.metadata.update(area_before_pinch_trim=float(original.area),
+                              pinch_faces_removed=len(original.faces) - len(patch.faces))
+    return patch
+
+
 def _crowns(part, angle, min_area, trim_spurs, local=False):
     if len(part.vertices) < 6 or len(part.faces) < 3:
         return []
@@ -154,7 +190,8 @@ def _crowns(part, angle, min_area, trim_spurs, local=False):
     return [g for g in regions if len(np.unique(part.faces[g])) >= 6]
 
 
-def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_returns=False):
+def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_returns=False,
+                  trim_pinches=False):
     """Yield disjoint shallow panels at least `min_area` in area.
 
     Input is an oriented triangle mesh. Stop at sharp edges and at gradual
@@ -163,8 +200,11 @@ def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_retu
     With `split_returns`, split unused regions of at least twice the
     minimum area once by surface normal and try the same crown test on
     each connected piece. Already extracted panels stay intact.
+    With `trim_pinches`, also open branching rims on these new pieces
+    when the panel stays connected and large enough. Changed meshes
+    record `area_before_pinch_trim` and `pinch_faces_removed` in metadata.
     """
-    yield from _extract(mesh, min_area, crease_deg, trim_spurs, split_returns)
+    yield from _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, trim_pinches=trim_pinches)
 
 
 def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
@@ -180,7 +220,7 @@ def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
     return primary, extras
 
 
-def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None):
+def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None, trim_pinches=False):
     for part, groups, _ in _panels(mesh, min_area, crease_deg, trim_spurs):
         for g in groups:
             yield part.submesh([g], append=True, repair=False)
@@ -196,7 +236,8 @@ def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None)
         if split_returns:
             for half in _split_returns(part, used, min_area):
                 for g in _crowns(half, np.radians(crease_deg), min_area, trim_spurs):
-                    yield half.submesh([g], append=True, repair=False)
+                    patch = half.submesh([g], append=True, repair=False)
+                    yield _trim_pinches(patch, min_area) if trim_pinches else patch
 
 
 def _panels(mesh, min_area, crease_deg, trim_spurs):
