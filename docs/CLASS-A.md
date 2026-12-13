@@ -883,6 +883,22 @@ In `trimmed.json`, each `trianglePeak` gives a measured `lower`, an
 node, both from zero. The `validation` fields and colour maps still
 measure triangle centres.
 
+### Catching ripples between curvature samples
+
+Add `--nested-comb` to a `--wraps` run to check grid 143 during selection
+and again after STEP readback. In Python use
+`paneltrim.fit_panel_regions(..., nested_comb=True)`. Each direction
+retains the 72 original stations and inserts a midpoint in each of the
+71 gaps. A failed candidate leaves the other pole counts and trim
+proposals available. A failed readback stops the benchmark.
+
+In the 34-face triangle-limited run, one trim on `boot.008_0` had three
+significant curvature extrema at grid 143. Grids 72 and 216 both saw
+only two. The extra check kept 33 trims, replaced the remaining trim
+and reduced coverage from 70.12% to 70.04%. All 34 reopened faces
+passed at both 72 and 143. Sampling can still miss
+features between the finer stations.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

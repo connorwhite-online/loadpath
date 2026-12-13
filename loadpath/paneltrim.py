@@ -563,13 +563,13 @@ def _centre_angles(panel, surface, face):
     return _normal_error(panel, uv, d)
 
 
-def _regular_trim(face, reference_turns=None):
+def _regular_trim(face, reference_turns=None, *, nested_comb=False):
     from . import classa
 
     # Check every density, without computing dimensional curvature
     # statistics for rejected trims. Thin cuts need usable sections.
     grids = (12, 36, 72)
-    if reference_turns is not None:
+    if nested_comb or reference_turns is not None:
         # Insert a midpoint between each pair of stations. Sampling
         # exactly twice as many points would shift the original lines.
         grids += (2 * (grids[-1] - 1) + 1,)
@@ -600,7 +600,7 @@ def _refine_region(panel, surface, face, max_normal_deg=None):
     return panel, surface, face
 
 
-def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision):
+def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision, nested_comb):
     from . import surfacing
 
     triangles = panel.faces if triangle_precision is not None else None
@@ -613,7 +613,7 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangl
             continue
         # A fold or pinched boundary is independent of the pole count.
         face = surfacing.trim_panel(s, panel.faces)
-        if _regular_trim(face):
+        if _regular_trim(face, nested_comb=nested_comb):
             return panel, s, face
     raise ValueError("no regular face met both the RMS and curvature checks")
 
@@ -649,11 +649,11 @@ def _cut_normals(panel, keep, min_area, trim_spurs):
 
 
 def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs,
-             max_normal_deg, triangle_precision=None):
+             max_normal_deg, triangle_precision=None, nested_comb=False):
     # A small height error can hide a rolled edge. Refit the retained
     # vertices so the spline, source mapping and trim use the same frame.
     while True:
-        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision)
+        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision, nested_comb)
         if max_normal_deg is None:
             return fit
         keep = _centre_angles(*fit) <= max_normal_deg
@@ -666,7 +666,8 @@ def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_are
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
-                      detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None):
+                      detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None,
+                      nested_comb=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -680,6 +681,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     Grades apply to individual faces only. An optional max_deviation
     bounds the fit at each input vertex of every accepted patch.
     With triangle_precision, enforce it across all source triangles too.
+    With nested_comb=True, also check the midpoints of the grid-72
+    curvature stations before accepting any trim, including remainders.
     With fill=True, try the remaining whole smooth sheets without
     sharing vertices or modifying any of the earlier fits.
     With refine=True, try to reduce peak vertex errors on the final
@@ -725,7 +728,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         parts = _panels(sheets, level, crease_deg, trim_spurs)
         fit_cut = partial(_fit_cut, rms_tolerance=rms_tolerance, max_deviation=max_deviation,
                           peak_method=peak_method, min_area=level, trim_spurs=trim_spurs,
-                          max_normal_deg=max_normal_deg, triangle_precision=triangle_precision)
+                          max_normal_deg=max_normal_deg, triangle_precision=triangle_precision,
+                          nested_comb=nested_comb)
         chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
         if fill:
             _fill_remainders(sheets, chosen, failed, level, fit_cut)

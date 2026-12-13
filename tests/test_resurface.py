@@ -635,6 +635,23 @@ def test_refinement_checks_the_midpoints_between_comb_lines():
     assert not paneltrim._regular_trim(face, reference_turns=0)
 
 
+def test_nested_comb_rejects_ripple_between_even_grid_stations():
+    from loadpath import classa, paneltrim, surfacing
+
+    # Confine a rippled V profile to the gap straddling U=.5 on grid
+    # 72. Even a denser grid with an even station count can miss it.
+    knots = np.r_[np.zeros(6), np.linspace(.494, .506, 7), np.ones(6)]
+    net = np.zeros((13, 10, 3))
+    net[:, :, 0] = np.array([knots[i+1:i+6].mean() for i in range(13)])[:, None]
+    net[:, :, 1] = surfacing._greville(10, 5)
+    net[6, :, 2] = .01 * (-1)**np.arange(10)
+    face = surfacing.Surface(net, 5, 5, uknots=knots).face()
+    assert paneltrim._regular_trim(face)
+    assert not classa._comb_metrics(face, 216, [face])[0]["wiggle"]
+    assert classa._comb_metrics(face, 143, [face])[0]["wiggle"]
+    assert not paneltrim._regular_trim(face, nested_comb=True)
+
+
 def test_refining_a_crown_reduces_peak_without_changing_the_cut():
     from loadpath import paneltrim
 
