@@ -59,6 +59,9 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   On small quintic nets, `"peakMethod": "fair"` solves for smoothness under
   both limits together. It can spend more of the RMS budget. Inspect
   `maxDeviation` and `maxDeviationLimit` in the result.
+  With `"peakMethod": "fair"`, use `"peakSamples"` for extra rows of
+  `[u, v, x, y, z]` between grid points. Parameters run from 0 to 1.
+  These measurements in mm count towards the maximum error only.
   See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
   For periodic or custom grid parameters use
   `S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.25)`.

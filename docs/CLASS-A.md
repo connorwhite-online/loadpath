@@ -445,6 +445,16 @@ default `"backoff"`. Joint optimization may spend more of the RMS budget
 and increase error between samples. Inspect both the zebra reflections
 and independent distances before choosing a fit.
 
+An extra set of measurements can constrain the worst error without
+reweighting the grid RMS. Supply `peak_samples` to either panel function
+with `peak_method="fair"` and `max_deviation`. Each row is
+`[u, v, x, y, z]` with parameters in [0, 1] on the unsplit surface and
+XYZ in the grid's units. Supply measured points between stations, for
+example the intersections of a scanner with mesh edges. Keep validation
+points separate. The returned `.fit` includes `peakSampleCount`,
+`peakSampleMax` and `gridMaxDeviation`. The larger of the two maxima
+is `maxDeviation`. RMS and mean error still describe the grid alone.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
@@ -759,3 +769,42 @@ limit, seams at row and column 16 and 10 × 10 poles per patch.
 All 16 internal joins across the four reopened shells passed A+ at 36
 samples per edge. The four windows do not meet, so this test does
 not grade the car's physical panel gaps.
+
+### Extra measurements between fitting stations
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche.py porsche.glb peaks.png --max-deviation 0.5 --compare-peaks
+```
+
+![Porsche zebra comparison of global backoff, joint fairing and joint fairing with additional mesh samples](images/benchmarks/porsche-peaks.png)
+
+All three quintics use the same 16 × 16 poles, original grid, RMS budget
+and 0.5 mm limit. The last fit also limits distances at 41,144 additional
+locations across the four windows. Six subdivisions of each projected
+triangle edge put both midpoints and centroids on a barycentric lattice.
+The benchmark also includes crossings of mesh edges with window boundaries.
+At each location a ray picks the first visible sheet of that panel.
+
+The two independent checks use the original 4,096 cell centres and 40,000
+uniform random rays (seed 17329). Both measure 3D distances at corresponding
+parameters in mm. The door columns give curvature variation energy on
+the two windows. All 12 faces graded A+ after STEP readback.
+
+| Fit | Centre max | Random max | Random above 0.5 mm | Door −X | Door +X | Warm fit range (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| Global backoff | 0.51764 | 0.56256 | 3 | 56.87 | 42.36 | 1.68–3.01 |
+| Joint, grid | 0.61934 | 0.63031 | 260 | 17.77 | 14.81 | 1.71–8.81 |
+| Joint, grid and mesh | 0.49998 | 0.50134 | 3 | 19.76 | 16.74 | 12.64–37.29 |
+
+The additional measurements keep most of the improvement in curvature
+variation and reduce large misses. Global backoff still fits more closely
+on average. On the −X door, centre RMS rose from 0.091 to 0.243 mm with
+joint fairing and mesh samples. Three random rays on the +X door exceeded
+the sample limit. None of the fits guarantees a continuous maximum.
+Warm timings include assembling the constraints and exclude ray casting,
+inspection and rendering. Each is the median of seven repeats on one
+BLAS thread.
+
+The same extra measurements on four 2 × 2 patch networks gave a 0.49971 mm
+centre maximum and a 0.50138 mm random maximum after STEP export and
+readback. All 16 internal joins passed A+.

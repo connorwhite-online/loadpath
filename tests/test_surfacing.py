@@ -255,6 +255,46 @@ def test_fair_network_keeps_join_and_rotates_with_samples():
         S.fit_panel_grid(X, .25, **dict(opts, max_deviation=1e-12))
 
 
+def test_extra_peak_samples_on_a_quadratic_and_unequal_grid():
+    # The grid alone is a perfect quadratic. A measurement between
+    # stations needs a correction even when the RMS multiplier is zero.
+    u, v = np.mgrid[0:1:21j, 0:1:23j]
+
+    def crown(a, b):
+        return np.stack((60*a, 120*b, 4*a*a - 2*a*b + 5*b), axis=-1)
+
+    X = crown(u, v)
+    a, b = .333, .678
+    observation = np.r_[a, b, crown(a, b) + [0., 0., .16]]
+    samples = np.stack([observation, observation, [1., 0., *X[-1, 0]]])
+    opts = dict(max_deviation=.1, peak_method="fair", peak_samples=samples)
+    for rms in (.1, .01):
+        whole, parts = S.fit_panel_grid(X, rms, poles=(7, 7), u_seams=[10], v_seams=[9], **opts)
+        err = np.linalg.norm(whole.grid(21, 23)[2] - X, axis=-1)
+        point = parts[0][1](2*a, (22*b - 9)/13)[0, 0]
+        miss = np.linalg.norm(point - observation[2:])
+        assert .09999 < miss <= .1 and err.max() < miss
+        assert np.sqrt(np.mean(err**2)) <= rms
+        assert whole.fit["peakSampleCount"] == len(samples)
+        assert whole.fit["peakSampleMax"] == whole.fit["maxDeviation"]
+        np.testing.assert_allclose([whole.fit["peakSampleMax"], whole.fit["gridMaxDeviation"],
+                                    whole.fit["meanDeviation"]], [miss, err.max(), err.mean()], atol=1e-10)
+    from loadpath import freeform
+    from loadpath.schema import lint
+    spec = dict(points=X.tolist(), degree=5, rmsTolerance=.1, maxDeviation=.1, peakMethod="fair",
+                peakSamples=samples.tolist())
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    p = freeform._surface(spec)
+    assert np.linalg.norm(p(a, b)[0, 0] - observation[2:]) <= .1
+    with np.testing.assert_raises_regex(ValueError, "peakSamples"):
+        freeform._surface(dict(spec, peakMethod="backoff"))
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_panel(X, .1, degree=5, max_deviation=.1, peak_samples=samples)
+    for bad in ([], [[0., 0., 0.]], [[1., 2., 0., 0., 0.]], [[.3, .3, 0., np.inf, 0.]]):
+        with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+            S.fit_panel(X, .1, degree=5, **dict(opts, peak_samples=bad))
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))

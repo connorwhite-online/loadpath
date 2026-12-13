@@ -1403,7 +1403,7 @@ def _panel_axis(samples, poles, seams):
 
 
 def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8),
-                   max_deviation=None, peak_method="backoff"):
+                   max_deviation=None, peak_method="backoff", peak_samples=None):
     """Fit one grid of uniformly spaced samples as a network of C3 patches.
 
     Seams are increasing interior row (u) and column (v) indices. Each seam
@@ -1416,7 +1416,9 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     With max_deviation, 'backoff' reduces smoothing globally. 'project'
     corrects individual violations in the fairing metric and can preserve
     smoother regions. 'fair' solves for smoothing and point constraints
-    together on modest nets. Check between samples and grade separately.
+    together on modest nets. Optional peak_samples are (u, v, x, y, z)
+    rows in the whole panel's parameterization, as in fit_panel.
+    Check between samples and grade separately.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:
@@ -1424,7 +1426,7 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
     whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv, max_deviation,
-                           peak_method=peak_method)
+                           peak_method=peak_method, peak_samples=peak_samples)
     _record_peak(whole, max_deviation)
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
@@ -1625,7 +1627,8 @@ def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
     return _correct_panel(X, Bu, Bv, rms, peak, P, inverse, ls, ls_inverse)
 
 
-def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *, peak_method="backoff"):
+def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *,
+                    peak_method="backoff", peak_samples=None):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -1670,6 +1673,24 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     Bu, tu = axis(nu, mu, ku)
     Bv, tv = axis(nv, mv, kv)
 
+    extra = None
+    if peak_samples is not None:
+        from scipy.interpolate import BSpline
+        if not fair:
+            raise ValueError("peak_samples requires max_deviation and peak_method='fair'")
+        samples = np.asarray(peak_samples, float)
+        if (samples.ndim != 2 or samples.shape[1] != 5 or not len(samples) or not np.isfinite(samples).all()
+                or (samples[:, :2] < 0).any() or (samples[:, :2] > 1).any()):
+            raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
+        extra = _rowkron(BSpline.design_matrix(samples[:, 0], tu, degree),
+                         BSpline.design_matrix(samples[:, 1], tv, degree))
+
+    def extra_peak(P):
+        return np.linalg.norm(extra @ P.reshape(-1, 3) - samples[:, 2:], axis=1).max()
+
+    def meets_peak(P, d):
+        return max_deviation is None or (d.max() <= max_deviation and (extra is None or extra_peak(P) <= max_deviation))
+
     def grid(P):
         return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
 
@@ -1679,6 +1700,10 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
                      maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
         if max_deviation is not None:
             s.fit["peakMethod"] = peak_method
+        if extra is not None:
+            additional = float(extra_peak(P))
+            s.fit.update(peakSampleCount=len(samples), peakSampleMax=additional,
+                         gridMaxDeviation=s.fit["maxDeviation"], maxDeviation=max(additional, s.fit["maxDeviation"]))
         return s
 
     # A quadratic has exactly zero cost, even on nonuniform networks.
@@ -1687,7 +1712,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     Y = X - grid(base)
     d = np.linalg.norm(Y, axis=-1)
     base_within_rms = np.mean(d**2) <= rms_tolerance**2
-    if base_within_rms and (max_deviation is None or d.max() <= max_deviation):
+    if base_within_rms and meets_peak(base, d):
         return result(base, d)
 
     # The first six modes span the quadratics (1, u, v, uu, uv, vv).
@@ -1760,7 +1785,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             step *= 2
         if np.mean(d**2) > rms_tolerance**2:
             raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
-    if fair and d.max() > max_deviation:
+    if fair and not meets_peak(P, d):
         from ._panelfair import fair_modes
 
         # No feasible fit can have an RMS larger than its peak limit.
@@ -1770,8 +1795,9 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             raise ValueError("maximum error limit is below the minimum RMS of this panel net")
         if peak_budget < budget:
             t = fraction(peak_budget)
+        targets = None if extra is None else samples[:, 2:] - extra @ base.reshape(-1, 3)
         try:
-            c = fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, max_deviation, t)
+            c = fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, max_deviation, t, extra, targets)
         except (np.linalg.LinAlgError, RuntimeError) as exc:
             raise ValueError("cannot resolve both limits on this panel net") from exc
         P, d = evaluate(c)
@@ -1792,7 +1818,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
 
 
 def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None,
-              peak_method="backoff"):
+              peak_method="backoff", peak_samples=None):
     """Fairest open patch within an RMS distance of a uniform sample grid.
     Default cubic. Use degree=5 for a quintic fit on modest control nets.
 
@@ -1805,12 +1831,16 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     bound each sample too. Raises if the RMS fit and the unsmoothed
     least-squares endpoint both miss this limit. Quintics also support
     the 'project' and 'fair' options described in fit_panel_grid.
+    With 'fair', peak_samples may supply extra (u, v, x, y, z) rows.
+    The peak limit covers these and the grid. RMS and mean errors
+    still use the uniform grid alone. Both parameters lie in [0, 1].
     """
     if degree == 5:
-        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation, peak_method=peak_method)
+        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
+                            peak_method=peak_method, peak_samples=peak_samples)
         return _record_peak(s, max_deviation)
-    if peak_method != "backoff":
-        raise ValueError("peak methods other than 'backoff' require degree=5")
+    if peak_method != "backoff" or peak_samples is not None:
+        raise ValueError("peak_samples and methods other than 'backoff' require degree=5")
     _check_peak(max_deviation)
     if degree != 3:
         raise ValueError("fit_panel supports degree 3 or 5")
@@ -2300,6 +2330,14 @@ def _rowkron(A, B):
     B.sort_indices()
     m, na, nb = A.shape[0], A.shape[1], B.shape[1]
     ca, cb = np.diff(A.indptr), np.diff(B.indptr)
+    # BSpline.design_matrix stores exactly degree + 1 entries per
+    # sample, including zeros at knots. Form all outer products at once
+    # without constructing three extra arrays of per-entry indices.
+    if m and np.all(ca == ca[0]) and np.all(cb == cb[0]):
+        indices = A.indices.reshape(m, -1, 1) * nb + B.indices.reshape(m, 1, -1)
+        data = A.data.reshape(m, -1, 1) * B.data.reshape(m, 1, -1)
+        return sparse.csr_matrix((data.ravel(), indices.ravel(), np.arange(m+1) * (data.size // m)),
+                                 shape=(m, na * nb))
     cnt = ca * cb
     row = np.repeat(np.arange(m), cnt)
     start = np.r_[0, np.cumsum(cnt)]

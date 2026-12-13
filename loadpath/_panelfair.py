@@ -50,16 +50,23 @@ def _step(solve, rows, shift, residual, gradient, weights):
     H[1:, 1:] = (rows @ response[:, 3:]) * (residual @ residual.T)
     # Normalize the constraints before Cholesky. Adjacent samples can
     # have dependent gradients, so damp unresolved directions at roundoff.
+    # A quadratic can have zero RMS gradient and a nonzero point
+    # violation. Leave a slack RMS multiplier at zero until a trial
+    # actually exceeds that budget, avoiding division by a vanishing norm.
+    start = int(weights[0] == 0 and gradient[0] < 0)
+    H = H[start:, start:]
     scale = np.sqrt(H.diagonal())
     scale[scale == 0] = 1
     K = H / scale[:, None] / scale
     K.flat[::len(K)+1] += len(K) * np.finfo(float).eps
     R = np.linalg.cholesky(K).T
-    rhs = R @ (weights * scale) + solve_triangular(R.T, gradient / (2 * scale), lower=True)
-    return nnls(R, rhs)[0] / scale - weights
+    rhs = R @ (weights[start:] * scale) + solve_triangular(R.T, gradient[start:] / (2 * scale), lower=True)
+    step = np.zeros_like(weights)
+    step[start:] = nnls(R, rhs)[0] / scale - weights[start:]
+    return step
 
 
-def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t):
+def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t, extra, targets):
     """Solve the dual by active-set Newton steps, rechecking the whole grid."""
     if budget <= 0 or t <= 0:
         raise ValueError("no RMS budget remains to correct peak error")
@@ -74,6 +81,14 @@ def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t):
     ids = np.empty(0, dtype=int)
     A = np.empty((0, len(w)))
     X = np.empty((0, 3))
+
+    if extra is not None:
+        # The first basis index identifies each occupied tensor knot
+        # span. Add its worst violation first, then inspect all the others
+        # on the next iteration to avoid nearly redundant Newton rows.
+        spans = extra.indices[extra.indptr[:-1]]
+        upper = np.full(len(targets), np.inf)
+        previous = None
 
     def stationary(y):
         alpha = y[0] + tol
@@ -91,6 +106,22 @@ def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t):
         poles = (V @ C).reshape(nu, nv, 3)
         delta = (Bu @ poles.transpose(2, 0, 1) @ Bv.T).transpose(1, 2, 0) - Y
         excess = np.einsum('ijk,ijk->ij', delta, delta).ravel() - limit
+        count = len(excess)
+        if extra is not None:
+            # Nonnegative B-spline rows sum to one. No sample moves
+            # farther than the largest pole displacement. Accumulate this
+            # bound until a sample could bind, then measure it again.
+            flat = poles.reshape(-1, 3)
+            if previous is not None:
+                upper += np.linalg.norm(flat - previous, axis=1).max()
+            previous = flat
+            possible = upper >= peak * (1 - tol)
+            possible[ids[ids >= count] - count] = True
+            if possible.all():
+                upper = np.linalg.norm(extra @ flat - targets, axis=1)
+            else:
+                upper[possible] = np.linalg.norm(extra[possible] @ flat - targets[possible], axis=1)
+            excess = np.concatenate((excess, upper**2 - limit))
         rms = np.sum((C - coeff)**2) - budget
         active = weights[1:] > 0
         ids = ids[active]
@@ -103,8 +134,14 @@ def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t):
         excess[ids] = -np.inf
         # A single excursion often violates many adjacent samples.
         # Start at its peaks and revisit every sample on the next solve.
-        maxima = maximum_filter(excess.reshape(Y.shape[:2]), size=3).ravel()
-        new = np.flatnonzero((excess > limit * tol) & (excess == maxima))
+        grid = excess[:count].reshape(Y.shape[:2])
+        grid[grid < maximum_filter(grid, size=3)] = -np.inf
+        if extra is not None:
+            off_grid = excess[count:]
+            worst = np.full(len(w), -np.inf)
+            np.maximum.at(worst, spans, off_grid)
+            off_grid[off_grid < worst[spans]] = -np.inf
+        new = np.flatnonzero(excess > limit * tol)
         # Bound the dense Newton system even for a very fine scan.
         room = 3 * len(w) - len(ids)
         if len(new) and room <= 0:
@@ -112,11 +149,17 @@ def fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, peak, t):
         batch = min(len(w), room)
         if len(new) > batch:
             new = new[np.argpartition(excess[new], -batch)[-batch:]]
-        i, j = np.unravel_index(new, Y.shape[:2])
-        rows = (Bu[i, :, None] * Bv[j, None, :]).reshape(len(new), len(w))
+        regular = new[new < count]
+        i, j = np.unravel_index(regular, Y.shape[:2])
+        rows = (Bu[i, :, None] * Bv[j, None, :]).reshape(len(i), len(w))
         A = np.vstack((A[active], rows @ V))
         X = np.vstack((X[active], Y[i, j]))
-        ids = np.r_[ids, new]
+        ids = np.r_[ids, regular]
+        if len(regular) != len(new):
+            scattered = new[new >= count]
+            A = np.vstack((A, extra[scattered - count] @ V))
+            X = np.vstack((X, targets[scattered - count]))
+            ids = np.r_[ids, scattered]
         weights = np.r_[weights, np.zeros(len(new))]
         residual = A @ C - X
         gradient = np.r_[rms, np.einsum('ij,ij->i', residual, residual) - limit]
