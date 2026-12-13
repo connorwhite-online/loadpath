@@ -1043,3 +1043,23 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
                nodeOffset=dict(p50=float(np.median(dn)), max=float(dn.max())),
                seconds=dict(map=round(t_map - t0, 2), fit=round(time.time() - t_map, 2)), rectangles=rep_faces)
     return surfaces, rep
+
+
+def tessellate(surfaces, n=300):
+    """The faces as one triangle mesh, each evaluated on an n x n grid of
+    its parameters (plus its knots): for gates that read many faces of
+    many poles without OpenCascade's mesher."""
+    import trimesh
+    V, F, off = [], [], 0
+    for s in surfaces:
+        _, C, bu, bv = s[:4]
+        u = np.unique(np.r_[np.linspace(bu[0], bu[-1], n), bu])
+        v = np.unique(np.r_[np.linspace(bv[0], bv[-1], n), bv])
+        X = _rowkron(_design(bu, np.repeat(u, len(v))), _design(bv, np.tile(v, len(u)))) @ C.reshape(-1, 3)
+        i = np.arange(len(u) * len(v)).reshape(len(u), len(v))
+        a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+        V.append(X)
+        F.append(np.r_[np.c_[a, b, c], np.c_[a, c, d]] + off)
+        off += len(X)
+    return trimesh.Trimesh(np.concatenate(V), np.concatenate(F), process=False)
+

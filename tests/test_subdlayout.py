@@ -137,6 +137,31 @@ def test_paths_that_want_one_lane_are_laid_apart():
     assert not set(p0.tolist()) & set(p1.tolist())
 
 
+def test_resurface_keeps_the_coarse_layout_only_when_it_holds_the_shape():
+    # resurface._layout_brep: the cube layout on the bulged surface keeps the source's shape as well as the
+    # fine limit surface does (6 faces, valid); against a baseline the faces cannot reach it falls back,
+    # and a layout that does not lay is refused with its reason
+    import trimesh
+
+    from loadpath import fairfit, resurface as R
+
+    layout = _cube()
+    fine = _fine(layout)
+    tol = 0.02
+    surf = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(fine.V, fine.Q), 4), fine.V)
+    X = trimesh.sample.sample_surface(surf, 4000, seed=0)[0]
+    samples = dict(X=X, buried=0.0)
+    base = R.shape_gate(surf, X, tol, tol, 0.0)
+    shape, faces, free, valid, q = R._layout_brep(fine, layout, tol, samples, tol, base)
+    assert faces == 6 and not free and valid and q["layout"] == "coarse", q
+    assert q["sourceP99"] <= base["lostP99"] + tol, (q, base)
+    strict = dict(base, lostP99=base["lostP99"] - 10 * tol)
+    assert R._layout_brep(fine, layout, tol, samples, tol, strict)[0] is None
+    shrunk = subd.Cage(layout.V * 1e-3, layout.Q)              # every layout vertex onto one surface vertex
+    out = R._layout_brep(fine, shrunk, tol, samples, tol, base)
+    assert out[0] is None and isinstance(out[-1], str), out
+
+
 if __name__ == "__main__":
     import time
 

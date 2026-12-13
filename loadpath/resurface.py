@@ -270,6 +270,37 @@ def _brep(cage, tolerance, g2=True, progress=None, mesh=None, families=None, lin
     return shape, int(len(b)), int(free), bool(BRepCheck_Analyzer(shape).IsValid()), q
 
 
+def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None):
+    """The box cage's rectangles on the fine cage's limit surface
+    (subdlayout.lay_on), as (shape, faces, free, valid, quality) when it
+    sews into a valid solid whose shape gate reads no worse than the limit
+    surface's own (`baseline`) plus the tolerance, else (None, ..., why)."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    from . import subd
+    from .subdlayout import LayoutError, lay_on, tessellate
+    try:
+        surfaces, rep = lay_on(cage, box, tolerance)
+    except LayoutError as e:
+        return None, None, None, None, f"refused: {e}"
+    shape, free = subd.to_brep(surfaces)
+    valid = bool(BRepCheck_Analyzer(shape).IsValid())
+    if free or not valid:
+        return None, None, None, None, f"sews with {free} free edges, valid {valid}"
+    g = shape_gate(tessellate(surfaces), samples["X"], sigma, tolerance, samples["buried"])
+    if progress:
+        progress(f"coarse layout: {len(surfaces)} faces, {rep['poles']} poles, the source's p99 {g['lostP99']:.3f} mm "
+                 f"off it (limit surface {baseline['lostP99']:.3f})")
+    if g["lostP99"] > baseline["lostP99"] + tolerance:
+        return None, None, None, None, f"source p99 {g['lostP99']:.3f} mm against {baseline['lostP99']:.3f} on the limit surface"
+    # the comb read at least once per fine cage edge across the largest face: the detail the form has
+    side = max(max(r["edges"]) for r in rep["rectangles"])
+    grid = int(np.clip(np.ceil(side * np.sqrt(len(cage.Q) / len(box.Q))), 12, 64))
+    q = dict(layout="coarse", coarseLayout={k: rep[k] for k in ("faces", "layoutQuads", "layoutStars", "lines", "poles",
+                                                                "toFine", "seconds")}, sourceP99=g["lostP99"], grid=grid)
+    return shape, len(surfaces), 0, True, q
+
+
 def _nearest(mesh, points):
     """Closest triangle points, distances and face numbers. libigl's AABB
     search avoids enumerating every triangle touched by a query box."""
@@ -503,7 +534,7 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False, source=None):
+              body=False, source=None, layout=True):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
@@ -543,7 +574,12 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     "parts": [{kind ("revolution": a wheel, a knob; else "part"), lo, hi (bounding box, mm), centre, axis,
     radius (mm, the ball), share (of the solid's volume), area (of the source's surface)}], and "body":
     {solid ("winding" | "seal"), parts, partsVolume, partsArea, closing (mm), genus, seconds}. Off by
-    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake)."""
+    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake).
+    `layout`: where the quad route's cage is kept over the box cage, the box cage's rectangles are laid
+    on the quad cage's limit surface as one B-spline each (`_layout_brep`, subdlayout.lay_on: a handful
+    of faces with only the box's star points); kept when it sews into a valid solid that misses the
+    source by no more than the limit surface does plus the tolerance (the rule a revolution passes),
+    else today's export (patches["coarseLayout"] says why)."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -776,6 +812,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                      f"{'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
 
+    box = None
     if turned:
         cage, crep, frep = None, dict(route="axis", converged=True), dict(sigma=sigma)
     else:
@@ -797,6 +834,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
             routes[0]["kept"] = not swap
             if swap:
+                box = cage
                 cage, crep, frep, surface, gate = alt
             crep["routes"] = routes
 
@@ -809,7 +847,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
-        shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+        coarse = None
+        if layout and box is not None:
+            coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress)
+        if coarse is not None and coarse[0] is not None:
+            shape, faces, free, valid, q = coarse
+        else:
+            shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam,
+                                                 lines=all_lines)
+            if coarse is not None:
+                q = dict(q, coarseLayout=coarse[-1])
     step = None
     if out:
         from .step import write_step
@@ -831,6 +878,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             if turned:
                 from .turned import grade
                 quality = grade(shape, target)
+            elif q.get("layout") == "coarse":
+                # a face of the coarse layout stands for a large piece of the body: its iso-curves may turn as
+                # often as the limit surface it was fitted to turns along them (classa: judged against a form)
+                quality = classa.check(shape, target=target, grid=q["grid"],
+                                       form=classa.MeshForm(surface.vertices, surface.faces, surface.vertex_normals))
             else:
                 quality = classa.check(shape, target=target)
         except Exception as e:
