@@ -401,29 +401,13 @@ def test_a_trim_edge_that_runs_off_is_caught_before_meshing():
 def test_a_wrapped_piece_with_holes_comes_out_as_one_valid_trimmed_face():
     """A coarse body skin wrapped over roof and sides (27% of its area facing away from its mean normal) with the side
     windows cut: its boundary steps 94-116 mm. A pcurve through those vertices alone made an invalid face."""
-    import numpy as np
-
     from loadpath import panels as pn
-    m = pc.theme_mesh(80.0)
-    V, F = pc.clip(np.asarray(m.vertices), np.asarray(m.faces), lambda P: P[:, 2] - (pc.Z_SILL - 50.0))
-    V, F = pc.clip(V, F, pc._arches)
-    for sy in (1, -1):
-        V, F = pc.clip(V, F, lambda P, sy=sy: np.maximum.reduce([np.abs(P[:, 0]) - 400.0, np.abs(P[:, 2] - 1100.0) - 120.0,
-                                                                -sy * P[:, 1]]))
-    p = pn.Piece("skin", pc.project(V), np.asarray(F, np.int64), kind="panel")
+    p, uv, fit, B, tol = _wrapped_skin()
     m = p.mesh()
-    p.area = float(m.area)
     n = (m.face_normals * m.area_faces[:, None]).sum(0)
     assert m.area_faces[m.face_normals @ n < 0].sum() > 0.25 * m.area
-    uv, why = pn.chart_or_why(p)
-    assert why is None
-    p.extra["uv"] = uv
-    tol = 2.0
-    _, _, fit, info = pn._alone_span(p, tol)
-    assert info["rms"] <= tol, info
-    B, _ = pn.shut_lines([p], seam=tol)
-    assert len(B[0]) == 3                                           # the outline and the two windows
-    loops = pn.trim_loops(p, B[0], fit, uv, 4.0)
+    assert len(B) == 3                                              # the outline and the two windows
+    loops = pn.trim_loops(p, B, fit, uv, 4.0)
     face, valid = pn.trim_face(fit, loops)
     assert valid and pn.trim_problem(face, loops, tol) is None
 
@@ -665,10 +649,94 @@ def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out()
     dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
     assert len(dropped) == 1 and dropped[0]["why"] == "forced; held to its loops: forced", dropped
     name = dropped[0]["name"]
-    assert len(r["panels"]) == 15 and r["valid"] and r["shapeGate"]["pass"]
+    assert len(r["panels"]) == 15 and r["valid"] and r["shapeGate"]["dropped"] == 1
+    assert not r["shapeGate"]["pass"]                               # the dropped panel's area is lost, not left out
     assert all(name not in x["panels"] for x in r["shutLines"]) and all(x["continuous"] for x in r["shutLines"])
     assert all(name not in s["panels"] for s in r["surfaces"])
     assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(15))
+
+
+def test_a_car_whose_faces_hold_little_of_its_skin_fails():
+    """The skin was checked once, at classify: a real car whose faces held 6% of its skin after its trims were given
+    up passed, with a gate over what was left. Fourteen of sixteen panels' faces given up here fails the run."""
+    from loadpath import panels as pn
+    real, seen = pn.trim_problem, []
+
+    def some(face, loops, tol):     # every face fails until fourteen panels (each tried twice) are given up
+        seen.append(1)
+        return "forced" if len(seen) <= 28 else real(face, loops, tol)
+    pn.trim_problem = some
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            pn.resurface_panels(_car(tmp), size=0.25 * pc.LENGTH, zebra=False)
+        raise AssertionError("passed")
+    except ValueError as e:
+        assert "the body came out as parts" in str(e) and "unmeshable" in str(e) and "forced" in str(e), e
+    finally:
+        pn.trim_problem = real
+
+
+def test_a_fit_s_capped_rows_are_held_where_its_rms_lets_them_drift():
+    """An RMS budget over a sheet lets its rim drift: a rim row half a mm up is faired 0.45 mm off at RMS 0.07. Capped
+    (surfacing.fit_panel's max_deviation), the fairing backs off until the rim is within its cap."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    g = np.linspace(0.0, 100.0, 41)
+    U = np.column_stack([a.ravel() for a in np.meshgrid(g, g, indexing="ij")])
+    rim = U[:, 1] >= 100.0
+    X = np.column_stack([U, np.where(rim, 0.5, 0.0)])
+    box = (U.min(0) - 10.0, U.max(0) + 10.0)
+    for cap, worst in ((None, 0.4), (np.where(rim, 0.1, np.inf), None)):
+        f, info = pn._fit(U, X, np.ones(len(U), bool), 0.1, box, 20.0, 2.5, cap=cap)
+        d = np.linalg.norm(f.eval(f.t(U)) - X, axis=1)
+        assert info["rms"] <= 0.1
+        assert d[rim].max() > worst if worst else d[rim].max() <= 0.1 + 1e-9 and info["capMiss"] == 0.0, (d[rim].max(), info)
+
+
+def _wrapped_skin():
+    """A coarse body skin wrapped over roof and sides with the side windows cut (boundary steps 94-116 mm), its
+    chart and its own surface: (piece, chart, surface, loops, tol)."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    m = pc.theme_mesh(80.0)
+    V, F = pc.clip(np.asarray(m.vertices), np.asarray(m.faces), lambda P: P[:, 2] - (pc.Z_SILL - 50.0))
+    V, F = pc.clip(V, F, pc._arches)
+    for sy in (1, -1):
+        V, F = pc.clip(V, F, lambda P, sy=sy: np.maximum.reduce([np.abs(P[:, 0]) - 400.0, np.abs(P[:, 2] - 1100.0) - 120.0,
+                                                                -sy * P[:, 1]]))
+    p = pn.Piece("skin", pc.project(V), np.asarray(F, np.int64), kind="panel")
+    p.area = float(p.mesh().area)
+    uv, _ = pn.chart_or_why(p)
+    p.extra["uv"] = uv
+    tol = 2.0
+    _, _, fit, _ = pn._alone_span(p, tol)
+    B, _ = pn.shut_lines([p], seam=tol)
+    return p, uv, fit, B[0], tol
+
+
+def test_a_wild_chart_place_does_not_pull_a_trim_loop_off():
+    """A loop point's own place in the chart comes from the chart's local map. Where that is wrong on a piece that
+    wraps (a real car's loops ran 1150 mm off after it), a projection from it settles on the far side of the wrap; the
+    one from the edge's own place does not, and the nearer is kept."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    from loadpath import panels as pn
+    p, uv, fit, B, tol = _wrapped_skin()
+    tree, real = cKDTree(p.V), pn._loop_points
+
+    def across(L, chart, step, M=None):            # each point's own place: its mirror's, across the car
+        x, _, slack, edge, ex = real(L, chart, step, M)
+        return x, chart[tree.query(x * [1.0, -1.0, 1.0])[1]], slack, edge, ex
+    pn._loop_points = across
+    try:
+        loops = pn.trim_loops(p, B, fit, uv, 4.0)
+    finally:
+        pn._loop_points = real
+    face, valid = pn.trim_face(fit, loops)
+    assert valid and pn.trim_problem(face, loops, tol) is None
 
 
 def test_the_deadline_stops_the_run():

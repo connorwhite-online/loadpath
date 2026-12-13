@@ -101,8 +101,10 @@ lamps and mirrors left as parts of their own.
    gap pair) where a neighbour is, at the panel's own edge where none is
    (an arch, the sill, the glass opening), drawn every gap width along it
    and projected onto the surface from its own place in the chart, half a
-   gap past the edge's (`trim_loops`, `_chart_map`; at its chart places
-   where the projection crosses itself). One open face per panel, one
+   gap past the edge's, and from the edge's, the nearer kept (`trim_loops`,
+   `_chart_map`: from a wrong place on a wrapped piece, a projection
+   settles on the far side; at its chart places where the projection
+   crosses itself). One open face per panel, one
    shell each, all in one STEP; ShapeFix only on a face not valid as
    built. Each loop is checked before a face is built from it
    (`_loop_problem`: not run to the surface's domain edge, not crossing
@@ -114,10 +116,13 @@ lamps and mirrors left as parts of their own.
    and its points on the panel's source within the shape gate; the gate
    measures the source to the result and passed faces 100-200 times their
    panel's area). A face that fails or is not valid is tried once more on
-   a surface of the panel's own fitted to hold its loops (`_held`; the row
-   says `held`, why). Each face is meshed on its own, watched (`_tessellate`: a face not
+   a surface of the panel's own fitted to hold its loops (`_held`, each
+   loop point capped at the reach check's allowance, `_fit`'s `cap`; the
+   row says `held`, why). Each face is meshed on its own, watched (`_tessellate`: a face not
    done in `FACE_SECONDS` is given up); a face that still fails either
-   makes its panel an "unmeshable" part. `deadline` bounds the whole run.
+   makes its panel an "unmeshable" part. The skin is checked again after
+   these demotions (`skin`: a car whose faces held 6% of its skin passed).
+   `deadline` bounds the whole run.
 6. Graded like a design review. Per shut line, at its centreline points:
    the gap between the two panels' surfaces (G0), the angle between their
    normals (G1), the zebra stripe's offset across it (2 G1 of reflected
@@ -136,7 +141,9 @@ lamps and mirrors left as parts of their own.
    not a filled volume: samples of the source panel to their closest
    point on the panel's surface, or to its triangulated face where that
    point falls off the trimmed face (`offFace`: a trim that cut into the
-   panel).
+   panel). The whole car's gate is over the skin as classified: a panel
+   dropped since is sampled to the surface delivered (`dropped`), so
+   dropping a panel does not pass the gate.
 
 Not built: a fused mesh (one closed skin) has no panels to trim and is
 refused; cutting one at grooves found in the mesh or at a caller's
@@ -1327,7 +1334,7 @@ def _harmonic_free(C, nu, nv, su, sv, free):
     return C
 
 
-def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=None):
+def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=None, cap=None):
     """Least squares B-spline over the chart box with the thin-plate
     energy: span divided by `REFINE` from `span0` until the panel's own
     points (`own`) can be met to `tol` (RMS) or the span reaches
@@ -1348,13 +1355,19 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     root), None for all one. Each solve is timed into `rate` (a `_Rate`);
     with `until` (a time.time()), a finer span or a fairness step `rate`
     says would end past it is not started: the fit returns as it stands
-    (info["short"]). Returns (_Fit, info)."""
+    (info["short"]). With `cap` (per row, inf where none), each capped
+    row's miss must also be within its cap (surfacing.fit_panel's
+    `max_deviation`, on scattered rows at chart places: fairing backs off,
+    then the span refines, until they are; info["capMiss"], the worst
+    over). Returns (_Fit, info)."""
     from scipy import sparse
 
     from .surfacing import _energy, _rowbasis, _solve_sparse
     lo, hi = box
     size = np.maximum(hi - lo, 1e-9)
     Xw = X if weight is None else X * np.sqrt(weight)[:, None]
+    capped = None if cap is None else np.nonzero(np.isfinite(cap))[0]
+    capped = None if capped is None or not len(capped) else capped
     t = (uv - lo) / size
     span = float(span0)
     short = False
@@ -1362,46 +1375,51 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
         nu, nv = _poles(box, span)
         R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
         Ro = R[np.nonzero(own)[0]]
-        if weight is not None:
-            R = sparse.diags(np.sqrt(weight)) @ R
         E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
-        lam0 = float((R.multiply(R)).sum() / max(E.diagonal().sum(), 1e-300))
+        Rw = R if weight is None else sparse.diags(np.sqrt(weight)) @ R
+        lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300))
 
-        def solve(lg, R=R, E=E, Ro=Ro, lam0=lam0, P=nu * nv):
+        Rc = None if capped is None else R[capped]
+
+        def solve(lg, Rw=Rw, E=E, Ro=Ro, Rc=Rc, lam0=lam0, P=nu * nv):
             t0 = time.time()
-            C = _solve_sparse(R, Xw, (lam0 * 10.0 ** lg) * E)
+            C = _solve_sparse(Rw, Xw, (lam0 * 10.0 ** lg) * E)
             if rate is not None:
                 rate.record(P, time.time() - t0)
-            return C, float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
+            rms = float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
+            over = -np.inf if Rc is None else float((np.linalg.norm(Rc @ C - X[capped], axis=1) - cap[capped]).max())
+            return C, rms, over
 
-        C, rms = solve(-6.0)
-        if rms > tol and span / REFINE >= span_min:
+        C, rms, over = solve(-6.0)
+        if (rms > tol or over > 0) and span / REFINE >= span_min:
             if _affords(rate, until, int(np.prod(_poles(box, span / REFINE)))):
                 span /= REFINE
                 continue
             short = True
         lo_g, hi_g = -6.0, 3.0
-        if rms <= tol and _affords(rate, until, nu * nv):
-            Ch, rh = solve(hi_g)
-            if rh <= tol:
-                C, rms, lo_g = Ch, rh, hi_g
+        if rms <= tol and over <= 0 and _affords(rate, until, nu * nv):
+            Ch, rh, oh = solve(hi_g)
+            if rh <= tol and oh <= 0:
+                C, rms, over, lo_g = Ch, rh, oh, hi_g
             else:
                 for _ in range(FAIR_STEPS):
                     if not _affords(rate, until, nu * nv):
                         short = True
                         break
                     mid = 0.5 * (lo_g + hi_g)
-                    Cm, rm = solve(mid)
-                    if rm <= tol:
-                        lo_g, C, rms = mid, Cm, rm
+                    Cm, rm, om = solve(mid)
+                    if rm <= tol and om <= 0:
+                        lo_g, C, rms, over = mid, Cm, rm, om
                     else:
                         hi_g = mid
-        elif rms <= tol:
+        elif rms <= tol and over <= 0:
             short = True
         free = np.asarray(abs(R).sum(0)).ravel() == 0
         C = _harmonic_free(np.array(C, float), nu, nv, float(size[0]), float(size[1]), free)
         fit = _Fit(C.reshape(nu, nv, 3), lo, size)
         info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+        if capped is not None:
+            info["capMiss"] = round(max(over, 0.0), 4)
         if short:
             info["short"] = True
         return fit, info
@@ -1971,9 +1989,12 @@ def _chart_map(V, F, uv):
     """Per vertex, the chart's linear map from steps in 3D to steps in the
     chart (n, 2, 3): over its triangles, area-weighted, W (E'E)^-1 E' (E
     the triangle's edges in 3D, W in the chart; a step along the normal
-    maps to none). Carries a point just off the mesh, a shut line's
-    centreline half a gap past the edge, to its own place in the chart:
-    past the edge, not on it."""
+    maps to none), and the largest stretch the chart shows round it (n,):
+    its edges' chart over 3D lengths, the most a step there can grow (a
+    triangle with next to no area has a map that does not bound it).
+    Carries a point just off the mesh, a shut line's centreline half a gap
+    past the edge, to its own place in the chart: past the edge, not on
+    it."""
     F = np.asarray(F, np.int64)
     uv = np.nan_to_num(np.asarray(uv, float))
     E = np.stack([V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]], -1)             # (m, 3, 2)
@@ -1986,56 +2007,75 @@ def _chart_map(V, F, uv):
     a = np.where(ok, 0.5 * np.sqrt(np.maximum(det, 0.0)), 0.0)
     J = np.einsum("mij,mjk,mlk->mil", W, Gi, E) * a[:, None, None]
     out, w = np.zeros((len(V), 2, 3)), np.zeros(len(V))
+    s = np.zeros(len(V))
     for k in range(3):
         np.add.at(out, F[:, k], J)
         np.add.at(w, F[:, k], a)
-    return out / np.maximum(w, 1e-300)[:, None, None]
+        i, j = F[:, k], F[:, (k + 1) % 3]
+        L3 = np.linalg.norm(V[j] - V[i], axis=1)
+        r = np.where(L3 > 0, np.linalg.norm(uv[j] - uv[i], axis=1) / np.maximum(L3, 1e-300), 0.0)
+        np.maximum.at(s, i, r)
+        np.maximum.at(s, j, r)
+    return out / np.maximum(w, 1e-300)[:, None, None], s
 
 
-def _loop_points(L, chart, step, J=None):
+def _loop_points(L, chart, step, M=None):
     """One boundary loop as points on its shut line: the gap's centreline
     where a neighbour is across, the panel's own edge where none is, drawn
     every `step` mm along it. (points (K, 3), places in `chart` (K, 2),
     slack (K,): how far each lies off the panel's own edge, half the gap,
-    and the edge's own places (K, 2)). With the chart's map `J`
-    (`_chart_map`) a centreline point's place is its own, half a gap past
-    the edge's; without it, the edge's."""
+    the edge's own places (K, 2) and points (K, 3)). With the chart's map
+    `M` (`_chart_map`) a centreline point's place is its own, half a gap
+    past the edge's (no further than the chart stretches there); without
+    it, the edge's."""
     V = L["x"]
     x = V.copy()
     g = L["q"] >= 0
     x[g] = 0.5 * (L["x"][g] + L["foot"][g])
     slack = np.linalg.norm(x - V, axis=1)
     edge = chart[L["v"]]
-    place = edge if J is None else edge + np.einsum("kij,kj->ki", J[L["v"]], x - V)
+    place = edge
+    if M is not None:
+        off = np.einsum("kij,kj->ki", M[0][L["v"]], x - V)
+        n = np.linalg.norm(off, axis=1)
+        cap = M[1][L["v"]] * slack
+        place = edge + off * np.where(n > cap, cap / np.maximum(n, 1e-300), 1.0)[:, None]
     n = max(LOOP_MIN, int(np.ceil(float(np.linalg.norm(np.roll(x, -1, 0) - x, axis=1).sum()) / step)))
-    rs = _resample_closed(np.column_stack([x, place, slack, edge]), n)
-    return rs[:, :3], rs[:, 3:5], rs[:, 5], rs[:, 6:8]
+    rs = _resample_closed(np.column_stack([x, place, slack, edge, V]), n)
+    return rs[:, :3], rs[:, 3:5], rs[:, 5], rs[:, 6:8], rs[:, 8:11]
 
 
 def trim_loops(p, loops, fit, chart, step):
     """Each boundary loop as points on the shut line (`_loop_points`), drawn
     every `step` mm along it (the run's gap width: a shut line's centreline
     is not known closer than its gap) and each projected onto the panel's
-    surface from its own place in the chart. A mesh's own boundary can step
-    200 mm at a time; a trim curve through those points alone cut across a
-    wrapped piece's surface 116 mm off its loop, and OpenCascade's 3D curve
-    over so long a span left its own surface by 32 mm. Where the projected
-    loop crosses itself in the surface's parameters (two parts of it nearer
-    than the gap, each pulled across), the loop is drawn at its places in
-    the chart instead, past the edge or else at it (a chart that neither
-    turns nor overlaps a triangle has an edge that does not cross); the
-    trim checks (`trim_problem`) still judge it. [(points (K, 3), t (K, 2),
-    slack (K,), chart (K, 2))]."""
-    J = _chart_map(p.V, p.F, chart)
+    surface from its own place in the chart and from its edge's, the
+    closer kept (from the edge's alone, as before the own place, it is no
+    farther than the edge's own miss and the half gap). A mesh's own
+    boundary can step 200 mm at a time; a trim curve through those points
+    alone cut across a wrapped piece's surface 116 mm off its loop, and
+    OpenCascade's 3D curve over so long a span left its own surface by 32
+    mm. Where the projected loop crosses itself in the surface's parameters
+    (two parts of it nearer than the gap, each pulled across), the loop is
+    drawn at its places in the chart instead, past the edge or else at it
+    (a chart that neither turns nor overlaps a triangle has an edge that
+    does not cross); the trim checks (`trim_problem`) still judge it.
+    [(points (K, 3), t (K, 2), slack (K,), chart (K, 2), the edge's t (K,
+    2), the edge's points (K, 3))]."""
+    M = _chart_map(p.V, p.F, chart)
     out = []
     for L in loops:
-        xs, uv, sl, edge = _loop_points(L, chart, step, J)
+        xs, uv, sl, edge, ex = _loop_points(L, chart, step, M)
+        te = np.clip(fit.t(edge), 0.0, 1.0)
         t = fit.project(xs, fit.t(uv))
+        t2 = fit.project(xs, te)
+        nearer = np.linalg.norm(fit.eval(t2) - xs, axis=1) < np.linalg.norm(fit.eval(t) - xs, axis=1)
+        t = np.where(nearer[:, None], t2, t)
         for alt in (uv, edge):
             if not _crosses(t):
                 break
             t = np.clip(fit.t(alt), 0.0, 1.0)
-        out.append((xs, t, sl, uv))
+        out.append((xs, t, sl, uv, te, ex))
     return out
 
 
@@ -2045,19 +2085,25 @@ def _held(p, loops, tol, span, edge, step, rate=None):
     loops' points (`_loop_points`, each at its own place in the chart,
     half a gap past the edge's: at the edge's, the vertex there and the
     centreline asked for two places at one parameter, and where the half
-    gap was over a knot span the centreline lay past the domain), the
+    gap was over a knot span the centreline lay past the domain), each
+    held there within the reach check's allowance (`_fit`'s `cap`: half
+    the gap and the gate's limit; an RMS over the vertices alone let the
+    loop drift), the
     loops weighted to count as much as all its vertices together (the rim
     and the area have an equal say), from its own knot span. (_Fit, chart,
     info)."""
+    from .resurface import shape_limit
     uv = p.extra["uv"]
     k = ~p.extra.get("made", np.zeros(len(uv), bool))
-    J = _chart_map(p.V, p.F, uv)
-    pts = [_loop_points(L, uv, step, J) for L in loops]
+    M = _chart_map(p.V, p.F, uv)
+    pts = [_loop_points(L, uv, step, M) for L in loops]
     Xl, Ul = np.vstack([q[0] for q in pts]), np.vstack([q[1] for q in pts])
+    Sl = np.concatenate([q[2] for q in pts])
     nk, nl = int(k.sum()), len(Xl)
     U, X = np.vstack([uv[k], Ul]), np.vstack([p.V[k], Xl])
+    cap = np.r_[np.full(nk, np.inf), Sl + shape_limit() * tol]
     f, info = _fit(U, X, np.r_[np.ones(nk, bool), np.zeros(nl, bool)], tol, (U.min(0) - span, U.max(0) + span), span,
-                   edge, rate=rate, weight=np.r_[np.ones(nk), np.full(nl, nk / nl)])
+                   edge, rate=rate, weight=np.r_[np.ones(nk), np.full(nl, nk / nl)], cap=cap)
     info.pop("lam", None)
     return f, uv, info
 
@@ -2305,7 +2351,9 @@ def trim_problem(face, loops, tol):
       worst sample's parameters) and which part left: the 3D curve its own
       surface (OpenCascade's approximation of it), or the pcurve the loops'
       parameters;
-    - the surface reaches its loops (`_loop_miss`)."""
+    - the surface reaches its loops (`_loop_miss`); the why also says how
+      far the panel's own edge lies off it at the edge's own parameters
+      (a surface that misses its rim, or a loop off the panel)."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
     from OCP.TopAbs import TopAbs_EDGE
@@ -2343,8 +2391,14 @@ def trim_problem(face, loops, tol):
                     f"{float(tree_t.query(Q)[0].max()):.3g} off the loop's parameters")
     miss = _loop_miss(S, loops, tol)
     if miss:
+        rim = ""
+        if all(len(L) >= 6 for L in loops):      # the panel's own edge at its own parameters: the surface or the loop?
+            te = np.vstack([np.asarray(L[4], float) for L in loops])
+            d = np.linalg.norm(on(te) - np.vstack([L[5] for L in loops]), axis=1)
+            rim = (f"; the panel's own edge lies {float(np.percentile(d, 99)):.1f} mm off it at the edge's own "
+                   f"parameters (max {float(d.max()):.1f})")
         return (f"the surface runs {miss[0]:.1f} mm off its loop at the loop's own parameters (past the half gap, on all "
-                f"but the shape gate's share; the gate allows {miss[1]:.1f} mm)")
+                f"but the shape gate's share; the gate allows {miss[1]:.1f} mm){rim}")
     return None
 
 
@@ -2576,6 +2630,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     sk = skin(pieces)
     if not sk["pass"]:
         raise ValueError(_skin_error(sk))
+    classified = list(panels)                   # the skin as classified: the whole car's gate is measured on it
     body = trimesh.util.concatenate([p.mesh() for p in panels])
     noise = subd.noise(body)
     floor = subd.pick_tolerance(noise=noise)[0]
@@ -2669,6 +2724,9 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         depths(pieces)
         if not panels:
             raise ValueError("panels: no panel's face meshed; see the pieces' `why`")
+    sk = skin(pieces)                           # again, after the fits', trims' and meshes' demotions: a car whose
+    if not sk["pass"]:                          # faces held a few % of its skin passed
+        raise ValueError(_skin_error(sk))
     t = time.time()
     total = sum(p.area for p in panels)
     gates = []
@@ -2689,7 +2747,12 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                                       offFace=round(float(out_.mean()), 4)),
                        quality=dict(passed=q["pass"], cls=q["class"], wiggleFaces=q["counts"]["wiggleFaces"],
                                     worstWiggle=q["worst"].get("wiggle", {}).get("value")))
+    gone = [p for p in classified if p.kind != "panel"]     # dropped since: to the surface delivered, lost where far
+    for k_, p in enumerate(gone):
+        X, _ = trimesh.sample.sample_surface(p.mesh(), int(max(200, samples * p.area / total)), seed=len(panels) + k_)
+        gates.append(_nearest(surface, X)[1])
     gate = _distance_gate(np.concatenate(gates), None, tol, 0.0)
+    gate["dropped"] = len(gone)
     stage("gates", t)
 
     # every shut line: stripes across the gap
