@@ -39,6 +39,28 @@ def _row(shape, **kw):
     return rows[0]
 
 
+def test_skew_parameters_preserve_section_curvature_and_rate():
+    # x = u + v, y = h v, z = y²/2 + y³/6 at the origin. Both tangent
+    # lengths round to 1, but their cross product still resolves h.
+    h = 1e-9
+    D = {key: np.zeros((1, 3)) for key in C._DERIV}
+    D[1, 0][0] = [1, 0, 0]
+    D[0, 1][0] = [1, h, 0]
+    D[0, 2][0, 2], D[0, 3][0, 2] = h ** 2, h ** 3
+    section = C.local(D, np.array([[0., 0., 1.]]), D[1, 0])
+    np.testing.assert_allclose([section["dd"][0], section["k3"][0]], [1., 1.])
+
+
+def test_comb_kink_is_the_angle_between_both_slopes():
+    # Same unit curvature, opposite signed rates at y = 0. With unit
+    # comb scale the tangents (1, 2) and (1, -2) form an obtuse angle.
+    a = _graph(lambda x, y: y ** 2 / 2 + y ** 3 / 3, 0, 1, -1, 0)
+    b = _graph(lambda x, y: y ** 2 / 2 - y ** 3 / 3, 0, 1, 0, 1)
+    r = _row(_shell([a, b]), size=1 / C.COMB_HEIGHT)
+    assert abs(r["G3"] - 4.) < 1e-9
+    assert abs(r["combKink"] - 2 * np.degrees(np.arctan(2.))) < 1e-9
+
+
 def test_same_cubic_split_in_two_is_zero_everywhere():
     f = lambda x, y: 0.3 * x ** 3 + 0.2 * x * y * y - 0.1 * y ** 3 + 0.4 * x * x * y
     # one surface, trimmed in two faces sharing x = 0.5: exact C-infinity
@@ -197,6 +219,7 @@ def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
     assert m["wiggle"] and m["extrema"] >= 3, m
     k = np.array([0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.4, 1.0, 0.0])
     ds = np.ones(len(k) - 1)
+    assert C._turns_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == [5, 6, 7]
     assert C._most_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == 3      # rests at 2 and 4; bump, dip, bump after
 
 
@@ -211,7 +234,24 @@ def test_a_trimmed_face_is_graded_on_what_it_keeps():
     strip = BRepBuilderAPI_MakeFace(g, u0, u0 + (u1 - u0) / 9, v0, v1, 1e-7).Face()
     m = C.face_metrics(strip, 24, size=1.5)[0]
     assert not m["wiggle"] and m["extrema"] == 0, m
-    assert C._longest_run(np.array([1, 0, 1, 1, 1, 0, 1, 1], bool)) == slice(2, 5)
+    mask = np.array([1, 0, 1, 1, 1, 0, 1, 1], bool)
+    assert [idx.tolist() for idx, loop in C._stretches(mask, False)] == [[0], [2, 3, 4], [6, 7]]
+    assert [idx.tolist() for idx, loop in C._stretches(mask, True)] == [[2, 3, 4], [6, 0]]
+
+
+def test_ripple_on_the_shorter_arm_of_a_notched_face():
+    # The bridge across the bottom of the U is flat. Only its narrow
+    # right arm ripples, so grading just the longest run misses the defect.
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    xs = np.linspace(0, 1, 80)
+    height = np.where(xs > 0.7, 0.01 * np.sin(12 * np.pi * (xs - 0.7)), 0.)
+    poles = np.array([[[x, y, h * y ** 3] for y in np.linspace(0, 1, 4)] for x, h in zip(xs, height)])
+    g = SU.Surface(poles).geom
+    path = [(0, 0), (1, 0), (1, 1), (0.68, 1), (0.68, 0.01), (0.5, 0.01), (0.5, 1), (0, 1), (0, 0)]
+    wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    m, = C.face_metrics(face, grid=48, size=1.5)
+    assert m["wiggle"] and m["turn"][0] > 0.68 and m["turn"][1] > 0.01, m
 
 
 def _tube(section, phase=0.0, n=64, length=30.0):
@@ -241,9 +281,9 @@ def test_a_closed_section_is_allowed_the_four_extrema_closure_forces():
     w = C.check(rip, grid=24)["worst"]["wiggle"]
     assert w["value"] >= 6 and w["limit"] == 4 and w["closed"], w
     # a closed iso-curve with a cut-out is the stretch left, read across the seam
-    idx, loop = C._stretch(np.array([1, 1, 0, 1, 1, 1, 1], bool), True)
+    (idx, loop), = C._stretches(np.array([1, 1, 0, 1, 1, 1, 1], bool), True)
     assert idx.tolist() == [3, 4, 5, 0, 1] and not loop
-    idx, loop = C._stretch(np.ones(7, bool), True)
+    (idx, loop), = C._stretches(np.ones(7, bool), True)
     assert idx.tolist() == [0, 1, 2, 3, 4, 5] and loop
 
 
@@ -320,15 +360,32 @@ def test_grade_names_the_place_and_excludes_creases():
     assert r2["pass"] and r2["class"] == "A+", r2["worst"]
 
 
+def test_failure_sheet_shows_comb_turns_and_disappearing_stripes():
+    from unittest.mock import patch
+    rip = _tube(_ellipse(12, 6, 0.02, 6))
+    a = _graph(lambda x, y: 0.0, 0, 1, -1, 0)
+    b = _graph(lambda x, y: (1 + x) * y ** 2, 0, 1, 0, 1)
+    for shape, grid, label in [(rip, 24, "wiggle"), (_shell([a, b]), 12, "stripe jump")]:
+        rep = C.check(shape, grid=grid)
+        with patch.object(Q, "_closeups") as draw:
+            assert C.failure_sheet(shape, rep, "sheet.png") == "sheet.png"
+            _, items, titles, *_ = draw.call_args.args
+            assert label in titles[0], titles
+            assert items[0]["centre"] == rep["failures"][0]["point"]
+            assert np.isclose(np.linalg.norm(items[0]["normal"]), 1)
+
+
 TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_read_back,
+         test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
-         test_a_trimmed_face_is_graded_on_what_it_keeps,
+         test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
-         test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases]
+         test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,
+         test_failure_sheet_shows_comb_turns_and_disappearing_stripes]
 
 if __name__ == "__main__":
     bad = 0

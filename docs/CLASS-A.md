@@ -37,7 +37,7 @@ edge draws. Per edge (worst over the samples, 12 by default):
 | stripeOffset (deg) | a G1 break turns the normal by theta, so a reflection line jumps 2 theta (mirror law); worst over every light and viewer direction |
 | stripeKink (deg) | worst bend of a stripe across the edge over every light direction (below) |
 | stripeJump | G2 x part size / stripe pitch: how many stripes appear or vanish across the part (a stripe on one side that ends at the edge) |
-| combKink (deg) | slope break of the curvature comb at the edge, comb scaled so its tallest tooth is 5 % of the part (Alias auto-scales to the object) |
+| combKink (deg) | absolute difference between the two signed comb tangent angles, scaling the 99th percentile of edge curvature to a tooth height of 5 % of the part (Alias auto-scales to the object) |
 
 Stripe kink in closed form. Every zebra or isophote pattern is a level set
 of a function f(n) of the normal, with gradient gamma in the tangent plane;
@@ -53,9 +53,9 @@ independent of c. A stripe is only counted where it is seen: its gradient
 must reach one stripe pitch (2 pi/16, the pitch of the repo's zebra sheets)
 over the part's size.
 
-Per face, on a 12 x 12 grid of iso-curves over the box of the face's own
-outline, graded only at the samples that lie on the face (a trimmed face
-answers for what it keeps, an iso-curve for its longest unbroken stretch): `kmax`, `rate` (max |dk/ds| x
+Each face uses a 12 x 12 grid over the bounds of its outline. Each
+continuous stretch of an iso-curve inside the trim is graded independently.
+The face metrics include `kmax`, `rate` (max |dk/ds| x
 size^2), `cvEnergy` (size^4 mean (dk/ds)^2, scale free, 0 for a circle),
 `extrema` (significant curvature extrema on one iso-curve: the change in
 curvature times the arclength between them is over 1 degree of turning),
@@ -77,7 +77,9 @@ those samples are left out of the comb numbers and the faces are counted).
 `check` returns `{"pass", "class", "target", "size", "worst": {metric: {value, limit, edge, faces, point}}, "failures": [...], "counts", "creases", "thresholds", "seconds"}`.
 `class` is the best met of `A+`, `A`, `none`; `pass` is whether `target`
 is met. `failures` lists the worst edges per metric with their 3D point;
-`--sheet` draws a zebra close-up of each.
+`--sheet` centres a zebra view on each reported edge peak or face ripple,
+one view per feature up to the sheet limit. A disappearing stripe is
+labelled in pitches.
 
 | limit | A | A+ | source |
 |---|---|---|---|
@@ -195,6 +197,21 @@ caps) and on comb ripple in its lofts (curvature ripples of 1.5 % in 13
 extrema along face 2).
 
 An enclosure exterior was not run: it needs a full design run.
+
+## Porsche panel benchmark
+
+Run `OPENBLAS_NUM_THREADS=1 python tools/porsche_panels.py porsche.glb results`
+with the PlayCanvas asset pinned in the script. The benchmark fits four
+49 × 49 grids from the hood, roof, windshield and rear glass in mm with
+16 × 16 poles. It gives `fit_panel` the RMS error of `fit_surface` on each
+grid, measures 7,008 additional intersections per region, then grades the
+reopened STEP patches at 36 × 36. The JSON contains median fit time in ms
+over seven warm runs, excluding extraction, export and grading.
+
+The roof and windshield fell from three significant extrema to one each.
+All four open patches passed. These samples do not cover panel joins.
+Peak error on the extra samples fell on all four, while RMS rose by
+0.005 to 0.027 mm. The hood still had 1.10 mm peak error.
 
 ## Limits
 

@@ -135,6 +135,17 @@ def test_the_seal_does_not_depend_on_vertex_or_face_order():
     assert np.array_equal(Fa, Fb) and np.array_equal(la, lb) and ra == rb
 
 
+def test_closed_trim_smaller_than_a_voxel_leaves_the_sheet_probe_available():
+    shell = trimesh.creation.icosphere(subdivisions=2, radius=8.)
+    shell.update_faces(np.arange(1, len(shell.faces)))
+    trim = trimesh.creation.box(extents=(0.01, 0.01, 0.01))
+    src = trimesh.util.concatenate([shell, trim])
+    with np.testing.assert_raises_regex(ValueError, "none enclose a grid node"):
+        seal(src.vertices, src.faces, pitch=1., probe=0.)
+    body, report = seal_mesh(src.vertices, src.faces, pitch=1.)
+    assert report["probe"] > 0 and body.is_watertight and body.euler_number == 2
+
+
 def test_open_sheet_reuses_the_same_ball_for_exact_projection():
     from unittest.mock import patch
     from loadpath import envelope

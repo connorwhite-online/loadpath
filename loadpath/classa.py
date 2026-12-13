@@ -240,13 +240,16 @@ def _face_eval(face):
 
 # ---- the local geometry at a point of a surface -----------------------------
 
-def _proj(D, vec):
-    """vec (K, 3) in the tangent plane as (u, v) steps: (J^T J)^-1 J^T vec."""
+def _dual_frame(D):
+    """Reciprocal tangents for resolving a vector into (u, v) steps.
+
+    On a skew patch the Gram determinant E G - F² can round to zero
+    even when the Jacobian has full rank. Compute the area directly.
+    """
     Su, Sv = D[(1, 0)], D[(0, 1)]
-    E, F, G = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
-    det = np.maximum(E * G - F * F, 1e-300)
-    a, b = (Su * vec).sum(1), (Sv * vec).sum(1)
-    return (G * a - F * b) / det, (E * b - F * a) / det
+    area = np.cross(Su, Sv)
+    reciprocal = area / np.maximum(_dot(area, area), 1e-300)[:, None]
+    return np.cross(Sv, reciprocal), np.cross(reciprocal, Su)
 
 
 def _H(D, a, b):
@@ -275,7 +278,8 @@ def local(D, n, T):
     cross-section's curvature (module docstring)."""
     T = _unit(T - _dot(T, n)[:, None] * n)
     d = np.cross(n, T)
-    wT, wd = _proj(D, T), _proj(D, d)
+    du, dv = _dual_frame(D)
+    wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
     Hdd = _H(D, wd, wd)
     TT = _dot(_H(D, wT, wT), n)
     Td = _dot(_H(D, wT, wd), n)
@@ -500,7 +504,10 @@ def edge_metrics(shape, samples=12, size=None):
     WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
     kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
     kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb)), 99)), 1e-12)
-    combk = np.degrees(np.arctan(COMB_HEIGHT * size * g3 / kref))
+    # The comb tangents are (1, scale * k'). Subtract their signed
+    # inclinations so opposite slopes can meet at more than 90 degrees.
+    scale = COMB_HEIGHT * size / kref
+    combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
     P = DA[(0, 0)]
     n = len(edges)
     rows = []
@@ -589,9 +596,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
     face's parameters start, is not a place on a closed curve, and reading
     it as two ends is what failed every elliptic tube on three extrema
     while a circular one passed: the walk goes round instead
-    (`_turns_closed`). A closed iso-curve that a trim breaks is the one
-    stretch left, read across the seam, and graded as open, as the same arc
-    is on a face cut from the surface by its parameter range.
+    (`_turns_closed`). Each stretch left by a trim is graded independently
+    as an open arc, including any stretch that crosses the seam.
     Assumed: an iso-curve is closed when its two ends meet within the
     class-A G0 and G1 limits (`thresholds`)."""
     from .surfacequality import _as_face
@@ -650,22 +656,24 @@ def face_metrics(shape, grid=12, size=None, info=None):
             cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
             seg = SP * h
             for r in range(g):
-                idx, loop = _stretch(~np.isnan(K[r]), closed[r])   # one unbroken stretch: arclength does not jump a cut-out
-                if len(idx) < 3:
-                    continue
-                kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
-                tn = []
-                if (kr.max() - kr.min()) * sr.sum() >= eps:
-                    tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
-                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                count = len(tn) if loop or len(tn) <= lim else _most_between_rests(kr, sr, tn, eps)
-                if (count - lim, count) > rep[:2]:
-                    j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                    rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
-                kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
-                sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
-                amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
-                infl_max = max(infl_max, int((sc & amp).sum()))
+                for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
+                    if len(idx) < 3:
+                        continue
+                    kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
+                    tn = []
+                    if (kr.max() - kr.min()) * sr.sum() >= eps:
+                        tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
+                    lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                    if not loop and len(tn) > lim:
+                        tn = _turns_between_rests(kr, sr, tn, eps)
+                    count = len(tn)
+                    if (count - lim, count) > rep[:2]:
+                        j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
+                        rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
+                    kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
+                    sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
+                    amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
+                    infl_max = max(infl_max, int((sc & amp).sum()))
         kk = np.concatenate([np.abs(res[t][0])[(res[t][2] >= SINGULAR * med) & inside] for t in ("u", "v")])
         kmax = float(kk.max()) if len(kk) else 0.0
         excess, ext, loop, wig_at = rep
@@ -686,22 +694,29 @@ def _closed(P, T, gap, bend):
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
 
 
-def _stretch(mask, closed):
-    """The samples of one iso-curve to grade, in order, and whether they go
-    right round: the longest unbroken run of `mask`. On a closed iso-curve
-    the last sample is the first again, so all the others round it (True),
-    or, where something is cut out, the longest run with the seam not
-    counted as a break."""
-    if not closed:
-        v = _longest_run(mask)
-        return np.arange(v.start, v.stop), False
-    n = len(mask) - 1
-    m = np.asarray(mask[:n], bool)
-    if m.all():
-        return np.arange(n), True
-    order = (int(np.argmin(m)) + 1 + np.arange(n)) % n           # start after a gap: a run then never wraps
-    v = _longest_run(m[order])
-    return order[v], False
+def _stretches(mask, closed):
+    """Yield each unbroken run of samples and whether it forms a full loop.
+    A closed iso-curve repeats its first sample at the end. Start after a
+    gap when trimmed so a run spanning the seam stays together.
+    """
+    if closed:
+        mask = mask[:-1]
+    order = np.arange(len(mask))
+    if mask.all():
+        yield order, closed
+        return
+    if closed:
+        order = (int(np.argmin(mask)) + 1 + order) % len(mask)
+        mask = mask[order]
+    start = None
+    for i, keep in enumerate(mask):
+        if keep and start is None:
+            start = i
+        elif not keep and start is not None:
+            yield order[start:i], False
+            start = None
+    if start is not None:
+        yield order[start:], False
 
 
 def _inside(face, uv):
@@ -712,19 +727,6 @@ def _inside(face, uv):
     from OCP.gp import gp_Pnt2d
     c = IntTools_FClass2d(face, 1e-9)
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in uv], bool)
-
-
-def _longest_run(mask):
-    """Slice of the longest unbroken run of True in a 1D mask."""
-    best, start = slice(0, 0), None
-    for i, m in enumerate(list(mask) + [False]):
-        if m and start is None:
-            start = i
-        elif not m and start is not None:
-            if i - start > best.stop - best.start:
-                best = slice(start, i)
-            start = None
-    return best
 
 
 def _turns(k, ds, eps):
@@ -767,8 +769,9 @@ def _turns_closed(k, ds, eps):
     return sorted(int(idx[t]) for t in _turns(k[idx], ds[idx[:-1]], eps) if n <= t < 2 * n)
 
 
-def _most_between_rests(k, ds, turns, eps):
-    """The most turns an open iso-curve has on any stretch between rests.
+def _turns_between_rests(k, ds, turns, eps):
+    """Return the turns on the stretch with the most, so the marker
+    lands on the ripple even when there are other bumps after a flat.
     A rest is a turn, with a turn either side, where the curve is
     straight by the measure `_turns` itself uses: its curvature there
     times the arclength to the nearer neighbouring turn is under eps (had
@@ -781,16 +784,19 @@ def _most_between_rests(k, ds, turns, eps):
     dips as far below zero as it rises above; a wobble on a round stays
     curved), so it is cut nowhere and counted whole. Not told apart:
     bumps that each return to straight (ribs on a flat) read as form."""
-    if not turns:
-        return 0
     s = np.r_[0.0, np.cumsum(ds)][: len(k)]
-    most, run = 0, 0
-    for j, t in enumerate(turns):
-        if 0 < j < len(turns) - 1 and abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
-            most, run = max(most, run), 0
-        else:
-            run += 1
-    return max(most, run)
+    best, start = [], 0
+    for j in range(1, len(turns) - 1):
+        t = turns[j]
+        if abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
+            if j - start > len(best):
+                best = turns[start:j]
+            start = j + 1
+    return max(best, turns[start:], key=len)
+
+
+def _most_between_rests(k, ds, turns, eps):
+    return len(_turns_between_rests(k, ds, turns, eps))
 
 
 def _significant_extrema(k, ds, eps):
@@ -907,28 +913,42 @@ def check_file(path, sheet=None, **kw):
 
 
 def failure_sheet(shape, rep, path, limit=12, stripes=16):
-    """Zebra close-ups of the places `check` failed (edges, worst metric
-    first), each framed on its edge and titled with the number that failed.
-    Returns the path, or None when nothing failed at an edge."""
+    """One zebra close-up per failing edge or face, in report order.
+    Centre on the reported peak or comb turn. Return None for no views."""
     from . import surfacequality as Q
     from .surfacing import mesh as _mesh
-    rows, _ = edge_metrics(shape, 12)
-    by = {r["edge"]: r for r in rows}
+    if not rep["failures"] or limit <= 0:
+        return None
+    faces, edges, _ = _topology(shape)
+    by = {idx: edge for idx, edge, *_ in edges}
+    m = _mesh(shape, 0.01, 0.05)
     seen, items, titles = set(), [], []
     for f in rep["failures"]:
-        r = by.get(f.get("edge"))
-        if r is None or f["edge"] in seen:
-            continue
-        seen.add(f["edge"])
-        span = float(np.ptp(r["points"], axis=0).max())
-        items.append({"centre": r["centre"], "normal": r["normal"], "radius": max(span, 0.01 * rep["size"])})
-        titles.append(f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]}): {f['metric']} "
-                      f"{f['value']:.3g} {f['unit']} > {f['limit']:.3g}")
+        if f["metric"] == "wiggle":
+            feature = faces[f["face"]]
+            where = f"face {f['face']} ({'closed' if f['closed'] else 'open'} section)"
+        else:
+            if f["edge"] in seen:
+                continue
+            seen.add(f["edge"])
+            feature = by[f["edge"]]
+            where = f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})"
+        # A stripe may disappear without bending. In that case check()
+        # locates the jump and the angular kink can be below its limit.
+        if f.get("stripeJump", 0) > 1:
+            why = f"stripe jump {f['stripeJump']:.3g} > 1 pitch"
+        else:
+            why = f"{f['metric']} {f['value']:.3g} {f['unit']} > {f['limit']:.3g}"
+        items.append({"centre": f["point"], "radius": max(part_size(feature) / 2, 0.01 * rep["size"])})
+        titles.append(f"{where}\n{why}")
         if len(items) >= limit:
             break
-    if not items:
-        return None
-    Q._closeups(_mesh(shape, 0.01, 0.05), items, titles, path, stripes, 520)
+    # A mean normal can cancel around a closed edge. Use the local
+    # tessellation for camera orientation only, never to grade the join.
+    _, _, triangles = m.nearest.on_surface([j["centre"] for j in items])
+    for item, normal in zip(items, m.face_normals[triangles]):
+        item["normal"] = normal.tolist()
+    Q._closeups(m, items, titles, path, stripes, 520)
     return path
 
 

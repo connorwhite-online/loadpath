@@ -494,7 +494,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
                 keep, drop = _largest(ins)          # one skin: a part that touches no other is left out, and counts as lost
                 if F is not None:
                     F[ins & ~keep] = np.abs(F[ins & ~keep])
-                unions[c] = (g, keep, F, drop)
+                # Closed trim can be thinner than the grid, as on the
+                # Porsche GLB. With no inside node there is no zero set
+                # to march or field to merge into the sheet probes.
+                if keep.any():
+                    unions[c] = (g, keep, F, drop)
         return unions[c]
 
     last_ball = None
@@ -587,15 +591,15 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
 
     if probe is not None:
         ladder = []
-        if float(probe) <= 0 and not isc.any():
-            raise ValueError("seal: probe 0 is the union of the closed parts, and this mesh has none (libigl missing, or all sheets)")
+        if float(probe) <= 0 and union(1) is None:
+            raise ValueError("seal: probe 0 is the union of the closed parts, and none enclose a grid node (libigl missing, sheets or sub-grid parts)")
         c = cheap(max(float(probe), 0.0) / pitch)
         if c["euler"] is None:
             raise ValueError(f"seal: nothing is enclosed at a probe of {float(probe):g} mm")
         tried.append(c)
     else:
         ladder = list(LADDER)
-        if isc.any():
+        if union(1) is not None:
             fine(0.0)
     best = lambda: max((c["euler"] for c in tried if c["kept"]), default=None)
     todo = list(range(len(ladder)))
@@ -629,6 +633,13 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         if limit is not None and b is not None and not c["kept"]:
             break                           # past a probe that kept the source a larger ball only fills more of it
     cands = [c for c in tried if c["euler"] is not None]
+    if not cands and probe is None and hint:
+        # A coarse scan may reject every ball on distance alone. Keep
+        # the best measured fine skin for the shape gate's diagnosis.
+        i = min(hint, key=lambda i: hint[i]["lostP99"])
+        candidate = fine(ladder[i])
+        if candidate["euler"] is not None:
+            cands.append(candidate)
     if not cands:
         raise ValueError("seal: nothing is enclosed at any probe on the ladder (the input has a gap wider than the largest "
                          f"ball, {max(ladder) * pitch:.1f} mm)")

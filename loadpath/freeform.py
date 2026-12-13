@@ -50,6 +50,8 @@ def _surface(d):
     from . import surfacing as S
     if sum(k in d for k in ("loft", "points", "flat", "nurbs", "revolve")) != 1:
         raise ValueError("choose one surface type from loft, points, flat, nurbs or revolve")
+    if "rmsTolerance" in d and ("points" not in d or "fair" in d or "tolerance" in d):
+        raise ValueError("rmsTolerance requires a points grid and cannot be combined with fair or tolerance")
     if "tolerance" in d and "points" not in d:
         raise ValueError("tolerance applies only to a grid of points")
     if "nurbs" in d or "revolve" in d:
@@ -81,6 +83,8 @@ def _surface(d):
         if P.ndim != 3 or P.shape[2] != 3:
             raise ValueError("a patch's points are a grid: rows of [x, y, z] points, every row as long")
         poles = tuple(d.get("poles", (min(P.shape[0], 12), min(P.shape[1], 12))))
+        if "rmsTolerance" in d:
+            return S.fit_panel(P, float(d["rmsTolerance"]), poles)
         return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)), tolerance=d.get("tolerance"))
     if "flat" in d:
         f = d["flat"]

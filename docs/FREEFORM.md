@@ -40,7 +40,17 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   each make one B-spline surface, C2 inside. A region that has to carry
   curvature across (a sweep up to a plateau, a grip into a head) is best
   built as one surface: there is then no edge to break.
-- **Fair by construction.** Every fit minimizes the surface's bending
+- **Body panels.** For shallow panels on a uniform grid, use
+  `S.fit_panel(grid, rms_tolerance=0.25, poles=(12, 12))` or set
+  `"rmsTolerance": 0.25` on a freeform `points` surface without `fair` or `tolerance`.
+  This minimizes the integrated squared third derivatives, scaled by the
+  measured lengths of the two spans. A quadratic crown is free of that
+  penalty. Use at least four samples and four poles per direction, with
+  no more poles than samples. If even the least-squares fit exceeds the
+  budget, the call raises with the achievable RMS. Read `.fit` for RMS
+  and maximum 3D sample errors in mm. The budget only covers corresponding
+  grid points. Check between samples and grade the reopened STEP separately.
+- **Fair by construction.** The default fit minimizes the surface's bending
   energy (thin plate) against the points it has to meet. `fair_patch` is
   the variational patch: pinned flat where a plateau is, held softly to a
   body away from it, and nothing else. The sweep between is the

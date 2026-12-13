@@ -21,6 +21,8 @@ does:
   the points and bends no more than they ask. Periodic in either direction
   for closed sections. One surface is C2 inside, so it has no edges of its
   own to show;
+- `fit_panel`: minimize third derivatives within a measured RMS budget,
+  checked on quadratic crowns and sampled Porsche bodywork;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -910,6 +912,99 @@ def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
     d = np.linalg.norm(s(u, v) - X, axis=2)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": list(s.poles.shape[:2]),
              "tolerance": tolerance, "withinTolerance": bool(d.max() <= tolerance), "fair": weight}
+    return s
+
+
+def fit_panel(points, rms_tolerance, poles=(12, 12)):
+    """Fairest open cubic patch within an RMS distance of a uniform sample grid.
+
+    Minimize integrated squared third derivatives in physical coordinates.
+    Lengths are mean grid-line lengths, so a short span costs more than a
+    long one. This approximates curvature variation on shallow panels.
+    The tolerance bounds 3D distances at corresponding parameters, not the
+    largest error or the distance to the mesh between samples.
+    """
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+
+    X = np.asarray(points, float)
+    if X.ndim != 3 or X.shape[2] != 3 or not np.isfinite(X).all():
+        raise ValueError("fit_panel needs a finite (m, n, 3) grid")
+    mu, mv, _ = X.shape
+    nu, nv = poles
+    if not (4 <= nu <= mu and 4 <= nv <= mv):
+        raise ValueError("fit_panel needs 4 to sample-count poles per direction")
+    if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
+        raise ValueError("rms_tolerance must be finite and positive")
+    lengths = [np.linalg.norm(np.diff(X, axis=i), axis=2).sum(axis=i).mean() for i in (0, 1)]
+    if min(lengths) <= 0:
+        raise ValueError("fit_panel needs two nonzero spans")
+    u, v = np.linspace(0, 1, mu), np.linspace(0, 1, mv)
+    Bu, Bv = basis(nu, 3, False, u), basis(nv, 3, False, v)
+    R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
+    Y = X.reshape(-1, 3)
+
+    # Remove the exact null space first. Even infinite smoothing must
+    # preserve a quadratic crown, the panel's position and its tilt.
+    U, V = np.meshgrid(u, v, indexing="ij")
+    Q = np.column_stack([a.ravel() for a in (np.ones_like(U), U, V, U*U, U*V, V*V)])
+    trend = (Q @ np.linalg.lstsq(Q, Y, rcond=None)[0]).reshape(X.shape)
+    base = np.einsum("ia,abk,jb->ijk", np.linalg.pinv(Bu), trend, np.linalg.pinv(Bv),
+                     optimize=True).reshape(-1, 3)
+
+    def rms(P):
+        return np.linalg.norm(R @ P - Y) / np.sqrt(len(Y))
+
+    P = base
+    if rms(base) > rms_tolerance:
+        A = (R.T @ R).tocsc()
+        rhs = R.T @ (Y - R @ base)
+        E = _energy(nu, nv, 3, 3, False, False, "jerk", *lengths).tocsc()
+        E *= A.diagonal().mean() / E.diagonal().mean()
+
+        # Only four consecutive cubic functions overlap per axis.
+        # Pack the lower band once for the repeated Cholesky solves.
+        from scipy.linalg import solveh_banded
+        from scipy.optimize import brentq
+        width = 3 * nv + 3
+
+        def band(matrix):
+            lower = sparse.tril(matrix, format="coo")
+            ab = np.zeros((width + 1, matrix.shape[0]))
+            ab[lower.row - lower.col, lower.col] = lower.data
+            return ab
+
+        # For wide grids the sparse factor can reorder to reduce fill.
+        banded = width <= 64
+        if banded:
+            A, E = band(A), band(E)
+
+        def residual(weight):
+            nonlocal P
+            matrix = A + weight * E
+            delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
+            candidate = base + delta
+            error = rms(candidate) - rms_tolerance
+            if error <= 0:
+                P = candidate
+            return error
+
+        # Residual increases monotonically with the Lagrange weight.
+        # Bracket the largest admissible weight, keeping the feasible side.
+        error = residual(0.)
+        if error > 0:
+            minimum = error + rms_tolerance
+            raise ValueError(f"best RMS {minimum:.6g} exceeds {rms_tolerance:g} with {nu} x {nv} poles")
+        hi = 1.
+        while residual(hi) < 0:
+            hi *= 16
+            if hi > 1 / np.finfo(float).eps:
+                raise ValueError("fit_panel cannot resolve the RMS budget near the quadratic fit")
+        brentq(residual, 0., hi, xtol=np.finfo(float).tiny, rtol=1e-7)
+    s = Surface(P.reshape(nu, nv, 3))
+    d = np.linalg.norm(R @ P - Y, axis=1)
+    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
+             "rmsDeviation": float(rms(P)), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return s
 
 

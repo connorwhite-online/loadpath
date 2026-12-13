@@ -140,6 +140,35 @@ def test_basis_matches_opencascade():
     print("basis ok")
 
 
+def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
+    from loadpath import classa, freeform
+    from loadpath.schema import lint
+    u, v = np.meshgrid(np.linspace(-1, 1, 29), np.linspace(-1, 1, 25), indexing="ij")
+    crown = np.stack((100*u, 40*v, 8*u*u + 3*u*v - v*v), axis=-1)
+    noise = 0.2 * np.cos(4*np.pi*u)
+    points = crown.copy()
+    points[..., 2] += noise
+    doc = {"points": points.tolist(), "rmsTolerance": 0.16}
+    assert not [i for i in lint({"name": "roof", "surfaces": {"roof": doc}}, "freeform") if i["level"] == "error"]
+    s = freeform._surface(doc)
+    assert s.fit["rmsDeviation"] <= 0.16
+    assert classa.check(s, grid=36)["pass"]
+    exact = S.fit_panel(crown, 0.01)
+    assert exact.fit["maxDeviation"] < 1e-10
+
+    points[..., 2] += 3*u**3
+    tight = S.fit_panel(points, 0.15)
+    assert 0.14999 < tight.fit["rmsDeviation"] <= 0.15
+    other = S.fit_panel(points * 10 + 200, 1.5)
+    assert np.allclose(tight.poles * 10 + 200, other.poles)
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        S.fit_panel(points, 0.01, poles=(4, 4))
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface(dict(doc, fair=0.1))
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface(dict(doc, tolerance=0.1))
+
+
 def test_curves():
     th = np.linspace(0, 2 * np.pi, 200, endpoint=False)
     pts = np.c_[30 * np.cos(th), 20 * np.sin(th), 0 * th]

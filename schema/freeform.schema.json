@@ -417,6 +417,11 @@
             "maxItems": 2,
             "description": "control points [round or along u, along v]: more follows the sections closer"
           },
+          "rmsTolerance": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "points grid only, exclusive with fair or tolerance. Minimize integrated squared third derivatives within this RMS sample error in mm."
+          },
           "fair": {
             "type": "number",
             "minimum": 0,

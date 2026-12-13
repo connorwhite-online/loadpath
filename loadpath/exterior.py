@@ -172,7 +172,9 @@ def _from_source(src, *, bounds=None, pitch=None, name=None):
             lo, hi = g.bounds()
             return None, "sdf-grid", {**info, "pitch": g.pitch}, (g.sdf, (lo, hi), g.pitch)
         if ext in MESH_EXT:
-            m = load_mesh(path)
+            # Only geometry enters the seal. Packing the materials of a
+            # multi-part glTF exhausted 16 GiB on the PlayCanvas Porsche.
+            m = load_mesh(path, skip_materials=True) if ext in (".glb", ".gltf") else load_mesh(path)
             if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
                 raise ValueError(f"exterior: {path} holds no triangles")
             return m, "mesh", info, None
