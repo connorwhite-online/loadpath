@@ -389,6 +389,10 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         assert m["maskedSamples"][parallel] >= 16 and m["maskedSamples"][meridian] == 0, m
         assert abs(m["kmax"] - 1 / radius) < 1e-9, m
         assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
+        # The screening path has only second partials at the collapsed end.
+        face = surface.face()
+        check, = C._comb_metrics(face, 16, [face])
+        assert check == {k: m[k] for k in check}
 
 
 def test_partial_derivatives_for_deviations_and_reflections():

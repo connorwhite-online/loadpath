@@ -122,6 +122,7 @@ from __future__ import annotations
 import time
 
 import numpy as np
+from numba import njit
 
 STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stripes (zebra_image sheets)
 COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
@@ -209,7 +210,7 @@ class _BSplineFace:
 
     def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
-        # Combs still use every partial through third order.
+        # Curvature needs order two, curvature rates need order three.
         if order not in (0, 1, 2, 3):
             raise ValueError("derivative order must be 0 through 3")
         keys = _DERIV[:(order + 1) * (order + 2) // 2]
@@ -807,7 +808,7 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
 
 # ---- faces: the comb of every iso-curve -------------------------------------
 
-def _comb_frame(D, tag, grid, width):
+def _comb_frame(D, tag, grid, width, *, derivative=True):
     """Unit normal and its derivative along a. b spans the other direction.
 
     Where a whole boundary collapses to a pole, Sb vanishes. On a
@@ -820,21 +821,26 @@ def _comb_frame(D, tag, grid, width):
     from OCP.Precision import Precision
 
     if tag == "u":
-        Sa, Sb, Saa, Saab = D[1, 0], D[0, 1], D[2, 0], D[2, 1]
+        Sa, Sb, Saa = D[1, 0], D[0, 1], D[2, 0]
         ends, sign = (slice(0, grid), slice(-grid, None)), 1
     else:
-        Sa, Sb, Saa, Saab = D[0, 1], D[1, 0], D[0, 2], D[1, 2]
+        Sa, Sb, Saa = D[0, 1], D[1, 0], D[0, 2]
         ends, sign = (slice(0, None, grid), slice(grid - 1, None, grid)), -1
     Sab = D[1, 1]
     N = sign * np.cross(Sa, Sb)
-    dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
+    if derivative:
+        dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
     for side, idx in zip((1, -1), ends):
         if np.max(_dot(Sb[idx], Sb[idx])) * width ** 2 <= Precision.Confusion_s() ** 2:
             N[idx] = side * sign * np.cross(Sa[idx], Sab[idx])
-            dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
+            if derivative:
+                Saab = D[2, 1] if tag == "u" else D[1, 2]
+                dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
     length = np.linalg.norm(N, axis=1, keepdims=True)
     length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
     n = N / length
+    if not derivative:
+        return n, None
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
@@ -910,7 +916,12 @@ def _comb_metrics(shape, grid, faces, size=None):
         inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
         if inside.sum() < 3:
             continue
-        D = e.grid_derivs(us, vs) if isinstance(e, _BSplineFace) else e.derivs(uv)
+        # Screening counts curvature turns. Only a dimensional report needs
+        # curvature rates and hence third derivatives, even at collapsed poles.
+        if isinstance(e, _BSplineFace):
+            D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
+        else:
+            D = e.derivs(uv)
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -918,7 +929,7 @@ def _comb_metrics(shape, grid, faces, size=None):
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            n, dn = _comb_frame(D, tag, g, width)
+            n, dn = _comb_frame(D, tag, g, width, derivative=not checks_only)
             Ea = _dot(Sa, Sa)
             sp = np.sqrt(Ea)
             # U and V can have arbitrary, independent parameter units.
@@ -1054,9 +1065,12 @@ def _inside(face, uv):
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
     c = IntTools_FClass2d(face, 1e-9)
-    return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in uv], bool)
+    # Traverse two columns without constructing a NumPy row view per point.
+    pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
+    return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)
 
 
+@njit(cache=True)
 def _turns(k, ds, eps):
     """Samples of one iso-curve where its curvature turns and it matters:
     walk the samples, and call a turn only once the curvature has moved
