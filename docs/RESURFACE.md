@@ -432,8 +432,25 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   Not landed: each lowers the count on some forms by losing mm on others. (c) does not fall out of either: the
   remote's end faces fail in every run. What is left: a weight rule that holds when the footpoints slide (the
   held-out half no longer pins the parametrisation), or a search that counts a knot's spacing ripple against the
-  form error it buys. (c) needs the corner's curvature carried by its own knot pair or a face break at its tangent
-  line: more faces.
+  form error it buys.
+  (c), tried 2026-12-13 as a face break or knot pair at the corner, the rest of the fit left as it is. Not landed.
+  The remote's ten failing faces a case are its ends' five stacked strips, each running round corner, flat end,
+  corner in four spans. A break works where a loop lies at the tangent line (y = +-14 on the end wall): forced on
+  the nearest end-wall loops (test only, by loop index), the geometry unchanged (to form to the third decimal),
+  ripple faces typical 10 -> 4, rough 20 -> 8, typical seed 1 8 -> 2, rough seed 1 10 -> 10, 48 -> 24, at 46-50
+  -> 70-78 faces; those loops lie at |y| 15.0-15.4, 13.6-14.3, 17.5-17.8 and 11.4-11.9 (the last 2.5 mm onto the flat,
+  where a break does nothing); what is left is the ends' bottom and top strips. Nothing the pipeline measures
+  marks those loops: families gives each end one cone, round and flat together, inside the lumps (rms 0.32 mm,
+  sigma 0.36), so `resurface.feature_cuts` sees no change of region there; the fitted faces beside the loop are
+  0.38 mm off a plane (three times the 0.13 mm tolerance: the spline's own ramp into the corner), so a flatness test
+  on the fit does not mark it either; and along the loop the character changes only on its end-wall edges, the
+  rest crossing the top and bottom planes, so `feature_cuts`' rule (a loop is a boundary as a whole, most of its
+  edges decide) would not cut it even with each edge labelled right, and cutting it whole is what costs the 24-28
+  faces. Choosing the loop by the ripple itself would hide real ripple elsewhere (the mouse's combs across its
+  plane loop). A knot pair is not local here: a box knot is a whole loop round the form, and a second loop 1-1.5 mm
+  from the existing one is a 10 : 1 spacing jump, cause (a). Needed first: a region test that resolves the round
+  from the flat (untested: families fitted with the symmetry's images averaged, the lumps halved, against the cone's
+  model error), and cuts that may end where the character stops changing, with the faces that costs.
   Separately: families fits each remote end as a cone (apex y = -+16 mm, half-angle about 70 degrees); with plane
   targets only, the rough remote comes 0.313 -> 0.267 mm from its form at the same ripple count (typical unchanged,
   0.201). Not changed here.
