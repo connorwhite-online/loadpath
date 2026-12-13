@@ -18,8 +18,15 @@ def _mesh(model, chord):
     mesh, ids = subd.tessellate(model.shape, deflection=chord)
     if len(np.unique(ids)) != len(model.faces):
         raise RuntimeError("incomplete STEP tessellation in product benchmark")
-    # Each patch owns a copy of its boundary vertices.
+    # Each patch owns a copy of its boundary vertices. OCCT also
+    # emits zero-area triangles at a collapsed pole. Once welded, a
+    # repeated vertex creates a spurious self-edge (two per quadrant).
+    # Drop only those triangles. Never patch a hole in a benchmark.
     mesh.merge_vertices()
+    keep = (mesh.faces != np.roll(mesh.faces, 1, axis=1)).all(axis=1)
+    if len(np.unique(ids[keep])) != len(model.faces):
+        raise RuntimeError("a STEP face collapsed during vertex merging")
+    mesh.update_faces(keep)
     return mesh
 
 

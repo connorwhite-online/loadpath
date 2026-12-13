@@ -28,8 +28,11 @@ Use a single complete silhouette on a plain or transparent background. With a bu
 supply the outer contour as an ordered JSON array of pixel coordinates `[[u, v], ...]`, with the
 origin at the top left. The trace replaces segmentation. Use the `surface` and `render` extras.
 
-This reconstructs one symmetric envelope. The long axis is Z. Length in the picture plane and
-maximum thickness normal to that plane are supplied in mm. Each transverse section is an ellipse.
+This reconstructs one envelope with elliptical cross sections. The long axis is Z. Supply
+the length in the picture plane and maximum thickness normal to that plane in mm. If a symmetric
+fit misses the outline, the section centres can move sideways along Z (`shiftedCenterline`).
+The shifted fit must improve both RMS and p99 without increasing maximum error, close into
+one solid and pass both surface checks after STEP import.
 Depth, back details, seams, holes and openings cannot be measured from this silhouette. For a
 perspective view the result is a design study. Two views can give different proportions.
 
@@ -43,15 +46,18 @@ outline tolerance. Exit 0 means a valid closed solid matched the outline. Always
 For a confirmed axis and a smooth pole-to-pole form, `axisfit.py` first registers 16 half sections
 of the mesh. A direct fit skips the cage when it preserves the mean section to the fit tolerance,
 agrees with independently sampled triangles within the noise and passes the shape and surface checks.
-Otherwise the cage is fitted as usual and `turned.py` can still turn its limit surface. The cage route
-remains necessary on both typical noisy bottle fixtures. Read `cage.route` and `stages.axisFit` to
-distinguish a direct fit (`axis`, zero quads) from a fallback.
+On short flat or cylindrical spans, the fit can tie adjacent poles using the measured coordinates
+at their Greville abscissae, keeping the neighbouring blends free. When no direct fit qualifies,
+the cage is fitted as usual and `turned.py` can still turn its limit surface. Read `cage.route` and
+`stages.axisFit` to distinguish a direct fit (`axis`, zero quads) from a fallback.
 
 A cubic meridian meets the axis normally at both ends. Four exact rational
 quadrants per band replace the polynomial rings. Marked edges, multiple profiles, a crossing meridian
 or a failed shape or surface check leave the existing patch route available. A revolution must pass
-the regular Class A grid and a 36 by 36 grid. In the generated typical bottle runs at pitch 0.5, seeds
-0 and 1 produced 28 and 20 faces, with zero open edges and no failed curvature checks on either grid.
+the regular Class A grid and a 36 by 36 grid. The product surfacing workflow compares two
+generated bottles and three public hardware parts against a pinned baseline on the same runner.
+It times the complete `resurface_file` call separately from the independent measurements of
+the output against the input and any reference CAD.
 
 With `--out`, the Class A and shape checks inspect the imported STEP. `inspection` records the basis
 and the chord deflection of the surface used for distances (one tenth of fit tolerance, in mm).

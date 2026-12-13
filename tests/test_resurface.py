@@ -91,6 +91,11 @@ def test_shape_gate_leaves_out_what_the_seal_buried_and_counts_what_it_bridged()
     share = cabin.area / src.area
     assert abs(buried - share) < 0.02, (buried, share)
     assert R.shape_gate(skin, X, 0.05, 0.1, buried)["pass"]
+    # Body selection can retain a noncontiguous subset of the exposed points.
+    points, left_out, distances = R._sample_distances(src, skin, probe=2.0, n=20000)
+    own = points[:, 0] > 0
+    assert left_out == buried and np.array_equal(points, X)
+    assert R._distance_gate(distances[own], 0.05, 0.1, buried) == R.shape_gate(skin, X[own], 0.05, 0.1, buried)
     # unsealed, the cabin is the source's surface: the skin does not carry it
     assert not R.shape_gate(skin, R.source_samples(src, n=20000)[0], 0.05, 0.1)["pass"]
     # a part under the skin within the probe's reach (a limb whose gap to the body the ball bridged) is not

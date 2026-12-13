@@ -1176,6 +1176,22 @@ def topology(mesh, cage, holes, min_hole, bound=None):
     return out
 
 
+def _quadric_scatter(points):
+    """Local height residuals for equal-size neighbourhoods. Project
+    onto the six columns with a batched thin SVD, using the same rank
+    cutoff as lstsq(rcond=None). Checked against individual solves on
+    scans, flats and rank-deficient rings."""
+    p = points - points.mean(axis=1, keepdims=True)
+    _, _, vt = np.linalg.svd(p, full_matrices=False)
+    x, y, z = np.moveaxis(p @ vt.swapaxes(1, 2), 2, 0)
+    design = np.stack([x * x, x * y, y * y, x, y, np.ones_like(x)], axis=2)
+    u, s, _ = np.linalg.svd(design, full_matrices=False)
+    rank = s > s[:, :1] * (np.finfo(s.dtype).eps * max(design.shape[1:]))
+    coeff = np.einsum("ijk,ij->ik", u, z)
+    residual = z - np.einsum("ijk,ik->ij", u, coeff * rank)
+    return np.sqrt(np.sum(residual ** 2, axis=1) / max(z.shape[1] - 6, 1))
+
+
 def noise(mesh, n=20000, rings=2):
     """The scatter the mesh carries at its own sampling scale, mm: the
     median RMS distance of vertices' neighbourhoods (`rings` edges out
@@ -1186,26 +1202,32 @@ def noise(mesh, n=20000, rings=2):
 
     m = trimesh.Trimesh(np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64), process=False)
     m.merge_vertices()
-    V = m.vertices
+    V = np.asarray(m.vertices)
     nb = m.vertex_neighbors
     rng = np.random.default_rng(0)
     idx = rng.choice(len(V), min(n, len(V)), replace=False)
-    r = []
+    r, groups = [], {}
+
+    def flush():
+        for indices in groups.values():
+            r.append(_quadric_scatter(V[indices]))
+        groups.clear()
+
+    count = 0
     for i in idx:
         ring = {int(i)}
         front = {int(i)}
         for _ in range(rings):
             front = {w for u in front for w in nb[u]} - ring
             ring |= front
-        if len(ring) < 8:
-            continue
-        P = V[list(ring)] - V[list(ring)].mean(axis=0)
-        _, _, vt = np.linalg.svd(P, full_matrices=False)
-        x, y, z = P @ vt[0], P @ vt[1], P @ vt[2]
-        A = np.stack([x * x, x * y, y * y, x, y, np.ones_like(x)], 1)
-        c, *_ = np.linalg.lstsq(A, z, rcond=None)
-        r.append(np.sqrt(np.mean((z - A @ c) ** 2) * len(z) / max(len(z) - 6, 1)))
-    return float(np.median(r)) if r else 0.0
+        if len(ring) >= 8:
+            groups.setdefault(len(ring), []).append(list(ring))
+            count += len(ring)
+            if count >= 65536:         # bound temporary design matrices even on large fans
+                flush()
+                count = 0
+    flush()
+    return float(np.median(np.concatenate(r))) if r else 0.0
 
 
 REMESH_STEP = 0.25  # the even remesh under a creased lay: a quarter of the cage's faces (as `_even`)

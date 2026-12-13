@@ -329,6 +329,12 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     half (libigl; without it, when it lies on the outward side of its
     closest triangle, which misreads samples whose closest point is on a
     crease: 128 of a figure's 30,000, all deep in its neck)."""
+    return _sample_distances(source, skin, probe, n, seed)[:2]
+
+
+def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
+    """Keep the distances measured to select exposed samples. The first
+    seal gate uses exactly those triangles and points, in the same order."""
     import trimesh
 
     # Same area-weighted draw as trimesh.sample_surface, but a dense upload
@@ -346,7 +352,7 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     uv[flip] = 1 - uv[flip]
     X = T[:, 0] + ((T[:, 1:] - T[:, :1]) * uv).sum(axis=1)
     if skin is None or not probe:
-        return X, 0.0
+        return X, 0.0, None
     q, d, tri = _nearest(skin, X)
     try:
         import igl
@@ -354,7 +360,7 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     except ImportError:
         out = np.einsum("ij,ij->i", X - q, skin.face_normals[tri]) > 0
     reach = (d <= float(probe)) | out
-    return X[reach], float(1.0 - reach.mean())
+    return X[reach], float(1.0 - reach.mean()), d[reach]
 
 
 def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
@@ -385,14 +391,17 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     the greenhouse and arches 14.2 (15% of the source past the bound); a
     generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
     (54%)."""
-    d = _nearest(surface, X)[1]
+    return _distance_gate(_nearest(surface, X)[1], sigma, tolerance, buried, share)
+
+
+def _distance_gate(d, sigma, tolerance, buried, share=SHAPE_SHARE):
     tau = float(np.hypot(float(sigma or 0.0), float(tolerance)))
     k = shape_limit(share)
     p = float(np.percentile(d, 100.0 * (1.0 - share)))
     return dict(lostP99=round(p, 4), lostRms=round(float(np.sqrt((d ** 2).mean())), 4),
                 lostShare=round(float((d > k * tau).mean()), 4), noise=round(tau, 4),
                 sigma=round(float(sigma or 0.0), 4), tolerance=round(float(tolerance), 4),
-                ratio=round(p / tau, 2), limit=round(k, 2), samples=int(len(X)), buried=round(float(buried), 3),
+                ratio=round(p / tau, 2), limit=round(k, 2), samples=int(len(d)), buried=round(float(buried), 3),
                 **{"pass": bool(p <= k * tau)})
 
 
@@ -604,15 +613,20 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # the seal against the source before anything is fitted to it: a skin that has already lost the
             # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
             t = time.time()
-            samples["X"], samples["buried"] = source_samples(source, m, sealed["reach"])
+            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"])
             if bparts is not None:
                 # the body's share of the source: a wheel's samples are not the body's to carry
                 own = bodyparts.assign(samples["X"], bparts["labels"], bparts["lo"], bparts["pitch"]) < 0
                 samples["X"] = samples["X"][own]
+                if distances is not None:
+                    distances = distances[own]
             g_ = 1
             for s_ in syms:
                 g_ *= 8 if s_.kind == "axis" else 2
-            g0 = shape_gate(m, samples["X"], sigma, max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor, samples["buried"])
+            tol = max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor
+            if distances is None:
+                distances = _nearest(m, samples["X"])[1]
+            g0 = _distance_gate(distances, sigma, tol, samples["buried"])
             sealed["gate"] = {k: g0[k] for k in ("lostP99", "lostRms", "lostShare", "noise", "ratio", "limit", "pass", "buried")}
             stage("gates", t)
             if progress:

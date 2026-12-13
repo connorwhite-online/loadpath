@@ -159,6 +159,23 @@ def test_tolerance_from_process_and_noise():
     assert 0.03 < subd.noise(j) < 0.08
 
 
+def test_batched_noise_matches_individual_quadric_residuals():
+    rng = np.random.default_rng(5)
+    patches = rng.normal(size=(17, 19, 3))
+    patches[0, :, 2] = 0.0
+    patches[1, :, 1:] = 0.0
+    patches[2, 4:] = patches[2, :1]
+    expected = []
+    for patch in patches:
+        p = patch - patch.mean(axis=0)
+        _, _, vt = np.linalg.svd(p, full_matrices=False)
+        x, y, z = p @ vt[0], p @ vt[1], p @ vt[2]
+        a = np.column_stack([x*x, x*y, y*y, x, y, np.ones_like(x)])
+        c = np.linalg.lstsq(a, z, rcond=None)[0]
+        expected.append(np.linalg.norm(z - a @ c) / np.sqrt(len(z) - 6))
+    np.testing.assert_allclose(subd._quadric_scatter(patches), expected, atol=1e-12, rtol=1e-12)
+
+
 def test_cage_repairs():
     """The remesher's leftovers: a 4-sided hole closes with one quad, a
     6-sided one round a centre; a doublet's two quads become one."""
@@ -530,6 +547,10 @@ def test_outline_step_bowed_body_keeps_depth_and_falls_back_on_grade_failure():
         assert rep["valid"] and rep["quality"]["pass"] and rep["shiftedCenterline"], rep
         assert rep["outline"]["pass"] and not rep["freeEdges"], rep
         model = Model.read(path)
+        # Collapsed pole triangles must not be counted as openings.
+        from tools.consumer_product_bench import _features, _mesh
+        topology = _features(_mesh(model, 0.1))
+        assert topology["watertight"] and topology["genus"] == 0 and topology["components"] == 1
         box = Bnd_Box()
         BRepBndLib.AddOptimal_s(model.shape, box, False, False)
         extent = np.array(box.CornerMax().Coord()) - box.CornerMin().Coord()

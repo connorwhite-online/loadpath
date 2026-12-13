@@ -151,6 +151,13 @@ def _nominee(P, pitch, lo0, ladder):
     return small, (best[1] if best else len(ladder) - 1)
 
 
+def _grid_field(inside, pitch):
+    """Signed distance with the boundary halfway between opposite grid signs."""
+    F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
+    F -= np.sign(F) * 0.5 * pitch
+    return F
+
+
 def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     """The envelope's distance field. Returns (F, lo, pitch, report): F on
     the grid lo + pitch * (i, j, k), negative inside; report = {probe (mm),
@@ -162,8 +169,6 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     scan's answer upward are tried on the fine grid (cropped to the ball's reach): the first closed
     there is the probe, so a result differs from a scan of the whole ladder on the fine grid only by
     the fine grid's own rung-to-rung resolution (the rung below the fine answer is not rerun)."""
-    from scipy import ndimage
-
     V = np.asarray(vertices, float)
     ext = float(np.ptp(V, axis=0).max())
     pitch = float(pitch) if pitch else ext / 300.0
@@ -193,9 +198,16 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
         if shells == 1 and euler == 2:
             break
     r, inside, _, dc, g, topo = got
-    lo = g.lo
-    F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
-    F -= np.sign(F) * 0.5 * pitch                                       # the boundary is half way between two nodes
+    F, buried = _project_ball(V, faces, r, g, dc, topo, _grid_field(inside, pitch))
+    rep = dict(probe=r * pitch, pitch=pitch, tried=tried, closed=bool(got[2] == (True, 2)), buried=buried)
+    return F, g.lo, pitch, rep
+
+
+def _project_ball(V, faces, r, g, dc, topo, F):
+    """Refine a ball's grid field against the triangles, preserving the ball's topology."""
+    from scipy import ndimage
+
+    pitch, lo = g.pitch, g.lo
     # On the source where the skin lies on it: the exact distance. The two transforms place the skin to a
     # pitch only (a ball's centre is at a node), so a node's side is read where that is safe: three pitches
     # off its nearest source point, on the node's side of the sheet and on the other. Outside there: the
@@ -230,7 +242,7 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     agree = np.sign(val) == np.sign(f)
     free = one & ~other[near[:, 0], near[:, 1], near[:, 2]]
     keep_ = (side[0] | side[1]) & agree
-    F0 = F.copy()
+    F0 = F
     on = free | keep_
     F = F0.copy()
     F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
@@ -246,9 +258,7 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     tiny = np.abs(F) < 1e-3 * pitch
     F[tiny] = np.where(F0[tiny] < 0, -1e-3, 1e-3) * pitch
     rim = d < 0.75 * pitch
-    rep = dict(probe=r * pitch, pitch=pitch, tried=tried, closed=bool(got[2] == (True, 2)),
-               buried=float(1.0 - on[rim].mean()) if rim.any() else 0.0)
-    return F, lo, pitch, rep
+    return F, float(1.0 - on[rim].mean()) if rim.any() else 0.0
 
 
 def envelope_mesh(vertices, faces, pitch=None, probe=None, progress=None):
@@ -348,8 +358,7 @@ def _union(V, Fc, g, *, field=True):
     Q = np.concatenate([mid] + [0.8 * C[:, i] + 0.2 * mid for i in range(3)]) + 0.01 * pitch * np.tile(nrm, (4, 1))
     deep = (np.asarray(igl.fast_winding_number(V, Fc, Q)) > 0.5).reshape(4, -1).all(0)
     Fs = Fc[~deep] if (~deep).any() else Fc
-    F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
-    F -= np.sign(F) * 0.5 * pitch
+    F = _grid_field(inside, pitch)
     d = np.sqrt(igl.point_mesh_squared_distance(X[:len(near)], V, Fs)[0])
     d = np.maximum(d, 1e-3 * pitch)         # no node on the skin itself (a zero at a node marches to a pinched vertex)
     F[near[:, 0], near[:, 1], near[:, 2]] = np.where(inside[near[:, 0], near[:, 1], near[:, 2]], -d, d)
@@ -465,34 +474,48 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
                 unions[c] = (g, keep, F, drop)
         return unions[c]
 
+    last_ball = None
+
     def cheap(r, c=1):
         """The candidate at r pitches off the transforms alone, on a grid c times coarser."""
+        nonlocal last_ball
+        last_ball = None                    # retain at most one fine rung, never the whole ladder
         h = pitch * c
         u = union(c)
         if r == 0.0 and c == 1:             # the union's own field is at hand: no need to judge it off its signs
             p99 = _lost(u[2], u[0].lo, h, X, h, share)[0]
             return dict(probe=0.0, r=0.0, euler=_euler(u[2]), lostP99=p99, dropped=u[3], kept=bool(limit is None or p99 <= limit))
+        raw = None
         if r == 0.0:
             g, ins = u[0], u[1]
         else:
             g = _Grid(P, h, lo0, r / c + 3.0)
-            ins = _ball(g, r / c)[0]
+            # A fine sheet probe is reusable only if its radius round-trips through mm exactly.
+            if c == 1 and u is None and r * pitch / pitch == r:
+                raw, dc = _ball(g, r)[::2]
+                ins = raw
+            else:
+                ins = _ball(g, r / c)[0]
             if u is not None:
                 ins = ins | _embed(u[1], u[0].lo, g, False)
             ins = _outer(ins)
         ins, drop = _largest(ins)
         if not ins.any():
             return dict(probe=r * pitch, r=r, euler=None, lostP99=float("inf"), dropped=1.0, kept=False)
-        Fd = (edtjit.distance(ins) - edtjit.distance(~ins)) * h
-        Fd -= np.sign(Fd) * 0.5 * h
+        Fd = _grid_field(ins, h)
         p99 = _lost(Fd, g.lo, h, X, max(r * pitch, h), share)[0]
+        topo = _topology(ins)
+        # Reuse the four transforms only if filling voids and dropping pieces preserved every node.
+        if raw is not None and np.array_equal(raw, ins):
+            last_ball = (r, g, dc, topo, Fd)
         # the transforms place the skin to a node: a candidate within one of the limit is settled on the exact field
-        return dict(probe=r * pitch, r=r, euler=_topology(ins)[1], lostP99=p99, dropped=drop,
+        return dict(probe=r * pitch, r=r, euler=topo[1], lostP99=p99, dropped=drop,
                     kept=bool(limit is None or p99 <= limit + h))
 
     def exact(c, ball=None):
         """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it.
         `ball`: `outer_envelope`'s own (F, lo), taken as it is (the old rule's skin, node for node)."""
+        nonlocal last_ball
         r = c["r"]
         u = union(1) if ball is None else None
         if ball is not None:
@@ -502,7 +525,12 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
                                kept=bool(limit is None or p99 <= limit))
         if r == 0.0:
             F, lo = u[2].copy(), u[0].lo
+        elif last_ball is not None and last_ball[0] == r:
+            lo = last_ball[1].lo
+            F, _ = _project_ball(V, Fa, *last_ball)
+            last_ball = None
         else:
+            last_ball = None
             F, lo = outer_envelope(V, Fa, pitch, r * pitch)[:2]
             if u is not None:
                 gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
@@ -595,6 +623,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         # smallest ball that makes one skin of genus 0: `outer_envelope`'s own search and its field as it
         # is, so a caller that fits the skin regardless gets the skin it got before), for the caller to refuse
         if probe is None:
+            last_ball = None
             F0, l0, _, rep0 = outer_envelope(V, Fa, pitch)
             r0 = rep0["probe"] / pitch
             if not any(abs(c["r"] - r0) < 1e-9 for c in cands):

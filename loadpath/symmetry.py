@@ -237,8 +237,12 @@ class _Ctx:
         return ((Q - tp) * tn).sum(1)
 
 
+def _mad_scale(median):
+    return 1.4826 * median + 1e-9
+
+
 def _scale(d):
-    return 1.4826 * float(np.median(np.abs(d))) + 1e-9
+    return _mad_scale(float(np.median(np.abs(d))))
 
 
 def _k_cov(n):
@@ -385,10 +389,10 @@ def _refine_axis(ctx, pt, a, angles=ROT_ANGLES, iters=5, idx=None):
 
 
 def _axis_stats(ctx, pt, a, idx=None, fine=False):
-    """(scales per angle, mismatch at pi)."""
+    """Scales and mismatch vectors per angle, starting at pi."""
     S = ctx.S if idx is None else ctx.S[idx]
     ds = [ctx.mismatch(_rodrigues(S, pt, a, t), fine) for t in ROT_ANGLES]
-    return [_scale(d) for d in ds], ds[0]
+    return [_scale(d) for d in ds], ds
 
 
 # ------------------------------------------------------------------- test
@@ -445,9 +449,8 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
     tA, pA, okA, rA = _test(max(sc0), [x for _, x in nullA], 1)
     if okA:
         pt, a = _refine_axis(ctx, pt0, a0, idx=ctx.fit)
-        sc, d_pi = _axis_stats(ctx, pt, a, fine=True)
-        rms, cov = _summ(ctx, d_pi, _scale(d_pi))
-        turns = [d_pi] + [ctx.mismatch(_rodrigues(ctx.S, pt, a, t), True) for t in ROT_ANGLES[1:]]
+        sc, turns = _axis_stats(ctx, pt, a, fine=True)
+        rms, cov = _summ(ctx, turns[0], sc[0])
         if rms < MAX_MISMATCH * ctx.L and _turns_agree(ctx, turns):
             passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), turns))
 
@@ -507,6 +510,39 @@ N_BLOCKS = 16        # patches of the block bootstrap; 8 to 128 gave the same sd
 N_BOOT = 100         # block resamples
 
 
+def _boot_scales(points, fields, seed=0):
+    """Exact block bootstrap medians without expanding repeated patches.
+    Sort the absolute residuals once per field. At position i the prefix
+    counts dotted with the block multiplicities give the rank in each
+    resample. Search for both central ranks, including for unequal blocks.
+    Checked against explicit block concatenation with odd and even sizes."""
+    parts = _blocks(points, N_BLOCKS)
+    block = np.empty(len(points), dtype=int)
+    for j, idx in enumerate(parts):
+        block[idx] = j
+    draws = np.random.default_rng(seed).integers(0, len(parts), (N_BOOT, len(parts)))
+    weights = np.zeros((N_BOOT, len(parts)), dtype=np.int32)
+    np.add.at(weights, (np.arange(N_BOOT)[:, None], draws), 1)
+    sizes = weights @ np.array(list(map(len, parts)))
+    ranks = np.stack([(sizes - 1) // 2, sizes // 2], axis=1)
+    boot = np.empty((N_BOOT, len(fields)))
+    for j, field in enumerate(fields):
+        values = np.abs(field)
+        order = np.argsort(values)
+        prefix = np.zeros((len(points), len(parts)), dtype=np.int32)
+        prefix[np.arange(len(points)), block[order]] = 1
+        np.cumsum(prefix, axis=0, out=prefix)
+        lo = np.zeros_like(ranks)
+        hi = np.full_like(ranks, len(points) - 1)
+        while np.any(lo < hi):
+            mid = (lo + hi) // 2
+            count = np.einsum("ijk,ik->ij", prefix[mid], weights)
+            lo, hi = np.where(count <= ranks, mid + 1, lo), np.where(count > ranks, mid, hi)
+        median = values[order[lo]].mean(axis=1)
+        boot[:, j] = _mad_scale(median)
+    return boot
+
+
 def _ln_stat_sd(ctx, fields, seed=0):
     """(ln of the test scale of a candidate, its standard error) from the candidate's mismatch fields at
     ctx.S (a mirror has one, an axis one per rotation angle; the scale is the largest, as in the accept
@@ -514,14 +550,8 @@ def _ln_stat_sd(ctx, fields, seed=0):
     are resampled with replacement, so the spatial correlation of the lump field (a patch is several
     correlation lengths across) is inside the patch and the variance of the scale comes out as it is, not
     as a count of independent samples that has to be guessed from a correlation length."""
-    parts = _blocks(ctx.S, N_BLOCKS)
-    A = [[np.abs(f[i]) for i in parts] for f in fields]
     x0 = np.log(max(_scale(f) for f in fields))
-    rng = np.random.default_rng(seed)
-    out = np.empty(N_BOOT)
-    for r in range(N_BOOT):
-        k = rng.integers(0, len(parts), len(parts))
-        out[r] = np.log(max(_scale(np.concatenate([a[j] for j in k])) for a in A))
+    out = np.log(_boot_scales(ctx.S, fields, seed).max(axis=1))
     return float(x0), float(out.std(ddof=1))
 
 
@@ -536,14 +566,8 @@ def _turns_agree(ctx, fields):
     bootstrap spread of the smaller one (under the null they share it), taking the two as independent
     (conservative). This is the mirror test's footing for a lone axis: the number it has to match is not
     random lines but the axis's own scale at the other turns."""
-    parts = _blocks(ctx.S, N_BLOCKS)
-    A = [[np.abs(f[i]) for i in parts] for f in fields]
     x = np.log([_scale(f) for f in fields])
-    rng = np.random.default_rng(0)
-    boot = np.empty((N_BOOT, len(fields)))
-    for r in range(N_BOOT):
-        k = rng.integers(0, len(parts), len(parts))
-        boot[r] = [np.log(_scale(np.concatenate([a[j] for j in k]))) for a in A]
+    boot = np.log(_boot_scales(ctx.S, fields))
     sd = boot.std(axis=0, ddof=1)
     n_pairs = len(fields) * (len(fields) - 1) // 2
     for i in range(len(fields)):

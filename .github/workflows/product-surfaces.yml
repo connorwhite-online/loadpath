@@ -66,13 +66,16 @@ jobs:
           if [[ "$CASE" == bottle-* ]]; then
             source_args=(--bottle-seed "${CASE#bottle-}")
           fi
+          failed=0
           for revision in baseline candidate; do
             root="$PWD"
             if [[ "$revision" == baseline ]]; then root="$PWD/baseline"; fi
             export PYTHONPATH="$root"
             python -P -c 'import loadpath, os, pathlib; assert pathlib.Path(loadpath.__file__).parent.parent == pathlib.Path(os.environ["PYTHONPATH"])'
-            python -u tools/consumer_product_bench.py "${source_args[@]}" "results/$revision" "${options[@]}"
+            timeout --kill-after=30s 15m python -u tools/consumer_product_bench.py \
+              "${source_args[@]}" "results/$revision" "${options[@]}" || failed=1
           done
+          exit "$failed"
       - name: Report comparable outputs
         shell: bash
         run: |
@@ -84,16 +87,22 @@ jobs:
               if r["status"] != "ok" or not r["valid"] or r["freeEdges"]:
                   return False
               f = r["features"]
+              truth = f["reference"] if f.get("reference", {}).get("watertight") else f["source"]
               return (all(r[k] and r[k].get("pass") for k in ("shapeGate", "quality", "dense"))
                       and f["silhouette"]["ok"] and f["step"]["watertight"]
-                      and all(f["source"][k] is None or f["source"][k] == f["step"][k]
+                      and all(truth[k] is None or truth[k] == f["step"][k]
                               for k in ("components", "genus")))
 
           print("###", os.environ["CASE"])
           a, b = (json.loads(Path(f"results/{v}/summary.json").read_text()) for v in ("baseline", "candidate"))
           for label, r in [("Baseline", a), ("Candidate", b)]:
               print(label, r["status"], round(r["seconds"], 3), "s", "pass" if passed(r) else "unqualified",
-                    r.get("error") or "", r["stages"], r.get("patches"), r["accuracy"], r["shapeGate"], r["features"])
+                    r.get("error") or "", r["stages"], r.get("patches"))
+              if r.get("accuracy"):
+                  print("P99 distances in mm", {k: round(v["p99"], 4) for k, v in r["accuracy"].items()})
+                  print("Dense grade", r["dense"]["class"], "worst silhouette IoU", r["features"]["silhouette"]["iou"])
+                  print("Topology", {k: (v["components"], v["genus"]) for k, v in r["features"].items()
+                                     if k != "silhouette"})
               print()
           if passed(a) and passed(b):
               print("End-to-end speedup", round(a["seconds"] / b["seconds"], 2))

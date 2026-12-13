@@ -157,9 +157,12 @@ def _candidates(points, length, tolerance, measure):
         for curve, _ in _profiles(points, length, shifted=True):
             score = project(curve)
             if _improves(score, baseline):
-                trials.append((score["p99Px"], curve))
                 if score["pass"]:
-                    break
+                    # Try the simplest passing order first. If STEP or
+                    # dense grading vetoes it, resume at the next order.
+                    yield curve, baseline
+                else:
+                    trials.append((score["p99Px"], curve))
         for _, curve in sorted(trials, key=lambda pair: pair[0]):
             yield curve, baseline
     yield original, None

@@ -135,6 +135,19 @@ def test_the_seal_does_not_depend_on_vertex_or_face_order():
     assert np.array_equal(Fa, Fb) and np.array_equal(la, lb) and ra == rb
 
 
+def test_open_sheet_reuses_the_same_ball_for_exact_projection():
+    from unittest.mock import patch
+    from loadpath import envelope
+
+    shell = trimesh.creation.icosphere(subdivisions=2, radius=8.0)
+    v, f = shell.vertices, shell.faces[1:]
+    expected, origin, _, _ = envelope.outer_envelope(v, f, pitch=1., probe=3.)
+    with patch.object(envelope, "_ball", wraps=envelope._ball) as roll:
+        field, lo, _, rep = seal(v, f, pitch=1., probe=3.)
+    assert roll.call_count == 1 and rep["closedParts"] == 0
+    assert np.array_equal(lo, origin) and np.array_equal(field, expected)
+
+
 def test_open_sheets_still_take_the_smallest_ball_that_closes_them():
     sph = trimesh.creation.icosphere(subdivisions=4, radius=30.0)
     c = sph.triangles_center
