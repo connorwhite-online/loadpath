@@ -286,12 +286,11 @@ def close_handles(F, pitch):
     if e0 == 2:
         return F, 0.0, 2
     ins = F < 0
-    pad = int(np.ceil(max(E.LADDER))) + 3
-    insp = np.pad(ins, pad)
-    Dout = edtjit.distance(insp)
     box = np.ones((3, 3, 3), bool)
     for r in E.LADDER:
-        lab, _ = ndimage.label(Dout > r)
+        pad = int(np.ceil(r)) + 3           # room for the ball outside the grid, no more
+        insp = np.pad(ins, pad)
+        lab, _ = ndimage.label(edtjit.distance(insp) > r)
         dc = edtjit.distance(lab == lab[0, 0, 0])
         closed = dc > r + 0.5
         if E._topology(closed) != (1, 2):

@@ -471,7 +471,8 @@ def canonical(mesh):
 
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
-              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None):
+              tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
+              body=False):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. `lines`: marked character lines (`marked_lines`
     forms), held as creases/ridges. `symmetry`: "auto" (found and tested),
@@ -498,7 +499,17 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), tried,
     gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
     the output's distance to the input's own triangles, rms / p99 / max in mm: the gaps the skin bridged
-    count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent)."""
+    count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent).
+    `body`: the input is one fused skin of a body and things attached to it (a generated car with its
+    wheels, roof rack and mirrors; a product with its knobs), and the BODY is what is resurfaced
+    (bodyparts.body: the mesh's solid by winding number, or the seal's skin when it does not bound one;
+    parts thinner than the body that leave it at a re-entrant root come off, the body is closed across
+    each root by the ball that found the part, and its handles are filled). The shape gate, the seal's
+    gate and the deviation are then to the body's share of the source; the parts are reported apart in
+    "parts": [{kind ("revolution": a wheel, a knob; else "part"), lo, hi (bounding box, mm), centre, axis,
+    radius (mm, the ball), share (of the solid's volume), area (of the source's surface)}], and "body":
+    {solid ("winding" | "seal"), parts, partsVolume, partsArea, closing (mm), genus, seconds}. Off by
+    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake)."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -516,8 +527,31 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     def intake(lim):
         """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
         what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
-        m, sealed = source, None
-        if do_seal:
+        m, sealed, bparts = source, None, None
+        if body:
+            from . import bodyparts
+            t = time.time()
+            b = bodyparts.body(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            stage("body", t)
+            m, brep, bparts = b["mesh"], b["report"], b
+            srep = brep.get("seal") or {}
+            ball = max(float(brep["closing"] or 0.0), float(srep.get("probe") or 0.0))
+            sealed = dict(probe=round(ball, 3), closed=True, kept=bool(brep["kept"]), genus=brep["genus"],
+                          parts=int(srep.get("parts", 1)), closedParts=int(srep.get("closedParts", 0)), seconds=stages["body"],
+                          pitch=round(b["pitch"], 4), faces=int(len(m.faces)), buried=round(float(srep.get("buried", 0.0)), 3),
+                          reach=round(max(ball, b["pitch"]), 4), dropped=round(float(srep.get("dropped", 0.0)), 4),
+                          limit=round(float(lim), 4), solid=brep["solid"],
+                          tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                 for c in srep.get("tried", [])])
+            bfound["body"] = dict(solid=brep["solid"], parts=brep["parts"], partsVolume=round(brep["partsVolume"], 4),
+                                 partsArea=round(brep["partsArea"], 4), closing=brep["closing"], genus=brep["genus"],
+                                 seconds=stages["body"])
+            bfound["parts"] = [dict(kind=p["kind"], lo=np.round(p["lo"], 2).tolist(), hi=np.round(p["hi"], 2).tolist(),
+                                   centre=np.round(p["centre"], 2).tolist(), axis=np.round(p["axis"], 4).tolist(),
+                                   radius=round(p["radius"], 3), share=round(p["share"], 5), area=round(p["area"], 5))
+                              for p in sorted(b["parts"], key=lambda p: -p["share"])]
+        elif do_seal:
             from .envelope import seal_mesh
             t = time.time()
             m, srep = seal_mesh(source.vertices, source.faces, pitch=seal_pitch, limit=lim, progress=progress)
@@ -547,6 +581,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
             t = time.time()
             samples["X"], samples["buried"] = source_samples(source, m, sealed["reach"])
+            if bparts is not None:
+                # the body's share of the source: a wheel's samples are not the body's to carry
+                own = bodyparts.assign(samples["X"], bparts["labels"], bparts["lo"], bparts["pitch"]) < 0
+                samples["X"] = samples["X"][own]
             g_ = 1
             for s_ in syms:
                 g_ *= 8 if s_.kind == "axis" else 2
@@ -565,7 +603,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # own bound it takes the 6.2 mm ball to genus 0 as before this rule, 52 faces, Class A, 1.28 mm RMS from
     # the source in 74 s; at the floor a 0.77 mm ball, genus 4, 148 faces, 0.94 mm in 75 s. The floor keeps
     # more of the source, and the run does not seal twice.
-    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0] if do_seal else None
+    lim = shape_limit() * subd.pick_tolerance(noise=subd.noise(source))[0] if do_seal or body else None
+    bfound = {}
     mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
     if sealed is not None and not g0["pass"] and seal is not True:
         raise SealLost(sealed)
@@ -721,6 +760,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "deviation": {k: round(v, 4) for k, v in dev.items()}, "shapeGate": gate, "quality": quality,
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
+        "body": bfound.get("body"), "parts": bfound.get("parts"),
     }
 
 
@@ -753,10 +793,10 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
     from .exterior import load_exterior
 
     try:
-        ext = load_exterior(source, size=size, scale=scale, up=up, wrap="never" if seal is not False else "auto")
+        ext = load_exterior(source, size=size, scale=scale, up=up, wrap="never" if seal is not False or kw.get("body") else "auto")
         mesh = ext.mesh if hasattr(ext, "mesh") else ext
     except ValueError as exc:
-        if seal is False or "not one clean closed body" not in str(exc):
+        if (seal is False and not kw.get("body")) or "not one clean closed body" not in str(exc):
             raise
         mesh = _raw_mesh(source, size, scale, up)
     if isinstance(lines, (str, os.PathLike)):
