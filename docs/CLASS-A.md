@@ -765,6 +765,65 @@ at the wheel arches and lower bumpers, and the polygonal cuts remain
 visible in places. The area fraction refers to the selected paint and
 glass. The STEP contains open faces.
 
+### Smaller trims and source normal agreement
+
+A short return can meet the height budget while its normal turns sharply
+away from the fitted surface. To measure this on the same GLB, use the
+following settings. Omit `--max-normal-deg 10` to prioritise area.
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --detail-areas 25000 10000 4000 --max-normal-deg 10 --repeats 3
+python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --spline-normals
+python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --normal-error
+```
+
+Each entry in `detail_areas` sets a smaller minimum area in squared input
+units. After the 100,000 mm² pass, exclude every triangle touching a
+previously used vertex, including welded texture copies. Refit the
+remaining sheets at each level. Without the angle limit, this preserved
+all 34 original trims, their triangle IDs and error measurements.
+
+`max_normal_deg` compares the actual facet normal with the analytical
+spline normal at the projected triangle centre. Cut away samples beyond
+the limit and point contacts in the new rim. Refit the largest remaining
+connected sheet until every centre passes or the candidate fails. Check
+the limit again after refinement and STEP readback. The normal samples
+guide selection and therefore depend on the chosen trims. A coarse
+source tessellation can disagree with an accurate curved surface.
+
+| 2 mm vertex cap | Paint and glass | Centres | Position RMS / peak (mm) | Normal RMS / peak (°) | Passed comb at grid 143 |
+|---|---:|---:|---:|---:|---:|
+| Wraps | 70.12% | 52,372 | 0.475 / 2.024 | 1.709 / 62.944 | 33 / 34 |
+| With details | 90.08% | 118,083 | 0.459 / 2.024 | 2.336 / 62.944 | 170 / 173 |
+| Details and 10° limit | 88.78% | 100,723 | 0.447 / 1.964 | 1.590 / 9.999 | 163 / 163 |
+
+Each open face passed the standard A+ check individually. The last
+column repeats the curvature check on each reopened face at twice the
+interval density of grid 72. Both directions must have measurable
+sections, without a singularity or excess turns. The three detail faces
+that failed this additional check were 6, 66 and 87 (zero-based).
+The original mesh still separates some panels. Neither angle nor
+distance at the centres establishes a continuous bound or grades a join.
+
+On just the 93,967 triangles common to the two detail runs, area-weighted
+normal RMS fell from 1.708° to 1.556° and position RMS from 0.458 to
+0.447 mm. The position peak on that subset rose from 1.956 to 1.964 mm.
+`normal-error.json` includes the area in each fixed angular band,
+including hidden triangles. The images use thresholds of 0.5°, 1°, 2°
+and 5°. The separate `normals.json` from `--spline-normals` measures
+normal interpolation error on the fitted surface.
+
+The examples above use the default peak backoff. With
+`--peak-method project`, the scattered fit enforces individual height
+constraints in the fairing metric. Holding the original 34 cuts and
+pole counts fixed, the 12 fits limited by the 2 mm cap had a median
+32% reduction in squared third-derivative energy and 23% lower
+`cvEnergy` at grid 72. The other 22 nets stayed identical. Summed median
+fit time across the 34 cuts increased from 166 to 179 ms over seven
+warm trials, excluding selection, trimming and STEP. A fresh search can select
+different cuts.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
