@@ -126,6 +126,63 @@ panels went from 58% to 71% (`/tmp/seal-products/chk.py CarConcept`). `seal` run
 first as well and the fine grid only on rungs the scan does not rule out; past a probe that kept the source the
 first rung that loses it ends the search.
 
+## Body and parts: `--body` (2026-12-13)
+
+A generated vehicle is ONE fused skin: the owner's Tripo SUV is 1.48M triangles in one body with 2 open and 2
+tripled edges (Euler -77), wheels, a spare wheel, a roof rack and mirrors melted on. `envelope.parts` does not
+call that closed, so the seal rolled a ball round it: the ball webs the rack to the roof and fills the arches
+(forced with `--seal`: 1.75 mm RMS, the shape gate fails at 7.7 mm p99), and the default refuses it.
+`loadpath resurface --body` (`resurface(body=True)`, `bodyparts.py`) resurfaces the body alone:
+
+- The solid, with no ball. The mesh's generalized winding number is 0 or 1 at every node beside its surface
+  (0 ambiguous of 991k), so the solid is read off it directly (`bodyparts.solid`: the source's p99 0.29 mm off
+  it at a 1.67 mm pitch; 10 s for the seal's 47). A mesh that does not bound a solid this way (the concept
+  car's open panels: 21% of the nodes ambiguous, p99 1.05 mm for a 0.67 limit) falls back to `envelope.seal`.
+- Parts. A ball rolled INSIDE the solid (an opening) does not fit a rail, a mirror or a wheel's hub. What it
+  misses is a part when (1) it stands further off the opening than the ball's radius, (2) the same thing is
+  removed by a ball twice as large (volume growth under 2 x per octave: an edge's rounding grows 4 x), and (3)
+  it leaves the body at a re-entrant root (the field's Laplacian on the rim under -1 / r at the median).
+  Radii run from 1.5 pitches by sqrt 2; no size is given by hand. The plain volume removed against radius (the
+  granulometry) has no usable plateau on the truck: it creeps 3% a rung from edge rounding, which is why the
+  test is per piece and not one radius.
+- The body is closed across each root by the ball that found the part, and its remaining handles are filled by
+  the smallest outside ball that makes it genus 0, only where filling changes the topology.
+- The shape gate, the seal's gate and the deviation are to the body's share of the source; the parts are in the
+  JSON's `parts` (kind, bounding box, centre, axis, the ball, share of the volume and of the surface) and
+  `body`.
+
+Measured on the truck, `python -I -m loadpath resurface truck.glb --size 500 --body --out x.step`, 4 cores
+shared with another agent's runs (seconds read high); the baseline is the same commit with `--seal`:
+
+| | intake | parts | skin to source p99 | faces | result to skin RMS / p99 | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|---|---|
+| `--seal` (one ball-sealed skin of all of it) | 47 s | - | not kept (auto refuses: best ball 3.3 mm, genus 31, 2.9) | 214 | 1.75 / 7.9 | FAIL 7.7 mm, 49 x | wiggle 61, kink 4 | 165 |
+| `--body` | 23 s | 8 | 0.53 (4.4 x noise): kept | 220 | 1.11 / 3.72 | FAIL 5.76 mm, 48 x | wiggle 43, kink 357, G1 93 | 137 |
+
+Parts found: four wheels (1.83-1.88% of the volume and 5.7-6.1% of the surface each, kind "revolution", found
+by a 5.0 and a 7.1 mm ball), the roof rack (0.51%, 5.6% of the surface, 2.5 mm), two mirrors (3.5 mm) and one
+speck: 8.0% of the volume, 30.1% of the surface. The body is genus 0 after a 3.3 mm ball fills three handles
+(740 nodes changed). Stages of the 137 s (the two cage routes together): body 23, symmetry 4, lines 16, families 8, cage 20, fit 7,
+patches 33, gates 6.
+
+What that says. The separation works and the body's skin keeps its shape by the gate (0.155 mm RMS). The fit
+does not yet: the box cage stops at 112 quads 3.3 mm from the form (14.6 mm p99), the quad_cage route gives
+512 quads at 5.76 mm p99 with kinks at 357 edges, so the run still exits 3 and takes over two minutes. The
+zebra (`tripo/truck/out/truck-body-zebra.png` beside `truck-baseline-zebra.png`) shows a roof, a bonnet and a
+screen with broad stripes where the baseline has none, and the lower body still wobbles. The arches are open
+concavities with the suspension lugs left in them (rejected as parts: no crease at their roots).
+
+Not there:
+- The spare wheel is flat on the tailgate with a root as broad as itself: it stays on the body.
+- Closing the arches. Filling each wheel's pocket with a ball the wheel's own diameter (a local closing, taken
+  where it touches the part) was tried: the four pockets and the whole underside come out as ONE piece (7.6% of
+  the solid), the fill hangs on the suspension lugs below the sill, and the rack's ball leaves blotches on the
+  roof. Not shipped.
+- "revolution" is read from ring fill about the part's own axis against the share of its nodes under the
+  surface: the wheels score 0.90-0.91 and the rack 0.04, but a compact blob passes too (the mirrors, 0.65).
+- On a mesh with no parts the option only costs its time (concept car panels: the seal's own skin, 0 parts,
+  6 s more; the default path there is unchanged, still refused at the 5.8 mm ball, p99 5.09).
+
 ## Generated GLBs and the shape gate (2026-12-12)
 
 Vizcom ran `resurface` on the bench forms (seed 0, typical and rough), on a 1:25 car form (177 mm: a rounded

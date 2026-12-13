@@ -27,11 +27,17 @@ the detail at r is the residue within reach (r) of a point of it that
 stands more than r off the opening, and a connected piece of detail is a
 PART when the detail an octave up (2 r) that overlaps it has less than
 twice its volume: growth exponent under 1, between a part's 0 and a
-sliver's 2. No size is given by hand; a part is taken at the smallest
-ball that finds it (which takes least of the body with it), and the
-body's own limbs (a hood off a cabin) are not parts because no ball twice
-as large still fits the rest (the ladder ends where the octave above
-leaves no core).
+sliver's 2. And a part leaves the body at a re-entrant root: on most of
+the rim where it meets the body the skin turns inward more sharply than
+the ball that found it (the field's Laplacian under -1 / r). A fender
+skirt over a wheel arch is thin and stable too, but it carries the body's
+own surface on with no crease, and stays (measured on the SUV: wheels and
+mirrors -1.0 to -1.7 per node at the median of the rim, the rear fender
+skirts and the suspension lugs -0.01 to -0.02, bound -0.06 to -0.33).
+No size is given by hand; a part is taken at the smallest ball that finds
+it (which takes least of the body with it), the larger balls then read
+the solid without it, and the ladder ends where the octave above leaves
+no core, so the body's own limbs (a hood off a cabin) are never tested.
 
 Where a part came off, the body is closed by the ball's own surface (the
 opening at that r): the least that can be said of what was behind it.
@@ -39,12 +45,14 @@ Everywhere else the field is the solid's, untouched.
 
 Assumed: the solid is one piece and the body is its thickest piece. A
 part thicker than the body's own walls joined by a broad root (a fender
-flare, a bumper) is body. Checked against (tests/test_bodyparts.py): a
+flare, a bumper, a spare wheel flat on a tailgate) is body. Under 3
+pitches of ball the root cannot be read on the grid and stability alone
+decides. Checked against (tests/test_bodyparts.py): a
 box with a rack of thin rails on posts and four wheel cylinders on hubs
 in arches gives the rack and the four wheels as parts and the box back
 within a pitch away from the roots; a plain rounded box and a box with a
 thick limb (an L) give no parts. Measured on a real Tripo SUV (1.48M
-triangles, 500 mm): docs/RESURFACE.md.
+triangles, 500 mm): docs/RESURFACE.md, "Body and parts".
 """
 import numpy as np
 
@@ -259,8 +267,7 @@ def solid(vertices, faces, pitch=None, n=30000, share=0.01):
     inside = _largest(inside)
     F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
     F -= np.sign(F) * 0.5 * pitch
-    box = np.ones((5, 5, 5), bool)
-    edge = ndimage.binary_dilation(inside, box) & ~ndimage.binary_erosion(inside, box)
+    edge = np.abs(F) < 2.5 * pitch           # within two nodes of a change of side, by the transform
     e = edge[near[:, 0], near[:, 1], near[:, 2]]
     q = near[e]
     d = np.sqrt(igl.point_mesh_squared_distance(q * pitch + g.lo, V, Fa)[0])
