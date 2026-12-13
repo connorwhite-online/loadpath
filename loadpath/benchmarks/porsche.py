@@ -181,7 +181,7 @@ def _join_sheet(pairs, results, path):
     """
     import matplotlib.pyplot as plt
     from ..raster import Camera
-    from ..surfacequality import zebra_surface
+    from ..surfacequality import zebra_surfaces
 
     labels = ("Cubic G2", "Cubic C3", "Quintic C3")
     colors = ("#bc521a", "#536bae", "#067568")
@@ -194,9 +194,8 @@ def _join_sheet(pairs, results, path):
         ax.set_facecolor("white")
         ax.axvline(0, color="#9daab4", lw=1, ls=":")
         for col, (mode, pair) in enumerate(modes.items()):
-            left, right = [zebra_surface(s, cam, stripes=64, axis=[1, .35, 0]) for s in pair]
             tile = axes[row, col]
-            tile.imshow(np.minimum(left, right))
+            tile.imshow(zebra_surfaces(pair, cam, stripes=64, axis=[1, .35, 0]))
             tile.set_axis_off()
             r = results[name][mode]
             tile.set_title(f"{name.replace('_', ' ').title()}    /    {r['grade']}    /    "

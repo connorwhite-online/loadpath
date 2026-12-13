@@ -8,6 +8,67 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from loadpath import surfacecheck as S                 # noqa: E402
+from loadpath import surfacequality as Q               # noqa: E402
+from loadpath.raster import Camera                     # noqa: E402
+from loadpath.surfacing import Surface                 # noqa: E402
+
+
+class _Panel(Surface):
+    def _build(self):
+        # Rendering uses the spline basis directly. Keep this test group
+        # independent of the optional OpenCascade copy of the surface.
+        return None
+
+
+def test_zebra_quadratic_split_across_the_reflections():
+    def parabola(a, b):
+        return _Panel([[[x, a, .2*a*a], [x, (a+b)/2, .2*a*b], [x, b, .2*b*b]]
+                       for x in (-1., 1.)], 1, 2)
+
+    cam = Camera(direction="top", width=81, height=81, ortho=81 / 40)
+    whole = Q.zebra_surface(parabola(-1., 1.), cam, n=(5, 17))
+    split = Q.zebra_surfaces([parabola(-1., 0.), parabola(0., 1.)], cam, n=(5, 9))
+    assert np.all(split < 255)
+    np.testing.assert_allclose(split, whole, atol=1)
+
+
+def test_zebra_crease_has_two_one_sided_reflections():
+    # z = .04 |y|, with the two sides either separate or joined at a
+    # C0 knot. No pixel centre is exactly on the fold.
+    cam = Camera(direction="top", width=80, height=80, ortho=2.)
+    poles = np.array([[[x, y, .04 * abs(y)] for y in (-1., 0., 1.)] for x in (-1., 1.)])
+    split = [_Panel(poles[:, i:i+2], 1, 1) for i in (0, 1)]
+    fold = _Panel(poles, 1, 1, vknots=[0., 0., .73, 1., 1.])
+    for surfaces in (split, [fold]):
+        image = Q.zebra_surfaces(surfaces, cam, n=(2, 2))
+        assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
+
+
+def test_zebra_catches_a_ripple_between_uniform_samples():
+    # One quadratic basis function is nonzero only between .46 and .54.
+    knots = np.array([0, 0, 0, .46, .49, .51, .54, 1, 1, 1])
+    y = (knots[1:-2] + knots[2:-1]) / 2 - .5
+    poles = [[[x, t, .001 if i == 3 else 0.] for i, t in enumerate(y)] for x in (-.5, .5)]
+    panel = _Panel(poles, 1, 2, vknots=knots)
+    cam = Camera(direction="top", width=101, height=101, ortho=1.01)
+    image = Q.zebra_surface(panel, cam, n=(2, 4))
+    assert image[49, 50, 0] > 238 and image[51, 50, 0] < 41
+
+
+def test_zebra_occlusion_uses_depth_in_either_order():
+    def plane(r, h, slope):
+        return _Panel([[[x, y, h + slope * y] for y in (-r, r)] for x in (-r, r)], 1, 1)
+
+    cam = Camera(position=(0, 0, 3), direction="top", width=81, height=81, fov=40)
+    front, rear = plane(.4, 1., -.04), plane(2., 0., .04)
+    near = Q.zebra_surface(front, cam, n=(2, 2))
+    far = Q.zebra_surface(rear, cam, n=(2, 2))
+    assert near[40, 40, 0] > 238 and far[40, 40, 0] < 41
+    expected = np.where(near < 255, near, far)
+    for pair in ([front, rear], [rear, front]):
+        assert np.array_equal(Q.zebra_surfaces(iter(pair), cam, n=(2, 2)), expected)
+    with np.testing.assert_raises_regex(ValueError, "at least one surface"):
+        Q.zebra_surfaces([], cam)
 
 
 def _pebble():

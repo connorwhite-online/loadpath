@@ -22,12 +22,14 @@ catch a phantom ridge or a lump before anyone looks:
   lumps, dips and phantom ridges a blend leaves). Each is a cluster with
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
-- `zebra_surface` on a spline, `zebra_image` / `curvature_image` and
-  `quality_sheet` on a mesh: the pictures a
-  designer would ask for, from any camera (raster.Camera). Perspective
-  reflections checked against a flat mirror in tests/test_surfacing.py.
+- `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
+  `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
+  any camera (raster.Camera). Reflections checked on a flat mirror, a
+  crease and overlapping panels.
 """
 from __future__ import annotations
+
+from functools import lru_cache
 
 import numpy as np
 
@@ -614,30 +616,60 @@ def _pixel_interp(mesh, r, X):
     cam = r["camera"]
     owner = r["owner"]
     m = owner >= 0
-    j, i = np.nonzero(m)
-    t = owner[m]
-    F = np.asarray(mesh.faces)[t]
-    V = np.asarray(mesh.vertices, float)
-    S = cam.project(V)
-    a, b, c = S[F[:, 0], :2], S[F[:, 1], :2], S[F[:, 2], :2]
-    px = np.column_stack([i + 0.5, j + 0.5])
-    v0, v1, v2 = b - a, c - a, px - a
-    den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
-    den = np.where(np.abs(den) < 1e-12, 1e-12, den)
-    wb = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
-    wc = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
-    wa = 1.0 - wb - wc
-    W = np.clip(np.column_stack([wa, wb, wc]), 0, 1)
-    if cam.perspective:
-        # Recover barycentric weights in the surface plane from screen space.
-        W /= S[F, 2]
-    W /= W.sum(1, keepdims=True)
-    X = np.asarray(X, float)
-    values = X if X.ndim == 2 else X[:, None]
-    vals = (W[:, :, None] * values[F]).sum(1)
-    out = np.full(m.shape + (vals.shape[1],), np.nan)
+    vals = _pixel_values(cam.project(mesh.vertices), np.asarray(mesh.faces), owner, X, cam.perspective)
+    out = np.full(m.shape + vals.shape[1:], np.nan)
     out[m] = vals
-    return out if X.ndim == 2 else out[..., 0]
+    return out
+
+
+@lru_cache(maxsize=1)
+def _pixel_kernel():
+    # Keep numba off the import path for non-rendering quality checks.
+    from .raster import njit
+
+    @njit(cache=True)
+    def interpolate(S, F, owner, X, perspective):
+        """Interpolate only visible samples. Avoid a pixels × corners ×
+        components array for a large inspection image."""
+        out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
+        k = 0
+        for j in range(owner.shape[0]):
+            for i in range(owner.shape[1]):
+                t = owner[j, i]
+                if t < 0:
+                    continue
+                a, b, c = F[t]
+                # Same determinant as raster._raster, which has already
+                # rejected degenerate triangles.
+                x, y, z = S[c]
+                ax, ay = S[a, 0] - x, S[a, 1] - y
+                bx, by = S[b, 0] - x, S[b, 1] - y
+                px, py = i + .5 - x, j + .5 - y
+                det = ax * by - bx * ay
+                wa = (px * by - py * bx) / det
+                wb = (ax * py - ay * px) / det
+                wc = 1. - wa - wb
+                wa, wb, wc = max(wa, 0.), max(wb, 0.), max(wc, 0.)
+                if perspective:
+                    # Recover weights in the surface plane from screen space.
+                    wa, wb, wc = wa / S[a, 2], wb / S[b, 2], wc / z
+                scale = wa + wb + wc
+                wa, wb, wc = wa / scale, wb / scale, wc / scale
+                for d in range(X.shape[1]):
+                    out[k, d] = wa * X[a, d] + wb * X[b, d] + wc * X[c, d]
+                k += 1
+        return out
+
+    return interpolate
+
+
+def _pixel_values(S, F, owner, X, perspective):
+    X = np.asarray(X, float)
+    if X.ndim not in (1, 2) or len(X) != len(S):
+        raise ValueError("expected one value per vertex")
+    values = X if X.ndim == 2 else X[:, None]
+    vals = _pixel_kernel()(S, F, owner, values, perspective)
+    return vals if X.ndim == 2 else vals[:, 0]
 
 
 def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255)):
@@ -646,21 +678,68 @@ def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), backgrou
     smoothing. This keeps the edge of a curved panel from looking flat
     where facet normals would have neighbours on only one side. Checked
     against a quadratic panel in tests/test_surfacing.py."""
-    import trimesh
-    nu, nv = n
-    if min(nu, nv) < 2:
+    return zebra_surfaces([surface], camera, stripes, axis, n, background)
+
+
+def _zebra_axis(surface, axis, count):
+    """Position and derivative parameters. Duplicate C0 knot lines so
+    triangles on the two sides use different limiting normals."""
+    t = np.linspace(0, 1, count)
+    knots, degree, periodic = surface._axis(axis)
+    k, mult = np.unique(knots[(knots >= 0) & (knots <= 1)], return_counts=True)
+    crease = k[(mult == degree) & (k > 0) & (k < 1)]
+    # A nonuniform span can fit entirely between two grid samples.
+    lo, hi = k[:-1], k[1:]
+    missed = np.searchsorted(t, lo, "right") == np.searchsorted(t, hi)
+    if missed.any() or crease.size:
+        t = np.unique(np.r_[t, crease, lo[missed], hi[missed], (lo[missed] + hi[missed]) / 2])
+    if crease.size:
+        t = np.insert(t, np.searchsorted(t, crease), crease)
+    d = t.copy()
+    left = np.searchsorted(t, crease)
+    d[left] = np.nextafter(crease, 0.)
+    if periodic and degree == 1:
+        d[-1] = np.nextafter(1., 0.)
+    return t, d
+
+
+def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255)):
+    """Reflect strip lights on a flat iterable of untrimmed Surface patches.
+    A shared depth buffer selects the visible patch at each pixel. Each
+    side of a seam keeps its analytic normals, including at sharp folds.
+    Aligned edges with matching knot vectors use the same tessellation.
+    Each patch starts at n=(nu, nv) samples with extra probes in missed
+    knot spans. Checked on overlapping panels and a split quadratic."""
+    from .raster import _raster
+    if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
-    u, v = np.linspace(0, 1, nu), np.linspace(0, 1, nv)
-    points = surface(u, v)
-    normals = np.cross(surface.derivative(u, v, du=1), surface.derivative(u, v, dv=1))
-    lengths = np.linalg.norm(normals, axis=-1, keepdims=True)
-    if not np.all(lengths > 0):
-        raise ValueError("undefined surface normal on the zebra grid")
-    i = np.arange(nu * nv).reshape(nu, nv)[:-1, :-1].reshape(-1, 1)
-    faces = np.vstack([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
-    mesh = trimesh.Trimesh(points.reshape(-1, 3), faces, process=False,
-                           vertex_normals=(normals / lengths).reshape(-1, 3))
-    return zebra_image(mesh, camera, stripes, axis, smooth=0, background=background)
+    points, normals, faces = [], [], []
+    offset = 0
+    for surface in surfaces:
+        u, a = _zebra_axis(surface, "u", n[0])
+        v, b = _zebra_axis(surface, "v", n[1])
+        points.append(surface(u, v).reshape(-1, 3))
+        N = np.cross(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)).reshape(-1, 3)
+        lengths = np.linalg.norm(N, axis=1, keepdims=True)
+        if not np.all(np.isfinite(lengths) & (lengths > 0)):
+            raise ValueError("undefined surface normal on the zebra grid")
+        normals.append(N / lengths)
+        nv = len(v)
+        i = np.arange(len(u) * nv).reshape(len(u), nv)[:-1, :-1].reshape(-1, 1) + offset
+        faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
+        offset += len(u) * nv
+    if not points:
+        raise ValueError("zebra needs at least one surface")
+    # Project once per vertex. The generic mesh renderer would compute
+    # face normals, then discard them in favour of the spline normals.
+    S = camera.project(np.concatenate(points))
+    F = np.concatenate(faces)
+    depth = np.full((camera.height, camera.width), np.inf)
+    owner = np.full(depth.shape, -1, np.int64)
+    _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective)
+    mask = owner >= 0
+    values = _pixel_values(S, F, owner, np.concatenate(normals), camera.perspective)
+    return _zebra_pixels(values, mask, camera, stripes, axis, background)
 
 
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255)):
@@ -676,7 +755,10 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
         A, _ = _adjacency(mesh)
         N = _smooth(A, N, smooth)
     m = r["mask"]
-    n = _pixel_interp(mesh, r, N)[m]
+    return _zebra_pixels(_pixel_interp(mesh, r, N)[m], m, camera, stripes, axis, background)
+
+
+def _zebra_pixels(n, m, camera, stripes, axis, background):
     n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
     if camera.perspective:

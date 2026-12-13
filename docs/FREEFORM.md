@@ -140,6 +140,11 @@ file I/O, sampling and rendering.
 The zebra renders use `surfacequality.zebra_surface(surface, camera)`.
 It computes normals from the surface derivatives at the tessellation
 vertices, then interpolates them for the reflection calculation.
+For multiple patches use `surfacequality.zebra_surfaces(patches, camera)`
+with a flat list of regular untrimmed surfaces. A shared depth buffer
+resolves overlapping patches. Normals on opposite sides of a seam or
+sharp knot stay independent. Use matching edge knots and sampling to
+avoid cracks in the tessellation.
 
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
