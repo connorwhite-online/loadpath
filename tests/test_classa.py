@@ -148,6 +148,39 @@ def test_a_trimmed_face_is_graded_on_what_it_keeps():
     assert C._longest_run(np.array([1, 0, 1, 1, 1, 0, 1, 1], bool)) == slice(2, 5)
 
 
+def _tube(section, phase=0.0, n=64, length=30.0):
+    """A periodic bicubic tube along z, its poles round section(theta) -> (k, 2), the seam at theta = phase."""
+    th = phase + np.linspace(0, 2 * np.pi, n, endpoint=False)
+    P = np.array([[[x, y, z] for z in np.linspace(0, length, 4)] for x, y in section(th)])
+    return SU.Surface(P, uperiodic=True).face()
+
+
+def _ellipse(a, b, bump=0.0, lobes=0):
+    return lambda t: np.column_stack([a * np.cos(t), b * np.sin(t)]) * (1.0 + bump * np.sin(lobes * t))[:, None]
+
+
+def test_a_closed_section_is_allowed_the_four_extrema_closure_forces():
+    """A closed curve that is not a circle has four curvature extrema (four-vertex theorem): a 2:1
+    elliptic tube passes wherever its seam is, as a circular one does; a ripple of six lobes, 2 % of
+    the radius, round the same ellipse adds pairs of extrema and fails."""
+    for ph in (0.0, np.pi / 4):                            # seam on the sharpest point, and between extrema
+        m = C.face_metrics(_tube(_ellipse(12, 6), ph))[0]
+        assert m["closed"] and m["extrema"] == 4 and m["extremaLimit"] == 4 and not m["wiggle"], m
+    c = C.face_metrics(_tube(_ellipse(10, 10)))[0]
+    assert c["extrema"] == 0 and not c["wiggle"], c
+    rip = _tube(_ellipse(12, 6, 0.02, 6))
+    r = C.face_metrics(rip, 24)[0]                          # 23 samples round: six lobes resolved
+    assert r["closed"] and r["extrema"] >= 6 and r["wiggle"], r
+    assert C.check(_tube(_ellipse(12, 6)))["pass"]
+    w = C.check(rip, grid=24)["worst"]["wiggle"]
+    assert w["value"] >= 6 and w["limit"] == 4 and w["closed"], w
+    # a closed iso-curve with a cut-out is the stretch left, read across the seam
+    idx, loop = C._stretch(np.array([1, 1, 0, 1, 1, 1, 1], bool), True)
+    assert idx.tolist() == [3, 4, 5, 0, 1] and not loop
+    idx, loop = C._stretch(np.ones(7, bool), True)
+    assert idx.tolist() == [0, 1, 2, 3, 4, 5] and loop
+
+
 def test_g3_matches_a_numeric_plane_section():
     rng = np.random.default_rng(3)
     P = np.array([[[i / 3, j / 3, 0.3 * rng.normal()] for j in range(4)] for i in range(4)])
@@ -225,7 +258,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_a_trimmed_face_is_graded_on_what_it_keeps,
-         test_g3_matches_a_numeric_plane_section,
+         test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases]
 
 if __name__ == "__main__":
