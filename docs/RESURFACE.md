@@ -590,6 +590,17 @@ A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers
   - The skin is checked again after the demotions, and the whole car's gate is over the skin as classified, so a dropped panel is lost area, not left out.
   - A failing reach check's `why` also says how far the panel's own edge lies off the surface at the edge's parameters: a surface that misses its rim, or a loop off the panel.
   - Main's panel fitting (`surfacing.fit_panel`, `fit_scattered_panel`, `trim_panel`; tools/porsche_panels.py) fits a height over a panel's principal plane, on a grid or a rectangle inside a panel. Panel mode fits over each sheet's chart (wrapped pieces, theme sets across gaps) and trims at shut lines, so it keeps its fit and takes `max_deviation` as its cap.
+
+A public car in CI (2026-12-13, faee330): `.github/workflows/panels-car.yml` runs `--panels` on the PlayCanvas Carrera 4S, the GLB main's tools/porsche_panels.py pins (sha256 checked), whole, at `--scale 1000` (metres; 4.38 m long). `loadpath/benchmarks/panels_car.py` prints the table and fails on a face over 2× its panel or a skin share under 0.85. The run exits 3 in 41 s with 5 faces, shape gate p99 824.2 mm. The body never reaches the fit:
+- Its paint (seven "paint" primitives) lies under a clear coat, boot.011 (BLEND, alpha 0.46, 212 pieces). The coat is glass, and as an occluder it leaves the paint `recessed` or `hidden`. The skin check counts neither, so the lost body does not lower its share.
+- The largest panel is Plane_0, a four-vertex shadow quad under the car: 4.6 × 6.8 m, 13.96 m², longer than the car. Its material is BLEND with its alpha in a texture, and `_transparent` reads only the factor's alpha (1.0). The quad makes the share 0.895 and the check pass.
+- With the coat and the quad taken out (a scratch run, not the eval) the paint is seen: 0.857 of the seen sheets' seen area, which sets the 0.85 bound. The run is refused at a share of 0.33: boot.008_0.6 (3.62 m²) and four other body pieces are `nonmanifold` for 2 edges on three faces and 4-5 turned edges each. The coat in the paint's place gives 0.41 the same way.
+
+The Mission X's failures on the 911:
+- A face far over its panel's area (215× before 2d18118): no. The worst kept face is 1.011× (boot.009_0.6); bumper_front.009_0.1's face, held to its loop, was 4.8× and the check dropped it.
+- A fit far off a plain disk panel's own edge (455 mm): yes. 234.1 mm on bumper_front.009_0.1 (8204 mm², one loop) and 108.3 mm on underbody_0.0, both now `unmeshable`.
+- A self-crossing loop on a wrapped body piece: not reached; no body piece is fitted.
+- Little skin kept (3%): yes, none of the body, but the check reads 0.895 (above). Until the quad and the coat are read for what they are, the share is the quad's and clears the bound; the job fails on the run's exit (the shape gate), not on the share.
 Not there:
 - Fused meshes with no groove that closes off a sheet (a box; a skin whose shut lines are only drawn) are refused (exit 2). One with grooves is cut first: below.
 - Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
