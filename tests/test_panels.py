@@ -1,6 +1,7 @@
 """Panel mode of `loadpath resurface` (panels.py) on the code-generated panel car (benchmarks/panelcar.py):
-the panels sit on the known theme a gap apart; the pieces are told apart by measurement; every shut line is
-found at its width; the CLI writes one open shell per panel with the highlights continuous across every gap,
+the panels sit on the known theme a gap apart; the pieces are told apart by measurement (the rims by turning
+onto themselves, the calipers by lying inside a tyre's cylinder, the badge and trim bits by lying on the skin,
+though each is a seen sheet a chart lays flat); every shut line is found at its width; the CLI writes one open shell per panel with the highlights continuous across every gap,
 the parts beside it, and a fused closed body is refused. A piece that is not one sheet (the hood vent's
 louvres on their plate: what crashed LSCM on a real car) or that no chart lays flat is passed through as a
 part with the reason, and the run goes on. The coarse car (40 mm marching pitch) is read at a
@@ -35,14 +36,28 @@ def test_pieces_are_told_apart_and_the_shut_lines_found():
         pieces, _ = pn.read_pieces(_car(tmp))
     pn.classify(pieces)
     kind = {p.name: p.kind for p in pieces}
-    # the vent's node is three sheets joined at edges only: the plate with its louvres, the corner fin, the cover;
     # the roof's node is two pieces that meet at a seam sharing no edge
-    want = [n for n in pc.PANELS if n != "roof"] + ["roof.0", "roof.1", "hood_vent.1", "hood_vent.2"]
+    want = [n for n in pc.PANELS if n != "roof"] + ["roof.0", "roof.1"]
     assert sorted(n for n, k in kind.items() if k == "panel") == sorted(want)
     assert sorted(n for n, k in kind.items() if k == "glass") == sorted(pc.GLASS)
-    assert sum(k == "closed" for k in kind.values()) == 6           # four wheels, two mirrors
+    assert sorted(n for n, k in kind.items() if k == "closed") == sorted(
+        [f"tyre_{a}" for a in ("front_left", "front_right", "rear_left", "rear_right")] + ["mirror_left", "mirror_right"])
+    # the vent's node is three sheets joined at edges only: the plate with its louvres, the corner fin, the cover
     vent = next(p for p in pieces if p.name == "hood_vent.0")
     assert vent.kind == "nonmanifold" and "28 edges on three or more faces" in vent.extra["why"], vent.extra
+    # each of these is seen from outside and one sheet a chart lays flat: what made a real car's rims, calipers,
+    # badge and trim bits panels. What tells them from skin is measured against the rest.
+    by = {p.name: p for p in pieces}
+    rims = [n for n in kind if n.startswith("rim_")]
+    calipers = [n for n in kind if n.startswith("caliper_")]
+    on_skin = ["badge", "hood_vent.1", "hood_vent.2"] + [n for n in kind if n.startswith("trim.")]
+    assert len(rims) == len(calipers) == 4 and len(on_skin) == 3 + pc.TRIM_BITS
+    for n in rims + calipers + on_skin:
+        assert by[n].exposure >= 0.5 and not any(pn.sheet_defects(by[n].F).values()), n
+    assert all(kind[n] == "turned" and by[n].extra["turn"]["order"] == pc.SPOKES for n in rims), [by[n].extra for n in rims]
+    assert all(kind[n] == "wheel" and "tyre_" in by[n].extra["why"] for n in calipers), [by[n].extra for n in calipers]
+    assert all(kind[n] == "attached" for n in on_skin), {n: kind[n] for n in on_skin if kind[n] != "attached"}
+    assert "over trunk" in by["badge"].extra["why"] and "over hood" in by["hood_vent.2"].extra["why"]
     panels = [p for p in pieces if p.kind == "panel"]
     _, widths = pn.shut_lines(panels, seam=0.1)
     # hood | fender x2 | bumper; trunk | quarter x2 | bumper; fender | bumper, fender | front door,
@@ -71,12 +86,14 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
         assert run.returncode == 0, run.stderr[-2000:] + run.stdout[-2000:]
         rep = json.loads(run.stdout)
         assert rep["ok"] and rep["mode"] == "panels" and rep["valid"]
-        assert len(rep["panels"]) == 16 and all(p["valid"] and p["shapeGate"]["pass"] for p in rep["panels"])
+        assert len(rep["panels"]) == 14 and all(p["valid"] and p["shapeGate"]["pass"] for p in rep["panels"])
         assert rep["shapeGate"]["pass"]
         assert len(rep["shutLines"]) == 17 and all(x["continuous"] for x in rep["shutLines"])
         seam = [x for x in rep["shutLines"] if x["seam"]]          # the roof's two pieces: one surface across the seam
         assert len(seam) == 1 and seam[0]["sameSurface"], seam
-        assert sorted(p["kind"] for p in rep["parts"]) == ["closed"] * 6 + ["glass"] * 4 + ["nonmanifold"]
+        kinds = [p["kind"] for p in rep["parts"]]
+        assert {k: kinds.count(k) for k in set(kinds)} == dict(closed=6, glass=4, nonmanifold=1, turned=4, wheel=4,
+                                                              attached=3 + pc.TRIM_BITS), kinds
         assert "why" in next(p for p in rep["parts"] if p["kind"] == "nonmanifold")
         for k in ("step", "zebra", "partsFile"):
             assert os.path.getsize(rep[k]) > 0, k
@@ -93,7 +110,7 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
                 n += 1
                 ex.Next()
             return n
-        assert count(TopAbs_SHELL) == 16 and count(TopAbs_FACE) == 16 and count(TopAbs_SOLID) == 0
+        assert count(TopAbs_SHELL) == 14 and count(TopAbs_FACE) == 14 and count(TopAbs_SOLID) == 0
         assert BRepCheck_Analyzer(shape).IsValid()
 
 
@@ -117,10 +134,10 @@ def test_a_sheet_no_chart_lays_flat_is_passed_through():
     import numpy as np
 
     from loadpath import panels as pn
-    i, j = np.meshgrid(np.arange(5), np.arange(5), indexing="ij")
-    V = np.column_stack([i.ravel() * 10.0, j.ravel() * 10.0, np.zeros(25)])
-    F = np.array([q for a in range(4) for b in range(4)
-                  for q in ([5 * a + b, 5 * a + b + 5, 5 * a + b + 6], [5 * a + b, 5 * a + b + 6, 5 * a + b + 1])])
+    i, j = np.meshgrid(np.arange(5), np.arange(3), indexing="ij")      # 40 x 20 mm: not square, so not turned
+    V = np.column_stack([i.ravel() * 10.0, j.ravel() * 10.0, np.zeros(15)])
+    F = np.array([q for a in range(4) for b in range(2)
+                  for q in ([3 * a + b, 3 * a + b + 3, 3 * a + b + 4], [3 * a + b, 3 * a + b + 4, 3 * a + b + 1])])
     flat = V.copy()
     flat[flat[:, 0] == 20.0, 0] = 10.0             # a row of vertices on the next: its triangles have no area
     good = pn.Piece("good", V + [100.0, 0.0, 0.0], F)
@@ -189,10 +206,10 @@ def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out()
     dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
     assert len(dropped) == 1 and dropped[0]["why"] == "forced", dropped
     name = dropped[0]["name"]
-    assert len(r["panels"]) == 15 and r["valid"] and r["shapeGate"]["pass"]
+    assert len(r["panels"]) == 13 and r["valid"] and r["shapeGate"]["pass"]
     assert all(name not in x["panels"] for x in r["shutLines"]) and all(x["continuous"] for x in r["shutLines"])
     assert all(name not in s["panels"] for s in r["surfaces"])
-    assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(15))
+    assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(13))
 
 
 def test_the_deadline_stops_the_run():

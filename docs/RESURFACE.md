@@ -360,8 +360,12 @@ mirrors. Sealing that into one skin loses the layout Class A is judged on. `load
   - A panel no surface fits: `unfitted`.
   - Seen in part: recessed.
   - Never seen: hidden.
+  - A sheet that passes as a panel is then measured against the rest, because a seen sheet is not always skin:
+    - `turned`: turned by 1/n of a turn (n ≥ 3) about one of its principal axes, it lies on itself within the shape gate. This catches a rim (its spokes), a disc or a nut. Only an axis about which its second moment is round is tried. The orders tried are the divisors of its strongest angular harmonic.
+    - `wheel`: most of it lies inside the cylinder a turned piece sweeps, for example a caliper behind the spokes, inside a tyre's cylinder. A closed tyre counts as a turned piece.
+    - `attached`: most of it lies over a larger seen sheet. That is, the nearest point on that sheet is inside it rather than on its edge, the way there is nearer the sheet's normal than its tangent plane, and the distance is less than the piece's own width. This catches a badge, a trim bit or a cover plate. A neighbour across a gap or a seam lies beside a panel, not over it.
 
-  The `nonmanifold`, `unchartable` and `unfitted` kinds carry a `why` in the JSON. No one piece stops the run. Size and holes do not decide: a fuel door is a panel, and holes are trimmed.
+  All these kinds carry a `why` in the JSON. No one piece stops the run. Size and holes do not decide: a fuel door is a panel, and holes are trimmed.
 - Shut lines are found between facing panel edges. Each gap's width is measured and nothing is bridged further than that.
 - Seams: edges that lie within the tolerance of each other have no gap. They are pieces of one sheet that an export cut apart, each tessellated on its own, or a crease. A seam is stitched rather than bridged: each side's edges are split at the other side's vertices. The fit then decides whether one surface carries both pieces; a crease does not, and its pieces keep their own surfaces. Seams are reported as lines with `seam: true` and counted apart from gaps.
 - One theme surface across the gaps:
@@ -384,7 +388,8 @@ mirrors. Sealing that into one skin loses the layout Class A is judged on. `load
 Measured on the synthetic car with `python -m loadpath.benchmarks.panelcar` (`loadpath/benchmarks/panelcar.py`), on 4 cores. The car:
 - generated in code: a 4.4 m superquadric theme with a cabin ramp and tumblehome, marched at 20 mm;
 - 13 panels at 4 mm shut lines, measured along the surface;
-- 4 glass, 4 wheels, 2 mirrors;
+- 4 glass, 4 tyres, 2 mirrors;
+- the pieces a real car's export read as panels: per wheel a 5-spoke rim (one open sheet: a face and a lip) and a caliper plate behind its spokes; a badge on the trunk lid, 2 mm off it; and 30 trim bits of 5-20 mm lying 1.5 mm off the skin, across the trunk lid and along the doors. Each is an open sheet seen from outside;
 - a roof that is one node of two pieces meeting at a seam with no gap and sharing no edge: the rear piece is subdivided, so its seam vertices sit part way along the front piece's edges;
 - a hood vent: one node that is three sheets joined at edges only. One is a slotted plate with louvres standing on its interior edges, the shape that crashed a real car (below). The others are a fin touching the plate at a corner and a cover plate.
 
@@ -392,15 +397,15 @@ The same eval runs in CI as surfacing.yml's `panelcar` case.
 
 | | |
 |---|---|
-| classified | 13 theme panels, 4 glass, 6 closed parts: as generated; the roof node's two pieces (clipped at x = -200, one side subdivided, so they share an edge with no gap) are 2 panels. The vent: the plate with its louvres is `nonmanifold` (28 edges on three faces); the fin and the cover are panels of their own (2 more faces) |
+| classified | 13 theme panels, 4 glass, 6 closed parts: as generated (`misread` empty). The roof node's two pieces (clipped at x = -200, one side subdivided, so they share an edge with no gap) are 2 panels. The vent: the plate with its louvres is `nonmanifold` (28 edges on three faces); the cover is `attached` (3.0 mm over the hood), and so is the fin standing on the plate's corner (7.1 mm over the hood on 75% of its area). The rims are `turned` (a fifth of a turn, p99 0.00 mm), the calipers `wheel` (inside the tyres' cylinders), and the badge and all 30 bits `attached` |
 | shut lines | 17: 16 gaps, widths 3.99-4.05 mm (generated 4.0), and 1 seam (the roof's, width 0) |
 | theme | 2 surfaces. The 12 panels below the roof: one 140 × 87 B-spline, RMS 0.098 mm. The roof's two pieces across their seam (its gaps run only to glass): 48 × 36, RMS 0.098 mm. Tolerance 0.1 mm. |
-| faces | 16 valid open shells |
-| shape gate | pass on every panel, p99 0.00-0.59 mm against 0.67; whole car 0.43 mm (4.3 tau against 6.7) |
+| faces | 14 valid open shells |
+| shape gate | pass on every panel, p99 0.09-0.58 mm against 0.67; whole car 0.43 mm (4.3 tau against 6.7) |
 | continuity | 17 of 17 lines, the seam included: G0, G1, stripe offset and kink all 0 (same surface) |
-| to the theme | RMS 0.085, p99 0.40, max 0.81 mm (the theme panels' delivered surface sampled, to the implicit theme; unchanged by the vent) |
-| Class A | 12 of 16. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
-| time | 32 s: classify 1, alone fits 4, fit 10, mesh 5, gates 5, write 3 |
+| to the theme | RMS 0.085, p99 0.40, max 0.81 mm (the theme panels' delivered surface sampled, to the implicit theme; unchanged by the vent, the wheels and the bits) |
+| Class A | 10 of 14. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
+| time | 33 s: classify 3, alone fits 4, fit 10, mesh 5, gates 5, write 3 |
 
 Readings checked:
 - The wiggle is the theme's own. The true theme, sampled along the same iso-curve directions, has the same counts (quarters 4, bumpers 3). The rule reads a doubly curved panel in chart directions that do not follow its form; it is not ripple from the fit.
@@ -429,12 +434,19 @@ A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers
   - `--deadline SECONDS` stops the whole run (exit 2), checked between steps and while meshing.
 
   On the eval car meshing takes 5.5 s against 2.9 s as one compound, with the same 232,339 triangles.
+- On that run 402 pieces read as panels and came out as 402 surfaces. Among them were the rims (28_T_EXT_RIM_GREY_0), the brake calipers, the badge and about 100 small black trim bits. A seen, charted sheet is not always skin. What tells them apart is now measured against the rest (`turned`, `wheel` and `attached`, above). The eval car carries one of each.
+  - Classify on the 10 mm car with 430 bits (466 pieces, 482k faces) takes 8.3 s. The new pass takes 4.5 s of that, half of it the noise that sets the tolerance.
+- The body node 3_T_EXT_BODY_0 came split into pieces that share edges with no gap. Those are now seams, joined onto one surface where one fits (the roof above).
 
 Not there:
 - Fused meshes. A car modelled as one welded skin, with grooves where its shut lines are, has no panels and is refused (exit 2). Cutting it at the grooves, or at the caller's `lines`/`view_lines`, is the next step.
 - Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
 - Glass and the other parts are passed through, not surfaced. A panel modelled closed (both skins of a sheet) is a part.
 - Wiggle on doubly curved panels (above) is reported. Whether Class A should read it along the form's own flow is open.
+- `turned` reads a flap that turns onto itself as a part: a round or square fuel door on a flat stretch of the body would be one. A coarse or irregular tessellation of a rim can miss the gate and leave it a panel.
+- `wheel` needs a turned piece whose cylinder holds the caliper: a tyre, or a rim with its barrel. A rim modelled as a face alone, with a tyre that does not turn onto itself (a tread with pitch sequencing, lettering), leaves the caliper a panel.
+- `attached` needs most of a piece over a larger seen sheet within its own width. A wing standing further off than it is deep stays a panel. So does a trim bit in an opening (a grille's mesh) with nothing under it. A bit straddling an opening's edge sits on the 50% line.
+- Welding by position (the GLB read) can join a near-duplicate vertex into an edge on three faces: the 10 mm panel car's trunk comes out `nonmanifold` that way (on the branch before this change too). The 20 mm car does not.
 - A seam is read from width alone: boundaries within the tolerance of each other. Two pieces of one node whose tessellations part by more than that read as a narrow gap, and enough of them would pull the natural break between gaps and steps down.
 
 ## Exit codes of `loadpath resurface`

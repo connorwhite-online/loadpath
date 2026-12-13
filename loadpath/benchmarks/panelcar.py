@@ -14,15 +14,18 @@ arches' cylinders, each moved half a gap off the line it shares with its
 neighbour measured along the surface, so two panels' edges run `gap` mm
 apart however obliquely the cut meets the theme.
 
-Pieces (`PANELS`, `GLASS`; wheels and mirrors are closed solids): hood,
+Pieces (`PANELS`, `GLASS`; tyres and mirrors are closed solids): hood,
 roof, trunk lid, front and rear bumper, and per side the fender, front door,
 rear door and rear quarter (13 panels); windshield, backlight and the two
-side windows (glass, a transparent material in the GLB); four wheels, two
+side windows (glass, a transparent material in the GLB); four tyres, two
 mirrors; the roof is one node of two pieces that meet at a seam with no
 gap and share no edge (`_seamed`); the hood vent (`vent`: one node that is three sheets joined at
 edges only, one of them louvres standing on a slotted plate, as a real
-car's vent crashed the panel path). The underside below the sill and the
-wheel arches are open.
+car's vent crashed the panel path). And what a real car's export read as
+panels: per wheel a spoked rim (`rim`) and a caliper behind it (`caliper`),
+a badge on the trunk lid (`badge`) and a node of `TRIM_BITS` 5-20 mm trim
+bits lying on the skin (`trim_bits`), each an open sheet seen from outside.
+The underside below the sill and the wheel arches are open.
 
     from loadpath.benchmarks.panelcar import write_glb, theme_distance
     info = write_glb("car.glb")            # glTF axes: y up, as a GLB comes
@@ -48,6 +51,8 @@ X_FB, X_RB = 1850.0, -1850.0                                # bumper lines
 X_DOOR = (900.0, 0.0, -900.0)                               # fender | front door | rear door | quarter
 Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
 WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
+RIM_R, RIM_HUB, RIM_INSET, RIM_LIP, SPOKES = 228.0, 60.0, 20.0, 40.0, 5    # the tyre's bead seat; the rim's face inset, its lip
+TRIM_LIFT, TRIM_BITS = 1.5, 30                              # trim bits on the skin: height off it, how many
 GAP = 4.0
 X_ROOF_SEAM = -200.0                                        # the roof node's two pieces meet here, no gap
 VENT_X, VENT_Y, VENT_CELL, VENT_LIFT, VENT_FIN = 1350.0, 250.0, 10.0, 3.0, 12.0   # the hood vent: centre, cell, height off the hood, louvre height
@@ -224,18 +229,147 @@ def pieces(pitch=20.0, gap=GAP):
             V, F = _seamed(project(V), F)
         out[name] = (project(V), F, "glass" if name in GLASS else "panel")   # a cut's vertices off the chord, onto the theme
     for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
-        w = trimesh.creation.cylinder(radius=WHEEL_R, height=WHEEL_W, sections=48)
+        c = np.array([sx * WHEEL_X, sy * (0.5 * WIDTH - 0.5 * WHEEL_W - 20.0), WHEEL_Z])
+        w = trimesh.creation.annulus(r_min=RIM_R, r_max=WHEEL_R, height=WHEEL_W, sections=48)
         w.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
-        w.apply_translation([sx * WHEEL_X, sy * (0.5 * WIDTH - 0.5 * WHEEL_W - 20.0), WHEEL_Z])
-        out[f"wheel_{'front' if sx > 0 else 'rear'}_{'left' if sy > 0 else 'right'}"] = (
-            np.asarray(w.vertices), np.asarray(w.faces), "part")
+        w.apply_translation(c)
+        at = f"{'front' if sx > 0 else 'rear'}_{'left' if sy > 0 else 'right'}"
+        out[f"tyre_{at}"] = (np.asarray(w.vertices), np.asarray(w.faces), "part")
+        out[f"rim_{at}"] = (*rim(c, sy), "rim")
+        out[f"caliper_{at}"] = (*caliper(c, sy, sx), "caliper")
     for sy in (1, -1):
         e = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
         e.apply_scale([80.0, 100.0, 60.0])
         e.apply_translation([X_COWL - 60.0, sy * (0.5 * WIDTH * 0.93 + 60.0), Z_BELT + 60.0])
         out[f"mirror_{'left' if sy > 0 else 'right'}"] = (np.asarray(e.vertices), np.asarray(e.faces), "part")
     out["hood_vent"] = (*vent(), "trim")
+    out["badge"] = (*badge(), "trim")
+    out["trim"] = (*trim_bits(), "trim")
     return out
+
+
+def _wheel_point(c, sy, r, t, a):
+    """A point of the wheel at `c` (axis along y, outboard side `sy`): radius r, angle t from +x towards +z, a mm outboard
+    of its middle."""
+    t = np.asarray(t, float)
+    return np.column_stack([c[0] + r * np.cos(t), np.full(t.shape, c[1] + sy * a), c[2] + r * np.sin(t)])
+
+
+def _polar(c, sy, rings, sectors, a, keep=lambda i, j: True):
+    """An annulus of the wheel's face as a sheet: radii `rings`, `sectors` around, at `a`; cell (ring i, sector j) kept
+    where `keep`. (V, F) with vertex (i, j) at i * sectors + j."""
+    t = 2.0 * np.pi * np.arange(sectors) / sectors
+    V = np.vstack([_wheel_point(c, sy, r, t, a) for r in rings])
+    F = []
+    for i in range(len(rings) - 1):
+        for j in range(sectors):
+            if keep(i, j):
+                p, q = i * sectors + j, i * sectors + (j + 1) % sectors
+                F += [[p, q, q + sectors], [p, q + sectors, p + sectors]]
+    return V, np.array(F, np.int64)
+
+
+def rim(c, sy):
+    """A wheel's rim as an alloy wheel's is modelled: one open sheet, a face
+    of `SPOKES` spokes (a window between each pair, 7 of 12 sectors wide,
+    100-200 mm out) from the hub to the bead seat, inset `RIM_INSET` from
+    the tyre's outer wall, and a lip of `RIM_LIP` mm running in from it.
+    Turned by a fifth it lies on itself."""
+    sectors = 12 * SPOKES
+    a = 0.5 * WHEEL_W - RIM_INSET
+    r_out = RIM_R - 3.0
+    V, F = _polar(c, sy, [RIM_HUB, 100.0, 130.0, 160.0, 200.0, r_out], sectors, a,
+                  keep=lambda i, j: not (1 <= i <= 3 and 3 <= j % 12 <= 9))
+    t = 2.0 * np.pi * np.arange(sectors) / sectors
+    lip = np.vstack([_wheel_point(c, sy, r_out, t, a - RIM_LIP * k / 2.0) for k in (1, 2)])
+    base = (5 * sectors) + np.arange(sectors)                  # the face's outer ring, then the lip's two rings
+    G = []
+    for k in range(2):
+        p0 = base if k == 0 else len(V) + np.arange(sectors)
+        p1 = len(V) + k * sectors + np.arange(sectors)
+        for j in range(sectors):
+            jn = (j + 1) % sectors
+            G += [[p0[j], p1[jn], p1[j]], [p0[j], p0[jn], p1[jn]]]
+    return np.vstack([V, lip]), np.vstack([F, np.array(G, np.int64)])
+
+
+def caliper(c, sy, sx):
+    """A brake caliper's face: an annular sector plate 150-200 mm out, 40
+    degrees wide, behind the spokes (45 mm in from the rim's face), seen
+    through the windows."""
+    a = 0.5 * WHEEL_W - RIM_INSET - 45.0
+    t0 = np.radians(110.0 if sx > 0 else 70.0)
+    t = t0 + np.radians(40.0) * (np.arange(9) / 8.0 - 0.5)
+    V = np.vstack([_wheel_point(c, sy, r, t, a) for r in (150.0, 175.0, 200.0)])
+    F = [[i * 9 + j, i * 9 + j + 1, (i + 1) * 9 + j + 1] for i in range(2) for j in range(8)] + \
+        [[i * 9 + j, (i + 1) * 9 + j + 1, (i + 1) * 9 + j] for i in range(2) for j in range(8)]
+    return V, np.array(F, np.int64)
+
+
+def _on_skin(c, t, w, h, lift, n=2):
+    """A w x h mm plate lying `lift` mm off the theme at c, its long side along tangent direction t: (V, F), an n x n grid."""
+    c = project(np.asarray(c, float)[None])[0]
+    nrm = _grad(c[None])[0]
+    nrm /= np.linalg.norm(nrm)
+    t1 = np.asarray(t, float) - (np.asarray(t, float) @ nrm) * nrm
+    t1 /= np.linalg.norm(t1)
+    t2 = np.cross(nrm, t1)
+    i, j = np.meshgrid(np.linspace(-0.5, 0.5, n + 1), np.linspace(-0.5, 0.5, n + 1), indexing="ij")
+    P = project(c + h * i.reshape(-1, 1) * t1 + w * j.reshape(-1, 1) * t2)
+    N = _grad(P)
+    V = P + lift * N / np.linalg.norm(N, axis=1, keepdims=True)
+    F = [[a * (n + 1) + b, (a + 1) * (n + 1) + b, (a + 1) * (n + 1) + b + 1] for a in range(n) for b in range(n)] + \
+        [[a * (n + 1) + b, (a + 1) * (n + 1) + b + 1, a * (n + 1) + b + 1] for a in range(n) for b in range(n)]
+    return V, np.array(F, np.int64)
+
+
+def trim_bits(count=TRIM_BITS, seed=7):
+    """A node of `count` trim bits, each its own piece: 5-20 mm plates lying
+    `TRIM_LIFT` mm off the skin (none square, so none turns onto itself),
+    half as a row of letters across the trunk lid and half along the doors
+    below the belt, clear of the shut lines. (V, F)."""
+    rng = np.random.default_rng(seed)
+    Vs, Fs, off = [], [], 0
+    half = count // 2
+    for k in range(count):
+        w = rng.uniform(5.0, 12.0)
+        h = rng.uniform(w + 4.0, 20.0)
+        if k < half:
+            c = [0.5 * (X_DECK + X_RB) - 60.0, (k - 0.5 * (half - 1)) * 30.0, Z0 + C_HOOD + 50.0]
+            t = [1.0, 0.0, 0.0]
+        else:
+            m = k - half
+            sy = 1.0 if m % 2 else -1.0
+            x = (X_DOOR[0] - 80.0) - (m // 2) * ((X_DOOR[0] - X_DOOR[2] - 160.0) / max(1, (count - half + 1) // 2 - 1))
+            if min(abs(x - xd) for xd in X_DOOR) < 40.0:
+                x -= 60.0
+            c = [x, sy * 0.5 * WIDTH, 0.5 * (Z_SILL + Z_BELT)]
+            t = [0.0, 0.0, 1.0]
+        V, F = _on_skin(c, t, w, h, TRIM_LIFT)
+        Vs.append(V)
+        Fs.append(F + off)
+        off += len(V)
+    return np.vstack(Vs), np.vstack(Fs)
+
+
+def badge():
+    """A crest on the trunk lid: a shield 50 x 64 mm (mirror symmetric, so
+    no turn lays it on itself), 2 mm off the skin, a fan from its middle. (V, F)."""
+    c = project(np.array([[0.5 * (X_DECK + X_RB) + 60.0, 0.0, Z0 + C_HOOD + 50.0]]))[0]
+    nrm = _grad(c[None])[0]
+    nrm /= np.linalg.norm(nrm)
+    t1 = np.array([1.0, 0.0, 0.0]) - nrm[0] * nrm
+    t1 /= np.linalg.norm(t1)
+    t2 = np.cross(nrm, t1)
+    outline = [(32, 0), (30, 20), (26, 25), (10, 25), (-15, 24), (-28, 15), (-32, 0), (-28, -15), (-15, -24),
+               (10, -25), (26, -25), (30, -20)]
+    P = np.vstack([c] + [c + u * t1 + v * t2 for u, v in outline])
+    P = project(P)
+    N = _grad(P)
+    V = P + 2.0 * N / np.linalg.norm(N, axis=1, keepdims=True)
+    k = len(outline)
+    F = np.array([[0, 1 + i, 1 + (i + 1) % k] for i in range(k)], np.int64)
+    return V, F
 
 
 def _seamed(V, F):
@@ -314,7 +448,9 @@ def write_glb(path, pitch=20.0, gap=GAP):
     mats = {"panel": PBRMaterial(name="paint", baseColorFactor=[200, 40, 40, 255], metallicFactor=0.3),
             "glass": PBRMaterial(name="glass", baseColorFactor=[40, 60, 80, 90], alphaMode="BLEND"),
             "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255]),
-            "trim": PBRMaterial(name="black plastic", baseColorFactor=[20, 20, 20, 255])}
+            "trim": PBRMaterial(name="black plastic", baseColorFactor=[20, 20, 20, 255]),
+            "rim": PBRMaterial(name="alloy", baseColorFactor=[180, 182, 186, 255], metallicFactor=0.9),
+            "caliper": PBRMaterial(name="caliper", baseColorFactor=[200, 30, 20, 255])}
     scene = trimesh.Scene()
     kinds = {}
     for name, (V, F, kind) in pieces(pitch, gap).items():
@@ -333,7 +469,8 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     and the delivered surface of the theme's panels measured against the
     theme they were cut from (its tessellation sampled, `theme_distance`). Returns the summary (also
     `<out>/summary.json`): the report's verdicts and the truth distances.
-    `pass` = every face valid, the shape gate passed and every shut line
+    `pass` = every body panel read as a panel and nothing else (`misread`
+    empty), every face valid, the shape gate passed and every shut line
     continuous. Run: `python -m loadpath.benchmarks.panelcar [out]`."""
     import json
     import os
@@ -361,10 +498,13 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
              shutLines=len(r["shutLines"]), continuous=sum(x["continuous"] for x in r["shutLines"]),
              worstLine={k: max(x[k] for x in r["shutLines"]) for k in ("G0", "G1", "stripeOffset", "stripeKink")},
              classA={p["name"]: p["quality"]["cls"] for p in r["panels"]},
-             parts=sorted(p["kind"] for p in r["parts"]), tolerance=r["tolerance"],
+             parts={k: [p["kind"] for p in r["parts"]].count(k) for k in sorted({p["kind"] for p in r["parts"]})},
+             misread=sorted([n for n in PANELS if n != "roof" and n not in names]
+                            + [n for n in names if n.split(".")[0] not in PANELS]),
+             tolerance=r["tolerance"],
              toTheme=dict(rms=round(float(np.sqrt((d ** 2).mean())), 4), p99=round(float(np.percentile(d, 99)), 4),
                           max=round(float(d.max()), 4)))
-    s["pass"] = bool(s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
+    s["pass"] = bool(not s["misread"] and s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(s, f, indent=1, default=float)
     return s

@@ -21,7 +21,14 @@ lamps and mirrors left as parts of their own.
    part, with its reason (`why`), so no one piece stops the run. Neither a
    panel's size (a fuel door is a panel) nor its holes (trimmed) decide.
    A sheet seen only in part (a grille behind its opening) is a recessed
-   part; one never seen (a cabin) is hidden. Parts are reported and passed
+   part; one never seen (a cabin) is hidden. Then whether a sheet is skin
+   (`mounted`): one that turns onto itself by 1/n of a turn, n >= 3, about
+   a principal axis within the shape gate is "turned" (a rim: `turned`);
+   one inside the cylinder a turned piece sweeps (a closed tyre's too) is
+   "wheel" (a caliper behind the spokes); one lying over a larger seen
+   sheet (nearer its normal than its tangent plane, inside it, closer than
+   its own width) on most of its area is "attached" (a badge, a trim bit).
+   Parts are reported and passed
    through to a mesh file beside the STEP, never sealed into the body.
 3. Shut lines (`shut_lines`). For every panel boundary vertex, the nearest
    point on another panel's boundary. A pair is a gap when the gap vector
@@ -92,7 +99,8 @@ refused; cutting one at grooves found in the mesh or at a caller's
 
 Assumed: the input is in mm once scaled and turned up (`size`, `scale`,
 `up`, as `loadpath resurface`); a gap's two edges are flush to well under
-its width; a set of panels merged across its gaps charts without
+its width; no body panel turns onto itself (a round or square flap on a
+flat stretch would read as turned) or lies on another seen sheet; a set of panels merged across its gaps charts without
 overlapping itself where no triangle turns over (the fit's tolerance
 catches the rest). Checked against
 the code-generated panel car (benchmarks/panelcar.py, theme known): see
@@ -317,7 +325,7 @@ def demote(p, kind, why):
     p.extra.pop("uv", None)
 
 
-def classify(pieces, n=SAMPLES, k=DIRECTIONS):
+def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
     """Each piece's kind, in place: "panel" (an open sheet seen from outside
     over most of its area that a chart lays flat), "glass" (a transparent
     material), "closed" (a closed solid: a wheel, a lamp, a mirror),
@@ -325,10 +333,16 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS):
     behind an opening), "hidden" (never seen: a cabin), "nonmanifold" (seen,
     but not one sheet: `sheet_defects`, a vent's louvres on their plate) or
     "unchartable" (a sheet `chart_or_why` cannot lay flat). The last two
-    carry `extra["why"]`; a panel carries its chart in `extra["uv"]`.
+    carry `extra["why"]`; a panel carries its chart in `extra["uv"]`. Then
+    the sheets that pass are read against the rest (`mounted`): "turned"
+    (a wheel's rim), "wheel" (inside a turned piece: a caliper) and
+    "attached" (lying on a larger sheet: a badge, a trim bit) are parts,
+    with `why`; `tolerance` (mm) is the run's, or the one the panels'
+    own noise sets (`subd.pick_tolerance`).
     `depth`: median distance of a non-panel's samples to the nearest panel,
     mm. A panel is not judged by its size (a fuel door is a panel) nor by
-    its holes (`trim_face` trims them): by whether one surface can carry it."""
+    its holes (`trim_face` trims them): by whether one surface can carry it
+    and whether it is skin rather than something on it."""
     shares, seen = exposure(pieces, n, k)
     for p, s in zip(pieces, shares):
         p.exposure = round(s, 4)
@@ -353,6 +367,7 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS):
             p.kind = "hidden"
     for p in pieces:
         p.extra["samples"] = seen[p.name][0]
+    mounted(pieces, tolerance)
     depths(pieces)
     return pieces
 
@@ -374,6 +389,204 @@ def depths(pieces):
     d = np.split(_nearest(body, np.vstack(X))[1], np.cumsum([len(x) for x in X])[:-1])
     for p, dp in zip(rest, d):
         p.depth = round(float(np.median(dp)), 3)
+
+
+# ---- skin or not: turned, inside a wheel, attached ------------------------------
+
+def _moments(V, F):
+    """A surface's area, centroid and principal axes (columns, ascending
+    variance) and variances, exact over its triangles
+    (integral of x x^T over a triangle = A/12 (a a^T + b b^T + c c^T + s s^T), s = a + b + c)."""
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    A = 0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    tot = float(A.sum())
+    if tot <= 0.0:
+        return 0.0, V.mean(0), np.eye(3), np.zeros(3)
+    s = a + b + c
+    g = (A[:, None] * s).sum(0) / (3.0 * tot)
+    M = sum(np.einsum("i,ij,ik->jk", A, x, x) for x in (a, b, c, s)) / (12.0 * tot)
+    w, Q = np.linalg.eigh(M - np.outer(g, g))
+    return tot, g, Q, np.maximum(w, 0.0)
+
+
+def _harmonic_orders(phi, top):
+    """The divisors >= 3 of the strongest angular harmonic m in [3, top] of
+    angles `phi`: an n-fold pattern puts its energy only in multiples of n."""
+    best, arg = -1.0, 0
+    for lo in range(3, top + 1, 256):
+        m = np.arange(lo, min(top, lo + 255) + 1)
+        c = np.abs(np.exp(1j * np.outer(m, phi)).mean(1))
+        if c.max() > best:
+            best, arg = float(c.max()), int(m[np.argmax(c)])
+    return {d for d in range(3, arg + 1) if arg % d == 0} if arg else set()
+
+
+def turned(V, F, tol, seed=0):
+    """How a piece turns onto itself, or None: {"order": n, "centre",
+    "axis", "p99"} for the first n >= 3 such that the piece turned by
+    2 pi / n about one of its principal axes through its centroid lies on
+    itself within the shape gate (`resurface._distance_gate` at `tol`): a
+    wheel's rim (its spokes), a brake disc, a tyre (its sections), a nut.
+    Only an axis about which the piece's second moment is round is tried
+    (an n >= 3 fold piece's is, exactly; a tessellation that lies within
+    d of it moves each in-plane variance by at most 2 d sqrt(trace) + d^2,
+    d the gate's bound). The orders tried: the divisors of the strongest
+    angular harmonic of the piece's vertices and of samples of its area,
+    up to the order whose turn moves its mean radius by the gate's bound
+    (any finer turn every piece passes)."""
+    import trimesh
+
+    from .resurface import _distance_gate, _nearest, shape_limit
+    T, g, Q, w = _moments(V, F)
+    if T <= 0.0:
+        return None
+    lim = shape_limit() * tol
+    m = trimesh.Trimesh(V, F, process=False)
+    X = None
+    rng = np.random.default_rng(seed)
+    Vs = V if len(V) <= 2000 else V[rng.choice(len(V), 2000, replace=False)]
+    for k in range(3):
+        i, j = [x for x in range(3) if x != k]
+        if abs(w[i] - w[j]) > 2.0 * lim * np.sqrt(w[i] + w[j]) + lim * lim:
+            continue
+        if X is None:
+            X = trimesh.sample.sample_surface(m, 1000, seed=seed)[0]
+        a, b1, b2 = Q[:, k], Q[:, i], Q[:, j]
+        Rx, Rv = X - g, Vs - g
+        rbar = float(np.hypot(Rx @ b1, Rx @ b2).mean())
+        top = int(np.pi * rbar / lim) if lim > 0 else 0
+        if top < 3:
+            continue
+        orders = set()
+        for R in (Rv, Rx):
+            orders |= _harmonic_orders(np.arctan2(R @ b2, R @ b1), top)
+        for n in sorted(orders):
+            t = 2.0 * np.pi / n
+            Xr = g + (Rx @ a)[:, None] * a + np.outer(np.cos(t) * (Rx @ b1) - np.sin(t) * (Rx @ b2), b1) \
+                + np.outer(np.sin(t) * (Rx @ b1) + np.cos(t) * (Rx @ b2), b2)
+            gate = _distance_gate(_nearest(m, Xr)[1], None, tol, 0.0)
+            if gate["pass"]:
+                return dict(order=int(n), centre=g, axis=a, p99=gate["lostP99"])
+    return None
+
+
+def _host_boundary(F):
+    """Per face, which of its three edges (opposite vertex 0, 1, 2) is on
+    the sheet's boundary (on one face only)."""
+    ids, u = _edges(F)
+    once = np.bincount(ids.ravel(), minlength=len(u)) == 1
+    return once[ids][:, [1, 2, 0]]                # edge k runs (k, k+1): opposite vertex k + 2
+
+
+def _over(pieces, cands):
+    """Per candidate, which of its samples lie over a larger seen sheet
+    (a panel candidate, a seen part that is not one sheet, or glass): the
+    nearest point on that sheet is inside it (not on its edge: a neighbour
+    across a gap or a seam is beside it, not under it), the way there is
+    nearer the sheet's normal than its tangent plane (`SQUARE`), and it is
+    closer than the candidate's own width (its middle principal extent:
+    a piece standing further off than it is wide is on a stalk, not lying
+    on it). Returns ({piece: bool per sample}, {piece: (host, distance) per sample})."""
+    import igl
+    hosts = [h for h in pieces if h.transparent or (not h.closed and h.exposure >= 0.5)]
+    width, box, over, near = {}, {}, {}, {}
+    for p in cands:
+        _, g, Q, _ = _moments(p.V, p.F)
+        ext = np.sort(np.ptp((p.V - g) @ Q, axis=0))
+        width[p.name] = float(ext[1])
+        box[p.name] = (p.V.min(0) - ext[1], p.V.max(0) + ext[1])
+        X = p.extra["samples"]
+        over[p.name] = np.zeros(len(X), bool)
+        near[p.name] = [None] * len(X)
+    for h in hosts:
+        lo, hi = h.V.min(0), h.V.max(0)
+        qs = [p for p in cands if p is not h and p.area < h.area
+              and np.all(box[p.name][0] <= hi) and np.all(box[p.name][1] >= lo)]
+        if not qs:
+            continue
+        P = np.vstack([p.extra["samples"] for p in qs])
+        F = np.asarray(h.F, np.int64)
+        sq, fi, q = igl.point_mesh_squared_distance(np.ascontiguousarray(P, float), np.ascontiguousarray(h.V, float), F)
+        fi = np.asarray(fi).ravel()
+        d = np.sqrt(np.maximum(np.asarray(sq).ravel(), 0.0))
+        tri = h.V[F[fi]]
+        nrm = _unit(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]))
+        u = (P - q) / np.maximum(d, 1e-12)[:, None]
+        square = (np.abs(np.einsum("ij,ij->i", u, nrm)) >= SQUARE) | (d <= 1e-9)
+        import trimesh
+        bc = trimesh.triangles.points_to_barycentric(tri, q)
+        edge = _host_boundary(F)[fi]
+        on_edge = ((bc < 1e-6) & edge).any(1)
+        cut = np.cumsum([len(p.extra["samples"]) for p in qs])[:-1]
+        for p, ok, dp in zip(qs, np.split(square & ~on_edge, cut), np.split(d, cut)):
+            ok = ok & (dp < width[p.name])
+            over[p.name] |= ok
+            for s in np.nonzero(ok)[0]:
+                if near[p.name][s] is None or dp[s] < near[p.name][s][1]:
+                    near[p.name][s] = (h.name, float(dp[s]))
+    return over, near
+
+
+def mounted(pieces, tolerance=None):
+    """The sheets that pass as panels, read against the rest, in place.
+    Skin is what the body's surface is made of; a wheel's parts and what
+    is fixed on the skin are not:
+    - "turned": the piece turns onto itself (`turned`): a rim, a disc.
+    - "wheel": most of its samples lie in the cylinder a turned piece
+      (any kind: a closed tyre too) sweeps about its axis: a caliper
+      seen through the spokes.
+    - "attached": most of its samples lie over a larger seen sheet
+      (`_over`): a badge, a trim bit, a cover plate.
+    `tolerance`: the gate's for `turned`; by default the one the panel
+    candidates' own noise sets (`subd.pick_tolerance`)."""
+    import trimesh
+
+    from . import subd
+    cands = [p for p in pieces if p.kind == "panel"]
+    if not cands:
+        return pieces
+    tol = float(tolerance) if tolerance else subd.pick_tolerance(
+        noise=subd.noise(trimesh.util.concatenate([p.mesh() for p in cands])))[0]
+    turns = {}
+    for p in pieces:
+        if p.kind in ("glass",) or len(p.F) < 2:
+            continue
+        t = turned(np.asarray(p.V, float), np.asarray(p.F, np.int64), tol)
+        if t is not None:
+            R = p.V - t["centre"]
+            z = R @ t["axis"]
+            t["radius"] = float(np.linalg.norm(R - np.outer(z, t["axis"]), axis=1).max())
+            t["span"] = (float(z.min()), float(z.max()))
+            turns[p.name] = t
+    over, near = _over(pieces, cands)
+    for p in cands:
+        t, X = turns.get(p.name), p.extra["samples"]
+        on = float(over[p.name].mean()) > 0.5
+        if t is not None and not on:               # lying on a sheet (a round badge, a square cover) says more
+            demote(p, "turned", f"turns onto itself by 1/{t['order']} of a turn about an axis (p99 {t['p99']:.2f} mm): "
+                                "a turned part (a rim, a disc), not skin")
+            p.extra["turn"] = dict(order=t["order"], centre=[round(float(x), 2) for x in t["centre"]],
+                                   axis=[round(float(x), 4) for x in t["axis"]])
+            continue
+        for name, w in turns.items():
+            if name == p.name:
+                continue
+            R = X - w["centre"]
+            z = R @ w["axis"]
+            r = np.linalg.norm(R - np.outer(z, w["axis"]), axis=1)
+            share = float(((r <= w["radius"]) & (z >= w["span"][0]) & (z <= w["span"][1])).mean())
+            if share > 0.5:
+                demote(p, "wheel", f"inside the cylinder {name} sweeps turning (r {w['radius']:.0f} mm) on "
+                                   f"{share:.0%} of its area: a wheel's part, not skin")
+                break
+        if p.kind == "panel" and on:
+            hits = [x for x in near[p.name] if x is not None]
+            names = [h for h, _ in hits]
+            host = max(set(names), key=names.count)
+            d = float(np.median([dd for h, dd in hits if h == host]))
+            demote(p, "attached", f"lies {d:.1f} mm over {host} on {over[p.name].mean():.0%} of its area: fixed on the "
+                                  "skin, not skin")
+    return pieces
 
 
 # ---- shut lines -----------------------------------------------------------------
@@ -1326,7 +1539,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     stage("read", t)
     clock.check("reading")
     t = time.time()
-    classify(pieces)
+    classify(pieces, tolerance=tolerance)
     panels = [p for p in pieces if p.kind == "panel"]
     stage("classify", t)
     clock.check("classifying")
