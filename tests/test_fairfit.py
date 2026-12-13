@@ -324,6 +324,15 @@ def test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with
     ts, das = X.tensor(skew[None])
     w = np.array([1.0, 3.0, 3.0, 1.0])
     assert abs((ts[0] ** 2 * w).sum() / (t[0] ** 2 * w).sum() - 1) < 1e-12 and abs(das[0] - (xu * yv - xv * yu)) < 1e-12
+    # z = y^2/2 + y^3/6, x = u + v + u^2/2, y = e v + u^2/2.
+    # Near-parallel tangents must not create a spike in the highlight.
+    # The uuv derivative e cancels against the connection exactly.
+    for e in (1e-4, 2.0 ** -27):
+        skew = np.array([[1, 0, 0], [1, e, 0], [1, 1, 0], z(0), z(e**2),
+                         z(0), z(e), z(0), z(e**3)], float)
+        ts, das = X.tensor(skew[None])
+        np.testing.assert_allclose(ts[0], [0, 0, 0, 1], atol=1e-12)
+        np.testing.assert_allclose(das, [e])
     rng = np.random.default_rng(0)
     B = cage.V + rng.normal(0, 0.5, cage.V.shape)
     bumpy = ff.curvature_variation(H, B)

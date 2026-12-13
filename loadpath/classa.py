@@ -105,6 +105,7 @@ Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
+The stripe scale is checked on a parabola trimmed back to a short panel.
 """
 from __future__ import annotations
 
@@ -483,9 +484,9 @@ def part_size(shape):
     from OCP.BRepBndLib import BRepBndLib
     from .surfacequality import _as_face
     b = Bnd_Box()
-    # A cached display triangulation carries its own deflection. Keep the
-    # same analytical bounds (and grade) before and after drawing a sheet.
-    BRepBndLib.Add_s(_as_face(shape), b, False)
+    # Add uses the whole pole hull on trimmed splines, or the cached
+    # triangulation after rendering. Neither should set stripe visibility.
+    BRepBndLib.AddOptimal_s(_as_face(shape), b, False, False)
     lo, hi = b.CornerMin(), b.CornerMax()
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 

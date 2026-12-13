@@ -268,3 +268,43 @@ of 20 alternating warm fits in milliseconds, excluding import, sampling,
 rendering, STEP export and inspection. Grades and curvature variation
 come from a 36 × 36 check of each reopened STEP face. The images show
 four-degree reflection stripes under identical lighting.
+
+## Fairing a shallow panel from mesh vertices
+
+Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
+unstructured vertices from one open patch that is a
+height field over its principal plane. Give it XYZ samples in mm, after
+separating the panel from rolled edges, adjacent sheets and any duplicate
+clearcoat. Each point has equal weight. The result is a rectangular
+quintic B-spline in the input frame. Trim it to the required outline before
+joining it to anything. The RMS budget measures height error at the samples.
+Read `surface.fit["maxDeviation"]` separately for local departures.
+
+The solver minimises the integrated squared third derivatives of height.
+The six quadratic modes cost nothing. Diagonalising the data and fairness
+forms together lets a one-dimensional search spend the error budget
+without repeatedly factoring the system. This dense solve suits small
+control nets (default 10 × 10). An unreachable budget raises `ValueError`.
+
+To repeat the vertex evaluation using the same Carrera model as above,
+install the surface and render extras and run
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --zebra
+```
+
+The pinned reference uses `fair_patch` on the same points, plane, quintic
+net and jerk energy with its default weights. The benchmark writes both fits,
+reopens each STEP, grades the full rectangle on a 36 × 36 grid and reports
+median wall times over seven warm runs. Fit times exclude GLB intake and
+STEP writing. Inspection times include STEP reading.
+
+| Panel | Samples | Pinned RMS (mm) | Pinned → fair curvature extrema | Fair max (mm) | Fair grade |
+|---|---:|---:|---:|---:|---|
+| Roof | 1214 | 0.110 | 5 → 1 | 2.02 | A+ |
+| Windshield | 147 | 0.146 | 8 → 1 | 1.37 | A+ |
+| Rear glass | 351 | 0.083 | 5 → 1 | 2.23 | A+ |
+
+At 0.50 mm RMS all three faces pass. At `--rms 0.25` only the windshield
+passes. Each file has one face, so these grades cover face fairness alone.
+No seam between panels or other part of the vehicle is graded here.

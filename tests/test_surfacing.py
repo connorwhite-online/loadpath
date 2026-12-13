@@ -138,6 +138,29 @@ def test_panel_rms_and_fairness():
         fit(X[:4], 0.1)
 
 
+def test_scattered_panel_fairing_spends_only_the_requested_error():
+    # A tilted paraboloid lies in the null space of the jerk energy.
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = x*x/200 + y*y/100
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel())) @ frame + [100, -20, 300]
+    exact = S.fit_scattered_panel(P, rms_tolerance=0.1)
+    assert exact.fit["maxDeviation"] < 1e-8
+    u = np.linspace(0, 1, 11)
+    a, b, h = ((exact(u, u).reshape(-1, 3) - [100, -20, 300]) @ frame.T).T
+    assert np.max(np.abs(h - a*a/200 - b*b/100)) < 1e-8
+
+    P += (.3 * np.cos(x.ravel() / 4))[:, None] * frame[2]
+    smooth = S.fit_scattered_panel(P, rms_tolerance=.05)
+    assert .05 - 1e-8 < smooth.fit["rmsDeviation"] <= .05
+    scaled = S.fit_scattered_panel(1000 * P, rms_tolerance=50)
+    assert np.allclose(scaled.poles / 1000, smooth.poles)
+    with np.testing.assert_raises_regex(ValueError, "unreachable"):
+        S.fit_scattered_panel(P, rms_tolerance=1e-6, poles=(6, 6))
+    with np.testing.assert_raises(ValueError):
+        S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)

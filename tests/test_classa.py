@@ -135,6 +135,19 @@ def test_stripe_kink_closed_form_matches_a_sweep():
         assert got[i] >= ang - 1e-6 and (abs(ang - got[i]) < 1e-5 or got[i] > 179.9), (ang, got[i])   # a 180 degree cusp is missed by a sweep
 
 
+def test_stripe_scale_uses_the_trimmed_panel():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    # Two unit-wide strips. Only the first unit of the parabola is kept.
+    plane = _graph(lambda x, y: 0., -1, 1, -1, 0)
+    parabola = _graph(lambda x, y: 0.05 * y ** 2, -1, 1, 0, 100)
+    strip = BRepBuilderAPI_MakeFace(parabola.geom, 0., 1., 0., 0.01, 1e-7).Face()
+    report = C.check(_shell([plane, strip]))
+    diagonal = np.linalg.norm([2., 2., 0.05])
+    assert abs(report["size"] - diagonal) < 1e-6
+    assert abs(report["worst"]["kink"]["stripeJump"] - 0.1 * diagonal / C.STRIPE_PITCH) < 1e-6
+    assert report["pass"], report["failures"]
+
+
 def test_plane_meets_cylinder_tangentially():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Geom import Geom_CylindricalSurface, Geom_Plane
@@ -455,6 +468,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
+         test_stripe_scale_uses_the_trimmed_panel,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,

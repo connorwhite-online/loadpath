@@ -425,18 +425,20 @@ class _Exact:
         Su, Sv = D[:, 0], D[:, 1]
         S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
         S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
-        E, F, G = dot(Su, Su), dot(Su, Sv), dot(Sv, Sv)
-        det = E * G - F * F
+        E, F = dot(Su, Su), dot(Su, Sv)
+        # On a skew span E G - F^2 loses the area to cancellation. Use
+        # the cross product and reciprocal tangents directly, including
+        # for the complex-step derivative of the connection.
         N = np.cross(Su, Sv)
-        n = N / np.sqrt(dot(N, N))[:, None]
-        gi = {(0, 0): G / det, (0, 1): -F / det, (1, 0): -F / det, (1, 1): E / det}
-        T1 = (Su, Sv)
+        da = np.sqrt(dot(N, N))
+        n = N / da[:, None]
+        dual_u = np.cross(Sv, n) / da[:, None]
+        dual_v = np.cross(n, Su) / da[:, None]
         b = {ij: dot(n, S2[ij]) for ij in S2}
         Gam = {}                                                     # Gam[(l, i, j)]
         for ij in S2:
-            p0, p1 = dot(S2[ij], Su), dot(S2[ij], Sv)
-            Gam[(0,) + ij] = gi[(0, 0)] * p0 + gi[(0, 1)] * p1
-            Gam[(1,) + ij] = gi[(1, 0)] * p0 + gi[(1, 1)] * p1
+            Gam[(0,) + ij] = dot(S2[ij], dual_u)
+            Gam[(1,) + ij] = dot(S2[ij], dual_v)
         nab = {}
         for i in range(2):
             for j in range(2):
@@ -446,7 +448,7 @@ class _Exact:
                         x = x - b[(k, l)] * Gam[(l, i, j)] - Gam[(l, k, i)] * b[(l, j)] - Gam[(l, k, j)] * b[(i, l)]
                     nab[(i, j, k)] = x
         sE = np.sqrt(E)
-        q = np.sqrt(det) / sE
+        q = da / sE
         T = {(0, 0): 1.0 / sE, (1, 0): 0.0 * sE, (0, 1): -(F / E) / q, (1, 1): 1.0 / q}      # T[(i, a)]: e_a = T^i_a S_i
         out = []
         for a_, b_, c_ in ((0, 0, 0), (0, 0, 1), (0, 1, 1), (1, 1, 1)):
@@ -456,7 +458,7 @@ class _Exact:
                     for k in range(2):
                         x = x + T[(i, a_)] * T[(j, b_)] * T[(k, c_)] * nab[(i, j, k)]
             out.append(x)
-        return np.stack(out, 1), np.sqrt(det)
+        return np.stack(out, 1), da
 
     def residual(self, D, energy, qw=None, rows=slice(None)):
         """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA

@@ -23,6 +23,8 @@ does:
   own to show;
 - `fit_panel`: minimize third derivatives within a measured RMS budget,
   checked on quadratic crowns and sampled Porsche bodywork;
+- `fit_scattered_panel`: the quintic height fit for unstructured points,
+  checked on a rotated quadratic and Porsche roof and glass vertices;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -1149,6 +1151,88 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3):
     P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, u, v, False, False, 3, "jerk", rms_tolerance, lengths)
     s = Surface(P.reshape(nu, nv, 3))
     d = np.linalg.norm(s(u, v) - X, axis=2)
+    s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
+             "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
+    return s
+
+
+def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
+    """Quintic support surface for scattered samples of one shallow panel.
+
+    Assume a single height over the principal plane, with equal confidence
+    per point. Minimise integrated squared third derivatives subject to an
+    RMS height error of at most `rms_tolerance` (same units as the points). Returns
+    the untrimmed rectangle in the original frame. The budget applies at
+    the samples, not to extrapolated corners or a folded sheet.
+    """
+    from scipy.linalg import eigh
+    from scipy.optimize import brentq
+
+    P = np.asarray(points, float)
+    nu, nv = poles
+    if P.ndim != 2 or P.shape[1] != 3 or len(P) < 6 or not np.isfinite(P).all():
+        raise ValueError("fit_scattered_panel needs at least six finite 3D points")
+    if not np.isfinite(rms_tolerance) or rms_tolerance <= 0 or min(nu, nv) < 6:
+        raise ValueError("fit_scattered_panel needs a positive RMS budget and at least six poles per direction")
+    centre = P.mean(axis=0)
+    _, _, axes = np.linalg.svd(P - centre, full_matrices=False)
+    axes[2] = np.cross(axes[0], axes[1])
+    x, y, z = ((P - centre) @ axes.T).T
+    sx, sy = np.ptp(x), np.ptp(y)
+    if sy <= np.finfo(float).eps * sx:
+        raise ValueError("fit_scattered_panel needs samples spanning a plane")
+    u, v = (x - x.min()) / sx, (y - y.min()) / sy
+    if np.linalg.matrix_rank(np.column_stack([np.ones_like(u), u, v, u*u, u*v, v*v])) < 6:
+        raise ValueError("samples do not determine a quadratic panel")
+
+    R = _rowbasis(nu, nv, 5, u, v)
+    A = (R.T @ R).toarray()
+    E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy).toarray()
+    # Diagonalise both forms once. Their sum is positive definite even
+    # with unsampled corners: only quadratics cost zero jerk, and the
+    # samples determine all six quadratic coefficients. Balance units first.
+    E *= np.trace(A) / np.trace(E)
+    e, Q = eigh(E, A + E)
+    e[:6] = 0
+    a = 1 - e
+    b = Q.T @ (R.T @ z)
+
+    def solve(t):
+        # t/(1-t) is the jerk weight. At t=1 keep just the best quadratic.
+        if t == 1:
+            return Q[:, :6] @ b[:6]
+        return Q @ ((1-t) * b / ((1-t) * a + t * e))
+
+    def error(t):
+        return np.sqrt(np.mean((R @ solve(t) - z)**2))
+
+    if error(1) <= rms_tolerance:
+        t = 1
+    else:
+        # Modes below machine precision in the data term have no reliable
+        # least-squares solution. Keep a positive floor for those modes.
+        floor = np.finfo(float).eps * len(e)
+        if error(floor) > rms_tolerance:
+            raise ValueError("panel RMS budget unreachable with this pole net")
+        # As in fit_panel, keep the feasible side of the root even when
+        # the last rounding step would put the reported RMS over budget.
+        t = floor
+
+        def residual(w):
+            nonlocal t
+            candidate = np.exp(w)
+            excess = error(candidate) - rms_tolerance
+            if excess <= 0:
+                t = max(t, candidate)
+            return excess
+
+        brentq(residual, np.log(floor), 0)
+    X = x.min() + sx * _greville(nu, 5)
+    Y = y.min() + sy * _greville(nv, 5)
+    heights = solve(t)
+    net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
+    s = Surface(net @ axes + centre, 5, 5)
+    d = np.abs(R @ heights - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return s
