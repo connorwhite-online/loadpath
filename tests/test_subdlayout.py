@@ -152,14 +152,15 @@ def test_resurface_keeps_the_coarse_layout_only_when_it_holds_the_shape():
     X = trimesh.sample.sample_surface(surf, 4000, seed=0)[0]
     samples = dict(X=X, buried=0.0)
     base = R.shape_gate(surf, X, tol, tol, 0.0)
-    shape, faces, free, valid, q = R._layout_brep(fine, layout, tol, samples, tol, base)
+    shape, faces, free, valid, q, (surfs, n) = R._layout_brep(fine, layout, tol, samples, tol, base)
+    assert len(surfs) == 6 and n > 16
     assert faces == 6 and not free and valid and q["layout"] == "coarse", q
     assert q["sourceP99"] <= base["lostP99"] + tol, (q, base)
     strict = dict(base, lostP99=base["lostP99"] - 10 * tol)
     assert R._layout_brep(fine, layout, tol, samples, tol, strict)[0] is None
     shrunk = subd.Cage(layout.V * 1e-3, layout.Q)              # every layout vertex onto one surface vertex
     out = R._layout_brep(fine, shrunk, tol, samples, tol, base)
-    assert out[0] is None and isinstance(out[-1], str), out
+    assert out[0] is None and isinstance(out[-2], str), out
 
 
 if __name__ == "__main__":

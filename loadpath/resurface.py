@@ -274,7 +274,11 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None):
     """The box cage's rectangles on the fine cage's limit surface
     (subdlayout.lay_on), as (shape, faces, free, valid, quality) when it
     sews into a valid solid whose shape gate reads no worse than the limit
-    surface's own (`baseline`) plus the tolerance, else (None, ..., why)."""
+    surface's own (`baseline`) plus the tolerance, else (None, ..., why, None).
+    The last item is (surfaces, n): the faces and the grid each is read on
+    for the gates (16 points per fine cage edge, the level they were fitted
+    at: OpenCascade's mesher at a tenth of the tolerance ran a 9 GB machine
+    out of memory on the truck's six faces of 237k poles)."""
     from OCP.BRepCheck import BRepCheck_Analyzer
 
     from . import subd
@@ -282,23 +286,26 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None):
     try:
         surfaces, rep = lay_on(cage, box, tolerance)
     except LayoutError as e:
-        return None, None, None, None, f"refused: {e}"
+        return None, None, None, None, f"refused: {e}", None
     shape, free = subd.to_brep(surfaces)
     valid = bool(BRepCheck_Analyzer(shape).IsValid())
     if free or not valid:
-        return None, None, None, None, f"sews with {free} free edges, valid {valid}"
-    g = shape_gate(tessellate(surfaces), samples["X"], sigma, tolerance, samples["buried"])
+        return None, None, None, None, f"sews with {free} free edges, valid {valid}", None
+    side = max(max(r["edges"]) for r in rep["rectangles"])
+    per_edge = np.sqrt(len(cage.Q) / len(box.Q))            # fine cage edges along one layout edge
+    n = int(np.ceil(16 * side * per_edge)) + 1
+    g = shape_gate(tessellate(surfaces, n), samples["X"], sigma, tolerance, samples["buried"])
     if progress:
         progress(f"coarse layout: {len(surfaces)} faces, {rep['poles']} poles, the source's p99 {g['lostP99']:.3f} mm "
                  f"off it (limit surface {baseline['lostP99']:.3f})")
     if g["lostP99"] > baseline["lostP99"] + tolerance:
-        return None, None, None, None, f"source p99 {g['lostP99']:.3f} mm against {baseline['lostP99']:.3f} on the limit surface"
+        return (None, None, None, None,
+                f"source p99 {g['lostP99']:.3f} mm against {baseline['lostP99']:.3f} on the limit surface", None)
     # the comb read at least once per fine cage edge across the largest face: the detail the form has
-    side = max(max(r["edges"]) for r in rep["rectangles"])
-    grid = int(np.clip(np.ceil(side * np.sqrt(len(cage.Q) / len(box.Q))), 12, 64))
+    grid = int(np.clip(np.ceil(side * per_edge), 12, 64))
     q = dict(layout="coarse", coarseLayout={k: rep[k] for k in ("faces", "layoutQuads", "layoutStars", "lines", "poles",
                                                                 "toFine", "seconds")}, sourceP99=g["lostP99"], grid=grid)
-    return shape, len(surfaces), 0, True, q
+    return shape, len(surfaces), 0, True, q, (surfaces, n)
 
 
 def _nearest(mesh, points):
@@ -847,16 +854,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
-        coarse = None
+        coarse, read_on = None, None
         if layout and box is not None:
             coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress)
         if coarse is not None and coarse[0] is not None:
-            shape, faces, free, valid, q = coarse
+            shape, faces, free, valid, q, read_on = coarse
         else:
             shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam,
                                                  lines=all_lines)
             if coarse is not None:
-                q = dict(q, coarseLayout=coarse[-1])
+                q = dict(q, coarseLayout=coarse[-2])
     step = None
     if out:
         from .step import write_step
@@ -892,10 +899,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         # Budget a tenth of the fit tolerance for chord error. Reuse
         # the same source samples and limits used to choose the cage.
         chord = float(tol) / 10.0
-        surface, face_ids = subd.tessellate(shape, deflection=chord)
-        if len(np.unique(face_ids)) != faces:
-            raise RuntimeError("resurface: could not tessellate every face of the written STEP")
-        inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
+        if read_on is not None:
+            # the coarse layout's faces as written, read on their own parameter grids (`_layout_brep`)
+            from .subdlayout import tessellate as grid_tessellate
+            surface = grid_tessellate(*read_on)
+            inspection = dict(basis="step-grid", grid=read_on[1], triangles=len(surface.faces))
+        else:
+            surface, face_ids = subd.tessellate(shape, deflection=chord)
+            if len(np.unique(face_ids)) != faces:
+                raise RuntimeError("resurface: could not tessellate every face of the written STEP")
+            inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
         gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"])
         if progress:
             progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm, shape {'pass' if gate['pass'] else 'FAIL'}")
