@@ -1,5 +1,6 @@
 """Sealing per part (envelope.seal): closed parts are united with no ball, so thin arms, petals and a
-handle survive; open sheets still take the smallest ball; a seal that loses the shape stops resurface."""
+handle survive; open sheets still take the smallest ball; a hollow part that opens through one mouth is
+filled behind it (rooms and doors); a seal that loses the shape stops resurface."""
 import numpy as np
 import trimesh
 
@@ -52,6 +53,36 @@ def mug():
     h.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
     h.apply_translation([32, 0, 0])
     return trimesh.util.concatenate([body, h])
+
+
+POD, WALL, MOUTH, MOUTH_X, ELBOW = np.array([600.0, 500.0, 300.0]), 2.0, 95.0, 280.0, (60.0, 440.0)
+BOSSES = [(-150.0, -30.0), (-150.0, 30.0)]
+
+
+def pod():
+    """A hollow generated part as Make3D hands it over: two open sheets 2 mm apart, the outer and inner
+    faces of a box's walls (600 x 500 x 300 mm) and of an L pipe that rises from the box's top, turns and
+    opens through a 190 mm mouth; its other end opens into the box. The sheets end unjoined at the mouth.
+    Two bosses 30 mm across and tall stand on the top, 30 mm apart."""
+    def solid(off, bosses):
+        r = MOUTH + WALL - off
+        x, z = ELBOW
+        box = trimesh.creation.box(POD - 2 * off)
+        box.apply_translation([0, 0, POD[2] / 2])
+        root = POD[2] - 2 * WALL - 5 if off else POD[2] - WALL / 2
+        P = [box, trimesh.creation.cylinder(radius=r, segment=[[x, 0, root], [x, 0, z]], sections=48),
+             trimesh.creation.icosphere(3, r).apply_translation([x, 0, z]),
+             trimesh.creation.cylinder(radius=r, segment=[[x, 0, z], [MOUTH_X, 0, z]], sections=48)]
+        for bx, by in BOSSES if bosses else []:
+            P.append(trimesh.creation.cylinder(radius=15.0, segment=[[bx, by, POD[2] - 1], [bx, by, POD[2] + 30]], sections=32))
+        m = trimesh.boolean.union(P, engine="manifold")
+        m.update_faces(~((m.face_normals[:, 0] > 0.99) & (np.abs(m.triangles_center[:, 0] - MOUTH_X) < 1e-6)))   # the mouth open
+        m.remove_unreferenced_vertices()
+        return m
+
+    inner = solid(WALL, False)
+    inner.invert()
+    return trimesh.util.concatenate([solid(0.0, True), inner])
 
 
 def _field(F, lo, pitch, X):
@@ -207,6 +238,20 @@ def test_a_seal_that_fills_a_handle_is_not_kept_and_resurface_refuses_it_before_
         assert e.report["gate"]["pass"] is False and e.report["probe"] >= 16.0
         assert "mm" in str(e) and "seal=True" in str(e)
     assert not any(x.startswith(("lines", "cage", "fit")) for x in said)   # nothing was fitted
+
+
+def test_a_hollow_pod_is_filled_behind_its_mouth_and_keeps_its_bosses():
+    # at the generated pod's own limit (its noise: 3.95 mm); on a clean mesh the gate's floor (0.67 mm)
+    # counts the inner sheet, 2 mm under the skin and within the small ball's reach, against it
+    m, pitch, limit = pod(), 5.0, R.shape_limit() * 0.5925
+    F, lo, _, rep = seal(m.vertices, m.faces, pitch=pitch, limit=limit)
+    assert not any(c["kept"] for c in rep["tried"] if not c.get("rooms"))      # every ball on the ladder loses it
+    assert rep["kept"] and rep["rooms"] == 1 and rep["genus"] == 0 and rep["lostP99"] <= limit
+    x, z = ELBOW
+    assert (_field(F, lo, pitch, [[0, 0, 150], [x, 0, z], [MOUTH_X - 60, 0, z]]) < 0).all()   # inside, pipe, mouth closed
+    bx, _ = BOSSES[0]
+    assert _field(F, lo, pitch, [bx, 0, POD[2] + 15])[0] > 0                 # the gap between the bosses not webbed
+    assert abs(_field(F, lo, pitch, [bx, 30, POD[2] + 30])[0]) < limit        # a boss's top carried
 
 
 def test_what_the_skin_leaves_outside_counts_however_far():

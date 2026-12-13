@@ -467,7 +467,8 @@ class SealLost(ValueError):
         g = report["gate"]
         ball = (f"the ball that loses least of it is {report['probe']:g} mm" if report["probe"]
                 else "its closed parts were united with no ball")
-        tried = "; ".join(f"{c['probe']:g} mm: " + ("nothing enclosed" if c["euler"] is None else
+        tried = "; ".join(f"{c['probe']:g} mm" + (" with rooms filled" if c.get("rooms") else "") + ": " +
+                          ("nothing enclosed" if c["euler"] is None else
                           f"genus {(2 - c['euler']) // 2}, p99 {c['lostP99']} mm") for c in report["tried"])
         super().__init__(
             f"seal: closing this mesh loses its shape, so nothing was fitted. {report['parts']} parts, {report['closedParts']} of them "
@@ -530,7 +531,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     True: always seal, and fit that skin whatever the gate says of it (the result then fails the shape
     gate at the end). False: never. "seal" in the result: {probe (mm; 0: no ball), closed, kept (the
     seal's own verdict at the tolerance floor), genus, parts, closedParts, seconds, pitch, faces, buried,
-    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), tried,
+    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), rooms
+    (hollows filled behind a door: envelope.seal), tried,
     gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
     the output's distance to the input's own triangles, rms / p99 / max in mm: the gaps the skin bridged
     count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent).
@@ -593,9 +595,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
                           parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
                           faces=srep["faces"], buried=round(srep["buried"], 3), reach=round(srep["reach"], 4),
-                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4),
+                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4), rooms=int(srep.get("rooms", 0)),
                           tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
-                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3),
+                                      **({"rooms": c["rooms"]} if c.get("rooms") else {}))
                                  for c in srep["tried"]])
         t = time.time()
         if symmetry == "auto":
