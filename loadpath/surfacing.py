@@ -1837,7 +1837,55 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     return _record_peak(s, max_deviation)
 
 
-def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None):
+def _project_heights(h0, z, peak, evaluate, row, modes):
+    """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
+    the excess penalised objective is proportional to d.T @ d. A signed
+    row per active sample gives an exact linear constraint on d."""
+    from scipy.linalg import solve_triangular
+
+    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    start = err = evaluate(h0) - z
+    h = h0
+    ids, rows, rhs = [], [], []
+    weights = np.empty(0)
+    # A site can leave the active set as a neighbour becomes binding.
+    # Bound the number of pivots by the number of samples.
+    for _ in range(len(z) + 1):
+        i = np.argmax(np.abs(err))
+        if abs(err[i]) <= peak:
+            return h, np.sqrt(np.mean(err**2))
+        if i in ids or len(ids) == len(h0):
+            break
+        sign = np.sign(err[i])
+        ids.append(i)
+        rows.append(sign * (row(i) @ modes))
+        rhs.append(sign * start[i] - target)
+        weights = np.append(weights, 0.)
+        while ids:
+            # QR avoids squaring the condition number for nearby samples.
+            q, r = np.linalg.qr(np.asarray(rows).T)
+            if np.min(np.abs(r.diagonal())) <= np.finfo(float).eps * len(h0) * np.abs(r).max():
+                raise ValueError("cannot resolve dependent max_deviation constraints")
+            y = solve_triangular(r.T, rhs, lower=True)
+            candidate = solve_triangular(r, y)
+            if candidate.min() >= 0:
+                weights = candidate
+                h = h0 - modes @ (q @ y)
+                break
+            # Only advance until the first active multiplier reaches zero.
+            neg = np.flatnonzero(candidate < 0)
+            steps = weights[neg] / (weights[neg] - candidate[neg])
+            first = steps.argmin()
+            drop = neg[first]
+            weights = np.delete(weights + steps[first] * (candidate - weights), drop)
+            del ids[drop], rows[drop], rhs[drop]
+        else:
+            break
+        err = evaluate(h) - z
+    raise ValueError("could not resolve max_deviation with this panel net")
+
+
+def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff"):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -1845,9 +1893,11 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     RMS height error of at most `rms_tolerance` (same units as the points). Returns
     the untrimmed rectangle in the original frame. The budget applies at
     the samples, not to extrapolated corners or a folded sheet.
-    If requested, reduce smoothing along the same solution path until
-    every sample also meets `max_deviation`. As for the gridded panels
-    this requires a feasible least-squares endpoint when backing off.
+    With `max_deviation`, 'backoff' reduces smoothing along the same
+    path and needs a feasible least-squares endpoint when backing off.
+    'project' constrains individual heights in the fairing metric and
+    reduces smoothing only if that correction consumes too much RMS.
+    Check the resulting trim for ripple and between-sample error.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     from scipy.linalg import eigh
@@ -1857,6 +1907,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     nu, nv = poles
     if P.ndim != 2 or P.shape[1] != 3 or len(P) < 6 or not np.isfinite(P).all():
         raise ValueError("fit_scattered_panel needs at least six finite 3D points")
+    if peak_method not in ("backoff", "project"):
+        raise ValueError("peak_method must be 'backoff' or 'project'")
     _check_peak(max_deviation)
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0 or min(nu, nv) < 6:
         raise ValueError("fit_scattered_panel needs a positive RMS budget and at least six poles per direction")
@@ -1947,7 +1999,41 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     X = x.min() + sx * _greville(nu, 5)
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
-    if max_deviation is not None:
+    if (max_deviation is not None and peak_method == "project"
+            and np.max(np.abs(evaluate(heights) - z)) > max_deviation):
+        # On a thin trim, cancellation in 1 - e can leave a negative
+        # sample eigenvalue. Shift the lower projection weight past this
+        # roundoff before taking the inverse square root of the metric.
+        lower = floor - min(0., a.min())
+        if max_deviation < rms_tolerance and error(lower) > max_deviation:
+            raise ValueError("max_deviation is below the attainable RMS on this panel net")
+
+        def row(i):
+            if R is None:
+                return np.outer(Bu[i], Bv[i]).ravel()
+            return R[i] if isinstance(R, np.ndarray) else R[[i]].toarray().ravel()
+
+        # A pure quadratic gives a singular metric. Retain a small data
+        # weight so even that endpoint can correct a local peak.
+        upper = max(lower, min(t, 1 - np.sqrt(np.finfo(float).eps)))
+
+        def constrained(w):
+            nonlocal heights, t
+            weight = np.clip(np.exp(w), lower, upper)
+            metric = (1 - weight) * a + weight * e
+            if metric.min() <= 0:
+                raise ValueError("cannot resolve a positive metric for max_deviation")
+            modes = Q * np.sqrt((1 - weight) / metric)
+            candidate, rms = _project_heights(solve(weight), z, max_deviation, evaluate, row, modes)
+            if rms <= rms_tolerance:
+                t, heights = weight, candidate
+            return rms - rms_tolerance
+
+        if constrained(np.log(upper)) > 0:
+            if constrained(np.log(lower)) > 0:
+                raise ValueError("could not meet both max_deviation and RMS with this panel net")
+            brentq(constrained, np.log(lower), np.log(upper))
+    elif max_deviation is not None and peak_method == "backoff":
         # Keep the weight of the actual peak-limited fit for subsequent refinement.
         t, heights = _limit_peak(lambda w: (max(w, floor), solve(max(w, floor))), t, (t, heights),
                                  lambda pair: np.max(np.abs(evaluate(pair[1]) - z)), max_deviation)
@@ -1961,6 +2047,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
+    if max_deviation is not None and peak_method == "project":
+        s.fit["peakMethod"] = peak_method
     return _record_peak(s, max_deviation)
 
 

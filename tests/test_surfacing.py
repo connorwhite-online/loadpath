@@ -354,6 +354,82 @@ def test_scattered_refinements_hold_actual_error_and_preserve_the_parameter_plan
         next(S.scattered_refinements(P[::-1], base))
 
 
+def test_scattered_projection_limits_a_local_bump_without_global_ripple():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = .3*np.cos(x/4) + .1*np.exp(-((x-5)**2 + 2*y**2) / 8)
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+
+    def projected(p, peak):
+        return S.fit_scattered_panel(p, .05, max_deviation=peak, peak_method="project")
+
+    free = S.fit_scattered_panel(P, .05)
+    np.testing.assert_array_equal(projected(P, 1.).poles, free.poles)
+    # For the same peak limit compare the integrated third derivatives
+    # over the same physical rectangle in principal coordinates.
+    span = np.ptp(P @ np.linalg.svd(P - P.mean(axis=0), full_matrices=False)[2].T, axis=0)
+    E = S._energy(10, 10, 5, 5, False, False, "jerk", *span[:2])
+
+    def jerk(s):
+        p = s.poles.reshape(-1, 3)
+        return np.sum(p * (E @ p))
+
+    backoff = S.fit_scattered_panel(P, .05, max_deviation=.05)
+    assert jerk(projected(P, .05)) < jerk(backoff)
+    # A tighter peak defeats the global path even at least squares.
+    with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+        S.fit_scattered_panel(P, .05, max_deviation=.04)
+    s = projected(P, .04)
+    assert s.fit["peakMethod"] == "project"
+    xyz = classa._face_eval(s.face()).derivs(s.sample_uv, order=0)[0, 0]
+    errors = np.linalg.norm(xyz - P, axis=1)
+    assert errors.max() <= .04 and np.sqrt(np.mean(errors**2)) <= .05
+    np.testing.assert_allclose(errors.max(), s.fit["maxDeviation"], atol=1e-10)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        np.testing.assert_allclose(projected(P, .04).poles, s.poles, atol=1e-8)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 400 * 100 * P.itemsize):
+        np.testing.assert_allclose(projected(np.tile(P, (3, 1)), .04).poles, s.poles, atol=1e-8)
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_scattered_panel(P, .05, peak_method="other")
+
+
+def test_scattered_projection_rechecks_rms_after_correcting_a_quadratic():
+    # An isolated high point. The unconstrained quadratic is within RMS,
+    # but constraining its peak exceeds RMS unless smoothing is reduced.
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = x*x/200 + y*y/100 + .08*((x == 0) & (y == 0))
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    opts = dict(max_deviation=.05, peak_method="project")
+    assert S.fit_scattered_panel(P, .01).fit["maxDeviation"] > .05
+    assert S.fit_scattered_panel(P, .05, **opts).fit["rmsDeviation"] > .01
+    constrained = S.fit_scattered_panel(P, .01, **opts)
+    assert constrained.fit["maxDeviation"] <= .05 and constrained.fit["rmsDeviation"] <= .01
+    with np.testing.assert_raises_regex(ValueError, "both max_deviation and RMS"):
+        S.fit_scattered_panel(P, .005, **opts)
+
+
+def test_scattered_projection_handles_roundoff_in_an_unsampled_mode():
+    from scipy.linalg import eigh
+    from unittest.mock import patch
+
+    def rounded(*args):
+        e, Q = eigh(*args)
+        # A 63-point trim on a 100-pole net leaves null modes in R.T @ R.
+        # Reproduce the cancellation observed on thin trim proposals.
+        assert np.isclose(e[-1], 1.)
+        e[-1] = 1. + 1e-12
+        return e, Q
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 9), np.linspace(-10, 10, 7))
+    z = x*x/200 + y*y/100 + .08*((x == 0) & (y == 0))
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    with patch("scipy.linalg.eigh", rounded), np.errstate(invalid="raise", divide="raise"):
+        s = S.fit_scattered_panel(P, .01, max_deviation=.05, peak_method="project")
+    assert s.fit["maxDeviation"] <= .05 and s.fit["rmsDeviation"] <= .01
+
+
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
     from OCP.BRepCheck import BRepCheck_Analyzer
     from loadpath.step import read_step
