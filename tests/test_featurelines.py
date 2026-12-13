@@ -118,6 +118,26 @@ def test_mirror_symmetric_set():
     assert len(out) == 2 and np.allclose(sorted(out[0].points[:, 1] + out[1].points[:, 1]), 0.0)
 
 
+def test_edge_or_blend_by_what_the_shortest_span_carries():
+    # a smooth cubic spline across a sharp 90 degree edge: 0.080 span off it, whatever the span; a crease: nothing
+    for w in (1.0, 6.6):
+        assert abs(fl.span_miss(0.0, np.pi / 2, w) / w - 0.0798) < 2e-3, fl.span_miss(0.0, np.pi / 2, w) / w
+        assert fl.span_miss(0.0, np.pi / 2, w, crease=True) < 1e-9 * w
+    # a fillet as wide as the spans is carried smooth, and the miss falls with the radius
+    m = [fl.span_miss(R, np.pi / 2, 1.0) for R in (0.0, 0.25, 0.5, 4.0)]
+    assert m[0] > m[1] > m[2] > m[3] and m[3] < 2e-3, m
+    # the bench's melted edge (a sharp edge blurred by 0.8 mm reads 2.16 x 0.8, 0.5 mm mesh edges, laid to 0.13)
+    # stays a blend, as does the edge of a rough remote that reads sharp (0.9 mm lumps, laid to 0.27)
+    span = 2.0 * max(0.13, 2 * 0.52)
+    assert fl.edge_kind(fl.melt_radius_factor(np.pi / 2) * 0.8, 90.0, 0.13, span) == "ridge"
+    assert fl.edge_kind(0.0, 90.0, 0.265, 2.11) == "ridge"
+    # a crisp mesh's edge (the radius its 1.65 mm sampling leaves, laid to 0.1) is an edge; its 4 mm fillet is not
+    assert fl.edge_kind(0.85, 91.0, 0.1, 6.6) == "crease" and fl.edge_kind(0.0, 33.0, 0.1, 6.6) == "crease"
+    assert fl.edge_kind(4.0, 91.5, 0.1, 6.6) == "ridge"
+    # a turn too slight for the spans to miss is no edge
+    assert fl.edge_kind(0.0, 8.0, 0.1, 6.6) == "ridge"
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

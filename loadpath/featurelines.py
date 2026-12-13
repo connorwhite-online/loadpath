@@ -82,6 +82,84 @@ def melt_apex_bias(theta, s):
     return float(sqrt(2.0 / np.pi) * np.tan(theta / 2.0) * s)
 
 
+# ------------------------------------------------------------------ edge or blend
+
+def span_miss(radius, theta, span, crease=False):
+    """How far a cubic spline with knots every `span` mm stands off a line's
+    profile at worst, mm: two straight sides turning `theta` (rad) through a
+    circular fillet of `radius`, the spline fitted by least squares with a
+    knot on the line (where a layout that takes the line lays its loop).
+    `crease`: the knot on the line is a crease (the spline is only
+    continuous there). In the bisector frame, the spans measured along the
+    sides and the miss square to them, read within two spans of the line
+    (exact from the B-spline basis; the frame is the docstring's above, and
+    like it holds for turns short of 180 degrees). A smooth spline misses a
+    sharp edge of 90 degrees by 0.080 span and a fillet of half a span's
+    radius by 0.008; a creased one misses the sharp edge by nothing and
+    fillets of a quarter span and more as the smooth one does."""
+    from scipy.interpolate import BSpline
+    theta = float(np.clip(theta, 1e-6, np.pi - 1e-3))
+    c, t = np.cos(theta / 2.0), np.tan(theta / 2.0)
+    R, wx = max(float(radius), 0.0), float(span) * c
+    spans, per = 6, 48
+    kn = np.arange(-spans, spans + 1) * wx
+    if crease:
+        kn = np.sort(np.r_[kn, 0.0, 0.0])
+    kn = np.r_[[kn[0]] * 3, kn, [kn[-1]] * 3]
+    x = np.linspace(kn[0], kn[-1], 2 * spans * per + 1)
+    y = -t * np.abs(x)
+    if R > 0:
+        y = np.where(np.abs(x) < R * np.sin(theta / 2.0), np.sqrt(np.maximum(R * R - x * x, 0.0)) - R / c, y)
+    B = BSpline.design_matrix(x, kn, 3).toarray()
+    r = (B @ np.linalg.lstsq(B, y, rcond=None)[0] - y) * c
+    return float(np.abs(r[np.abs(x) <= 2.0 * wx]).max())
+
+
+def edge_kind(radius, angle, tolerance, span):
+    """"crease" or "ridge": whether a found line of area-equivalent `radius`
+    (mm) and turn `angle` (degrees) is an edge of the surface or a blend in
+    it, for a surface laid to `tolerance` (mm) by a layout whose shortest
+    span is `span` (mm; sparsecage.shortest_span).
+
+    The decision is which reading stands nearer the MESH, since that is
+    what the deviation and the shape gate measure and what the mesh shows
+    (melt and sampling only round an edge, so the measured radius is an
+    upper bound of the meant one, and the profile with that radius is the
+    mesh's own):
+      smooth  the best a smooth layout can do is its shortest span across
+              the line with a loop on it: span_miss(radius, theta, span);
+      creased the same spans with the loop a crease:
+              span_miss(..., crease=True).
+    A line is an edge when the smooth reading cannot be laid to tolerance
+    (its miss is over `tolerance`) and the creased one stands nearer.
+    Otherwise it stays a blend: the layout can carry the mesh's own profile,
+    and no assumption about what was meant is needed.
+
+    What follows, without a constant set for it. A melted mesh: a sharp edge
+    blurred by s reads a radius c(theta) s (2.16 s at 90 degrees: 1.7 mm at
+    the bench's typical melt of 0.8), three quarters of the 2.1 mm span its
+    0.5 mm mesh allows, and the smooth spline carries that profile to 0.03
+    mm for a tolerance of 0.12 to 0.5: every bench line stays a blend, which
+    is the measured rule this replaces (found lines taken sharp there:
+    mouse 0.33 against 0.13 mm to truth). The lumps enter through the
+    tolerance (sigma / sqrt(images), floored). A crisp mesh: an edge reads
+    the radius its sampling leaves, about c h / 2 for edges of h, a quarter
+    of the shortest span 4 h, where the smooth miss is 0.02 to 0.08 span
+    (0.15 to 0.5 mm at h = 1.65 for a tolerance of 0.1) and the crease's
+    is less: an edge. Measured (2026-12-13, pitch 0.5, seeds 0 and 1): the
+    twelve bench meshes 0 edges of 205 lines, the nearest a rough remote's
+    true sharp top edge at 0.64 of the tolerance; a generated truck body
+    (410k faces, 1.65 mm edges, mirror mismatch 0.07 mm) 92 edges of 141.
+    Assumed: the line's profile is a circular fillet between flats (a
+    curved side adds its own miss to both readings alike); a line the
+    layout lays no loop on is missed by more, whichever its kind."""
+    th = np.radians(float(angle))
+    smooth = span_miss(radius, th, span)
+    if smooth <= float(tolerance):
+        return "ridge"
+    return "crease" if span_miss(radius, th, span, crease=True) < smooth else "ridge"
+
+
 # ------------------------------------------------------------------ curvature
 
 def _thin(V, d):
