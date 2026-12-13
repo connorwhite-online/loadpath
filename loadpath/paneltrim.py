@@ -46,11 +46,18 @@ def _region_masks(mesh, links, min_area, mask=None):
         yield labels == idx
 
 
-def _crown(mesh, angle, trim_spurs):
-    """Compare the triangle normal with the crown at the same centroid."""
+def _frame(mesh):
+    """Principal axes of the area-weighted triangle centroids."""
     p, w = mesh.triangles_center, mesh.area_faces
     d = p - np.average(p, axis=0, weights=w)
     axes = np.linalg.svd(d * np.sqrt(w[:, None]), full_matrices=False)[2]
+    return d, axes
+
+
+def _crown(mesh, angle, trim_spurs, local=False):
+    """Compare the triangle normal with the crown at the same centroid."""
+    d, axes = _frame(mesh)
+    w = mesh.area_faces
     normals = mesh.face_normals @ axes.T
     if normals[:, 2] @ w < 0:
         normals = -normals
@@ -61,6 +68,12 @@ def _crown(mesh, angle, trim_spurs):
     _, a, b, c, e, f = np.linalg.lstsq(A * root[:, None], z * root, rcond=None)[0]
     expected = np.column_stack((-a - 2*c*x - e*y, -b - e*x - 2*f*y, np.ones_like(x)))
     keep = (normals * expected).sum(axis=1) >= np.cos(angle) * np.linalg.norm(expected, axis=1)
+    if local:
+        # A local quadratic can follow a rolled edge. Allow one crease
+        # angle of crown tilt and one of local deviation from that crown
+        # in the total tilt away from the chart's mean normal.
+        mean = np.average(normals, axis=0, weights=w)
+        keep &= normals @ mean >= np.cos(2 * angle) * np.linalg.norm(mean)
 
     if not trim_spurs:
         return keep
@@ -76,6 +89,30 @@ def _crown(mesh, angle, trim_spurs):
         if not ears.any():
             return keep
         keep[ears] = False
+
+
+def _charts(part, remaining, min_area):
+    """Split each unclaimed component by its best signed projection axis."""
+    from trimesh.graph import connected_component_labels
+
+    adj = part.face_adjacency
+    labels = connected_component_labels(adj[remaining[adj].all(axis=1)], len(remaining))
+    area = np.bincount(labels, weights=part.area_faces * remaining)
+    for i in np.flatnonzero(area >= min_area):
+        piece = part.submesh([labels == i], append=True, repair=False)
+        if len(piece.faces) < 3:
+            continue
+        # A triangle has maximum projected area along the principal axis
+        # with the largest absolute normal component. Separate opposite
+        # sides even when both choose the same axis.
+        _, axes = _frame(piece)
+        n = piece.face_normals @ axes.T
+        axis = np.argmax(np.abs(n), axis=1)
+        side = 2 * axis + (n[np.arange(len(n)), axis] > 0)
+        a, b = piece.face_adjacency.T
+        links = piece.face_adjacency[side[a] == side[b]]
+        for mask in _region_masks(piece, links, min_area):
+            yield piece.submesh([mask], append=True, repair=False)
 
 
 def _split_returns(part, used, min_area):
@@ -107,22 +144,25 @@ def _split_returns(part, used, min_area):
             yield part.submesh([group], append=True, repair=False)
 
 
-def _panels(part, angle, min_area, trim_spurs, split_returns):
+def _panels(part, angle, min_area, trim_spurs, split_returns, extras=None, local=False):
     if len(part.vertices) < 6 or len(part.faces) < 3:
         return
-    keep = _crown(part, angle, trim_spurs)
+    keep = _crown(part, angle, trim_spurs, local)
     adj = part.face_adjacency
     links = adj[keep[adj].all(axis=1)]
-    if split_returns:
+    if split_returns or extras is not None:
         used = np.zeros_like(keep)
     for mask in _region_masks(part, links, min_area, keep):
         patch = part.submesh([mask], append=True, repair=False)
         if len(patch.vertices) >= 6:
-            if split_returns:
+            if split_returns or extras is not None:
                 # Count actual output, including reclaimed islands and
                 # excluding undersized fragments of the initial crown.
                 used |= mask
             yield patch
+    if extras is not None and part.area_faces[~used].sum() >= min_area:
+        for chart in _charts(part, ~used, min_area):
+            extras.extend(_panels(chart, angle, min_area, trim_spurs, False, local=True))
     if split_returns:
         for half in _split_returns(part, used, min_area):
             yield from _panels(half, angle, min_area, trim_spurs, False)
@@ -138,6 +178,23 @@ def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_retu
     minimum area once by surface normal and try the same crown test on
     each connected piece. Already extracted panels stay intact.
     """
+    yield from _extract(mesh, min_area, crease_deg, trim_spurs, split_returns)
+
+
+def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
+    """Return (original panels, additional local panels) as two lists.
+
+    The first list matches panel_regions in order. The second uses only
+    unclaimed triangles, fitting a separate crown to each connected group
+    facing one of the principal directions of its remaining component.
+    These are candidate sheets. Check each fit against its RMS budget.
+    """
+    extras = []
+    primary = list(_extract(mesh, min_area, crease_deg, trim_spurs, False, extras))
+    return primary, extras
+
+
+def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None):
     from .exterior import _weld
 
     if not np.isfinite(min_area) or min_area <= 0 or not 0 < crease_deg < 90:
@@ -150,7 +207,7 @@ def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_retu
     links = m.face_adjacency[m.face_adjacency_angles < angle]
     for mask in _region_masks(m, links, min_area):
         part = m.submesh([mask], append=True, repair=False)
-        yield from _panels(part, angle, min_area, trim_spurs, split_returns)
+        yield from _panels(part, angle, min_area, trim_spurs, split_returns, extras)
 
 
 def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10)):

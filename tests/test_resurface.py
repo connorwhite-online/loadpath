@@ -180,6 +180,38 @@ def test_panel_regions_stop_at_gradual_return():
     assert perimeter(clean) < perimeter(raw)
 
 
+def test_panel_region_groups_disjoint_on_a_rolled_sheet():
+    """A quarter bend with a flat lead-in leaves material at both ends of the first crown."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.r_[np.zeros(10), np.arange(0, 91, 5)])
+    m = _panel_sheet(np.cumsum(np.cos(angle)), np.cumsum(np.sin(angle)), 8)
+    original, = paneltrim.panel_regions(m, min_area=15.)
+    primary, extra = paneltrim.panel_region_groups(m, min_area=15.)
+    first, = primary
+    np.testing.assert_array_equal(first.triangles, original.triangles)
+    assert len(extra) == 2 and all(p.area >= 15. for p in extra)
+    # Compare actual triangles, including multiplicity. No part of the
+    # primary panel or a neighbouring chart can be claimed a second time.
+    actual = [t.tobytes() for p in primary + extra for t in p.triangles]
+    assert sorted(actual) == sorted(t.tobytes() for t in m.triangles)
+    _, below = paneltrim.panel_region_groups(m, min_area=30.)
+    assert not below
+
+
+def test_local_panel_tilt_follows_the_crease_angle():
+    """A long roll can look quadratic locally but must stay shallow within a chart."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.arange(-35, 36, 5))
+    m = _panel_sheet(np.r_[0, np.cumsum(np.cos(angle))], np.r_[0, np.cumsum(np.sin(angle))], 8)
+    # Symmetry puts the area-weighted mean normal along +Z.
+    for crease in np.deg2rad([8., 11.]):
+        assert paneltrim._crown(m, crease, trim_spurs=True).all()
+        keep = paneltrim._crown(m, crease, trim_spurs=True, local=True)
+        np.testing.assert_array_equal(keep, m.face_normals[:, 2] >= np.cos(2 * crease))
+
+
 def test_panel_regions_split_only_unused_faces():
     """A half-cylinder needs two crowns at large panel sizes."""
     from collections import Counter

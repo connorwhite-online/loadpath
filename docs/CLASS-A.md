@@ -499,11 +499,23 @@ triangle centres, weighted by triangle area.
 | Default | 16 | 6.26 m² | 0.476 | 1.196 | 1.956 |
 | Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
 | Split returns | 21 | 7.27 m² | 0.474 | 1.201 | 2.569 |
+| Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 
 The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
 needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
 10 × 10. Three other candidates failed the outline or RMS checks.
 All 32,430 fitted triangles have distinct source assignments.
+
+Add `--recover` to the first command in place of `--split-returns` to try `paneltrim.panel_region_groups`.
+It returns the original panels and a second list from unused triangles.
+On a bumper or fender a single quadratic can miss the entire crown. The
+second pass groups adjacent triangles by the principal direction they
+face, then fits a crown locally. It limits tilt from the group mean to
+twice the crease angle to keep narrow returns out of the local fit.
+The benchmark appends these faces after the original 16. All 24 reopened
+faces graded A+ individually. Two additional rear bumper corners exceeded
+the same 0.5 mm vertex budget with 10 × 10 poles and remain in `rejected`.
+The renderer picks up the extraction mode from the report.
 
 `panels.step` contains separate open faces in world mm, Y up.
 `trims.png` shows their analytical reflections at independent scales.
