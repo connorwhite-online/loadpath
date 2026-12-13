@@ -319,6 +319,7 @@ class _GridSDF:
         if self._pts is None:
             idx = np.stack(np.meshgrid(*[np.arange(n) for n in self.shape], indexing="ij"), -1).reshape(-1, 3)
             self._pts = self.origin + idx * self.step
+            self._pts.setflags(write=False)   # one grid for good: shapes may keep what they read on it
         return self._pts
 
     def min(self, shapes):

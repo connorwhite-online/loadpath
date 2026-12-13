@@ -17,6 +17,8 @@ write a study without importing anything.
 """
 from __future__ import annotations
 
+import weakref
+
 import numpy as np
 
 __all__ = [
@@ -816,6 +818,21 @@ class Shell(Shape):
         self.clip = clip
 
     def sdf(self, p):
+        # A grid of points that is read-only is the same grid for as long as
+        # it lives, and a shell is asked for it again by each shape built on
+        # it (a skin cut to a box: 96 per mesh on the Flipper One body, 1.8 s
+        # each on 4.4M points). One result kept per shell, handed out as a copy.
+        p_ = p if isinstance(p, np.ndarray) else None
+        if p_ is not None and p_.size >= 300_000 and not p_.flags.writeable:
+            hit = self.__dict__.get("_sdf_memo")
+            if hit is not None and hit[0]() is p_:
+                return hit[1].copy()
+            d = self._sdf(p)
+            self._sdf_memo = (weakref.ref(p_), d.copy())
+            return d
+        return self._sdf(p)
+
+    def _sdf(self, p):
         d = np.maximum(self.outer.sdf(p), -self.inner.sdf(p))
         return d if self.clip is None else np.maximum(d, self.clip.sdf(p))
 
