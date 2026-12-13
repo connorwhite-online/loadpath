@@ -7,7 +7,7 @@ face grid point, in batch), and returns one pass/fail with the place to
 fix. It does not look at pixels or a mesh.
 
 ```
-loadpath surface-check part.step [--class A|A+] [--grid 12] [--sheet fails.png] [--crease-deg 10] [--creases 4,17] [--detail]
+loadpath surface-check part.step [--class A|A+] [--grid 12] [--sheet fails.png] [--crease-deg 10] [--creases 4,17] [--panel-gaps REACH_MM PITCH_MM] [--detail]
 ```
 
 Exit code 0 passes, 1 fails, 2 is an error. `loadpath surface` adds the same
@@ -18,6 +18,36 @@ grade to its report as `quality` (and to the `.json` beside the STEP). MCP:
 edge), `classa.face_metrics(shape)` (every face). `surfacequality.edge_continuity`
 now runs on the same batched engine (the old per-sample loop stays as
 `edge_continuity_slow`).
+
+## Gap and flush between open panels
+
+Use `loadpath surface-check panels.step --panel-gaps 20 1` to look for
+opposing rims within 20 mm at a maximum sampling pitch of 1 mm. Python
+accepts `classa.check_file(path, panel_gaps=(20, 1))` and the MCP tool
+accepts `panel_gaps=[20, 1]`. The optional `panelGaps` report leaves the
+grade unchanged. G0 through G3 still apply only to shared edges.
+
+Each pair uses the lower face index as the datum. At equal arc intervals
+on each open edge, intersect the other rim with a plane perpendicular
+to the datum tangent. Keep the nearest crossing if the rims face each
+other and their tangents agree within `--crease-deg` (0 to 90°). The
+bisector of their aligned normal lines in this section gives the height
+direction. The report includes the following measurements.
+
+* `gapMm` measures outward across the opening. Negative values indicate
+  overlap in projection. `overlapMm` is the sampled length of datum rim
+  with negative gap. Recessed glass can overlap a trim in projection
+  without the two faces touching.
+* `absFlushMm` measures the absolute height difference. `separationMm`
+  gives the full distance, and `normalDeg` the acute normal angle.
+* Median and p95 weight each station by its length on the datum.
+  `--detail` includes both 3D endpoints for every station.
+
+Choose reach for the assembly and reduce pitch to check convergence.
+A coarse pitch can miss short runs or multiple crossings in one interval.
+These are geometric candidates. Confirm the intended panel pairing before
+applying a manufacturing tolerance. Face indices start at zero. Add one
+to match the labels on the Carrera trim sheet.
 
 ## What is measured
 

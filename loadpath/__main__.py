@@ -1081,7 +1081,9 @@ def main(argv=None):
                                                                    "listed and not graded")
     sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
     sq.add_argument("--grid", type=int, default=12, help="comb samples per face axis (default 12, minimum 3)")
-    sq.add_argument("--detail", action="store_true", help="every edge and face in the report")
+    sq.add_argument("--panel-gaps", nargs=2, type=float, metavar=("REACH_MM", "PITCH_MM"),
+                    help="measure gap and flush across nearby open panel rims within this reach at this pitch")
+    sq.add_argument("--detail", action="store_true", help="every edge, face and requested gap station in the report")
     se = sub.add_parser("surface-edit", help="edit a STEP B-spline or NURBS face by intent and write the new STEP: match "
                                              "a face's edge to its neighbour (G0/G1/G2), fair it within a bound, move "
                                              "points, match a grid of faces; every result measured and graded Class A "
@@ -2807,7 +2809,7 @@ def _surface_check(args):
     try:
         cr = [int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None
         rep = check_file(args.source, sheet=args.sheet, target=args.target, crease_deg=args.crease_deg,
-                         creases=cr, detail=args.detail, grid=args.grid)
+                         creases=cr, detail=args.detail, grid=args.grid, panel_gaps=args.panel_gaps)
     except (ValueError, RuntimeError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

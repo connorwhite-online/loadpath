@@ -411,7 +411,7 @@ def stripe_kink(WA, WB, visible=0.0):
 
 # ---- topology ---------------------------------------------------------------
 
-def _topology(shape):
+def _topology(shape, *, rims=None):
     """faces (list), and per interior edge: (edge index as edge_continuity
     numbers it, edge, face a, face b, face indices)."""
     from OCP.BRep import BRep_Tool
@@ -440,6 +440,8 @@ def _topology(shape):
             # A periodic face uses its seam twice, once on each side.
             if not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, faces[ids[0] - 1]):
                 openEdges += 1
+                if rims is not None:
+                    rims.setdefault(ids[0] - 1, []).append(e)
             continue
         if len(ids) != 2:
             continue
@@ -1157,15 +1159,22 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     return out
 
 
-def check_file(path, sheet=None, **kw):
+def check_file(path, sheet=None, panel_gaps=None, **kw):
     """`check` of a STEP file (loadpath.step.read_step); `sheet`: a PNG path
-    for a zebra close-up of each failing place (worst first)."""
+    for a zebra close-up of each failing place (worst first). Optional
+    panel_gaps=(reach_mm, pitch_mm) measures separate open rims."""
     import os
     if not os.path.exists(path):
         raise FileNotFoundError(f"no such file: {path}")
     from .step import read_step
     shape = read_step(path)
     rep = check(shape, **kw)
+    if panel_gaps is not None:
+        from .panelgaps import measure
+        if len(panel_gaps) != 2:
+            raise ValueError("panel_gaps requires reach and pitch in mm")
+        rep["panelGaps"] = measure(shape, *panel_gaps, parallel_deg=rep["thresholds"]["creaseDeg"],
+                                   detail=kw.get("detail", False))
     if sheet:
         rep["sheet"] = failure_sheet(shape, rep, sheet)
     return rep

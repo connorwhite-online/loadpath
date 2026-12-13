@@ -401,6 +401,74 @@ def test_the_mcp_tool_is_the_same_edit():
     assert json.loads(res.content[0].text)["ok"] is False and "max_move" in json.loads(res.content[0].text)["error"]
 
 
+def test_panel_gaps_resolve_flush_overlap_and_face_orientation():
+    # The second face runs backwards and has a different station spacing.
+    a = _plane(-10, 0)
+    b = S.Surface(_plane(3, 13).poles[::-1] * [1, 1.2, 1] + [0, -1, 4])
+    src = _file("offset.step", a, b)
+    code, report = _cli("surface-check", src, "--panel-gaps", "6", "1.7", "--detail")
+    assert code == 0 and report["pass"] and report["counts"]["graded"] == 0
+    pair, = report["panelGaps"]["pairs"]
+    assert pair["faces"] == [0, 1] and pair["overlapMm"] == 0 and abs(pair["lengthMm"] - 10) < 1e-9
+    assert len(pair["stations"]) == pair["samples"]
+    for row in pair["stations"]:
+        np.testing.assert_allclose([row[k] for k in ("gapMm", "absFlushMm", "separationMm", "normalDeg")],
+                                   [3, 4, 5, 0], atol=1e-9)
+    from loadpath import mcp_server
+    tool = mcp_server.check_surface(src, panel_gaps=[6, 1.7])
+    assert tool["panelGaps"]["pairs"][0]["gapMm"] == pair["gapMm"]
+    code, rep = _cli("surface-check", src, "--panel-gaps", "4.9", "1")
+    assert code == 0 and rep["panelGaps"]["pairs"] == []
+    code, rep = _cli("surface-check", src, "--panel-gaps", "6", "0")
+    assert code == 2 and "pitch" in rep["error"]
+    b = S.Surface(_plane(-1, 9).poles + [0, 0, 1]).face()
+    b.Reverse()
+    src = _file("overlap.step", a, b)
+    pair, = classa.check_file(src, panel_gaps=(2, 1))["panelGaps"]["pairs"]
+    assert abs(pair["gapMm"]["median"] + 1) < 1e-9 and abs(pair["overlapMm"] - 10) < 1e-9
+    assert "stations" not in pair
+
+
+def test_panel_gaps_bisect_the_normals_in_the_section():
+    angle = np.deg2rad(12)
+    b = S.Surface(_plane(3, 13, 12).poles + [0, 0, 4 - 3 * np.tan(angle)])
+    src = _file("angled-section.step", _plane(-10, 0), b)
+    row, = classa.check_file(src, panel_gaps=(6, 1))["panelGaps"]["pairs"]
+    c, s = np.cos(angle / 2), np.sin(angle / 2)
+    np.testing.assert_allclose([row[k]["median"] for k in ("gapMm", "absFlushMm", "normalDeg")],
+                               [3*c + 4*s, 4*c - 3*s, 12], atol=1e-8)
+
+
+def test_panel_gaps_skip_sewn_seams_stacked_and_diagonal_corners():
+    code, rep = _cli("surface-check", _kink_file(), "--panel-gaps", "2", "1")
+    assert code == 1 and rep["counts"]["graded"] == 1 and not rep["panelGaps"]["pairs"]
+    a = _plane(0, 10)
+    for offset in ([0, 0, 1], [11, 11, 0]):
+        src = _file("no-facing.step", a, S.Surface(a.poles + offset))
+        assert not classa.check_file(src, panel_gaps=(2, 1))["panelGaps"]["pairs"]
+
+
+def test_panel_gap_round_hole_uses_trim_intersections():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.gp import gp_Ax2, gp_Circ, gp_Pnt, gp_Dir
+
+    def circle(radius, height):
+        axis = gp_Ax2(gp_Pnt(0, 0, height), gp_Dir(0, 0, 1))
+        return BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(gp_Circ(axis, radius)).Edge()).Wire()
+
+    disk = BRepBuilderAPI_MakeFace(circle(10, 0), True).Face()
+    ring = BRepBuilderAPI_MakeFace(circle(27, 4), True)
+    hole = circle(13, 4)
+    hole.Reverse()
+    ring.Add(hole)
+    src = _file("inset.step", disk, ring.Face())
+    for pitch in (6, 1):
+        row, = classa.check_file(src, panel_gaps=(6, pitch))["panelGaps"]["pairs"]
+        for key, value in [("gapMm", 3), ("absFlushMm", 4), ("separationMm", 5)]:
+            np.testing.assert_allclose(list(row[key].values()), value, atol=1e-8)
+        assert abs(row["lengthMm"] - 20 * np.pi) < 1e-8
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":
