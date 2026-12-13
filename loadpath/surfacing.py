@@ -779,14 +779,139 @@ class Surface:
         return face(self, tol)
 
 
+def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=None):
+    """Minimum integrated energy at a given grid RMS. The residual grows
+    monotonically with the multiplier of E (discrepancy principle). Remove
+    the zero-energy polynomial first so strong fairing cannot shrink a
+    panel towards the origin. Checked on a quadratic with known scatter."""
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("rms_tolerance must be positive and finite")
+    if energy not in ("bending", "jerk"):
+        raise ValueError("rms_tolerance requires bending or jerk energy")
+    if any(np.linalg.matrix_rank(B) < B.shape[1] for B in (Bu, Bv)):
+        raise ValueError("rms_tolerance needs independent samples for every pole in each direction")
+
+    # The kernel consists of affine maps for bending, quadratics for
+    # jerk. A periodic polynomial can only be constant on that axis.
+    a, b = np.meshgrid(u, v, indexing="ij")
+    order = 2 if energy == "jerk" else 1
+    D = np.column_stack([(a**i * b**j).ravel() for i in range(order + 1)
+                         for j in range(order + 1 - i) if not (up and i or vp and j)])
+    trend = D @ np.linalg.lstsq(D, X, rcond=None)[0]
+
+    def project(L, data, M):
+        return np.einsum("ia,abk,jb->ijk", L, data.reshape(L.shape[1], M.shape[1], 3),
+                         M, optimize=True).reshape(-1, 3)
+
+    base = project(np.linalg.pinv(Bu), trend, np.linalg.pinv(Bv))
+    Y = X - trend
+    budget = len(X) * tolerance**2
+    if np.sum(Y**2) <= budget:
+        if up or vp:
+            raise ValueError("rms_tolerance allows the periodic surface to collapse")
+        return base
+
+    nu, nv = Bu.shape[1], Bv.shape[1]
+    if lengths is not None or (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
+        # Measured span lengths vary by panel, so their modes cannot
+        # be reused across fits. Keep large nets sparse as well.
+        return _rms_solve(X, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths or (1., 1.))
+
+    # Diagonalize once per layout. The eigenvectors are orthonormal
+    # in the sample metric A. The increase in squared residual is the
+    # squared change in coefficients (Pythagoras).
+    from scipy.linalg import eigh
+    key = ("modes", Bu.shape, Bv.shape, u.tobytes(), v.tobytes(), up, vp, degree, energy)
+    if key not in _BASIS_CACHE:
+        A = np.kron(Bu.T @ Bu, Bv.T @ Bv)
+        E = _energy(nu, nv, degree, degree, up, vp, energy).toarray()
+        E *= np.trace(A) / np.trace(E)
+        values, modes = eigh(E, A)
+        values[:D.shape[1]] = 0  # known polynomial kernel
+        _BASIS_CACHE[key] = values, modes
+    values, modes = _BASIS_CACHE[key]
+    coeff = modes.T @ project(Bu.T, Y, Bv.T)
+    floor = np.sum((project(Bu, modes @ coeff, Bv) - Y)**2)
+
+    def trial(weight):
+        candidate = coeff / (1 + weight * values[:, None])
+        return candidate, np.sqrt((floor + np.sum((candidate - coeff)**2)) / len(X))
+
+    return base + modes @ _rms_limit(trial, tolerance, nu, nv)
+
+
+def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
+    """Banded or sparse normal equations for a layout without cached modes."""
+    from scipy import sparse
+    from scipy.linalg import solveh_banded
+    from scipy.sparse.linalg import splu
+
+    nu, nv = Bu.shape[1], Bv.shape[1]
+    R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
+    A = (R.T @ R).tocsc()
+    rhs = R.T @ (Y - R @ base)
+    E = _energy(nu, nv, degree, degree, up, vp, energy, *lengths).tocsc()
+    E *= A.diagonal().mean() / E.diagonal().mean()
+
+    # On open axes only degree + 1 consecutive functions overlap.
+    # Pack the lower band once for the repeated Cholesky solves.
+    width = degree * (nv + 1)
+
+    def band(matrix):
+        lower = sparse.tril(matrix, format="coo")
+        ab = np.zeros((width + 1, matrix.shape[0]))
+        ab[lower.row - lower.col, lower.col] = lower.data
+        return ab
+
+    banded = not (up or vp) and width <= 64
+    if banded:
+        A, E = band(A), band(E)
+
+    def trial(weight):
+        matrix = A + weight * E
+        delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
+        candidate = base + delta
+        return candidate, np.linalg.norm(R @ candidate - Y) / np.sqrt(len(Y))
+
+    return _rms_limit(trial, tolerance, nu, nv)
+
+
+def _rms_limit(trial, tolerance, nu, nv):
+    """Bracket the largest admissible weight, keeping the feasible side."""
+    from scipy.optimize import brentq
+
+    best, minimum = trial(0.)
+    if minimum > tolerance:
+        raise ValueError(f"best RMS {minimum:.6g} exceeds {tolerance:g} with {nu} x {nv} poles")
+
+    def residual(weight):
+        nonlocal best
+        candidate, rms = trial(weight)
+        if rms <= tolerance:
+            best = candidate
+        return rms - tolerance
+
+    hi = 1.
+    while residual(hi) < 0:
+        hi *= 16
+        if hi > 1 / np.finfo(float).eps:
+            raise ValueError("cannot resolve the RMS budget near the polynomial fit")
+    brentq(residual, 0., hi, xtol=np.finfo(float).tiny, rtol=1e-7)
+    return best
+
+
 def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree=3, fair=1e-5,
-                u=None, v=None, energy="bending", *, tolerance=None):
+                u=None, v=None, energy="bending", *, tolerance=None, rms_tolerance=None):
     """One C2 B-spline surface near a grid of points `points` (mu, mv, 3)
     (rows along u, columns along v; a periodic direction does not repeat
     its first row). `fair` (relative to the data) weighs the fairness
     energy (`energy`: "bending", "jerk" or weights of both, see `_energy`)
     against the points: 0 follows them as closely as the poles allow, more
     smooths. The fit's deviation is in `.fit`.
+
+    With `rms_tolerance` in mm, keep the pole count fixed and minimize
+    bending or jerk within the grid RMS budget. This overrides `fair`
+    and cannot be combined with the adaptive maximum-error fit.
 
     With `tolerance` in mm, use an open grid with `u` and `v` increasing
     strictly from 0 to 1. Here `poles` sets upper limits. Start with one
@@ -802,16 +927,26 @@ def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree
     u = np.linspace(0, 1, mu, endpoint=not uperiodic) if u is None else np.asarray(u, float)
     v = np.linspace(0, 1, mv, endpoint=not vperiodic) if v is None else np.asarray(v, float)
     if tolerance is not None:
+        if rms_tolerance is not None:
+            raise ValueError("choose either tolerance or rms_tolerance")
         if uperiodic or vperiodic:
             raise ValueError("adaptive fitting requires an open grid")
         return _adaptive_surface(X, (nu, nv), degree, float(fair), u, v, energy, float(tolerance))
     Bu, Bv = basis(nu, degree, uperiodic, u), basis(nv, degree, vperiodic, v)
-    R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
-    E = _energy(nu, nv, degree, degree, uperiodic, vperiodic, energy)
-    P = _solve_sparse(R, X.reshape(-1, 3), (fair * mu * mv) * E).reshape(nu, nv, 3)
+    if rms_tolerance is None:
+        R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
+        E = _energy(nu, nv, degree, degree, uperiodic, vperiodic, energy)
+        P = _solve_sparse(R, X.reshape(-1, 3), (fair * mu * mv) * E).reshape(nu, nv, 3)
+    else:
+        if degree < (3 if energy == "jerk" else 2):
+            raise ValueError("degree too low for the requested fairness energy")
+        P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, u, v, uperiodic, vperiodic,
+                         degree, energy, float(rms_tolerance)).reshape(nu, nv, 3)
     s = Surface(P, degree, degree, uperiodic, vperiodic)
     d = np.linalg.norm(s(u, v) - X, axis=-1)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()), "poles": [nu, nv]}
+    if rms_tolerance is not None:
+        s.fit.update(rmsDeviation=float(np.sqrt(np.mean(d**2))), rmsTolerance=float(rms_tolerance), energy=energy)
     return s
 
 
@@ -997,9 +1132,6 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3):
         return _quintic_panel(points, rms_tolerance, poles)
     if degree != 3:
         raise ValueError("fit_panel supports degree 3 or 5")
-    from scipy import sparse
-    from scipy.sparse.linalg import splu
-
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[2] != 3 or not np.isfinite(X).all():
         raise ValueError("fit_panel needs a finite (m, n, 3) grid")
@@ -1014,70 +1146,11 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3):
         raise ValueError("fit_panel needs two nonzero spans")
     u, v = np.linspace(0, 1, mu), np.linspace(0, 1, mv)
     Bu, Bv = basis(nu, 3, False, u), basis(nv, 3, False, v)
-    R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
-    Y = X.reshape(-1, 3)
-
-    # Remove the exact null space first. Even infinite smoothing must
-    # preserve a quadratic crown, the panel's position and its tilt.
-    U, V = np.meshgrid(u, v, indexing="ij")
-    Q = np.column_stack([a.ravel() for a in (np.ones_like(U), U, V, U*U, U*V, V*V)])
-    trend = (Q @ np.linalg.lstsq(Q, Y, rcond=None)[0]).reshape(X.shape)
-    base = np.einsum("ia,abk,jb->ijk", np.linalg.pinv(Bu), trend, np.linalg.pinv(Bv),
-                     optimize=True).reshape(-1, 3)
-
-    def rms(P):
-        return np.linalg.norm(R @ P - Y) / np.sqrt(len(Y))
-
-    P = base
-    if rms(base) > rms_tolerance:
-        A = (R.T @ R).tocsc()
-        rhs = R.T @ (Y - R @ base)
-        E = _energy(nu, nv, 3, 3, False, False, "jerk", *lengths).tocsc()
-        E *= A.diagonal().mean() / E.diagonal().mean()
-
-        # Only four consecutive cubic functions overlap per axis.
-        # Pack the lower band once for the repeated Cholesky solves.
-        from scipy.linalg import solveh_banded
-        from scipy.optimize import brentq
-        width = 3 * nv + 3
-
-        def band(matrix):
-            lower = sparse.tril(matrix, format="coo")
-            ab = np.zeros((width + 1, matrix.shape[0]))
-            ab[lower.row - lower.col, lower.col] = lower.data
-            return ab
-
-        # For wide grids the sparse factor can reorder to reduce fill.
-        banded = width <= 64
-        if banded:
-            A, E = band(A), band(E)
-
-        def residual(weight):
-            nonlocal P
-            matrix = A + weight * E
-            delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
-            candidate = base + delta
-            error = rms(candidate) - rms_tolerance
-            if error <= 0:
-                P = candidate
-            return error
-
-        # Residual increases monotonically with the Lagrange weight.
-        # Bracket the largest admissible weight, keeping the feasible side.
-        error = residual(0.)
-        if error > 0:
-            minimum = error + rms_tolerance
-            raise ValueError(f"best RMS {minimum:.6g} exceeds {rms_tolerance:g} with {nu} x {nv} poles")
-        hi = 1.
-        while residual(hi) < 0:
-            hi *= 16
-            if hi > 1 / np.finfo(float).eps:
-                raise ValueError("fit_panel cannot resolve the RMS budget near the quadratic fit")
-        brentq(residual, 0., hi, xtol=np.finfo(float).tiny, rtol=1e-7)
+    P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, u, v, False, False, 3, "jerk", rms_tolerance, lengths)
     s = Surface(P.reshape(nu, nv, 3))
-    d = np.linalg.norm(R @ P - Y, axis=1)
+    d = np.linalg.norm(s(u, v) - X, axis=2)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
-             "rmsDeviation": float(rms(P)), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
+             "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return s
 
 

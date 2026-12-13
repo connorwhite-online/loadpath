@@ -247,6 +247,12 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     rep = C.check(shape, grid=24)
     assert rep["worst"]["wiggle"]["point"] == ripple_metrics["turn"]
     _check_closeup(shape, rep, "face 0 (open section)\nwiggle", ripple_metrics["turn"])
+    # Same panel with U in hundredths and V unchanged, as can happen on STEP import.
+    rip.geom.SetUKnots(SU._arr1(100 * C._arr(rip.geom.UKnots())))
+    scaled = C.face_metrics(rip.face(), 24, size=1.5)[0]
+    assert scaled["wiggle"] and not scaled["singular"], scaled
+    for key in ("kmax", "rate", "cvEnergy", "extrema", "inflections"):
+        np.testing.assert_allclose(scaled[key], ripple_metrics[key])
     bowl = _graph(lambda x, y: 0.2 * (x * x + y * y), 0, 1, 0, 1)
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 

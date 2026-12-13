@@ -170,6 +170,12 @@ def test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band(
     def choose(current, *others):
         return ff._cv_choice([*others, best], w, blocks, current, np.square, lambda e: e is not folded)
 
+    # A later round can see only data-dominated fits in its local search.
+    # Probe until the first score outside the band, rejecting a folded tie.
+    trials = {e["s"]: e for e in (fair, folded, biased)}
+    trials.update({s: dict(best, s=s) for s in range(-4, -1)})
+    assert ff._cv_choice([best], w, blocks, 3, np.square, lambda e: e is not folded, trials.pop) is fair
+    assert not trials
     assert choose(3, biased, fair, folded) is fair
     assert choose(3, folded, biased) is best
     assert choose(6, fair) is best                     # the data fit already reduces variation

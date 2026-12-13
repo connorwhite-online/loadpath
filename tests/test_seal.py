@@ -146,6 +146,20 @@ def test_closed_trim_smaller_than_a_voxel_leaves_the_sheet_probe_available():
     assert report["probe"] > 0 and body.is_watertight and body.euler_number == 2
 
 
+def test_coarse_loss_does_not_mean_no_ball_encloses_the_sheet():
+    from unittest.mock import patch
+    from loadpath import envelope
+
+    shell = trimesh.creation.icosphere(subdivisions=2, radius=8.0)
+    sheet = trimesh.Trimesh(shell.vertices, shell.faces[1:], process=False)
+    tab = trimesh.Trimesh([[20, -4, 0], [20, 4, 0], [20, 0, 8]], [[0, 1, 2]], process=False)
+    m = trimesh.util.concatenate([sheet, tab])
+    # The loose tab is always lost, but either ball encloses the shell.
+    with patch.object(envelope, "COARSE_ABOVE", 0), patch.object(envelope, "LADDER", (1.5, 3.0)):
+        skin, rep = seal_mesh(m.vertices, m.faces, pitch=1.0, limit=0.1)
+    assert skin.is_watertight and not rep["kept"] and rep["lostP99"] > rep["limit"]
+
+
 def test_open_sheet_reuses_the_same_ball_for_exact_projection():
     from unittest.mock import patch
     from loadpath import envelope

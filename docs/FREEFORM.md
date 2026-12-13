@@ -145,6 +145,24 @@ a point near it (`{"surface": "body", "edge": [0, -10, 0]}` is the body's
 open end nearest that point), so a document survives a change of section
 count or pole count. Joins are G2 unless a step says otherwise.
 
+For a fixed pole count and a uniform parameter-space penalty, use
+`S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.1)`.
+This minimizes integrated squared third derivatives in normalized U and V
+within a 0.1 mm grid RMS budget. The quintic requires at least six poles
+per direction and at least as many independent stations as poles.
+The freeform JSON option `rmsTolerance` uses the span-scaled cubic
+`fit_panel` described above. Both report RMS and maximum errors in mm.
+A local peak can exceed the RMS budget.
+
+Run `python -m loadpath.benchmarks.porsche_paint porsche.glb --out panels`
+with the [pinned 911](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+by Karol Miklas (CC BY-SA 4.0). Each 16 × 16 pole net fits 33 × 33 paint
+samples. After STEP import the benchmark projects 1,024 unseen cell centres
+and grades each face on 12 × 12 and 36 × 36 grids. The roof, hood and side
+interiors exercise curvature variation. These isolated faces have no
+joins to test. Cold timings include building a fresh basis and the warm
+median reuses it. Both exclude file I/O and inspection.
+
 Out: `<name>.step`, `.stl`, `<name>-joins.png` (the close-up sheet below)
 and `<name>.json`: what each step measured (gap mm, tangent degrees,
 curvature jump 1/mm), every join graded, and `closed`. The pod document

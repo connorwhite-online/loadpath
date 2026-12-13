@@ -235,6 +235,31 @@ def test_panel_aspect_ratio_and_freeform_report():
         assert result["ok"] and result["fits"]["panel"] == s.fit
 
 
+def test_panel_fairing_at_measured_rms():
+    from unittest.mock import patch
+
+    def fit(points, poles=(12, 10), tolerance=0.08):
+        return S.fit_surface(points, poles, degree=5, energy="jerk", rms_tolerance=tolerance)
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    clean = np.stack((300 * x, 100 * y, 20 * x**2 - 5 * x * y), axis=-1)
+    panel = clean.copy()
+    panel[..., 2] += 0.2 * np.sin(4 * np.pi * x) * np.cos(2 * np.pi * y)
+    s = fit(panel)
+    assert 0.07999 < s.fit["rmsDeviation"] <= 0.08
+    # The sparse path for large nets minimizes the same objective.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse = fit(panel)
+    assert np.allclose(sparse.poles, s.poles, atol=1e-7)
+    offset = np.array([3000, 8000, -300])
+    assert np.allclose(fit(panel + offset).poles - offset, s.poles, atol=1e-7)
+    assert fit(clean).fit["maxDeviation"] < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        fit(panel, poles=(6, 6), tolerance=0.001)
+    with np.testing.assert_raises_regex(ValueError, "either tolerance or rms_tolerance"):
+        S.fit_surface(panel, tolerance=0.1, rms_tolerance=0.08)
+
+
 def test_fit_and_fair_patch():
     s = _tube()
     assert s.fit["maxDeviation"] < 0.1

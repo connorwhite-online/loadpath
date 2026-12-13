@@ -103,6 +103,10 @@ the same cage with
    chosen by the same score (`sparsecage`). One exception: when that
    picks the nearly unregularised end of the search and increases
    curvature variation, try the other fits in the same one-error band.
+   If the local search has no stronger fit, revisit the initial grid
+   up to the first score outside that band. On the typical mouse (seed
+   0, pitch 1, mirror images, 5 x 4 x 3 box), this cut variation energy
+   from 29.70 to 15.79 1/mm^2 at 0.227 vs 0.215 mm RMS to truth.
    The actual energy on the limit surface decides, with a full step
    that decreases the round's objective and leaves no folds. Checked
    against the truth, mouse typical pitch 1.0, seed 0, one cage, weights
@@ -188,7 +192,8 @@ LINE = 1e4          # a crease point on a given line is a constraint, not data w
 READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
                     # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
-CV_LIGHT = -5.0     # low end of the initial log-weight search, also probed on every later CV round
+INITIAL_GRID = np.arange(-5.0, 5.01, 1.0)
+CV_LIGHT = INITIAL_GRID[0]     # also probed on every later CV round
 
 
 def _threads():
@@ -933,11 +938,11 @@ def _block_error(e, w, blocks):
     return float(np.sqrt((n ** 2 * (m - float(n @ m)) ** 2).sum()))
 
 
-def _cv_choice(candidates, w, blocks, current, variation, admissible):
+def _cv_choice(candidates, w, blocks, current, variation, admissible, probe=None):
     """Prefer the least weight within one paired standard error of the
     minimum. At the data-only end a spike in the third derivatives can
     be invisible to a distance score. In that case compare the actual
-    variation of the fits already solved, always against the same CV
+    variation of the fits, always against the same CV
     minimum (pairwise ties between neighbours need not be transitive)."""
     best = min(candidates, key=lambda e: e["J"])
 
@@ -952,6 +957,19 @@ def _cv_choice(candidates, w, blocks, current, variation, admissible):
     value = variation(light["C"])
     if not value > variation(current):
         return light
+    # A later round searches near the last minimum. If it was at the
+    # unregularised end, there may be no fairer trial at all. Revisit
+    # the initial decades until the paired error band ends.
+    if probe is not None and by_weight[-1]["s"] <= CV_LIGHT:
+        for s in INITIAL_GRID[1:]:
+            e = probe(s)
+            if not tied(e):
+                break
+            by_weight.append(e)
+            if e["J"] < best["J"]:
+                best = e
+        # A new minimum changes the reference for every tie.
+        return _cv_choice(by_weight, w, blocks, current, variation, admissible)
     # Check the most promising first: each admissibility check also
     # evaluates the round's robust energy and scans all fine quads.
     ranked = [(variation(e["C"]), e) for e in by_weight if e["s"] > CV_LIGHT and tied(e)]
@@ -1468,7 +1486,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         if weight is not None:
             ev = at(s)
         else:
-            grid = np.arange(CV_LIGHT, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
+            grid = INITIAL_GRID if s is None else np.array([s - 0.5, s, s + 0.5])
             if rule in ("risk", "cv"):
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
@@ -1496,7 +1514,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
 
                     # Compare the physical variation before robust weights downweight a spike.
                     variation = None if X is None else lambda V: X.energy(V, energy)
-                    ev = _cv_choice(cache.values(), cvw, blocks, C, variation, admissible)
+                    ev = _cv_choice(cache.values(), cvw, blocks, C, variation, admissible, at)
                 else:
                     ev = min(cache.values(), key=lambda e: e["J"])
             else:
@@ -1537,7 +1555,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         # settled: the weight to the search's own step and the surface to a tenth of the lumps
         if rnd >= 1 and (ds <= 0.1 or weight is not None) and move < 0.1 * sigma:
             break
-        if X is not None and 10.0 ** s > np.sqrt(np.finfo(float).eps):
+        if X is not None and (rule == "cv" and weight is None or 10.0 ** s > np.sqrt(np.finfo(float).eps)):
+            # CV can revisit the whole grid after a negligible weight,
+            # so its next round still needs a current model.
             # (below that weight the energy's rows are lost in the rounding of the data's, by their traces:
             # the model is left as it is; an 800-quad cage spends a second a round on it)
             # the next round's model: the energy linearised about the surface as it now is, each Gauss

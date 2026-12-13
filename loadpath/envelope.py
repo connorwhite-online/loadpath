@@ -24,7 +24,8 @@ ball's own surface to the grid's distance transform across a gap; and
 Checked against (tests/test_envelope.py): a sphere shell with a round
 window comes back a closed sphere to within the stated error, with the
 probe found just over the window's leak radius; a closed box is returned
-as it is, at the smallest probe.
+as it is, at the smallest probe. A double sheet with a back face half
+a pitch inside still follows the front sheet.
 
 One skin of genus 0 is more than closing a mesh needs, and the ball that
 makes it fills a handle and webs a figure's arms to its body. `seal` (and
@@ -235,6 +236,15 @@ def _project_ball(V, faces, r, g, dc, topo, F):
     # the skin keeps the transforms' topology and is within half a pitch. If the changes cost the skin its
     # topology after all, none is made.
     f = F[near[:, 0], near[:, 1], near[:, 2]]
+    # A node just under a thin panel can be nearer its back than its front, or even between them.
+    # Look again one pitch outward from q, on the side the ball reaches. For a single sheet q is
+    # still nearest and the distance is one pitch. For locally parallel sheets the shortfall is
+    # their separation: subtract it from the signed distance to the back to get that to the front.
+    # Only the nodes within a grid edge of the sheet can move a crossing on that edge.
+    rim = (side[0] ^ side[1]) & (d < pitch)
+    off = q[rim] + np.where(side[0][rim], pitch, -pitch)[:, None] * nrm[rim]
+    front = subd._closest(src, off, 2.0 * pitch)[0]
+    val[rim] += np.linalg.norm(off - front, axis=1) - pitch
     agree = np.sign(val) == np.sign(f)
     F0 = F
 

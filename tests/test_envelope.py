@@ -28,11 +28,18 @@ def test_a_closed_box_comes_back_as_it_is():
 
 
 def test_a_panel_with_its_back_face_a_node_behind_is_sealed_on_its_front():
-    # a car panel's back face 1.5 pitches under its front: buried, it must not freeze the front to the grid
+    _check_front_sheet(1.5)   # buried, it must not freeze the front to the grid
+
+
+def test_a_panel_thinner_than_the_grid_still_follows_its_front():
+    _check_front_sheet(0.5)   # a node between the faces can be nearer the back
+
+
+def _check_front_sheet(thickness):
     s = trimesh.creation.icosphere(subdivisions=4, radius=30.0)
     c = s.triangles_center
     keep = ~((c[:, 2] > 0) & (np.hypot(c[:, 0], c[:, 1]) < 6.0))
-    back = s.vertices * (28.5 / 30.0)
+    back = s.vertices * ((30.0 - thickness) / 30.0)
     V = np.vstack([s.vertices, back])
     F = np.vstack([s.faces[keep], s.faces[keep][:, ::-1] + len(s.vertices)])
     m, rep = envelope_mesh(V, F, pitch=1.0)
