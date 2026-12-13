@@ -28,7 +28,6 @@ Exit codes: 0 done, 2 the input is invalid.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -1011,6 +1010,18 @@ def main(argv=None):
                                                  "surface's own curvature ripple over one cage edge turns less "
                                                  "than this (1 is what surface-check counts as a wiggle; more "
                                                  "faces and time)")
+    pn = sub.add_parser("panel-step", help="fit a visible panel as one or more smoothly joined B-spline faces")
+    pn.add_argument("source", help="mesh file in its original world axes")
+    pn.add_argument("--view", required=True, help="look from a signed axis, e.g. +y or --view=-z")
+    pn.add_argument("--window", type=float, nargs=4, required=True, metavar=("MIN1", "MAX1", "MIN2", "MAX2"),
+                    help="mm bounds on remaining axes in XYZ order, e.g. X and Z for +y")
+    pn.add_argument("--grid", type=int, default=49, help="fitting rays per axis (default 49)")
+    pn.add_argument("--material", help="isolate a material by exact name, requiring full window coverage")
+    pn.add_argument("--seam", action="append", default=[], nargs=2, metavar=("AXIS", "MM"),
+                    help="join patches along a fixed coordinate, e.g. --seam x 0 (repeatable)")
+    pn.add_argument("--scale", type=float, default=1., help="mm per source unit (1000 for GLB in metres)")
+    pn.add_argument("--tolerance", type=float, required=True, help="maximum p99 height error in mm")
+    pn.add_argument("--out", required=True, help="output STEP file")
     ol = sub.add_parser("outline-step", help="a product silhouette to one NURBS envelope with elliptical sections")
     ol.add_argument("image", help="a complete foreground on a plain background, or a concept image with --outline")
     ol.add_argument("--outline", help="optional JSON array of ordered [x, y] silhouette pixels for a complex background")
@@ -1056,9 +1067,9 @@ def main(argv=None):
                     help="with --panels: stop the run (exit 2) once this many seconds have passed; meshing is watched "
                          "face by face either way, and a face that does not mesh is passed through as a part")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
-                                         "patches and flats joined by cuts, fillets, blends, caps and edits, "
-                                         "curvature-continuous by default; writes STEP, STL, a report of every join "
-                                         "and a zebra close-up of each (docs/FREEFORM.md)")
+                                         "adaptive patches, NURBS, revolutions and flats. Refine, edit, cut, fillet, "
+                                         "blend and cap. Joins default to G2. Writes STEP, STL, a report and a "
+                                         "zebra sheet (docs/FREEFORM.md)")
     ff.add_argument("spec")
     ff.add_argument("--out", default="loadpath-freeform")
     jn = sub.add_parser("joins", help="every join of an exterior graded (crease, tangent, curvature) with a zebra "
@@ -1078,8 +1089,11 @@ def main(argv=None):
     sq.add_argument("--crease-deg", type=float, default=10.0, help="edges turning more than this are design creases, "
                                                                    "listed and not graded")
     sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
-    sq.add_argument("--detail", action="store_true", help="every edge and face in the report")
-    se = sub.add_parser("surface-edit", help="edit one B-spline face of a STEP by intent and write the new STEP: match "
+    sq.add_argument("--grid", type=int, default=12, help="comb samples per face axis (default 12, minimum 3)")
+    sq.add_argument("--panel-gaps", nargs=2, type=float, metavar=("REACH_MM", "PITCH_MM"),
+                    help="measure gap and flush across nearby open panel rims within this reach at this pitch")
+    sq.add_argument("--detail", action="store_true", help="every edge, face and requested gap station in the report")
+    se = sub.add_parser("surface-edit", help="edit a STEP B-spline or NURBS face by intent and write the new STEP: match "
                                              "a face's edge to its neighbour (G0/G1/G2), fair it within a bound, move "
                                              "points, match a grid of faces; every result measured and graded Class A "
                                              "(docs/SURFACE-EDIT.md). Faces and edges are numbered as surface-check "
@@ -1096,8 +1110,12 @@ def main(argv=None):
     se.add_argument("--side", choices=["u0", "u1", "v0", "v1"], help="match: the side of --face, instead of --edge")
     se.add_argument("--to-face", type=int, help="match: the face to match to (default: the one across --edge)")
     se.add_argument("--to-side", choices=["u0", "u1", "v0", "v1"], help="match: which side of --to-face")
-    se.add_argument("--continuity", default="G1", help="match, match-all: G0, G1 or G2 (default G1)")
-    se.add_argument("--max-move", type=float, help="fair: how far, mm, any point may move (required)")
+    se.add_argument("--continuity", default="G1", help="G0, G1 or G2 (default G1). C3 for match-all on aligned polynomial grids")
+    se.add_argument("--c3-widths", help="C3 match-all: positive parameter widths as JSON [[u rows], [v columns]], "
+                                     "or auto to estimate widths from transverse speeds (default equal)")
+    se.add_argument("--c3-refine", type=int, default=0, help="C3 match-all with --max-move allows this many rounds "
+                    "of span halving in joining directions after degree elevation (default 0)")
+    se.add_argument("--max-move", type=float, help="maximum movement in mm (required for fair, optional for C3 match-all)")
     se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
                                       "[u, v] are 0..1 on the face")
     se.add_argument("--keep", help="move: JSON [[u, v], ...] points that must not move")
@@ -1108,7 +1126,7 @@ def main(argv=None):
     se.add_argument("--class", dest="target", default="A", choices=["A", "A+"], help="the class the result is graded to")
     se.add_argument("--crease-deg", type=float, default=10.0)
     se.add_argument("--creases", help="edge indices meant to be sharp, comma separated")
-    se.add_argument("--max-poles", type=int, default=48, help="match: refine the face up to this many poles along the edge")
+    se.add_argument("--max-poles", type=int, default=48, help="pole limit per refined direction for match and match-all")
     se.add_argument("--list", action="store_true", help="info: one row per face")
     sd = sub.add_parser("sdf", help="a part (STL/STEP/GLB) or an SDF as a signed distance grid (.npz: distance, "
                                     "origin, pitch; mm, negative inside) for SDF tools; loads back as a study "
@@ -1578,6 +1596,8 @@ def main(argv=None):
         return _exterior(args)
     if args.cmd == "surface":
         return _surface(args)
+    if args.cmd == "panel-step":
+        return _panel_step(args)
     if args.cmd == "outline-step":
         return _outline_step(args)
     if args.cmd == "resurface":
@@ -2687,20 +2707,25 @@ def _surface(args):
     return 0 if rep["ok"] else 1
 
 
-@contextmanager
 def _surface_stdout():
     """Drain native progress messages before restoring the CLI JSON stream."""
-    import ctypes
     from .stepedit import _quiet
+    return _quiet()
 
-    with _quiet():
-        try:
-            yield
-        finally:
-            sys.stdout.flush()
-            flush = getattr(ctypes.CDLL(None), "fflush", None)
-            if flush:
-                flush(None)
+
+def _panel_step(args):
+    from .panel import panel_step
+
+    try:
+        with _surface_stdout():
+            report = panel_step(args.source, args.out, view=args.view, window=args.window,
+                                tolerance=args.tolerance, scale=args.scale, seams=args.seam, grid=args.grid,
+                                material=args.material)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(json.dumps(dict(ok=False, error=str(e))))
+        return 2
+    print(json.dumps(report, default=float))
+    return 0 if report["ok"] else 1
 
 
 def _outline_step(args):
@@ -2849,7 +2874,7 @@ def _surface_check(args):
     try:
         cr = [int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None
         rep = check_file(args.source, sheet=args.sheet, target=args.target, crease_deg=args.crease_deg,
-                         creases=cr, detail=args.detail)
+                         creases=cr, detail=args.detail, grid=args.grid, panel_gaps=args.panel_gaps)
     except (ValueError, RuntimeError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
@@ -2861,6 +2886,8 @@ def _surface_edit(args):
     from . import stepedit
     try:
         if args.op == "info":
+            if args.c3_refine:
+                raise ValueError("--c3-refine requires C3 match-all with --max-move")
             rep = stepedit.info(args.source, faces=args.list)
         else:
             rep = stepedit.edit(
@@ -2869,7 +2896,8 @@ def _surface_edit(args):
                 targets=stepedit.load_json(args.targets), keep=stepedit.load_json(args.keep) or (), hold=args.hold,
                 faces=stepedit.parse_grid(args.faces), target=args.target, crease_deg=args.crease_deg,
                 creases=[int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None,
-                overwrite=args.overwrite, max_poles=args.max_poles)
+                overwrite=args.overwrite, max_poles=args.max_poles, c3_refine=args.c3_refine,
+                c3_widths="auto" if args.c3_widths == "auto" else stepedit.load_json(args.c3_widths))
     except (ValueError, RuntimeError, OSError, NotImplementedError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

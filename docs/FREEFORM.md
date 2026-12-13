@@ -40,7 +40,28 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   each make one B-spline surface, C2 inside. A region that has to carry
   curvature across (a sweep up to a plateau, a grip into a head) is best
   built as one surface: there is then no edge to break.
-- **Fair by construction.** Every fit minimizes the surface's bending
+- **Body panels.** For shallow panels on a uniform grid, use
+  `S.fit_panel(grid, rms_tolerance=0.25, poles=(12, 12))` or set
+  `"rmsTolerance": 0.25` on a freeform `points` surface without `fair` or `tolerance`.
+  This minimizes the integrated squared third derivatives, scaled by the
+  measured lengths of the two spans. A quadratic crown is free of that
+  penalty. The default degree is three. For a quintic panel, pass
+  `degree=5` or set `"degree": 5` on the grid. Each axis needs more poles
+  than the degree and at least as many samples as poles.
+  If even the least-squares fit exceeds the budget, the call raises with
+  the achievable RMS. Read `.fit` for RMS
+  and maximum 3D sample errors in mm. The budget only covers corresponding
+  grid points. Check between samples and grade the reopened STEP separately.
+  For a local error limit, add `"maxDeviation": 0.5` alongside
+  `"rmsTolerance": 0.25` on a grid with jerk energy. The solver backs
+  off smoothing to meet both limits at the sampled points. Inspect
+  `maxDeviation` and `maxDeviationLimit` in the result.
+  See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
+  For periodic or custom grid parameters use
+  `S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.25)`.
+  The RMS mode of `fit_surface` overrides `fair`, keeps the pole count
+  fixed and accepts either `"bending"` or `"jerk"` as the energy.
+- **Fair by construction.** The default fit minimizes the surface's bending
   energy (thin plate) against the points it has to meet. `fair_patch` is
   the variational patch: pinned flat where a plateau is, held softly to a
   body away from it, and nothing else. The sweep between is the
@@ -85,6 +106,72 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   ducts) then runs unchanged on a surfaced skin, and blends between exact
   fields come out even.
 
+## Porsche 911 Carrera 4S zebra comparison
+
+This test uses the freeform document defaults for the baseline and
+compares two RMS budgets. For the denser Python API benchmark with
+16 × 16 poles, see [Class A](CLASS-A.md#porsche-panel-benchmark).
+
+Download the [PlayCanvas GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+and run with the surface and render extras, trimesh 5 and DracoPy installed.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche-911-carrera-4s.glb --out checks
+```
+
+The benchmark writes STEP patches, a zebra comparison and `results.json`.
+Each of four panel interiors (roof, hood, windshield and rear glass) uses
+a 17 × 17 fit grid and the remaining 800 points of a 33 × 33 grid for
+evaluation. Distances compare the fitted grid to the triangulated model.
+The Class A checks run on the reopened STEP faces. These open patches
+test ripple only. They have no shared seams to grade.
+
+| 12 × 12 poles | Withheld RMS (mm) | Withheld max (mm) | Pass at 12 × 12 | Pass at 36 × 36 |
+|---|---:|---:|---:|---:|
+| Freeform default | 0.140 | 0.605 | 1/4 | 0/4 |
+| Same training RMS per panel | 0.136 | 0.682 | 3/4 | 1/4 |
+| 0.25 mm RMS budget | 0.221 | 0.990 | 4/4 | 4/4 |
+
+At matched training RMS, curvature variation (`cvEnergy`, 36 × 36)
+fell by 63–91% per panel. Only the hood passed the dense check.
+Times in the JSON are medians of seven warm calls per panel, excluding
+file I/O, sampling and rendering.
+
+The zebra renders use `surfacequality.zebra_surface(surface, camera)`.
+It computes normals from the surface derivatives at the tessellation
+vertices, then interpolates them for the reflection calculation.
+For multiple patches use `surfacequality.zebra_surfaces(patches, camera)`
+with a flat list of regular untrimmed surfaces. A shared depth buffer
+resolves overlapping patches. Normals on opposite sides of a seam or
+sharp knot stay independent. Use matching edge knots and sampling to
+avoid cracks in the tessellation.
+
+Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
+The benchmark splits each panel down the middle and fits each half
+independently using a 9 × 17 training grid, 9 × 12 poles and the specified
+RMS budget before matching. These are test seams inside the four crops.
+G2 and C3 use the same cubic fits. A third run raises the degree to five
+at the same pole count, then applies C3. The JSON separates the time to
+fit both halves from the time for `match_all` including its in-memory
+checks. It reports the reopened STEP grade at 64 edge samples and a
+36 × 36 face grid. The chart shows the centre section. The reported
+comb angle is the worst sampled anywhere along the seam.
+
+| Match | Reopened grade | Worst comb kink | Withheld RMS (mm) | Largest measured move (mm) |
+|---|---|---:|---:|---:|
+| Cubic G2 | 4/4 A | 59.58° | 0.228 | 0.143 |
+| Cubic [C3](SURFACE-EDIT.md#c3-on-aligned-patch-grids) | 4/4 A+ | < 0.0001° | 0.228 | 0.343 |
+| Quintic C3 | 4/4 A+ | < 0.0001° | 0.228 | 0.282 |
+
+These results use the default 0.25 mm budget. RMS pools the 3,200
+withheld points. Maximum error was 1.017 mm for both cubic fits and
+1.022 mm for quintic. Simple knots inside each quintic panel keep C4
+continuity. Compared with cubic C3, the mean curvature variation energy
+of the two reopened faces fell by 53% on the roof, 6% on the hood,
+26% on the windshield and 53% on the rear glass. Use
+`surfacing.fit_panel(points, 0.25, poles=(9, 12), degree=5)` for each half,
+then `surfaceedit.match_all([[left], [right]], "C3")` for the join.
+
 ## From a document
 
 An agent that writes JSON, not Python, gives the same steps as a document
@@ -94,21 +181,123 @@ An agent that writes JSON, not Python, gives the same steps as a document
 loadpath freeform examples/freeform/pod.json --out out/pod
 ```
 
-`surfaces` are named: a `loft` through sections (each a list of points, or
-a ring `{centre, radii, x, y, exponent}`), a patch through a grid of
-`points`, a `flat`. `steps` then run in order, each one of `cut` (an
+`surfaces` names each `loft` through sections (a list of points or a ring
+`{centre, radii, x, y, exponent}`), grid of `points`, `flat`, `nurbs` patch
+or `revolve` surface. `steps` then run in order, each one of `cut` (an
 opening along a loop), `fillet` (two crossing surfaces), `blend` (across
 the gap between two open edges), `cap` (a loop of open edges closed by one
-patch) and `edit` (handles). An open edge is never numbered: it is named by
+patch), `refine` (knot insertion) and `edit` (handles). An open edge is named by
 a point near it (`{"surface": "body", "edge": [0, -10, 0]}` is the body's
 open end nearest that point), so a document survives a change of section
 count or pole count. Joins are G2 unless a step says otherwise.
+
+For a fixed pole count and a uniform parameter-space penalty, use
+`S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.1)`.
+This minimizes integrated squared third derivatives in normalized U and V
+within a 0.1 mm grid RMS budget. The quintic requires at least six poles
+per direction and at least as many independent stations as poles.
+The freeform JSON option `rmsTolerance` defaults to the span-scaled cubic
+`fit_panel` described above. Set `"degree": 5` for its quintic variant.
+An explicit `"energy": "bending"` uses the grid parameterization of
+`fit_surface` instead. Both report RMS and maximum errors in mm.
+A local peak can exceed the RMS budget.
+
+Run `python -m loadpath.benchmarks.porsche_paint porsche.glb --out panels`
+with the [pinned 911](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+by Karol Miklas (CC BY-SA 4.0). Each 16 × 16 pole net fits 33 × 33 paint
+samples. After STEP import the benchmark projects 1,024 unseen cell centres
+and grades each face on 12 × 12 and 36 × 36 grids. The roof, hood and side
+interiors exercise curvature variation. These isolated faces have no
+joins to test. Cold timings include building a fresh basis and the warm
+median reuses it. Both exclude file I/O and inspection.
 
 Out: `<name>.step`, `.stl`, `<name>-joins.png` (the close-up sheet below)
 and `<name>.json`: what each step measured (gap mm, tangent degrees,
 curvature jump 1/mm), every join graded, and `closed`. The pod document
 builds the eight-face solid of the example below in 10 s, all seven joins
 graded curvature.
+
+### Exact curves and NURBS
+
+```sh
+loadpath freeform examples/freeform/o-ring.json --out out/ring
+```
+
+This 16 mm bore O-ring closes as a single rational face. A 2 mm radius
+circle centred 10 mm from the rotation axis gives a 4 mm round section.
+The test reopens the STEP solid and measures section radii between knots.
+When there are no shared edges, the inspection sheet shows the entire
+shape shaded and striped. STEP readers may represent the closed seams as
+periodic. Edit the control net before export in that case.
+
+```python
+from loadpath import surfacing as S
+
+profile = S.arc([10, 0, 0], 2, y=[0, 0, 1])
+ring = S.revolve(profile)
+solid = S.sew_solid([ring])
+S.write_step(solid, "o-ring.step")
+```
+
+In JSON, `revolve.profile` accepts a circle or ellipse (`centre` and
+`radii`, optionally `x`, `y`, `start`, `angle`) or a curve with `poles`,
+`degree`, `knots` and `weights`. The JSON arc profile defaults to the XZ
+plane. Python's standalone `S.arc` defaults to XY. The rotation axis
+defaults to +Z through the origin. Set `revolve.axis` and `revolve.origin`
+to change it. All angles are signed radians. Both the profile arc and the
+revolution default to one full turn. Check the profile for overlap with
+its rotated copies, especially if it crosses the axis.
+
+For a control net, supply Cartesian poles indexed by u then v. This
+quarter cylinder has radius 3 mm, length 4 mm, and an axial knot at 0.2.
+
+```json
+{
+  "surfaces": {
+    "shell": {
+      "nurbs": {
+        "udeg": 2, "vdeg": 1,
+        "vknots": [0, 0, 0.2, 1, 1],
+        "poles": [
+          [[3,0,0], [3,0,1], [3,0,4]],
+          [[3,3,0], [3,3,1], [3,3,4]],
+          [[0,3,0], [0,3,1], [0,3,4]]
+        ],
+        "weights": [[1,1,1], [0.7071067811865476,0.7071067811865476,0.7071067811865476], [1,1,1]]
+      }
+    }
+  }
+}
+```
+
+`S.Surface` accepts the same fields. Each degree defaults to 3 and must
+be less than the corresponding pole count. Weights are positive and
+default to one. Omitted knot vectors are uniform. For n poles of degree p,
+give n + p + 1 nondecreasing knots, including p + 1 copies each of 0 and 1.
+Interior knots can repeat up to p times.
+
+By default `edit` freezes two rows along every side. To gain room for a
+handle on this 3 × 3 net, insert a step before the edit using
+`{"op":"refine","surface":"shell","u":[0.25,0.75],"v":[0.25,0.75]}`.
+It gives a 5 × 5 net with the same shape, equivalent to
+`s.insert_knots(u=[0.25, 0.75], v=[0.25, 0.75])`. Refine an untrimmed,
+nonperiodic surface before cutting it. The build stops before export if
+the handles miss their targets or the edit opens a closed seam.
+
+### Fitting measured points
+
+For a grid of at least four rows and four columns, add `"tolerance": 0.05`
+next to `points` to request a maximum grid error of 0.05 mm. This makes
+`poles` a pair of upper limits and `fair` the maximum smoothing weight.
+The `fits` report gives the chosen pole counts and the actual deviation
+before edits. An unmet tolerance stops export. The check covers the
+supplied samples only. In Python, inspect
+`S.fit_surface(grid, poles=(16, 12), tolerance=0.05).fit["withinTolerance"]`.
+
+To compare the original grid contraction with the two matrix products
+used by `Surface`, run `OPENBLAS_NUM_THREADS=1 python bench/nurbs.py`
+from an editable install. The benchmark also measures maximum error on a
+cubic shoulder for fixed and adaptive fits with the same 5 × 4 pole budget.
 
 ## Quality
 

@@ -16,12 +16,13 @@ edges the 1-based `edge` index it reports (the order of
 side, are read off the B-rep; or name `side` ("u0": u = 0, "u1", "v0", "v1")
 and, for a match, the face to match to.
 
-What can be edited (anything else is refused, with the reason, never
-approximated): a face whose surface is a B-spline (a) of uniform clamped knots
-(one knot per span, degree + 1 at both ends: what `surfacing.Surface` is,
-and what the loadpath surfacers write), (b) not rational, (c) not periodic,
-(d) untrimmed: its single boundary wire is the four sides of the parameter
-rectangle. The face it is matched to can be any face (plane, cone, trimmed
+Editing accepts clamped non-periodic NURBS with a single boundary wire
+along the four sides of the parameter rectangle. Each edge's UV bounds
+must stay on one side, checked on a STEP with a local spline notch.
+Uneven knot spacing, interior multiplicities and rational weights survive
+conversion, checked against a STEP quarter-cylinder and a degree-six cap
+in test_stepedit.
+The face it is matched to can be any face (plane, cone, trimmed
 B-spline, ...): it is only read. Parameters of the face are renormalised to
 0..1 (the geometry is unchanged); a `move` target given as [u, v] means that.
 
@@ -38,9 +39,9 @@ it, else G1, else G0: `hold` "auto"), so the neighbours are not disturbed;
 `hold` can name the level per side instead.
 
 Assumptions (said once, here): the side of a face is matched whole, so a side
-shared with several faces (a T-junction) is refused for `match`; `ok` is the
-edit's own measured verdict (surfaceedit) and a shell that is as closed as the
-input was, not the Class A gate, which is reported beside it.
+shared with several faces (a T-junction) is refused for `match`. `ok` requires
+the edit's own verdict (surfaceedit), a valid result as closed as the input,
+and positions preserved on STEP readback. Class A is reported separately.
 """
 from __future__ import annotations
 
@@ -113,6 +114,20 @@ def _bspline_of(face):
     return g, isinstance(g, Geom_BSplineSurface)
 
 
+def _edge_side(face, edge, bounds):
+    """Which side contains the entire pcurve, if any. An inward trim can
+    fit between samples even when the face has four edges and a full UV box."""
+    from OCP.BRepTools import BRepTools
+    u0, u1, v0, v1 = bounds
+    a, b, c, d = BRepTools.UVBounds_s(face, edge)
+    dist = {"u0": max(abs(a - u0), abs(b - u0)) / (u1 - u0),
+            "u1": max(abs(a - u1), abs(b - u1)) / (u1 - u0),
+            "v0": max(abs(c - v0), abs(d - v0)) / (v1 - v0),
+            "v1": max(abs(c - v1), abs(d - v1)) / (v1 - v0)}
+    side = min(dist, key=dist.get)
+    return side if dist[side] <= 1e-6 else None
+
+
 def _trim_reason(face, bounds):
     """None when the face's boundary is the whole parameter rectangle, else why not."""
     from OCP.BRepTools import BRepTools
@@ -120,7 +135,6 @@ def _trim_reason(face, bounds):
     from OCP.TopExp import TopExp_Explorer
     from OCP.BRep import BRep_Tool
     from OCP.TopoDS import TopoDS
-    from . import classa
     u0, u1, v0, v1 = bounds
     fu0, fu1, fv0, fv1 = BRepTools.UVBounds_s(face)
     du, dv = u1 - u0, v1 - v0
@@ -138,14 +152,7 @@ def _trim_reason(face, bounds):
     while ex.More():
         e = TopoDS.Edge(ex.Current())
         ne += 1
-        t0, t1 = BRep_Tool.Range_s(e)
-        if BRep_Tool.Degenerated_s(e):
-            ex.Next()
-            continue
-        uv, _ = classa._pcurve_samples(e, face, np.linspace(t0, t1, 7))
-        un, vn = (uv[:, 0] - u0) / du, (uv[:, 1] - v0) / dv
-        d = np.minimum.reduce([np.abs(un), np.abs(un - 1), np.abs(vn), np.abs(vn - 1)])
-        if d.max() > 1e-6:
+        if not BRep_Tool.Degenerated_s(e) and _edge_side(face, e, bounds) is None:
             return "trimmed: a boundary edge does not run along a side of the parameter rectangle"
         ex.Next()
     if ne != 4:
@@ -153,37 +160,35 @@ def _trim_reason(face, bounds):
     return None
 
 
-def to_surface(face):
-    """(Surface, None) for an editable face, else (None, [reasons])."""
+def to_surface(face, *, nurbs=False):
+    """(Surface, None) or (None, [reasons]). Pass nurbs=True for the full
+    file editor basis. The default keeps the uniform polynomial contract
+    for callers that only carry poles and degrees forward."""
     g, is_bs = _bspline_of(face)
     if not is_bs:
         return None, [f"not a B-spline: the surface is a {g.DynamicType().Name().replace('Geom_', '')}"]
     reasons = []
     if g.IsUPeriodic() or g.IsVPeriodic():
         reasons.append("periodic: the surface wraps round (a tube or a ring), which surfaceedit does not edit")
-    if g.IsURational() or g.IsVRational():
-        reasons.append("rational: it has weights (an exact circle or cone patch), which a pole grid does not hold")
+    if not nurbs and (g.IsURational() or g.IsVRational()):
+        reasons.append("rational: pass nurbs=True to keep the weights")
     u0, u1, v0, v1 = g.Bounds()
     pu, pv, nu, nv = g.UDegree(), g.VDegree(), g.NbUPoles(), g.NbVPoles()
-    if not reasons:
+    if not nurbs and not reasons:
         for name, kn, p, n, a, b in (("u", g.UKnotSequence(), pu, nu, u0, u1), ("v", g.VKnotSequence(), pv, nv, v0, v1)):
             flat = np.array([kn.Value(i) for i in range(kn.Lower(), kn.Upper() + 1)])
             want = a + (b - a) * S._flat_knots(n, p, False)
             if len(flat) != len(want) or np.abs(flat - want).max() > _REL * (b - a):
-                reasons.append(f"non-uniform knots in {name} (degree {p}, {n} poles): interior knots repeated or "
-                               "unevenly spaced, which a uniform-knot Surface cannot hold")
+                reasons.append(f"non-uniform knots in {name} (degree {p}, {n} poles): pass nurbs=True to keep the knots")
     tr = _trim_reason(face, (u0, u1, v0, v1))
     if tr:
         reasons.append(tr)
     if reasons:
         return None, reasons
-    pts = g.Poles()
-    P = np.empty((nu, nv, 3))
-    for i in range(nu):
-        for j in range(nv):
-            q = pts.Value(i + 1, j + 1)
-            P[i, j] = (q.X(), q.Y(), q.Z())
-    return S.Surface(P, pu, pv), None
+    try:
+        return S.Surface.from_geom(g), None
+    except ValueError as exc:
+        return None, [f"unsupported B-spline: {exc}"]
 
 
 def load_json(x):
@@ -225,7 +230,7 @@ def info(path, faces=False):
     rows, reasons, degs = [], {}, {}
     ok = 0
     for i, f in enumerate(m.faces):
-        s, why = to_surface(f)
+        s, why = to_surface(f, nurbs=True)
         if s is not None:
             ok += 1
             k = f"{s.udeg}x{s.vdeg}"
@@ -234,8 +239,12 @@ def info(path, faces=False):
             for w in why:
                 reasons[_category(w)] = reasons.get(_category(w), 0) + 1
         if faces:
-            rows.append({"face": i, "editable": s is not None,
-                         **({"poles": list(s.poles.shape[:2]), "degree": [s.udeg, s.vdeg]} if s is not None else {"reasons": why})})
+            detail = {"reasons": why} if s is None else {
+                "poles": list(s.poles.shape[:2]), "degree": [s.udeg, s.vdeg],
+                "rational": s.weights is not None, "uniform": bool(s.uniform),
+                "spans": [len(s.breaks(axis)) - 1 for axis in ("u", "v")],
+            }
+            rows.append({"face": i, "editable": s is not None, **detail})
     out = {"ok": True, "op": "info", "faces": len(m.faces), "editable": ok, "share": ok / max(len(m.faces), 1),
            "reasons": reasons, "degrees": degs, "edges": len(m.edges), "shape": _kind(m.shape)}
     if faces:
@@ -257,15 +266,8 @@ def _bounds(face):
 def side_of(face, edge):
     """The side ("u0", "u1", "v0", "v1") of a B-spline face that `edge` runs
     along, from the edge's curve in the face's parameter rectangle."""
-    from OCP.BRep import BRep_Tool
-    from . import classa
-    u0, u1, v0, v1 = _bounds(face)
-    t0, t1 = BRep_Tool.Range_s(edge)
-    uv, _ = classa._pcurve_samples(edge, face, np.linspace(t0, t1, 7)[1:-1])
-    un, vn = (uv[:, 0] - u0) / (u1 - u0), (uv[:, 1] - v0) / (v1 - v0)
-    d = {"u0": np.abs(un).mean(), "u1": np.abs(un - 1).mean(), "v0": np.abs(vn).mean(), "v1": np.abs(vn - 1).mean()}
-    side = min(d, key=d.get)
-    if d[side] > 1e-6:
+    side = _edge_side(face, edge, _bounds(face))
+    if side is None:
         raise NotEditable("the edge does not run along a side of the face")
     return side
 
@@ -364,22 +366,25 @@ def _resolve_hold(m, i, s, spec, rows_by_edge, tol, matched=None, level=None):
 def _replace(m, new_surfaces):
     """The file's faces with `new_surfaces` {index: Surface} in place of the
     old ones, sewn again."""
-    from OCP.TopAbs import TopAbs_REVERSED
-    from OCP.TopoDS import TopoDS
-    faces = list(m.faces)
-    for i, sf in new_surfaces.items():
-        nf = sf.face()
-        if m.faces[i].Orientation() == TopAbs_REVERSED:
-            nf = TopoDS.Face_s(nf.Reversed())
-        faces[i] = nf
-    last = None
+    from . import classa
+    faces = _replaced(m, new_surfaces)
+    sew = S.sew_solid if m.solids == 1 and _count(m.shape, "SHELL") == 1 else S.sew
+    last, why = None, None
     for tol in (1e-4, 1e-3):
-        shape = S.sew_solid(faces, tol) if m.solids == 1 and _count(m.shape, "SHELL") == 1 else S.sew(faces, tol)
-        from . import classa
-        free = classa._topology(shape)[2]
+        try:
+            shape = sew(faces, tol)
+        except RuntimeError as exc:
+            why = str(exc)
+            continue
+        sewn, _, free = classa._topology(shape)
+        if len(sewn) != len(faces):
+            why = f"sewing changed the face count from {len(faces)} to {len(sewn)}"
+            continue
         last = (shape, tol, free)
         if free <= m.open:
             break
+    if last is None:
+        raise NotEditable(f"could not sew the edited faces: {why}. No file written")
     return last
 
 
@@ -388,11 +393,22 @@ def _quiet():
     """OpenCascade's STEP writer prints a transfer report on the process's
     stdout (fd 1): off while it runs, so the JSON a CLI prints, and an MCP
     server's protocol stream, stay clean."""
+    import ctypes
+    # When stdout is a pipe OpenCascade buffers its report in C until
+    # process exit. Drain it while fd 1 is still redirected.
+    flush = getattr(ctypes.CDLL(None), "fflush", None)
     sys.stdout.flush()
+    if flush:
+        flush(None)
     keep, null = os.dup(1), os.open(os.devnull, os.O_WRONLY)
     os.dup2(null, 1)
     try:
-        yield
+        try:
+            yield
+        finally:
+            sys.stdout.flush()
+            if flush:
+                flush(None)
     finally:
         os.dup2(keep, 1)
         os.close(keep)
@@ -450,23 +466,56 @@ def _face_map(old_faces, new_faces):
     return k.tolist()
 
 
+def _readback_error(s, face):
+    """Largest sampled position change in mm from writing and reading a
+    patch. Include every span, however narrow, and check the values with
+    OpenCascade's own evaluator in the file's parameter domain."""
+    from OCP.BRepTools import BRepTools
+
+    def sites(axis):
+        k = s.breaks(axis)
+        return np.unique(np.r_[k, (k[:-1] + k[1:]) / 2, s.greville(axis).clip(0, 1)])
+
+    u, v = sites("u"), sites("v")
+    g, _ = _bspline_of(face)
+    a, b, c, d = BRepTools.UVBounds_s(face)
+    xyz = np.array([[g.Value(x, y).Coord() for y in c + (d - c) * v] for x in a + (b - a) * u])
+    return float(np.linalg.norm(s(u, v) - xyz, axis=-1).max())
+
+
 # ---- the gate ---------------------------------------------------------------
+
+def _readback_pole_bound(new, back, fmap):
+    """Bound any further movement from STEP serialization in the same
+    polynomial basis. A changed basis would invalidate this comparison."""
+    bound = 0.
+    for i, s in new.items():
+        other, _ = to_surface(back.faces[fmap[i]], nurbs=True)
+        if (other is None or other.weights is not None or s.udeg != other.udeg or s.vdeg != other.vdeg
+                or not np.array_equal(s.uknots, other.uknots) or not np.array_equal(s.vknots, other.vknots)):
+            return None
+        bound = max(bound, float(np.linalg.norm(s.poles - other.poles, axis=2).max()))
+    return bound
+
 
 def _gate_summary(rep):
     return {"pass": rep["pass"], "class": rep["class"], "target": rep["target"], "fail": rep["counts"]["fail"],
             "graded": rep["counts"]["graded"], "creases": rep["counts"]["creases"], "openEdges": rep["counts"]["openEdges"]}
 
 
+_JOIN_METRICS = ("G0", "G1", "G2", "stripeKink", "G3", "combKink")
+
+
 def _pairs(rep, faces):
-    """Worst G0 / G1 / G2 / stripe kink per neighbour face of `faces`."""
+    """Worst geometric and highlight breaks per neighbour face of `faces`."""
     out = {}
     for r in rep.get("edges", ()):
         a, b = r["faces"]
         for f, o in ((a, b), (b, a)):
             if f in faces:
-                q = out.setdefault((f, o), {"edges": [], "G0": 0.0, "G1": 0.0, "G2": 0.0, "stripeKink": 0.0})
+                q = out.setdefault((f, o), {"edges": [], **dict.fromkeys(_JOIN_METRICS, 0.0)})
                 q["edges"].append(r["edge"])
-                for k in ("G0", "G1", "G2", "stripeKink"):
+                for k in _JOIN_METRICS:
                     q[k] = max(q[k], r[k])
     return out
 
@@ -477,16 +526,37 @@ def _gate(before, after, touched, fmap):
     na = _pairs(after, set(inv.values()))
     rows = []
     for (f, o), q in sorted(nb.items()):
+        if o in inv and f > o:  # one report per pair, in input face order
+            continue
         o2 = o if fmap is None else fmap[o]
         a = na.get((inv[f], o2))
         rows.append({"face": f, "neighbour": o, "edges": q["edges"],
-                     "before": {k: q[k] for k in ("G0", "G1", "G2", "stripeKink")},
-                     "after": None if a is None else {k: a[k] for k in ("G0", "G1", "G2", "stripeKink")},
+                     "before": {k: q[k] for k in _JOIN_METRICS},
+                     "after": None if a is None else {k: a[k] for k in _JOIN_METRICS},
                      "afterEdges": None if a is None else a["edges"]})
     rows.sort(key=lambda r: -(r["after"] or r["before"])["G1"])
     fails = [x for x in after["failures"] if set(x.get("faces", [x.get("face")])) & set(inv.values())]
-    return {"before": _gate_summary(before), "after": _gate_summary(after), "touched": rows[:12],
+    return {"before": _gate_summary(before), "after": _gate_summary(after), "touched": rows,
             "failures": fails[:8], "thresholds": {k: v for k, v in after["thresholds"].items() if k != "sources"}}
+
+
+def _check_grid_joins(after, fmap, grid):
+    """Check the actual adjacencies after STEP, regardless of whether
+    another edge in the part is meant to be sharp."""
+    from . import classa
+    expected = set()
+    for i, row in enumerate(grid):
+        for j, f in enumerate(row):
+            if i:
+                expected.add(tuple(sorted((fmap[f], fmap[grid[i-1][j]]))))
+            if j:
+                expected.add(tuple(sorted((fmap[f], fmap[row[j-1]]))))
+    rows = [r for r in after["edges"] if tuple(r["faces"]) in expected]
+    seen = {tuple(r["faces"]) for r in rows}
+    bad = classa._edge_failures(rows, classa.thresholds("A+", after["size"]))
+    return {"pass": seen == expected and len(rows) == len(expected) and not any(bad.values()),
+            "expected": len(expected), "found": len(rows), "missing": sorted(expected - seen),
+            "failures": {k: [r["edge"] for r in v] for k, v in bad.items() if v}}
 
 
 def _plain(x):
@@ -516,7 +586,7 @@ def _tolerance(target, size):
 
 def _need_face(m, i):
     f = m.face(i)
-    s, why = to_surface(f)
+    s, why = to_surface(f, nurbs=True)
     if s is None:
         raise NotEditable(f"face {i} cannot be edited: " + "; ".join(why))
     return s
@@ -524,7 +594,7 @@ def _need_face(m, i):
 
 def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_side=None, continuity="G1",
          max_move=None, targets=None, keep=(), hold="auto", faces=None, target="A", crease_deg=10.0,
-         creases=None, overwrite=False, max_poles=48):
+         creases=None, overwrite=False, max_poles=48, c3_widths=None, c3_refine=0):
     """Run `op` ("match", "fair", "move", "match-all") on a STEP and write the
     edited STEP to `out` (default <path>-edit.step; the input is never
     overwritten unless `overwrite`). Returns a JSON-ready report:
@@ -536,26 +606,34 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
          neighbour worst G0/G1/G2 before and after, "failures": the gate's
          failures at the edited faces}, "seconds"}
 
-    `ok` is the edit's own verdict (measured by surfaceedit) and the file as
-    closed as the input; the Class A verdict is in "gate". Raises ValueError
+    `ok` requires the edit's own verdict (measured by surfaceedit), a valid
+    file as closed as the input and the touched surfaces read back within
+    G0. C3 also requires the grid joins to pass A+ on readback. For
+    C3 with max_move, c3_refine permits that many rounds of exact span
+    halving after degree elevation, subject to max_poles. The
+    whole-part Class A verdict is in "gate". Raises ValueError
     (NotEditable is one) when the request cannot be done, naming why."""
     from . import classa
     t0 = time.perf_counter()
     if op not in OPS or op == "info":
         raise ValueError(f"op is one of {OPS[1:]}, got {op!r}")
+    c3 = op == "match-all" and continuity == "C3"
+    if c3_widths is not None and not c3:
+        raise ValueError("c3_widths apply only to C3 match-all")
+    if c3_refine and not c3:
+        raise ValueError("c3_refine requires C3 match-all with max_move")
     src = os.path.abspath(str(path))
     dst = os.path.abspath(str(out)) if out else os.path.splitext(src)[0] + "-edit.step"
     if dst == src and not overwrite:
         raise ValueError(f"out is the input file {src}: pass a different out, or overwrite=true")
     m = Model.read(src)
-    size = classa.part_size(m.shape)
-    tol = _tolerance(target, size)
     before = classa.check(m.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
-                          limit=50)
+                          samples=64 if c3 else 12, limit=50)
+    tol = _tolerance(target, before["size"])
     rows_by_edge = {r["edge"]: r for r in before["edges"]}
     new, res, meta, note = {}, None, {}, None
     if op == "match-all":
-        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles)
+        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths, max_move, c3_refine)
         touched = sorted(new)
     else:
         if face is None:
@@ -588,25 +666,43 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     if plain and fm0 is not None and fm0 != list(range(len(fm0))):
         shape = _in_order(shape, fm0)           # fm0[i] is the sewn index of the input's face i
     with _quiet():
-        S.write_step(shape, dst)
+        S.write_step(shape, dst, full_precision=c3)
     back = Model.read(dst)
     fmap = _face_map(_replaced(m, new), back.faces)
     after = classa.check(back.shape, target=target, crease_deg=crease_deg, creases=creases, detail=True, faces=True,
-                         limit=50)
+                         samples=64 if c3 else 12, limit=50)
     valid = _valid(back.shape)
-    closed = back.open <= m.open
+    closed = back.open <= m.open and back.solids == m.solids
     ordered = fmap is not None and fmap == list(range(len(fmap)))
-    ok = bool(res["ok"] and valid and closed)
+    err = None if fmap is None else max(_readback_error(sf, back.faces[fmap[i]]) for i, sf in new.items())
+    ok = bool(res["ok"] and valid and closed and err is not None and err <= tol["g0"])
     rep = {"ok": ok, "op": op, "source": src, "out": dst, **meta,
            "edit": _plain({k: v for k, v in res.items() if k not in ("surfaces",)}),
            "file": {"valid": valid, "shape": _kind(back.shape), "faces": len(back.faces), "openEdges": back.open,
+                    "solids": back.solids, "solidsBefore": m.solids,
                     "openEdgesBefore": m.open, "sewTol": sew_tol, "faceOrderKept": bool(ordered),
-                    "faceMap": None if ordered else fmap},
+                    "faceMap": None if ordered else fmap, "readbackMax": err, "readbackTol": tol["g0"]},
            "gate": _gate(before, after, touched, fmap), "seconds": round(time.perf_counter() - t0, 3)}
+    if c3 and fmap is not None:
+        joins = _check_grid_joins(after, fmap, faces)
+        rep["file"]["joinCheck"] = joins
+        rep["ok"] = ok and joins["pass"]
+        if max_move is not None:
+            extra = _readback_pole_bound(new, back, fmap)
+            total = None if extra is None else res["moved"]["max_pole"] + extra
+            rep["file"]["movementBound"] = total
+            if total is None or total > max_move:
+                rep["ok"] = False
+                note = (note or "") + " Cannot certify max_move after STEP readback."
     if note:
         rep["note"] = note
+    if before["pass"] and not after["pass"]:
+        rep["note"] = (rep.get("note", "") + f" The edit lost Class {target}. Check gate.failures.").strip()
     rep["face" if len(touched) == 1 else "faces"] = touched[0] if len(touched) == 1 else touched
-    if not ordered:
+    if fmap is None:
+        rep["note"] = (rep.get("note", "") + " Cannot identify every face in the reopened file. "
+                       "Edited positions and neighbour indices are unverified.").strip()
+    elif not ordered:
         rep["note"] = (rep.get("note", "") + " The sewn file numbers its faces differently from the input: face "
                        "indices in `gate` are the input's, `file.faceMap` gives the new index of each; run "
                        "surface-check on the output for the new numbering.").strip()
@@ -711,7 +807,7 @@ def _edge_index(m, e):
     return None
 
 
-def _match_all(m, grid, continuity, tol, max_poles):
+def _match_all(m, grid, continuity, tol, max_poles, c3_widths, max_move, c3_refine=0):
     if not grid or not all(grid) or len({len(r) for r in grid}) != 1:
         raise ValueError("match-all: faces is a rectangular grid of face indices, e.g. [[3, 4], [7, 8]] (rows run "
                          "along u, columns along v)")
@@ -735,7 +831,8 @@ def _match_all(m, grid, continuity, tol, max_poles):
                                       f"directions agreeing across the grid); in this file the shared edge is "
                                       f"{sorted(got)}: the faces' parametrisations are turned against each other, "
                                       "and match-all does not re-orient them")
-    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles)
+    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles,
+                      c3_widths=c3_widths, max_move=max_move, c3_refine=c3_refine)
     new = {grid[a][b]: res["surfaces"][a][b] for a in range(ni) for b in range(nj)}
     return res, new, {"faces": flat, "grid": grid, "continuity": continuity}, (
         "match-all moves the poles of the shared corners of the grid, so a grid's outer edges can come off the "

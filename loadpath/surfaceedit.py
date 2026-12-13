@@ -15,7 +15,9 @@ so an edit is never taken on trust. No hidden state, deterministic.
   an edge to G0 / G1 / G2, changing as little of `a` as possible.
 - `match_all(grid, continuity)`: the same for a regular grid of patches,
   every interior edge at once (corners are shared, so twist compatibility
-  is solved for, not hoped for).
+  is solved for, not hoped for). Aligned polynomial grids also support
+  C3, checked on a four-way corner, unequal splits, a submicron movement
+  budget and Porsche panels.
 - `fair(s, max_move=...)`: remove wobble: the least variation of curvature
   the allowed movement buys, edges' continuity held.
 - `move(s, targets)`: pull points to places, exactly, the edges untouched.
@@ -24,14 +26,15 @@ so an edit is never taken on trust. No hidden state, deterministic.
 
 The maths, all of it linear algebra on poles:
 
-Take the edge at u = 0 (any side is turned to that: `_fwd`). The jets at
+Take the edge at u = 0 (any side is turned to that: `_edge_partial`).
+Knots and rational weights are held fixed throughout a solve. The jets at
 sample points s_m along the edge are linear in the poles: position A,
 cross-slope A_u (rows 0, 1), A_uu (rows 0..2). Gaps are measured with them:
 G0 = |A - B|, G1 = the angle between normals, G2 = the jump in normal
 curvature across the edge, d'(W_A - W_B)d with W the Weingarten form
 (T I^-1 II I^-1 T') and d the in-plane direction square to the edge. The
-conditions, as residuals r(poles) at m = nv collocation samples (so they
-can always hold at once):
+conditions, as residuals r(poles) at the edge's Greville abscissae
+(plus their midpoints for rational G1/G2 joins):
 
     G0:  A - B = 0
     G1:  n_B . A_u / |A_u| = 0   (and n_A . B_u = 0 if B moves too)
@@ -129,46 +132,70 @@ def _check_side(s, side):
         raise NotImplementedError("periodic surfaces are not supported by surfaceedit")
 
 
-def _degs(s, side):
-    return (s.udeg, s.vdeg) if side[0] == "u" else (s.vdeg, s.udeg)
+def _along(side):
+    return "v" if side[0] == "u" else "u"
 
 
-def _tile(v, m):
-    from scipy import sparse
-    return sparse.csr_matrix(np.tile(v, (m, 1)))
+def _edge_partial(patch, side, t, cross, along, operator=False):
+    """Partial in the inward/across and increasing/along parameters.
+    Evaluate on the native knots and weights. At a far side, taking the
+    inward derivative reverses the sign once per cross derivative."""
+    end = int(side[1])
+    args = (end, t, cross, along) if side[0] == "u" else (t, end, along, cross)
+    if operator:
+        val = patch.rows(*args)
+    else:
+        val = patch.derivative(*args, grid=True).reshape(-1, 3)
+    return -val if end and cross % 2 else val
 
 
-def _edge_jets(Pc, pa, pl, s):
-    """Dense jets {name: (m, 3)} of canonical poles Pc at (u = 0, v = s)."""
-    nc, nl, _ = Pc.shape
-    s = np.asarray(s, float)
-    Bu = {d: S.basis(nc, pa, False, np.array([0.0]), d)[0] for d in range(3)}
-    out = {}
-    for name, du, dv in _JETS:
-        Bv = S.basis(nl, pl, False, s, dv)
-        out[name] = np.einsum("i,mj,ijc->mc", Bu[du], Bv, Pc)
-    return out
+def _edge_jets(patch, side, t):
+    return {name: _edge_partial(patch, side, t, du, dv) for name, du, dv in _JETS}
+
+
+def _span_grid(breaks, per_span):
+    """Sample every span, including narrow ones between repeated knots."""
+    t = np.linspace(breaks[:-1], breaks[1:], per_span, endpoint=False, axis=1)
+    return np.r_[t.ravel(), breaks[-1]]
+
+
+def _edge_samples(patch, side, n):
+    t = np.linspace(0.0, 1.0, n)
+    breaks = patch.breaks(_along(side))
+    degree = patch.vdeg if side[0] == "u" else patch.udeg
+    # Retain the full verification grid. Where that grid is too coarse
+    # to see a degree-p span, add at least two points per degree there.
+    if np.diff(breaks).min() * (n - 1) < 2 * degree:
+        t = np.union1d(t, _span_grid(breaks, 2 * degree))
+    return t
+
+
+def _collocation(patch, side, level):
+    g = patch.greville(_along(side))
+    # Across a circular arc the varying normal multiplies a varying
+    # cross-slope. After clearing the denominators this can have twice
+    # the degree of the arc. Constrain it between Greville points too.
+    if level and patch.weights is not None:
+        return np.union1d(g, 0.5 * (g[1:] + g[:-1]))
+    return g
+
+
+def _refined_count(patch, axis):
+    """Halving each non-empty span adds one pole per span."""
+    return patch.poles.shape[0 if axis == "u" else 1] + len(patch.breaks(axis)) - 1
 
 
 def refine(s, axis="both"):
-    """The same surface with every knot span halved along "u", "v" or both
-    (exact: the new poles are the collocation solution in a space that
-    contains the old one). Poles n -> 2 (n - degree) + degree."""
+    """Halve every nonempty span by exact knot insertion in homogeneous coordinates."""
     _check_side(s, "u0")
-    P = s.poles
-    T = []
-    for n, p, on in ((P.shape[0], s.udeg, axis in ("u", "both")), (P.shape[1], s.vdeg, axis in ("v", "both"))):
-        if not on:
-            T.append(np.eye(n))
-            continue
-        n2 = 2 * (n - p) + p
-        g = S._greville(n2, p)
-        T.append(np.linalg.solve(S.basis(n2, p, False, g), S.basis(n, p, False, g)))
-    out = S.Surface(np.einsum("ai,ijc,bj->abc", T[0], P, T[1]), s.udeg, s.vdeg)
-    for k in ("x_range", "z_range"):
-        if hasattr(s, k):
-            setattr(out, k, getattr(s, k))
-    return out
+    if axis not in ("both", "u", "v"):
+        raise ValueError("axis must be 'u', 'v' or 'both'")
+
+    def mid(d):
+        t = s.breaks(d)
+        return (t[:-1] + t[1:]) / 2 if axis in ("both", d) else ()
+
+    return s.insert_knots(u=mid("u"), v=mid("v"))
 
 
 # ---- geometry from jets -----------------------------------------------------
@@ -184,9 +211,11 @@ def _frame(j):
     tangent plane) from the jets of a surface at m points."""
     au, av = j["u"], j["v"]
     n = np.cross(au, av)
-    n = n / _nrm(n)
+    det = (n * n).sum(1)
+    if not np.all(det.real > 0):
+        raise ValueError("join has no surface normal at a singular parameter point")
+    n = n / np.sqrt(det)[:, None]
     E, F, G = (au * au).sum(1), (au * av).sum(1), (av * av).sum(1)
-    det = E * G - F * F
     if "uu" not in j:                      # first order only: normal, no curvature
         return {"P": j["P"], "n": n, "W": None}
     Ii = np.stack([np.stack([G, -F], -1), np.stack([-F, E], -1)], -2) / det[:, None, None]
@@ -226,34 +255,47 @@ class _Ref:
     surface jets there, `inward(t)` the unit direction (in the tangent
     plane, square to the edge) into the surface. t in 0..1."""
 
+    def samples(self, n):
+        return np.linspace(0.0, 1.0, n)
+
     def project(self, P):
+        from scipy.spatial import cKDTree
         P = np.atleast_2d(P)
-        tt = np.linspace(0.0, 1.0, 513)
-        C = self.d(tt)[0]
-        t = tt[np.argmin(((P[:, None, :] - C[None]) ** 2).sum(-1), axis=1)]
+        tt = self.samples(513)
+        nearest = cKDTree(self.d(tt)[0]).query(P)[1]
+        t = tt[nearest]
+        lo = tt[np.maximum(nearest - 1, 0)]
+        hi = tt[np.minimum(nearest + 1, len(tt) - 1)]
         for _ in range(12):
             c, c1, c2 = self.d(t)
             f = c - P
             g = (f * c1).sum(1)
             h = (c1 * c1).sum(1) + (f * c2).sum(1)
-            t = np.clip(t - g / np.where(np.abs(h) < 1e-300, 1e-300, h), 0.0, 1.0)
+            # A repeated knot can join two arcs with very different
+            # parameter speeds. Keep Newton on the nearby arc even if
+            # the first derivative is read on the slower side.
+            lo, hi = np.where(g < 0, t, lo), np.where(g > 0, t, hi)
+            prev = t
+            step = t - g / np.where(h > 0, h, 1)
+            t = np.where((h > 0) & (lo <= step) & (step <= hi), step, (lo + hi) / 2)
+            if np.array_equal(t, prev):
+                break
         return t
 
 
 class _SurfRef(_Ref):
     def __init__(self, b, side):
         _check_side(b, side)
-        self.Pc = _fwd(b.poles, side)
-        self.pa, self.pl = _degs(b, side)
-        self.side = side
+        self.patch, self.side = b, side
+
+    def samples(self, n):
+        return _edge_samples(self.patch, self.side, n)
 
     def d(self, t):
-        nl = self.Pc.shape[1]
-        t = np.asarray(t, float)
-        return tuple(S.basis(nl, self.pl, False, t, k) @ self.Pc[0] for k in range(3))
+        return tuple(_edge_partial(self.patch, self.side, t, 0, k) for k in range(3))
 
     def jets(self, t):
-        return _edge_jets(self.Pc, self.pa, self.pl, t)
+        return _edge_jets(self.patch, self.side, t)
 
     def inward(self, t):
         j = self.jets(t)
@@ -319,8 +361,7 @@ def _ref(b, edge_b, a, side_a):
     edge of it, or None for its nearest boundary edge)."""
     if isinstance(b, _Ref):
         return b
-    probe = _fwd(a.poles, side_a)[0]
-    pts = S.basis(probe.shape[0], _degs(a, side_a)[1], False, np.linspace(0, 1, 9)) @ probe
+    pts = _edge_partial(a, side_a, _edge_samples(a, side_a, 9), 0, 0)
     if isinstance(b, S.Surface):
         if edge_b is None:
             best = []
@@ -348,21 +389,13 @@ class _Side:
     def __init__(self, patch, off, ntot, side, s, level):
         from scipy import sparse
         self.patch, self.side, self.s = patch, side, np.asarray(s, float)
-        nu, nv, _ = patch.poles.shape
-        ci = _fwd(np.arange(nu * nv).reshape(nu, nv), side)
-        nc, nl = ci.shape
-        pa, pl = _degs(patch, side)
-        self.pa, self.pl, self.nc, self.nl = pa, pl, nc, nl
-        perm = sparse.csr_matrix((np.ones(nc * nl), (np.arange(nc * nl), ci.ravel() + off)), shape=(nc * nl, ntot))
-        m = len(self.s)
-        need = ("P",) if level == 0 else ("P", "u", "v") if level == 1 else tuple(n for n, _, _ in _JETS)
-        self.names = need
+        self.nc, self.nl = _fwd(patch.poles, side).shape[:2]
+        self.names = _names(level)
         self.K = {}
-        Bu = {d: S.basis(nc, pa, False, np.array([0.0]), d)[0] for d in range(3)}
         for name, du, dv in _JETS:
-            if name in need:
-                Bv = sparse.csr_matrix(S.basis(nl, pl, False, self.s, dv))
-                self.K[name] = (S._rowkron(_tile(Bu[du], m), Bv) @ perm).tocsr()
+            if name in self.names:
+                B = _edge_partial(patch, side, self.s, du, dv, operator=True)
+                self.K[name] = sparse.csr_matrix((B.data, B.indices + off, B.indptr), shape=(len(self.s), ntot))
         self.coo = {k: (lambda c: (c.row, c.col, c.data))(v.tocoo()) for k, v in self.K.items()}
 
     def free_rows(self, rows):
@@ -421,18 +454,16 @@ def _jacobian_blocks(e, ja, jb, fb, sigma, ntot):
 
 
 def _mass(s, su, sv):
-    from scipy import sparse
-    nu, nv, _ = s.poles.shape
-    return (su * sv) * sparse.kron(S._gram(nu, s.udeg, False, 0, 0), S._gram(nv, s.vdeg, False, 0, 0)).tocsr()
+    return (su * sv) * s.gram(0, 0)
 
 
 def _lengths(s):
     """Mean chord lengths of the surface's u and v iso-curves, mm."""
-    u, v = np.linspace(0, 1, 9), np.linspace(0, 1, 33)
-    X = s(u, v)
-    su = np.linalg.norm(np.diff(X, axis=1), axis=2).sum(1).mean()
-    Y = s(v, u)
-    sv = np.linalg.norm(np.diff(Y, axis=0), axis=2).sum(0).mean()
+    cross = np.linspace(0, 1, 9)
+    u = np.union1d(np.linspace(0, 1, 33), s.breaks("u"))
+    v = np.union1d(np.linspace(0, 1, 33), s.breaks("v"))
+    su = np.linalg.norm(np.diff(s(u, cross), axis=0), axis=2).sum(0).mean()
+    sv = np.linalg.norm(np.diff(s(cross, v), axis=1), axis=2).sum(1).mean()
     return float(max(su, 1e-9)), float(max(sv, 1e-9))
 
 
@@ -532,10 +563,8 @@ def _measure_ref(sf, side, ref, n=64):
     """G0 / G1 / G2 of surface `sf`'s `side` against the reference, worst
     over n samples along the edge, plus the cross-slope "alpha" (the speed
     of A_u along the continuing direction, mm per unit u: must stay > 0)."""
-    Pc = _fwd(sf.poles, side)
-    pa, pl = _degs(sf, side)
-    s = np.linspace(0.0, 1.0, n)
-    ja = _edge_jets(Pc, pa, pl, s)
+    s = _edge_samples(sf, side, n)
+    ja = _edge_jets(sf, side, s)
     t = ref.project(ja["P"])
     fb = _frame(ref.jets(t))
     sig = np.sign((_frame(ja)["n"] * fb["n"]).sum(1))
@@ -549,13 +578,11 @@ def _measure_ref(sf, side, ref, n=64):
 def _measure_pair(sa, side_a, sb, side_b, n=64):
     """The same between two patches that share a parametrised edge (the
     edge direction runs the same way or reversed; read from the corners)."""
-    Pa, Pb = _fwd(sa.poles, side_a), _fwd(sb.poles, side_b)
-    pa, pl = _degs(sa, side_a)
-    qa, ql = _degs(sb, side_b)
-    s = np.linspace(0.0, 1.0, n)
     rev = _reversed(sa, side_a, sb, side_b)
-    ja = _edge_jets(Pa, pa, pl, s)
-    jb = _edge_jets(Pb, qa, ql, 1.0 - s if rev else s)
+    s, t = _edge_samples(sa, side_a, n), _edge_samples(sb, side_b, n)
+    s = np.union1d(s, 1.0 - t if rev else t)
+    ja = _edge_jets(sa, side_a, s)
+    jb = _edge_jets(sb, side_b, 1.0 - s if rev else s)
     fb = _frame(jb)
     sig = np.sign((_frame(ja)["n"] * fb["n"]).sum(1))
     sig[sig == 0] = 1.0
@@ -589,11 +616,7 @@ def _moved(old, new, per_span=6):
     """Displacement of the surface, mm: worst and rms over a grid with
     `per_span` points per knot span (parameter-uniform), and the largest
     pole move when the pole grids agree."""
-    def grid(s):
-        nu, nv, _ = s.poles.shape
-        return (np.linspace(0, 1, per_span * max(nu - s.udeg, 1) + 1),
-                np.linspace(0, 1, per_span * max(nv - s.vdeg, 1) + 1))
-    u, v = grid(new)
+    u, v = (_span_grid(new.breaks(axis), per_span) for axis in ("u", "v"))
     d = np.linalg.norm(new(u, v) - old(u, v), axis=2)
     out = {"max": float(d.max()), "rms": float(np.sqrt((d ** 2).mean())), "max_pole": None}
     if old.poles.shape == new.poles.shape:
@@ -654,21 +677,16 @@ class _Shim:
 def _match_once(a, side, ref, level, free_hold, start=None):
     """One solve from `a`. `start`: a surface whose edge points say where
     on the reference each sample of a's edge is to land (default a itself)."""
-    pa, pl = _degs(a, side)
-    nl = a.poles.shape[1 if side[0] == "u" else 0]
-    s = S._greville(nl, pl)
-    pts = _edge_jets(_fwd(a.poles, side), pa, pl, s)["P"]
-    src = pts if start is None else _edge_jets(_fwd(start.poles, side), pa, pl, s)["P"]
+    s = _collocation(a, side, level)
+    pts = _edge_partial(a, side, s, 0, 0)
+    src = pts if start is None else _edge_partial(start, side, s, 0, 0)
     tb = ref.project(src)
     L = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())
     e = {"a": (0, side), "b": ("ref", ref, tb), "s": s, "tb": tb, "level": level, "L": L}
     rows = _Side.free_rows(_Shim(a, side), level + 1)
     free = rows & free_hold
     P, info = _newton([a], [e], [free], level)
-    out = S.Surface(P[0], a.udeg, a.vdeg)
-    for k in ("x_range", "z_range"):
-        if hasattr(a, k):
-            setattr(out, k, getattr(a, k))
+    out = a.with_poles(P[0])
     return out, info
 
 
@@ -692,7 +710,8 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
     cross-slope, mm per unit u; > 0 means the join continues rather than
     folds back), "iterations", "refined" (how many times), "occt" (before and
     after, OpenCascade's `edge_continuity` on the sewn faces, when they sew),
-    "seconds"."""
+    "seconds". An edit that opens a closed seam fails and reports its
+    axis under "openedSeams"."""
     t0 = time.perf_counter()
     tol = _tol(tol)
     level = _level(continuity)
@@ -715,15 +734,15 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
             if m2["G0"] + m2["G1"] >= after["G0"] + after["G1"]:
                 break
             new, after, info = again, m2, {**info2, "iterations": info["iterations"] + info2["iterations"]}
-        along = new.poles.shape[1 if side_a[0] == "u" else 0]
-        if (_within(after, level, tol) and after["alpha_min"] > 0) or 2 * (along - 3) + 3 > max_poles:
+        if (_within(after, level, tol) and after["alpha_min"] > 0) or _refined_count(new, _along(side_a)) > max_poles:
             break
-        cur = refine(cur, "v" if side_a[0] == "u" else "u")
+        cur = refine(cur, _along(side_a))
         refined += 1
-    ok = _within(after, level, tol) and after["alpha_min"] > 0
+    opened = S._opened_seams(a, new)
+    ok = not opened and _within(after, level, tol) and after["alpha_min"] > 0
     res = {"kind": "match", "continuity": continuity, "side": side_a, "surface": new, "moved": _moved(a, new),
            "before": before, "after": after, "ok": bool(ok), "tol": tol,
-           "alpha": {"min": after["alpha_min"], "max": after["alpha_max"]},
+           "alpha": {"min": after["alpha_min"], "max": after["alpha_max"]}, "openedSeams": opened,
            "iterations": info["iterations"], "refined": refined, "poles": list(new.poles.shape[:2])}
     if verify and isinstance(b, S.Surface):
         res["occt"] = {"before": _occt(a, b, tol=max(tol["g0"], 1.5 * before["G0"])), "after": _occt(new, b, tol=tol["g0"])}
@@ -733,7 +752,147 @@ def match(a, side_a, b, side_b=None, continuity="G1", tol=None, hold=None, max_p
 
 # ---- match_all --------------------------------------------------------------
 
-def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30):
+def _infer_c3_widths(grid):
+    """Recover relative parameter widths from transverse edge speeds."""
+    # An affine rescaling multiplies the entire transverse velocity
+    # field along a seam by the same factor. Its L2 norm recovers that
+    # factor even on a curved panel, where chord lengths need not.
+    def speed2(strip, side):
+        total = 0.
+        for s in strip:
+            t, w = s.quadrature(_along(side))
+            d = _edge_partial(s, side, t, 1, 0)
+            total += w @ (d * d).sum(axis=1)
+        if not np.isfinite(total) or total <= 0:
+            raise ValueError("cannot infer C3 spans on a singular edge")
+        return total
+
+    spans = []
+    for axis, strips in (("u", grid), ("v", list(zip(*grid)))):
+        widths = [1.]
+        for a, b in zip(strips, strips[1:]):
+            widths.append(widths[-1] * np.sqrt(speed2(b, axis + "0") / speed2(a, axis + "1")))
+        spans.append(widths)
+    return spans
+
+
+def _c3_strip(patches, axis, widths):
+    """Project one strip onto C3 in common grid parameters. Each column
+    along a seam has the same constraints, so factor once for all XYZs
+    and all columns. Only the four pole rows at each join can move."""
+    from scipy.linalg import block_diag, solve_triangular
+
+    blocks, rows, ends = [], [], []
+    start = 0
+    for i, s in enumerate(patches):
+        _, degree, _ = s._axis(axis)
+        if degree < 3:
+            raise ValueError("C3 requires degree at least three across each join")
+        n = s.poles.shape[0 if axis == "u" else 1]
+        free = np.arange(n)
+        free = free[((i > 0) & (free < 4)) | ((i + 1 < len(patches)) & (free >= n - 4))]
+        rows.append(free + start)
+        start += n
+        t, w = s.quadrature(axis)
+        B = s._basis(axis, t, 0)[:, free]
+        # Local t covers one strip of global width h. Integrate in h dt
+        # and differentiate with respect to the global parameter.
+        h = widths[i]
+        blocks.append(np.linalg.cholesky(B.T @ ((h * w)[:, None] * B)))
+        ends.append(np.stack([s._basis(axis, [0., 1.], k)[:, free] / h**k for k in range(4)], axis=1))
+
+    # J P is the discontinuity in position and the first three derivatives.
+    # In coordinates L.T P the integrated displacement norm is Euclidean.
+    # Remove the row space of J L^-T, avoiding squared condition numbers.
+    L = block_diag(*blocks)
+    J = np.zeros((4 * (len(patches) - 1), len(L)))
+    offsets = np.cumsum([0] + [len(r) for r in rows])
+    for i, (left, right) in enumerate(ends):
+        cols = slice(offsets[i], offsets[i + 1])
+        if i:
+            J[4 * (i - 1):4 * i, cols] = -left
+        if i + 1 < len(patches):
+            J[4 * i:4 * (i + 1), cols] = right
+    W = solve_triangular(L, J.T, lower=True)
+    Q, _ = np.linalg.qr(W / np.linalg.norm(W, axis=0))
+    correction = solve_triangular(L.T, Q)
+    return np.concatenate(rows), correction, Q.T @ L.T
+
+
+def _match_c3(grid, pairs, widths):
+    """Tensor-product projections commute. Applying one in each direction
+    preserves all mixed partials at a four-way corner without iteration."""
+    if any(s.weights is not None for row in grid for s in row):
+        raise ValueError("C3 requires polynomial patches without rational weights")
+    for (i, j), sa, (k, l), sb in pairs:
+        a, b = grid[i][j], grid[k][l]
+        along = _along(sa)
+        ka, da, _ = a._axis(along)
+        kb, db, _ = b._axis(along)
+        if da != db or not np.array_equal(ka, kb):
+            raise ValueError("C3 requires identical degrees and knot vectors along each shared edge")
+        if _reversed(a, sa, b, sb):
+            raise ValueError("C3 requires matching parameter directions along each shared edge")
+
+    P = np.concatenate([np.concatenate([s.poles for s in row], axis=1) for row in grid], axis=0)
+    axes = ([row[0] for row in grid], grid[0])
+    for dim, strip in enumerate(axes):
+        if len(strip) < 2:
+            continue
+        take, left, right = _c3_strip(strip, "uv"[dim], widths[dim])
+        V = np.swapaxes(P, 0, dim)
+        X = V[take].reshape(len(take), -1)
+        V[take] -= (left @ (right @ (X - X[0]))).reshape(len(take), *V.shape[1:])
+    u, v = [np.cumsum([p.poles.shape[i] for p in strip])[:-1] for i, strip in enumerate(axes)]
+    return [part for row in np.split(P, u) for part in np.split(row, v, axis=1)]
+
+
+def _check_c3_orientation(old, new, index):
+    """Reject sampled folds and collapses inside a patch. A C3 join can
+    be perfect and the sewn shell valid even with a folded interior."""
+    u = _span_grid(old.breaks("u"), 2 * old.udeg)
+    v = _span_grid(old.breaks("v"), 2 * old.vdeg)
+
+    def area(s):
+        return np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1))
+
+    before = area(old)
+    if np.any(np.any(before != 0, axis=-1) & (np.sum(before * area(new), axis=-1) <= 0)):
+        raise ValueError(f"C3 reverses or collapses a tangent frame on patch {index}. "
+                         "Check parameter widths or use G2.")
+
+
+def _enrich_c3(grid, max_poles, *, insert=False):
+    """Elevate by one up to quintic, or bisect spans. Both operations
+    preserve the unedited surface and add one pole per distinct span.
+    The same basis along each seam gives the same decision on both sides."""
+    active = len(grid) > 1, len(grid[0]) > 1
+    changed = False
+    result = []
+    for row in grid:
+        out = []
+        for s in row:
+            # A simple knot has continuity C^(degree - 1). Do not add
+            # another C2 break to a cubic patch.
+            axes = [axis for i, (axis, degree) in enumerate(zip("uv", (s.udeg, s.vdeg)))
+                    if active[i] and (degree >= 4 if insert else degree < 5)
+                    and _refined_count(s, axis) <= max_poles]
+            if not axes:
+                out.append(s)
+                continue
+            changed = True
+            if insert:
+                out.append(refine(s, "both" if len(axes) == 2 else axes[0]))
+            else:
+                g = s.geom.Copy()
+                g.IncreaseDegree(s.udeg + ("u" in axes), s.vdeg + ("v" in axes))
+                out.append(s._copy_ranges(S.Surface.from_geom(g)))
+        result.append(out)
+    return result if changed else None
+
+
+def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30, *,
+              c3_widths=None, max_move=None, c3_refine=0):
     """Make a regular grid of patches continuous across every interior edge
     at once. `grid[i][j]` is a Surface; patch (i, j)'s u = 1 edge is patch
     (i + 1, j)'s u = 0 edge, its v = 1 edge patch (i, j + 1)'s v = 0 edge
@@ -749,15 +908,56 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     T-junctions. Patches are refined together (every patch halves its spans)
     until the measured gaps are inside `tol`.
 
+    For C3, local unit intervals represent equal steps by default. For
+    unequal splits give c3_widths=(u_widths, v_widths), one positive global
+    parameter width per row and column, respectively. For example, for a
+    65-row fit_panel_grid split at row 5, pass ([5, 59], [1]).
+    c3_widths="auto" estimates the ratios from the transverse speeds.
+    The result reports c3Widths normalized to the widest strip per axis.
+    Use only on aligned polynomial grids with common knots along each
+    edge. The four pole rows each side of a join are projected together
+    onto equal derivatives through third order. With max_move (C3 only),
+    bound the displacement everywhere by the largest pole displacement.
+    Retry on exactly elevated input patches up to degree five. Then
+    c3_refine permits that many rounds of exact span halving in joining
+    directions of degree four or higher. Both steps respect max_poles.
+    Raise ValueError if the bound cannot be met. Outer boundaries can
+    move within that budget. The sewn edges
+    are checked against the Class A+ continuity limits. A sampled reversal
+    or collapse of a patch's tangent frame raises ValueError.
+
     Returns {"surfaces": grid of new Surfaces, "moved", "before"/"after":
     {"edges": [{"between", "G0", "G1", "G2"}], "worst": {...}}, "ok",
-    "occt": {"before", "after"}, "seconds", ...}."""
+    "occt": {"before", "after"}, "seconds", ...}. Each newly opened seam
+    fails the edit and is listed with patch indices and axis in "openedSeams"."""
     t0 = time.perf_counter()
     tol = _tol(tol)
-    level = _level(continuity)
+    level = 3 if continuity == "C3" else _level(continuity)
+    if isinstance(c3_refine, bool) or not isinstance(c3_refine, (int, np.integer)) or c3_refine < 0:
+        raise ValueError("c3_refine must be a nonnegative integer")
+    if c3_refine and (level != 3 or max_move is None):
+        raise ValueError("c3_refine requires C3 and max_move")
+    if max_move is not None:
+        if level != 3 or not np.isfinite(max_move) or max_move <= 0:
+            raise ValueError("match_all max_move needs C3 and a finite positive movement budget")
+    if len(grid) == 0 or len(grid[0]) == 0 or len(grid) * len(grid[0]) == 1:
+        raise ValueError("match_all needs at least two patches")
     ni, nj = len(grid), len(grid[0])
     if any(len(r) != nj for r in grid):
         raise ValueError("match_all: grid must be rectangular")
+    widths = (np.ones(ni), np.ones(nj))
+    if level == 3 and isinstance(c3_widths, str) and c3_widths == "auto":
+        c3_widths = _infer_c3_widths(grid)
+    if c3_widths is not None:
+        if level != 3 or not isinstance(c3_widths, (list, tuple)) or len(c3_widths) != 2:
+            raise ValueError("c3_widths requires C3 and a pair of width sequences")
+        for h, values in zip(widths, c3_widths):
+            values = np.asarray(values, float)
+            if values.shape != h.shape or not np.all(np.isfinite(values) & (values > 0)):
+                raise ValueError("c3_widths needs one finite positive width per row and column")
+            h[:] = values / values.max()
+            if np.any(h**3 == 0):
+                raise ValueError("c3_widths spans too wide a range for third derivatives")
     flat0 = [grid[i][j] for i in range(ni) for j in range(nj)]
     for p in flat0:
         _check_side(p, "u0")
@@ -772,45 +972,82 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
         worst = {k: max(r[k] for r in rows) for k in ("G0", "G1", "G2")}
         return {"edges": rows, "worst": worst}
 
-    before = measure(grid)
-    cur = [list(r) for r in grid]
-    refined = 0
-    while True:
-        patches = [cur[i][j] for i in range(ni) for j in range(nj)]
-        index = {(i, j): i * nj + j for i in range(ni) for j in range(nj)}
+    index = {(i, j): i * nj + j for i in range(ni) for j in range(nj)}
+
+    def solve(cur, patches):
+        if level == 3:
+            return _match_c3(cur, pairs, widths), {"iterations": 1}
         edges = []
         free = [np.zeros(p.poles.shape[:2], bool) for p in patches]
         for (p, sp, q, sq) in pairs:
             A, B = cur[p[0]][p[1]], cur[q[0]][q[1]]
-            nl = A.poles.shape[1 if sp[0] == "u" else 0]
-            s = S._greville(nl, _degs(A, sp)[1])
             rev = _reversed(A, sp, B, sq)
-            pts = _edge_jets(_fwd(A.poles, sp), *_degs(A, sp), s)["P"]
+            s, t = _collocation(A, sp, level), _collocation(B, sq, level)
+            s = np.union1d(s, 1.0 - t if rev else t)
+            pts = _edge_partial(A, sp, s, 0, 0)
             edges.append({"a": (index[p], sp), "b": (index[q], sq), "s": s, "tb": 1.0 - s if rev else s,
                           "level": level, "L": float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())})
             for idx, sd in ((index[p], sp), (index[q], sq)):
                 free[idx] |= _Side.free_rows(_Shim(patches[idx], sd), level + 1)
-        newP, info = _newton(patches, edges, free, level, max_it=max_it)
-        new = []
-        for k, p in enumerate(patches):
-            n = S.Surface(newP[k], p.udeg, p.vdeg)
-            new.append(n)
+        return _newton(patches, edges, free, level, max_it=max_it)
+
+    before = measure(grid)
+    cur = [list(r) for r in grid]
+    refined = 0
+    elevations = 0
+    while True:
+        patches = [cur[i][j] for i in range(ni) for j in range(nj)]
+        newP, info = solve(cur, patches)
+        if max_move is not None:
+            # The B-spline basis is nonnegative and sums to one. Compare
+            # to the original in the same basis, never to a previous edit.
+            bound = max(float(np.linalg.norm(P - s.poles, axis=2).max()) for s, P in zip(patches, newP))
+            if bound > max_move:
+                elevated = _enrich_c3(cur, max_poles) if not refined else None
+                if elevated is not None:
+                    cur = elevated
+                    elevations += 1
+                    continue
+                if refined < c3_refine:
+                    finer = _enrich_c3(cur, max_poles, insert=True)
+                    if finer is not None:
+                        cur = finer
+                        refined += 1
+                        continue
+                raise ValueError(f"C3 cannot certify max_move={max_move:g} mm. The last pole bound "
+                                 f"was {bound:.6g} mm. Check widths and the pole limit.")
+        new = [p.with_poles(P) for p, P in zip(patches, newP)]
+        if level == 3:
+            for ij, k in index.items():
+                _check_c3_orientation(patches[k], new[k], ij)
         G = [[new[index[(i, j)]] for j in range(nj)] for i in range(ni)]
         after = measure(G)
-        w = after["worst"]
-        good = w["G0"] <= tol["g0"] and (level < 1 or w["G1"] <= tol["g1"]) and (level < 2 or w["G2"] <= tol["g2"])
-        if good or 2 * (patches[0].poles.shape[0] - 3) + 3 > max_poles:
+        good = _within(after["worst"], level, tol)
+        if good or level == 3 or any(_refined_count(p, axis) > max_poles for p in patches for axis in ("u", "v")):
             break
         cur = [[refine(cur[i][j]) for j in range(nj)] for i in range(ni)]
         refined += 1
     moved = [_moved(patches[k], new[k]) for k in range(len(new))]
+    opened = [{"patch": [i, j], "axis": axis} for (i, j), k in index.items()
+              for axis in S._opened_seams(flat0[k], new[k])]
     res = {"kind": "match_all", "continuity": continuity, "surfaces": G, "surface": G,
            "moved": {"max": max(m["max"] for m in moved), "rms": float(np.sqrt(np.mean([m["rms"] ** 2 for m in moved]))),
                      "max_pole": None, "per_patch": moved},
-           "before": before, "after": after, "ok": bool(good), "tol": tol, "iterations": info["iterations"],
+           "before": before, "after": after, "ok": bool(good and not opened), "openedSeams": opened,
+           "tol": tol, "iterations": info["iterations"],
            "refined": refined}
     res["occt"] = {"before": _occt(*flat0, tol=max(tol["g0"], 1.5 * before["worst"]["G0"])),
                    "after": _occt(*[G[i][j] for i in range(ni) for j in range(nj)], tol=tol["g0"])}
+    if level == 3:
+        from . import classa
+        gate = classa.check(S.sew(new, tol=tol["g0"]), target="A+", faces=False, samples=64)
+        res["moved"]["max_pole"] = max(m["max_pole"] for m in moved)
+        res["elevations"] = elevations
+        if max_move is not None:
+            res["maxMove"] = float(max_move)
+        res["c3Widths"] = [h.tolist() for h in widths]
+        res["joinCheck"] = gate
+        res["ok"] = bool(res["ok"] and gate["pass"] and gate["counts"]["graded"] == len(pairs))
     res["seconds"] = time.perf_counter() - t0
     return _finish(res, check)
 
@@ -819,13 +1056,8 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
 
 def _grid_jets(s, u, v):
     """Dense jets {name: (nu, nv, 3)} of a Surface on the grid u x v, up to
-    second order, and the third derivative along u / v (uuu, vvv)."""
-    nu, nv, _ = s.poles.shape
-    out = {}
-    for name, du, dv in _JETS + (("uuu", 3, 0), ("vvv", 0, 3)):
-        out[name] = np.einsum("ai,ijc,bj->abc", S.basis(nu, s.udeg, False, u, du), s.poles,
-                              S.basis(nv, s.vdeg, False, v, dv))
-    return out
+    second order. The quotient rule matters even for quadratic NURBS."""
+    return {name: s.derivative(u, v, du, dv) for name, du, dv in _JETS}
 
 
 def curvature_variation(s, n=(61, 61)):
@@ -834,16 +1066,25 @@ def curvature_variation(s, n=(61, 61)):
     an n grid; and the isophote bend, the rms second derivative along arc
     length of n.L for three light directions (the mean normal and two
     tilted 45 degrees across it), 1/mm^2: a wobble that shows in a
-    reflection raises both. Rows of the grid at the sides are included."""
-    u, v = np.linspace(0, 1, n[0]), np.linspace(0, 1, n[1])
+    reflection raises both. Rows of the grid at the sides are included
+    unless an entire edge collapses to a point (e.g. a sphere's pole)."""
+    def axis_grid(net, count):
+        # A collapsed edge has no inverse metric. Keep the sample count
+        # and use the first interior row on this side.
+        low, high = (int(np.all(edge == edge[0])) for edge in (net[0], net[-1]))
+        return np.linspace(0, 1, count + low + high)[low:low + count]
+
+    u, v = axis_grid(s.poles, n[0]), axis_grid(s.poles.swapaxes(0, 1), n[1])
     j = _grid_jets(s, u, v)
     sh = (n[0] * n[1], 3)
-    fr = _frame({k: x.reshape(sh) for k, x in j.items() if k in dict((a, 1) for a, _, _ in _JETS)})
     au, av = j["u"].reshape(sh), j["v"].reshape(sh)
     E, F, G = (au * au).sum(1), (au * av).sum(1), (av * av).sum(1)
-    nn = fr["n"]
+    cross = np.cross(au, av)
+    det = (cross * cross).sum(1)
+    if not np.all(det > 0):
+        raise ValueError("curvature_variation: a singular parameter point has no surface normal")
+    nn = cross / np.sqrt(det)[:, None]
     L, M, N = (nn * j["uu"].reshape(sh)).sum(1), (nn * j["uv"].reshape(sh)).sum(1), (nn * j["vv"].reshape(sh)).sum(1)
-    det = E * G - F * F
     H = ((E * N - 2 * F * M + G * L) / (2 * det)).reshape(n)
     Hu, Hv = np.gradient(H, u, axis=0).ravel(), np.gradient(H, v, axis=1).ravel()
     grad2 = (G * Hu * Hu - 2 * F * Hu * Hv + E * Hv * Hv) / det
@@ -858,8 +1099,11 @@ def curvature_variation(s, n=(61, 61)):
     for Ld in lights:
         f = (nn @ Ld).reshape(n)
         for ax, speed, par in ((0, E, u), (1, G, v)):
-            fss = np.gradient(np.gradient(f, par, axis=ax), par, axis=ax).ravel() / speed
-            bend.append(fss)
+            # Apply d/ds = (1 / |dX/dt|) d/dt twice. On a rational arc
+            # the speed varies even when the curvature is constant.
+            ds = np.sqrt(speed).reshape(n)
+            fs = np.gradient(f, par, axis=ax) / ds
+            bend.append((np.gradient(fs, par, axis=ax) / ds).ravel())
     bend = np.concatenate(bend)
     return {"rms": float(np.sqrt((g ** 2).mean())), "max": float(g.max()),
             "isophote_bend": float(np.sqrt((bend ** 2).mean()))}
@@ -881,32 +1125,48 @@ def _band_qp(A, g0, delta, maxit=200, tol=1e-9):
     from scipy.sparse.linalg import splu
     n = len(g0)
     d = np.zeros(n)
-    c = A.diagonal().mean()
-    ridge = 1e-9 * c
-    f = lambda x: 0.5 * x @ (A @ x) + g0 @ x           # noqa: E731
-    fd = f(d)
+    # A short knot span can make its diagonal many orders of magnitude
+    # larger than the rest. Measure projected steps in mm per pole, so
+    # that a large stiffness cannot satisfy the stopping test on its own.
+    scale = A.diagonal()
+    if not scale.any():               # no available direction changes the energy
+        return d, 0
+    scale[scale == 0] = scale.mean()
     it = 0
     for it in range(1, maxit + 1):
         g = A @ d + g0
-        err = np.abs(d - np.clip(d - g, -delta, delta)).max()
-        if err < tol * delta * c:
-            break
+        p = -g / scale
+        err = np.abs(d - np.clip(d + p, -delta, delta)).max()
         eps = min(1e-3 * delta, err)
         act = ((d >= delta - eps) & (g < 0)) | ((d <= -delta + eps) & (g > 0))
         fr = ~act
-        p = -g.copy()
         if fr.any():
-            Aff = (A[fr][:, fr] + ridge * sparse.identity(int(fr.sum()))).tocsc()
+            Aff = (A[fr][:, fr] + sparse.diags(1e-9 * scale[fr])).tocsc()
             p[fr] = -splu(Aff).solve(g[fr])
+        if np.abs(d - np.clip(d + p, -delta, delta)).max() < tol * delta:
+            break
         a = 1.0
         for _ in range(40):
             dn = np.clip(d + a * p, -delta, delta)
-            fn = f(dn)
-            if fn <= fd + 1e-4 * (g @ (dn - d)):
+            # Evaluate the difference directly to retain small gains.
+            step = dn - d
+            if step @ (0.5 * (A @ step) + g) <= 1e-4 * (g @ step):
                 break
             a *= 0.5
-        d, fd = dn, fn
+        d = dn
     return d, it
+
+
+def _jerk_energy(s, su, sv):
+    """Measure squared derivatives before summing. Forming P' E P directly
+    loses the small residual of a nearly flat patch on graded spans."""
+    u, wu = s.quadrature("u")
+    v, wv = s.quadrature("v")
+    energy = 0.0
+    for du, dv, c in ((3, 0, 1), (2, 1, 3), (1, 2, 3), (0, 3, 1)):
+        jet = s.derivative(u, v, du, dv) / (su ** du * sv ** dv)
+        energy += c * (wu @ (jet * jet).sum(2) @ wv)
+    return float(su * sv * energy)
 
 
 def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, check=None):
@@ -914,11 +1174,11 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
     point of `s` is further than `max_move` mm from.
 
     The variation of curvature is the jerk energy of the surface
-    (`surfacing._energy(.., "jerk")`: the integral of the squared third
+    (`s.energy("jerk")`: the integral of the squared third
     derivatives, in real lengths). The poles move along their control-net
     normals, each by at most `max_move` (a tangential slide only re-
-    parametrises), and then, since the weights of a B-spline sum to one,
-    the surface cannot move further than `max_move` anywhere: the bound is
+    parametrises). Since the fixed rational basis is nonnegative and sums
+    to one, the surface cannot move further than `max_move` anywhere: the bound is
     certified, not sampled. Within that box the energy is minimised exactly
     (a convex quadratic program, `_band_qp`), so the band is spent where it
     buys the most: a ripple the size of the band is taken out whole, and a
@@ -936,7 +1196,8 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
     `curvature_variation` (rms and max of |grad H|, isophote_bend) and the
     jerk "energy"; "reduction" their ratios; "bound": {"max_move",
     "grid_max" (the measured displacement), "pole_max" (the certified
-    one), "at_bound" (poles held at the bound), "iterations"}."""
+    one), "at_bound" (poles held at the bound), "iterations"}. Opening
+    a closed seam returns the edited surface with `ok=False`."""
     t0 = time.perf_counter()
     if max_move is None or not max_move > 0:
         raise ValueError("fair: max_move (mm) is the tolerance on how far a point may move; give it")
@@ -944,14 +1205,14 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
     nu, nv, _ = s.poles.shape
     rows, free = _hold_masks(s, hold_edges)
     if region is not None:
-        gu, gv = S._greville(nu, s.udeg), S._greville(nv, s.vdeg)
+        gu, gv = s.greville("u"), s.greville("v")
         free &= ((gu >= region[0]) & (gu <= region[1]))[:, None] & ((gv >= region[2]) & (gv <= region[3]))[None, :]
     fi = np.nonzero(free.ravel())[0]
     if not len(fi):
         raise ValueError("fair: nothing is free to move (hold_edges / region leave no poles)")
     from scipy import sparse
     su, sv = _lengths(s)
-    Em = S._energy(nu, nv, s.udeg, s.vdeg, False, False, "jerk", su, sv).tocsr()
+    Em = s.energy("jerk", su, sv)
     X0 = s.poles.reshape(-1, 3)
     n = _net_normals(s.poles).reshape(-1, 3)
     A = sum(sparse.diags(n[:, c]) @ Em @ sparse.diags(n[:, c]) for c in range(3)).tocsr()
@@ -959,12 +1220,9 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
     d, iters = _band_qp(A[fi][:, fi].tocsr(), g[fi], float(max_move))
     D = np.zeros(len(X0))
     D[fi] = d
-    new = S.Surface(s.poles + (n * D[:, None]).reshape(nu, nv, 3), s.udeg, s.vdeg)
-    for k in ("x_range", "z_range"):
-        if hasattr(s, k):
-            setattr(new, k, getattr(s, k))
-    energy = lambda q: float(sum(q.poles.reshape(-1, 3)[:, c] @ (Em @ q.poles.reshape(-1, 3)[:, c]) for c in range(3)))   # noqa: E731
-    before, after = dict(curvature_variation(s), energy=energy(s)), dict(curvature_variation(new), energy=energy(new))
+    new = s.with_poles(s.poles + (n * D[:, None]).reshape(nu, nv, 3))
+    before = dict(curvature_variation(s), energy=_jerk_energy(s, su, sv))
+    after = dict(curvature_variation(new), energy=_jerk_energy(new, su, sv))
     mv = _moved(s, new)
     bound = {"max_move": float(max_move), "grid_max": mv["max"], "pole_max": float(np.abs(d).max()),
              "at_bound": int((np.abs(d) >= (1 - 1e-6) * max_move).sum()), "iterations": iters}
@@ -976,7 +1234,8 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
             edges[sd] = {"before": _measure_ref(s, sd, r), "after": _measure_ref(new, sd, r)}
         before["edges"] = {k: v["before"] for k, v in edges.items()}
         after["edges"] = {k: v["after"] for k, v in edges.items()}
-    ok = bound["pole_max"] <= max_move * (1 + 1e-9) and after["energy"] <= before["energy"] * (1 + 1e-9)
+    opened = S._opened_seams(s, new)
+    ok = not opened and bound["pole_max"] <= max_move * (1 + 1e-9) and after["energy"] <= before["energy"] * (1 + 1e-9)
     if edges:
         t = _tol(tol)
         for v in edges.values():
@@ -984,7 +1243,7 @@ def fair(s, max_move, hold_edges="G2", region=None, neighbours=None, tol=None, c
                             for k, kk in (("G0", "g0"), ("G1", "g1"), ("G2", "g2")))
     ratio = lambda k: before[k] / max(after[k], 1e-300)       # noqa: E731
     res = {"kind": "fair", "surface": new, "moved": mv, "before": before, "after": after, "ok": bool(ok),
-           "bound": bound, "held": rows,
+           "bound": bound, "held": rows, "openedSeams": opened,
            "reduction": {"rms": ratio("rms"), "max": ratio("max"), "isophote_bend": ratio("isophote_bend"),
                          "energy": ratio("energy")},
            "seconds": time.perf_counter() - t0}
@@ -997,6 +1256,10 @@ def locate(s, xyz, n=33, iterations=25):
     """The parameters (u, v) of the point of surface `s` nearest xyz."""
     xyz = np.asarray(xyz, float)
     u, v = np.linspace(0, 1, n), np.linspace(0, 1, n)
+    if not s.uniform:
+        # A narrow span can hold a whole feature between grid points.
+        u = np.union1d(u, s.greville("u"))
+        v = np.union1d(v, s.greville("v"))
     X = s(u, v)
     k = np.unravel_index(np.argmin(((X - xyz) ** 2).sum(-1)), X.shape[:2])
     p = np.array([u[k[0]], v[k[1]]])
@@ -1006,13 +1269,20 @@ def locate(s, xyz, n=33, iterations=25):
         a, b = j["u"][0, 0], j["v"][0, 0]
         Jm = np.stack([a, b], 1)
         H = Jm.T @ Jm + np.array([[f @ j["uu"][0, 0], f @ j["uv"][0, 0]], [f @ j["uv"][0, 0], f @ j["vv"][0, 0]]])
-        try:
-            step = np.linalg.solve(H + 1e-12 * np.eye(2), Jm.T @ f)
-        except np.linalg.LinAlgError:
-            break
+        # Even a flat, heavily weighted patch can have an indefinite
+        # distance Hessian. Fall back to the tangent plane in that case.
+        if H[0, 0] > 0 and np.linalg.det(H) > 0:
+            step = np.linalg.solve(H, Jm.T @ f)
+        else:
+            step = np.linalg.lstsq(Jm, f, rcond=None)[0]
         pn = np.clip(p - step, 0.0, 1.0)
+        # A step across a short span may overshoot the minimum.
+        while np.abs(pn - p).max() >= 1e-14:
+            fn = s(*pn)[0, 0] - xyz
+            if fn @ fn < f @ f:
+                break
+            pn = (p + pn) / 2
         if np.abs(pn - p).max() < 1e-14:
-            p = pn
             break
         p = pn
     return float(p[0]), float(p[1])
@@ -1029,7 +1299,8 @@ def move(s, targets, hold="G2", keep=(), energy="bending", neighbours=None, tol=
     least variation of curvature). `neighbours` as in `fair`. Built on
     `surfacing.edit` (the minimal-energy displacement field through the
     handles). Returns the common result dict plus "miss" (largest distance
-    of a target from the surface, mm) and "targets" (the (u, v) used)."""
+    of a target from the surface, mm) and "targets" (the (u, v) used).
+    Opening a closed seam returns the edited surface with `ok=False`."""
     t0 = time.perf_counter()
     _check_side(s, "u0")
     tol = _tol(tol)
@@ -1049,11 +1320,11 @@ def move(s, targets, hold="G2", keep=(), energy="bending", neighbours=None, tol=
             r = _ref(b, sb, s, sd)
             before[sd], after[sd] = _measure_ref(s, sd, r), _measure_ref(new, sd, r)
     unchanged = all(np.array_equal(_fwd(new.poles, sd)[:r], _fwd(s.poles, sd)[:r]) for sd, r in rows.items())
-    ok = miss <= tol["g0"] * 1e-3 and unchanged
+    ok = not new.fit["openedSeams"] and max(miss, new.fit["handleError"]) <= tol["g0"] * 1e-3 and unchanged
     for sd in before:
         ok = ok and all(after[sd][k] <= before[sd][k] * (1 + 1e-9) + 1e-12 for k in ("G0", "G1", "G2"))
     res = {"kind": "move", "surface": new, "moved": _moved(s, new), "before": before, "after": after, "ok": bool(ok),
-           "miss": miss, "targets": uvs, "held": rows, "rows_unchanged": bool(unchanged),
+           "miss": miss, "targets": uvs, "held": rows, "rows_unchanged": bool(unchanged), **new.fit,
            "seconds": time.perf_counter() - t0}
     return _finish(res, check)
 

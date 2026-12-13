@@ -18,6 +18,8 @@ the same cage with
    mid-point of every span. Each round solves a Gauss-Newton model of it
    about the surface as it is (the exact first variation, by complex
    step) and keeps the step as far as the round's objective falls.
+   Residuals and noise transfer follow the accepted step with the
+   round's pairs and step length held fixed (checked on an ellipsoid).
    Checked: the tensor against derivatives written out by hand (sphere
    and cylinder zero to rounding, a cubic graph's (a, b, c, d), the same
    through skewed parameters), the model's slope against a finite
@@ -101,6 +103,10 @@ the same cage with
    chosen by the same score (`sparsecage`). One exception: when that
    picks the nearly unregularised end of the search and increases
    curvature variation, try the other fits in the same one-error band.
+   If the local search has no stronger fit, revisit the initial grid
+   up to the first score outside that band. On the typical mouse (seed
+   0, pitch 1, mirror images, 5 x 4 x 3 box), this cut variation energy
+   from 29.70 to 15.79 1/mm^2 at 0.227 vs 0.215 mm RMS to truth.
    The actual energy on the limit surface decides, with a full step
    that decreases the round's objective and leaves no folds. Checked
    against the truth, mouse typical pitch 1.0, seed 0, one cage, weights
@@ -117,7 +123,8 @@ the same cage with
    `_cage_planes`), the mesh fitted together with its images under every
    symmetry given whether the cage declares it or not; creases
    (`cage.sharp`), a crease point on a given line held there as a
-   constraint; families (targets on the ideal surface).
+   constraint; families (targets on the ideal surface). The crease
+   projection is checked against nearby lines with unequal sample spacing.
 
 MEASURED (2026-12-12; loadpath/benchmarks/generated.py, seed 0, pitch 0.5:
 170-370k faces; cage `subd.quad_cage(mesh, 600)`, which declares no
@@ -185,7 +192,8 @@ LINE = 1e4          # a crease point on a given line is a constraint, not data w
 READINGS = 3        # rounds in which the images' mismatch is read: later readings scatter about the third
                     # (mouse, typical: sigma 0.364, 0.356, 0.344, 0.353, 0.352, 0.350), each a tenth of a round
 ROUNDS = 6          # closest-point / metric rounds at most (stops when the weight and the surface settle)
-CV_LIGHT = -5.0     # low end of the initial log-weight search, also probed on every later CV round
+INITIAL_GRID = np.arange(-5.0, 5.01, 1.0)
+CV_LIGHT = INITIAL_GRID[0]     # also probed on every later CV round
 
 
 def _threads():
@@ -325,8 +333,11 @@ def _stencils(c):
     limit surface is one bicubic B-spline span, and their 4 x 4 control
     points (k, 16), index 4 i + j at (u, v) = (i - 1, j - 1) with the
     face's corners 0..3 at (0, 0), (1, 0), (1, 1), (0, 1). A face qualifies
-    when its corners have four edges each and no control point of its
-    sixteen lies on a crease (a crease changes the rules that refine them)."""
+    when its four corners have valence four and touch no crease. The
+    outer ring may include crease vertices: the updated positions of
+    those vertices lie two fine edges away after subdivision, outside
+    every child span's stencil. Checked against dyadic limit points on
+    curved panels with all four borders sharp (test_fairfit)."""
     Q = c.Q
     m, n = len(Q), c.n
     a, b = Q.ravel(), np.roll(Q, -1, axis=1).ravel()
@@ -335,6 +346,8 @@ def _stencils(c):
     twin = order[np.searchsorted(keys, b * n + a)]            # half-edge (f, k) = 4 f + k -> its twin
     tf, tk = twin // 4, twin % 4
     reg = (c.valence[Q] == 4).all(1)
+    if c.crease.any():
+        reg &= (c.sharpness[Q] == 0).all(1)
     f = np.flatnonzero(reg)
     S = np.full((len(f), 4, 4), -1, np.int64)
     pos = {0: (1, 1), 1: (2, 1), 2: (2, 2), 3: (1, 2)}
@@ -349,25 +362,28 @@ def _stencils(c):
         S[:, out[k][1][0], out[k][1][1]] = beyond_k1
         d, i = tf[4 * g + (j + 1) % 4], tk[4 * g + (j + 1) % 4]
         S[:, out[k][2][0], out[k][2][1]] = Q[d, (i + 3) % 4]
-    S = S.reshape(len(f), 16)
-    if c.crease.any():
-        keep = (c.sharpness[S] == 0).all(1)
-        f, S = f[keep], S[keep]
-    return f, S
+    return f, S.reshape(len(f), 16)
 
 
 class _Exact:
     """The limit surface's derivatives up to the third, exactly, at the
     Gauss points of every fine face that is one bicubic span (all but the
-    faces at a star point or within a fine ring of a crease), as sparse
+    faces touching a star point or crease), as sparse
     matrices of the cage's control points; and from them the covariant
     derivative of the second fundamental form in an orthonormal frame,
     the residual whose square is the curvature-variation energy."""
 
     def __init__(self, H, order=ORDER):
         sp = _sp()
-        c = H.fine
-        self.faces, S = _stencils(c)
+        self.faces, S = _stencils(H.fine)
+        if not len(S) and H.level < 2:
+            # Two subdivisions give every original quad a 4 x 4 grid
+            # with interior spans, even if all its edges are sharp.
+            # Refine the energy alone and retain the caller's face IDs.
+            children = 4 ** (2 - H.level)
+            H = subd.Hierarchy(H.cage, 2)
+            faces, S = _stencils(H.fine)
+            self.faces = faces // children
         k = len(S)
         nodes = _GAUSS[order]
         uu, vv = np.meshgrid(nodes, nodes, indexing="ij")
@@ -380,7 +396,7 @@ class _Exact:
         B = []
         for du, dv in _DERIVS:
             w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
-            Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, c.n))
+            Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, H.fine.n))
             B.append((Bf @ H.Pm).tocoo())
         # every point's control points once (a regular face away from a star point has sixteen) and its
         # nine derivative stencils on them, dense: a point's rows of the Jacobian are one small product
@@ -417,18 +433,20 @@ class _Exact:
         Su, Sv = D[:, 0], D[:, 1]
         S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
         S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
-        E, F, G = dot(Su, Su), dot(Su, Sv), dot(Sv, Sv)
-        det = E * G - F * F
+        E, F = dot(Su, Su), dot(Su, Sv)
+        # On a skew span E G - F^2 loses the area to cancellation. Use
+        # the cross product and reciprocal tangents directly, including
+        # for the complex-step derivative of the connection.
         N = np.cross(Su, Sv)
-        n = N / np.sqrt(dot(N, N))[:, None]
-        gi = {(0, 0): G / det, (0, 1): -F / det, (1, 0): -F / det, (1, 1): E / det}
-        T1 = (Su, Sv)
+        da = np.sqrt(dot(N, N))
+        n = N / da[:, None]
+        dual_u = np.cross(Sv, n) / da[:, None]
+        dual_v = np.cross(n, Su) / da[:, None]
         b = {ij: dot(n, S2[ij]) for ij in S2}
         Gam = {}                                                     # Gam[(l, i, j)]
         for ij in S2:
-            p0, p1 = dot(S2[ij], Su), dot(S2[ij], Sv)
-            Gam[(0,) + ij] = gi[(0, 0)] * p0 + gi[(0, 1)] * p1
-            Gam[(1,) + ij] = gi[(1, 0)] * p0 + gi[(1, 1)] * p1
+            Gam[(0,) + ij] = dot(S2[ij], dual_u)
+            Gam[(1,) + ij] = dot(S2[ij], dual_v)
         nab = {}
         for i in range(2):
             for j in range(2):
@@ -438,7 +456,7 @@ class _Exact:
                         x = x - b[(k, l)] * Gam[(l, i, j)] - Gam[(l, k, i)] * b[(l, j)] - Gam[(l, k, j)] * b[(i, l)]
                     nab[(i, j, k)] = x
         sE = np.sqrt(E)
-        q = np.sqrt(det) / sE
+        q = da / sE
         T = {(0, 0): 1.0 / sE, (1, 0): 0.0 * sE, (0, 1): -(F / E) / q, (1, 1): 1.0 / q}      # T[(i, a)]: e_a = T^i_a S_i
         out = []
         for a_, b_, c_ in ((0, 0, 0), (0, 0, 1), (0, 1, 1), (1, 1, 1)):
@@ -448,7 +466,7 @@ class _Exact:
                     for k in range(2):
                         x = x + T[(i, a_)] * T[(j, b_)] * T[(k, c_)] * nab[(i, j, k)]
             out.append(x)
-        return np.stack(out, 1), np.sqrt(det)
+        return np.stack(out, 1), da
 
     def residual(self, D, energy, qw=None, rows=slice(None)):
         """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA
@@ -597,32 +615,34 @@ def _isometries(symmetry, skip=(), turns=1):
 
 def _on_lines(P, lines):
     """Closest points on the crease polylines to P and the distances."""
-    from scipy.spatial import cKDTree
-
+    P = np.ascontiguousarray(P, dtype=float)
     A, B = [], []
     for ln in lines:
         pts = np.asarray(_get(ln, "points"), float)
+        if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) < 2 or not np.isfinite(pts).all():
+            raise ValueError("a crease needs at least two finite 3D points")
         if _get(ln, "closed", False):
             pts = np.vstack([pts, pts[:1]])
         A.append(pts[:-1])
         B.append(pts[1:])
     A, B = np.concatenate(A), np.concatenate(B)
-    L = np.linalg.norm(B - A, axis=1)
-    step = max(float(np.median(L)), 1e-9)
-    k = np.maximum(np.ceil(L / step).astype(int), 1)
-    seg = np.repeat(np.arange(len(A)), k)
-    u = (np.concatenate([np.arange(c) for c in k]) + 0.5) / k[seg]
-    mid = A[seg] + u[:, None] * (B - A)[seg]
-    cand = seg[cKDTree(mid).query(P, k=min(4, len(mid)))[1]].reshape(len(P), -1)
-    best, bd = np.zeros_like(P), np.full(len(P), np.inf)
-    for c in cand.T:
-        a, d = A[c], (B - A)[c]
-        t = np.clip(np.einsum("ij,ij->i", P - a, d) / np.maximum(np.einsum("ij,ij->i", d, d), 1e-300), 0, 1)
-        q = a + t[:, None] * d
-        dist = np.linalg.norm(P - q, axis=1)
-        better = dist < bd
-        best[better], bd[better] = q[better], dist[better]
-    return best, bd
+    # A long span can pass closer than any of the nearest midpoints.
+    # Query the segments themselves, including the end of an open line.
+    try:
+        import igl
+    except ImportError:
+        best, bd = np.zeros_like(P), np.full(len(P), np.inf)
+        for a, d in zip(A, B - A):
+            t = np.clip(((P - a) @ d) / max(d @ d, 1e-300), 0, 1)
+            q = a + t[:, None] * d
+            dist = np.linalg.norm(P - q, axis=1)
+            better = dist < bd
+            best[better], bd[better] = q[better], dist[better]
+        return best, bd
+    vertices = np.stack([A, B], axis=1).reshape(-1, 3)
+    segments = np.arange(len(vertices), dtype=np.int64).reshape(-1, 2)
+    squared, _, closest = igl.point_mesh_squared_distance(P, vertices, segments)
+    return closest, np.sqrt(np.maximum(np.asarray(squared).ravel(), 0))
 
 
 class _Data:
@@ -928,11 +948,11 @@ def _block_error(e, w, blocks):
     return float(np.sqrt((n ** 2 * (m - float(n @ m)) ** 2).sum()))
 
 
-def _cv_choice(candidates, w, blocks, current, variation, admissible):
+def _cv_choice(candidates, w, blocks, current, variation, admissible, probe=None):
     """Prefer the least weight within one paired standard error of the
     minimum. At the data-only end a spike in the third derivatives can
     be invisible to a distance score. In that case compare the actual
-    variation of the fits already solved, always against the same CV
+    variation of the fits, always against the same CV
     minimum (pairwise ties between neighbours need not be transitive)."""
     best = min(candidates, key=lambda e: e["J"])
 
@@ -947,6 +967,19 @@ def _cv_choice(candidates, w, blocks, current, variation, admissible):
     value = variation(light["C"])
     if not value > variation(current):
         return light
+    # A later round searches near the last minimum. If it was at the
+    # unregularised end, there may be no fairer trial at all. Revisit
+    # the initial decades until the paired error band ends.
+    if probe is not None and by_weight[-1]["s"] <= CV_LIGHT:
+        for s in INITIAL_GRID[1:]:
+            e = probe(s)
+            if not tied(e):
+                break
+            by_weight.append(e)
+            if e["J"] < best["J"]:
+                best = e
+        # A new minimum changes the reference for every tie.
+        return _cv_choice(by_weight, w, blocks, current, variation, admissible)
     # Check the most promising first: each admissibility check also
     # evaluates the round's robust energy and scans all fine quads.
     ranked = [(variation(e["C"]), e) for e in by_weight if e["s"] > CV_LIGHT and tied(e)]
@@ -1298,7 +1331,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     turns       images about an axis (default: as many as are a
                 correlation length apart at the median radius, 12 at most)
 
-    level       subdivisions of the cage the limit surface is sampled at
+    level       subdivisions for the data fit; if no regular spans
+                remain at that level the energy uses level 2
     rounds      closest-point / reweighting rounds at most
     seed        of the mesh's samples and of the probes
     progress    called with a line of text each round
@@ -1389,9 +1423,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         S = _Solver(rd.Kd, R, coupled, Z, c0, scale)
         b = _v(rd.Kd @ C + rd.load(rd.G1, rd.G2))
 
-        def probe_left(z1, z2):
+        def probe_left(z1, z2, step=1.0):
             D = _m(S.solve(_v(rd.load(z1[:, None] * rd.NP, z2[:, None] * rd.Nj)), affine=False))
-            return rd.left(z1, z2, D)
+            return rd.left(z1, z2, step * D)
 
         if (sigma_in is None or wavelength_in is None) and (rnd < READINGS or len(images) == 1):
             # the noise from the data, at the weight the last round chose (the first: equal traces). From
@@ -1463,7 +1497,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         if weight is not None:
             ev = at(s)
         else:
-            grid = np.arange(CV_LIGHT, 5.01, 1.0) if s is None else np.array([s - 0.5, s, s + 0.5])
+            grid = INITIAL_GRID if s is None else np.array([s - 0.5, s, s + 0.5])
             if rule in ("risk", "cv"):
                 # the estimate is smooth and single-dipped in log weight: grid, then golden section to 0.1
                 k = min(grid, key=lambda g: at(g)["J"])
@@ -1491,7 +1525,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
 
                     # Compare the physical variation before robust weights downweight a spike.
                     variation = None if X is None else lambda V: X.energy(V, energy)
-                    ev = _cv_choice(cache.values(), cvw, blocks, C, variation, admissible)
+                    ev = _cv_choice(cache.values(), cvw, blocks, C, variation, admissible, at)
                 else:
                     ev = min(cache.values(), key=lambda e: e["J"])
             else:
@@ -1517,6 +1551,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                     step = 0.0
                     break
             ev["C"] = C + step * (ev["C"] - C)
+            if step < 1.0:
+                # at() scored the full Gauss-Newton proposal, not the move kept.
+                ev["rho2"] = rd.mean_square(*rd.left(rd.g1, rd.g2, ev["C"] - C))
         move = float(np.abs(M @ (ev["C"] - C)).max())
         ds = np.inf if s is None or weight is not None else abs(ev["s"] - s)
         s, C = ev["s"], ev["C"]
@@ -1529,7 +1566,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         # settled: the weight to the search's own step and the surface to a tenth of the lumps
         if rnd >= 1 and (ds <= 0.1 or weight is not None) and move < 0.1 * sigma:
             break
-        if X is not None and 10.0 ** s > np.sqrt(np.finfo(float).eps):
+        if X is not None and (rule == "cv" and weight is None or 10.0 ** s > np.sqrt(np.finfo(float).eps)):
+            # CV can revisit the whole grid after a negligible weight,
+            # so its next round still needs a current model.
             # (below that weight the energy's rows are lost in the rounding of the data's, by their traces:
             # the model is left as it is; an 800-quad cage spends a second a round on it)
             # the next round's model: the energy linearised about the surface as it now is, each Gauss
@@ -1540,11 +1579,15 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
-    if rule == "cv" and weight is None:
-        # what the lumps' model says of the weight the held-out half chose (reported, not used)
-        S.factor(ev["s"])
+    if rule == "cv" or step < 1.0:
+        # CV skipped the probes even when the weight was supplied. A shortened
+        # step passes only that fraction of each probe's fitted displacement.
+        if weight is None:
+            S.factor(ev["s"])
+            factors += 1
+        ev["phi"] = ev["psi"] = 0.0
         for k in range(z1.shape[1]):
-            e1, e2 = probe_left(z1[:, k], z2[:, k])
+            e1, e2 = probe_left(z1[:, k], z2[:, k], step)
             ev["phi"] += rd.mean_square(e1, e2) / z1.shape[1]
             ev["psi"] += rd.mean_square(z1[:, k] - e1, z2[:, k] - e2) / z1.shape[1]
     cage.V = C

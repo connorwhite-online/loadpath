@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/connorwhite-online/loadpath/schema/freeform.schema.json",
   "title": "loadpath freeform surfaces",
-  "description": "Curve-driven surfaces and what joins them: lofts, patches and flats, then cuts, fillets, blends, caps and edits, each join curvature-continuous unless asked otherwise and every one measured (freeform.py, docs/FREEFORM.md). Units mm.",
+  "description": "Build lofts, patches, flats, exact NURBS and revolved surfaces, then cuts, fillets, blends, caps and edits, each join curvature-continuous unless asked otherwise and every one measured (freeform.py, docs/FREEFORM.md). Units mm.",
   "type": "object",
   "properties": {
     "name": {
@@ -128,6 +128,236 @@
             },
             "description": "a patch through a grid of points: rows along u, each row along v"
           },
+          "tolerance": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "For points only. Adapt the fit up to the pole limits to reach this maximum error in mm at the input grid. Stop before export if the fit misses."
+          },
+          "nurbs": {
+            "type": "object",
+            "properties": {
+              "poles": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 3,
+                    "maxItems": 3,
+                    "description": "[x, y, z]"
+                  }
+                },
+                "description": "Control net in mm, indexed [u][v] with one [x,y,z] per pole."
+              },
+              "udeg": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 25,
+                "description": "Degree, less than the pole count along this axis (default 3)."
+              },
+              "vdeg": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 25,
+                "description": "Degree, less than the pole count along this axis (default 3)."
+              },
+              "uknots": {
+                "type": "array",
+                "minItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "Full clamped knot vector. Supply n + degree + 1 entries for n poles, including degree + 1 copies each of 0 and 1. Defaults to uniform."
+              },
+              "vknots": {
+                "type": "array",
+                "minItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "Full clamped knot vector. Supply n + degree + 1 entries for n poles, including degree + 1 copies each of 0 and 1. Defaults to uniform."
+              },
+              "weights": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "items": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "description": "One positive weight per pole, indexed [u][v]. Defaults to ones."
+              }
+            },
+            "required": [
+              "poles"
+            ],
+            "additionalProperties": false,
+            "description": "An exact NURBS surface built directly from its control net."
+          },
+          "revolve": {
+            "type": "object",
+            "properties": {
+              "profile": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "poles": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 3,
+                          "maxItems": 3,
+                          "description": "[x, y, z]"
+                        }
+                      },
+                      "degree": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 25,
+                        "description": "Degree, less than the pole count along this axis (default 3)."
+                      },
+                      "knots": {
+                        "type": "array",
+                        "minItems": 4,
+                        "items": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "description": "Full clamped knot vector. Supply n + degree + 1 entries for n poles, including degree + 1 copies each of 0 and 1. Defaults to uniform."
+                      },
+                      "weights": {
+                        "type": "array",
+                        "minItems": 2,
+                        "items": {
+                          "type": "number",
+                          "exclusiveMinimum": 0
+                        },
+                        "description": "One positive weight per pole. Defaults to ones."
+                      }
+                    },
+                    "required": [
+                      "poles"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A NURBS curve with control points in mm."
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "centre": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "[x, y, z]"
+                      },
+                      "radii": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "number",
+                              "exclusiveMinimum": 0
+                            },
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        ],
+                        "description": "mm: r, or [along x, along y]"
+                      },
+                      "x": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "the ring's first axis (default [1, 0, 0])"
+                      },
+                      "start": {
+                        "type": "number",
+                        "description": "radians: where round the ring its first point is (default 0, on x)"
+                      },
+                      "y": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "description": "Second axis in the profile plane (default [0,0,1])."
+                      },
+                      "angle": {
+                        "type": "number",
+                        "minimum": -6.283185307179586,
+                        "maximum": 6.283185307179586,
+                        "description": "Signed nonzero sweep in radians, up to one turn. Defaults to a full turn."
+                      }
+                    },
+                    "required": [
+                      "centre",
+                      "radii"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A circular or elliptical arc."
+                  }
+                ]
+              },
+              "axis": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Rotation direction vector (default [0,0,1])."
+              },
+              "origin": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "Point on the axis in mm (default [0,0,0])."
+              },
+              "angle": {
+                "type": "number",
+                "minimum": -6.283185307179586,
+                "maximum": 6.283185307179586,
+                "description": "Signed nonzero sweep in radians, up to one turn. Defaults to a full turn."
+              }
+            },
+            "required": [
+              "profile"
+            ],
+            "additionalProperties": false,
+            "description": "Rotate a curve exactly about an axis. u follows the rotation and v follows the profile."
+          },
           "flat": {
             "type": "object",
             "properties": {
@@ -187,6 +417,30 @@
             "maxItems": 2,
             "description": "control points [round or along u, along v]: more follows the sections closer"
           },
+          "degree": {
+            "enum": [
+              3,
+              5
+            ],
+            "description": "spline degree for a points grid (default 3)"
+          },
+          "energy": {
+            "enum": [
+              "bending",
+              "jerk"
+            ],
+            "description": "grid fairness energy (default jerk with rmsTolerance, bending otherwise)"
+          },
+          "maxDeviation": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "With rmsTolerance and jerk energy, cap every point's 3D fitting error in mm by backing off smoothing."
+          },
+          "rmsTolerance": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness energy within this RMS sample error in mm."
+          },
           "fair": {
             "type": "number",
             "minimum": 0,
@@ -202,6 +456,12 @@
           ],
           [
             "flat"
+          ],
+          [
+            "nurbs"
+          ],
+          [
+            "revolve"
           ]
         ],
         "additionalProperties": false
@@ -219,12 +479,33 @@
               "fillet",
               "blend",
               "cap",
+              "refine",
               "edit"
             ],
-            "description": "cut: an opening along `loop` in `surface`. fillet: two crossing `surfaces` each cut back `radius` from the other and blended. blend: one surface across the gap `from` one open edge `to` another. cap: close the loop of open `edges` with one patch. edit: move `surface` by handles (`moves`), as fair as it was."
+            "description": "cut: an opening along `loop` in `surface`. fillet: two crossing `surfaces` each cut back `radius` from the other and blended. blend: one surface across the gap `from` one open edge `to` another. cap: close the loop of open `edges` with one patch. refine: insert knots along u or v without moving the surface. edit: move `surface` by handles (`moves`), as fair as it was."
           },
           "surface": {
             "type": "string"
+          },
+          "u": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            },
+            "description": "Interior knots to insert, strictly between 0 and 1. Repeats add multiplicity."
+          },
+          "v": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1
+            },
+            "description": "Interior knots to insert, strictly between 0 and 1. Repeats add multiplicity."
           },
           "surfaces": {
             "type": "array",

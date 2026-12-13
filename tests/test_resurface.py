@@ -7,6 +7,549 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_porsche_map_samples_inside_each_triangle_in_source_order():
+    """All four vertices fit exactly. A nonlinear STEP still bows away between them."""
+    from loadpath.benchmarks.porsche_zebra import _centre_errors
+    from loadpath.surfacing import Surface
+
+    # A quadratic Bezier with z = 4 u (1-u) v. Its four corners are flat.
+    poles = np.array([[[u/2, v, 2*v if u == 1 else 0] for v in range(2)] for u in range(3)])
+    face = Surface(poles, udeg=2, vdeg=1).face()
+    points = poles[[0, 2, 2, 0], [0, 0, 1, 1]]
+    triangles = np.array([[2, 3, 0], [1, 2, 0]])
+    errors = _centre_errors(points, triangles, points[:, :2], face)
+    np.testing.assert_allclose(errors, [16/27, 8/27], atol=1e-10)
+
+
+def test_porsche_deviation_bands_keep_the_same_scale_across_runs():
+    from loadpath.benchmarks.porsche_zebra import _deviation_bands
+
+    errors = np.array([0., .25, .5, 1., 2., 2.1, np.nan])
+    levels, colours = _deviation_bands(errors, .5)
+    np.testing.assert_allclose(levels, [.25, .5, 1., 2.])
+    assert np.isnan(colours[-1]).all()
+    assert len(np.unique(colours[:-1], axis=0)) == 5
+    np.testing.assert_array_equal(colours[0], colours[1])
+    # A single peak cannot change the rest of the colours.
+    _, fewer = _deviation_bands(errors[:5], .5)
+    np.testing.assert_array_equal(fewer, colours[:5])
+    _, scaled = _deviation_bands(errors*1000, 500.)
+    np.testing.assert_array_equal(scaled, colours)
+
+
+def test_porsche_spline_normals_evaluate_the_visible_side_at_interpolated_uv():
+    """The normal of z=4u(1-u)v is parallel to [-4(1-2u)v, -4u(1-u), 1]."""
+    from loadpath.benchmarks.porsche_zebra import _SplineNormals
+    from loadpath.surfacing import Surface
+
+    poles = np.array([[[u/2, v, 2*v if u == 1 else 0] for v in range(2)] for u in range(3)])
+    face = Surface(poles, udeg=2, vdeg=1).face()
+    uv = np.array([[0., 0.], [1., 0.], [1., 1.]])
+    spline = _SplineNormals()
+    spline.add(3, face, uv, 1)
+    spline.add(6, face, uv, -1)
+    # The original mesh and two fitted blocks are interleaved in hit order.
+    triangles = np.array([[6, 7, 8], [0, 1, 2], [3, 4, 5]])
+    original = np.array([[0., 1., 0.]] * 3)
+    result = spline.evaluate(triangles, np.full((3, 1), .25), np.full((3, 1), .5), original)
+    expected = np.array([1., -.75, 1.])  # u=.75 and v=.5
+    expected /= np.linalg.norm(expected)
+    np.testing.assert_allclose(result, [-expected, original[1], expected], atol=1e-12)
+
+
+def test_deviation_band_areas_include_upper_edges_and_hidden_triangles():
+    from loadpath.benchmarks.porsche_zebra import _band_area
+
+    errors = np.array([.25, .5, 1., 2., 2.1, .1])
+    areas = np.array([5., 3., 7., 11., 2., 1.])
+    np.testing.assert_allclose(_band_area(errors, areas, .5), [6, 3, 7, 11, 2])
+    np.testing.assert_allclose(_band_area(errors[:1], areas[:1], .5), [5, 0, 0, 0, 0])
+
+
+def test_draco_glb_instances_keep_their_transforms():
+    """Decode the shared primitive, place both copies, then scale the full Y-up scene."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box((1, 2, 3)), node_name="left", geom_name="body")
+    scene.graph.update(frame_to="right", geometry="body", translation=[4, 0, 0])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "instances.glb"
+        scene.export(path, extension_draco=True)
+        assert b"KHR_draco_mesh_compression" in path.read_bytes()
+        m = R._raw_mesh(path, size=50, scale=None, up=None)
+    assert m.is_watertight and m.body_count == 2 and len(m.faces) == 24
+    np.testing.assert_allclose(m.bounds, [[-5, -15, -10], [45, 15, 10]])
+
+
+def test_panel_heights_project_the_first_sheet_on_shared_edges():
+    """Both windings, the diagonal, a vertical wall and a hidden sheet."""
+    import trimesh
+    from loadpath import panel
+
+    corner = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+    top = np.column_stack((corner, corner @ [.25, -.125]))
+    wall = [[0, -1, -10], [0, -1, 10], [0, 1, 10]]
+    v = np.vstack((top, top - [0, 0, 1], wall))
+    faces = [[0, 1, 2], [0, 3, 2], [4, 5, 7], [5, 6, 7], [8, 9, 10], [8, 8, 10]]
+    t = np.linspace(-1., 1., 161)  # enough candidates to span multiple blocks
+    xy = panel._grid(t, t)
+    np.random.default_rng(51).shuffle(xy)
+    offset = np.array([1e7, -1e7, 1.])
+    mesh = trimesh.Trimesh(v + offset, faces, process=False)
+    rays = xy + offset[:2]
+    expected = (rays - offset[:2]) @ [.25, -.125] + offset[2]
+    np.testing.assert_allclose(panel._heights(mesh, rays), expected, atol=1e-14, rtol=0)
+    half = trimesh.Trimesh(top, faces[:1], process=False)
+    with np.testing.assert_raises_regex(ValueError, f"{len(t)*(len(t)-1)//2} rays missed"):
+        panel._heights(half, xy)
+
+
+def test_panel_mesh_reused_across_instances():
+    """Read compressed geometry once. Two windows keep the original units and axes."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import sys
+    import trimesh
+    from loadpath.panel import load_panel_mesh, panel_step
+
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box(), geom_name="panel")
+    scene.graph.update(frame_to="right", geometry="panel", translation=[4, 0, 0])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "panels.glb"
+        scene.export(path, extension_draco=True)
+        with patch.dict(sys.modules, {"DracoPy": None}):
+            with np.testing.assert_raises_regex(ValueError, "DracoPy"):
+                load_panel_mesh(path)
+        mesh = load_panel_mesh(path)
+        path.unlink()
+        for x in (0, 40):
+            report = panel_step(mesh, path.with_suffix(".step"), scale=10, view="+y",
+                                window=(x - 4, x + 4, -4, 4), tolerance=.01)
+            assert report["ok"] and report["validation"]["max"] < 1e-6
+        np.testing.assert_allclose(mesh.bounds, scene.bounds)
+
+
+def test_panel_material_selection_preserves_instances_and_rejects_subgrid_gaps():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import panel, step
+
+    def layer(name, lo, hi, z):
+        box = trimesh.creation.box([hi-lo, 2, 1])
+        box.apply_translation([(lo+hi)/2, 0, z])
+        box.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(name=name))
+        return box
+
+    scene = trimesh.Scene()
+    scene.add_geometry(layer("paint", -1, 1, 0), geom_name="base")
+    scene.graph.update(frame_to="copy", geometry="base", translation=[4, 0, 0])
+    # Both sampling lattices miss the slot. Below it the paint is intact.
+    scene.add_geometry(layer("coat", -1, .004, 3))
+    scene.add_geometry(layer("coat", .005, 1, 3))
+    with TemporaryDirectory() as folder:
+        tmp_path = Path(folder)
+        path = tmp_path / "layers.glb"
+        scene.export(path)
+        paint = panel.load_panel_mesh(path, material="paint")
+        np.testing.assert_allclose(paint.bounds, [[-1, -1, -.5], [5, 1, .5]])
+        args = dict(view="+z", window=(-.9, .9, -.9, .9), tolerance=.01)
+        for source, height in [(path, 3.5), (paint, .5)]:
+            out = tmp_path / "panel.step"
+            r = panel.panel_step(source, out, **args)
+            assert r["ok"] and r.get("material") == ("paint" if source is paint else None)
+            p = panel._PanelMap(step.read_step(str(out)), *panel._layout("+z", args["window"], ()))
+            np.testing.assert_allclose(p.evaluate(np.zeros((1, 2)))[0][0], [0, 0, height], atol=1e-8)
+        with np.testing.assert_raises_regex(ValueError, "uncovered"):
+            panel.panel_step(path, tmp_path / "gap.step", material="coat", **args)
+    with np.testing.assert_raises_regex(ValueError, "coat, paint"):
+        panel.load_panel_mesh(scene, material="glass")
+    assert len(scene.geometry) == 3
+
+
+def test_panel_material_selection_per_face():
+    import trimesh
+    from loadpath.panel import load_panel_mesh
+
+    mesh = trimesh.creation.box()
+    mats = [trimesh.visual.material.PBRMaterial(name=n) for n in ("base", "cover")]
+    mesh.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.MultiMaterial(mats),
+                                               face_materials=np.arange(len(mesh.faces)) % 2)
+    selected = load_panel_mesh(mesh, material="cover")
+    np.testing.assert_allclose(selected.triangles, mesh.triangles[1::2])
+
+
+def _panel_sheet(x, z, rows, omit=()):
+    import trimesh
+
+    cols = len(x)
+    points = [(a, y, h) for y in range(rows) for a, h in zip(x, z)]
+    faces = []
+    for j in range(rows-1):
+        for i in range(cols-1):
+            if (i, j) in omit:
+                continue
+            k = j*cols + i
+            faces.extend([[k, k+1, k+cols], [k+1, k+cols+1, k+cols]])
+    return trimesh.Trimesh(points, faces, process=False)
+
+
+def test_panel_regions_keep_openings_but_reclaim_interior_islands():
+    """A star of steep triangles inside a smooth sheet is different from a hole."""
+    from loadpath import paneltrim
+
+    m = _panel_sheet(np.arange(12), np.zeros(12), 9, omit=[(10, 7), (2, 2)])
+    m.vertices[4*12 + 7, 2] = .3
+    assert np.max(m.face_adjacency_angles) > np.deg2rad(10)
+    m.remove_unreferenced_vertices()
+    p, = paneltrim.panel_regions(m, min_area=10.)
+    assert p.euler_number == 0 and p.is_winding_consistent
+    assert len(p.faces) == len(m.faces) and abs(p.area - m.area) < 1e-8
+
+
+def test_panel_regions_stop_at_gradual_return():
+    """Each step of the lip is below the crease angle. The lip as a whole turns 85 degrees."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.arange(5, 90, 5))
+    x = np.r_[np.arange(21), 20 + .1*np.cumsum(np.cos(angle))]
+    z = np.r_[np.zeros(21), .1*np.cumsum(np.sin(angle))]
+    m = _panel_sheet(x, z, 8)
+    assert np.max(m.face_adjacency_angles) < np.deg2rad(10)
+    p, = paneltrim.panel_regions(m, min_area=.01)
+    assert 20*7 <= p.area < m.area
+    assert p.face_normals[:, 2].min() > np.cos(np.deg2rad(20))
+
+    # A raised corner in the first row of the lip leaves a sawtooth.
+    # Removing it must shorten the cut without taking the flat sheet.
+    m.vertices[3*len(x)+21, 2] += .05
+    raw, = paneltrim.panel_regions(m, min_area=10., trim_spurs=False)
+    clean, = paneltrim.panel_regions(m, min_area=10.)
+
+    def perimeter(sheet):
+        inv = sheet.edges_unique_inverse
+        return sheet.edges_unique_length[np.bincount(inv) == 1].sum()
+
+    assert 20*7 <= clean.area < raw.area
+    assert perimeter(clean) < perimeter(raw)
+
+
+def test_panel_region_groups_disjoint_on_a_rolled_sheet():
+    """A quarter bend with a flat lead-in leaves material at both ends of the first crown."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.r_[np.zeros(10), np.arange(0, 91, 5)])
+    m = _panel_sheet(np.cumsum(np.cos(angle)), np.cumsum(np.sin(angle)), 8)
+    original, = paneltrim.panel_regions(m, min_area=15.)
+    primary, extra = paneltrim.panel_region_groups(m, min_area=15.)
+    first, = primary
+    np.testing.assert_array_equal(first.triangles, original.triangles)
+    assert len(extra) == 2 and all(p.area >= 15. for p in extra)
+    # Compare actual triangles, including multiplicity. No part of the
+    # primary panel or a neighbouring chart can be claimed a second time.
+    actual = [t.tobytes() for p in primary + extra for t in p.triangles]
+    assert sorted(actual) == sorted(t.tobytes() for t in m.triangles)
+    _, below = paneltrim.panel_region_groups(m, min_area=30.)
+    assert not below
+
+
+def test_local_panel_tilt_follows_the_crease_angle():
+    """A long roll can look quadratic locally but must stay shallow within a chart."""
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.arange(-35, 36, 5))
+    m = _panel_sheet(np.r_[0, np.cumsum(np.cos(angle))], np.r_[0, np.cumsum(np.sin(angle))], 8)
+    # Symmetry puts the area-weighted mean normal along +Z.
+    for crease in np.deg2rad([8., 11.]):
+        assert paneltrim._crown(m, crease, trim_spurs=True).all()
+        keep = paneltrim._crown(m, crease, trim_spurs=True, local=True)
+        np.testing.assert_array_equal(keep, m.face_normals[:, 2] >= np.cos(2 * crease))
+
+
+def test_panel_regions_split_only_unused_faces():
+    """A half-cylinder needs two crowns at large panel sizes."""
+    from collections import Counter
+    from loadpath import paneltrim
+
+    a = np.deg2rad(np.arange(-90, 91, 5))
+    m = _panel_sheet(np.sin(a), np.cos(a), 3)
+
+    def triangles(parts):
+        return Counter(tuple(sorted(map(tuple, tri))) for part in parts for tri in part.triangles)
+
+    assert not list(paneltrim.panel_regions(m, min_area=2.))
+    halves = list(paneltrim.panel_regions(m, min_area=2., split_returns=True))
+    assert len(halves) == 2 and all(p.area >= 2. for p in halves)
+    assert triangles(halves) == triangles([m])
+
+    # A lower cutoff keeps some of the initial crown. The split can add
+    # panels around these but must leave the original faces untouched.
+    original = list(paneltrim.panel_regions(m, min_area=.1))
+    extended = list(paneltrim.panel_regions(m, min_area=.1, split_returns=True))
+    assert 0 < len(original) < len(extended)
+    assert all(triangles([p]) == triangles([q]) for p, q in zip(original, extended))
+    assert triangles(extended) == triangles([m])
+
+
+def test_panel_regions_open_pinched_split_rim():
+    """A triangular opening touches the new split at exactly one vertex."""
+    from loadpath import paneltrim, surfacing
+
+    a = np.deg2rad(np.arange(-90, 91, 5))
+    m = _panel_sheet(np.sin(a), np.cos(a), 5)
+    m.vertices[m.vertices[:, 1] >= 3, 1] += 1  # larger fan above the pinch
+    hole = 2 * ((len(a) - 1) + len(a)//2) + 1
+    m.update_faces(np.arange(len(m.faces)) != hole)
+
+    def halves(min_area, **kwargs):
+        parts = paneltrim.panel_regions(m, min_area, split_returns=True, **kwargs)
+        return sorted(parts, key=lambda p: p.area)
+
+    raw, other = halves(5.)
+    with np.testing.assert_raises_regex(ValueError, "disjoint closed loops"):
+        surfacing._panel_loops(raw.vertices[:, :2], raw.faces)
+    clean, untouched = halves(5., trim_pinches=True)
+    loops, _ = surfacing._panel_loops(clean.vertices[:, :2], clean.faces)
+    assert len(loops) == 1 and clean.metadata["pinch_faces_removed"] == 1
+    assert clean.metadata["area_before_pinch_trim"] == raw.area
+    np.testing.assert_array_equal(other.triangles, untouched.triangles)
+    np.testing.assert_allclose(clean.area + untouched.area + m.area_faces.min(), m.area)
+
+    # A fix that leaves too little area must preserve the rejected input.
+    uncut, _ = halves((raw.area + clean.area)/2, trim_pinches=True)
+    np.testing.assert_array_equal(uncut.triangles, raw.triangles)
+
+
+def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
+    from loadpath import paneltrim, turned
+
+    x = np.linspace(-10, 10, 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.75*np.pi*x/10), 3)
+    s, face = paneltrim.fit_trimmed_panel(sheet, .16)
+    assert s.fit["poles"] == [9, 9] and s.fit["rmsDeviation"] <= .16
+    assert turned.grade(face, "A")["pass"]
+    # With one more pair of curvature extrema no permitted net works.
+    ripple = _panel_sheet(x, .5*np.cos(2*np.pi*x/10), 3)
+    with np.testing.assert_raises_regex(ValueError, "failed Class A"):
+        paneltrim.fit_trimmed_panel(ripple, .20)
+
+
+def test_wrapped_panels_cover_disjoint_arcs_after_rotation():
+    """A half-cylinder with a duplicated texture seam needs several views.
+    Equal-area choices must retain coverage when the assembly rotates.
+    """
+    import trimesh
+    from loadpath import paneltrim, step
+
+    angle = np.linspace(0, np.pi, 37)
+    sheet = _panel_sheet(10*np.cos(angle), 10*np.sin(angle), 7)
+    # Split all corners as a mesh exporter can, plus a zero-area face.
+    triangles = np.vstack(([[0, 0, 0]], np.arange(sheet.faces.size).reshape(-1, 3)))
+    mesh = trimesh.Trimesh(sheet.triangles.reshape(-1, 3), triangles, process=False)
+    coverage = []
+    for rotation in (0., .73):
+        placed = mesh.copy().apply_transform(trimesh.transformations.rotation_matrix(rotation, [.4, 1., .7]))
+        fits, rejected = paneltrim.fit_panel_regions(placed, min_area=30., rms_tolerance=.05, angles=(20,))
+        assert rejected and len(fits) > 1
+        used = set()
+        for patch, support, face in fits:
+            assert step.shape_valid(face) and support.fit["rmsDeviation"] <= .05
+            assert patch.area >= 30.
+            ids = patch.face_attributes["source"]
+            assert 0 not in ids
+            np.testing.assert_allclose(patch.triangles, placed.triangles[ids])
+            vertices = set(map(tuple, patch.vertices))
+            assert vertices.isdisjoint(used)
+            used.update(vertices)
+        coverage.append(sum(p.area for p, _, _ in fits))
+    np.testing.assert_allclose(coverage[0], coverage[1])
+
+
+def test_panel_comb_classification_preserves_short_open_sections():
+    """A small sheet can fit inside the unscaled gap but still be open."""
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    grids = (12, 36, 72)
+    for scale in (1., classa.CLASSES["A"]["G0"] / 10):
+        m = _panel_sheet(np.arange(6.), np.zeros(6), 5).apply_scale(scale)
+        s = surfacing.fit_scattered_panel(m.vertices, scale, (6, 6))
+        face = surfacing.trim_panel(s, m.faces)
+        exact = classa.part_size(face)
+        for grid in grids:
+            with patch.object(classa, "part_size", wraps=classa.part_size) as measured:
+                a, = classa._comb_metrics(face, grid, [face])
+            if scale < 1:
+                measured.assert_called_once_with(face)
+            b, = classa.face_metrics(face, grid=grid, size=exact)
+            for key in ("combSections", "closed", "singular", "wiggle", "extrema"):
+                assert a[key] == b[key]
+
+
+def test_panel_selection_chooses_area_across_conflicts():
+    """Two smaller patches together can cover more area than the largest."""
+    from loadpath.paneltrim import _selection
+
+    sheet = _panel_sheet(np.arange(9), np.zeros(9), 2)
+    groups = [np.arange(4, 12), np.arange(6), np.arange(10, 16)]
+    choose = _selection(sheet, groups)
+    np.testing.assert_array_equal(choose(np.ones(3, bool)), [1, 2])
+    # The right patch failed the fit. Reconsider the previously unused centre.
+    np.testing.assert_array_equal(choose(np.array([True, True, False])), [0])
+
+
+def test_panel_step_first_hit_and_readback():
+    """Two skins in the same view. Looking from opposite sides must switch sheets."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import classa, step
+    from loadpath.panel import panel_step
+
+    sheets = trimesh.util.concatenate([trimesh.creation.box([8, .1, 12]).apply_translation([0, y, 0])
+                                       for y in (3, 4)])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "sheet.step"
+        for view, height in [("+y", 40.5), ("-y", 29.5)]:
+            r = panel_step(sheets, path, view=view, window=(-30, 20, -50, 40), scale=10, tolerance=.01)
+            assert r["ok"] and r["fit"]["poles"] == [3, 3], r
+            assert r["validation"]["max"] < 1e-6 and r["quality"]["counts"]["openEdges"] == 4
+            face = classa._topology(step.read_step(str(path)))[0][0]
+            center = classa._face_eval(face).derivs([[.5, .5]])[0, 0][0]
+            np.testing.assert_allclose(center, [-5, height, -5], atol=1e-6)
+        with np.testing.assert_raises_regex(ValueError, "missed"):
+            panel_step(sheets, path, view="+z", window=(-1, 1, -1, 1), tolerance=.01)
+
+
+def test_panel_step_checks_between_fit_rays():
+    """A narrow trim strip falls between fitting rows. Its height still vetoes a pass."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import panel_step
+
+    base = trimesh.creation.box([12, 12, 1])
+    trim = trimesh.creation.box([.2, 12, .5]).apply_translation([.5, 0, .75])
+    with TemporaryDirectory() as folder:
+        r = panel_step(base + trim, Path(folder) / "panel.step", view="+z",
+                       window=(-5, 5, -5, 5), grid=11, tolerance=.1)
+    assert r["quality"]["pass"] and r["fit"]["pass"]
+    assert not r["ok"] and not r["validation"]["pass"] and abs(r["validation"]["p99"] - .5) < 1e-6
+
+
+def test_panel_midpoints_locate_trim_missed_by_centres():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import panel_step
+
+    base = trimesh.creation.box([12, 1, 12])
+    # Three pads lie between fitting rows, centred on a column. The +Y
+    # view swaps the surface axes. Report the worst hit back in XYZ.
+    pads = [trimesh.creation.box([.2, .5, .2]).apply_translation([2., .75, z]) for z in (.5, 1.5, 2.5)]
+    with TemporaryDirectory() as folder:
+        r = panel_step(trimesh.util.concatenate([base, *pads]), Path(folder) / "panel.step",
+                       view="+y", window=(-5, 5, -5, 5), grid=11, tolerance=.1)
+    v = r["validation"]
+    assert r["fit"]["pass"] and v["groups"]["centres"]["pass"] and v["groups"]["vMidpoints"]["pass"]
+    assert not r["ok"] and not v["groups"]["uMidpoints"]["pass"]
+    assert v["samples"] == 21**2 - 11**2 and abs(v["p99"] - .5) < 1e-6
+    assert v["overTolerance"] == 3
+    assert v["maxAt"][2] in (.5, 1.5, 2.5)
+    np.testing.assert_allclose(v["maxAt"][:2], [2., 1.], atol=1e-6)
+    np.testing.assert_allclose(v["stepPoint"], [2., .5, v["maxAt"][2]], atol=1e-6)
+
+
+def test_panel_fit_anisotropic_crown_and_unresolved_ripple():
+    from loadpath.panelfit import fit_panel
+
+    x, y = np.linspace(-1, 1, 33), np.linspace(-2, 2, 33)
+    z = 2 + x[:, None]**3 - y[None, :]**2
+    _, fit = fit_panel(x, y, z, 1e-6)
+    assert fit["pass"] and fit["poles"] == [4, 3], fit
+    _, bad = fit_panel(x, y, z + np.cos(16 * np.pi * x[:, None]), .01)
+    assert not bad["pass"]
+
+
+def test_panel_joins_track_the_requested_axes_on_readback():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import classa, step
+    from loadpath.panel import panel_step
+
+    sheet = trimesh.creation.box([12, 2, 14])
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "joined.step"
+        args = dict(window=(-5, 5, -6, 6), tolerance=.001, grid=17)
+        for view in ("+y", "-y"):
+            r = panel_step(sheet, path, view=view, seams=[("z", 3), ("x", -1), ("z", -2)], **args)
+            assert r["ok"] and r["wholePanel"]["pass"] and r["validation"]["max"] < 1e-6
+            counts = r["quality"]["counts"]
+            assert counts["faces"] == 6 and counts["graded"] == 7 and counts["openEdges"] == 10
+            rows, _ = classa.edge_metrics(step.read_step(str(path)))
+            assert sum(np.allclose(e["points"][:, 0], -1) for e in rows) == 3
+            for z in (3, -2):
+                assert sum(np.allclose(e["points"][:, 2], z) for e in rows) == 2
+        for seams in [[("x", -5)], [("y", 0)], [("z", 1), ("z", 1)], [("z", 5.99)]]:
+            with np.testing.assert_raises(ValueError):
+                panel_step(sheet, path, view="+y", seams=seams, **args)
+
+
+def test_split_cannot_hide_a_whole_panel_wiggle():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # The quartic has three extrema. Each half sees only one.
+    def heights(mesh, xy):
+        x, y = xy.T
+        return .4*(x**4 - 2*x**2) + .1*y**2
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        r = panel.panel_step(trimesh.creation.box([4, 4, 2]), Path(folder) / "ripple.step",
+                             view="+z", window=(-1.4, 1.4, -1, 1), tolerance=.0001, seams=[("x", 0)])
+    assert r["quality"]["pass"] and r["validation"]["pass"]
+    assert not r["ok"] and r["wholePanel"]["counts"]["wiggleFaces"] == 1
+
+
+def test_panel_fairing_recovers_a_crown_inside_the_error_band():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # Independent analytic heights on the fit and staggered grids.
+    def heights(mesh, xy):
+        x, y = xy.T
+        return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        r = panel.panel_step(trimesh.creation.box([120, 80, 50]), Path(folder) / "crown.step",
+                             view="+z", window=(-50, 50, -35, 35), grid=25, tolerance=.1,
+                             seams=[("x", 0), ("y", 0)])
+    assert r["ok"] and r["fit"]["method"] == "band", r
+    assert r["quality"]["counts"]["graded"] == 4 and r["validation"]["p99"] <= .1
+    assert r["quality"]["worst"]["G3"]["value"] < 1e-8
+
+
+def test_panel_fold_cannot_be_exempted_as_a_crease():
+    from loadpath import panel, surfacing as sf
+
+    faces = [sf.Surface([[(x, y, .2*max(x, 0)) for y in range(4)]
+                         for x in range(start, start + 4)]) for start in (-3, 0)]
+    q = panel._grade(sf.sew(faces), ([-3, 0, 3], [0, 3]))
+    assert not q["pass"] and q["counts"]["graded"] == 1 and q["counts"]["fail"]["G1"] == 1
+
+
 def _mouse():
     if not _RUN:
         m, info = g.generate("mouse", "typical", 0, 1.0)

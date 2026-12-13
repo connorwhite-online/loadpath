@@ -33,6 +33,433 @@ def _ends(face):
     return [e for e in be if mid(e) > 50], [e for e in be if mid(e) < 50]
 
 
+def test_exact_arcs_and_rational_curve_derivatives():
+    c = S.arc([1, 2, 3], 7)
+    assert c.geom.IsClosed() and c.geom.IsRational()
+    assert np.max(np.abs(c.curvature(101) - 1 / 7)) < 1e-13
+    t = np.linspace(0, 1, 25)
+    for k in (1, 2, 3):
+        ref = [c.geom.DN(float(u), k).Coord() for u in t]
+        np.testing.assert_allclose(c.derivative(t, k), ref, atol=1e-11, rtol=1e-12)
+    a = S.arc([1, 0, 0], [5, 3], x=[0, 2, 0], y=[0, 4, -3], start=np.pi / 2, angle=-np.pi / 2)
+    p = a(t)
+    np.testing.assert_allclose(p[[0, -1]], [[1, 0, -3], [1, 5, 0]], atol=1e-14)
+    assert np.max(np.abs((p[:, 1] / 5) ** 2 + (p[:, 2] / 3) ** 2 - 1)) < 1e-14
+    with np.testing.assert_raises(ValueError):
+        S.arc([0, 0, 0], 2, y=[-2, 0, 0])
+
+
+def test_curve_jets_wrap_clip_and_keep_curvature_after_translation():
+    P = np.array([[0, 0, 0], [1, 1, 1], [2, 1, 0], [3, 0, 1], [4, -1, 0], [5, 0, 0]])
+    t = np.array([-.12, 0, .13, .2, .37, .79, 1, 1.24])
+    for periodic in (False, True):
+        knots = None if periodic else [0]*4 + [.2, .2] + [1]*4
+        u = t % 1 if periodic else np.clip(t, 0, 1)
+        for w in (None, [1, .7, 2, 1.2, .8, 1]):
+            c = S.Curve(P, periodic=periodic, knots=knots, weights=w)
+            for k in range(4):
+                ref = [(c.geom.DN(x, k) if k else c.geom.Value(x)).Coord() for x in u]
+                np.testing.assert_allclose(c.derivative(t, k), ref, atol=1e-10, rtol=1e-12)
+            far = S.Curve(P + 2**32, periodic=periodic, knots=knots, weights=w)
+            np.testing.assert_array_equal(c.curvature(), far.curvature())
+    assert not np.any(S.Curve(P).derivative(t, 4))
+
+
+def test_exact_revolution_keeps_rational_profile_and_closed_seams():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from scipy.spatial.transform import Rotation
+
+    profile = S.Curve([[4, 0, 0], [5, 0, 1], [5, 0, 4], [3, 0, 5]], 2,
+                      knots=[0, 0, 0, 0.2, 1, 1, 1], weights=[1, 0.8, 1.4, 1])
+    origin, axis, angle = np.array([0, 1, 1]), np.array([1, -2, 3]), -5 * np.pi / 6
+    s = S.revolve(profile, origin, axis, angle)
+    v = np.linspace(0, 1, 21)
+    q = np.array([profile.geom.Value(float(t)).Coord() for t in v])
+    for u, theta in ((0, 0), (0.5, angle / 2), (1, angle)):
+        rot = Rotation.from_rotvec(axis * theta / np.linalg.norm(axis))
+        np.testing.assert_allclose(s(u, v)[0], origin + rot.apply(q - origin), atol=1e-13)
+
+    # A torus needs both seams to close, with exact circles in both directions.
+    torus = S.revolve(S.arc([6, 0, 0], 2, y=[0, 0, 1]))
+    x, y, z = torus(v, v).T
+    assert np.abs((np.hypot(x, y) - 6) ** 2 + z ** 2 - 4).max() < 1e-13
+    assert torus.geom.IsUClosed() and torus.geom.IsVClosed()
+    assert BRepCheck_Analyzer(torus.face()).IsValid()
+    with np.testing.assert_raises(ValueError):
+        S.revolve(S.arc([0, 0, 0], 2))  # every point sweeps the same circle
+    with np.testing.assert_raises(ValueError):
+        S.revolve(S.Curve([origin, origin + axis], 1), origin, axis)
+    annulus = S.revolve(S.Curve([[1, 0, 0], [3, 0, 0]], 1))
+    assert np.max(np.abs(np.linalg.norm(annulus(v, v), axis=2) - (1 + 2 * v))) < 1e-13
+
+
+def test_nurbs_jets_and_knot_insertion_match_opencascade():
+    """Mixed derivatives with coupled weights, including above the v degree."""
+    rng = np.random.default_rng(13)
+    s = S.Surface(rng.normal(size=(7, 4, 3)), 3, 2, weights=rng.uniform(.5, 1.5, (7, 4)),
+                  uknots=[0]*4 + [.12, .12, .76] + [1]*4, vknots=[0]*3 + [.35] + [1]*3)
+    r = s.insert_knots(u=[.12, .7], v=[.1, .55])
+    assert r.poles.shape == (9, 6, 3)
+    u, v = np.array([0, .04, .35, .92, 1]), np.array([.52, .1, .45, 0, 1])
+    for a, b in [(0, 0), (1, 0), (0, 1), (0, 2), (2, 1), (1, 2), (0, 3)]:
+        ref = np.array([(s.geom.DN(x, y, a, b) if a+b else s.geom.Value(x, y)).Coord()
+                        for x, y in zip(u, v)])
+        for q in (s, r):
+            op = q.rows(u, v, a, b)
+            paired = q.derivative(u, v, a, b, grid=False)
+            grid = q.derivative(u, v, a, b)
+            for val in (paired, grid[np.arange(len(u)), np.arange(len(v))], op @ q.poles.reshape(-1, 3)):
+                np.testing.assert_allclose(val, ref, atol=1e-9, rtol=1e-10)
+    assert np.allclose(s.rows(.12, v).sum(axis=1), 1)
+    assert np.allclose(s.rows(u, .35, 1, 1).sum(axis=1), 0)
+    assert np.isclose(s.gram(0, 0).sum(), 1)
+
+
+def test_nurbs_input_errors_are_caught_before_occ():
+    P = np.ones((6, 3, 3))
+    for bad in ({"weights": np.zeros((6, 3))}, {"weights": np.ones(6)},
+                {"weights": np.full((6, 3), np.nan)}, {"weights": np.full((6, 3), 1e-320)},
+                {"udeg": 2.5},
+                {"uknots": [0]*3 + [.4]*3 + [1]*3}, {"uknots": [0]*3 + [.5, .2, .6] + [1]*3},
+                {"vknots": [0, 0, .1, 1, 1, 1]}):
+        with np.testing.assert_raises(ValueError):
+            S.Surface(P, vdeg=2, **{"udeg": 2, **bad})
+    s = S.Surface(P, 2, 2)
+    with np.testing.assert_raises(ValueError):
+        s.insert_knots(v=[.5]*3)
+    with np.testing.assert_raises(ValueError):
+        s.insert_knots(u=0)
+
+
+def test_panel_rms_and_fairness():
+    # A quadratic crown costs no third derivative. A measured ripple does.
+    u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")
+    X = np.stack([90*u, 30*v, 4*u**2 + u*v - v**2], axis=-1)
+    fit = lambda A, tol: S.fit_panel(A, tol, poles=(9, 8), degree=5)
+    assert fit(X, 0.01).fit["maxDeviation"] < 1e-7
+    X[:, :, 2] += 0.4 * np.sin(2*np.pi*u)
+    tight, loose = fit(X, 0.04), fit(X, 0.15)
+    E = S._energy(9, 8, 5, 5, False, False, "jerk", 180, 60)
+
+    def energy(s):
+        P = s.poles.reshape(-1, 3)
+        return np.sum(P * (E @ P))
+
+    assert energy(loose) < energy(tight)
+    assert abs(np.sqrt(np.mean(np.sum((loose.grid(*u.shape)[2] - X)**2, axis=2))) - 0.15) < 1e-9
+    assert np.allclose(fit(X * 10 + 900, 1.5).poles, loose.poles * 10 + 900)
+    with np.testing.assert_raises_regex(ValueError, "minimum RMS"):
+        fit(X, 1e-8)
+    with np.testing.assert_raises_regex(ValueError, "poles"):
+        fit(X[:4], 0.1)
+
+
+def test_quintic_panel_keeps_the_crown_between_stations():
+    # Interpolating quintic bases magnify roundoff between sample rows.
+    # A quadratic is in the nullspace even with double network knots.
+    u, v = np.mgrid[-1:1:39j, -1:1:31j]
+    X = np.stack([90*u, 30*v, 4*u**2 + u*v - v**2], axis=-1)
+    points = X[::2, ::2]
+    single = S.fit_panel(points, 0.01, poles=points.shape[:2], degree=5)
+    whole, _ = S.fit_panel_grid(points, 0.01, poles=(8, 7), u_seams=[8], v_seams=[7])
+    for s in (single, whole):
+        np.testing.assert_allclose(s.grid(*u.shape)[2], X, atol=1e-10, rtol=0)
+
+
+def test_quintic_panel_modes_match_regularized_normal_equations():
+    # Same knot layout, different sample counts. Construct the target
+    # RMS by solving at a known positive weight, then recover that net.
+    for mu, mv in ((13, 17), (31, 24)):
+        u, v = np.meshgrid(np.linspace(-1, 1, mu), np.linspace(-1, 1, mv), indexing="ij")
+        X = np.stack([60*u, 40*v, u**2 + np.sin(4*u + v + .25)], axis=-1)
+        lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
+        U = S.basis(9, 5, False, np.linspace(0, 1, mu))
+        V = S.basis(8, 5, False, np.linspace(0, 1, mv))
+        R = np.kron(U, V)
+        E = S._energy(9, 8, 5, 5, False, False, "jerk", *lengths).toarray()
+        pts = X.reshape(-1, 3)
+        P = np.linalg.solve(R.T @ R + E, R.T @ pts)
+        rms = np.linalg.norm(R @ P - pts) / np.sqrt(len(pts))
+        s = S.fit_panel(X, rms, (9, 8), degree=5)
+        np.testing.assert_allclose(s.poles.reshape(-1, 3), P, atol=1e-7, rtol=0)
+        assert s.fit["rmsDeviation"] <= rms
+
+
+def test_scattered_panel_fairing_spends_only_the_requested_error():
+    # A tilted paraboloid lies in the null space of the jerk energy.
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = x*x/200 + y*y/100
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel())) @ frame + [100, -20, 300]
+    exact = S.fit_scattered_panel(P, rms_tolerance=0.1)
+    assert exact.fit["maxDeviation"] < 1e-8
+    u = np.linspace(0, 1, 11)
+    a, b, h = ((exact(u, u).reshape(-1, 3) - [100, -20, 300]) @ frame.T).T
+    assert np.max(np.abs(h - a*a/200 - b*b/100)) < 1e-8
+
+    P += (.3 * np.cos(x.ravel() / 4))[:, None] * frame[2]
+    smooth = S.fit_scattered_panel(P, rms_tolerance=.05)
+    assert .05 - 1e-8 < smooth.fit["rmsDeviation"] <= .05
+    scaled = S.fit_scattered_panel(1000 * P, rms_tolerance=50)
+    assert np.allclose(scaled.poles / 1000, smooth.poles)
+    # Fewer samples than poles: the energy must make the same choice
+    # for the unconstrained modes in both dense and sparse assembly.
+    from unittest.mock import patch
+    small = S.fit_scattered_panel(P[::3], .05)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse = S.fit_scattered_panel(P[::3], .05)
+    assert small.fit["rmsDeviation"] <= .05 and sparse.fit["rmsDeviation"] <= .05
+    np.testing.assert_allclose(small.poles, sparse.poles, atol=1e-8, rtol=0)
+    # Force a partial final block, preserving the full set of samples.
+    many = np.tile(P, (3, 1))
+    full = S.fit_scattered_panel(many, .05)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 400 * 100 * P.itemsize):
+        blocked = S.fit_scattered_panel(many, .05)
+    assert .05 - 1e-8 < blocked.fit["rmsDeviation"] <= .05
+    np.testing.assert_allclose(blocked.poles, full.poles, atol=1e-8, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "unreachable"):
+        S.fit_scattered_panel(P, rms_tolerance=1e-6, poles=(6, 6))
+    with np.testing.assert_raises(ValueError):
+        S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
+
+
+def test_scattered_panel_peak_cap_checks_every_sample():
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    P = np.column_stack((x.ravel(), y.ravel(), .3*np.cos(x.ravel()/4)))
+    original = S.fit_scattered_panel(P, .05)
+    peak = .5*original.fit["maxDeviation"]
+    capped = S.fit_scattered_panel(P, .05, max_deviation=peak)
+    assert capped.fit["maxDeviation"] <= peak == capped.fit["maxDeviationLimit"]
+    assert capped.fit["rmsDeviation"] <= .05
+    xyz = classa._face_eval(S.face(capped)).derivs(capped.sample_uv, order=0)[0, 0]
+    errors = np.linalg.norm(xyz - P, axis=1)
+    np.testing.assert_allclose(errors.max(), peak, atol=1e-10)
+    np.testing.assert_allclose(np.sqrt(np.mean(errors**2)), capped.fit["rmsDeviation"], atol=1e-10)
+    # Also exercise the endpoint where the RMS constraint alone accepts a quadratic.
+    loose = S.fit_scattered_panel(P, 1., max_deviation=peak)
+    assert loose.fit["maxDeviation"] <= peak
+    with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+        S.fit_scattered_panel(P, 1., poles=(6, 6), max_deviation=1e-8)
+    for invalid in (0, np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+            S.fit_scattered_panel(P, .05, max_deviation=invalid)
+
+
+def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from loadpath.step import read_step
+
+    # A flat 5 x 4 panel, missing one corner cell and one interior cell.
+    points = np.array([[i, j, 0.] for i in range(6) for j in range(5)])
+    triangles = []
+    for i in range(5):
+        for j in range(4):
+            if (i, j) not in ((4, 3), (1, 1)):
+                k = 5*i + j
+                triangles.extend([[k, k+5, k+1], [k+1, k+5, k+6]])
+    triangles = np.array(triangles)
+    s = S.fit_scattered_panel(points[:-1], .01)
+    a = S.trim_panel(s, triangles)
+    b = S.trim_panel(s, triangles[:, ::-1])
+    assert a.Orientation() != b.Orientation()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "panel.step")
+        S.write_step(a, path)
+        reopened = read_step(path)
+        assert BRepCheck_Analyzer(reopened).IsValid()
+        assert abs(S._area(reopened) - 18) < 1e-7
+        assert len(S.boundary_edges(reopened)) == 22
+    mixed = triangles.copy()
+    mixed[0] = mixed[0, ::-1]
+    with np.testing.assert_raises_regex(ValueError, "inconsistently wound"):
+        S.trim_panel(s, mixed)
+    with np.testing.assert_raises_regex(ValueError, "single connected"):
+        S.trim_panel(s, triangles[[0, -1]])
+    with np.testing.assert_raises_regex(ValueError, "nonmanifold"):
+        S.trim_panel(s, np.vstack([triangles, triangles[0]]))
+    # Both triangles have positive winding but traverse 0 -> 5 in the
+    # same direction. No edge appears more than twice.
+    with np.testing.assert_raises_regex(ValueError, "nonmanifold"):
+        S.trim_panel(s, np.array([[0, 5, 1], [0, 5, 6]], dtype=np.uint16))
+
+
+def test_panel_grid_preserves_third_derivatives_on_unequal_patches():
+    """The split nets reproduce the joint fit through third order, even at the common corner."""
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    X = np.stack((80*x, 50*y, 5*x**3 + 3*y**3 + x*y + x*y**2), axis=-1)
+    whole, patches = S.fit_panel_grid(X, 0.03, u_seams=[12], v_seams=[8], poles=(8, 7))
+    assert whole.poles.shape == (12, 10, 3)
+    # Force the large-network solver on the same unequal knot spans.
+    from unittest.mock import patch
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, 0.03, u_seams=[12], v_seams=[8], poles=(8, 7))
+    np.testing.assert_allclose(sparse.poles, whole.poles, atol=1e-7)
+    assert 0.02999 < whole.fit["rmsDeviation"] <= 0.03
+    t = np.linspace(0., 1., 7)
+    for i, (u, du) in enumerate(((0., 12/32), (12/32, 20/32))):
+        for j, (v, dv) in enumerate(((0., 8/24), (8/24, 16/24))):
+            patch = patches[i][j]
+            assert patch.poles.shape == (8, 7, 3)
+            for a, b in ((0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (0, 2), (3, 0), (0, 3), (1, 2), (2, 1)):
+                expected = whole.derivative(u + du*t, v + dv*t, a, b) * du**a * dv**b
+                np.testing.assert_allclose(patch.derivative(t, t, a, b), expected, atol=1e-8)
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "joined.step")
+        S.write_step(S.sew(sum(patches, [])), path)
+        report = classa.check_file(path, target="A+", grid=36, samples=36)
+        assert report["counts"]["graded"] == 4 and report["pass"], report
+
+
+def test_panel_grid_symmetric_knots_keep_asymmetric_data():
+    """Compare all parity blocks to a full solve, and all nine nets to OCC."""
+    from unittest.mock import patch
+    x, y = np.meshgrid(np.linspace(-1, 1, 37), np.linspace(-1, 1, 37), indexing="ij")
+    points = np.stack([50*x, 100*y, x*y + np.sin(3*x + y + .2) + 5*x**3], axis=-1)
+    cuts = [12, 24]
+    args = dict(poles=(7, 8), u_seams=cuts, v_seams=cuts)
+    whole, rows = S.fit_panel_grid(points, .05, **args)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        reference, _ = S.fit_panel_grid(points, .05, **args)
+    np.testing.assert_allclose(whole.poles, reference.poles, atol=1e-7, rtol=0)
+    extra = np.repeat(np.asarray(cuts) / 36, 3)
+    occ = whole.insert_knots(u=extra, v=extra)
+    for i, row in enumerate(rows):
+        for j, surface in enumerate(row):
+            expected = occ.poles[6*i:6*i+7, 7*j:7*j+8]
+            np.testing.assert_allclose(surface.poles, expected, atol=1e-11, rtol=0)
+
+
+def test_panel_caps_worst_sample_even_when_quadratic_meets_rms():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    for degree in (3, 5):
+        spec = dict(points=X.tolist(), poles=[10, 9], rmsTolerance=1., degree=degree)
+        original = freeform._surface(spec)
+        assert original.fit["maxDeviation"] > .8
+        assert not lint({"surfaces": {"panel": dict(spec, maxDeviation=.15)}}, "freeform")
+        capped = freeform._surface(dict(spec, maxDeviation=.15))
+        d = np.linalg.norm(capped.grid(33, 25)[2] - X, axis=2)
+        assert .14999 < d.max() <= capped.fit["maxDeviationLimit"] == .15
+        assert np.sqrt(np.mean(d**2)) <= spec["rmsTolerance"]
+        loose = freeform._surface(dict(spec, maxDeviation=1.))
+        np.testing.assert_array_equal(loose.poles, original.poles)
+        for invalid in (0, np.inf, np.nan):
+            with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+                S.fit_panel(X, 1., degree=degree, max_deviation=invalid)
+        noisy = X.copy()
+        noisy[0, 0, 2] += 4
+        with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+            S.fit_panel(noisy, .4, (7, 7), degree=degree, max_deviation=.01)
+    with np.testing.assert_raises_regex(ValueError, "maxDeviation"):
+        freeform._surface(dict(points=X.tolist(), maxDeviation=.15))
+
+
+def test_peak_limited_network_retains_seams_and_reuses_only_modes():
+    from unittest.mock import patch
+
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    opts = dict(u_seams=[16], v_seams=[8], poles=(8, 7))
+    S._quintic_modes.cache_clear()
+    original, _ = S.fit_panel_grid(X, .1, **opts)
+    assert original.fit["maxDeviation"] > .3
+    whole, parts = S.fit_panel_grid(X, .1, max_deviation=.15, **opts)
+    assert S._quintic_modes.cache_info().hits == 1
+    assert .14999 < whole.fit["maxDeviation"] <= .15
+    # Reflect a coordinate without changing the lengths. The same modes
+    # must give different poles. Moving the seam changes the modes too.
+    mirror = np.array([-1., 1., 1.])
+    reflected, _ = S.fit_panel_grid(X*mirror, .1, max_deviation=.15, **opts)
+    np.testing.assert_allclose(reflected.poles, whole.poles*mirror, atol=1e-10)
+    S.fit_panel_grid(X, .1, **dict(opts, v_seams=[12]))
+    assert S._quintic_modes.cache_info().misses == 2
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, .1, max_deviation=.15, **opts)
+    np.testing.assert_allclose(sparse.poles, whole.poles, atol=1e-7)
+    for i, u in enumerate([slice(0, 17), slice(16, 33)]):
+        for j, v in enumerate([slice(0, 9), slice(8, 25)]):
+            points = X[u, v]
+            patch_grid = parts[i][j].grid(*points.shape[:2])[2]
+            assert np.max(np.linalg.norm(patch_grid - points, axis=2)) <= .15 + 1e-10
+    t = np.linspace(0, 1, 7)
+    for order in range(4):
+        np.testing.assert_allclose(parts[0][0].derivative([1.], t, order, 0),
+                                   parts[1][0].derivative([0.], t, order, 0), atol=1e-8)
+
+
+def test_panel_grid_sample_limit_in_three_dimensions():
+    """Use all three error components on an asymmetric quartic crown."""
+    from unittest.mock import patch
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    X = np.stack((80*x + .4*y**4, 50*y + .3*x*y**3, 5*x**4 + 3*y**3 + x*y + x*y**2), axis=-1)
+    args = dict(rms_tolerance=.25, u_seams=[12], v_seams=[8], poles=(8, 7))
+    base, _ = S.fit_panel_grid(X, **args)
+    assert base.fit["maxDeviation"] > .5
+    loose, _ = S.fit_panel_grid(X, peak_method="project", max_deviation=1., **args)
+    np.testing.assert_allclose(loose.poles, base.poles, atol=1e-11, rtol=0)
+
+    bounded, faces = S.fit_panel_grid(X, peak_method="project", max_deviation=.5, **args)
+    errors = np.linalg.norm(bounded.grid(33, 25)[2] - X, axis=2)
+    assert .49999 < errors.max() <= .5 and np.sqrt(np.mean(errors**2)) <= .25
+    assert bounded.fit["maxDeviationLimit"] == .5 and np.isclose(bounded.fit["maxDeviation"], errors.max())
+    np.testing.assert_array_equal(faces[0][0].poles[-1], faces[1][0].poles[0])
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, peak_method="project", max_deviation=.5, **args)
+    np.testing.assert_allclose(sparse.poles, bounded.poles, atol=1e-7, rtol=0)
+
+    # Rigid motions preserve the physical ball at every fitting point.
+    from scipy.spatial.transform import Rotation
+    R = Rotation.from_rotvec([.3, -.2, .1]).as_matrix()
+    moved, _ = S.fit_panel_grid(X @ R + 700, peak_method="project", max_deviation=.5, **args)
+    np.testing.assert_allclose(moved.poles, bounded.poles @ R + 700, atol=1e-7, rtol=0)
+
+
+def test_sparse_peak_projection_when_quadratic_already_meets_rms():
+    """The unbounded RMS path ends at a quadratic before the sample cap is met."""
+    from unittest.mock import patch
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    opts = dict(u_seams=[16], v_seams=[8], poles=(8, 7))
+    original, _ = S.fit_panel_grid(X, 1., **opts)
+    assert original.fit["rmsDeviation"] < 1. and original.fit["maxDeviation"] > .8
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        fitted, _ = S.fit_panel_grid(X, 1., max_deviation=.15, peak_method="project", **opts)
+    d = np.linalg.norm(fitted.grid(33, 25)[2] - X, axis=2)
+    assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
+
+
+def test_panel_grid_impossible_sample_limit():
+    x, y = np.meshgrid(np.arange(17.), np.arange(17.), indexing="ij")
+    X = np.stack((x, y, (-1.)**x), axis=-1)
+    for bad in (0., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+            S.fit_panel_grid(X, 2., peak_method="project", max_deviation=bad)
+    with np.testing.assert_raises_regex(ValueError, "maximum error"):
+        S.fit_panel_grid(X, 2., peak_method="project", max_deviation=.1)
+
+
+def test_panel_grid_seams_and_budget():
+    x, y = np.meshgrid(np.arange(26.), np.arange(12.), indexing="ij")
+    X = np.stack([x, y, np.sin(x)], axis=-1)
+    for cuts in ([0], [8, 8], [17, 8], [1], [25], [9.5]):
+        with np.testing.assert_raises_regex(ValueError, "seams"):
+            S.fit_panel_grid(X, 0.1, u_seams=cuts)
+    with np.testing.assert_raises_regex(ValueError, "minimum RMS"):
+        S.fit_panel_grid(X, 1e-6, u_seams=[8, 16], poles=(6, 6))
+    whole, rows = S.fit_panel_grid(X, 0.7, u_seams=[8, 16], poles=(6, 6))
+    assert len(rows) == 3 and all(len(row) == 1 for row in rows)
+    np.testing.assert_allclose(rows[1][0].poles[-1], rows[2][0].poles[0])
+    assert whole.fit["rmsDeviation"] <= 0.7
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)
@@ -58,6 +485,98 @@ def test_basis_matches_opencascade():
     print("basis ok")
 
 
+def test_panel_bands_match_full_tensor_products():
+    # Unequal grid resolutions and aspect ratios catch swapped axes and
+    # accidental reuse of length-dependent weights across different panels.
+    mu, mv, nu, nv = 23, 29, 7, 10
+    Bu = S.basis(nu, 3, False, np.linspace(0, 1, mu))
+    Bv = S.basis(nv, 3, False, np.linspace(0, 1, mv))
+    R = np.kron(Bu, Bv)
+    A, terms = S._panel_bands(mu, mv, nu, nv)
+
+    def unpack(band):
+        offset, col = np.indices(band.shape)
+        lower = np.zeros((nu * nv, nu * nv))
+        valid = offset + col < len(lower)
+        lower[(offset + col)[valid], col[valid]] = band[valid]
+        return lower + np.tril(lower, -1).T
+
+    np.testing.assert_allclose(unpack(A), R.T @ R, atol=1e-12)
+    for lengths in [(70., 24.), (24., 70.)]:
+        E = S._fairness_matrix(lambda a, b: terms[a, b], nu * nv, "jerk", *lengths, packed=True)
+        expected = S._energy(nu, nv, 3, 3, False, False, "jerk", *lengths)
+        np.testing.assert_allclose(unpack(E), expected.toarray(), atol=1e-12)
+
+
+def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
+    from loadpath import classa, freeform
+    from loadpath.schema import lint
+    u, v = np.meshgrid(np.linspace(-1, 1, 29), np.linspace(-1, 1, 25), indexing="ij")
+    crown = np.stack((100*u, 40*v, 8*u*u + 3*u*v - v*v), axis=-1)
+    noise = 0.2 * np.cos(4*np.pi*u)
+    points = crown.copy()
+    points[..., 2] += noise
+    doc = {"points": points.tolist(), "rmsTolerance": 0.16}
+    assert not [i for i in lint({"name": "roof", "surfaces": {"roof": doc}}, "freeform") if i["level"] == "error"]
+    s = freeform._surface(doc)
+    assert s.fit["rmsDeviation"] <= 0.16
+    assert classa.check(s, grid=36)["pass"]
+    exact = S.fit_panel(crown, 0.01)
+    assert exact.fit["maxDeviation"] < 1e-10
+
+    # A dense interpolating basis can amplify roundoff between samples.
+    # A quadratic has zero jerk everywhere, even halfway between stations.
+    u2, v2 = np.meshgrid(*[np.linspace(-1, 1, 127)] * 2, indexing="ij")
+    dense = np.stack((100*u2, 40*v2, 8*u2*u2 + 3*u2*v2 - v2*v2), axis=-1)
+    smooth = S.fit_panel(dense[::2, ::2], 0.01, poles=(64, 64))
+    assert np.max(np.abs(smooth.grid(127, 127)[2] - dense)) < 1e-10
+
+    points[..., 2] += 3*u**3
+    tight = S.fit_panel(points, 0.15)
+    assert 0.14999 < tight.fit["rmsDeviation"] <= 0.15
+    wide = S.fit_panel(points, 0.15, poles=(8, 22))
+    measured = np.linalg.norm(wide.grid(*u.shape)[2] - points, axis=-1)
+    assert 0.14999 < np.sqrt(np.mean(measured**2)) <= 0.15
+    other = S.fit_panel(points * 10 + 200, 1.5)
+    assert np.allclose(tight.poles * 10 + 200, other.poles)
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        S.fit_panel(points, 0.01, poles=(4, 4))
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface(dict(doc, fair=0.1))
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface(dict(doc, tolerance=0.1))
+
+
+def test_faired_tensor_fit_matches_sample_by_sample_system():
+    from scipy import sparse
+    u, v = np.linspace(0, 1, 21, endpoint=False), np.linspace(0, 1, 15) ** 2
+    X = np.random.default_rng(24).normal(size=(len(u), len(v), 3))
+    energy, weight = (1., .01), 1e-6
+    s = S.fit_surface(X, (8, 6), uperiodic=True, fair=weight, u=u, v=v, energy=energy)
+    R = sparse.kron(S.basis(8, 3, True, u), S.basis(6, 3, False, v), format="csr")
+    E = s.energy(energy) * (weight * len(u) * len(v))
+    expected = S._solve_sparse(R, X.reshape(-1, 3), E)
+    np.testing.assert_allclose(s.poles.reshape(-1, 3), expected, atol=1e-11, rtol=1e-11)
+
+
+def test_unsmoothed_grid_fit_solves_the_tensor_system_even_at_deficient_rank():
+    rng = np.random.default_rng(23)
+    for up, vp, nu, nv in [(False, False, 5, 6), (True, False, 5, 6),
+                           (False, True, 10, 6), (True, True, 5, 6)]:
+        u, v = np.linspace(0, 1, 8, endpoint=not up), np.linspace(0, 1, 11, endpoint=not vp)
+        if up and vp:
+            v[2:] = v[1]  # repeated observations, potentially conflicting
+        X = rng.normal(size=(len(u), len(v), 3))
+        s = S.fit_surface(X, (nu, nv), up, vp, fair=0, u=u, v=v, energy=(1, 1))
+        R = np.kron(S.basis(nu, 3, up, u), S.basis(nv, 3, vp, v))
+        P = s.poles.reshape(-1, 3)
+        err = R @ P - X.reshape(-1, 3)
+        ridge = S._SOLVE_RIDGE * np.diag(R.T @ R).mean()
+        np.testing.assert_allclose(R.T @ err + ridge * P, 0, atol=1e-12)
+        np.testing.assert_allclose(np.linalg.pinv(R) @ (R @ P), P, atol=1e-11)
+        assert abs(s.fit["maxDeviation"] - np.linalg.norm(err, axis=1).max()) < 1e-12
+
+
 def test_curves():
     th = np.linspace(0, 2 * np.pi, 200, endpoint=False)
     pts = np.c_[30 * np.cos(th), 20 * np.sin(th), 0 * th]
@@ -74,6 +593,56 @@ def test_curves():
     sp = S.spline(np.c_[np.arange(6.0), np.arange(6.0) ** 2, np.zeros(6)])
     assert np.allclose(sp(np.array([0.0, 1.0])), [[0, 0, 0], [5, 25, 0]], atol=1e-9)
     print("curves ok")
+
+
+def test_panel_aspect_ratio_and_freeform_report():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 21), np.linspace(-1, 1, 17), indexing="ij")
+    crown = np.stack([100 * x, 30 * y, 5 * x**2 + 2 * x * y - y**2], -1)
+    noisy = crown.copy()
+    noisy[..., 2] += .2 * np.cos(3 * np.pi * y)
+    spec = {"points": noisy.tolist(), "poles": [8, 10], "rmsTolerance": .1}
+    assert not lint({"surfaces": {"panel": spec}, "steps": []}, "freeform")
+    s = freeform._surface(spec)
+    err = np.linalg.norm(s.grid(21, 17)[2] - noisy) / np.sqrt(x.size)
+    assert .09999 < err <= .1 and np.isclose(err, s.fit["rmsDeviation"])
+    from loadpath import classa
+    before = classa.face_metrics(S.fit_surface(noisy, (8, 10), fair=1e-6), grid=36)[0]
+    after = classa.face_metrics(s, grid=36)[0]
+    assert after["extrema"] < before["extrema"] and after["cvEnergy"] < before["cvEnergy"]
+    # The same shape in different units and with swapped axes.
+    t = S.fit_panel(10 * noisy.transpose(1, 0, 2), 1., (10, 8))
+    assert np.allclose(t.poles, 10 * s.poles.transpose(1, 0, 2), atol=1e-6)
+    with tempfile.TemporaryDirectory() as tmp:
+        result = freeform.build({"surfaces": {"panel": spec}}, tmp)
+        assert result["ok"] and result["fits"]["panel"] == s.fit
+
+
+def test_panel_fairing_at_measured_rms():
+    from unittest.mock import patch
+
+    def fit(points, poles=(12, 10), tolerance=0.08):
+        return S.fit_surface(points, poles, degree=5, energy="jerk", rms_tolerance=tolerance)
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    clean = np.stack((300 * x, 100 * y, 20 * x**2 - 5 * x * y), axis=-1)
+    panel = clean.copy()
+    panel[..., 2] += 0.2 * np.sin(4 * np.pi * x) * np.cos(2 * np.pi * y)
+    s = fit(panel)
+    assert 0.07999 < s.fit["rmsDeviation"] <= 0.08
+    # The sparse path for large nets minimizes the same objective.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse = fit(panel)
+    assert np.allclose(sparse.poles, s.poles, atol=1e-7)
+    offset = np.array([3000, 8000, -300])
+    assert np.allclose(fit(panel + offset).poles - offset, s.poles, atol=1e-7)
+    assert fit(clean).fit["maxDeviation"] < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        fit(panel, poles=(6, 6), tolerance=0.001)
+    with np.testing.assert_raises_regex(ValueError, "either tolerance or rms_tolerance"):
+        S.fit_surface(panel, tolerance=0.1, rms_tolerance=0.08)
 
 
 def test_fit_and_fair_patch():
@@ -96,6 +665,46 @@ def test_fit_and_fair_patch():
     f = S.height_sdf(p)
     assert f(np.array([[0.0, 10.0, 0.0]]))[0] < 0 < f(np.array([[0.0, 14.0, 0.0]]))[0]
     print("fit and fair patch ok")
+
+
+def test_grid_fairing_spends_an_rms_budget_without_moving_the_quadratic_trend():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    u, v = np.mgrid[-1:1:25j, -1:1:19j]
+    clean = np.stack([300 * u, 150 * v, 10 * u**2 + 5 * u * v], axis=-1)
+    X = clean.copy()
+    X[..., 2] += np.sin(5 * u) * np.cos(4 * v)
+    spec = {"points": X.tolist(), "poles": [10, 9], "degree": 5, "energy": "jerk", "rmsTolerance": 0.2}
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    with np.testing.assert_raises_regex(ValueError, "combined"):
+        freeform._surface({**spec, "tolerance": 0.5})
+    with np.testing.assert_raises_regex(ValueError, "either tolerance or rms_tolerance"):
+        S.fit_surface(X, tolerance=0.5, rms_tolerance=0.2)
+    s = freeform._surface(spec)
+    np.testing.assert_allclose(s.poles, S.fit_panel(X, 0.2, (10, 9), degree=5).poles)
+    assert 0.19999 < s.fit["rmsDeviation"] <= 0.2
+    offset = np.array([2200., -1600., 400.])
+    moved = freeform._surface({**spec, "points": (X + offset).tolist()})
+    np.testing.assert_allclose(moved.poles - offset, s.poles, atol=1e-8, rtol=0)
+    q = S.fit_surface(clean, (10, 9), energy="jerk", rms_tolerance=1.)
+    assert q.fit["maxDeviation"] < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "best RMS"):
+        S.fit_surface(X, (4, 4), rms_tolerance=1e-6)
+    with np.testing.assert_raises_regex(ValueError, "independent"):
+        S.fit_surface(X, (26, 4), rms_tolerance=1.)
+
+
+def test_periodic_rms_fit_preserves_the_seam_and_spends_the_budget():
+    u = np.arange(32) / 32
+    v = np.linspace(0, 1, 8)**2
+    angle, z = np.meshgrid(2 * np.pi * u, v, indexing="ij")
+    grid = np.stack([np.cos(angle), np.sin(angle), z], axis=-1)
+    tube = S.fit_surface(grid, (12, 5), uperiodic=True, v=v, rms_tolerance=0.01)
+    rms = np.sqrt(np.mean(np.sum((tube(u, v) - grid)**2, axis=-1)))
+    assert 0.00999 < rms <= 0.01
+    assert tube.geom.IsUPeriodic()
+    np.testing.assert_allclose(tube([0.], v), tube([1.], v))
 
 
 def test_loft_with_rails():
@@ -282,6 +891,48 @@ def test_edit_stays_fair():
     print("edit ok")
 
 
+def test_zebra_surface():
+    from loadpath.raster import Camera
+    # Quadratic Bezier panel z = .2 v² - .14 v. The reflected ray
+    # rotates through twice the tangent angle, even at the outer rows.
+    poles = np.array([[[x, -.5, 0], [x, 0, -.07], [x, .5, .06]] for x in (-.5, .5)])
+    s = S.Surface(poles, udeg=1, vdeg=2)
+    cam = Camera(direction="top", width=81, height=81, ortho=81 / 80)
+    v = np.linspace(1, 0, 81)
+    angle = -2 * np.arctan(.4 * v - .14)
+    expected = (140 + 100 * np.tanh(6 * np.sin(16 * angle))).astype(np.uint8)
+    for n in ((6, 9), (26, 41)):
+        image = Q.zebra_surface(s, cam, stripes=16, n=n)
+        # Even between grid rows, the reflection agrees within one grey level.
+        assert np.allclose(image[:, :, 0], expected[:, None], atol=1)
+
+
+def test_perspective_zebra():
+    import trimesh
+    from loadpath.raster import Camera, render
+    cam = Camera(position=(0, 0, 0), direction="top", width=41, height=41, fov=90)
+    # On a flat mirror normal to the view, a row of vertical lights
+    # reflects at the horizontal ray angles, independent of image height.
+    mirror = trimesh.Trimesh([[-2, -2, -1], [2, -2, -1], [2, 2, -1], [-2, 2, -1]],
+                             [[0, 1, 2], [2, 3, 0]])
+    axis = 2 * cam.up
+    img = Q.zebra_image(mirror, cam, axis=axis, stripes=8)
+    assert np.array_equal(axis, 2 * cam.up)
+    angle = np.arctan((np.arange(41) - 20) / cam.focal)
+    expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
+    assert np.allclose(img[:, :, 0], expected, atol=1)
+
+    # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
+    # triangle at depth 2.5. The actual intersection is at depth 2,
+    # in front of the flat triangle at 2.25.
+    rays = np.array([[-0.8, -0.8, -1], [0.8, -0.8, -1], [0, 0.8, -1]])
+    V = np.vstack([rays * [[1], [3], [3]], rays * 2.25])
+    mesh = trimesh.Trimesh(V, [[0, 1, 2], [3, 4, 5]], process=False)
+    r = render(mesh, cam)
+    assert r["owner"][20, 20] == 0 and np.isclose(r["depth"][20, 20], 2)
+    assert np.allclose(Q._pixel_interp(mesh, r, V)[20, 20], (0, 0, -2))
+
+
 def test_mesh_fairness():
     import trimesh
     sp = trimesh.creation.icosphere(5, radius=20)
@@ -426,6 +1077,184 @@ def test_freeform_document_builds_a_closed_g2_solid_and_audits():
         e = mcp_server.guarded(mcp_server.check_joins)("nope.step", base_dir=tmp)
         assert e["ok"] is False and "no such file" in e["error"], e
     print("freeform document ok")
+
+
+def test_adaptive_surface_finds_a_shoulder_and_reports_budget_misses():
+    """A C2 cubic shoulder at u=.2 must cost one extra row, no columns."""
+    u, v = np.linspace(0, 1, 81), np.linspace(0, 1, 21)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((50*x, 10*y, 600 * np.maximum(0.2 - x, 0)**3 * (1 + y)), axis=2)
+    tol = 0.01
+    fixed = S.fit_surface(X, (5, 4), fair=0)
+    s = S.fit_surface(X, (5, 4), tolerance=tol)
+    miss = np.linalg.norm(s(u, v) - X, axis=2).max()
+    assert s.fit["withinTolerance"] and s.fit["maxDeviation"] == miss <= tol
+    assert s.fit["poles"] == [5, 4] and 0 < s.fit["fair"] < 1e-5
+    assert np.allclose(s.breaks("u"), [0, 0.2, 1])
+    assert fixed.fit["maxDeviation"] > tol
+    # With no smoothing, exchanging the grid axes finds the same knot
+    # and reproduces the known surface even between the samples.
+    exact = S.fit_surface(X.swapaxes(0, 1), tolerance=tol, fair=0)
+    assert exact.fit["poles"] == [4, 5]
+    assert np.allclose(exact.geom.Value(.53, .135).Coord(), [6.75, 5.3, 600 * .065**3 * 1.53], atol=1e-10, rtol=0)
+    short = S.fit_surface(X, (4, 4), tolerance=tol)
+    assert not short.fit["withinTolerance"] and short.fit["maxDeviation"] > tol
+    assert short.fit["maxDeviation"] == np.linalg.norm(short(u, v) - X, axis=2).max()
+
+
+def test_adaptive_knot_gain_matches_full_least_squares_on_uneven_grid():
+    """Compare the projected score with refitting every possible extra row."""
+    from unittest.mock import patch
+    u, v = np.linspace(0, 1, 17)**2, np.linspace(0, 1, 8)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((x, y, np.cos(5 * x) * (1 + y) + np.sin(2 * y)), axis=2)
+    Bv = S.basis(4, 3, False, v)
+    sites = np.lib.stride_tricks.sliding_window_view(u[1:-1], 3).mean(axis=1)
+    costs = []
+    for k in sites:
+        Bu = S._axis_basis(np.repeat([0., k, 1.], [4, 1, 4]), 3, False, u)
+        _, rss, _, _ = np.linalg.lstsq(np.kron(Bu, Bv), X.reshape(-1, 3), rcond=None)
+        costs.append(rss.sum())
+    for scratch in (S._BASIS_CACHE_MAX_ENTRY, 3 * u.nbytes):
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", scratch):
+            s = S.fit_surface(X, (5, 4), tolerance=1e-4, fair=0, u=u, v=v)
+        assert s.uknots[4] == sites[np.argmin(costs)]
+        np.testing.assert_allclose(np.square(s(u, v) - X).sum(), min(costs), rtol=1e-10)
+
+
+def test_adaptive_long_axis_matches_projecting_every_knot():
+    """On uneven samples and near-coincident knots, keep the dense winner."""
+    rng = np.random.default_rng(519)
+    n = 531
+    for p in (3, 5):
+        for t in (np.linspace(0, 1, n)**2, np.r_[0, np.linspace(.499, .501, n-2), 1]):
+            sites = np.lib.stride_tricks.sliding_window_view(t[1:-1], p).mean(axis=1)
+            knots = np.sort(np.r_[S._flat_knots(p + 1, p, False), sites[[n//3, n//2, 2*n//3]]])
+            sites = np.setdiff1d(sites, knots)
+            Q, _ = S._knot_basis(t, p, knots)
+            r = rng.standard_normal((3, n, 5))
+            r -= Q @ (Q.T @ r)
+            H = S._truncated_powers(t, p, sites)
+            h = H - Q @ (Q.T @ H)
+            gains = np.sum((h.T @ r)**2, axis=(0, 2)) / np.sum(h*h, axis=0)
+            gain, i = S._knot_gain(t, p, sites, None, Q, r)
+            assert i == gains.argmax()
+            np.testing.assert_allclose(gain, gains.max(), rtol=1e-10)
+
+
+def test_adaptive_surface_two_axes_and_parameters():
+    u, v = np.linspace(0, 1, 13)**2, np.linspace(0, 1, 10)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((x, y, np.sin(x * 9) * np.cos(y * 13)), axis=2)
+    s = S.fit_surface(X, (len(u), len(v)), tolerance=1e-9, fair=0, u=u, v=v)
+    assert s.fit["withinTolerance"] and np.linalg.norm(s(u, v) - X, axis=2).max() <= 1e-9
+    for bad in ({"uperiodic": True}, {"u": u[::-1]}, {"poles": (3, 8)}):
+        with np.testing.assert_raises(ValueError):
+            S.fit_surface(X, tolerance=0.1, **bad)
+    for tol in (-1, np.nan, np.inf):
+        with np.testing.assert_raises(ValueError):
+            S.fit_surface(X, tolerance=tol)
+
+
+def test_adaptive_smoothing_matches_full_grid_penalty():
+    """The reduced search must still solve the full integral on uneven spans."""
+    from scipy import sparse
+    from unittest.mock import patch
+    u, v = np.linspace(0, 1, 31), np.linspace(0, 1, 17) ** 2
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack([10*x, 5*y, 200*np.maximum(.3 - x, 0)**3 * (1+y)], axis=2)
+    centre = X.mean(axis=(0, 1))
+    for energy, scratch in (("bending", S._BASIS_CACHE_MAX_ENTRY), ("jerk", 32),
+                            ((1., .02), S._BASIS_CACHE_MAX_ENTRY)):
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", scratch):
+            s = S.fit_surface(X, (5, 4), u=u, v=v, energy=energy, tolerance=.02)
+        assert s.fit["poles"] == [5, 4] and not s.uniform
+        assert 0 < s.fit["fair"] and s.fit["withinTolerance"]
+        R = sparse.kron(s._basis("u", u, 0), s._basis("v", v, 0), format="csr")
+        E = s.energy(energy) * (len(u) * len(v) * s.fit["fair"])
+        ref = S._solve_sparse(R, (X - centre).reshape(-1, 3), E)
+        np.testing.assert_allclose(s.poles.reshape(-1, 3), ref + centre, atol=1e-10, rtol=1e-11)
+        assert s.fit["maxDeviation"] == np.linalg.norm(s(u, v) - X, axis=2).max() <= .02
+
+
+def test_freeform_ring_round_trip_is_one_exact_solid():
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from loadpath import freeform
+    from loadpath.step import read_step
+    root = os.path.join(os.path.dirname(__file__), "..")
+    with tempfile.TemporaryDirectory() as tmp:
+        r = freeform.build(os.path.join(root, "examples", "freeform", "o-ring.json"), tmp)
+        assert r["ok"] and r["closed"] and r["watertight"] and r["faces"] == 1, r
+        shape = read_step(r["step"])
+        # No shared edges on this single face. Both inspection panels still show the part.
+        from PIL import Image
+        with Image.open(r["sheet"]) as image:
+            for panel in np.array_split(np.asarray(image.convert("L")), 2, axis=1):
+                assert panel[panel.shape[0] // 2].min() < 128
+    assert BRepCheck_Analyzer(shape).IsValid() and TopExp_Explorer(shape, TopAbs_SOLID).More()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    g = BRep_Tool.Surface_s(TopoDS.Face(faces.Current()))
+    faces.Next()
+    assert not faces.More() and g.IsURational() and g.IsVRational()
+    u0, u1, v0, v1 = g.Bounds()
+    for u in np.linspace(u0, u1, 16):
+        for v in np.linspace(v0, v1, 18):
+            x, y, z = g.Value(float(u), float(v)).Coord()
+            assert abs(np.hypot(np.hypot(x, y) - 10, z) - 2) < 1e-9
+
+
+def test_freeform_control_net_matches_revolved_profile_and_checks_inputs():
+    from loadpath import freeform
+    from loadpath.schema import lint
+    # A quarter cylinder, with a knot at 1/5 of the axial parameter range.
+    net = {"udeg": 2, "vdeg": 1, "vknots": [0, 0, 0.2, 1, 1],
+           "poles": [[[x, y, z] for z in (0, 1, 4)] for x, y in ((3, 0), (3, 3), (0, 3))],
+           "weights": [[1] * 3, [2**-0.5] * 3, [1] * 3]}
+    sweep = {"angle": np.pi / 2, "profile": {"poles": net["poles"][0], "knots": net["vknots"], "degree": 1}}
+    doc = {"surfaces": {"a": {"nurbs": net}, "b": {"revolve": sweep}}}
+    assert not lint(doc, "freeform")
+    a, b = map(freeform._surface, doc["surfaces"].values())
+    u = np.linspace(0, 1, 11)
+    np.testing.assert_allclose(a(u, u), b(u, u), atol=1e-12)
+    np.testing.assert_allclose(a(u, 0.2)[..., 2], 1)
+    with np.testing.assert_raises(RuntimeError):
+        S.sew_solid([a])
+    # With two rows frozen on each side this three-row net has no free poles.
+    with tempfile.TemporaryDirectory() as tmp:
+        edit = {"op": "edit", "surface": "a", "moves": [{"at": a(0.5, 0.5)[0, 0].tolist(), "by": [1, 0, 0]}]}
+        patch = {"surfaces": {"a": {"nurbs": net}}, "steps": [edit]}
+        r = freeform.build(patch, tmp)
+        assert not r["ok"] and not os.listdir(tmp) and r["steps"][0]["handleError"] == 1, r
+        patch["steps"].insert(0, {"op": "refine", "surface": "a", "u": [0.25, 0.75], "v": [0.25, 0.75]})
+        r = freeform.build(patch, tmp)
+        assert r["ok"] and r["steps"][0]["poles"] == [5, 5] and r["steps"][1]["handleError"] < 1e-9, r
+    net["weights"][1][1] = 0
+    assert any(i["level"] == "error" for i in lint(doc, "freeform"))
+    net["weights"] = [[1] * 3] * 2
+    with tempfile.TemporaryDirectory() as tmp:
+        r = freeform.build(doc, tmp)
+        assert not r["ok"] and not os.listdir(tmp)
+        assert any(i["path"] == "$.surfaces.a" and "weights" in i["message"] for i in r["issues"]), r
+
+
+def test_freeform_grid_reports_measured_tolerance_before_export():
+    from loadpath import freeform
+    pts = [[[x, y, int(x == 2)] for y in range(5)] for x in range(5)]
+    grid = {"points": pts, "tolerance": 0.01, "poles": [4, 4]}
+    with tempfile.TemporaryDirectory() as tmp:
+        doc = {"surfaces": {"ridge": grid}}
+        r = freeform.build(doc, tmp)
+        assert not r["ok"] and not os.listdir(tmp)
+        fit = r["fits"]["ridge"]
+        assert not fit["withinTolerance"] and fit["maxDeviation"] > grid["tolerance"]
+        grid["poles"] = [5, 4]
+        r = freeform.build(doc, tmp)
+        assert r["ok"] and r["fits"]["ridge"]["maxDeviation"] <= grid["tolerance"], r
 
 
 if __name__ == "__main__":

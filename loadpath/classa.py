@@ -101,6 +101,19 @@ of its own outline and grades only the points on the face (a rectangle
 trimmed under a star point's cap answers for what it keeps). At a collapsed
 boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
+Collapse is measured within each parameter direction, checked on a long
+panel with a transverse ripple under two knot scalings.
+At a trim bound on a B-spline knot, each face takes its own side's derivatives,
+checked on a truncated quadratic and cubic split at the knot.
+The stripe scale is checked on a trimmed parabola and on an unevenly
+knotted bicubic with an interior peak between its knots.
+Interior seam samples require a regular cross-section frame, checked on
+a STEP fold whose transverse parameter speed vanishes at the join.
+On B-spline faces we also probe knot spans missed by the uniform samples,
+checked on a localized tangent break with linear and nonlinear pcurves
+through a STEP round trip.
+A narrow diagonal trim checks that a grid of isolated points cannot be
+graded as a smooth set of sections.
 """
 from __future__ import annotations
 
@@ -113,7 +126,7 @@ COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of
 G0_PER_MM = 0.01 / 4000.0              # mm of gap allowed per mm of part: 0.01 mm on a 4 m car body
 KINK_DEG = 1.0                         # stripe / comb kink the eye sees (perceptual, see docstring)
 CREASE_DEG = 10.0                      # an edge turning more is a design crease, not graded (a design-intent switch)
-SINGULAR = 0.3                         # iso-curve speed under this share of the face's median: a collapsed corner
+SINGULAR = 0.3                         # iso-curve speed under this share of its direction's median: a collapsed corner
 INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
 EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
@@ -145,9 +158,9 @@ class _BSplineFace:
     derivative matrices (scipy BSpline of the identity), one contraction
     per derivative."""
 
-    def __init__(self, surf):
-        from OCP.Geom import Geom_BSplineSurface
+    def __init__(self, surf, bounds=None):
         from scipy.interpolate import BSpline
+        self.bounds = bounds
         self.wrap = None
         if surf.IsUPeriodic() or surf.IsVPeriodic():
             # a periodic face's pcurves may sit a period out: wrap them into the first period
@@ -163,6 +176,12 @@ class _BSplineFace:
             for j in range(nv):
                 p = surf.Pole(i + 1, j + 1)
                 P[i, j] = (p.X(), p.Y(), p.Z())
+        # Differentiate in a local frame. A world offset times roundoff in
+        # the basis derivatives can dominate the comb on an almost flat seam.
+        # For rational patches translate before weighting and restore the
+        # origin only after the entire quotient recurrence.
+        self.origin = P[0, 0].copy()
+        P -= self.origin
         self.rational = bool(surf.IsURational() or surf.IsVRational())
         if self.rational:
             w = np.empty((nu, nv))
@@ -178,37 +197,63 @@ class _BSplineFace:
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
-    def derivs(self, uv):
+    def derivs(self, uv, left=None, *, grid=False, order=3):
+        """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
+        # Distances need positions, reflections need first derivatives.
+        # Combs still use every partial through third order.
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        keys = _DERIV[:(order + 1) * (order + 2) // 2]
         uv = np.array(uv, float)
-        if self.wrap is not None:
-            for k, w in enumerate(self.wrap):
-                if w is not None:
-                    uv[:, k] = w[0] + np.mod(uv[:, k] - w[0], w[1])
+        for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
+            x = uv[:, k]
+            # scipy takes the right limit at interior knots. On an edge
+            # follow the local trim into the face: at a notch its UV box
+            # extends past the edge. For the face grid use the box ends.
+            if left is not None:
+                from_left = left[:, k]
+            elif self.bounds is not None:
+                from_left = x == self.bounds[2 * k + 1]
+            else:
+                from_left = False
+            w = self.wrap[k] if self.wrap is not None else None
+            if w is not None:
+                x[:] = w[0] + np.mod(x - w[0], w[1])
+                x[from_left & (x == lo)] = hi
+            interior = from_left & (lo < x) & (x < hi)
+            if interior.any():
+                take = interior & np.isin(x, knots)
+                x[take] = np.nextafter(x[take], -np.inf)
         u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
         K = len(u)
-        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(4)]
-        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(4)]
+        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(order + 1)]
+        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(order + 1)]
         out = {}
         nu, nv, c = self.A.shape
         A2 = self.A.reshape(nu, nv * c)
-        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(4)]
-        raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a], optimize=False) for a, b in _DERIV}
+        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(order + 1)]
+        # On a square comb grid each basis row and u contraction is
+        # shared by a whole line. Edge samples still come in pairs.
+        contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
+        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in keys}
         if not self.rational:
+            raw[0, 0] += self.origin
             return raw
         from math import comb
         w = {k: raw[k][:, 3] for k in raw}
-        for a, b in _DERIV:
+        for a, b in keys:
             num = raw[(a, b)][:, :3].copy()
             for i in range(a + 1):
                 for j in range(b + 1):
                     if (i, j) != (0, 0):
                         num -= comb(a, i) * comb(b, j) * w[(i, j)][:, None] * out[(a - i, b - j)]
             out[(a, b)] = num / w[(0, 0)][:, None]
+        out[0, 0] += self.origin
         return out
 
 
 class _AdaptorFace:
-    """Any other face: OpenCascade's D3, sample by sample."""
+    """Other faces use OpenCascade's requested derivative order, sample by sample."""
 
     def __init__(self, face):
         from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -216,38 +261,45 @@ class _AdaptorFace:
         self.umin, self.umax = self.ad.FirstUParameter(), self.ad.LastUParameter()
         self.vmin, self.vmax = self.ad.FirstVParameter(), self.ad.LastVParameter()
 
-    def derivs(self, uv):
+    def derivs(self, uv, *, order=3):
         from OCP.gp import gp_Pnt, gp_Vec
-        P, a, b, c, d, e, f, g, h, i = (gp_Pnt(), *[gp_Vec() for _ in range(9)])
-        K = len(uv)
-        out = {k: np.zeros((K, 3)) for k in _DERIV}
-        order = [(1, 0), (0, 1), (2, 0), (0, 2), (1, 1), (3, 0), (0, 3), (2, 1), (1, 2)]
-        for n in range(K):
-            self.ad.D3(float(uv[n, 0]), float(uv[n, 1]), P, a, b, c, d, e, f, g, h, i)
-            out[(0, 0)][n] = (P.X(), P.Y(), P.Z())
-            for k, vv in zip(order, (a, b, c, d, e, f, g, h, i)):
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        evaluate = (self.ad.D0, self.ad.D1, self.ad.D2, self.ad.D3)[order]
+        # OpenCascade places the pure derivatives before the mixed ones.
+        keys = [(1, 0), (0, 1), (2, 0), (0, 2), (1, 1), (3, 0), (0, 3), (2, 1), (1, 2)]
+        keys = [(0, 0)] + [k for k in keys if sum(k) <= order]
+        values = [gp_Pnt()] + [gp_Vec() for _ in keys[1:]]
+        out = {k: np.empty((len(uv), 3)) for k in keys}
+        for n in range(len(uv)):
+            evaluate(float(uv[n, 0]), float(uv[n, 1]), *values)
+            for k, vv in zip(keys, values):
                 out[k][n] = (vv.X(), vv.Y(), vv.Z())
         return out
 
 
 def _face_eval(face):
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     from OCP.Geom import Geom_BSplineSurface
     s = BRep_Tool.Surface_s(face)
     if isinstance(s, Geom_BSplineSurface):
-        return _BSplineFace(s)
+        return _BSplineFace(s, BRepTools.UVBounds_s(face))
     return _AdaptorFace(face)
 
 
 # ---- the local geometry at a point of a surface -----------------------------
 
-def _proj(D, vec):
-    """vec (K, 3) in the tangent plane as (u, v) steps: (J^T J)^-1 J^T vec."""
+def _dual_frame(D):
+    """Reciprocal tangents for resolving a vector into (u, v) steps.
+
+    On a skew patch the Gram determinant E G - F² can round to zero
+    even when the Jacobian has full rank. Compute the area directly.
+    """
     Su, Sv = D[(1, 0)], D[(0, 1)]
-    E, F, G = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
-    det = np.maximum(E * G - F * F, 1e-300)
-    a, b = (Su * vec).sum(1), (Sv * vec).sum(1)
-    return (G * a - F * b) / det, (E * b - F * a) / det
+    area = np.cross(Su, Sv)
+    reciprocal = area / np.maximum(_dot(area, area), 1e-300)[:, None]
+    return np.cross(Sv, reciprocal), np.cross(reciprocal, Su)
 
 
 def _H(D, a, b):
@@ -276,7 +328,8 @@ def local(D, n, T):
     cross-section's curvature (module docstring)."""
     T = _unit(T - _dot(T, n)[:, None] * n)
     d = np.cross(n, T)
-    wT, wd = _proj(D, T), _proj(D, d)
+    du, dv = _dual_frame(D)
+    wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
     Hdd = _H(D, wd, wd)
     TT = _dot(_H(D, wT, wT), n)
     Td = _dot(_H(D, wT, wd), n)
@@ -316,6 +369,10 @@ def stripe_kink(WA, WB, visible=0.0):
     side only is not a kink but a stripe that ends: `stripeJump`.)"""
     def mat(W):
         return np.stack([np.stack([W[:, 0], W[:, 1]], -1), np.stack([W[:, 1], W[:, 2]], -1)], -2)
+    # NaN gradients would otherwise fail both visibility tests and report
+    # a perfect zero kink.
+    if not (np.isfinite(WA).all() and np.isfinite(WB).all() and np.isfinite(visible).all()):
+        raise ValueError("Non-finite shape operator or stripe visibility at a seam")
     A, B = mat(WA), mat(WB)
     K = len(A)
     R = np.array([[0.0, 1.0], [-1.0, 0.0]])
@@ -355,7 +412,7 @@ def stripe_kink(WA, WB, visible=0.0):
 
 # ---- topology ---------------------------------------------------------------
 
-def _topology(shape):
+def _topology(shape, *, rims=None):
     """faces (list), and per interior edge: (edge index as edge_continuity
     numbers it, edge, face a, face b, face indices)."""
     from OCP.BRep import BRep_Tool
@@ -384,6 +441,8 @@ def _topology(shape):
             # A periodic face uses its seam twice, once on each side.
             if not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, faces[ids[0] - 1]):
                 openEdges += 1
+                if rims is not None:
+                    rims.setdefault(ids[0] - 1, []).append(e)
             continue
         if len(ids) != 2:
             continue
@@ -415,28 +474,77 @@ def _pcurve_samples(e, f, t):
 def edge_samples(shape, samples=12, faces_cache=None):
     """Everything the checks need at `samples` points inside every shared
     edge, as flat arrays (one row per sample) with per-edge bookkeeping."""
+    return _edge_samples(_topology(shape), samples, {})
+
+
+def _span_probes(e, f, ev, t):
+    """Probe spans missed by the uniform samples in edge parameters."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_CN
+    from OCP.OCP.collections import Array1_double
+
+    if not isinstance(ev, _BSplineFace):
+        return []
+    # The edge alone may be a straight line while its pcurve on one
+    # face is nonlinear. Ask for all continuity intervals of the curve
+    # on that face, including its crossings of the surface knot lines.
+    curve = BRepAdaptor_Curve(e, f)
+    n = curve.NbIntervals(GeomAbs_CN)
+    if n <= 1:
+        return []
+    cuts = Array1_double(1, n + 1)
+    curve.Intervals(cuts, GeomAbs_CN)
+    bounds = _arr(cuts)
+    left, right = bounds[:-1], bounds[1:]
+    empty = np.searchsorted(t, left, 'right') == np.searchsorted(t, right)
+    if not empty.any():
+        return []
+    # The peak of a symmetric basis function can lie right on a knot.
+    return np.r_[left[empty], right[empty], (left[empty] + right[empty]) / 2]
+
+
+def _edge_samples(topology, samples, ev):
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     from OCP.TopAbs import TopAbs_REVERSED
-    faces, edges, openEdges = _topology(shape)
-    ne = len(edges)
+    faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
-    UV = [np.empty((ne * samples, 2)) for _ in range(2)]
-    DUV = np.empty((ne * samples, 2))
-    fid = np.empty((ne * samples, 2), int)
-    sgn = np.empty((ne * samples, 2))
-    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+    params = []
+    for idx, e, fa, fb, ids in edges:
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
-        s = slice(r * samples, (r + 1) * samples)
+        if ev:
+            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t)]
+            if extra:
+                probes = np.setdiff1d(extra, t)
+                t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
+        params.append(t)
+    offsets = np.cumsum([0] + [len(t) for t in params])
+    n = offsets[-1]
+    UV = [np.empty((n, 2)) for _ in range(2)]
+    DUV = np.empty((n, 2))
+    left = [np.empty_like(a, dtype=bool) for a in UV]
+    fid = np.empty((n, 2), int)
+    sgn = np.empty((n, 2))
+    regular = np.zeros(n, bool)
+    for r, (idx, e, fa, fb, ids) in enumerate(edges):
+        t = params[r]
+        s = slice(offsets[r], offsets[r + 1])
+        regular[s.start:s.start + samples] = True
         for side, f in enumerate((fa, fb)):
             uv, duv = _pcurve_samples(e, f, t)
             UV[side][s] = uv
+            # A forward wire keeps the face to its left in UV, so the
+            # inward direction is (-dv, du), independent of face reversal.
+            rev = BRepTools.OriEdgeInFace_s(e, f) == TopAbs_REVERSED
+            left[side][s, 0] = duv[:, 1] < 0 if rev else duv[:, 1] > 0
+            left[side][s, 1] = duv[:, 0] > 0 if rev else duv[:, 0] < 0
             if side == 0:
                 DUV[s] = duv
             sgn[s, side] = -1.0 if f.Orientation() == TopAbs_REVERSED else 1.0
             fid[s, side] = ids[side]
     return {"faces": faces, "edges": edges, "open": openEdges, "samples": samples, "UV": UV, "DUV": DUV,
-            "fid": fid, "sgn": sgn}
+            "fid": fid, "sgn": sgn, "offsets": offsets, "regular": regular, "left": left}
 
 
 def _evaluators(faces, need):
@@ -453,35 +561,162 @@ def _derivs_for(S, ev, side):
     ids = S["fid"][:, side]
     for k in np.unique(ids):
         rows = np.nonzero(ids == k)[0]
-        D = ev[int(k)].derivs(S["UV"][side][rows])
+        evaluator = ev[int(k)]
+        uv = S["UV"][side][rows]
+        D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
+             else evaluator.derivs(uv))
         for key in _DERIV:
             out[key][rows] = D[key]
     return out
+
+
+def _halves(p):
+    """de Casteljau at 1/2, first the left Bezier span, then the right."""
+    from math import comb
+    left = np.array([[comb(i, j) / 2**i for j in range(p + 1)] for i in range(p + 1)])
+    return np.vstack((left, left[::-1, ::-1]))
+
+
+_HALVES = {p: _halves(p) for p in (3, 4, 5)}
+
+
+def _bezier_spans(basis):
+    """Extract cubic through quintic Bezier coefficients from endpoint jets."""
+    p = basis.k
+    t, count = np.unique(basis.t, return_counts=True)
+    # Values and first derivatives must agree across cubic knots. For
+    # quartics and quintics we also use the second derivative.
+    if count[0] != p + 1 or count[-1] != p + 1 or np.any(count[1:-1] > p - p // 2):
+        return None
+    B, D = basis(t), basis(t, 1)
+    h = np.diff(t)[:, None]
+    left = [B[:-1], B[:-1] + h / p * D[:-1]]
+    right = [B[1:], B[1:] - h / p * D[1:]]
+    if p >= 4:
+        # At the start P'' = p(p-1) (P2 - 2 P1 + P0) / h².
+        second = h**2 / (p * (p - 1))
+        D2 = basis(t, 2)
+        left.append(2 * left[1] - left[0] + second * D2[:-1])
+        if p == 5:
+            right.append(2 * right[1] - right[0] + second * D2[1:])
+    return np.stack(left + right[::-1], axis=1).reshape(-1, B.shape[1])
+
+
+def _panel_extrema(face, tol):
+    """Attained maxima of -x, -y, -z, x, y, z on an entire spline rectangle.
+
+    A Bezier patch's corners give an attained lower bound on its maximum
+    and its control hull gives an upper bound. Split only patches that
+    could still change the box. A narrow knot span gets the same guarantee
+    as a wide one, without a fine UV grid.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
+    from OCP.Geom import Geom_BSplineSurface
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    s = BRep_Tool.Surface_s(face)
+    if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() not in _HALVES or s.VDegree() not in _HALVES
+            or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
+        return None
+    # Small patches are cheaper in OCCT. Bound the extraction matrices,
+    # the control nets, and the work on long, nearly flat ridges.
+    spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
+    a, b = s.UDegree() + 1, s.VDegree() + 1
+    entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
+    if spans < 16 or entries * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return None
+    bounds = BRepTools.UVBounds_s(face)
+    if bounds != s.Bounds() or not _uv_rectangle(face, *bounds):
+        return None
+    e = _BSplineFace(s)
+    U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
+    if U is None or V is None:
+        return None
+    P = U @ e.A.transpose(2, 0, 1) @ V.T
+    nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
+    nets = np.concatenate((-nets, nets))
+    best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
+    axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
+    nets = nets[axis, patch]
+    for _ in range(np.finfo(float).nmant):
+        if not len(nets):
+            return best, e.origin
+        if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
+        kids = kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
+        axis = axis.repeat(4)
+        np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
+        keep = kids.max(axis=(1, 2)) > best[axis] + tol
+        axis, nets = axis[keep], kids[keep]
+    return None
+
+
+def _panel_size(shape):
+    """Bound a full spline panel or shell of panels, or defer to OCCT."""
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+
+    def children(shell):
+        it = TopoDS_Iterator(shell)
+        while it.More():
+            yield it.Value()
+            it.Next()
+
+    tol = Precision.Confusion_s()
+    best = None
+    for f in children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]:
+        if f.ShapeType() != TopAbs_FACE:
+            return None
+        local = _panel_extrema(TopoDS.Face(f), tol)
+        if local is None:
+            return None
+        bounds, origin = local
+        if best is None:
+            best, reference = bounds, origin
+        else:
+            # Combine in the first panel's frame so a distant world
+            # origin cannot swamp small differences in the extrema.
+            delta = origin - reference
+            best = np.maximum(best, bounds + np.concatenate((-delta, delta)))
+    if best is None:
+        return None
+    # Match AddOptimal's expansion by the kernel confusion on both sides.
+    return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
 
 
 def part_size(shape):
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from .surfacequality import _as_face
+    shape = _as_face(shape)
+    size = _panel_size(shape)
+    if size is not None:
+        return size
     b = Bnd_Box()
-    BRepBndLib.Add_s(_as_face(shape), b)
+    # Add uses the whole pole hull on trimmed splines, or the cached
+    # triangulation after rendering. Neither should set stripe visibility.
+    BRepBndLib.AddOptimal_s(shape, b, False, False)
     lo, hi = b.CornerMin(), b.CornerMax()
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
 
 def edge_metrics(shape, samples=12, size=None):
-    """Per shared edge, worst over `samples` points: {"edge" (index as
+    """Per shared edge, worst over `samples` points plus missed knot spans
+    on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
-    "centre"} plus arrays under "_pts". Returns (rows, info)."""
-    S = edge_samples(shape, samples)
-    faces, edges = S["faces"], S["edges"]
+    "centre"} plus the uniform samples under "points". Returns (rows, info)."""
+    topology = _topology(shape)
+    faces, edges, nopen = topology
     if not edges:
-        return [], {"faces": faces, "open": S["open"], "size": size or part_size(shape), "evalFaces": 0}
+        return [], {"faces": faces, "open": nopen, "size": size or part_size(shape), "evalFaces": 0}
     size = size or part_size(shape)
-    need = set(np.unique(S["fid"]).tolist())
-    ev = _evaluators(faces, need)
+    ev = _evaluators(faces, {i for *_, ids in edges for i in ids})
+    S = _edge_samples(topology, samples, ev)
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
     nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
     nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
@@ -489,6 +724,12 @@ def edge_metrics(shape, samples=12, size=None):
     nB = np.where(flip[:, None], -nB, nB)
     T = _unit(DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:])
     a, b = local(DA, nA, T), local(DB, nB, T)
+    # With no normal or projected tangent, d = n x T vanishes. Both
+    # atan2(0, 0) and the curvature along d would then read as zero.
+    singular = np.flatnonzero((_dot(a["d"], a["d"]) == 0) | (_dot(b["d"], b["d"]) == 0))
+    if singular.size:
+        edge = edges[np.searchsorted(S["offsets"], singular[0], side="right") - 1][0]
+        raise ValueError(f"Singular cross-section at edge {edge}")
     g0 = np.linalg.norm(DA[(0, 0)] - DB[(0, 0)], axis=1)
     g1 = np.degrees(np.arctan2(np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))))
     ka, kb = a["dd"], b["dd"]
@@ -500,28 +741,38 @@ def edge_metrics(shape, samples=12, size=None):
     WA = np.stack([a["TT"], a["Td"], a["dd"]], -1)
     WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
     kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
-    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb)), 99)), 1e-12)
-    combk = np.degrees(np.arctan(COMB_HEIGHT * size * g3 / kref))
+    # Local probes must not change the comb reference or the join centre.
+    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb))[S["regular"]], 99)), 1e-12)
+    # The comb tangents are (1, scale * k'). Subtract their signed
+    # inclinations so opposite slopes can meet at more than 90 degrees.
+    scale = COMB_HEIGHT * size / kref
+    combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
+    jump = g2 * size / STRIPE_PITCH
+    for metric, values in (("G0", g0), ("G1", g1), ("G2", g2), ("G2rel", g2rel), ("G2share", share),
+                           ("G3", g3), ("stripeKink", kink), ("stripeJump", jump), ("combKink", combk)):
+        invalid = np.flatnonzero(~np.isfinite(values))
+        if invalid.size:
+            edge = edges[np.searchsorted(S["offsets"], invalid[0], side="right") - 1][0]
+            raise ValueError(f"Non-finite {metric} at edge {edge}")
     P = DA[(0, 0)]
-    n = len(edges)
     rows = []
     sm = S["samples"]
     for r, (idx, e, fa, fb, ids) in enumerate(edges):
-        s = slice(r * sm, (r + 1) * sm)
-        pts = P[s]
-        nm = nA[s].mean(0)
+        s = slice(S["offsets"][r], S["offsets"][r + 1])
+        pts = P[s][:sm]
+        nm = nA[s][:sm].mean(0)
 
         def peak(values):
-            return np.round(pts[np.argmax(values[s])], 2).tolist()
+            return np.round(P[s][np.argmax(values[s])], 2).tolist()
 
         rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
                      "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
                      "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
-                     "stripeKink": float(kink[s].max()), "stripeJump": float(g2[s].max() * size / STRIPE_PITCH), "combKink": float(combk[s].max()),
+                     "stripeKink": float(kink[s].max()), "stripeJump": float(jump[s].max()), "combKink": float(combk[s].max()),
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(need), "kref": kref}
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------
@@ -569,7 +820,10 @@ def face_metrics(shape, grid=12, size=None, info=None):
     peaks), "turn" (the middle curvature extremum of the iso-curve reported,
     None with none)}. k is the normal curvature of the iso-curve (u or v =
     const), dk/ds along it, from the derivatives of the surface up to third
-    order.
+    order. `maskedSamples` counts in-face points skipped per direction
+    for a missing normal or a vanishing or unusually slow tangent.
+    `singular` flags a face with at least one such sample. `combSections`
+    counts stretches with at least three usable points in each direction.
 
     Open and closed iso-curves. A wiggle is curvature that turns more often
     than the curve's shape makes it. An open iso-curve may have one bump and
@@ -590,89 +844,114 @@ def face_metrics(shape, grid=12, size=None, info=None):
     face's parameters start, is not a place on a closed curve, and reading
     it as two ends is what failed every elliptic tube on three extrema
     while a circular one passed: the walk goes round instead
-    (`_turns_closed`). A closed iso-curve that a trim breaks is the one
-    stretch left, read across the seam, and graded as open, as the same arc
-    is on a face cut from the surface by its parameter range.
+    (`_turns_closed`). Each stretch left by a trim is graded independently
+    as an open arc, including any stretch that crosses the seam.
     Assumed: an iso-curve is closed when its two ends meet within the
     class-A G0 and G1 limits (`thresholds`)."""
-    from .surfacequality import _as_face
     if info is None:
         faces, _, _ = _topology(shape)
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
+    return _comb_metrics(shape, grid, faces, size)
+
+
+def _comb_metrics(shape, grid, faces, size=None):
+    """Without a size, return only the checks needed to screen candidate faces.
+
+    Open curves need no bounding box. A curve whose ends meet within the
+    absolute G0 cap still needs the same size-dependent closure decision
+    as a full report. Checked on open graphs and periodic tubes.
+    """
     from OCP.BRepTools import BRepTools
     eps = np.radians(KINK_DEG)
-    gap, bend = thresholds("A", size)["G0"], CLASSES["A"]["G1"]     # ends closer than this are one point
+    checks_only = size is None
+    gap = CLASSES["A"]["G0"] if checks_only else thresholds("A", size)["G0"]
+    bend = CLASSES["A"]["G1"]
     out = []
     g = grid
+    if not isinstance(g, (int, np.integer)) or g < 3:
+        raise ValueError("comb grid needs at least three points per axis")
     for fi, f in enumerate(faces):
         e = _face_eval(f)
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
-        UU, VV = np.meshgrid(us, vs, indexing="ij")
-        uv = np.column_stack([UU.ravel(), VV.ravel()])
-        inside = _inside(f, uv)
+        uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
+        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
         if inside.sum() < 3:
             continue
-        D = e.derivs(uv)
-        res = {}
+        D = e.derivs(np.column_stack([us, vs]), grid=True) if isinstance(e, _BSplineFace) else e.derivs(uv)
+        masked = {}
+        sections = {"u": 0, "v": 0}
+        infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
+        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
             n, dn = _comb_frame(D, tag, g, width)
             Ea = _dot(Sa, Sa)
-            speed = np.sqrt(Ea)
-            Ea[Ea == 0] = 1.0           # the collapsed parallel has no comb, unlike its meridian
-            kn = _dot(Saa, n) / Ea
-            dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-            res[tag] = (kn, dk_da / np.sqrt(Ea), speed, Sa)
-        infl_max, rate, cv, wpt = 0, 0.0, 0.0, 0
-        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
-        med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
-        sing = bool(min(res["u"][2][inside].min(), res["v"][2][inside].min()) < SINGULAR * med)
-        for tag in ("u", "v"):
-            kn, dk, sp, Sa = res[tag]
-            ok = (sp >= SINGULAR * med) & inside # off the face nothing is graded; near a collapsed corner (a star point) the iso-curve's speed
-            kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)   # vanishes and its curvature with it
+            sp = np.sqrt(Ea)
+            # U and V can have arbitrary, independent parameter units.
+            # Pooling speeds can hide the entire comb across a narrow strip.
+            med = np.median(sp[inside])
+            ok = inside & (sp > 0) & (sp >= SINGULAR * med) & (_dot(n, n) > 0)
+            masked[tag] = int(np.count_nonzero(inside & ~ok))
             if not ok.any():
                 continue
+            Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
+            kn = _dot(Saa, n) / Ea
             ax = 0 if tag == "u" else 1
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
-            DK = np.moveaxis(dk.reshape(g, g), ax, -1)
             SP = np.moveaxis(sp.reshape(g, g), ax, -1)
-            closed = _closed(np.moveaxis(D[(0, 0)].reshape(g, g, 3), ax, 1), np.moveaxis(Sa.reshape(g, g, 3), ax, 1),
-                             gap, bend)
-            r_ = np.nanmax(np.abs(DK)) * size * size
-            if r_ > rate:
-                rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
-            cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
+            points = np.moveaxis(D[0, 0].reshape(g, g, 3), ax, 1)
+            tangents = np.moveaxis(Sa.reshape(g, g, 3), ax, 1)
+            closed = _closed(points, tangents, gap, bend)
+            if size is None and closed.any():
+                size = part_size(shape)
+                gap = thresholds("A", size)["G0"]
+                closed = _closed(points, tangents, gap, bend)
+            if not checks_only:
+                Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
+                dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
+                dk = dk_da / np.sqrt(Ea)
+                kmax = max(kmax, float(np.nanmax(np.abs(kn))))
+                r_ = np.nanmax(np.abs(dk)) * size * size
+                if r_ > rate:
+                    rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
+                cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
             seg = SP * h
             for r in range(g):
-                idx, loop = _stretch(~np.isnan(K[r]), closed[r])   # one unbroken stretch: arclength does not jump a cut-out
-                if len(idx) < 3:
-                    continue
-                kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
-                tn = []
-                if (kr.max() - kr.min()) * sr.sum() >= eps:
-                    tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
-                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                count = len(tn) if loop or len(tn) <= lim else _most_between_rests(kr, sr, tn, eps)
-                if (count - lim, count) > rep[:2]:
-                    j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                    rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
-                kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
-                sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
-                amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
-                infl_max = max(infl_max, int((sc & amp).sum()))
-        kk = np.concatenate([np.abs(res[t][0])[(res[t][2] >= SINGULAR * med) & inside] for t in ("u", "v")])
-        kmax = float(kk.max()) if len(kk) else 0.0
+                for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
+                    if len(idx) < 3:
+                        continue
+                    sections[tag] += 1
+                    kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
+                    tn = []
+                    if (kr.max() - kr.min()) * sr.sum() >= eps:
+                        tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
+                    lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                    if not loop and len(tn) > lim:
+                        tn = _turns_between_rests(kr, sr, tn, eps)
+                    count = len(tn)
+                    if (count - lim, count) > rep[:2]:
+                        j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
+                        rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
+                    if checks_only:
+                        continue
+                    kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
+                    sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
+                    amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
+                    infl_max = max(infl_max, int((sc & amp).sum()))
         excess, ext, loop, wig_at = rep
+        if checks_only:
+            out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
+                        "closed": loop, "extrema": int(ext)})
+            continue
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
-                    "singular": sing, "inflections": int(infl_max), "wiggle": bool(excess > 0),
+                    "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
+                    "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
@@ -687,22 +966,55 @@ def _closed(P, T, gap, bend):
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
 
 
-def _stretch(mask, closed):
-    """The samples of one iso-curve to grade, in order, and whether they go
-    right round: the longest unbroken run of `mask`. On a closed iso-curve
-    the last sample is the first again, so all the others round it (True),
-    or, where something is cut out, the longest run with the seam not
-    counted as a break."""
-    if not closed:
-        v = _longest_run(mask)
-        return np.arange(v.start, v.stop), False
-    n = len(mask) - 1
-    m = np.asarray(mask[:n], bool)
-    if m.all():
-        return np.arange(n), True
-    order = (int(np.argmin(m)) + 1 + np.arange(n)) % n           # start after a gap: a run then never wraps
-    v = _longest_run(m[order])
-    return order[v], False
+def _stretches(mask, closed):
+    """Yield each unbroken run of samples and whether it forms a full loop.
+    A closed iso-curve repeats its first sample at the end. Start after a
+    gap when trimmed so a run spanning the seam stays together.
+    """
+    if closed:
+        mask = mask[:-1]
+    order = np.arange(len(mask))
+    if mask.all():
+        yield order, closed
+        return
+    if closed:
+        order = (int(np.argmin(mask)) + 1 + order) % len(mask)
+        mask = mask[order]
+    start = None
+    for i, keep in enumerate(mask):
+        if keep and start is None:
+            start = i
+        elif not keep and start is not None:
+            yield order[start:i], False
+            start = None
+    if start is not None:
+        yield order[start:], False
+
+
+def _uv_rectangle(face, u0, u1, v0, v1):
+    """Skip point classification only if four straight pcurves coincide
+    exactly with the four sides of the UV box. Extra trims, holes and
+    uncertain corners all fall back to the classifier."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    sides = {(u0, u0, v0, v1), (u1, u1, v0, v1), (u0, u1, v0, v0), (u0, u1, v1, v1)}
+    it = TopExp_Explorer(face, TopAbs_EDGE)
+    while it.More():
+        edge = TopoDS.Edge(it.Current())
+        curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+        if not isinstance(curve, Geom2d_Line):
+            return False
+        a, b = (curve.Value(t) for t in BRep_Tool.Range_s(edge, face))
+        side = (*sorted((a.X(), b.X())), *sorted((a.Y(), b.Y())))
+        if side not in sides:
+            return False
+        sides.remove(side)
+        it.Next()
+    # Confirm that the face keeps the interior, not its complement.
+    return not sides and _inside(face, [((u0 + u1) / 2, (v0 + v1) / 2)])[0]
 
 
 def _inside(face, uv):
@@ -713,19 +1025,6 @@ def _inside(face, uv):
     from OCP.gp import gp_Pnt2d
     c = IntTools_FClass2d(face, 1e-9)
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in uv], bool)
-
-
-def _longest_run(mask):
-    """Slice of the longest unbroken run of True in a 1D mask."""
-    best, start = slice(0, 0), None
-    for i, m in enumerate(list(mask) + [False]):
-        if m and start is None:
-            start = i
-        elif not m and start is not None:
-            if i - start > best.stop - best.start:
-                best = slice(start, i)
-            start = None
-    return best
 
 
 def _turns(k, ds, eps):
@@ -768,8 +1067,9 @@ def _turns_closed(k, ds, eps):
     return sorted(int(idx[t]) for t in _turns(k[idx], ds[idx[:-1]], eps) if n <= t < 2 * n)
 
 
-def _most_between_rests(k, ds, turns, eps):
-    """The most turns an open iso-curve has on any stretch between rests.
+def _turns_between_rests(k, ds, turns, eps):
+    """Return the turns on the stretch with the most, so the marker
+    lands on the ripple even when there are other bumps after a flat.
     A rest is a turn, with a turn either side, where the curve is
     straight by the measure `_turns` itself uses: its curvature there
     times the arclength to the nearer neighbouring turn is under eps (had
@@ -782,16 +1082,19 @@ def _most_between_rests(k, ds, turns, eps):
     dips as far below zero as it rises above; a wobble on a round stays
     curved), so it is cut nowhere and counted whole. Not told apart:
     bumps that each return to straight (ribs on a flat) read as form."""
-    if not turns:
-        return 0
     s = np.r_[0.0, np.cumsum(ds)][: len(k)]
-    most, run = 0, 0
-    for j, t in enumerate(turns):
-        if 0 < j < len(turns) - 1 and abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
-            most, run = max(most, run), 0
-        else:
-            run += 1
-    return max(most, run)
+    best, start = [], 0
+    for j in range(1, len(turns) - 1):
+        t = turns[j]
+        if abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
+            if j - start > len(best):
+                best = turns[start:j]
+            start = j + 1
+    return max(best, turns[start:], key=len)
+
+
+def _most_between_rests(k, ds, turns, eps):
+    return len(_turns_between_rests(k, ds, turns, eps))
 
 
 def _significant_extrema(k, ds, eps):
@@ -808,8 +1111,17 @@ def thresholds(cls="A", size=1.0, scale_g0=True):
     return t
 
 
+def _edge_failures(live, th):
+    """Apply the continuity limits to an explicit set of shared edges."""
+    bad = {"G0": [r for r in live if r["G0"] > th["G0"]], "G1": [r for r in live if r["G1"] > th["G1"]],
+           "kink": [r for r in live if r["G1"] <= th["G1"] and (r["stripeKink"] > th["kink"] or r["stripeJump"] > 1.0)]}
+    if th["G3kink"] is not None:
+        bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
+    return bad
+
+
 def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
-          faces=True, limit=8):
+          faces=True, limit=8, refine_grid=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
     "A", or "none"), "target", "size", "worst": {metric: {"value", "limit",
@@ -817,7 +1129,11 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
     "counts", "creases", "thresholds", "seconds"}. See the module docstring
     for each limit and its source. `creases`: edge indices (as
     surfacequality.edge_continuity numbers them) that are meant to be sharp;
-    edges turning more than `crease_deg` are creases too."""
+    edges turning more than `crease_deg` are creases too. If `refine_grid`
+    exceeds `grid` and the first grade passes, return the grade on the
+    finer face grid. Both grids use the same edge samples and part size.
+    A face grade requires a measurable comb in both directions on the
+    final grid. A missing direction raises ValueError."""
     t0 = time.perf_counter()
     rows, info = edge_metrics(shape, samples)
     size = info["size"]
@@ -830,12 +1146,25 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
 
     def passes(cls):
         th = thresholds(cls, size, scale_g0)
-        bad = {"G0": [r for r in live if r["G0"] > th["G0"]], "G1": [r for r in live if r["G1"] > th["G1"]],
-               "kink": [r for r in live if r["G1"] <= th["G1"] and (r["stripeKink"] > th["kink"] or r["stripeJump"] > 1.0)],
-               "wiggle": wig}
-        if th["G3kink"] is not None:
-            bad["G3kink"] = [r for r in live if r["G1"] <= th["G1"] and r["combKink"] > th["G3kink"]]
+        bad = _edge_failures(live, th)
+        bad["wiggle"] = wig
         return th, bad
+
+    if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
+        grid = refine_grid
+        fm = face_metrics(shape, grid, size, info)
+        wig = [f for f in fm if f["wiggle"]]
+
+    if faces:
+        # A diagonal sliver may contain many isolated grid hits but no
+        # stretch long enough to count even one turn. Allow refine_grid
+        # to resolve these before checking coverage.
+        measured = {m["face"]: m["combSections"] for m in fm}
+        for fi in range(len(info["faces"])):
+            missing = [d for d in ("u", "v") if not measured.get(fi, {}).get(d)]
+            if missing:
+                raise ValueError(f"No measurable {'/'.join(missing)} comb on face {fi} at grid {grid}. "
+                                 "Try a finer grid or check for a collapsed surface.")
 
     best = "none"
     for cls in _ORDER[::-1]:
@@ -844,31 +1173,35 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
     th, bad = passes(target)
     keys = {"G0": ("G0", "mm"), "G1": ("G1", "deg"), "kink": ("stripeKink", "deg"), "G3kink": ("combKink", "deg")}
 
-    def location(row, metric):
-        # The gap, tangent angle and reflection break can peak at different
-        # samples on the same edge. A stripe that ends is reported as a jump.
+    def reading(row, metric):
+        key, unit = keys[metric]
+        lim = th[metric]
+        result = {"edge": row["edge"], "faces": row["faces"]}
         if metric == "kink":
-            return row["pointJump"] if row["stripeJump"] > 1.0 else row["pointKink"]
-        return row[{"G0": "pointGap", "G1": "point", "G3kink": "pointComb"}[metric]]
+            # Report the same effect that ranked this edge, at its own
+            # peak. A stripe can end even when its angle stays at zero.
+            result.update(stripeJump=row["stripeJump"], stripeKink=row["stripeKink"])
+            if row["stripeJump"] > row["stripeKink"] / lim:
+                key, unit, lim, point = "stripeJump", "stripes", 1.0, "pointJump"
+            else:
+                point = "pointKink"
+        else:
+            point = {"G0": "pointGap", "G1": "point", "G3kink": "pointComb"}[metric]
+        return dict(result, value=row[key], limit=lim, unit=unit, point=row[point])
 
     worst, failures = {}, []
-    for m, (key, unit) in keys.items():
-        if m not in bad and m != "G3kink":
+    for m, (key, _) in keys.items():
+        if not live:
             continue
-        pool = live
-        if not pool:
-            continue
-        r = max(pool, key=lambda x: x[key])
-        lim = th[m]
-        if m == "kink":
-            r = max(pool, key=lambda x: max(x["stripeKink"] / lim, x["stripeJump"]))
-        worst[m] = {"value": r[key], "limit": lim, "unit": unit, "edge": r["edge"], "faces": r["faces"],
-                    "point": location(r, m),
-                    **({"stripeJump": r["stripeJump"]} if m == "kink" else {})}
-        for x in sorted(bad.get(m, []), key=lambda x: -(max(x[key] / lim, x["stripeJump"]) if m == "kink" else x[key]))[:limit]:
-            failures.append({"metric": m, "value": x[key], "limit": lim, "unit": unit, "edge": x["edge"],
-                             "faces": x["faces"], "point": location(x, m),
-                             **({"stripeJump": x["stripeJump"]} if m == "kink" else {})})
+
+        def severity(row):
+            if m == "kink":
+                return max(row[key] / th[m], row["stripeJump"])
+            return row[key]
+
+        worst[m] = reading(max(live, key=severity), m)
+        for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
+            failures.append(dict(reading(x, m), metric=m))
     if fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
@@ -893,43 +1226,64 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
     return out
 
 
-def check_file(path, sheet=None, **kw):
+def check_file(path, sheet=None, panel_gaps=None, **kw):
     """`check` of a STEP file (loadpath.step.read_step); `sheet`: a PNG path
-    for a zebra close-up of each failing place (worst first)."""
+    for a zebra close-up of each failing place (worst first). Optional
+    panel_gaps=(reach_mm, pitch_mm) measures separate open rims."""
     import os
     if not os.path.exists(path):
         raise FileNotFoundError(f"no such file: {path}")
     from .step import read_step
     shape = read_step(path)
     rep = check(shape, **kw)
+    if panel_gaps is not None:
+        from .panelgaps import measure
+        if len(panel_gaps) != 2:
+            raise ValueError("panel_gaps requires reach and pitch in mm")
+        rep["panelGaps"] = measure(shape, *panel_gaps, parallel_deg=rep["thresholds"]["creaseDeg"],
+                                   detail=kw.get("detail", False))
     if sheet:
         rep["sheet"] = failure_sheet(shape, rep, sheet)
     return rep
 
 
 def failure_sheet(shape, rep, path, limit=12, stripes=16):
-    """Zebra close-ups of the places `check` failed (edges, worst metric
-    first), each framed on its edge and titled with the number that failed.
-    Returns the path, or None when nothing failed at an edge."""
+    """One zebra close-up per failing edge or face, in report order.
+    Centre on the reported peak or comb turn. Return None for no views."""
     from . import surfacequality as Q
     from .surfacing import mesh as _mesh
-    rows, _ = edge_metrics(shape, 12)
-    by = {r["edge"]: r for r in rows}
+    if not rep["failures"] or limit <= 0:
+        return None
+    faces, edges, _ = _topology(shape)
+    by = {idx: edge for idx, edge, *_ in edges}
+    m = _mesh(shape, 0.01, 0.05)
     seen, items, titles = set(), [], []
     for f in rep["failures"]:
-        r = by.get(f.get("edge"))
-        if r is None or f["edge"] in seen:
-            continue
-        seen.add(f["edge"])
-        span = float(np.ptp(r["points"], axis=0).max())
-        items.append({"centre": r["centre"], "normal": r["normal"], "radius": max(span, 0.01 * rep["size"])})
-        titles.append(f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]}): {f['metric']} "
-                      f"{f['value']:.3g} {f['unit']} > {f['limit']:.3g}")
+        if f["metric"] == "wiggle":
+            feature = faces[f["face"]]
+            where = f"face {f['face']} ({'closed' if f['closed'] else 'open'} section)"
+        else:
+            if f["edge"] in seen:
+                continue
+            seen.add(f["edge"])
+            feature = by[f["edge"]]
+            where = f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})"
+        # A stripe may disappear without bending. In that case check()
+        # locates the jump and the angular kink can be below its limit.
+        if f["unit"] == "stripes":
+            why = f"stripe jump {f['stripeJump']:.3g} > 1 pitch"
+        else:
+            why = f"{f['metric']} {f['value']:.3g} {f['unit']} > {f['limit']:.3g}"
+        items.append({"centre": f["point"], "radius": max(part_size(feature) / 2, 0.01 * rep["size"])})
+        titles.append(f"{where}\n{why}")
         if len(items) >= limit:
             break
-    if not items:
-        return None
-    Q._closeups(_mesh(shape, 0.01, 0.05), items, titles, path, stripes, 520)
+    # A mean normal can cancel around a closed edge. Use the local
+    # tessellation for camera orientation only, never to grade the join.
+    _, _, triangles = m.nearest.on_surface([j["centre"] for j in items])
+    for item, normal in zip(items, m.face_normals[triangles]):
+        item["normal"] = normal.tolist()
+    Q._closeups(m, items, titles, path, stripes, 520)
     return path
 
 

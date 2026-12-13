@@ -29,6 +29,224 @@ def _occt(*faces):
     return Q.edge_continuity(S.sew([f.face() if isinstance(f, S.Surface) else f for f in faces], 1e-3))[1]
 
 
+def _half_cylinder(z0, z1):
+    """Two exact rational quadrants. The first gets only 1/8 of the parameter range."""
+    ring = 5.0 * np.array([(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0)])
+    w = np.array([1, math.sqrt(0.5), 1, math.sqrt(0.5), 1])
+    P = np.empty((6, 5, 3))
+    P[:, :, :2] = ring
+    P[:, :, 2] = np.linspace(z0, z1, 6)[:, None]
+    return S.Surface(P, 3, 2, weights=np.tile(w, (6, 1)),
+                     uknots=[0] * 4 + [0.4] * 2 + [1] * 4, vknots=[0] * 3 + [0.125] * 2 + [1] * 3)
+
+
+def test_project_to_a_short_span_next_to_a_repeated_knot():
+    a = _half_cylinder(0, 10)
+    b = S.Surface(a.poles, 3, 2, uknots=a.uknots, vknots=np.where(a.vknots == 0.125, 0.001, a.vknots),
+                  weights=a.weights)
+    P = b(0, np.linspace(0, 0.001, 77))[0]
+    t = E._SurfRef(b, "u0").project(P)
+    assert np.max(np.abs(P - b(0, t)[0])) < 1e-12
+
+
+def test_match_flags_an_opened_cylindrical_seam_even_when_g0_is_met():
+    a, b = [S.revolve(S.Curve([(r, 0, 0), (r, 0, 10)], degree=1)) for r in (5, 5.1)]
+    r = E.match(a, "u1", b, "u0", "G0", verify=False)
+    assert r["after"]["G0"] < 1e-9 and not r["ok"] and r["openedSeams"] == ["u"]
+
+
+def test_match_preserves_rational_arc_and_nonuniform_knots():
+    a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
+    P = a.poles.copy()
+    P[-2, :, :2] *= 1.04
+    r = E.match(a.with_poles(P), "u1", b, None, "G2")
+    assert r["before"]["G1"] > 5 and r["ok"], r["after"]
+    fixed = r["surface"]
+    assert np.array_equal(a.uknots, fixed.uknots) and np.array_equal(a.vknots, fixed.vknots)
+    assert np.array_equal(a.weights, fixed.weights) and np.array_equal(a.poles[:-3], fixed.poles[:-3])
+    seam = fixed(1, np.linspace(0, 1, 67))[0]
+    assert np.max(np.abs(np.linalg.norm(seam[:, :2], axis=1) - 5)) < 1e-9
+    assert r["occt"]["after"]["G2"] <= r["tol"]["g2"]
+
+
+def test_c3_matches_all_jets_at_a_four_way_corner_and_preserves_the_far_rim():
+    # Each adjoining strip has its own span layout. Cross-derivatives
+    # must agree as functions along the join, even between knot lines.
+    g = S._greville(9, 3)
+    rng = np.random.default_rng(4)
+
+    def panel(i, j):
+        x, y = np.meshgrid(g + i, g + j, indexing="ij")
+        z = .1 * x * y + rng.normal(0, .0003, x.shape)
+        return S.Surface(np.stack([x, y, z], -1)).insert_knots(u=.25 if i else .75, v=.25 if j else .75)
+
+    grid = [[panel(i, j) for j in range(2)] for i in range(2)]
+    result = E.match_all(grid, "C3")
+    assert result["ok"] and result["joinCheck"]["counts"]["graded"] == 4
+    new = result["surfaces"]
+    assert np.array_equal(new[0][0].poles[:-4, :-4], grid[0][0].poles[:-4, :-4])
+    t = np.linspace(0, 1, 57)
+    for i in (0, 1):
+        for du, dv in np.ndindex(4, 4):
+            if du + dv <= 3:
+                np.testing.assert_allclose(new[0][i].derivative(1, t, du, dv),
+                                           new[1][i].derivative(0, t, du, dv), atol=1e-8)
+                np.testing.assert_allclose(new[i][0].derivative(t, 1, du, dv),
+                                           new[i][1].derivative(t, 0, du, dv), atol=1e-8)
+    assert E.match_all(new, "C3")["moved"]["max"] < 1e-12
+
+
+def test_c3_requires_compatible_parameterizations():
+    a, b = _plane(-10, 0), _plane(0, 10)
+    for other, why in [(b.insert_knots(v=.4), "knot vectors"),
+                       (b.with_poles(b.poles[:, ::-1]), "directions"),
+                       (S.Surface(b.poles, weights=np.ones((4, 4))), "polynomial")]:
+        with np.testing.assert_raises_regex(ValueError, why):
+            E.match_all([[a], [other]], "C3")
+
+
+def test_c3_preserves_unequal_panel_splits_and_refuses_a_fold_from_unit_steps():
+    # Unit steps make a 78.125 mm strip match its 921.875 mm neighbour.
+    # The edge is C3 and the sewn B-rep valid even as the strip turns back.
+    u, v = np.meshgrid(np.linspace(0, 1, 65), np.linspace(0, 1, 9), indexing="ij")
+    X = np.stack((1000*u, 500*v, 0*u), axis=-1)
+    _, grid = S.fit_panel_grid(X, .1, u_seams=[5], poles=(6, 6))
+    with np.testing.assert_raises_regex(ValueError, "reverses or collapses"):
+        E.match_all(grid, "C3")
+    result = E.match_all(grid, "C3", c3_widths=([5, 59], [1]))
+    assert result["ok"] and result["moved"]["max"] < 1e-10
+    for widths in (([1], [1]), ([5, 0], [1]), ([5, 59], [np.nan])):
+        with np.testing.assert_raises_regex(ValueError, "c3_widths"):
+            E.match_all(grid, "C3", c3_widths=widths)
+
+
+def test_c3_matches_global_derivatives_of_unequal_patches():
+    # The axes are swapped from the unequal panel split above. The
+    # mismatched height requires a real correction across this v seam.
+    a, b = _plane(-3, 0), _plane(0, 7, tilt_deg=2)
+    grid = [[S.Surface(p.poles.transpose(1, 0, 2)) for p in (a, b)]]
+    result = E.match_all(grid, "C3", c3_widths=([1], [3, 7]))
+    assert result["ok"] and result["moved"]["max"] > 0
+    left, right = result["surfaces"][0]
+    t = np.linspace(0, 1, 17)
+    for k in range(4):
+        np.testing.assert_allclose(left.derivative(t, 1, dv=k) / 3**k,
+                                   right.derivative(t, 0, dv=k) / 7**k, atol=1e-10)
+
+
+def test_c3_unequal_strips_preserve_planes_in_both_directions():
+    def plane(x, y, width, height):
+        u, v = np.meshgrid(x + width * S._greville(9, 3), y + height * S._greville(8, 3), indexing="ij")
+        return S.Surface(np.stack([u, v, np.zeros_like(u)], -1))
+
+    grid = [[plane(x, y, w, h) for y, h in ((0, 30), (30, 40))] for x, w in ((-100, 100), (0, 5))]
+    # The common seam is smooth even when an equal-step projection
+    # folds the shorter strip back on itself, away from the seam.
+    with np.testing.assert_raises_regex(ValueError, "reverses or collapses"):
+        E.match_all(grid, "C3")
+    for spans in ("auto", ([100, 5], [30, 40])):
+        r = E.match_all(grid, "C3", c3_widths=spans)
+        assert r["ok"] and r["moved"]["max"] < 1e-10
+        for widths, ratio in zip(r["c3Widths"], (5/100, 40/30)):
+            assert abs(widths[1] / widths[0] - ratio) < 1e-12
+    for spans in ("guess", ([1], [1, 1]), ([1, 0], [1, 1]), ([1, 1], [1, np.nan])):
+        with np.testing.assert_raises_regex(ValueError, "c3_widths"):
+            E.match_all(grid, "C3", c3_widths=spans)
+
+
+def test_c3_recovers_unequal_quintic_chart_from_curved_seams():
+    u, v = np.meshgrid(np.linspace(0, 1, 33), np.linspace(0, 1, 33), indexing="ij")
+    points = np.stack([100*u, 80*v, 12*u*u + 7*u*v - 3*v*v + 4*u**3], axis=-1)
+    _, grid = S.fit_panel_grid(points, .01, u_seams=[12], v_seams=[18])
+    r = E.match_all(grid, "C3", c3_widths="auto")
+    assert r["ok"] and r["moved"]["max"] < 1e-10
+    np.testing.assert_allclose(r["c3Widths"], [[12/20, 1], [1, 14/18]], atol=1e-11)
+
+
+def test_c3_bounds_the_entire_edit_from_the_unelevated_inputs():
+    a, b = _plane(-10, 0), _plane(0, 10)
+    p = b.poles.copy()
+    p[-1, :, 2] = .05
+    b = b.with_poles(p)
+    grid = [[a], [b]]
+    loose = E.match_all(grid, "C3", max_move=.01)
+    assert loose["elevations"] == 0 and loose["moved"]["max"] > .001
+    r = E.match_all(grid, "C3", max_move=.001)
+    assert r["ok"] and r["elevations"] == 2
+    assert r["moved"]["max"] <= r["moved"]["max_pole"] <= .001
+    for old, (s,) in zip((a, b), r["surfaces"]):
+        assert (old.udeg, old.vdeg) == (3, 3)
+        assert (s.udeg, s.vdeg) == (5, 3)  # no join across v
+        d = np.linalg.norm(s.grid(301, 21)[2] - old.grid(301, 21)[2], axis=2)
+        assert d.max() <= r["moved"]["max_pole"]
+    with np.testing.assert_raises_regex(ValueError, "cannot certify"):
+        E.match_all(grid, "C3", max_move=.001, max_poles=5)
+    for limit in (0, np.nan, np.inf, -.01):
+        with np.testing.assert_raises_regex(ValueError, "max_move"):
+            E.match_all(grid, "C3", max_move=limit)
+    with np.testing.assert_raises_regex(ValueError, "max_move"):
+        E.match_all(grid, "G2", max_move=.001)
+
+
+def test_c3_refines_only_across_a_join_to_meet_a_submicron_bound():
+    # A cubic lift opens the third derivative at v=0 without disturbing
+    # position, normal or curvature. Keep nonuniform knots along the seam.
+    a, b = [S.Surface(s.poles.transpose(1, 0, 2)).insert_knots(u=.125)
+            for s in (_plane(-10, 0), _plane(0, 10))]
+    p = b.poles.copy()
+    p[:, -1, 2] = .05
+    grid = [[a, b.with_poles(p)]]
+    for rounds, poles in ((0, 48), (1, 48), (2, 8)):
+        with np.testing.assert_raises_regex(ValueError, "cannot certify"):
+            E.match_all(grid, "C3", max_move=.0001, c3_refine=rounds, max_poles=poles)
+
+    r = E.match_all(grid, "C3", max_move=.0001, c3_refine=3, max_poles=9)
+    assert r["ok"] and r["elevations"] == r["refined"] == 2
+    assert r["moved"]["max"] <= r["moved"]["max_pole"] <= .0001
+    for old, new in zip(grid[0], r["surfaces"][0]):
+        assert (old.vdeg, old.poles.shape[1]) == (3, 4)
+        assert (new.udeg, new.vdeg) == (3, 5)
+        np.testing.assert_array_equal(new.uknots, old.uknots)
+        np.testing.assert_array_equal(new.vknots[6:-6], [.25, .5, .75])
+        d = np.linalg.norm(new.grid(31, 301)[2] - old.grid(31, 301)[2], axis=2)
+        assert d.max() <= r["moved"]["max_pole"]
+
+    for invalid in (-1, 1.5, True, "1"):
+        with np.testing.assert_raises_regex(ValueError, "c3_refine"):
+            E.match_all(grid, "C3", max_move=.01, c3_refine=invalid)
+    for mode in ("C3", "G2"):
+        with np.testing.assert_raises_regex(ValueError, "c3_refine"):
+            E.match_all(grid, mode, c3_refine=1)
+
+
+def test_c3_refines_a_four_way_corner_without_losing_alignment():
+    def panel(i, j):
+        x, y = np.meshgrid(np.linspace(i - 1, i, 4), np.linspace(j - 1, j, 4), indexing="ij")
+        z = np.zeros_like(x)
+        z[-1, :] += .05 * i
+        z[:, -1] += .05 * j
+        return S.Surface(np.stack([10*x, 10*y, z], axis=-1))
+
+    grid = [[panel(i, j) for j in range(2)] for i in range(2)]
+    r = E.match_all(grid, "C3", max_move=.0001, c3_refine=2)
+    assert r["ok"] and r["refined"] == 2 and r["joinCheck"]["counts"]["graded"] == 4
+    assert r["moved"]["max_pole"] <= .0001
+
+
+def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
+    a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
+    # Put the shared arc on v1/v0 and reverse its direction on b.
+    a = S.Surface(a.poles.transpose(1, 0, 2), 2, 3, uknots=a.vknots, vknots=a.uknots, weights=a.weights.T)
+    P = b.poles[:, ::-1].transpose(1, 0, 2).copy()
+    P[:, 1, :2] *= 1.04
+    b = S.Surface(P, 2, 3, uknots=1 - b.vknots[::-1], vknots=b.uknots, weights=b.weights.T[::-1])
+    r = E.match_all([[a, b]], "G1")
+    assert r["before"]["worst"]["G1"] > 5 and r["ok"], r["after"]
+    x, y = r["surfaces"][0]
+    assert np.array_equal(a.weights, x.weights) and np.array_equal(b.uknots, y.uknots)
+    assert _occt(x, y)["worstG1"] <= r["tol"]["g1"]
+
+
 def test_tolerances_are_the_ones_joins_grades_with():
     t = E.default_tolerances()
     assert t["g1"] == 0.5 and t["g2"] == 0.002 and t["g0"] == 1e-3
@@ -185,6 +403,92 @@ def test_match_with_the_other_sides_held_is_not_singular():
     assert np.array_equal(r["surface"].poles[:, 0], a.poles[:, 0]) and np.array_equal(r["surface"].poles[:, -1], a.poles[:, -1])
     r = E.match(a, "u0", b, "u1", "G1", hold={"u1": "G2"})            # the far side only: feasible
     assert r["ok"] and r["after"]["G1"] < 1e-6 and np.array_equal(r["surface"].poles[4:], a.poles[4:])
+
+
+def test_nonuniform_nurbs_move_and_fair_keep_the_basis_and_hold_edges():
+    # Exact quarter cylinder. Its axial spans are graded, with a double
+    # interior knot. Measure on OpenCascade's surface independently.
+    knots = [0] * 4 + [0.1, 0.18, 0.18, 0.65] + [1] * 4
+    z = [20 * np.mean(knots[j + 1:j + 4]) for j in range(8)]
+    P = np.array([[[x, y, a] for a in z] for x, y in [(10, 0), (10, 10), (0, 10)]])
+    w = np.outer([1, np.sqrt(0.5), 1], np.ones(len(z)))
+    s = S.Surface(P, 2, 3, vknots=knots, weights=w)
+    assert E.curvature_variation(s)["max"] < 1e-10
+
+    def point(sf, uv):
+        return np.array(sf.geom.Value(*uv).Coord())
+
+    uv, pin = (0.32, 0.36), (0.6, 0.76)
+    where = point(s, uv)
+    target = where + [0.1, -0.02, 0.05]
+    m = E.move(s, [(where, target)], hold="G0", keep=[pin])
+    assert m["ok"] and np.linalg.norm(point(m["surface"], uv) - target) < 1e-9
+    assert np.linalg.norm(point(m["surface"], pin) - point(s, pin)) < 1e-9
+
+    # One pole is inside this region, at v = (0.1 + 0.18 + 0.18) / 3.
+    P = P.copy()
+    P[1, 3, 0] += 0.1
+    noisy = s.with_poles(P)
+    f = E.fair(noisy, max_move=0.05, hold_edges="G0", region=(0.4, 0.6, 0.14, 0.16))
+    assert f["ok"] and f["after"]["energy"] < f["before"]["energy"]
+    delta = np.linalg.norm(f["surface"].poles - P, axis=2)
+    assert np.count_nonzero(delta) == 1 and 0 < delta[1, 3] <= 0.05 + 1e-12
+    for r in (m, f):
+        out = r["surface"]
+        assert np.array_equal(out.weights, w) and np.array_equal(out.vknots, knots)
+        assert np.array_equal(out.poles[[0, -1]], s.poles[[0, -1]])
+        assert np.array_equal(out.poles[:, [0, -1]], s.poles[:, [0, -1]])
+
+
+def test_curvature_variation_of_a_rational_sphere_octant():
+    w = np.array([1, np.sqrt(0.5), 1])
+    P = np.array([[[x, y, 0], [x, y, 10], [0, 0, 10]] for x, y in [(10, 0), (10, 10), (0, 10)]])
+    s = S.Surface(P, 2, 2, weights=np.outer(w, w))
+    rep = E.curvature_variation(s, n=(21, 23))
+    assert rep["max"] < 1e-10 and np.isfinite(rep["isophote_bend"]), rep
+
+
+def test_zero_jerk_bilinear_patch_edits():
+    s = S.Surface([[[0, 0, 0], [0, 1, 0]], [[1, 0, 0], [1, 1, 0]]], 1, 1)
+    f = E.fair(s, 0.01, hold_edges=None)
+    assert f["ok"] and f["moved"]["max"] == 0
+    m = E.move(s, [((0.5, 0.5), (0.5, 0.5, 0.1))], hold=None, energy="jerk")
+    assert m["ok"] and m["miss"] < 1e-9
+    locked = E.move(s, [((0.5, 0.5), (0.5, 0.5, 0.1))])
+    assert not locked["ok"] and np.array_equal(s.poles, locked["surface"].poles)
+
+
+def test_locate_on_a_plane_with_nonuniform_speed():
+    # x(u) = 100u / (1 + 99u). The nearest starting grid point has
+    # negative second derivative of squared distance along u.
+    s = S.Surface([[[0, 0, 0], [0, 1, 0]], [[1, 0, 0], [1, 1, 0]]],
+                  1, 1, weights=[[1, 1], [100, 100]])
+    assert np.linalg.norm(np.array(E.locate(s, [1 / 1.99, 0.5, 0])) - [0.01, 0.5]) < 1e-12
+
+
+def test_opening_a_clamped_revolution_seam_is_reported():
+    s = S.revolve(S.Curve([(10, 0, 0), (10, 0, 20)], 1))
+    targets = [((0.08, 0.41), s(0.08, 0.41)[0, 0] + [0.01, 0, 0.1])]
+    # With only two axial poles even G0 freezes the entire control net.
+    locked = E.move(s, targets, hold="G0")
+    assert not locked["ok"] and locked["miss"] > 0.1 and not locked["openedSeams"]
+    one_side = {"u0": "G0"}
+    m = E.move(s, targets, hold=one_side)
+    assert m["miss"] < 1e-9 and m["surface"].fit["openedSeams"] == ["u"]
+    for r in (m, E.fair(s, max_move=0.05, hold_edges=one_side)):
+        assert not r["ok"] and r["openedSeams"] == ["u"] and not r["surface"].geom.IsUClosed()
+
+
+def test_fair_resolves_a_short_stiff_span_and_reports_nonnegative_energy():
+    knots = [0] * 4 + [0.001, 0.35, 0.55, 0.7] + [1] * 4
+    x = [10 * np.mean(knots[i + 1:i + 4]) for i in range(8)]
+    X, Y = np.meshgrid(x, x, indexing="ij")
+    Z = np.zeros_like(X)
+    Z[1, 3] = 0.04
+    s = S.Surface(np.stack([X, Y, Z], -1), uknots=knots, vknots=knots)
+    f = E.fair(s, 0.04, hold_edges="G0")
+    assert f["ok"] and 0 <= f["after"]["energy"] < f["before"]["energy"]
+    assert abs(f["surface"].poles[1, 3, 2]) < 1e-8
 
 
 if __name__ == "__main__":

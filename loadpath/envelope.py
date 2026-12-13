@@ -24,7 +24,8 @@ ball's own surface to the grid's distance transform across a gap; and
 Checked against (tests/test_envelope.py): a sphere shell with a round
 window comes back a closed sphere to within the stated error, with the
 probe found just over the window's leak radius; a closed box is returned
-as it is, at the smallest probe.
+as it is, at the smallest probe. A double sheet with a back face half
+a pitch inside still follows the front sheet.
 
 One skin of genus 0 is more than closing a mesh needs, and the ball that
 makes it fills a handle and webs a figure's arms to its body. `seal` (and
@@ -169,11 +170,19 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
     scan's answer upward are tried on the fine grid (cropped to the ball's reach): the first closed
     there is the probe, so a result differs from a scan of the whole ladder on the fine grid only by
     the fine grid's own rung-to-rung resolution (the rung below the fine answer is not rerun)."""
+    import trimesh
+
     V = np.asarray(vertices, float)
     ext = float(np.ptp(V, axis=0).max())
     pitch = float(pitch) if pitch else ext / 300.0
+    src = trimesh.Trimesh(V, np.asarray(faces), process=False)
+    return _envelope(src, _samples(V, faces, pitch / 3.0), pitch, probe, progress)
+
+
+def _envelope(src, P, pitch, probe=None, progress=None):
+    """One probe or a ladder. All probes in a seal share the same source
+    samples and the closest-triangle grid cached on the source mesh."""
     ladder = [float(probe) / pitch] if probe else list(LADDER)
-    P = _samples(V, faces, pitch / 3.0)
     lo0 = P.min(0) - 0.37 * pitch               # no grid node on a flat of the form (generated._field)
     order = list(range(len(ladder)))
     if len(ladder) > 1 and np.prod(np.ptp(P, axis=0) / pitch + 2.0 * (max(ladder) + 3.0)) > COARSE_ABOVE:
@@ -198,14 +207,16 @@ def outer_envelope(vertices, faces, pitch=None, probe=None, progress=None):
         if shells == 1 and euler == 2:
             break
     r, inside, _, dc, g, topo = got
-    F, buried = _project_ball(V, faces, r, g, dc, topo, _grid_field(inside, pitch))
+    F, buried = _project_ball(src, r, g, dc, topo, _grid_field(inside, pitch))
     rep = dict(probe=r * pitch, pitch=pitch, tried=tried, closed=bool(got[2] == (True, 2)), buried=buried)
     return F, g.lo, pitch, rep
 
 
-def _project_ball(V, faces, r, g, dc, topo, F):
+def _project_ball(src, r, g, dc, topo, F):
     """Refine a ball's grid field against the triangles, preserving the ball's topology."""
     from scipy import ndimage
+
+    from . import subd
 
     pitch, lo = g.pitch, g.lo
     # On the source where the skin lies on it: the exact distance. The two transforms place the skin to a
@@ -217,9 +228,6 @@ def _project_ball(V, faces, r, g, dc, topo, F):
     # (a node's source within 3 pitches is within 3.2 of a sample (the samples are a third of a pitch apart), and its node distance g.D within sqrt(3)/2 of that)
     near = np.argwhere((np.abs(F) < 4.0 * pitch) & (g.D < 3.2 + 0.87))
     X = near * pitch + lo
-    import trimesh
-    from . import subd
-    src = trimesh.Trimesh(V, np.asarray(faces), process=False)
     q = subd._closest(src, X, 2.0 * pitch)[0]                    # the triangles themselves, not their samples
     d = np.linalg.norm(X - q, axis=1)
     use = (d < 3.0 * pitch) & (d > 1e-9 * pitch)
@@ -228,32 +236,64 @@ def _project_ball(V, faces, r, g, dc, topo, F):
     side = [ndimage.map_coordinates(Gd, ((q + sg * 3.0 * pitch * nrm - lo) / pitch).T, order=1, mode="nearest") < -1.0
             for sg in (1.0, -1.0)]
     val = np.where(side[0], d, -d)
-    f = F[near[:, 0], near[:, 1], near[:, 2]]
     # A node changes side only where that is safe. The transforms place the skin to a node, so beside a
     # sheet the ball touches from one side only the nodes' true sides are the sheet's (outside on the side
     # the ball is), and taking them makes the skin the sheet itself, exact. Within two nodes of anything
     # else (a fin touched from both sides, a buried sheet, the edge of a bridge) no node changes side: there
     # the skin keeps the transforms' topology and is within half a pitch. If the changes cost the skin its
     # topology after all, none is made.
-    one = side[0] ^ side[1]
-    other = np.zeros(F.shape, bool)
-    other[near[~one, 0], near[~one, 1], near[~one, 2]] = True
-    other = ndimage.maximum_filter(other, size=5)
+    f = F[near[:, 0], near[:, 1], near[:, 2]]
+    # A node just under a thin panel can be nearer its back than its front, or even between them.
+    # Look again one pitch outward from q, on the side the ball reaches. For a single sheet q is
+    # still nearest and the distance is one pitch. For locally parallel sheets the shortfall is
+    # their separation: subtract it from the signed distance to the back to get that to the front.
+    # Only the nodes within a grid edge of the sheet can move a crossing on that edge.
+    rim = (side[0] ^ side[1]) & (d < pitch)
+    off = q[rim] + np.where(side[0][rim], pitch, -pitch)[:, None] * nrm[rim]
+    front = subd._closest(src, off, 2.0 * pitch)[0]
+    val[rim] += np.linalg.norm(off - front, axis=1) - pitch
     agree = np.sign(val) == np.sign(f)
-    free = one & ~other[near[:, 0], near[:, 1], near[:, 2]]
-    keep_ = (side[0] | side[1]) & agree
     F0 = F
-    on = free | keep_
-    F = F0.copy()
-    F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
-    if _topology(F < 0) != topo:
-        on = on & ~_unsafe(F0, F, near, on & ~agree)
+
+    def project(guard, one, keep_):
+        other = np.zeros(F0.shape, bool)
+        other[near[guard, 0], near[guard, 1], near[guard, 2]] = True
+        other = ndimage.maximum_filter(other, size=5)
+        on = (one & ~other[near[:, 0], near[:, 1], near[:, 2]]) | keep_
         F = F0.copy()
         F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
-        if _topology(F < 0) != topo:                                    # patches that only break it together
-            on = keep_
+        if _topology(F < 0) != topo:
+            on = on & ~_unsafe(F0, F, near, on & ~agree)
             F = F0.copy()
             F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
+            if _topology(F < 0) != topo:                                # patches that only break it together
+                on = keep_
+                F = F0.copy()
+                F[near[on, 0], near[on, 1], near[on, 2]] = val[on]
+        return F, on
+
+    two = side[0] ^ side[1]
+    keep_ = (side[0] | side[1]) & agree
+    # A sheet buried just under the skin (a panel's own back face a millimetre or two behind its front, a
+    # coincident inner shell) reads inside from both sides at nodes already inside: nothing changes side
+    # there, so it need not make the sheet in front ambiguous. Guarding round it froze the front sheet to
+    # the transforms' staircase wherever a panel is thinner than two nodes (measured on a car body's
+    # panels). A node whose nearest source lies where the ball cannot reach (`deep`: the ball's skin is laid
+    # half a pitch past its centres' reach, and a node places it to half a diagonal) is that buried sheet's
+    # and keeps its side, since read three pitches off a back face the side past the front sheet looks
+    # outside. Where the back face is too close to tell by that and the skin as marched changes its Euler
+    # number (a void opened between the two), the guard stands as before.
+    deep = ndimage.map_coordinates(Gd, ((q - lo) / pitch).T, order=1, mode="nearest") > 0.5 + 0.5 * np.sqrt(3.0)
+    buried = ~side[0] & ~side[1] & (f < 0)
+    F, on = project(~two & ~buried, two & ~deep, keep_ & ~deep)
+    if buried.any():
+        ins = F < 0
+        keep, _ = _largest(ins)                          # a node the changes left alone outside the skin: as it was
+        void = _outer(keep) & ~keep                      # and pockets they opened under it
+        back = (ins & ~keep) | void
+        F[back] = F0[back]
+        if _euler(F) != _euler(F0):
+            F, on = project(~two, two, keep_)
     # no node on the skin itself: a zero at a node marches to a pinched vertex
     tiny = np.abs(F) < 1e-3 * pitch
     F[tiny] = np.where(F0[tiny] < 0, -1e-3, 1e-3) * pitch
@@ -458,7 +498,8 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
     Fc = np.where((vol[lab] < 0)[:, None], Fa[:, ::-1], Fa)[isc]
     P = _samples(V, Fa, pitch / 3.0)
     lo0 = P.min(0) - 0.37 * pitch
-    X = np.asarray(trimesh.sample.sample_surface(trimesh.Trimesh(V, Fa, process=False), int(n), seed=0)[0], float)
+    src = trimesh.Trimesh(V, Fa, process=False)
+    X = np.asarray(trimesh.sample.sample_surface(src, int(n), seed=0)[0], float)
     unions = {}
 
     def union(c):
@@ -471,7 +512,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
                 keep, drop = _largest(ins)          # one skin: a part that touches no other is left out, and counts as lost
                 if F is not None:
                     F[ins & ~keep] = np.abs(F[ins & ~keep])
-                unions[c] = (g, keep, F, drop)
+                # Closed trim can be thinner than the grid, as on the
+                # Porsche GLB. With no inside node there is no zero set
+                # to march or field to merge into the sheet probes.
+                if keep.any():
+                    unions[c] = (g, keep, F, drop)
         return unions[c]
 
     last_ball = None
@@ -527,11 +572,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
             F, lo = u[2].copy(), u[0].lo
         elif last_ball is not None and last_ball[0] == r:
             lo = last_ball[1].lo
-            F, _ = _project_ball(V, Fa, *last_ball)
+            F, _ = _project_ball(src, *last_ball)
             last_ball = None
         else:
             last_ball = None
-            F, lo = outer_envelope(V, Fa, pitch, r * pitch)[:2]
+            F, lo = _envelope(src, P, pitch, r * pitch)[:2]
             if u is not None:
                 gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
                 F = np.minimum(F, _embed(u[2], u[0].lo, gg, float(np.abs(u[2]).max())))
@@ -564,15 +609,15 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
 
     if probe is not None:
         ladder = []
-        if float(probe) <= 0 and not isc.any():
-            raise ValueError("seal: probe 0 is the union of the closed parts, and this mesh has none (libigl missing, or all sheets)")
+        if float(probe) <= 0 and union(1) is None:
+            raise ValueError("seal: probe 0 is the union of the closed parts, and none enclose a grid node (libigl missing, sheets or sub-grid parts)")
         c = cheap(max(float(probe), 0.0) / pitch)
         if c["euler"] is None:
             raise ValueError(f"seal: nothing is enclosed at a probe of {float(probe):g} mm")
         tried.append(c)
     else:
         ladder = list(LADDER)
-        if isc.any():
+        if union(1) is not None:
             fine(0.0)
     best = lambda: max((c["euler"] for c in tried if c["kept"]), default=None)
     todo = list(range(len(ladder)))
@@ -606,6 +651,13 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         if limit is not None and b is not None and not c["kept"]:
             break                           # past a probe that kept the source a larger ball only fills more of it
     cands = [c for c in tried if c["euler"] is not None]
+    if not cands and probe is None and hint:
+        # A coarse scan may reject every ball on distance alone. Keep
+        # the best measured fine skin for the shape gate's diagnosis.
+        i = min(hint, key=lambda i: hint[i]["lostP99"])
+        candidate = fine(ladder[i])
+        if candidate["euler"] is not None:
+            cands.append(candidate)
     if not cands:
         raise ValueError("seal: nothing is enclosed at any probe on the ladder (the input has a gap wider than the largest "
                          f"ball, {max(ladder) * pitch:.1f} mm)")
@@ -624,7 +676,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         # is, so a caller that fits the skin regardless gets the skin it got before), for the caller to refuse
         if probe is None:
             last_ball = None
-            F0, l0, _, rep0 = outer_envelope(V, Fa, pitch)
+            F0, l0, _, rep0 = _envelope(src, P, pitch)
             r0 = rep0["probe"] / pitch
             if not any(abs(c["r"] - r0) < 1e-9 for c in cands):
                 c = dict(probe=r0 * pitch, r=r0, kept=False)

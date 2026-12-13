@@ -4,13 +4,14 @@ what `loadpath freeform`, `loadpath joins` and the MCP tools of the same
 names run. The work is surfacing.py's (docs/FREEFORM.md); this is the way in
 for an agent that writes JSON, not Python.
 
-A document names its surfaces (a loft through sections, a patch through a
-grid of points, a flat) and then lists steps, each the thing a surfacing
+A document names its surfaces (a loft, a grid fit, a flat, a NURBS patch
+or a revolution) and then lists steps, each the thing a surfacing
 artist does by hand: cut an opening, fillet two crossing surfaces, blend
 across a gap, cap an open edge, pull a surface by a handle. Edges are never
 numbered: an open edge is named by a point near it. Every join made is
 measured (gap mm, tangent degrees, curvature 1/mm) and the result is read
-back as a whole by `surfacequality.joins`.
+back as a whole by `surfacequality.joins`. The exact construction path is
+checked against circular sections on a STEP round trip.
 """
 import json
 import os
@@ -47,6 +48,34 @@ def _loop(d, n=96):
 
 def _surface(d):
     from . import surfacing as S
+    if sum(k in d for k in ("loft", "points", "flat", "nurbs", "revolve")) != 1:
+        raise ValueError("choose one surface type from loft, points, flat, nurbs or revolve")
+    if "maxDeviation" in d and ("rmsTolerance" not in d or d.get("energy", "jerk") != "jerk"):
+        raise ValueError("maxDeviation needs rmsTolerance and jerk energy on a points grid")
+    if "rmsTolerance" in d and ("points" not in d or "fair" in d or "tolerance" in d):
+        raise ValueError("rmsTolerance requires a points grid and cannot be combined with fair or tolerance")
+    for key in ("tolerance", "degree", "energy"):
+        if key in d and "points" not in d:
+            raise ValueError(f"{key} applies only to a grid of points")
+    if "nurbs" in d or "revolve" in d:
+        if any(k in d for k in ("poles", "fair", "closed")):
+            raise ValueError("exact surfaces take their controls inside nurbs or revolve.profile, without fit settings")
+    if "nurbs" in d:
+        n = d["nurbs"]
+        return S.Surface(n["poles"], n.get("udeg", 3), n.get("vdeg", 3),
+                         uknots=n.get("uknots"), vknots=n.get("vknots"), weights=n.get("weights"))
+    if "revolve" in d:
+        r = d["revolve"]
+        p = r["profile"]
+        if "poles" in p:
+            if "centre" in p or "radii" in p:
+                raise ValueError("revolve.profile needs either a pole list or an arc")
+            profile = S.Curve(p["poles"], p.get("degree", 3), knots=p.get("knots"), weights=p.get("weights"))
+        else:
+            # The default meridian is in the xz plane for rotation about z.
+            profile = S.arc(p["centre"], p["radii"], y=p.get("y", [0, 0, 1]),
+                            **{k: p[k] for k in ("x", "start", "angle") if k in p})
+        return S.revolve(profile, **{k: r[k] for k in ("origin", "axis", "angle") if k in r})
     if "loft" in d:
         secs = [_loop(s) for s in d["loft"]]
         closed = bool(d.get("closed", True))
@@ -57,7 +86,13 @@ def _surface(d):
         if P.ndim != 3 or P.shape[2] != 3:
             raise ValueError("a patch's points are a grid: rows of [x, y, z] points, every row as long")
         poles = tuple(d.get("poles", (min(P.shape[0], 12), min(P.shape[1], 12))))
-        return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)))
+        rms = d.get("rmsTolerance")
+        energy = d.get("energy", "jerk" if rms is not None else "bending")
+        degree = int(d.get("degree", 3))
+        if rms is not None and energy == "jerk":
+            return S.fit_panel(P, float(rms), poles, degree=degree, max_deviation=d.get("maxDeviation"))
+        return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)), degree=degree,
+                             energy=energy, tolerance=d.get("tolerance"), rms_tolerance=rms)
     if "flat" in d:
         f = d["flat"]
         c = np.asarray(f["centre"], float)
@@ -66,7 +101,6 @@ def _surface(d):
         a, b = (0.5 * float(v) for v in f["size"])
         g = np.linspace(-1, 1, 6)
         return S.fit_surface(np.stack([c + u * a * x + v * b * y for u in g for v in g]).reshape(6, 6, 3), (4, 4), fair=0.0)
-    raise ValueError("a surface is {loft: [sections]}, {points: grid} or {flat: {centre, x, y, size}}")
 
 
 def _open_edges(face):
@@ -122,6 +156,7 @@ def build(spec, out_dir="freeform", base_dir=None):
     from . import surfacequality as Q
     from . import surfacing as S
     from .schema import lint
+    from .stepedit import _quiet
     if isinstance(spec, str):
         base_dir = base_dir or os.path.dirname(os.path.abspath(spec))
         with open(spec) as fh:
@@ -130,7 +165,21 @@ def build(spec, out_dir="freeform", base_dir=None):
     if issues:
         return {"ok": False, "issues": issues}
     name = spec.get("name", "freeform")
-    surf = {k: _surface(v) for k, v in spec["surfaces"].items()}       # Surfaces until a step cuts one into a face
+    surf, fits = {}, {}
+    for k, d in spec["surfaces"].items():
+        try:
+            surf[k] = _surface(d)
+        except ValueError as exc:
+            issues.append({"level": "error", "path": f"$.surfaces.{k}", "message": str(exc)})
+            continue
+        if "points" in d:
+            fits[k] = surf[k].fit
+            if "tolerance" in d and not fits[k]["withinTolerance"]:
+                issues.append({"level": "error", "path": f"$.surfaces.{k}.tolerance",
+                               "message": f"maximum fit error {fits[k]['maxDeviation']} mm exceeds "
+                                          f"{d['tolerance']} mm at the supplied pole limits"})
+    if issues:
+        return {"ok": False, "issues": issues, "fits": fits}
     steps = []
 
     def face(k):
@@ -174,29 +223,45 @@ def build(spec, out_dir="freeform", base_dir=None):
             surf[st.get("as", f"cap {i}")], err = S.cap(bnd, lead=st.get("lead", 1.0))
             steps.append({"op": op, **_num({k: (list(err[k]) if k == "poles" else float(err[k]))
                                             for k in ("G0", "G1", "G2", "poles")})})
+        elif op == "refine":
+            s = surf.get(st.get("surface"))
+            if not isinstance(s, S.Surface) or not ("u" in st or "v" in st):
+                raise ValueError(f"{what}: supply an uncut surface name and interior knots in u or v")
+            refined = s.insert_knots(st.get("u", ()), st.get("v", ()))
+            surf[st["surface"]] = refined
+            steps.append({"op": op, "poles": list(refined.poles.shape[:2])})
         elif op == "edit":
+            from .surfaceedit import default_tolerances
             s = surf.get(st["surface"])
             if not isinstance(s, S.Surface):
                 raise ValueError(f"{what}: edit a surface before it is cut, filleted or capped")
             mv = [(*_uv(s, m["at"]), m["by"]) for m in st["moves"]]
             hold = [_uv(s, p) for p in st.get("hold", [])]
-            surf[st["surface"]] = S.edit(s, mv, hold, int(st.get("freeze", 2)), st.get("energy", "bending"))
-            steps.append({"op": op, **_num(surf[st["surface"]].fit)})
+            edited = S.edit(s, mv, hold, int(st.get("freeze", 2)), st.get("energy", "bending"))
+            steps.append({"op": op, **edited.fit})
+            # Same handle threshold as surfaceedit.move. A frozen control net
+            # can leave no freedom to reach a target on a small rational patch.
+            if edited.fit["openedSeams"] or not edited.fit["handleError"] <= default_tolerances()["g0"] * 1e-3:
+                reason = "opened a closed seam" if edited.fit["openedSeams"] else "could not satisfy the handles"
+                return {"ok": False, "error": f"{what} {reason} on {st['surface']}", "steps": steps, "fits": fits}
+            surf[st["surface"]] = edited
         else:
-            raise ValueError(f"{what}: op is cut, fillet, blend, cap or edit")
+            raise ValueError(f"{what}: op is cut, fillet, blend, cap, refine or edit")
     faces = [face(k) for k in surf]
     try:
         shape, closed = S.sew_solid(faces), True
-    except RuntimeError:
+    except RuntimeError as exc:
+        reason = str(exc)
         shape, closed = S.sew(faces), False
     m = S.mesh(shape, 0.01, 0.05)
-    closed = closed and bool(m.is_watertight)
-    if not closed:
-        shape = S.sew(faces)
+    if closed and not m.is_watertight:
+        reason = "the tessellation is open"
+        shape, closed = S.sew(faces), False
     out = os.path.join(base_dir or os.getcwd(), out_dir)
     os.makedirs(out, exist_ok=True)
     stem = os.path.join(out, name)
-    S.write_step(shape, stem + ".step")
+    with _quiet():  # OpenCascade transfer statistics would corrupt the CLI/MCP JSON.
+        S.write_step(shape, stem + ".step")
     m.export(stem + ".stl")
     js = Q.join_sheet(shape, stem + "-joins.png", mesh=m)
     worst = {}
@@ -206,8 +271,10 @@ def build(spec, out_dir="freeform", base_dir=None):
            "watertight": bool(m.is_watertight), "faces": len(faces), "names": list(surf), "steps": steps,
            "joins": [{k: j[k] for k in ("faces", "grade", "G0", "G1", "G2")} for j in js], "grades": worst,
            "step": stem + ".step", "stl": stem + ".stl", "sheet": stem + "-joins.png", "report": stem + ".json"}
+    if fits:
+        rep["fits"] = fits
     if spec.get("closed") and not closed:
-        rep["error"] = "the faces do not close into a solid: an edge is left open (cap it, or blend it to its neighbour)"
+        rep["error"] = f"expected one closed solid, got an open or invalid result ({reason})"
     with open(stem + ".json", "w") as fh:
         json.dump(rep, fh, indent=1)
     return rep

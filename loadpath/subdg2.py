@@ -95,8 +95,9 @@ tangent plane with the parameters not folded (checked; else a smaller
 cell, and past the smallest the fitted corner).
 
 Checked against: a quadric's own graph (the cap reproduces it to
-round-off), a cubic's (the cap leaves it with no third derivative across
-the outer edge), a sphere (cages of cube and icosahedron connectivity
+round-off, including a millimetre patch metres from the origin), a
+cubic's (the cap leaves it with no third derivative across the outer
+edge), a sphere (cages of cube and icosahedron connectivity
 with their limit points on it: the caps' mean curvature is as close to
 1/R as the limit's own on the rings, and what they add is between 1 and
 2 times the limit's swing), cages of cube, icosahedron and hexagonal-prism connectivity
@@ -294,9 +295,11 @@ def cap(Xg, fr, c, m):
     o, R = fr
     n = len(T.t)
     nb = T.N3[0].shape[1]
-    Lp = (T.ring_fit @ Xg.reshape(n * n, 3)[T.ring]).reshape(nb, nb, 3)          # the rings, carried on C2
+    # The continuation amplifies errors in second derivatives in both
+    # directions. Keep the world offset out of both fits and their jets.
+    Lp = (T.ring_fit @ (Xg.reshape(n * n, 3)[T.ring] - o)).reshape(nb, nb, 3)
     Xl = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[0])
-    L = (Xl - o) @ R.T
+    L = Xl @ R.T
     ni = len(T.inner)
     Li = L[:ni, :ni]
     D = qval(c, Li[..., 0], Li[..., 1]) - Li[..., 2]
@@ -308,8 +311,8 @@ def cap(Xg, fr, c, m):
     moved = T.extend @ Dc @ T.extend.T
     Hl = _mean_curvature(T.N3, Lp, R[2])
     dH = np.abs(_mean_curvature(T.B6, P, R[2]) - Hl)[T.outside]
-    return P, {"moved": float(np.abs(moved).max()), "jacobian": Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0],
-               "curvature": float(dH.max()), "limit": (float(Hl[T.cell_edge].min()), float(Hl[T.cell_edge].max()))}
+    return P + o, {"moved": float(np.abs(moved).max()), "jacobian": Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0],
+                   "curvature": float(dH.max()), "limit": (float(Hl[T.cell_edge].min()), float(Hl[T.cell_edge].max()))}
 
 
 def evaluate(P, u, v):

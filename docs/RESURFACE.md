@@ -17,6 +17,125 @@ then builds a sparse surface that follows the mesh loosely:
 | patches | `subdlines.py`, `subdg2.py` | rectangles along the cage's lines, curvature-continuous caps at star points |
 | gates | `classa.py`, `resurface.deviation`, `resurface.shape_gate` | Class-A check of the STEP faces; deviation to the input mesh; the shape gate (the source, before any seal, against the result: fails past (20/3) tau, see below); wall time against 60 s |
 
+## One visible panel of an assembly
+
+For a roof or hood with a second skin behind it, select a rectangle **inside**
+the panel. `panel-step` samples the first triangle on each ray and fits an
+open B-spline skin. It keeps the source origin and axes, scaled to mm.
+The view is the axis you look **from**. Give the two remaining axis ranges
+in XYZ order, in mm. Use `--view=-z` for a view from below.
+
+```sh
+python -m pip install -e '.[render,surface]'
+curl -fL https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb -o carrera.glb
+python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -440 410 -680 80 --tolerance 0.5 --out roof.step
+python bench/porsche_panels.py carrera.glb panel-results
+```
+
+For several windows, call `mesh = loadpath.panel.load_panel_mesh(path)`
+once, then pass `mesh` to each `panel_step` call with the same scale you
+would use for the file. This places all scene instances in their original
+units. The benchmark also reports the median throughput of batches
+in `porsche-throughput.json`, including decoding once per batch
+versus once per window. It checks that reuse preserves the selected pole
+counts, validation errors and outcome.
+
+On the rectangular sampling grid the fitter projects each triangle onto
+the view plane, tests the grid points in its bounding box, and takes
+the nearest hit across both windings. This avoids building a ray index
+for each window. In five alternating warm trials over the joined set
+(four panels plus the wiper control), median CPU time including one
+decode, STEP export and checks fell from 3.25 to 2.19 seconds per batch.
+All 47,045 sampled heights agreed with the ray index within 0.000001 mm.
+The separate random-ray audit still uses the full scene's ray index.
+
+To inspect a specific layer, pass its exact name with `--material` or
+`load_panel_mesh(path, material="paint")`. This selects triangles before
+placing instances. The selected material must cover the entire rectangle.
+The union of its projected triangles catches gaps even between rays.
+Other parts of the same material can still be visible through an opening.
+
+The default `--grid 49` sets 49 × 49 fitting rays. The first fit uses the
+fewest tested poles that meet the p99 tolerance, penalizing third derivatives
+to reduce curvature variation. Coordinates in the viewing plane stay linear.
+If that fit misses the tolerance or ripples, a second solver smooths quintic
+splines inside a height band (`fit.method = band`). It penalizes excursions
+outside the band and estimates how much tolerance to reserve for interpolation
+from the fitting grid's second differences. Both paths check the reopened STEP on 7,008 withheld rays.
+The 48 × 48 cell centres and the two sets of 49 × 48 edge midpoints
+are tested separately. Each group must meet the p99 limit, so a problem
+along a row cannot disappear among the other samples. `validation.p99`
+is the largest group p99. `validation.groups` reports the individual
+results. RMS and maximum error cover all withheld rays.
+A missed ray is an input error. A ray through a gap can hit another part.
+Inspect `validation.max`, `validation.maxAt` (source XYZ in mm) and the
+corresponding `validation.stepPoint`. Features narrower than half the
+fitting spacing can still fall between rays.
+
+The default output is one face. To make four joined faces, place two seams
+at fixed coordinates in the scaled source frame. Each seam runs the full
+width of the window. Use `--seam` again for additional cuts.
+
+```sh
+python -m loadpath panel-step carrera.glb --scale 1000 --view +y --window -565 535 295 730 --seam x -15 --seam z 512.5 --tolerance 0.5 --out windshield.step
+python bench/porsche_panels.py carrera.glb joined-results --joined
+```
+
+One simultaneous fit shares derivatives through order three at the specified
+knots. The solver checks the uncut surface (`wholePanel`) before separating
+and sewing the faces. This catches a ripple that spans several faces.
+After STEP import, every internal edge must be present and graded, even
+if it bends enough to look like a deliberate crease. The outside rim stays
+open. Use `resurface` for a closed body.
+
+Exit 0 requires the fit and all three validation p99 checks and Class A at grids 12 and 36, including
+the whole-panel check for joined faces. Exit 1 keeps a failed candidate for
+inspection. Exit 2 reports an input or export error.
+
+### PlayCanvas Carrera 4S
+
+The benchmark reads all 652,660 triangles including the ground plane.
+It writes STEP files, JSON timings and paired zebra views (flat triangle
+normals on the left, analytic STEP normals on the right). Each timing is
+the median of three warm runs on a four-CPU Linux container, from loading
+the GLB through STEP readback and grading, excluding renders. These original timings and errors used only the 2,304 cell centres
+with a 0.5 mm p99 limit, before the midpoint checks were added.
+
+| +Y window in mm (X, Z) | poles | RMS mm | p99 mm | max mm | worst comb extrema | seconds | result |
+|---|---:|---:|---:|---:|---:|---:|---|
+| roof (−440…410, −680…80) | 5 × 5 | 0.155 | 0.394 | 0.480 | 1 | 0.61 | pass |
+| hood (−365…335, 1020…1850) | 6 × 5 | 0.065 | 0.163 | 0.240 | 1 | 0.58 | pass |
+| hood into wipers (−365…335, 920…1850) | 21 × 21 | 1.801 | 8.682 | 24.368 | 7 | 0.72 | fail |
+
+The `--joined` benchmark puts two seams through each window's centre.
+It repeats the fit three times, then checks the STEP against 50,000
+seeded random rays per window cast on the full GLB. This extra check
+(`audit.json`) requires A+ at a 72 × 72 grid with 72 samples on each of
+four internal joins. The windows are separate open skins. There is no
+continuity claim across body gaps, glass edges or trim.
+
+Each `*.deviation.png` plots the same random hits in the zebra view's
+X/Z orientation. The largest misses are drawn last and the peak is circled.
+Orange starts at 0.5 mm and dark red at 1 mm. The `overTolerance` count
+reports strictly larger distances than the requested tolerance. A passing
+p99 can still leave isolated misses. The maps are outside the timed runs.
+
+| +Y window in mm (X, Z) | poles before splitting | p99 at cell centres (mm) | random p99 (mm) | random max (mm) | result |
+|---|---:|---:|---:|---:|---|
+| roof (−470…440, −700…95) | 6 × 6 | 0.406 | 0.424 | 1.244 | pass |
+| hood (−470…440, 980…1850) | 6 × 7 | 0.346 | 0.357 | 2.973 | pass |
+| windshield (−565…535, 295…730) | 13 × 21 | 0.474 | 0.457 | 0.697 | pass |
+| rear glass (−460…430, −1490…−940) | 7 × 7 | 0.453 | 0.455 | 0.585 | pass |
+| hood into wipers (−365…335, 920…1850) | 7 × 8 | 14.977 | 14.906 | 22.034 | fail |
+
+Run `python bench/porsche_panels.py carrera.glb joined-results --joined --paint`
+to include a separate hood paint audit. Two of the 50,000 full-scene rays
+reach paint through the clearcoat. The largest error is at X −285.564,
+Z 1761.010 mm. Isolating `coat` on this window rejects 19.25 mm² of
+uncovered area. Isolating `paint` fits a different surface about 3 mm deeper.
+It grades A+ on all four joins with 0.331 mm p99 and 0.534 mm maximum
+on the same 50,000 rays. The original hood result stays in the report.
+
 ## From a concept silhouette
 
 ```sh
@@ -591,9 +710,9 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
 - Fairing ripple, tested 2026-12-13 (mouse typical seed 0 pitch 0.5, 40 quads; wiggle 2 faces). The suspicion that
   `fairfit._Exact` leaves too much of the surface without energy points is not borne out: the area with points is
   97.6% (mouse), 99.9% (bottle, 320 quads), 99.5% (remote, 128 quads), none of these cages has a crease, and after
-  fairing the energy density in the cage faces at a star point is 1.2 x the rest's, not a pile-up. Only a crease
-  takes a real share (the remote's box cage with its top rim creased: 84% at level 2, 92% at level 3), not
-  built: no bench cage has one. What the mouse's top does: the default fit picks weight 1e-14 (cv rule), so the W in
+  fairing the energy density in the cage faces at a star point is 1.2 x the rest's, not a pile-up. At a crease the energy skips spans touching the crease.
+  A crease vertex in the outer ring of a regular span still contributes to that span. When a coarse cage
+  has no eligible spans, the energy uses two subdivisions while the data fit keeps its own sampling. What the mouse's top does: the default fit picks weight 1e-14 (cv rule), so the W in
   curvature across the mirror plane (k 0.030, 0.026, 0.032 at 0, 8, 22 mm at x = 0; the truth falls 0.037, 0.036,
   0.029) is the cage's own and fairing does not touch it; weights 1e0 and 1e1 with the L1 reweighting leave it
   (0.032, 0.026, 0.031 at 1e1) and raise to-truth 0.126 -> 0.146 -> 0.219 mm; without the reweighting (L2)

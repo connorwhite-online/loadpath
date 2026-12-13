@@ -334,8 +334,6 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
     case, keep-out intrusion, preserve loss, bodies, and pass/fail against
     the study's goal. The same analysis `run` gives its own outcomes, on the
     voxel grid (no tet cross-check)."""
-    import trimesh
-
     from .delivery import attention
     from .spec import study_from_dict
     from .study import _margin
@@ -354,10 +352,11 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
         return {"ok": False, "error": f"no mesh at {full}"}
     study = study_from_dict(raw, base_dir=base_dir or os.getcwd())
     from .domain import choose_pitch
+    from .exterior import load_mesh
 
     # no coarser than the grid the study designs on (a 3 mm deck at 1.91 mm
     # cells read half the sag of 1.41 mm ones)
-    rep = verify_part(study, trimesh.load(full, force="mesh"), max_cells=max_cells, max_pitch=choose_pitch(study))
+    rep = verify_part(study, load_mesh(full), max_cells=max_cells, max_pitch=choose_pitch(study))
     margin = _margin(study, rep)
     out = {k: rep.get(k) for k in ("mass", "volume", "massReduction", "safetyFactor", "keepOutIntrusion",
                                    "preserveMissing", "outsideDesignSpace", "bodies", "enclosedCavityVolume",

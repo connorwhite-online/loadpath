@@ -1,0 +1,224 @@
+"""Fit one rectangular panel of a height scan, checked on analytic graphs.
+
+Assumes a single smooth sheet filling the rectangle. Fit heights alone:
+moving the in-plane poles could fold the sheet or pull its rim off the
+requested window. A small control net limits ripple, then a penalty on
+third derivatives damps curvature variation in the small-slope limit.
+Checked against a rippled crown and the Carrera glass (docs/RESURFACE.md).
+"""
+from typing import NamedTuple
+
+import numpy as np
+
+from . import surfacing as sf
+
+
+class _Axis(NamedTuple):
+    n: int
+    degree: int
+    knots: np.ndarray
+    B: np.ndarray
+    inverse: np.ndarray
+    rcond: float
+
+
+def _layouts(a, seams):
+    """Use the requested boundaries or bisect quintic spans automatically.
+    Keep two samples per pole when adding spans automatically."""
+    if len(seams):
+        # Each requested boundary has at least three continuous derivatives.
+        interior = (np.asarray(seams, float) - a[0]) / np.ptp(a)
+        if interior.ndim != 1 or not (np.diff(np.r_[0., interior, 1.]) > 0).all():
+            raise ValueError("seams must increase strictly inside the panel")
+        for d, mult in ((4, 1), (5, 1), (5, 2)):
+            n = d + 1 + mult * len(interior)
+            if n <= len(a):
+                knots = np.r_[np.zeros(d + 1), np.repeat(interior, mult), np.ones(d + 1)]
+                yield d, knots
+        return
+    n = 3
+    while n <= min(6, len(a)) or 2 * n <= len(a):
+        d = min(5, n - 1)
+        yield d, sf._flat_knots(n, d, False)
+        n = n + 1 if n < 6 else 5 + 2 * (n - 5)
+
+
+def _axis(a, d, knots):
+    t = (a - a[0]) / np.ptp(a)
+    B = sf._axis_basis(knots, d, False, t)
+    U, s, Vt = np.linalg.svd(B, full_matrices=False)
+    return _Axis(len(s), d, knots, B, (Vt.T / np.maximum(s, np.finfo(float).eps)) @ U.T, s[-1] / s[0])
+
+
+def _bases(a, seams):
+    return [_axis(a, d, knots) for d, knots in _layouts(a, seams)]
+
+
+def _fair(z, A, B, h, E, tol):
+    """Spend at most the least-squares residual energy on fairing.
+
+    Weight the jerk term so the original net's penalty equals its squared
+    residual. Hence even removing all jerk can at most double the squared
+    residual. Keep the unpenalized net if the tail moves out of tolerance.
+    """
+    from scipy import sparse
+    from scipy.sparse.linalg import spsolve
+
+    jerk = h.ravel() @ (E @ h.ravel())
+    if jerk <= 0:
+        return h
+    weight = np.sum((A @ h @ B.T - z)**2) / jerk
+    gram = sparse.kron(A.T @ A, B.T @ B, format="csr")
+    p = spsolve(gram + weight * E, (A.T @ z @ B).ravel()).reshape(h.shape)
+    return p if np.percentile(abs(A @ p @ B.T - z), 99) <= tol else h
+
+
+def fit_panel(x, y, z, tol, *, seams=((), ())):
+    """Return an OpenCascade face and axial errors in the input units.
+
+    x and y increase along array axes 0 and 1. Parameters 0..1 map
+    linearly to each coordinate range. Optional seams are interior x and
+    y coordinates in input units. On each such axis use exactly these knot
+    locations with C3 or better continuity. Take the fewest poles that meet
+    the p99 tolerance at the samples. If none do, report the best p99
+    with pass=False. This does not grade the face or unseen samples.
+    """
+    x, y, z = (np.asarray(a, float) for a in (x, y, z))
+    for a in (x, y):
+        if a.ndim != 1 or len(a) < 3 or not np.isfinite(a).all() or not (np.diff(a) > 0).all():
+            raise ValueError("panel axes need at least three finite, increasing coordinates")
+    if z.shape != (len(x), len(y)) or not np.isfinite(z).all():
+        raise ValueError("panel heights must fill the entire (len(x), len(y)) grid")
+    if not np.isfinite(tol) or tol <= 0:
+        raise ValueError("panel tolerance must be finite and positive")
+
+    # Solve the tensor least-squares problem with two small projections.
+    # Centering keeps the jerk calculation independent of the height datum.
+    offset = z.mean()
+    z = z - offset
+    xs, ys = seams
+    us, vs = _bases(x, xs), _bases(y, ys)
+    # The fairing Gram matrix squares the tensor basis condition number.
+    pairs = sorted(((u, v) for u in us for v in vs if u.rcond * v.rcond > np.sqrt(np.finfo(float).eps)),
+                   key=lambda uv: uv[0].n * uv[1].n)
+    if not pairs:
+        raise ValueError("panel samples do not support the requested knot layout")
+    best, chosen = np.inf, None
+    for u, v in pairs:
+        if chosen is not None and best <= tol and u.n * v.n > chosen[2].size:
+            break  # Same pole count: prefer the smaller tail error.
+        h = u.inverse @ z @ v.inverse.T
+        p99 = np.percentile(abs(u.B @ h @ v.B.T - z), 99)
+        if p99 < best:
+            best, chosen = p99, (u, v, h)
+    if chosen is None:
+        raise ValueError("no finite panel fit")
+
+    u, v, h = chosen
+    sx, sy = np.ptp(x), np.ptp(y)
+    # Greville sites and the fairness integral depend on the basis alone.
+    layout = sf.Surface(np.zeros((*h.shape, 3)), u.degree, v.degree, uknots=u.knots, vknots=v.knots)
+    if best <= tol:
+        h = _fair(z, u.B, v.B, h, layout.energy("jerk", sx, sy), tol)
+    return _face(x, y, z, tol, layout, u, v, h, offset)
+
+
+def _face(x, y, z, tol, layout, u, v, h, offset):
+    px, py = x[0] + np.ptp(x) * layout.greville("u"), y[0] + np.ptp(y) * layout.greville("v")
+    poles = np.stack(np.broadcast_arrays(px[:, None], py[None, :], h + offset), axis=-1)
+    error = u.B @ h @ v.B.T - z
+    p99 = float(np.percentile(abs(error), 99))
+    face = layout.with_poles(poles).face()
+    return face, {
+        "poles": [u.n, v.n], "degree": [u.degree, v.degree], "rms": float(np.sqrt(np.mean(error**2))),
+        "p99": p99, "max": float(abs(error).max()), "pass": bool(p99 <= tol)}
+
+
+def _within_band(A, B, z, h, E, band):
+    """Smooth inside a height band, paying squared distance past either side.
+
+    Heights are in tolerance units. Scale integrated squared third derivatives
+    by the least-squares net's energy. Removing all that energy is worth at
+    most one squared tolerance of excess over all the rays combined.
+    """
+    from scipy import sparse
+    from scipy.sparse.linalg import spsolve
+
+    h = h.ravel()
+    initial = h @ (E @ h)
+    if initial <= 0:
+        return None
+    E = E / initial
+    J = sparse.kron(sparse.csr_matrix(A), sparse.csr_matrix(B), format="csr")
+    # Active rows can leave the quadratic nullspace free. Dampen the Newton
+    # step in the sample norm to keep the linear solve well posed.
+    eps = np.finfo(float).eps
+    K = E + np.sqrt(eps) * (J.T @ J) / z.size
+
+    def objective(p):
+        error = J @ p - z.ravel()
+        excess = error - np.clip(error, -band, band)
+        return p @ (E @ p) + excess @ excess, excess
+
+    value, excess = objective(h)
+    for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
+        active = J[excess != 0]
+        gradient = E @ h + J.T @ excess
+        delta = spsolve(K + active.T @ active, gradient)
+        if not np.isfinite(delta).all():
+            return None
+        if delta @ gradient <= np.sqrt(eps) * value:
+            break
+        # The local quadratic changes when a sample enters or leaves the band.
+        step = 1.
+        while step > eps:
+            trial = h - step * delta
+            score, excess = objective(trial)
+            if score < value:
+                h, value = trial, score
+                break
+            step *= .5
+        else:
+            break
+    return h.reshape(A.shape[1], B.shape[1])
+
+
+def _refair(x, y, z, tol, seams):
+    """Yield faired candidates meeting the training tolerance on a regular grid.
+
+    Reserve the RMS midpoint interpolation error estimated from the fitting
+    samples alone. For a quadratic, the centre of a cell differs from the
+    average of its corners by (second difference in x + that in y) / 8.
+    Bisect quintic spans until the full comb passes or the data run out.
+    """
+    offset = z.mean()
+    z = (z - offset) / tol
+    laplace = np.diff(z, 2, axis=0)[:, 1:-1] + np.diff(z, 2, axis=1)[1:-1, :]
+    margin = np.sqrt(np.mean(laplace**2)) / 8
+    if margin >= 1:
+        return
+    sx, sy = np.ptp(x), np.ptp(y)
+    # Start from the requested intervals. Refine the longer direction first
+    # so a narrow strip does not get far more poles per mm across its width.
+    breaks = [np.r_[a[0], c, a[-1]] for a, c in zip((x, y), seams)]
+    while all(2 * (len(b) + 4) <= len(a) for a, b in zip((x, y), breaks)):
+        axes = []
+        for a, b in zip((x, y), breaks):
+            knots = np.r_[np.zeros(5), (b - a[0]) / np.ptp(a), np.ones(5)]
+            axes.append(_axis(a, 5, knots))
+        u, v = axes
+        if u.rcond * v.rcond <= np.sqrt(np.finfo(float).eps):
+            return
+        h = u.inverse @ z @ v.inverse.T
+        layout = sf.Surface(np.zeros((*h.shape, 3)), 5, 5, uknots=u.knots, vknots=v.knots)
+        h = _within_band(u.B, v.B, z, h, layout.energy("jerk", sx, sy), 1 - margin)
+        if h is not None:
+            face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * h, offset)
+            if fit["pass"]:
+                fit.update(method="band", interpolationRms=float(margin * tol))
+                yield face, fit
+        spans = [np.max(np.diff(b)) for b in breaks]
+        for i, b in enumerate(breaks):
+            if spans[i] > max(spans) / 2:
+                breaks[i] = np.sort(np.r_[b, (b[1:] + b[:-1])/2])
+    return None

@@ -159,8 +159,7 @@ def grade(shape, target):
     twelve samples along a design band."""
     from . import classa
 
-    basic = classa.check(shape, target=target)
-    return classa.check(shape, target=target, grid=36) if basic["pass"] else basic
+    return classa.check(shape, target=target, refine_grid=36)
 
 
 def turned_surface(surface, symmetry, tolerance, target):

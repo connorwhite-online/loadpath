@@ -143,6 +143,7 @@ def test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_fair
     assert r["rule"] == "cv" and r["weight"] < 2.0
     # the score ranks the two fits as the truth does, and is the lumps' own square plus what the fit is off by
     assert r["cv"] < r2["cv"] and off < off2
+    assert r2["lumpsLeft"] > 0 and r2["lumpsPassed"] > 0
     assert 0.5 * m["info"]["lumps"] ** 2 < r["cv"] < r["cvRaw"]
     # no symmetry, no held-out half: the risk rule stands
     cage, G = box_cage(m["mesh"], k)
@@ -169,10 +170,32 @@ def test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band(
     def choose(current, *others):
         return ff._cv_choice([*others, best], w, blocks, current, np.square, lambda e: e is not folded)
 
+    # A later round can see only data-dominated fits in its local search.
+    # Probe until the first score outside the band, rejecting a folded tie.
+    trials = {e["s"]: e for e in (fair, folded, biased)}
+    trials.update({s: dict(best, s=s) for s in range(-4, -1)})
+    assert ff._cv_choice([best], w, blocks, 3, np.square, lambda e: e is not folded, trials.pop) is fair
+    assert not trials
     assert choose(3, biased, fair, folded) is fair
     assert choose(3, folded, biased) is best
     assert choose(6, fair) is best                     # the data fit already reduces variation
     assert ff._cv_choice([fair, best], w, blocks, 3, None, None) is best   # no curvature energy
+
+
+def test_unevenly_sampled_creases_project_to_the_nearest_segment():
+    from unittest.mock import patch
+
+    # Four midpoints on the shorter line are closer than the first
+    # midpoint of the long line, pulling the crease onto the wrong edge.
+    lines = [dict(points=[[10.0 * i, 0, 0] for i in range(6)]),
+             dict(points=[[0.7, 0.1 * i, 0] for i in range(5)])]
+    pts = np.array([[0.2, 0.1, 0.1], [-0.1, 0, 0], [0.71, 0.2, 0]])
+    q, d = ff._on_lines(pts, lines)
+    assert np.allclose(q, [[0.2, 0, 0], [0, 0, 0], [0.7, 0.2, 0]])
+    assert np.allclose(d, [np.sqrt(0.02), 0.1, 0.01])
+    with patch.dict("sys.modules", igl=None):
+        fallback, distances = ff._on_lines(pts, lines)
+    assert np.allclose(fallback, q) and np.allclose(distances, d)
 
 
 class Line:
@@ -301,6 +324,15 @@ def test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with
     ts, das = X.tensor(skew[None])
     w = np.array([1.0, 3.0, 3.0, 1.0])
     assert abs((ts[0] ** 2 * w).sum() / (t[0] ** 2 * w).sum() - 1) < 1e-12 and abs(das[0] - (xu * yv - xv * yu)) < 1e-12
+    # z = y^2/2 + y^3/6, x = u + v + u^2/2, y = e v + u^2/2.
+    # Near-parallel tangents must not create a spike in the highlight.
+    # The uuv derivative e cancels against the connection exactly.
+    for e in (1e-4, 2.0 ** -27):
+        skew = np.array([[1, 0, 0], [1, e, 0], [1, 1, 0], z(0), z(e**2),
+                         z(0), z(e), z(0), z(e**3)], float)
+        ts, das = X.tensor(skew[None])
+        np.testing.assert_allclose(ts[0], [0, 0, 0, 1], atol=1e-12)
+        np.testing.assert_allclose(das, [e])
     rng = np.random.default_rng(0)
     B = cage.V + rng.normal(0, 0.5, cage.V.shape)
     bumpy = ff.curvature_variation(H, B)
@@ -341,12 +373,67 @@ def test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_
     print("  variation by weight 1, 1e2, 1e4:", np.round(v, 4))
 
 
+def test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface():
+    import trimesh
+
+    mesh = trimesh.creation.icosphere(subdivisions=2)
+    mesh.apply_scale([2, 1, 0.4])
+    cage, _ = box_cage(mesh, (3, 3, 2))
+    C = cage.V + np.random.default_rng(23).normal(size=cage.V.shape) * 0.09
+    cage, H, report = ff.fair_fit(subd.Cage(C.copy(), cage.Q), mesh, sigma=0.01, wavelength=2,
+                                  weight=0, level=1, rounds=1)
+    entry, = report["trail"]
+    assert 0 < entry["step"] < 1
+    # Reconstruct the round's closest pairs and score the cage we got back.
+    A = ff._fine_operators(H, H.M @ C)[2]
+    data = ff._Data(mesh, ff._isometries(None), None, [], 4 * H.M.shape[0])
+    rd = ff._Round(H, C, data, A)
+    rms = np.sqrt(rd.mean_square(*rd.left(rd.g1, rd.g2, cage.V - C)))
+    assert np.isclose(rms, report["residual"]) and entry["residual"] == report["residual"]
+    # Changing the accepted fraction scales the power passed quadratically.
+    z1, z2 = rd.probes(2, np.random.default_rng(0), ff.PROBES)
+    solver = ff._Solver(rd.Kd, *ff.fairness_matrix(H, C)[:2])
+    solver.factor(0)
+    power = []
+    for a, b in zip(z1.T, z2.T):
+        move = ff._m(solver.solve(ff._v(rd.load(a[:, None] * rd.NP, b[:, None] * rd.Nj))))
+        left1, left2 = rd.left(a, b, move)
+        power.append(rd.mean_square(a - left1, b - left2))
+    assert np.isclose(report["lumpsPassed"], np.mean(power) * entry["step"] ** 2)
+
+
+def test_crease_bounded_panels_retain_their_interior_spans():
+    import trimesh
+
+    mesh = trimesh.creation.box(extents=[10, 6, 2])
+    box, _ = box_cage(mesh, (1, 1, 1))
+    # Twist the panels so an incorrect stencil cannot hide on a plane.
+    box.V[0, 2] += 1
+    cage = subd.Cage(box.V, box.Q, sharp=box.E)
+    H = subd.Hierarchy(cage, 2)
+    f, S = ff._stencils(H.fine)
+    # Each 4 x 4 panel has four interior spans, previously none.
+    assert np.array_equal(np.bincount(H.root[f]), np.full(len(box.Q), 4))
+    # Sample every span at quarter intervals against two more rounds
+    # of Catmull-Clark subdivision with the same sharp borders.
+    fine = subd.Hierarchy(H.fine, 2)
+    B = ff._cubic(np.linspace(0, 1, 5), 0)
+    predicted = np.einsum("ui,vj,fijx->fuvx", B, B, H.fine.V[S].reshape(-1, 4, 4, 3))
+    np.testing.assert_allclose(predicted, fine.limit()[fine.G[f]], atol=1e-12, rtol=0)
+    # A coarser data grid has no interior span. Only the curvature
+    # measurement needs refining, so it agrees with level 2.
+    coarse = subd.Hierarchy(cage, 1)
+    assert ff.curvature_variation(coarse) == ff.curvature_variation(H)
+    _, _, report = ff.fair_fit(cage, mesh, sigma=0.01, wavelength=1, rounds=1, weight=0)
+    assert np.isfinite(report["curvatureVariation"]["after"]["variation"])
+
+
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
     remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
     at a star point are the only ones missing, and the energy density there is 1.2 x the rest's
     (mouse, after fairing), so the minimiser is not hiding variation in the gap. A crease takes the
-    faces within a fine ring of it (here the top rim of a remote's box cage: 84 % at level 2)."""
+    faces touching it (here the top rim of a remote's box cage)."""
     mesh, _ = g.generate("remote", "typical", 0, pitch=1.0)
     k = (14, 5, 2)
     cage, G = box_cage(mesh, k)
@@ -376,10 +463,13 @@ if __name__ == "__main__":
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,
               test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band,
+              test_unevenly_sampled_creases_project_to_the_nearest_segment,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,
               test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy,
+              test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
+              test_crease_bounded_panels_retain_their_interior_spans,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
         t = time.time()
         f()

@@ -854,14 +854,16 @@ def check_joins(path: str, out: str | None = None, base_dir: str | None = None, 
 
 
 def check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list | None = None,
-                  sheet: str | None = None, base_dir: str | None = None) -> dict:
+                  sheet: str | None = None, base_dir: str | None = None, grid: int = 12,
+                  panel_gaps: list[float] | None = None) -> dict:
     """A STEP's surface quality graded as Class A (classa.check_file)."""
     from .classa import check_file
     if target not in ("A", "A+"):
         raise ValueError("target is 'A' or 'A+'")
     full = _resolve(path, base_dir)
     sh = None if sheet is None else os.path.join(base_dir or os.getcwd(), sheet)
-    return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases)}
+    return {"ok": True, **check_file(full, sheet=sh, target=target, crease_deg=crease_deg, creases=creases,
+                                     grid=grid, panel_gaps=panel_gaps)}
 
 
 def edit_surface(op: str, path: str, out: str | None = None, base_dir: str | None = None, **kw) -> dict:
@@ -870,6 +872,8 @@ def edit_surface(op: str, path: str, out: str | None = None, base_dir: str | Non
     from . import stepedit
     full = _resolve(path, base_dir)
     if op == "info":
+        if kw.get("c3_refine"):
+            raise ValueError("c3_refine requires C3 match-all with max_move")
         return stepedit.info(full, faces=bool(kw.get("list_faces")))
     if op not in stepedit.OPS:
         raise ValueError(f"op is one of {list(stepedit.OPS)}, got {op!r}")
@@ -1892,12 +1896,13 @@ def build_server():
     @tool
     def loadpath_freeform(spec: dict | str, out_dir: str | None = None, base_dir: str | None = None) -> dict:
         """Curve-driven surfaces from a document (loadpath_schema('freeform')), for a form no primitive
-        draws: `surfaces` (a loft through sections, a patch through a grid of points, a flat) and `steps`,
+        draws: `surfaces` (a loft through sections, an adaptive grid fit, a flat, a NURBS control net
+        or a revolution of a profile) and `steps`,
         each what a surfacing artist does by hand: cut an opening along a loop, fillet two crossing
         surfaces (each cut back and blended, leaving both with their own curvature, unlike an arc), blend
-        across a gap between two open edges, cap a loop of open edges with one patch, edit a surface by
-        handles and keep it fair. Joins are curvature-continuous (G2) unless a step asks for G1 or G0. An
-        open edge is named by a point near it, never by number. spec: the object, its JSON text or a path.
+        across a gap between two open edges, cap a loop of open edges with one patch, refine a control net
+        by exact knot insertion or edit a surface by handles and keep it fair. Joins default to G2, with
+        G1 and G0 available. Name each open edge by a point near it. spec: the object, JSON text or path.
         Writes out_dir/<name>.step, .stl, .json and <name>-joins.png (a zebra close-up of every join) and
         returns each step's measured gap (mm), tangent angle (degrees) and curvature jump (1/mm), every
         join graded crease | tangent | curvature, and closed (the faces sew into a solid). Seconds to a
@@ -1921,7 +1926,8 @@ def build_server():
 
     @tool
     def loadpath_check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list[int] | None = None,
-                               sheet: str | None = None, base_dir: str | None = None) -> dict:
+                               sheet: str | None = None, base_dir: str | None = None, grid: int = 12,
+                               panel_gaps: list[float] | None = None) -> dict:
         """Is this STEP's skin Class A? Pass/fail with the place to fix, from the B-rep itself (no mesh, no
         pixels): across every shared edge the gap G0 (mm), tangent break G1 (degrees), curvature jump G2 and
         its rate G3, and the worst zebra-stripe offset and kink those make over every light direction; per
@@ -1930,8 +1936,10 @@ def build_server():
         best met), worst (value, limit, edge, faces, point per metric), failures (worst first, each with its
         point), counts and the thresholds with their sources. Edges turning more than crease_deg degrees, or
         listed in creases (edge indices as the report numbers them), are design creases: listed, not graded.
-        sheet: a PNG path for a zebra close-up of each failing edge. Reads only. Seconds."""
-        return check_surface(path, target, crease_deg, creases, sheet, base_dir)
+        Increase grid for narrow trims. It sets samples per face axis (default 12, minimum 3).
+        Use panel_gaps=[reach_mm, pitch_mm] to measure gap and absolute flush on nearby open rims.
+        These leave the grade unchanged. Give sheet to write a PNG of zebra close-ups of the failures. Seconds."""
+        return check_surface(path, target, crease_deg, creases, sheet, base_dir, grid, panel_gaps)
 
     @tool
     def loadpath_edit_surface(op: str, path: str, out: str | None = None, face: int | None = None,
@@ -1940,18 +1948,25 @@ def build_server():
                               targets: list[dict] | None = None, keep: list[list[float]] | None = None,
                               hold: str | None = None, faces: list[list[int]] | None = None, target: str = "A",
                               creases: list[int] | None = None, list_faces: bool = False, overwrite: bool = False,
-                              max_poles: int = 48, base_dir: str | None = None) -> dict:
+                              max_poles: int = 48, base_dir: str | None = None,
+                              c3_widths: list[list[float]] | str | None = None, c3_refine: int = 0) -> dict:
         """Fix a surface the Class A check failed, by saying what you want, and get the measured proof. Reads a STEP,
         changes ONE B-spline face (or a grid of them), writes a new STEP (out, default <path>-edit.step; never
         the input unless overwrite) and grades it again. Faces and edges are numbered as loadpath_check_surface
         reports them ("faces": [a, b], "edge": e), so a failure feeds straight in. op: 'info' (which faces can
-        be edited, and why not: only an untrimmed, non-rational, non-periodic B-spline face of uniform knots
-        can; anything else is refused with the reason, never approximated; list_faces=true one row per face);
+        be edited and why: untrimmed, nonperiodic clamped B-splines including weighted NURBS and repeated
+        knots are supported. Unsupported faces give a reason. list_faces=true gives one row per face).
         'match' (face, edge: make that edge meet the face across it to continuity G0 | G1 | G2, moving as
         little as possible; or side u0|u1|v0|v1 with to_face / to_side); 'fair' (face, max_move in mm,
         REQUIRED: remove wobble, no point moves further); 'move' (face, targets [{"at": [u, v] in 0..1 or [x,
         y, z], "to": [x, y, z]}], keep [[u, v]]: pull points there exactly); 'match-all' (faces: a grid of
-        face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). hold: which
+        face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). For
+        'match-all' only, C3 requires polynomial patches with matching knots and degrees along each edge.
+        C3 assumes equal parameter widths. For unequal patches set c3_widths to [[row widths], [column widths]]
+        or 'auto' to infer them from edge speeds. Optional max_move (mm) for C3 bounds movement, trying
+        degree elevation through quintic if needed. With that bound, c3_refine permits up to that many
+        subsequent rounds of span halving in joining directions (default 0, limited by max_poles).
+        Check file.joinCheck and gate after editing. hold: which
         rows of the face's other sides stay: 'auto' (the continuity the file has there), 'none', 'G0' | 'G1'
         | 'G2', or 'u1=G1,v0=G0'. Returns ok (the edit held, the shell is as closed as before), edit
         (before, after: G0 mm, G1 degrees, G2 1/mm; moved: max and rms mm), file (valid, openEdges), gate
@@ -1960,7 +1975,7 @@ def build_server():
         return edit_surface(op, path, out, base_dir, face=face, edge=edge, side=side, to_face=to_face,
                             to_side=to_side, continuity=continuity, max_move=max_move, targets=targets,
                             keep=keep or (), hold=hold, faces=faces, target=target, creases=creases, list_faces=list_faces,
-                            overwrite=overwrite, max_poles=max_poles)
+                            overwrite=overwrite, max_poles=max_poles, c3_widths=c3_widths, c3_refine=c3_refine)
 
     @tool
     def loadpath_exterior(path: str, out_dir: str | None = None, base_dir: str | None = None,

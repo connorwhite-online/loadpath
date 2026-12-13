@@ -127,6 +127,8 @@
    "base_dir",
    "crease_deg",
    "creases",
+   "grid",
+   "panel_gaps",
    "sheet",
    "target"
   ]
@@ -149,6 +151,8 @@
   ],
   "optional": [
    "base_dir",
+   "c3_refine",
+   "c3_widths",
    "continuity",
    "creases",
    "edge",

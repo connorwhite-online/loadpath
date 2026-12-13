@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import difflib
 import json
+import math
 import re
 
 from .material_library import LIBRARY as _LIBRARY
@@ -4127,11 +4128,46 @@ _FF_SIDE = {"type": "object", "properties": {
                                      "the edge a fillet left): the nearest open edge is taken"},
     "continuity": _FF_CONT}, "required": ["surface", "edge"], "additionalProperties": False}
 _FF_PAIR = {"type": "array", "minItems": 2, "maxItems": 2}
+_FF_DEGREE = {"type": "integer", "minimum": 1, "maximum": 25,
+              "description": "Degree, less than the pole count along this axis (default 3)."}
+_FF_KNOTS = {"type": "array", "minItems": 4, "items": {"type": "number", "minimum": 0, "maximum": 1},
+             "description": "Full clamped knot vector. Supply n + degree + 1 entries for n poles, including "
+                            "degree + 1 copies each of 0 and 1. Defaults to uniform."}
+_FF_POLES = {"type": "array", "minItems": 2, "items": _VEC3}
+_FF_WEIGHTS = {"type": "array", "minItems": 2, "items": _POS}
+_FF_INSERT = {"type": "array", "minItems": 1, "items": {**_POS, "exclusiveMaximum": 1},
+              "description": "Interior knots to insert, strictly between 0 and 1. Repeats add multiplicity."}
+_FF_NURBS = {"type": "object", "properties": {
+    "poles": {"type": "array", "minItems": 2, "items": _FF_POLES,
+              "description": "Control net in mm, indexed [u][v] with one [x,y,z] per pole."},
+    "udeg": _FF_DEGREE, "vdeg": _FF_DEGREE, "uknots": _FF_KNOTS, "vknots": _FF_KNOTS,
+    "weights": {"type": "array", "minItems": 2, "items": _FF_WEIGHTS,
+                "description": "One positive weight per pole, indexed [u][v]. Defaults to ones."}},
+    "required": ["poles"], "additionalProperties": False,
+    "description": "An exact NURBS surface built directly from its control net."}
+_FF_ANGLE = {"type": "number", "minimum": -math.tau, "maximum": math.tau,
+             "description": "Signed nonzero sweep in radians, up to one turn. Defaults to a full turn."}
+_FF_ARC = {"type": "object", "properties": {
+    **{k: v for k, v in _FF_RING["properties"].items() if k not in ("exponent", "y")},
+    "y": {**_VEC3, "description": "Second axis in the profile plane (default [0,0,1])."}, "angle": _FF_ANGLE},
+    "required": ["centre", "radii"], "additionalProperties": False,
+    "description": "A circular or elliptical arc."}
+_FF_PROFILE = {"type": "object", "properties": {
+    "poles": _FF_POLES, "degree": _FF_DEGREE, "knots": _FF_KNOTS,
+    "weights": {**_FF_WEIGHTS, "description": "One positive weight per pole. Defaults to ones."}},
+    "required": ["poles"], "additionalProperties": False,
+    "description": "A NURBS curve with control points in mm."}
+_FF_REVOLVE = {"type": "object", "properties": {
+    "profile": {"anyOf": [_FF_PROFILE, _FF_ARC]},
+    "axis": {**_VEC3, "description": "Rotation direction vector (default [0,0,1])."},
+    "origin": {**_VEC3, "description": "Point on the axis in mm (default [0,0,0])."}, "angle": _FF_ANGLE},
+    "required": ["profile"], "additionalProperties": False,
+    "description": "Rotate a curve exactly about an axis. u follows the rotation and v follows the profile."}
 FREEFORM_SCHEMA = {
     "$schema": _DIALECT,
     "$id": "https://github.com/connorwhite-online/loadpath/schema/freeform.schema.json",
     "title": "loadpath freeform surfaces",
-    "description": "Curve-driven surfaces and what joins them: lofts, patches and flats, then cuts, fillets, blends, "
+    "description": "Build lofts, patches, flats, exact NURBS and revolved surfaces, then cuts, fillets, blends, "
                    "caps and edits, each join curvature-continuous unless asked otherwise and every one measured "
                    "(freeform.py, docs/FREEFORM.md). Units mm.",
     "type": "object",
@@ -4145,6 +4181,9 @@ FREEFORM_SCHEMA = {
                 "closed": {"type": "boolean", "description": "a loft's sections are closed loops (default true: a tube)"},
                 "points": {"type": "array", "minItems": 2, "items": {"type": "array", "minItems": 2, "items": _VEC3},
                            "description": "a patch through a grid of points: rows along u, each row along v"},
+                "tolerance": {**_POS, "description": "For points only. Adapt the fit up to the pole limits to reach "
+                              "this maximum error in mm at the input grid. Stop before export if the fit misses."},
+                "nurbs": _FF_NURBS, "revolve": _FF_REVOLVE,
                 "flat": {"type": "object", "properties": {
                     "centre": _VEC3, "x": _VEC3, "y": _VEC3,
                     "size": {"type": "array", "items": _POS, "minItems": 2, "maxItems": 2}},
@@ -4152,17 +4191,27 @@ FREEFORM_SCHEMA = {
                     "description": "a flat rectangle (a seat, a window, a plateau to blend up to)"},
                 "poles": {"type": "array", "items": {"type": "integer", "minimum": 4}, "minItems": 2, "maxItems": 2,
                           "description": "control points [round or along u, along v]: more follows the sections closer"},
+                "degree": {"enum": [3, 5], "description": "spline degree for a points grid (default 3)"},
+                "energy": {"enum": ["bending", "jerk"], "description": "grid fairness energy (default jerk "
+                           "with rmsTolerance, bending otherwise)"},
+                "maxDeviation": {**_POS, "description": "With rmsTolerance and jerk energy, cap every point's "
+                                "3D fitting error in mm by backing off smoothing."},
+                "rmsTolerance": {"type": "number", "exclusiveMinimum": 0,
+                                 "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness "
+                                                "energy within this RMS sample error in mm."},
                 "fair": {"type": "number", "minimum": 0,
                          "description": "weight of the fairness energy against the points (default 1e-6)"}},
-            "x-requireOne": [["loft"], ["points"], ["flat"]], "additionalProperties": False},
+            "x-requireOne": [["loft"], ["points"], ["flat"], ["nurbs"], ["revolve"]], "additionalProperties": False},
             "description": "name -> surface. Steps refer to these names and add their own."},
         "steps": {"type": "array", "items": {"type": "object", "properties": {
-            "op": {"enum": ["cut", "fillet", "blend", "cap", "edit"],
+            "op": {"enum": ["cut", "fillet", "blend", "cap", "refine", "edit"],
                    "description": "cut: an opening along `loop` in `surface`. fillet: two crossing `surfaces` each "
                                   "cut back `radius` from the other and blended. blend: one surface across the gap "
                                   "`from` one open edge `to` another. cap: close the loop of open `edges` with one "
-                                  "patch. edit: move `surface` by handles (`moves`), as fair as it was."},
+                                  "patch. refine: insert knots along u or v without moving the surface. "
+                                  "edit: move `surface` by handles (`moves`), as fair as it was."},
             "surface": {"type": "string"},
+            "u": _FF_INSERT, "v": _FF_INSERT,
             "surfaces": {**_FF_PAIR, "items": {"type": "string"}},
             "loop": _FF_LOOP,
             "keep": {"description": "cut: 'outside' (the surface with the opening, default), 'inside' (the piece cut "
