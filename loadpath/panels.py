@@ -95,18 +95,21 @@ lamps and mirrors left as parts of their own.
    the bridged gaps (`_patch`), so its surface carries on into theirs
    (when its share of a deadline affords it); never across a seam (a
    crease stays sharp).
-5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
-   each gap pair) where a neighbour is, at the panel's own edge where none
-   is (an arch, the sill, the glass opening), drawn every gap width along
-   it and projected onto the surface (`trim_loops`). One open face per
-   panel, one shell each, all in one STEP. Each face's edges are checked
+5. Trimmed at the shut lines: at the gap's centreline (the midpoint of each
+   gap pair) where a neighbour is, at the panel's own edge where none is
+   (an arch, the sill, the glass opening), drawn every gap width along it
+   and projected onto the surface (`trim_loops`). One open face per panel,
+   one shell each, all in one STEP. Each loop is checked before a face is
+   built from it (`_loop_problem`: not run to the surface's domain edge,
+   not crossing itself), OpenCascade failing to build or fix the face is a
+   why, not the run's end (`_trimmed`), and each face's edges are checked
    before it is meshed (`trim_problem`: each pcurve in its surface's
    domain, each 3D curve on its loop, the surface reaching its loops). A
-   face that fails is tried once more on a surface of the panel's own
-   fitted to hold its loops (`_held`; the row says `held`, why). Each face
-   is meshed on its own, watched (`_tessellate`: a face not done in
-   `FACE_SECONDS` is given up); a face that still fails either makes its
-   panel an "unmeshable" part. `deadline` bounds the whole run.
+   face that fails or is not valid is tried once more on a surface of the
+   panel's own fitted to hold its loops (`_held`; the row says `held`,
+   why). Each face is meshed on its own, watched (`_tessellate`: a face not
+   done in `FACE_SECONDS` is given up); a face that still fails either
+   makes its panel an "unmeshable" part. `deadline` bounds the whole run.
 6. Graded like a design review. Per shut line, at its centreline points:
    the gap between the two panels' surfaces (G0), the angle between their
    normals (G1), the zebra stripe's offset across it (2 G1 of reflected
@@ -1156,17 +1159,39 @@ class _Fit:
         return (X, _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], du=1) @ flat,
                 _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], dv=1) @ flat)
 
-    def project(self, X, t0, steps=10):
-        """Parameters of the closest points to X (Gauss-Newton from t0)."""
+    def project(self, X, t0, steps=10, halvings=4):
+        """Parameters of the closest points to X (Gauss-Newton from t0). A
+        step that would leave a point farther from its surface point is
+        halved (up to `halvings` times, then not taken): a full step on a
+        surface curving away can land on another part of it, and a trim
+        loop through such a point crosses itself."""
         t = np.clip(np.array(t0, float), 0.0, 1.0)
         X = np.asarray(X, float)
+        d = ((X - self.eval(t)) ** 2).sum(1)
         for _ in range(steps):
             S, Su, Sv = self.eval(t, 1)
             r = X - S
             a, b, c = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
             p, q = (Su * r).sum(1), (Sv * r).sum(1)
             det = np.maximum(a * c - b * b, 1e-300)
-            t = np.clip(t + np.column_stack([(c * p - b * q) / det, (a * q - b * p) / det]), 0.0, 1.0)
+            step = np.column_stack([(c * p - b * q) / det, (a * q - b * p) / det])
+            move = np.abs(step).max(1) > 1e-12          # converged points are left as they are
+            if not move.any():
+                break
+            tn = np.clip(t + step, 0.0, 1.0)
+            dn = d.copy()
+            dn[move] = ((X[move] - self.eval(tn[move])) ** 2).sum(1)
+            worse = move & (dn > d * (1.0 + 1e-9) + 1e-24)  # farther, past rounding
+            for _ in range(halvings):
+                if not worse.any():
+                    break
+                step[worse] *= 0.5
+                tn[worse] = np.clip(t[worse] + step[worse], 0.0, 1.0)
+                dn[worse] = ((X[worse] - self.eval(tn[worse])) ** 2).sum(1)
+                worse = worse & (dn > d * (1.0 + 1e-9) + 1e-24)
+            ok = move & ~worse
+            t = np.where(ok[:, None], tn, t)
+            d = np.where(ok, dn, d)
         return t
 
 
@@ -1923,6 +1948,88 @@ def _held(p, loops, tol, span, edge, step, rate=None):
     return f, uv, info
 
 
+def _crosses(P):
+    """Whether a closed polyline (n, 2) crosses or touches itself: its
+    segments (zero-length steps dropped) bucketed on a grid four median
+    segments wide, each pair sharing a cell (not neighbours along the loop)
+    tested; a segment over eight cells long against every other."""
+    P = np.asarray(P, float)
+    P = P[np.linalg.norm(np.roll(P, -1, 0) - P, axis=1) > 1e-12]
+    n = len(P)
+    if n < 4:
+        return False
+    A, B = P, np.roll(P, -1, 0)
+
+    def cross(a, b, c, d):          # segments a-b against c-d (arrays) crossing or touching, not lying along each other
+        o = lambda p, q, r: (q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0])  # noqa: E731
+        o1, o2, o3, o4 = o(a, b, c), o(a, b, d), o(c, d, a), o(c, d, b)
+        return (o1 * o2 <= 0) & (o3 * o4 <= 0) & ~((o1 == 0) & (o2 == 0))
+
+    h = max(4.0 * float(np.median(np.linalg.norm(B - A, axis=1))), 1e-15)
+    i0, i1 = np.floor(np.minimum(A, B) / h).astype(np.int64), np.floor(np.maximum(A, B) / h).astype(np.int64)
+    far = lambda k, m: np.minimum(np.abs(k - m), n - np.abs(k - m)) > 1  # noqa: E731
+    cells = {}
+    for k in range(n):
+        if (i1[k] - i0[k]).max() > 8:
+            m = np.arange(n)[far(k, np.arange(n))]
+            if cross(A[k], B[k], A[m], B[m]).any():
+                return True
+            continue
+        for a in range(i0[k, 0], i1[k, 0] + 1):
+            for b in range(i0[k, 1], i1[k, 1] + 1):
+                cells.setdefault((a, b), []).append(k)
+    for ks in cells.values():
+        if len(ks) < 2:
+            continue
+        k = np.array(ks)
+        p, q = np.triu_indices(len(k), 1)
+        p, q = k[p], k[q]
+        keep = far(p, q)
+        if cross(A[p[keep]], B[p[keep]], A[q[keep]], B[q[keep]]).any():
+            return True
+    return False
+
+
+def _loop_problem(loops):
+    """Why a panel's trim loops are no trim of its surface, before a face is
+    built from them, or None: a loop whose points' closest points run to the
+    surface's domain edge (the surface does not reach it there: clamping it
+    to the edge only hides that), or one that crosses itself in the
+    surface's parameters (a point projected onto another part of it)."""
+    for L in loops:
+        t = np.asarray(L[1], float)
+        edge = int(((t <= 0.0) | (t >= 1.0)).any(1).sum())
+        if edge:
+            return f"a trim loop runs to its surface's domain edge at {edge} of its {len(t)} points"
+        if _crosses(t):
+            return "a trim loop crosses itself in its surface's parameters"
+    return None
+
+
+def _occ_failure(e):
+    """Whether an exception is OpenCascade failing on the data (Standard_Failure and the rest of OCP's), not a bug."""
+    return type(e).__module__.startswith("OCP") or isinstance(e, (RuntimeError, ValueError, np.linalg.LinAlgError))
+
+
+def _trimmed(fit, loops, tol):
+    """The panel's trimmed face, whether it is valid, and why it should not
+    be meshed (None if it may): its loops checked first (`_loop_problem`),
+    then built (`trim_face`) and checked (`trim_problem`). OpenCascade
+    failing to build or fix it (a real car's carbon piece raised
+    Geom_TrimmedCurve's "parameters out of range" in ShapeFix_Face) is a
+    why, never the run's end. (face or None, valid, why)."""
+    why = _loop_problem(loops)
+    if why:
+        return None, False, why
+    try:
+        face, valid = trim_face(fit, loops)
+        return face, valid, trim_problem(face, loops, tol)
+    except Exception as e:      # noqa: BLE001
+        if not _occ_failure(e):
+            raise
+        return None, False, f"OpenCascade failed trimming it: {type(e).__name__}: {e}"
+
+
 def trim_face(fit, loops):
     """The panel's open face: its surface trimmed by the loops (the
     longest outer, the rest holes), each a periodic cubic through the
@@ -1936,6 +2043,7 @@ def trim_face(fit, loops):
     wires = []
     for L in loops:
         tt = np.asarray(L[1], float)
+        tt = tt[np.linalg.norm(np.roll(tt, -1, 0) - tt, axis=1) > 1e-12]    # no zero-length step: a pcurve stops dead there
         if len(tt) < LOOP_MIN:
             tt = _resample_closed(tt, LOOP_MIN)
         area = 0.5 * float(np.sum(tt[:, 0] * np.roll(tt[:, 1], -1) - np.roll(tt[:, 0], -1) * tt[:, 1]))
@@ -2337,17 +2445,20 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     for i, p in enumerate(panels):
         clock.check("trimming")
         loops = trim_loops(p, B[i], fits[i], charts[i], step)
-        face, valid = trim_face(fits[i], loops)
-        why, held = trim_problem(face, loops, tol), None
-        if why:                         # a surface of its own that holds the loops, before giving the panel up
-            f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate)
-            loops2 = trim_loops(p, B[i], f, chart, step)
-            face2, valid2 = trim_face(f, loops2)
-            why2 = trim_problem(face2, loops2, tol)
-            if why2:
-                bad[i] = f"{why}; held to its loops: {why2}"
+        face, valid, why = _trimmed(fits[i], loops, tol)
+        held = None
+        if why or not valid:            # a surface of its own that holds the loops, before giving the panel up
+            try:
+                f, chart, info = _held(p, B[i], rms, spans[i][0], spans[i][1], step, rate)
+                loops2 = trim_loops(p, B[i], f, chart, step)
+                face2, valid2, why2 = _trimmed(f, loops2, tol)
+            except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
+                f, face2, valid2, why2 = None, None, False, f"no surface holds them: {type(e).__name__}: {e}"
+            if why2 or not valid2:
+                if why:                 # an invalid face that builds stays, reported not valid
+                    bad[i] = f"{why}; held to its loops: {why2 or 'the face is not valid'}"
             else:
-                held, face, valid = why, face2, valid2
+                held, face, valid = why or "the face is not valid", face2, valid2
                 g = groups[of[i]]
                 if g["members"] == [i]:
                     groups[of[i]] = dict(g, fit=f, chart={i: chart}, info=dict(info, held=why))

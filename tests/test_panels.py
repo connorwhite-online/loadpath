@@ -448,6 +448,70 @@ def test_a_surface_that_misses_its_trim_loops_is_refitted_to_hold_them():
     assert valid and pn.trim_problem(face, loops, tol) is None and info["rms"] <= tol, info
 
 
+def test_a_trim_loop_past_its_surface_s_domain_is_held_inside_it_not_clamped():
+    """A surface over half a fender: the other half of its trim loop projects onto the domain's edge. It is caught
+    before a face is built from it, and the panel's own surface fitted to hold the loop takes it inside."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    V, F, _ = pc.pieces(PITCH)["fender_left"]
+    p = pn.Piece("fender_left", np.asarray(V, float), np.asarray(F, np.int64), kind="panel")
+    p.area = float(p.mesh().area)
+    uv, _ = pn.chart_or_why(p)
+    p.extra["uv"] = uv
+    tol = 0.1
+    span, edge, _, _ = pn._alone_span(p, tol)
+    k = uv[:, 0] < np.median(uv[:, 0])
+    half, _ = pn._fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv[k].min(0) - span, uv[k].max(0) + span), span,
+                      edge)
+    B, _ = pn.shut_lines([p], seam=tol)
+    loops = pn.trim_loops(p, B[0], half, uv, 4.0)
+    face, valid, why = pn._trimmed(half, loops, tol)
+    assert face is None and "domain edge" in why, why
+    held, chart, _ = pn._held(p, B[0], tol, span, edge, 4.0)
+    face, valid, why = pn._trimmed(held, pn.trim_loops(p, B[0], held, chart, 4.0), tol)
+    assert valid and why is None, why
+
+
+def test_a_trim_loop_that_crosses_itself_is_caught_before_a_face_is_built():
+    import numpy as np
+
+    from loadpath import panels as pn
+    face, loops = _flat_face()
+    x, t, slack = loops[0]
+    t = t.copy()
+    t[10:20] = t[10:20][::-1]                                       # ten points projected back along the loop
+    assert pn._loop_problem([(x, t, slack)]) == "a trim loop crosses itself in its surface's parameters"
+    assert pn._loop_problem(loops) is None
+
+
+def test_opencascade_failing_to_trim_a_panel_does_not_end_the_run():
+    """A real car's carbon piece raised Geom_TrimmedCurve's "parameters out of range" out of ShapeFix_Face and ended
+    the run. Here one panel's first trim raises it (its surface held to its loops then trims) and another's raises
+    it twice (it becomes a part): the run finishes."""
+    from OCP.Standard import Standard_Failure
+
+    from loadpath import panels as pn
+    real, seen = pn.trim_face, []
+
+    def flaky(fit, loops):
+        seen.append(1)
+        if len(seen) in (5, 9, 10):
+            raise Standard_Failure("Geom_TrimmedCurve::parameters out of range")
+        return real(fit, loops)
+    pn.trim_face = flaky
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            r = pn.resurface_panels(_car(tmp), size=0.25 * pc.LENGTH, zebra=False)
+    finally:
+        pn.trim_face = real
+    held = [p for p in r["panels"] if p.get("held")]
+    dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
+    assert len(held) == 1 and "Standard_Failure: Geom_TrimmedCurve" in held[0]["held"], held
+    assert len(dropped) == 1 and dropped[0]["why"].count("Standard_Failure") == 2, dropped
+    assert len(r["panels"]) == 15 and r["valid"]
+
+
 def test_a_face_that_does_not_mesh_is_given_up_and_the_rest_are_meshed():
     import time
 
