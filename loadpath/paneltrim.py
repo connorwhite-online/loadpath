@@ -3,8 +3,9 @@
 A narrow return can turn through a whole right angle in sub-crease steps.
 Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
-sheet, a half-cylinder and PlayCanvas Carrera bodywork. All distances are
-in source units.
+sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
+selection is checked on sheets touching at a point or a welded crease.
+All distances are in source units.
 """
 import numpy as np
 from numba import njit
@@ -618,7 +619,7 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangl
     raise ValueError("no regular face met both the RMS and curvature checks")
 
 
-def _cut_normals(panel, keep, min_area, trim_spurs):
+def _cut_sheet(panel, keep, min_area, trim_spurs, constraint):
     """Keep the largest surviving sheet and open any point contacts.
 
     An excluded facet can sit inside an island, so never reclaim islands
@@ -634,7 +635,7 @@ def _cut_normals(panel, keep, min_area, trim_spurs):
         labels = connected_component_labels(adj[keep[adj].all(axis=1)], len(keep))
         area = np.bincount(labels, weights=panel.area_faces * keep)
         if area.max() < min_area:
-            raise ValueError("normal limit leaves too little connected area")
+            raise ValueError(f"{constraint} leaves too little connected area")
         keep = labels == area.argmax()
         counts = np.bincount(edges[keep].ravel(), minlength=len(panel.edges_unique))
         rim = panel.edges_unique[counts == 1]
@@ -648,6 +649,11 @@ def _cut_normals(panel, keep, min_area, trim_spurs):
     return cut
 
 
+def _refit_poles(surface):
+    n = surface.fit["poles"][0]
+    return [n] + [i for i in range(6, 11) if i != n]
+
+
 def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs,
              max_normal_deg, triangle_precision=None, nested_comb=False):
     # A small height error can hide a rolled edge. Refit the retained
@@ -659,15 +665,52 @@ def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_are
         keep = _centre_angles(*fit) <= max_normal_deg
         if keep.all():
             return fit
-        panel = _cut_normals(panel, keep, min_area, trim_spurs)
-        n = fit[1].fit["poles"][0]
-        poles = [n] + [i for i in range(6, 11) if i != n]
+        panel = _cut_sheet(panel, keep, min_area, trim_spurs, "normal limit")
+        poles = _refit_poles(fit[1])
+
+
+def _disjoint_fits(sheets, fits, rejected, min_area, trim_spurs, fit_cut):
+    """Choose between whole fits and verified alternatives clear of all contacts.
+
+    A crease or a single shared vertex can separate smooth components.
+    Compare actual retained areas on their common welded mesh, including
+    any area lost while enforcing the normal limit. Each alternative is
+    a subset of its original, so the two cannot be selected together.
+    """
+    if len(fits) < 2:
+        return fits
+    mesh, source, _ = sheets
+    groups = [np.searchsorted(source, p.face_attributes["source"]) for p, _, _ in fits]
+    owners = np.zeros(len(mesh.vertices), int)
+    for ids in groups:
+        owners[np.unique(mesh.faces[ids])] += 1
+    if owners.max() == 1:
+        return fits
+
+    candidates, indices = [], []
+    for fit, ids in zip(fits, groups):
+        candidates.append(fit)
+        indices.append(ids)
+        keep = (owners[mesh.faces[ids]] == 1).all(axis=1)
+        if keep.all():
+            continue
+        panel, surface, _ = fit
+        try:
+            cut = _cut_sheet(panel, keep, min_area, trim_spurs, "vertex exclusion")
+            alternative = fit_cut(cut, _refit_poles(surface))
+        except ValueError as exc:
+            rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
+            continue
+        candidates.append(alternative)
+        indices.append(np.searchsorted(source, alternative[0].face_attributes["source"]))
+    selected = _selection(mesh, indices)(np.ones(len(indices), bool))
+    return [candidates[i] for i in selected]
 
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
                       detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None,
-                      nested_comb=False):
+                      nested_comb=False, disjoint_vertices=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -676,7 +719,11 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     leaves separate islands, also search local cones of the given half-angles
     in degrees. Try a single quintic span first there, adding spans up to the
     same 10 × 10 pole budget. Select disjoint vertices within each smooth
-    component. Each mesh's face_attributes["source"] holds the input triangle
+    component. With disjoint_vertices=True, enforce this across components
+    of the input mesh too. For each touching fit, try refitting its largest
+    remaining piece without triangles incident to any shared vertex. Choose
+    the maximum-area compatible set of whole fits and successful refits.
+    Each mesh's face_attributes["source"] holds the input triangle
     indices, including when the input had texture seams or degenerate faces.
     Grades apply to individual faces only. An optional max_deviation
     bounds the fit at each input vertex of every accepted patch.
@@ -731,6 +778,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
                           max_normal_deg=max_normal_deg, triangle_precision=triangle_precision,
                           nested_comb=nested_comb)
         chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
+        if disjoint_vertices:
+            chosen = _disjoint_fits(sheets, chosen, failed, level, trim_spurs, fit_cut)
         if fill:
             _fill_remainders(sheets, chosen, failed, level, fit_cut)
         if refine:
