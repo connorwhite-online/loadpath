@@ -1733,14 +1733,15 @@ class LayoutRejected(ValueError):
 
 
 def _recover_layout(mesh, lay, n, cap, report, progress):
-    """A torn layout (74 sides on the Adept top) needs a fresh field.
+    """A torn layout (74 sides on the Adept top) or a non-manifold
+    extraction (four faces on one Dream Recorder edge) needs a fresh field.
     Halve the target edge length per retry, within the existing face
     budget. Accept a repair only when components and handles match.
     Check later proposals too so a split or refit cannot hide a loss."""
     while True:
         try:
             cage, mirror = lay(n)
-        except subd.CageHole as exc:
+        except subd.CageTopologyError as exc:
             reason = str(exc)
         else:
             if not report.get("layoutRetries"):
@@ -1755,6 +1756,17 @@ def _recover_layout(mesh, lay, n, cap, report, progress):
         if n >= cap:
             raise LayoutRejected(f"no topology-preserving quad layout through {n} faces ({reason})")
         n = min(4 * n, cap)
+
+
+def _layout_rank(cage, topology, error):
+    """A small feature can change genus below the p99 sampling share.
+    Prefer the correct number of handles and bodies before form error.
+    Checked against solid and toroidal cages, including both ways
+    that a local change can add or remove a through hole."""
+    if topology is None:
+        return False, error
+    euler = cage.n - len(cage.E) + len(cage.Q)
+    return subd._genus(cage.n, cage.Q, euler) != topology, error
 
 
 def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None):
@@ -1829,12 +1841,11 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         D = b2[H.G].mean(axis=(1, 2))
         return c0, float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
 
-    def keep_previous(previous, candidate_error, previous_error):
-        if previous is None or candidate_error < previous_error:
-            return False
-        # A lower error on a closed-over handle cannot beat a recovered layout.
-        return not report.get("layoutRetries") or subd.topology(mesh, previous, [], subd.MIN_HOLE)["kept"]
-
+    topology = None
+    if mesh.is_watertight:
+        parts = mesh.body_count
+        topology = ((2 * parts - int(mesh.euler_number)) // 2, parts)
+    rank = None
     splits = 0
     cage = mir = e = None
     hist = []                       # (quads, error) of the fresh lays kept
@@ -1846,13 +1857,16 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
-        if keep_previous(cage, e0, e):
+        proposed = _layout_rank(c0, topology, e0)
+        if rank is not None and rank <= proposed:
             # a denser lay that is no closer: keep the one before. Lays this coarse do not follow the form
             # yet (a truck body's arch hollows: 8.0 mm at 212 quads, 12.1 at 486, 2.9 at 1982), so no rate
             # is read from them and nothing is split
             hist = []
             break
-        cage, mir, e, asked = c0, m0, e0, n
+        if rank is not None and rank[0] != proposed[0]:
+            hist = []    # the error rate compares like topologies
+        cage, mir, e, asked, rank = c0, m0, e0, n, proposed
         hist.append((len(c0.Q), e0))
         if e <= tol or n >= cap // 4:
             break
@@ -1865,21 +1879,26 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         rate = float(np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]))
     crisp = rate is not None and rate < 0.5 * (2.0 + 0.5)
     # a cage that closed one of the mesh's handles (a bottle's grip at 540 quads) has not resolved the form either
-    whole = cage.n - len(cage.E) + len(cage.Q) == int(mesh.euler_number)
-    crisp = crisp and whole
-    while e > tol and not crisp and asked < cap:
+    crisp = crisp and not rank[0]
+    while (e > tol or rank[0]) and not crisp and asked < cap:
         # a smooth form not resolved yet: a new lay follows it, a split would not
         n = min(max(int(np.ceil(len(cage.Q) * np.sqrt(e / tol))), 2 * asked), cap)
-        if 2 * n < 3 * asked:
+        if not rank[0] and 2 * n < 3 * asked:
             break                   # too small a step to tell from the lays' own scatter (1910 quads 2.54 mm, 1982 2.90)
         c0, m0, n = _recover_layout(mesh, lay, n, cap, report, progress)
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
-        if keep_previous(cage, e0, e):
+        proposed = _layout_rank(c0, topology, e0)
+        if rank <= proposed:
+            if rank[0]:
+                # A split cannot restore a lost handle. Move to a
+                # fresh density without discarding the better fallback.
+                asked = n
+                continue
             break
-        cage, mir, e, asked = c0, m0, e0, n
-    while e > tol and 4 * asked <= cap:         # by the count asked: Instant Meshes lays about it (540, 704 for 500)
+        cage, mir, e, asked, rank = c0, m0, e0, n, proposed
+    while e > tol and not rank[0] and 4 * asked <= cap:         # by the count asked: Instant Meshes lays about it (540, 704 for 500)
         try:
             c0, m0 = _split(cage, mir, pp, pn)
         except ValueError:
@@ -1892,8 +1911,9 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     cage.mirror, cage.mirrors = None, []
     if mir is not None:
         cage.mirror, cage.mirrors = mir, [{"point": pp, "normal": pn, "index": mir}]
-    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None, splits=splits,
-                  rate=rate, handles=bool(cage.n - len(cage.E) + len(cage.Q) == int(mesh.euler_number)))
+    same = not _layout_rank(cage, topology, e)[0] if topology is not None else None
+    report.update(route="quad_cage", formError=e, converged=e <= tol and same is not False,
+                  mirrored=mir is not None, splits=splits, rate=rate, handles=same)
     return cage
 
 

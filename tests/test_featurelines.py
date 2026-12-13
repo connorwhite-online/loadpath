@@ -40,6 +40,18 @@ def test_melt_theory_matches_a_blurred_wedge():
     assert abs(fl.melt_radius_factor(np.pi / 2) - 2.16) < 0.01
 
 
+def test_flat_candidate_does_not_discard_the_other_edges():
+    from unittest.mock import patch
+
+    points = np.c_[np.arange(8), np.zeros((8, 2))]
+    flat = dict(points=points, area=np.zeros(8), theta=np.zeros(8), n=2, closed=False, S=6, z=3)
+    corner = dict(flat, theta=np.full(8, np.pi / 2), area=np.ones(8))
+    with patch.object(fl, "_analyse", return_value=([flat, corner], 1.0, {})):
+        lines = fl.feature_lines(None)
+    assert len(lines) == 1 and lines[0].angle == 90
+    assert np.isfinite(lines[0].melt_ratio)
+
+
 def test_join_keeps_exhaustive_tie_order_after_reversal():
     # The second chain joins the fourth at distance 1, reversing itself.
     # Its new start and the third chain now both lie exactly 1.25 from

@@ -74,11 +74,16 @@ def run(source, out, cad=None):
         # Older releases report torn cages directly without a typed exception.
         # Keep these geometric refusals distinct from unexpected exceptions.
         from loadpath import sparsecage
-        if not (isinstance(exc, getattr(sparsecage, "LayoutRejected", ()))
-                or str(exc).startswith(("seal: nothing is enclosed at any probe", "quad cage has a hole of "))):
+        known = ("seal: nothing is enclosed at any probe", "quad cage has a hole of ",
+                 "cage is not closed and manifold:", "cage faces are not consistently oriented",
+                 "quad cage has a folded doublet", "Instant Meshes extracted no faces")
+        if not (isinstance(exc, getattr(sparsecage, "LayoutRejected", ())) or str(exc).startswith(known)):
             raise
         summary.update(error=str(exc))
     else:
+        summary["layout"] = {k: report["cage"][k] for k in
+                             ("route", "handles", "layoutRetries", "fallback", "converged", "quads")
+                             if k in report["cage"]}
         summary.update(status="ok", **{k: report[k] for k in (
             "stages", "valid", "freeEdges", "faces", "inspection", "quality", "shapeGate", "seal", "patches")})
     summary["seconds"] = perf_counter() - start

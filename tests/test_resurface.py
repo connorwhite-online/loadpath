@@ -154,11 +154,11 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
     source = fairfit.limit_mesh(subd.Hierarchy(_cube_cage(10.0), 3))
     asked = []
 
-    def cages(converged):
+    def cages(converged, handles=None):
         def stub(mesh, tol, route="auto", fallback=None, **kw):
             asked.append(route)
             c = _cube_cage(10.0 if route == "quad_cage" else 8.0)
-            c.report = (dict(route="quad_cage", fallback=fallback, converged=True, formError=0.0) if route == "quad_cage"
+            c.report = (dict(route="quad_cage", fallback=fallback, converged=True, formError=0.0, handles=handles) if route == "quad_cage"
                         else dict(route="box", converged=converged, formError=2.0, stopped="no failing span has room"))
             return c
         return stub
@@ -173,6 +173,12 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
         assert [(x["route"], x["kept"], x["shapeGate"]["pass"]) for x in r["cage"]["routes"]] == \
             [("box", False, False), ("quad_cage", True, True)], r["cage"]["routes"]
         assert r["shapeGate"]["pass"] and r["quads"] == 6
+        # A lower distance on the alternate cannot excuse a spurious opening.
+        asked.clear()
+        sparsecage.sparse_cage = cages(converged=False, handles=False)
+        r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
+        assert asked == ["auto", "quad_cage"] and r["cage"]["route"] == "box"
+        assert not r["cage"]["routes"][1]["handles"] and not r["shapeGate"]["pass"]
         # a box search that met the form is not second-guessed: its result's verdict is reported as it is
         asked.clear()
         sparsecage.sparse_cage = cages(converged=True)

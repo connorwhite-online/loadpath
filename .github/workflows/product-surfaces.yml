@@ -1,8 +1,12 @@
 name: Compare product surfacing
 on:
   workflow_dispatch:
-  push:
-    branches: [codex/nurbs-performance]
+    inputs:
+      suite:
+        description: "Parts to compare against the pinned baseline"
+        type: choice
+        options: [all, hardware, bottles]
+        default: all
 permissions:
   contents: read
 jobs:
@@ -12,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [adept, dream, knob, bottle-0, bottle-1]
+        case: >-
+          ${{ fromJSON(inputs.suite == 'hardware' && '["adept","dream","knob"]' ||
+                      inputs.suite == 'bottles' && '["bottle-0","bottle-1"]' ||
+                      '["adept","dream","knob","bottle-0","bottle-1"]') }}
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"

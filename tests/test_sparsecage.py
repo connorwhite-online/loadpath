@@ -264,11 +264,23 @@ def test_torn_layout_retry_preserves_handles_and_respects_face_budget():
     quads = np.stack([a, b, np.roll(b, -1, axis=1), np.roll(a, -1, axis=1)], axis=2)
     torus = subd.Cage(source.vertices, quads.reshape(-1, 4))
 
+    # An unbroken layout can still invent or lose a handle.
+    assert sc._layout_rank(cube, (0, 1), 0.2) < sc._layout_rank(torus, (0, 1), 0.1)
+    assert sc._layout_rank(torus, (1, 1), 0.2) < sc._layout_rank(cube, (1, 1), 0.1)
+    assert sc._layout_rank(torus, (1, 1), 0.1) < sc._layout_rank(torus, (1, 1), 0.2)
+
     def lay(n):
         if n == 24:
             raise subd.CageHole(74)
         return (torus if n >= 296 else cube), None
 
+    def pinched(n):
+        if n < 296:
+            # Duplicating a face puts three quads on each of its edges.
+            return subd.Cage(cube.V, np.vstack([cube.Q, cube.Q[0]])), None
+        return torus, None
+
+    assert sc._recover_layout(source, pinched, 74, 296, {}, None)[0] is torus
     report = {}
     cage, _, asked = sc._recover_layout(source, lay, 24, 296, report, None)
     assert cage is torus and asked == 296

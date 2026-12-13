@@ -49,6 +49,10 @@ SEW = 1e-4           # mm: sewing tolerance; shared edges are identical, so this
 
 # ------------------------------------------------------------------ cage
 
+class CageTopologyError(ValueError):
+    """The extracted faces cannot form a closed, oriented quad cage."""
+
+
 class Cage:
     """A closed, consistently oriented all-quad mesh: V (n, 3), Q (m, 4).
     `sharp`: (k, 2) vertex pairs, the cage edges that are creases (the
@@ -75,8 +79,8 @@ class Cage:
         cnt = np.diff(np.r_[np.flatnonzero(head), len(ks)])
         E = np.stack([u // nv, u % nv], 1)
         if (cnt != 2).any():
-            raise ValueError(f"cage is not closed and manifold: {int((cnt != 2).sum())} edges with "
-                             f"{sorted(set(cnt.tolist()) - {2})} faces")
+            raise CageTopologyError(f"cage is not closed and manifold: {int((cnt != 2).sum())} edges with "
+                                    f"{sorted(set(cnt.tolist()) - {2})} faces")
         self.E = E
         self.QE = inv.reshape(m, 4)
         n = len(self.V)
@@ -84,7 +88,7 @@ class Cage:
         # each directed half-edge once (orientation consistent)
         d = np.sort(a * n + b)
         if (d[1:] == d[:-1]).any():
-            raise ValueError("cage faces are not consistently oriented")
+            raise CageTopologyError("cage faces are not consistently oriented")
         self.crease = np.zeros(len(E), bool)
         if sharp is not None and len(sharp):
             sh = np.asarray(sharp, np.int64).reshape(-1, 2)
@@ -477,7 +481,7 @@ def _quads(mesh, faces, crease):
         # an even resampling of it; the fit is to `mesh` itself.
         v, f = _instant_quads(_even(mesh, 0.25 * float(np.sqrt(mesh.area / max(int(faces), 1)))), kw)
     if not len(f):
-        raise ValueError("Instant Meshes extracted no faces")
+        raise CageTopologyError("Instant Meshes extracted no faces")
     return v, f
 
 
@@ -731,7 +735,7 @@ def _hole_loops(f):
 MAX_HOLE_SIDES = 64
 
 
-class CageHole(ValueError):
+class CageHole(CageTopologyError):
     """An open extraction boundary too large or odd to repair locally."""
 
     def __init__(self, sides):
@@ -819,7 +823,7 @@ def _dissolve_doublets(v, f):
         w = int(bad[0])
         fs = np.nonzero((f == w).any(1))[0]
         if len(fs) != 2:
-            raise ValueError("quad cage has a folded doublet")
+            raise CageTopologyError("quad cage has a folded doublet")
         q1, q2 = f[fs[0]], f[fs[1]]
         k1 = int(np.nonzero(q1 == w)[0][0])
         r1 = np.roll(q1, -k1)                     # (w, a, x, b)

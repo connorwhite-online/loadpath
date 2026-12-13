@@ -564,7 +564,9 @@ def feature_lines(mesh, noise=None, symmetry=None):
     out = []
     for L in lines:
         th, R, s = _stats(L)
-        if not np.isfinite(R):
+        # A fitted line between coplanar sides has no turn or melt
+        # radius. Discard that line alone, retaining the measured edges.
+        if not np.isfinite(R) or not th > 0 or not s_melt > 0:
             continue
         c = melt_radius_factor(np.radians(th))
         per = L["area"][np.isfinite(L["area"])]

@@ -452,7 +452,8 @@ def _closer(new, old):
 
 def _route_entry(rep, gate, quads):
     """What a route laid, for the report's "routes"."""
-    return dict(route=rep.get("route"), quads=int(quads), formError=round(float(rep.get("formError") or 0.0), 4),
+    return dict(route=rep.get("route"), handles=rep.get("handles"), quads=int(quads),
+                formError=round(float(rep.get("formError") or 0.0), 4),
                 converged=None if rep.get("converged") is None else bool(rep["converged"]), seconds=rep.get("seconds"),
                 shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
 
@@ -785,7 +786,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             except Exception as e:                   # the box's result stands; a second route is a chance, not a need
                 routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
                 alt = None
-            swap = alt is not None and _closer(alt[4], gate)
+            swap = alt is not None and alt[1].get("handles") is not False and _closer(alt[4], gate)
             if alt is not None:
                 routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
             routes[0]["kept"] = not swap
