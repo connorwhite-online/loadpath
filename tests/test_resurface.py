@@ -373,6 +373,45 @@ def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
         paneltrim.fit_trimmed_panel(ripple, .20)
 
 
+def test_cone_connectivity_matches_reference_cuts_and_island_ownership():
+    from loadpath import paneltrim as P
+
+    m = _panel_sheet(np.arange(9.), np.zeros(9), 8, omit=[(3, 4)])
+    adj = m.face_adjacency
+    csr = P._cone_adjacency(adj, len(m.faces))
+    rng = np.random.default_rng(5)
+    for trim in (False, True):
+        for fraction in (.4, .75, .9, 1.):
+            for _ in range(4):
+                keep = rng.random(len(m.faces)) < fraction
+                labels = P._cone_labels(*csr, m.area_faces, 3., keep.copy(), trim)
+                if trim:
+                    keep = P._trim_spurs(keep, adj)
+                groups = P._region_ids(m, adj[keep[adj].all(axis=1)], 3., keep)
+                expected = np.full(len(m.faces), -1)
+                for ids in groups:
+                    # An attached island can precede its owner's first face.
+                    expected[ids] = ids[keep[ids]][0]
+                np.testing.assert_array_equal(labels, expected)
+
+
+def test_panel_selection_reuses_only_disjoint_active_groups():
+    from loadpath import paneltrim as P
+
+    # Each proposal shares vertices with its immediate neighbours. The
+    # two end strips beat the larger middle strip until one end fails.
+    x = np.cumsum([0., 3., 5., 3., 1., 4., 1., 4., 1., 3.])
+    m = _panel_sheet(x, np.zeros_like(x), 2)
+    groups = list(np.arange(len(m.faces)).reshape(-1, 2))
+    choose = P._selection(m, groups)
+    active = np.ones(len(groups), bool)
+    np.testing.assert_array_equal(choose(active), [0, 2, 4, 6, 8])
+    active[0] = False
+    np.testing.assert_array_equal(choose(active), [1, 4, 6, 8])
+    active[[1, 6, 8]] = False
+    np.testing.assert_array_equal(choose(active), [2, 4, 7])
+
+
 def test_wrapped_panels_cover_disjoint_arcs_after_rotation():
     """A half-cylinder with a duplicated texture seam needs several views.
     Equal-area choices must retain coverage when the assembly rotates.
@@ -402,6 +441,41 @@ def test_wrapped_panels_cover_disjoint_arcs_after_rotation():
             used.update(vertices)
         coverage.append(sum(p.area for p, _, _ in fits))
     np.testing.assert_allclose(coverage[0], coverage[1])
+
+
+def test_detail_passes_preserve_the_primary_fit_and_welded_vertex_exclusion():
+    """A right-angle return shares a texture seam with a wider panel."""
+    import trimesh
+    from loadpath import paneltrim, step
+
+    x = np.r_[np.arange(11), np.full(5, 10.)]
+    sheet = _panel_sheet(x, np.r_[np.zeros(11), np.arange(1, 6)], 6)
+    faces = np.vstack(([[0, 0, 0]], np.arange(sheet.faces.size).reshape(-1, 3)))
+    mesh = trimesh.Trimesh(sheet.triangles.reshape(-1, 3), faces, process=False)
+
+    def fit(areas):
+        return paneltrim.fit_panel_regions(mesh, 30., .01, max_deviation=.03, peak_method="project",
+                                           detail_areas=areas)[0]
+
+    (original, support, _), = fit(())
+    # Removing the row against the first pass leaves 20 of 25 area units.
+    assert len(fit((21.,))) == 1
+    (main, same, _), (detail, fitted, face) = fit((21., 20.))
+    np.testing.assert_array_equal(main.face_attributes["source"], original.face_attributes["source"])
+    np.testing.assert_array_equal(same.poles, support.poles)
+    assert detail.metadata["detail_area"] == detail.area == 20.
+    assert fitted.fit["maxDeviation"] <= .03 and step.shape_valid(face)
+    assert set(map(tuple, main.vertices)).isdisjoint(map(tuple, detail.vertices))
+    for panel in (main, detail):
+        ids = panel.face_attributes["source"]
+        assert 0 not in ids
+        np.testing.assert_array_equal(panel.triangles, mesh.triangles[ids])
+
+    for invalid in ((0.,), (30.,), (20., 21.), (np.nan,), (np.inf,)):
+        with np.testing.assert_raises_regex(ValueError, "detail_areas"):
+            fit(invalid)
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        paneltrim.fit_panel_regions(mesh, 30., .01, peak_method="unknown")
 
 
 def test_panel_comb_classification_preserves_short_open_sections():
