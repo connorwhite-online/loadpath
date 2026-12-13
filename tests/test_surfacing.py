@@ -203,6 +203,45 @@ def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
         S.trim_panel(s, np.vstack([triangles, triangles[0]]))
 
 
+def test_panel_grid_preserves_third_derivatives_on_unequal_patches():
+    """The split nets reproduce the joint fit through third order, even at the common corner."""
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-1, 1, 33), np.linspace(-1, 1, 25), indexing="ij")
+    X = np.stack((80*x, 50*y, 5*x**3 + 3*y**3 + x*y + x*y**2), axis=-1)
+    whole, patches = S.fit_panel_grid(X, 0.03, u_seams=[12], v_seams=[8], poles=(8, 7))
+    assert whole.poles.shape == (12, 10, 3)
+    assert 0.02999 < whole.fit["rmsDeviation"] <= 0.03
+    t = np.linspace(0., 1., 7)
+    for i, (u, du) in enumerate(((0., 12/32), (12/32, 20/32))):
+        for j, (v, dv) in enumerate(((0., 8/24), (8/24, 16/24))):
+            patch = patches[i][j]
+            assert patch.poles.shape == (8, 7, 3)
+            for a, b in ((0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (0, 2), (3, 0), (0, 3), (1, 2), (2, 1)):
+                expected = whole.derivative(u + du*t, v + dv*t, a, b) * du**a * dv**b
+                np.testing.assert_allclose(patch.derivative(t, t, a, b), expected, atol=1e-8)
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "joined.step")
+        S.write_step(S.sew(sum(patches, [])), path)
+        report = classa.check_file(path, target="A+", grid=36, samples=36)
+        assert report["counts"]["graded"] == 4 and report["pass"], report
+
+
+def test_panel_grid_seams_and_budget():
+    x, y = np.meshgrid(np.arange(26.), np.arange(12.), indexing="ij")
+    X = np.stack([x, y, np.sin(x)], axis=-1)
+    for cuts in ([0], [8, 8], [17, 8], [1], [25], [9.5]):
+        with np.testing.assert_raises_regex(ValueError, "seams"):
+            S.fit_panel_grid(X, 0.1, u_seams=cuts)
+    with np.testing.assert_raises_regex(ValueError, "minimum RMS"):
+        S.fit_panel_grid(X, 1e-6, u_seams=[8, 16], poles=(6, 6))
+    whole, rows = S.fit_panel_grid(X, 0.7, u_seams=[8, 16], poles=(6, 6))
+    assert len(rows) == 3 and all(len(row) == 1 for row in rows)
+    np.testing.assert_allclose(rows[1][0].poles[-1], rows[2][0].poles[0])
+    assert whole.fit["rmsDeviation"] <= 0.7
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)

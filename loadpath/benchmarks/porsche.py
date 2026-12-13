@@ -224,12 +224,96 @@ def _join_sheet(pairs, results, path):
     plt.close(fig)
 
 
+def _join_metrics(patches, grid):
+    """Compare corresponding parameters before sewing. Independent faces
+    need not meet, so the STEP reader cannot infer their shared edges."""
+    t = np.linspace(0, 1, 201)
+
+    def sample(s, u, v):
+        n = np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1)).reshape(-1, 3)
+        return s(u, v).reshape(-1, 3), n / np.linalg.norm(n, axis=1, keepdims=True)
+
+    edges = []
+    for i in range(2):
+        edges.append((sample(patches[0][i], 1, t), sample(patches[1][i], 0, t)))
+        edges.append((sample(patches[i][0], t, 1), sample(patches[i][1], t, 0)))
+    gap = max(np.linalg.norm(p - q, axis=1).max() for (p, _), (q, _) in edges)
+    tilt = max(np.arctan2(np.linalg.norm(np.cross(n, m), axis=1), (n*m).sum(axis=1)).max()
+               for (_, n), (_, m) in edges)
+    # Cell centres are absent from both training sets and lie off every seam.
+    n = (len(grid) - 1) // 4
+    mid = (np.arange(n) + .5) / n
+    predicted = np.vstack([np.hstack([s(mid, mid) for s in row]) for row in patches])
+    d = np.linalg.norm(predicted - grid[1::2, 1::2], axis=2)
+    return dict(gapMm=float(gap), tiltDeg=float(np.degrees(tilt)), testSamples=d.size,
+                testRmsMm=float(np.sqrt(np.mean(d**2))), testMaxMm=float(d.max()))
+
+
+def benchmark_network(path, out, rms=0.25):
+    """Fit each panel as four independent or four jointly constrained faces.
+    Same local net sizes. Independent fits each have their own RMS budget,
+    joint fits spend one budget over all samples including each seam once.
+    """
+    import json
+    from pathlib import Path
+    from time import perf_counter, process_time
+    from .. import classa, surfacing as S
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    for name, grid in panels(path, n=65).items():
+        train = grid[::2, ::2]
+        half = len(train) // 2
+
+        def independent():
+            return None, [[S.fit_panel(train[i:i+half+1, j:j+half+1], rms, poles=(8, 8), degree=5)
+                           for j in (0, half)] for i in (0, half)]
+
+        def joint():
+            return S.fit_panel_grid(train, rms, u_seams=[half], v_seams=[half])
+
+        methods = {"independent": independent, "joint": joint}
+        fitted = {key: fn() for key, fn in methods.items()}
+        times = {key: [] for key in methods}
+        for trial in range(10):
+            for key in (methods if trial % 2 else reversed(methods)):
+                start, cpu = perf_counter(), process_time()
+                fitted[key] = methods[key]()
+                times[key].append((perf_counter() - start, process_time() - cpu))
+        results[name] = {}
+        for key, (whole, patches) in fitted.items():
+            stats = results[name][key] = _join_metrics(patches, grid)
+            wall, cpu = np.median(times[key], axis=0) * 1000
+            stats.update(medianFitMs=float(wall), medianCpuMs=float(cpu))
+            faces = sum(patches, [])
+            file = out / f"{name}-{key}.step"
+            S.write_step(S.sew(faces) if whole else faces, file)
+            if whole:
+                # Grading only the pieces can split a ripple across faces.
+                stats["wholeGrade"] = classa.check(whole, target="A+", grid=36)["class"]
+                q = classa.check_file(file, target="A+", samples=36, grid=36, detail=True)
+                counts = q["counts"]
+                if (counts["faces"], counts["graded"], counts["openEdges"], counts["singularFaces"]) != (4, 4, 8, 0):
+                    raise RuntimeError(f"{name}: lost a patch or a join on readback: {counts}")
+                stats.update(stepGrade=q["class"], gradedEdges=counts["graded"],
+                             worstStep={k: max(e[k] for e in q["edges"])
+                                        for k in ("G0", "G1", "G2", "G3", "stripeKink", "combKink")})
+    (out / "network.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
+    return results
+
+
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-check")
     parser.add_argument("--rms", type=float, default=.25)
-    parser.add_argument("--joins", action="store_true", help="compare cubic G2, cubic C3 and quintic C3 joins of independently fitted halves")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--joins", action="store_true", help="compare cubic G2, cubic C3 and quintic C3 joins of independently fitted halves")
+    mode.add_argument("--network", action="store_true", help="compare 2 x 2 patch networks on each panel")
     args = parser.parse_args()
-    benchmark(args.glb, args.out, args.rms, joins=args.joins)
+    if args.network:
+        benchmark_network(args.glb, args.out, args.rms)
+    else:
+        benchmark(args.glb, args.out, args.rms, joins=args.joins)

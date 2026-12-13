@@ -27,6 +27,8 @@ does:
   checked on a rotated quadratic and Porsche roof and glass vertices.
   `trim_panel` restores the projected rim and openings, checked on a
   notched panel with a hole and the Porsche hood;
+- `fit_panel_grid`: a rectangular network of quintic patches sharing
+  position and the first three derivatives, checked on sewn STEP joins;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -264,20 +266,22 @@ def _basis_occ(n, degree, periodic, t, deriv=0):
     return B
 
 
-def _gram(n, degree, periodic, a, b):
+def _gram(n, degree, periodic, a, b, knots=None):
     """The (n, n) matrix of integrals over 0..1 of (a-th derivative of pole
     i's weight) x (b-th derivative of pole j's), exact (Gauss points on
     every knot span). Sparse, banded."""
     from scipy import sparse
-    key = ("gram", n, degree, bool(periodic), a, b)
+    T = _flat_knots(n, degree, periodic) if knots is None else knots
+    key = ("gram", degree, bool(periodic), a, b, T.tobytes())
     if key in _BASIS_CACHE:
         return _BASIS_CACHE[key]
-    T = _flat_knots(n, degree, periodic)
     br = np.unique(np.clip(T, 0.0, 1.0))
     t, wt = _quadrature(br, degree + 1)
-    Ba = sparse.csr_matrix(basis(n, degree, periodic, t, a))
-    Bb = Ba if a == b else sparse.csr_matrix(basis(n, degree, periodic, t, b))
+    Ba = sparse.csr_matrix(_axis_basis(T, degree, periodic, t, a))
+    Bb = Ba if a == b else sparse.csr_matrix(_axis_basis(T, degree, periodic, t, b))
     G = (Ba.T @ sparse.diags(wt) @ Bb).tocsr()
+    if len(_BASIS_CACHE) > 256:
+        _BASIS_CACHE.clear()
     _BASIS_CACHE[key] = G
     return G
 
@@ -285,7 +289,7 @@ def _gram(n, degree, periodic, a, b):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
-def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False):
+def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, ku=None, kv=None):
     """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
     side `su` mm long, the v side `sv`):
@@ -302,7 +306,7 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
     from scipy import sparse
 
     def gram(a, b):
-        U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
+        U, V = _gram(nu, udeg, up, a, a, ku), _gram(nv, vdeg, vp, b, b, kv)
         return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
     return _fairness_matrix(gram, nu * nv, energy, su, sv, packed=dense)
@@ -774,11 +778,7 @@ class Surface:
         if self.weights is None:
             def one(axis, d):
                 t, p, periodic = self._axis(axis)
-                if self.uniform:
-                    return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d)
-                x, w = self.quadrature(axis)
-                B = sparse.csr_matrix(self._basis(axis, x, d))
-                return B.T @ sparse.diags(w) @ B
+                return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d, t)
 
             return sparse.kron(one("u", du), one("v", dv), format="csr")
 
@@ -1253,7 +1253,53 @@ def _panel_bands(mu, mv, nu, nv):
     return pack(Bu.T @ Bu, Bv.T @ Bv), terms
 
 
-def _quintic_panel(points, rms_tolerance, poles):
+def _panel_axis(samples, poles, seams):
+    """A quintic knot sequence with a double knot at each shared sample."""
+    seams = np.asarray(seams)
+    if seams.ndim != 1 or (seams.size and seams.dtype.kind not in "iu"):
+        raise ValueError("seams must be interior row or column indices")
+    indices = np.r_[0, seams.astype(int), samples - 1]
+    if not isinstance(poles, (int, np.integer)) or poles < 6 or (np.diff(indices) < poles - 1).any():
+        raise ValueError("need 6 to sample-count poles per patch, with seams in increasing order")
+    cuts = indices / (samples - 1)
+    # Joined quintics lose four independent rows at a seam. A double
+    # knot is exactly C3, so this retains every remaining degree of freedom.
+    spans = [np.linspace(a, b, poles - 4)[1:-1] for a, b in zip(cuts, cuts[1:])]
+    knots = np.sort(np.r_[np.zeros(6), np.concatenate(spans), np.repeat(cuts[1:-1], 2), np.ones(6)])
+    return cuts, knots
+
+
+def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8)):
+    """Fit one grid of uniformly spaced samples as a network of C3 patches.
+
+    Seams are increasing interior row (u) and column (v) indices. Each seam
+    sample enters the global RMS budget once. `poles` is the net size per
+    patch. Return (whole, patches), with patches[i][j] normalized to [0,1]
+    in each direction. Check the whole for ripple across seams and sew
+    the pieces to check the joins. Intended for small nets (dense solve).
+    Assumes one smooth skin with no designed creases or missing samples.
+    """
+    X = np.asarray(points, float)
+    if X.ndim != 3 or X.shape[-1] != 3:
+        raise ValueError("expected a finite (mu, mv, 3) grid")
+    u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
+    v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
+    whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv)
+    # Insert knots to full internal multiplicity without refitting. The
+    # resulting adjacent control nets overlap by their common boundary.
+    net = whole.insert_knots(u=np.repeat(u[1:-1], 3), v=np.repeat(v[1:-1], 3))
+    nu, nv = poles
+    patches = []
+    for i in range(len(u) - 1):
+        row = []
+        for j in range(len(v) - 1):
+            a, b = i * (nu - 1), j * (nv - 1)
+            row.append(Surface(net.poles[a:a+nu, b:b+nv].copy(), 5, 5))
+        patches.append(row)
+    return whole, patches
+
+
+def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -1276,8 +1322,16 @@ def _quintic_panel(points, rms_tolerance, poles):
     lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
     if min(lengths) <= 0:
         raise ValueError("collapsed panel direction")
-    Bu, Bv = [basis(n, degree, False, np.linspace(0, 1, m)) for n, m in ((nu, mu), (nv, mv))]
-    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths)
+
+    def axis(n, m, knots):
+        t = np.linspace(0, 1, m)
+        if knots is None:
+            return basis(n, degree, False, t), _greville(n, degree)
+        return _axis_basis(knots, degree, False, t), np.convolve(knots[1:-1], np.ones(degree) / degree, "valid")
+
+    Bu, gu = axis(nu, mu, ku)
+    Bv, gv = axis(nv, mv, kv)
+    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths, ku=ku, kv=kv)
     # In modes orthonormal on the samples, the penalty is diagonal.
     # The six quadratic modes (1, u, v, uu, uv, vv) cost exactly zero.
     w, V = eigh(E.toarray(), np.kron(Bu.T @ Bu, Bv.T @ Bv))
@@ -1288,16 +1342,19 @@ def _quintic_panel(points, rms_tolerance, poles):
     # not lose precision to cancellation against its own width.
     du = (X[-1] - X[0]).mean(axis=0)
     dv = (X[:, -1] - X[:, 0]).mean(axis=0)
-    plane = (X.mean(axis=(0, 1)) + (_greville(nu, degree)[:, None, None] - 0.5) * du
-             + (_greville(nv, degree)[None, :, None] - 0.5) * dv)
-    Y = X - np.einsum("ai,ijk,bj->abk", Bu, plane, Bv, optimize=True)
+    plane = (X.mean(axis=(0, 1)) + (gu[:, None, None] - 0.5) * du
+             + (gv[None, :, None] - 0.5) * dv)
+
+    def grid(P):
+        return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
+
+    Y = X - grid(plane)
     rhs = np.einsum("ai,abk,bj->ijk", Bu, Y, Bv, optimize=True)
     coeff = V.T @ rhs.reshape(-1, 3)
 
     def evaluate(c):
-        P = (V @ c).reshape(nu, nv, 3)
-        residual = np.einsum("ai,ijk,bj->abk", Bu, P, Bv, optimize=True) - Y
-        return P, np.linalg.norm(residual, axis=-1)
+        P = (V @ c).reshape(nu, nv, 3) + plane
+        return P, np.linalg.norm(grid(P) - X, axis=-1)
 
     _, d = evaluate(coeff)
     budget = mu * mv * rms_tolerance**2 - np.sum(d**2)
@@ -1313,9 +1370,25 @@ def _quintic_panel(points, rms_tolerance, poles):
     power = np.sum(coeff[6:]**2, axis=1)
     t = 1.0 if power.sum() <= budget else brentq(lambda x: power @ removed(x)**2 - budget, 0, 1,
                                                  xtol=np.finfo(float).tiny)
-    coeff[6:] *= (1 - removed(t))[:, None]
-    P, d = evaluate(coeff)
-    s = Surface(P + plane, degree, degree)
+    # Stay on the feasible side even when the modal residual and the
+    # evaluated Cartesian grid differ by rounding near the root.
+    def fit_at(fraction):
+        c = coeff.copy()
+        c[6:] *= (1 - removed(fraction))[:, None]
+        return evaluate(c)
+
+    P, d = fit_at(t)
+    if np.mean(d**2) > rms_tolerance**2:
+        # Back off from the root by the smallest representable changes
+        # first; a very flat residual curve may need more than one ulp.
+        step = np.spacing(t)
+        while t > 0 and np.mean(d**2) > rms_tolerance**2:
+            t = max(0., t - step)
+            P, d = fit_at(t)
+            step *= 2
+        if np.mean(d**2) > rms_tolerance**2:
+            raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
+    s = Surface(P, degree, degree, uknots=ku, vknots=kv)
     s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))), maxDeviation=float(d.max()),
                  meanDeviation=float(d.mean()), poles=[nu, nv])
     return s
