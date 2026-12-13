@@ -9,8 +9,8 @@ in source units.
 import numpy as np
 
 
-def _region_masks(mesh, links, min_area, mask=None):
-    """Face masks for large edge-connected regions and their enclosed islands.
+def _region_ids(mesh, links, min_area, mask=None):
+    """Large edge-connected regions, plus any small islands enclosed by one.
 
     A few skinny triangles can exceed the crease angle on every side.
     Reclaim them only if the rest of the mesh encloses them entirely,
@@ -43,7 +43,7 @@ def _region_masks(mesh, links, min_area, mask=None):
     attach = ~large & eligible[islands] & (first[islands] == last[islands])
     labels[attach] = first[islands[attach]]
     for idx in np.flatnonzero(area >= min_area):
-        yield labels == idx
+        yield np.flatnonzero(labels == idx)
 
 
 def _frame(mesh):
@@ -75,13 +75,14 @@ def _crown(mesh, angle, trim_spurs, local=False):
         mean = np.average(normals, axis=0, weights=w)
         keep &= normals @ mean >= np.cos(2 * angle) * np.linalg.norm(mean)
 
-    if not trim_spurs:
-        return keep
+    return _trim_spurs(keep, mesh.face_adjacency) if trim_spurs else keep
 
+
+def _trim_spurs(keep, adjacency):
     # A lone triangle with two sides against the return makes a sawtooth.
     # Replace both sides by its shorter chord. Never count a free boundary
     # (including an opening) as an edge against the return.
-    a, b = mesh.face_adjacency.T
+    a, b = adjacency.T
     while True:
         cut = keep[a] != keep[b]
         degree = np.bincount(np.r_[a[cut], b[cut]], minlength=len(keep))
@@ -111,7 +112,7 @@ def _charts(part, remaining, min_area):
         side = 2 * axis + (n[np.arange(len(n)), axis] > 0)
         a, b = piece.face_adjacency.T
         links = piece.face_adjacency[side[a] == side[b]]
-        for mask in _region_masks(piece, links, min_area):
+        for mask in _region_ids(piece, links, min_area):
             yield piece.submesh([mask], append=True, repair=False)
 
 
@@ -144,28 +145,13 @@ def _split_returns(part, used, min_area):
             yield part.submesh([group], append=True, repair=False)
 
 
-def _panels(part, angle, min_area, trim_spurs, split_returns, extras=None, local=False):
+def _crowns(part, angle, min_area, trim_spurs, local=False):
     if len(part.vertices) < 6 or len(part.faces) < 3:
-        return
+        return []
     keep = _crown(part, angle, trim_spurs, local)
     adj = part.face_adjacency
-    links = adj[keep[adj].all(axis=1)]
-    if split_returns or extras is not None:
-        used = np.zeros_like(keep)
-    for mask in _region_masks(part, links, min_area, keep):
-        patch = part.submesh([mask], append=True, repair=False)
-        if len(patch.vertices) >= 6:
-            if split_returns or extras is not None:
-                # Count actual output, including reclaimed islands and
-                # excluding undersized fragments of the initial crown.
-                used |= mask
-            yield patch
-    if extras is not None and part.area_faces[~used].sum() >= min_area:
-        for chart in _charts(part, ~used, min_area):
-            extras.extend(_panels(chart, angle, min_area, trim_spurs, False, local=True))
-    if split_returns:
-        for half in _split_returns(part, used, min_area):
-            yield from _panels(half, angle, min_area, trim_spurs, False)
+    regions = _region_ids(part, adj[keep[adj].all(axis=1)], min_area, keep)
+    return [g for g in regions if len(np.unique(part.faces[g])) >= 6]
 
 
 def panel_regions(mesh, min_area, crease_deg=10., *, trim_spurs=True, split_returns=False):
@@ -195,6 +181,25 @@ def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
 
 
 def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None):
+    for part, groups, _ in _panels(mesh, min_area, crease_deg, trim_spurs):
+        for g in groups:
+            yield part.submesh([g], append=True, repair=False)
+        if split_returns or extras is not None:
+            # Include reclaimed islands, excluding undersized fragments.
+            used = np.zeros(len(part.faces), dtype=bool)
+            for g in groups:
+                used[g] = True
+        if extras is not None and part.area_faces[~used].sum() >= min_area:
+            for chart in _charts(part, ~used, min_area):
+                for g in _crowns(chart, np.radians(crease_deg), min_area, trim_spurs, local=True):
+                    extras.append(chart.submesh([g], append=True, repair=False))
+        if split_returns:
+            for half in _split_returns(part, used, min_area):
+                for g in _crowns(half, np.radians(crease_deg), min_area, trim_spurs):
+                    yield half.submesh([g], append=True, repair=False)
+
+
+def _panels(mesh, min_area, crease_deg, trim_spurs):
     from .exterior import _weld
 
     if not np.isfinite(min_area) or min_area <= 0 or not 0 < crease_deg < 90:
@@ -202,12 +207,181 @@ def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None)
     if mesh.is_empty:
         return
     m = _weld(mesh.copy())
-    m.update_faces(m.area_faces > 0)
+    source = np.flatnonzero(m.area_faces > 0)
+    m.update_faces(source)
     angle = np.radians(crease_deg)
     links = m.face_adjacency[m.face_adjacency_angles < angle]
-    for mask in _region_masks(m, links, min_area):
-        part = m.submesh([mask], append=True, repair=False)
-        yield from _panels(part, angle, min_area, trim_spurs, split_returns, extras)
+    for ids in _region_ids(m, links, min_area):
+        part = m.submesh([ids], append=True, repair=False)
+        if len(part.vertices) < 6 or len(part.faces) < 3:
+            continue
+        yield part, _crowns(part, angle, min_area, trim_spurs), source[ids]
+
+
+def _cones(mesh, min_area, angles, trim_spurs, level):
+    """Propose local height fields on a sheet which turns through a fold.
+
+    Each view covers faces whose normals lie in the cone around that view.
+    Average normals over the incident faces to suppress tessellation noise,
+    leaving all original points and triangle indices intact. Orient the
+    view sphere in the principal frame so rotating the part rotates the
+    views (assuming distinct principal moments).
+    """
+    import trimesh
+
+    incidence = mesh.faces_sparse.astype(float).tocsr()
+
+    def unit(v):
+        length = np.linalg.norm(v, axis=1, keepdims=True)
+        return v / np.where(length > 0, length, 1.)
+
+    normals = unit(incidence.T @ unit(incidence @ mesh.triangles_cross))
+    area = mesh.area_faces
+    _, frame = _frame(mesh)
+    # At subdivision 2 there are 162 views, about one per 10-degree
+    # spherical cap. The next subdivision halves the angular spacing.
+    views = trimesh.creation.icosphere(subdivisions=level).vertices @ frame
+    limits = np.cos(np.radians(angles))
+    scores = np.empty((len(limits), len(views)))
+    for j, view in enumerate(views):
+        dot = normals @ view
+        scores[:, j] = [area[dot > threshold].sum() for threshold in limits]
+
+    adj = mesh.face_adjacency
+    # Equal-area windows on a cylindrical band can swap order with a rigid
+    # transform. Retain ties within the roundoff of summing the face areas.
+    roundoff = np.finfo(float).eps * len(area) * area.sum()
+    seen = set()
+    for threshold, score in zip(limits, scores):
+        picked = []
+        for j in np.argsort(-score):
+            if score[j] < min_area:
+                break
+            # Keep the largest view in each angular neighbourhood.
+            if any(score[k] - score[j] > roundoff and views[j] @ views[k] > threshold for k in picked):
+                continue
+            picked.append(j)
+            keep = normals @ views[j] > threshold
+            signature = np.packbits(keep).tobytes()
+            if signature in seen:
+                continue
+            seen.add(signature)
+            if trim_spurs:
+                keep = _trim_spurs(keep, adj)
+            yield from _region_ids(mesh, adj[keep[adj].all(axis=1)], min_area, keep)
+
+
+def _selection(mesh, groups):
+    """Maximum total source area with no vertex shared by two proposals."""
+    from scipy import sparse
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+    # Build this conflict graph once. A failed fit only deactivates a
+    # column, even if many subsequent choices also need a second try.
+    vertices = [np.flatnonzero(np.bincount(mesh.faces[g].ravel())) for g in groups]
+    indptr = np.cumsum([0] + list(map(len, vertices)))
+    used = sparse.csc_matrix((np.ones(indptr[-1]), np.concatenate(vertices), indptr),
+                             shape=(len(mesh.vertices), len(groups)))
+    i, j = sparse.triu(used.T @ used, k=1).nonzero()
+    conflicts = sparse.csr_matrix((np.ones(2*len(i)), (np.tile(np.arange(len(i)), 2), np.r_[i, j])),
+                                  shape=(len(i), len(groups)))
+    areas = np.array([mesh.area_faces[g].sum() for g in groups])
+
+    def choose(active):
+        if not (active[i] & active[j]).any():
+            return np.flatnonzero(active)
+        opt = milp(-areas, integrality=1, bounds=Bounds(0, active), constraints=LinearConstraint(conflicts, ub=1))
+        if not opt.success:
+            raise RuntimeError(f"could not select disjoint panel regions: {opt.message}")
+        return np.flatnonzero(opt.x > .5)
+
+    return choose
+
+
+def _fit_region(panel, rms_tolerance, poles):
+    from . import classa, surfacing
+
+    for n in poles:
+        try:
+            s = surfacing.fit_scattered_panel(panel.vertices, rms_tolerance, (n, n))
+        except ValueError:
+            continue
+        # A fold or pinched boundary is independent of the pole count.
+        face = surfacing.trim_panel(s, panel.faces)
+        # No seams on an individual face. Apply the same comb and
+        # singularity checks at all three densities, sharing the bounds.
+        info = dict(faces=[face], size=classa.part_size(face))
+        for grid in (12, 36, 72):
+            metrics = classa.face_metrics(face, grid=grid, info=info)
+            if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
+                break
+            if grid >= 36 and not all(metrics[0]["combSections"].values()):
+                break
+        else:
+            return panel, s, face
+    raise ValueError("no regular face met both the RMS and curvature checks")
+
+
+def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
+                      angles=(10, 15, 20, 25, 30)):
+    """Fit disjoint open quintic faces, including local regions of folded panels.
+
+    Return a list of (triangle mesh, Surface, trimmed face) and rejection
+    records. Areas use squared input units. Preserve the original 10 × 10
+    fit when the crown gives one continuous panel. Where that fails or
+    leaves separate islands, also search local cones of the given half-angles
+    in degrees. Try a single quintic span first there, adding spans up to the
+    same 10 × 10 pole budget. Select disjoint vertices within each smooth
+    component. Each mesh's face_attributes["source"] holds the input triangle
+    indices, including when the input had texture seams or degenerate faces.
+    Grades apply to individual faces only.
+    """
+    if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
+        raise ValueError("expected a positive RMS tolerance")
+    if any(not 0 < a < 90 for a in angles):
+        raise ValueError("expected cone angles between 0 and 90 degrees")
+    result, rejected = [], []
+    for part, base, source in _panels(mesh, min_area, crease_deg, trim_spurs):
+        def attempt(ids, poles):
+            panel = part.submesh([ids], append=True, repair=False)
+            panel.face_attributes["source"] = source[ids]
+            try:
+                return _fit_region(panel, rms_tolerance, poles)
+            except ValueError as exc:
+                rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
+                return None
+
+        if len(base) == 1:
+            fit = attempt(base[0], (10,))
+            if fit is not None:
+                result.append(fit)
+                continue
+            base = []
+        groups = {g.tobytes(): g for g in base}
+        for level in (2, 3):
+            for g in _cones(part, min_area, angles, trim_spurs, level):
+                groups[g.tobytes()] = g
+        if not groups:
+            continue
+        candidates = list(groups.values())
+        choose = _selection(part, candidates)
+        active = np.ones(len(candidates), bool)
+        # Only fit proposals selected by the area objective. If any fail,
+        # discard those and solve again, keeping verified alternatives.
+        valid = {}
+        while active.any():
+            selected = choose(active)
+            for i in selected:
+                if i not in valid:
+                    fit = attempt(candidates[i], (10,) if i < len(base) else range(6, 11))
+                    if fit is None:
+                        active[i] = False
+                    else:
+                        valid[i] = fit
+            if active[selected].all():
+                result.extend(valid[i] for i in selected)
+                break
+    return result, rejected
 
 
 def fit_trimmed_panel(mesh, rms_tolerance, poles=(10, 10)):

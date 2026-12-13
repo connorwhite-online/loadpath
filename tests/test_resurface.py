@@ -251,6 +251,49 @@ def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
         paneltrim.fit_trimmed_panel(ripple, .20)
 
 
+def test_wrapped_panels_cover_disjoint_arcs_after_rotation():
+    """A half-cylinder with a duplicated texture seam needs several views.
+    Equal-area choices must retain coverage when the assembly rotates.
+    """
+    import trimesh
+    from loadpath import paneltrim, step
+
+    angle = np.linspace(0, np.pi, 37)
+    sheet = _panel_sheet(10*np.cos(angle), 10*np.sin(angle), 7)
+    # Split all corners as a mesh exporter can, plus a zero-area face.
+    triangles = np.vstack(([[0, 0, 0]], np.arange(sheet.faces.size).reshape(-1, 3)))
+    mesh = trimesh.Trimesh(sheet.triangles.reshape(-1, 3), triangles, process=False)
+    coverage = []
+    for rotation in (0., .73):
+        placed = mesh.copy().apply_transform(trimesh.transformations.rotation_matrix(rotation, [.4, 1., .7]))
+        fits, rejected = paneltrim.fit_panel_regions(placed, min_area=30., rms_tolerance=.05, angles=(20,))
+        assert rejected and len(fits) > 1
+        used = set()
+        for patch, support, face in fits:
+            assert step.shape_valid(face) and support.fit["rmsDeviation"] <= .05
+            assert patch.area >= 30.
+            ids = patch.face_attributes["source"]
+            assert 0 not in ids
+            np.testing.assert_allclose(patch.triangles, placed.triangles[ids])
+            vertices = set(map(tuple, patch.vertices))
+            assert vertices.isdisjoint(used)
+            used.update(vertices)
+        coverage.append(sum(p.area for p, _, _ in fits))
+    np.testing.assert_allclose(coverage[0], coverage[1])
+
+
+def test_panel_selection_chooses_area_across_conflicts():
+    """Two smaller patches together can cover more area than the largest."""
+    from loadpath.paneltrim import _selection
+
+    sheet = _panel_sheet(np.arange(9), np.zeros(9), 2)
+    groups = [np.arange(4, 12), np.arange(6), np.arange(10, 16)]
+    choose = _selection(sheet, groups)
+    np.testing.assert_array_equal(choose(np.ones(3, bool)), [1, 2])
+    # The right patch failed the fit. Reconsider the previously unused centre.
+    np.testing.assert_array_equal(choose(np.array([True, True, False])), [0])
+
+
 def test_panel_step_first_hit_and_readback():
     """Two skins in the same view. Looking from opposite sides must switch sheets."""
     from pathlib import Path

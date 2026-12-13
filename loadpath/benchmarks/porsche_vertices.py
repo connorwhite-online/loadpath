@@ -203,7 +203,7 @@ def _deviation(distance, area):
                 p99Mm=float(p99), maxMm=float(distance.max()))
 
 
-def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, split_returns=False, recover=False):
+def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=False, split_returns=False, recover=False):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -212,6 +212,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, split_r
     from OCP.TopoDS import TopoDS_Compound
     from .. import paneltrim, step, turned
 
+    if sum((wraps, split_returns, recover)) > 1:
+        raise ValueError("choose one panel extraction method")
     start = perf_counter()
     scene = trimesh.load_scene(source, process=False, skip_materials=True)
     # Body paint and glazing only. Exclude the duplicate coat, ground and cabin.
@@ -223,37 +225,56 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, split_r
         meshes[name] = scene.geometry[key].copy().apply_transform(transform).apply_scale(1000)
     loaded = perf_counter()
     source_area = sum(m.area for m in meshes.values())
-    regions, extra = [], []
+    regions, extra, rejected = [], [], []
     for name, mesh in meshes.items():
+        if wraps:
+            chosen, failed = paneltrim.fit_panel_regions(mesh, min_area, rms, trim_spurs=trim_spurs)
+            regions.extend((name, p, s, f) for p, s, f in chosen)
+            rejected.extend(dict(node=name, areaMm2=r["area"], centreMm=r["centre"], reason=r["reason"])
+                            for r in failed)
+            continue
         if recover:
             primary, local = paneltrim.panel_region_groups(mesh, min_area, trim_spurs=trim_spurs)
-            extra.extend((name, p) for p in local)
+            extra.extend((name, p, None, None) for p in local)
         else:
             primary = paneltrim.panel_regions(mesh, min_area, trim_spurs=trim_spurs, split_returns=split_returns)
-        regions.extend((name, p) for p in primary)
+        regions.extend((name, p, None, None) for p in primary)
     split = perf_counter()
     shape = TopoDS_Compound()
     builder = BRep_Builder()
     builder.MakeCompound(shape)
-    fitted, rejected = [], []
+    fitted = []
     # Append recovered sheets after every original to preserve STEP face IDs.
-    for index, (name, panel) in enumerate(regions + extra):
+    for index, (name, panel, surface, face) in enumerate(regions + extra):
         row = dict(node=name, recovered=index >= len(regions), areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
-        try:
-            if split_returns or recover:
-                surface, face = paneltrim.fit_trimmed_panel(panel, rms)
-            else:
-                surface = S.fit_scattered_panel(panel.vertices, rms)
-                face = S.trim_panel(surface, panel.faces)
-        except ValueError as exc:
-            rejected.append(dict(row, reason=str(exc)))
-            continue
+        if surface is None:
+            try:
+                if split_returns or recover:
+                    surface, face = paneltrim.fit_trimmed_panel(panel, rms)
+                else:
+                    surface = S.fit_scattered_panel(panel.vertices, rms)
+                    face = S.trim_panel(surface, panel.faces)
+            except ValueError as exc:
+                rejected.append(dict(row, reason=str(exc)))
+                continue
         builder.Add(shape, face)
         edges = np.count_nonzero(np.bincount(panel.edges_unique_inverse) == 1)
         fit = dict(surface.fit, edges=int(edges), holes=int(1-panel.euler_number))
         fitted.append((panel, surface.sample_uv, dict(row, fit=fit)))
     if not fitted:
         raise ValueError(f"No panels fitted: {rejected}")
+    if wraps:
+        # Reproduce the selected source cuts without repeating the search.
+        masks = {name: np.zeros(len(m.faces), bool) for name, m in meshes.items()}
+        indices = {}
+        for i, (panel, _, row) in enumerate(fitted):
+            ids = panel.face_attributes["source"]
+            claimed = masks[row["node"]]
+            if claimed[ids].any():
+                raise RuntimeError("two selected panels claim the same source triangle")
+            claimed[ids] = True
+            indices[str(i)] = ids
+        np.savez_compressed(out / "triangles.npz", **indices)
     built = perf_counter()
     saved = step.write_step(shape, str(out / "panels.step"), pcurves=True, decimals=None,
                             verify=True, keep_readback=True)
@@ -285,12 +306,18 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, split_r
         rows.append(dict(row, grade=grade["class"], extrema=grade["worst"]["wiggle"]["value"],
                          validation=_deviation(errors[-1], areas[-1])))
     end = perf_counter()
-    times = np.diff([start, loaded, split, built, written, end]).tolist()
-    return dict(trimSpurs=trim_spurs, splitReturns=split_returns, recover=recover, sourceMm2=float(source_area),
+    stages = dict(load=loaded-start)
+    if wraps:
+        stages.update(searchFitTrim=built-loaded)
+    else:
+        stages.update(segment=split-loaded, fitTrim=built-split)
+    stages.update(step=written-built, validate=end-written)
+    return dict(trimSpurs=trim_spurs, wraps=wraps, splitReturns=split_returns, recover=recover,
+                sourceMm2=float(source_area),
                 nodes={k: float(v.area) for k, v in meshes.items()},
                 fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
                 validation=_deviation(np.concatenate(errors), np.concatenate(areas)),
-                seconds=end-start, stages=dict(zip(("load", "segment", "fitTrim", "step", "validate"), times)),
+                seconds=end-start, stages=stages,
                 rejected=rejected, fits=rows)
 
 
@@ -302,14 +329,17 @@ def main():
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--zebra", action="store_true", help="render both fits using the render extra")
     parser.add_argument("--regions", action="store_true", help="fit connected paint and glazing with their trims")
+    search = parser.add_mutually_exclusive_group()
+    search.add_argument("--wraps", action="store_true", help="also search folded paint regions with local views")
     parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
-    cuts = parser.add_mutually_exclusive_group()
-    cuts.add_argument("--recover", action="store_true", help="fit local crowns on unused wraparound regions")
-    cuts.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")
+    search.add_argument("--recover", action="store_true", help="fit local crowns on unused wraparound regions")
+    search.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")
     parser.add_argument("--min-area", type=float, default=100000., help="minimum trimmed panel area in mm²")
     args = parser.parse_args()
     if args.repeats < 1 or not np.isfinite(args.rms) or args.rms <= 0:
         parser.error("repeats and RMS must be positive")
+    if args.wraps:
+        args.regions = True
     if args.keep_spurs and not args.regions:
         parser.error("--keep-spurs requires --regions")
     if args.recover and not args.regions:
@@ -320,8 +350,9 @@ def main():
     if args.regions:
         params = args.source, args.out, args.rms, args.min_area, not args.keep_spurs
         images = [] if args.zebra else None
-        report = body_regions(*params, images=images, split_returns=args.split_returns, recover=args.recover)
-        runs = [body_regions(*params, split_returns=args.split_returns, recover=args.recover) for _ in range(args.repeats)]
+        search_options = dict(wraps=args.wraps, split_returns=args.split_returns, recover=args.recover)
+        report = body_regions(*params, images=images, **search_options)
+        runs = [body_regions(*params, **search_options) for _ in range(args.repeats)]
         ms = float(np.median([r["seconds"] for r in runs])) * 1000
         stages = {k: float(np.median([r["stages"][k] for r in runs])) * 1000 for k in report["stages"]}
         report.update(warmMedianMs=ms, warmStageMedianMs=stages, repeats=args.repeats)

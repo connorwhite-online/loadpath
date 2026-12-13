@@ -500,6 +500,7 @@ triangle centres, weighted by triangle area.
 | Keep spurs | 18 | 6.51 m² | 0.471 | 1.201 | 2.201 |
 | Split returns | 21 | 7.27 m² | 0.474 | 1.201 | 2.569 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
+| Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
 
 The 21 reopened faces each graded A+ at grids 12, 36 and 72. One
 needed a 9 × 9 net to clear the wiggle check. The remaining 20 used
@@ -522,6 +523,39 @@ The renderer picks up the extraction mode from the report.
 `trimmed.json` reports individual grades, errors and median warm timings
 from GLB import through STEP readback and inspection, excluding rendering.
 There are no shared edges to grade for continuity across panels.
+
+### Fenders, quarters and bumpers
+
+Use `--wraps` for the larger search. The original 0.1 m² minimum area
+and 0.5 mm RMS vertex budget still apply. The extra area costs more fits
+and raises the worst error. On the Carrera, 52,223 unique triangle centres
+contribute to the result. Both doors still have their handle openings.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --zebra --repeats 3
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions
+```
+
+`paneltrim.fit_panel_regions(mesh, min_area, rms_tolerance)` retains a
+single continuous crown if it passes. Where the crown fails or breaks
+apart, local views in the principal frame collect connected groups with
+similar normals. Only the normals used for segmentation are averaged.
+The quintic fits use the original vertices, with 6 to 10 poles per axis.
+The search checks curvature combs on 12, 36 and 72 samples per direction.
+
+Within each smooth component a binary optimisation chooses the largest
+total source area from the proposals, allowing each source vertex in at
+most one patch. A failed fit leaves its triangles available to other
+proposals. Rejected proposals can overlap, so their areas cannot be added.
+The search returns triples of source patch, support and trimmed face,
+plus the rejection records. Each patch stores the input triangle indices
+in `face_attributes["source"]`. The benchmark saves these in
+`triangles.npz` for the renderer to replay without fitting again.
+
+All 30 faces passed A+ individually on STEP readback. There are gaps
+at the wheel arches and lower bumpers, and the polygonal cuts remain
+visible in places. The area fraction refers to the selected paint and
+glass. The STEP contains open faces.
 
 ## Porsche panel comparison
 

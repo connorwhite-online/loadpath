@@ -59,6 +59,23 @@ def _patches(scene, out, report):
             yield path.name, None, panel, face
         return
 
+    faces = classa._topology(read_step(out / "panels.step"))[0]
+    if report.get("wraps"):
+        from ..exterior import _weld
+
+        # Selection depends on the measured fits. Replay exact triangle
+        # indices and let _match and _car verify the source and coverage.
+        meshes = {}
+        with np.load(out / "triangles.npz") as cuts:
+            for i, (row, face) in enumerate(zip(report["fits"], faces, strict=True)):
+                node = row["node"]
+                if node not in meshes:
+                    transform, key = scene.graph[node]
+                    meshes[node] = _weld(scene.geometry[key].copy().apply_transform(transform).apply_scale(1000))
+                panel = meshes[node].submesh([cuts[str(i)]], append=True, repair=False)
+                yield f"{i+1:02} {node}", node, panel, face
+        return
+
     candidates = {}
     for node in report["nodes"]:
         transform, key = scene.graph[node]
@@ -69,7 +86,6 @@ def _patches(scene, out, report):
         else:
             candidates[node] = list(paneltrim.panel_regions(mesh, report["minAreaMm2"], trim_spurs=report["trimSpurs"],
                                                              split_returns=report.get("splitReturns", False)))
-    faces = classa._topology(read_step(out / "panels.step"))[0]
     for i, (row, face) in enumerate(zip(report["fits"], faces, strict=True), 1):
         node = row["node"]
         matches = [j for j, m in enumerate(candidates[node])
