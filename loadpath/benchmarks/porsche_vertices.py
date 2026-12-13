@@ -96,7 +96,7 @@ def _trimmed(surface, mesh, path):
     imported, = classa._topology(shape)[0]
     uv = surface.sample_uv
     centres = uv[mesh.faces].mean(axis=1)
-    xyz = classa._face_eval(imported).derivs(centres)[0, 0]
+    xyz = classa._face_eval(imported).derivs(centres, order=0)[0, 0]
     err = np.linalg.norm(xyz - mesh.triangles_center, axis=1)
     a, b, c = uv[mesh.faces].transpose(1, 0, 2)
     area = np.abs((b[:, 0]-a[:, 0]) * (c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1]) * (c[:, 0]-a[:, 0]))
@@ -263,7 +263,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None):
         uv = params[panel.faces].mean(axis=1)
         if not classa._inside(face, uv).all():
             raise RuntimeError("source triangle centre outside the reopened trim")
-        delta = classa._face_eval(face).derivs(uv)[0, 0] - panel.triangles_center
+        delta = classa._face_eval(face).derivs(uv, order=0)[0, 0] - panel.triangles_center
         # UV is linear in the principal plane. A tangential offset means
         # the imported face or its parameterisation does not match this panel.
         if not np.allclose(delta @ frame[:2].T, 0, atol=1e-6):

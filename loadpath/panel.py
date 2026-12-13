@@ -188,7 +188,7 @@ class _PanelMap:
         for face in classa._topology(shape)[0]:
             ev = classa._face_eval(face)
             bounds = np.array([[ev.umin, ev.vmin], [ev.umax, ev.vmax]])
-            corners = ev.derivs(bounds)[0, 0] @ frame[:2].T
+            corners = ev.derivs(bounds, order=0)[0, 0] @ frame[:2].T
             cell = tuple(np.searchsorted(a[1:-1], p) for a, p in zip(lines, corners.mean(0)))
             expected = np.array([a[i:i+2] for a, i in zip(lines, cell)]).T
             if cell in self.faces or not np.allclose(corners, expected, rtol=0, atol=Precision.Confusion_s()):
@@ -199,7 +199,7 @@ class _PanelMap:
 
     def deviation(self, xy, heights, tolerance, groups=None):
         """Compare corresponding positions after STEP import, including lateral drift."""
-        points = self.evaluate(xy)[0]
+        points = self.evaluate(xy, normals=False)[0]
         source = np.column_stack((xy, heights)) @ self.frame
         error = np.linalg.norm(points - source, axis=1)
         worst = int(np.argmax(error))
@@ -221,19 +221,22 @@ class _PanelMap:
         report["pass"] = report["p99"] <= tolerance
         return report
 
-    def evaluate(self, xy):
+    def evaluate(self, xy, *, normals=True):
         """Points and normals in the source frame from positions in the view plane."""
         i, j = [np.searchsorted(a[1:-1], p) for a, p in zip(self.lines, xy.T)]
         points = np.empty((len(xy), 3))
-        normals = np.empty_like(points)
+        normals = np.empty_like(points) if normals else None
         for (r, c), (ev, bounds, limits) in self.faces.items():
             mask = (i == r) & (j == c)
             if not mask.any():
                 continue
             uv = bounds[0] + (xy[mask] - limits[0]) * (bounds[1] - bounds[0]) / (limits[1] - limits[0])
-            D = ev.derivs(uv)
+            D = ev.derivs(uv, order=int(normals is not None))
             points[mask] = D[0, 0]
-            normals[mask] = np.cross(D[1, 0], D[0, 1])
+            if normals is not None:
+                normals[mask] = np.cross(D[1, 0], D[0, 1])
+        if normals is None:
+            return points, None
         return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 

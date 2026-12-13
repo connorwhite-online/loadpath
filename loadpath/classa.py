@@ -193,8 +193,13 @@ class _BSplineFace:
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
-    def derivs(self, uv, left=None, *, grid=False):
+    def derivs(self, uv, left=None, *, grid=False, order=3):
         """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
+        # Distances need positions, reflections need first derivatives.
+        # Combs still use every partial through third order.
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        keys = _DERIV[:(order + 1) * (order + 2) // 2]
         uv = np.array(uv, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
             x = uv[:, k]
@@ -217,22 +222,22 @@ class _BSplineFace:
                 x[take] = np.nextafter(x[take], -np.inf)
         u, v = uv[:, 0], uv[:, 1]          # off the domain by a tolerance (a pcurve): the end span continued, as OpenCascade does
         K = len(u)
-        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(4)]
-        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(4)]
+        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((K, self.A.shape[0])) for a in range(order + 1)]
+        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((K, self.A.shape[1])) for b in range(order + 1)]
         out = {}
         nu, nv, c = self.A.shape
         A2 = self.A.reshape(nu, nv * c)
-        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(4)]
+        X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(order + 1)]
         # On a square comb grid each basis row and u contraction is
         # shared by a whole line. Edge samples still come in pairs.
         contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
-        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in _DERIV}
+        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in keys}
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
         from math import comb
         w = {k: raw[k][:, 3] for k in raw}
-        for a, b in _DERIV:
+        for a, b in keys:
             num = raw[(a, b)][:, :3].copy()
             for i in range(a + 1):
                 for j in range(b + 1):
@@ -244,7 +249,7 @@ class _BSplineFace:
 
 
 class _AdaptorFace:
-    """Any other face: OpenCascade's D3, sample by sample."""
+    """Other faces use OpenCascade's requested derivative order, sample by sample."""
 
     def __init__(self, face):
         from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -252,16 +257,19 @@ class _AdaptorFace:
         self.umin, self.umax = self.ad.FirstUParameter(), self.ad.LastUParameter()
         self.vmin, self.vmax = self.ad.FirstVParameter(), self.ad.LastVParameter()
 
-    def derivs(self, uv):
+    def derivs(self, uv, *, order=3):
         from OCP.gp import gp_Pnt, gp_Vec
-        P, a, b, c, d, e, f, g, h, i = (gp_Pnt(), *[gp_Vec() for _ in range(9)])
-        K = len(uv)
-        out = {k: np.zeros((K, 3)) for k in _DERIV}
-        order = [(1, 0), (0, 1), (2, 0), (0, 2), (1, 1), (3, 0), (0, 3), (2, 1), (1, 2)]
-        for n in range(K):
-            self.ad.D3(float(uv[n, 0]), float(uv[n, 1]), P, a, b, c, d, e, f, g, h, i)
-            out[(0, 0)][n] = (P.X(), P.Y(), P.Z())
-            for k, vv in zip(order, (a, b, c, d, e, f, g, h, i)):
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        evaluate = (self.ad.D0, self.ad.D1, self.ad.D2, self.ad.D3)[order]
+        # OpenCascade places the pure derivatives before the mixed ones.
+        keys = [(1, 0), (0, 1), (2, 0), (0, 2), (1, 1), (3, 0), (0, 3), (2, 1), (1, 2)]
+        keys = [(0, 0)] + [k for k in keys if sum(k) <= order]
+        values = [gp_Pnt()] + [gp_Vec() for _ in keys[1:]]
+        out = {k: np.empty((len(uv), 3)) for k in keys}
+        for n in range(len(uv)):
+            evaluate(float(uv[n, 0]), float(uv[n, 1]), *values)
+            for k, vv in zip(keys, values):
                 out[k][n] = (vv.X(), vv.Y(), vv.Z())
         return out
 

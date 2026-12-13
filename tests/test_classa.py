@@ -330,6 +330,21 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
 
 
+def test_partial_derivatives_for_deviations_and_reflections():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+    uv = np.array([[.2, .5], [.7, .4], [.3, .9]])
+    face = C._topology(BRepPrimAPI_MakeSphere(12.).Shape())[0][0]
+    net = _graph(lambda x, y: x*x*y, 0, 1, 0, 1)
+    net.geom.SetWeight(2, 3, .6)
+    for ev in (C._face_eval(face), C._face_eval(net.face())):
+        full = ev.derivs(uv)
+        for order in (0, 1, 2):
+            part = ev.derivs(uv, order=order)
+            assert set(part) == {k for k in full if sum(k) <= order}
+            for k in part:
+                np.testing.assert_allclose(part[k], full[k], atol=1e-12)
+
+
 def test_a_periodic_seam_is_not_an_open_edge():
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
 
@@ -635,7 +650,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_a_periodic_seam_is_not_an_open_edge,
+         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,

@@ -33,11 +33,11 @@ def _replacement(points, face, label):
     xy = centred @ axes.T
     uv = (xy - xy.min(0)) / np.ptp(xy, axis=0)
     # STEP can come from another machine with different principal axis signs.
-    corners = ev.derivs(np.array([[0., 0.], [1., 0.], [0., 1.]]))[0, 0]
+    corners = ev.derivs(np.array([[0., 0.], [1., 0.], [0., 1.]]), order=0)[0, 0]
     for i, vector in enumerate(corners[1:] - corners[0]):
         if vector @ axes[i] < 0:
             uv[:, i] = 1 - uv[:, i]
-    d = ev.derivs(uv)
+    d = ev.derivs(uv, order=1)
     delta = points - d[0, 0]
     if not np.allclose(delta @ axes.T, 0, atol=1e-6):
         raise ValueError(f"{label}: STEP and source parameter frames disagree")
