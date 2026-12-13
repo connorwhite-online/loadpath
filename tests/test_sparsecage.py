@@ -236,6 +236,21 @@ def test_span_ripple_is_the_splines_own_and_sets_ten_spans_round_a_circle():
     assert 2 * np.pi / 10 < lim < 2 * np.pi / 9
 
 
+def test_empty_draw_after_quad_cleanup_retries_instead_of_aborting_the_fit():
+    source = trimesh.creation.box()
+    valid = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1],
+                      [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+
+    def lay(n):
+        f = np.array([[0, 1, 1, 2]]) if n < 6 else valid
+        return subd._cage_from_quads(source, source.vertices, f), None
+
+    report = {}
+    cage, _, asked = sc._recover_layout(source, lay, 2, 6, report, None)
+    assert asked == len(cage.Q) == 6
+    assert [r["requested"] for r in report["layoutRetries"]] == [2]
+
+
 def test_torn_layout_retry_preserves_handles_and_respects_face_budget():
     from unittest.mock import patch
 
