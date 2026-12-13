@@ -590,6 +590,7 @@ triangle centres, weighted by triangle area.
 | Same cuts with a 2.5 mm vertex limit | 22 | 7.43 m² | 0.462 | 1.194 | 2.244 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
+| Fill remaining sheets | 32 | 9.28 m² | 0.489 | 1.285 | 2.517 |
 | Search folded regions with a 2.5 mm vertex limit | 30 | 9.02 m² | 0.478 | 1.245 | 2.329 |
 | Search folded regions with a 2.0 mm vertex limit | 34 | 9.00 m² | 0.475 | 1.240 | 2.024 |
 
@@ -659,6 +660,15 @@ The search returns triples of source patch, support and trimmed face,
 plus the rejection records. Each patch stores the input triangle indices
 in `face_attributes["source"]`. The benchmark saves these in
 `triangles.npz` for the renderer to replay without fitting again.
+
+Add `--fill` to `--wraps` (Python `fill=True`) to fit whole sheets left
+between the selected patches. Exclude every triangle touching an occupied
+vertex after welding. Process the remaining connected regions in descending
+area, cutting at the same crease angle. Each must still meet the area,
+vertex error and curvature requirements. The benchmark appends successful
+fits to preserve the original face numbers. The Carrera gains two patches
+above the rear wheels, covering 1,550 more triangles. All 32 reopened
+faces grade A+ individually, including at grid 72.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.

@@ -221,7 +221,8 @@ def panel_region_groups(mesh, min_area, crease_deg=10., *, trim_spurs=True):
 
 
 def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None, trim_pinches=False):
-    for part, groups, _ in _panels(mesh, min_area, crease_deg, trim_spurs):
+    sheets = _sheets(mesh, min_area, crease_deg)
+    for part, groups, _ in _panels(sheets, min_area, crease_deg, trim_spurs):
         for g in groups:
             yield part.submesh([g], append=True, repair=False)
         if split_returns or extras is not None:
@@ -240,7 +241,7 @@ def _extract(mesh, min_area, crease_deg, trim_spurs, split_returns, extras=None,
                     yield _trim_pinches(patch, min_area) if trim_pinches else patch
 
 
-def _panels(mesh, min_area, crease_deg, trim_spurs):
+def _sheets(mesh, min_area, crease_deg):
     from .exterior import _weld
 
     if not np.isfinite(min_area) or min_area <= 0 or not 0 < crease_deg < 90:
@@ -252,11 +253,54 @@ def _panels(mesh, min_area, crease_deg, trim_spurs):
     m.update_faces(source)
     angle = np.radians(crease_deg)
     links = m.face_adjacency[m.face_adjacency_angles < angle]
+    return m, source, links
+
+
+def _panels(sheets, min_area, crease_deg, trim_spurs):
+    if sheets is None:
+        return
+    m, source, links = sheets
     for ids in _region_ids(m, links, min_area):
         part = m.submesh([ids], append=True, repair=False)
         if len(part.vertices) < 6 or len(part.faces) < 3:
             continue
-        yield part, _crowns(part, angle, min_area, trim_spurs), source[ids]
+        yield part, _crowns(part, np.radians(crease_deg), min_area, trim_spurs), source[ids]
+
+
+def _fill_remainders(sheets, fits, rejected, min_area, rms_tolerance, max_deviation):
+    """Try whole sheets left between fitted regions without moving their rims."""
+    from trimesh.graph import connected_component_labels
+
+    if not fits:
+        return
+    m, source, links = sheets
+    taken = np.concatenate([panel.face_attributes["source"] for panel, _, _ in fits])
+    busy = np.zeros(len(m.vertices), bool)
+    busy[m.faces[np.searchsorted(source, taken)]] = True
+    free = ~busy[m.faces].any(axis=1)
+    # A small island in this pass could be an already fitted panel.
+    # Cut at every incident triangle, including welded texture copies.
+    labels = connected_component_labels(links[free[links].all(axis=1)], len(free))
+    area = np.bincount(labels, weights=m.area_faces * free)
+    large = np.flatnonzero(area >= min_area)
+    for i in large[np.argsort(-area[large], kind="stable")]:
+        ids = np.flatnonzero(labels == i)
+        # Two edge components may touch at a point. Reserve vertices
+        # only when the larger component actually passes the checks.
+        if busy[m.faces[ids]].any():
+            continue
+        panel = m.submesh([ids], append=True, repair=False)
+        if len(panel.vertices) < 6:
+            continue
+        panel.face_attributes["source"] = source[ids]
+        panel.metadata["remainder"] = True
+        try:
+            fit = _fit_region(panel, rms_tolerance, range(6, 11), max_deviation)
+        except ValueError as exc:
+            rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
+            continue
+        busy[m.faces[ids]] = True
+        fits.append(fit)
 
 
 def _cones(mesh, min_area, angles, trim_spurs, level):
@@ -363,7 +407,7 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation):
 
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
-                      angles=(10, 15, 20, 25, 30), max_deviation=None):
+                      angles=(10, 15, 20, 25, 30), max_deviation=None, fill=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -376,6 +420,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     indices, including when the input had texture seams or degenerate faces.
     Grades apply to individual faces only. An optional max_deviation
     bounds the fit at each input vertex of every accepted patch.
+    With fill=True, try the remaining whole smooth sheets without
+    sharing vertices or modifying any of the earlier fits.
     """
     from .surfacing import _check_peak
 
@@ -385,7 +431,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     if any(not 0 < a < 90 for a in angles):
         raise ValueError("expected cone angles between 0 and 90 degrees")
     result, rejected = [], []
-    for part, base, source in _panels(mesh, min_area, crease_deg, trim_spurs):
+    sheets = _sheets(mesh, min_area, crease_deg)
+    for part, base, source in _panels(sheets, min_area, crease_deg, trim_spurs):
         def attempt(ids, poles):
             panel = part.submesh([ids], append=True, repair=False)
             panel.face_attributes["source"] = source[ids]
@@ -425,6 +472,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
             if active[selected].all():
                 result.extend(valid[i] for i in selected)
                 break
+    if fill:
+        _fill_remainders(sheets, result, rejected, min_area, rms_tolerance, max_deviation)
     return result, rejected
 
 

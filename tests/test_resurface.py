@@ -391,6 +391,31 @@ def test_panel_comb_classification_preserves_short_open_sections():
                 assert a[key] == b[key]
 
 
+def test_fill_keeps_the_original_trim_and_welded_vertex_clearance():
+    """A long flat and a short return meet through a 55 degree roll."""
+    import trimesh
+    from loadpath import paneltrim
+
+    angle = np.deg2rad(np.r_[np.zeros(15), np.arange(5, 56, 5), np.full(7, 55)])
+    sheet = _panel_sheet(np.r_[0, np.cos(angle).cumsum()], np.r_[0, np.sin(angle).cumsum()], 7)
+    # Separate the corners and prepend a degenerate face. Clearance
+    # applies after welding, but source IDs must still index this input.
+    indices = np.arange(sheet.faces.size).reshape(-1, 3)
+    mesh = trimesh.Trimesh(sheet.triangles.reshape(-1, 3), np.vstack(([[0, 0, 0]], indices)), process=False)
+    options = dict(min_area=22., rms_tolerance=.15, angles=())
+    original, _ = paneltrim.fit_panel_regions(mesh, **options)
+    filled, _ = paneltrim.fit_panel_regions(mesh, fill=True, **options)
+    assert len(original) == 1 and len(filled) == 2
+    np.testing.assert_array_equal(original[0][0].triangles, filled[0][0].triangles)
+    np.testing.assert_array_equal(original[0][1].poles, filled[0][1].poles)
+    a, b = [p for p, _, _ in filled]
+    assert b.metadata["remainder"] and b.area >= options["min_area"]
+    assert set(map(tuple, a.vertices)).isdisjoint(map(tuple, b.vertices))
+    for patch, support, _ in filled:
+        np.testing.assert_allclose(patch.triangles, mesh.triangles[patch.face_attributes["source"]])
+        assert support.fit["rmsDeviation"] <= options["rms_tolerance"]
+
+
 def test_panel_selection_chooses_area_across_conflicts():
     """Two smaller patches together can cover more area than the largest."""
     from loadpath.paneltrim import _selection
