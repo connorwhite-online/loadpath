@@ -92,14 +92,14 @@ the source's samples, mm); result = the STEP's surface:
 
 | case | | seal (ball, genus, s) | skin p99 | faces | to source RMS / p99 | shape gate | Class A | s | exit |
 |---|---|---|---|---|---|---|---|---|---|
-| figure GLB, `--size 100` (16 closed shells: body, head, arms on hips, legs, 8 petals) | before | 8 mm, 0, 7.7 | 5.86 | - | - | - | - | 33 | 2 (cage not manifold) |
-| | after | none, 2, 5.4 | 0.21 | 892 | 0.025 / 0.097 | pass, 3.2 x | no (228 ripple) | 117 | 0 |
+| figure GLB, `--size 100` (closed shells that overlap: body, head, arms on hips, legs, 8 petals; 14 parts once welded) | before | 8 mm, 0, 7.7 | 5.86 | - | - | - | - | 33 | 2 (cage not manifold) |
+| | after | none, 2, 4.0 | 0.21 | 892 | 0.025 / 0.097 | pass, 3.2 x | no (228 ripple) | 110 | 0 |
 | spray bottle `all_purpose_cleaner.stl`, `--size 300` (bottle with a handle, trigger: 2 closed shells) | before | 24 mm, 0, 6.2 | 13.5 | 250 | 1.66 / 10.1 | FAIL, 136 x | no (63) | 121 | 3 |
-| | after | none, 1, 4.9 | 0.08 | 499 | 0.077 / 0.27 | pass, 3.2 x | no (146) | 130 | 0 |
+| | after | none, 1, 4.5 | 0.08 | 499 | 0.077 / 0.27 | pass, 3.2 x | no (146) | 124 | 0 |
 | Flipper One exterior, 155 mm (one open part, 71 open edges) | before | 6.2 mm, 0, 8.0 | 5.42 | 52 | 1.28 / 4.12 | pass, 6.2 x | A | 37 | 0 |
-| | after | 0.77 mm, 4, 28 | 0.72 | 148 | 0.94 / 3.04 | pass, 2.8 x | no (41) | 75 | 0 |
+| | after | 0.77 mm, 4, 22 | 0.72 | 148 | 0.94 / 3.04 | pass, 2.8 x | no (41) | 74 | 0 |
 | kettle `vintage_electric_kettle.stl`, `--size 250` (22 parts, 20 open) | before | none closes (26.7 mm: Euler -2) | - | - | - | - | - | 22 | 2 |
-| | after | refused: 26.7 mm leaves p99 9.1 | 9.06 | - | - | - | - | KETTLE_S | 2 |
+| | after | refused: 26.7 mm leaves p99 9.1 | 9.06 | - | - | - | - | 47 | 2 |
 | car body panels (CarConcept `Body*`, 435 mm, 54 parts, 42 open) | before | 5.8 mm, 0, 8.4 | 5.09 | 585 | 0.22 / 0.99 | FAIL, 49 x | no (189) | 193 | 3 |
 | | after | refused: 5.8 mm leaves p99 5.1 | 5.09 | - | - | - | - | 26 | 2 |
 | | after, `--seal` | 5.8 mm, 0, 10.9 (the same skin, node for node) | 5.09 | 585 | 0.22 / 0.99 | FAIL, 52 x | no (189) | 193 | 3 |
