@@ -311,8 +311,10 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     within its radius, so what the seal swallowed (a figure's arms under
     an 8 mm probe) still counts against the result, and so does anything
     the skin left outside (a fin thinner than its grid), however far. A
-    sample is outside when it lies on the outward side of its closest
-    triangle of the skin."""
+    sample is outside when the skin's winding number there is under a
+    half (libigl; without it, when it lies on the outward side of its
+    closest triangle, which misreads samples whose closest point is on a
+    crease: 128 of a figure's 30,000, all deep in its neck)."""
     import trimesh
 
     from . import subd
@@ -323,7 +325,12 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
         return X, 0.0
     q, nrm = subd._closest(skin, X, subd._edge_for(skin))[:2]
     d = np.linalg.norm(X - q, axis=1)
-    reach = (d <= float(probe)) | (np.einsum("ij,ij->i", X - q, nrm) > 0)
+    try:
+        import igl
+        out = np.asarray(igl.fast_winding_number(np.asarray(skin.vertices, float), np.asarray(skin.faces, np.int64), X)) < 0.5
+    except ImportError:
+        out = np.einsum("ij,ij->i", X - q, nrm) > 0
+    reach = (d <= float(probe)) | out
     return X[reach], float(1.0 - reach.mean())
 
 
