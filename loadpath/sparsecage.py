@@ -263,7 +263,7 @@ import numpy as np
 
 from . import subd
 
-__all__ = ["sparse_cage"]
+__all__ = ["sparse_cage", "shortest_span"]
 
 CURVE = 129            # samples kept on each cube edge curve (a table, not a tolerance)
 POOL = 60_000          # samples of the mesh the fits draw from (subd.surface_mesh's count)
@@ -1309,6 +1309,14 @@ def _out_of_reach(history, tol, max_quads, confidence=0.975):
             f"(at {max_quads}: {np.exp(low):.2f} mm or more, {confidence:.1%} bound)")
 
 
+def shortest_span(step, tol):
+    """The shortest span the box search lays, mm, on a mesh of median edge
+    `step` laid to `tol`: a span is sampled at 2^LEVEL_S limit points a
+    side, the mesh has nothing to tell points nearer than its edges, and
+    no span is under 2 `tol`."""
+    return 2.0 * max(float(tol), 2 ** (LEVEL_S - 1) * float(step))
+
+
 def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, max_quads=None):
     import trimesh
 
@@ -1324,9 +1332,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     mf = trimesh.Trimesh((np.asarray(mesh.vertices, float) - o) @ A.T, np.asarray(mesh.faces), process=False)
     step = float(np.median(mf.edges_unique_length))
     fl = _line_points(lines, A, o, step)
-    # half the shortest span: a span is sampled at 2^LEVEL_S limit points a
-    # side, and the mesh has nothing to tell points nearer than its edges
-    min_len = max(tol, 2 ** (LEVEL_S - 1) * step)
+    min_len = 0.5 * shortest_span(step, tol)
     lay = _layout(mf, G, tol, fl, min_len, 2 if any(_get(s, "kind") == "axis" for s in symmetry or []) else None)
     curves, edge_sharp, unaligned, axis = lay["curves"], lay["edge_sharp"], lay["unaligned"], lay["axis"]
     lengths = [float(np.mean([np.linalg.norm(np.diff(curves[e], axis=0), axis=1).sum()

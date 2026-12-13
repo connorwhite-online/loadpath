@@ -633,25 +633,34 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if sealed is not None and not g0["pass"] and seal is not True:
         raise SealLost(sealed)
 
+    def laid_to():
+        """How far the cage may miss the form, mm (the comment at the cage stage says why)."""
+        g_img = 1
+        for s_ in syms:
+            g_img *= 8 if s_.kind == "axis" else 2
+        return float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
+
     t = time.time()
     given = marked_lines(lines)
     found = []
     if find_lines:
-        from .featurelines import feature_lines
+        from .featurelines import edge_kind, feature_lines
         try:
             found = feature_lines(_coarse(mesh, sigma, floor), noise=sigma, symmetry=syms or None)
         except Exception as e:
             if progress:
                 progress(f"feature lines not read ({type(e).__name__}: {e})")
         if not sharpen:
-            # a melted edge cannot be told from a tight blend (featurelines: a sharp edge blurred by s
-            # reads as a radius of about 2 s), and the blend is the reading that is right to within the
-            # melt either way: a found line guides the layout and stays smooth. Measured on the bench at
-            # typical lumps, found lines taken sharp against taken as ridges: mouse 0.33 against 0.13 mm
-            # to truth, with kinks of 3-5 degrees where a half-read crease met the fairing. Sharp is
-            # said by a person (`lines=`) or asked for (`sharpen`).
+            # edge or blend, line by line (featurelines.edge_kind): a found line is a crease only where no
+            # smooth span the cage may lay carries the mesh's own profile across it to the tolerance and a
+            # creased one stands nearer. On a melted, lumpy mesh that is no line (a sharp edge blurred by s
+            # reads a radius of about 2 s, which the spans the mesh allows carry: the bench, where found
+            # lines taken sharp read mouse 0.33 against 0.13 mm to truth); on a crisp one its edges.
+            # featurelines' own kind (the radius against the melt it read off the sharpest line, which that
+            # line passes by construction) is what `sharpen` keeps.
+            span = sparsecage.shortest_span(float(np.median(mesh.edges_unique_length)), laid_to())
             for f in found:
-                f.kind = "ridge"
+                f.kind = edge_kind(f.radius, f.angle, laid_to(), span)
         if given:
             # a marked line stands; a found line beside one is the same line read worse
             from scipy.spatial import cKDTree
@@ -681,10 +690,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # leads (mouse, seed 1: 32 quads and 0.39 mm to truth at sigma, 48 quads and 0.18 mm at sigma / sqrt 2).
     # The tolerance sets which cages the search visits; with a symmetry the one kept is the one the held-out
     # half of the mesh scores best (sparsecage: mirror cross-validation), and fair_fit's weight likewise.
-    g_img = 1
-    for s_ in syms:
-        g_img *= 8 if s_.kind == "axis" else 2
-    tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
+    tol = laid_to()
     stage("cage", t)
 
     def laid(route="auto", why=None):
