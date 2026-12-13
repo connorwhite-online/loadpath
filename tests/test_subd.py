@@ -503,6 +503,25 @@ def test_reject_self_crossing_meridian_with_positive_radii():
     assert not simple(curve)
 
 
+def test_section_loop_keeps_distinct_edges_close_to_a_vertex():
+    from loadpath.turned import _section_loop
+
+    sphere = trimesh.creation.icosphere(subdivisions=2, radius=1.)
+    v, f = np.asarray(sphere.vertices), np.asarray(sphere.faces)
+    # Each of the six edges at the north pole crosses the plane, at
+    # positions much closer together than a geometric weld tolerance.
+    d = v[:, 2] - (1. - 1e-10)
+    loop = _section_loop(v, f, d)
+    assert len(loop) == len(np.unique(loop, axis=0)) == np.count_nonzero((d[f] >= 0).any(axis=1))
+    assert np.max(np.abs(loop[:, 2] - (1. - 1e-10))) < 1e-14
+    # A missing triangle leaves the same section open.
+    try:
+        _section_loop(v, np.delete(f, np.argmax(d[f].max(axis=1)), axis=0), d)
+    except ValueError:
+        return
+    raise AssertionError("a broken section must not be closed across the gap")
+
+
 def test_turned_meridian_requires_a_single_closed_section():
     from loadpath.turned import _sections
 
