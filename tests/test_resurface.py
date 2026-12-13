@@ -202,6 +202,29 @@ def test_class_a_gate_no_gap_no_tangent_break_no_stripe_kink():
         assert r["patches"]["cutEdges"] > 0 and r["faces"] < 60, (r["patches"], r["faces"])
 
 
+def test_vertex_and_face_order_do_not_reach_the_pipeline():
+    """Two files of one mesh in different vertex and face order are one
+    mesh after `canonical`, array for array, and seal to the same skin."""
+    import numpy as np
+    import trimesh
+    from loadpath.envelope import envelope_mesh
+    from loadpath.resurface import canonical
+
+    a = trimesh.creation.icosphere(subdivisions=3, radius=20.0)
+    a = trimesh.Trimesh(a.vertices * [1.0, 0.7, 0.5], a.faces[:-9], process=False)      # open: nine faces off
+    rng = np.random.default_rng(3)
+    pv, pf = rng.permutation(len(a.vertices)), rng.permutation(len(a.faces))
+    inv = np.empty(len(pv), int)
+    inv[pv] = np.arange(len(pv))
+    b = trimesh.Trimesh(a.vertices[pv], np.roll(inv[a.faces[pf]], 1, axis=1), process=False)
+    ca, cb = canonical(a), canonical(b)
+    assert np.array_equal(ca.vertices, cb.vertices) and np.array_equal(ca.faces, cb.faces)
+    assert abs(ca.area - a.area) < 1e-9 * a.area and np.allclose(ca.face_normals.sum(0), a.face_normals.sum(0))
+    ma, ra = envelope_mesh(ca.vertices, ca.faces, pitch=1.0)
+    mb, rb = envelope_mesh(cb.vertices, cb.faces, pitch=1.0)
+    assert ra["probe"] == rb["probe"] and np.array_equal(ma.vertices, mb.vertices)
+
+
 if __name__ == "__main__":
     import time
     for k, f in list(globals().items()):

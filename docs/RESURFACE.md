@@ -150,8 +150,8 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   the source before any surfacing. The shape gate now fails it (25 to 44 times its noise), but nothing yet seals
   thin parts per part or caps the probe by local feature size. Generated products with handles, triggers or
   straps will meet the same ball.
-- The same character from two files that differ only in vertex order (both read as 10 bodies, Euler 10) took a
-  10.7 and an 8 mm seal and came out 0.60 and 0.32 mm from its sealed skin, 391 and 357 faces: the seal and
-  what follows depend on vertex order.
+- Fixed 2026-12-13: a mesh is put in a canonical vertex and face order at intake (`resurface.canonical`), so two
+  files of one mesh that differ only in order give the same seal and the same result (the character took a 10.7
+  and an 8 mm seal and came out 0.60 and 0.32 mm from its skin before). Not yet re-run on that character.
 - The bench's lump sizes are assumed, not measured on real generated meshes (none with a free licence and a
   known truth was at hand).

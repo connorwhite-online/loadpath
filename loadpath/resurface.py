@@ -414,6 +414,30 @@ def _route_entry(rep, gate, quads):
                 shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
 
 
+def canonical(mesh):
+    """The same mesh with its vertices and faces in an order that depends
+    on the geometry alone: vertices sorted by (x, y, z), each triangle
+    turned to start at its lowest vertex (winding kept), triangles sorted.
+    Two files of one mesh that differ in vertex or face order then give
+    the same arrays, and every sampled, seeded or tie-broken step after
+    (the seal's samples, the cage's pool, closest-point ties) the same
+    result: a figure in two vertex orders took an 8 and a 10.7 mm seal and
+    came out 0.32 and 0.60 mm from its skin. Assumed: positions are already
+    welded (exterior._weld), so no two vertices share a position."""
+    import trimesh
+
+    V = np.asarray(mesh.vertices, float)
+    F = np.asarray(mesh.faces, np.int64)
+    order = np.lexsort((V[:, 2], V[:, 1], V[:, 0]))
+    rank = np.empty(len(V), np.int64)
+    rank[order] = np.arange(len(V))
+    F = rank[F]
+    k = np.argmin(F, axis=1)
+    F = np.take_along_axis(F, (k[:, None] + np.arange(3)) % 3, axis=1)
+    F = F[np.lexsort((F[:, 2], F[:, 1], F[:, 0]))]
+    return trimesh.Trimesh(V[order], F, process=False)
+
+
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto"):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
@@ -444,6 +468,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"{name}: {stages[name]} s")
 
+    mesh = canonical(mesh)          # the result must not depend on the order a file lists its vertices in
     sealed, source = None, mesh
     if seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2)):
         from .envelope import envelope_mesh
