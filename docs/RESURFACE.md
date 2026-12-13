@@ -40,6 +40,15 @@ in `porsche-throughput.json`, including decoding once per batch
 versus once per window. It checks that reuse preserves the selected pole
 counts, validation errors and outcome.
 
+On the rectangular sampling grid the fitter projects each triangle onto
+the view plane, tests the grid points in its bounding box, and takes
+the nearest hit across both windings. This avoids building a ray index
+for each window. In five alternating warm trials over the joined set
+(four panels plus the wiper control), median CPU time including one
+decode, STEP export and checks fell from 3.25 to 2.19 seconds per batch.
+All 47,045 sampled heights agreed with the ray index within 0.000001 mm.
+The separate random-ray audit still uses the full scene's ray index.
+
 To inspect a specific layer, pass its exact name with `--material` or
 `load_panel_mesh(path, material="paint")`. This selects triangles before
 placing instances. The selected material must cover the entire rectangle.

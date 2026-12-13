@@ -25,6 +25,29 @@ def test_draco_glb_instances_keep_their_transforms():
     np.testing.assert_allclose(m.bounds, [[-5, -15, -10], [45, 15, 10]])
 
 
+def test_panel_heights_project_the_first_sheet_on_shared_edges():
+    """Both windings, the diagonal, a vertical wall and a hidden sheet."""
+    import trimesh
+    from loadpath import panel
+
+    corner = np.array([[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]])
+    top = np.column_stack((corner, corner @ [.25, -.125]))
+    wall = [[0, -1, -10], [0, -1, 10], [0, 1, 10]]
+    v = np.vstack((top, top - [0, 0, 1], wall))
+    faces = [[0, 1, 2], [0, 3, 2], [4, 5, 7], [5, 6, 7], [8, 9, 10], [8, 8, 10]]
+    t = np.linspace(-1., 1., 161)  # enough candidates to span multiple blocks
+    xy = panel._grid(t, t)
+    np.random.default_rng(51).shuffle(xy)
+    offset = np.array([1e7, -1e7, 1.])
+    mesh = trimesh.Trimesh(v + offset, faces, process=False)
+    rays = xy + offset[:2]
+    expected = (rays - offset[:2]) @ [.25, -.125] + offset[2]
+    np.testing.assert_allclose(panel._heights(mesh, rays), expected, atol=1e-14, rtol=0)
+    half = trimesh.Trimesh(top, faces[:1], process=False)
+    with np.testing.assert_raises_regex(ValueError, f"{len(t)*(len(t)-1)//2} rays missed"):
+        panel._heights(half, xy)
+
+
 def test_panel_mesh_reused_across_instances():
     """Read compressed geometry once. Two windows keep the original units and axes."""
     from pathlib import Path

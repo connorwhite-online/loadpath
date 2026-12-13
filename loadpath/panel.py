@@ -94,6 +94,50 @@ def _visible_mesh(source, scale, frame, x, y):
 
 
 def _heights(mesh, xy):
+    """Project triangles onto a lattice of vertical rays, in caller order.
+
+    Both windings count. Compare with independent first hits on the full
+    Carrera scene in bench/porsche_panels.py. Scattered queries still use
+    the ray accelerator rather than building a mostly empty lattice.
+    """
+    x, row = np.unique(xy[:, 0], return_inverse=True)
+    y, col = np.unique(xy[:, 1], return_inverse=True)
+    if len(x)*len(y) > len(xy):
+        return _ray_heights(mesh, xy)
+    u, v, w = np.asarray(mesh.vertices)[np.asarray(mesh.faces)].transpose(2, 1, 0)
+    # Enumerate just the grid points inside each projected bounding box.
+    lo = x.searchsorted(u.min(axis=0))
+    left = y.searchsorted(v.min(axis=0))
+    width = y.searchsorted(v.max(axis=0), side="right") - left
+    counts = (x.searchsorted(u.max(axis=0), side="right") - lo) * width
+    ends = counts.cumsum()
+    heights = np.full((len(x), len(y)), -np.inf)
+    # Bound temporary storage independently of grid size and occlusion.
+    block = 100_000
+    for start in range(0, int(counts.sum()), block):
+        sample = np.arange(start, min(start + block, ends[-1]))
+        face = ends.searchsorted(sample, side="right")
+        di, dj = np.divmod(sample - (ends[face] - counts[face]), width[face])
+        i, j = lo[face] + di, left[face] + dj
+        # Compute each signed edge area directly from the same two endpoints
+        # on both faces. Rounding at a shared edge cannot reject both sides.
+        a, b, c = u[:, face] - x[i]
+        d, e, f = v[:, face] - y[j]
+        A, B, C = b*f - c*e, c*d - a*f, a*e - b*d
+        area = A + B + C
+        hit = (((A >= 0) & (B >= 0) & (C >= 0) & (area > 0)) |
+               ((A <= 0) & (B <= 0) & (C <= 0) & (area < 0)))
+        p, q, r = w[:, face]
+        z = (A*p + B*q + C*r)[hit] / area[hit]
+        np.maximum.at(heights, (i[hit], j[hit]), z)
+    h = heights[row, col]
+    missed = np.count_nonzero(~np.isfinite(h))
+    if missed:
+        raise ValueError(f"{missed} rays missed the mesh; choose a window inside the panel")
+    return h
+
+
+def _ray_heights(mesh, xy):
     origins = np.column_stack((xy, np.full(len(xy), mesh.bounds[1, 2] + mesh.scale)))
     hit, ids, _ = mesh.ray.intersects_location(origins, np.tile([0., 0., -1.], (len(xy), 1)),
                                                multiple_hits=False)
