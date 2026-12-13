@@ -288,11 +288,51 @@ class _AdaptorFace:
         return out
 
 
+class _ElementaryFace:
+    """Evaluate a native plane or cylinder in its actual STEP frame.
+
+    Both have constant iso-curve curvatures. Do not infer these types
+    from samples: the comb of an almost planar spline can still ripple.
+    """
+
+    def __init__(self, surface, radius):
+        p = surface.Position()
+        self.origin = np.array(p.Location().Coord())
+        self.x, self.y, self.z = (np.array(d.Coord())
+                                for d in (p.XDirection(), p.YDirection(), p.Direction()))
+        self.radius = radius
+
+    def derivs(self, uv, *, order=3):
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        u, v = np.asarray(uv, float).T[:, :, None]
+        out = {key: np.zeros((len(u), 3)) for key in _DERIV if sum(key) <= order}
+        if self.radius is None:
+            out[0, 0] = self.origin + u*self.x + v*self.y
+            if order:
+                out[1, 0][:], out[0, 1][:] = self.x, self.y
+        else:
+            c, s = self.radius*np.cos(u), self.radius*np.sin(u)
+            radial = c*self.x + s*self.y
+            out[0, 0] = self.origin + radial + v*self.z
+            if order:
+                out[1, 0], out[0, 1][:] = c*self.y - s*self.x, self.z
+            if order >= 2:
+                out[2, 0] = -radial
+            if order >= 3:
+                out[3, 0] = -out[1, 0]
+        return out
+
+
 def _face_eval(face):
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
-    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Geom import Geom_BSplineSurface, Geom_Plane, Geom_CylindricalSurface
     s = BRep_Tool.Surface_s(face)
+    if isinstance(s, Geom_Plane):
+        return _ElementaryFace(s, None)
+    if isinstance(s, Geom_CylindricalSurface):
+        return _ElementaryFace(s, s.Radius())
     if isinstance(s, Geom_BSplineSurface):
         return _BSplineFace(s, BRepTools.UVBounds_s(face))
     return _AdaptorFace(face)
@@ -442,11 +482,17 @@ def _topology(shape, *, rims=None, seams=False):
     edges, openEdges = [], 0
     for i in range(1, m.Extent() + 1):
         e = TopoDS.Edge(m.FindKey(i))
-        ids = []
-        for f in m.FindFromIndex(i):
-            k = fm.FindIndex(f)
-            if k not in ids:
-                ids.append(k)
+        # OCC's Python list iterator is costly even for the usual
+        # two ancestors. Preserve their order and deduplicate seams;
+        # retain a full walk for repeated and non-manifold uses.
+        uses = m.FindFromIndex(i)
+        if uses.Size() == 2:
+            a, b = fm.FindIndex(uses.First()), fm.FindIndex(uses.Last())
+            ids = [a] if a == b else [a, b]
+        elif uses.Size() == 1:
+            ids = [fm.FindIndex(uses.First())]
+        else:
+            ids = list(dict.fromkeys(fm.FindIndex(f) for f in uses))
         if len(ids) == 1:
             # A closed face can meet itself with only positional
             # continuity. Keep this edge out of the free rims and the
@@ -588,9 +634,13 @@ def _derivs_for(S, ev, side):
     N = len(S["fid"])
     out = {k: np.zeros((N, 3)) for k in _DERIV}
     ids = S["fid"][:, side]
-    for k in np.unique(ids):
-        rows = np.nonzero(ids == k)[0]
-        evaluator = ev[int(k)]
+    # One stable grouping per side instead of searching every sample
+    # again for every face. Keep edge and span probes in input order.
+    order = np.argsort(ids, kind="stable")
+    for rows in np.split(order, np.flatnonzero(np.diff(ids[order])) + 1):
+        if not len(rows):
+            continue
+        evaluator = ev[int(ids[rows[0]])]
         uv = S["UV"][side][rows]
         D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
              else evaluator.derivs(uv))
@@ -914,6 +964,15 @@ def _comb_metrics(shape, grid, faces, size=None):
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
         inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
+        if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
+            # A planar rim can be thinner than the pitch of the full
+            # bounding-box grid. Its curvature is constant everywhere,
+            # but still require real, in-trim stretches in both directions.
+            mask = inside.reshape(g, g)
+            if not all((m[:-2] & m[1:-1] & m[2:]).any() for m in (mask, mask.T)):
+                local = _plane_grid(f, e, us, vs)
+                if local is not None:
+                    us, vs, uv, inside = local
         if inside.sum() < 3:
             continue
         # Screening counts curvature turns. Only a dimensional report needs
@@ -1056,6 +1115,32 @@ def _uv_rectangle(face, u0, u1, v0, v1):
         it.Next()
     # Confirm that the face keeps the interior, not its complement.
     return not sides and _inside(face, [((u0 + u1) / 2, (v0 + v1) / 2)])[0]
+
+
+def _plane_grid(face, evaluator, us, vs):
+    """Find a measurable patch on a narrow native plane, without
+    accepting isolated hits or sampling the plane beyond the trim."""
+    from OCP.BRepClass3d import BRepClass3d_SolidExplorer
+    from OCP.Precision import Precision
+    from OCP.gp import gp_Pnt
+    point = gp_Pnt()
+    if not BRepClass3d_SolidExplorer.FindAPointInTheFace_s(face, point, .5):
+        return None
+    p = np.array(point.Coord()) - evaluator.origin
+    centre = np.array([p @ evaluator.x, p @ evaluator.y])
+    half = min(np.ptp(us), np.ptp(vs)) * .5
+    g = len(us)
+    offsets = np.array([[x, y] for x in (-1., 0., 1.) for y in (-1., 0., 1.)])
+    while 2*half > (g-1)*Precision.Confusion_s():
+        if _inside(face, centre + half*offsets).all():
+            t = np.linspace(-half, half, g)
+            u, v = centre[0] + t, centre[1] + t
+            uv = np.column_stack([np.repeat(u, g), np.tile(v, g)])
+            mask = _inside(face, uv)
+            if mask.all():
+                return u, v, uv, mask
+        half *= .5
+    return None
 
 
 def _inside(face, uv):

@@ -718,6 +718,44 @@ def test_g3_matches_a_numeric_plane_section():
     assert abs(dk - L["k3"][0]) < 1e-3 * abs(dk), (dk, L["k3"][0])
 
 
+def test_native_plane_and_cylinder_derivatives_match_occ():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+    tr = gp_Trsf()
+    tr.SetRotation(gp_Ax1(gp_Pnt(10, -2, 5), gp_Dir(2, 3, 7)), 1.2)
+    shape = BRepBuilderAPI_Transform(BRepPrimAPI_MakeCylinder(3, 7).Shape(), tr, False).Shape()
+    faces = C._topology(shape)[0]
+    assert len(faces) == 3
+    for f in faces:
+        fast, original = C._face_eval(f), C._AdaptorFace(f)
+        assert isinstance(fast, C._ElementaryFace)
+        uv = np.random.default_rng(0).uniform([original.umin, original.vmin],
+                                              [original.umax, original.vmax], (71, 2))
+        for order in range(4):
+            a, b = fast.derivs(uv, order=order), original.derivs(uv, order=order)
+            assert a.keys() == b.keys()
+            for key in a:
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-12, atol=1e-12)
+
+
+def test_native_narrow_annulus_gets_real_interior_comb_sections():
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
+    outside = BRepPrimAPI_MakeCylinder(10., 2.).Shape()
+    axis = gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1))
+    inside = BRepPrimAPI_MakeCylinder(axis, 9.95, 4.).Shape()
+    tube = BRepAlgoAPI_Cut(outside, inside).Shape()
+    for grid in (12, 36):
+        report = C.check(tube, grid=grid, detail=True)
+        assert report["pass"] and len(report["faceMetrics"]) == 4
+        flat = [m for m in report["faceMetrics"] if not m["kmax"]]
+        assert len(flat) == 2
+        for m in flat:
+            assert min(m["combSections"].values()) > 0 and not m["singular"]
+
+
 def test_fast_path_equals_the_slow_path_and_is_faster():
     f = lambda x, y: 0.4 * x ** 3 + 0.5 * np.sin(2 * y)
     ps = [_graph(f, i / 3, (i + 1) / 3, j / 3, (j + 1) / 3) for i in range(3) for j in range(3)]
@@ -791,6 +829,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_candidate_comb_checks_use_the_full_closure_decision,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
+         test_native_plane_and_cylinder_derivatives_match_occ, test_native_narrow_annulus_gets_real_interior_comb_sections,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,
          test_failure_sheet_shows_comb_turns_and_disappearing_stripes]
 
