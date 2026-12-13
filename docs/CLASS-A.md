@@ -412,6 +412,34 @@ at the nearest point on the four shallow faces. Distances above 0.5 mm
 fell from 752 to 22 out of 40,000 for the nearest-point check. Neither
 sampling scheme certifies a continuous maximum over the panel.
 
+### Solve for smoothness under both limits
+
+For a quintic, `peak_method="fair"` solves for the RMS and individual
+point weights together. For example, on a uniform grid in mm,
+
+```python
+panel = surfacing.fit_panel(points, 0.25, (16, 16), degree=5,
+                            max_deviation=0.5, peak_method="fair")
+```
+
+The same options work on `fit_panel_grid` before splitting the net.
+The objective is integrated squared third derivatives. In the
+sample-orthonormal basis the jerk matrix is diagonal. The solver
+updates the RMS multiplier and the multipliers for individual 3D
+error balls by Newton steps, checking the full grid for new violations
+after every step. A small positive RMS weight stabilizes the six
+zero-cost quadratic modes. The returned fit is checked in Cartesian
+coordinates against the original bounds.
+
+Use this option for well-conditioned dense nets (at most 512 independent
+poles across the whole network at the current memory limit). The solver
+raises `ValueError` if it cannot resolve the limits. This can also happen
+near the precision of the coordinates. For larger networks use
+`"project"`. For a fast fit that reduces smoothing globally use the
+default `"backoff"`. Joint optimization may spend more of the RMS budget
+and increase error between samples. Inspect both the zebra reflections
+and independent distances before choosing a fit.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

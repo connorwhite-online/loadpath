@@ -434,7 +434,15 @@
           "maxDeviation": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "With rmsTolerance and jerk energy, cap every point's 3D fitting error in mm by backing off smoothing."
+            "description": "With rmsTolerance and jerk energy, cap every point's 3D fitting error in mm."
+          },
+          "peakMethod": {
+            "enum": [
+              "backoff",
+              "project",
+              "fair"
+            ],
+            "description": "With maxDeviation, reduce smoothing globally (backoff, default), correct peaks locally (project), or jointly optimize smoothing and point constraints (fair). The last two require degree 5. Use fair for modest control nets."
           },
           "rmsTolerance": {
             "type": "number",

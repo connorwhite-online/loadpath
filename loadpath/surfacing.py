@@ -1413,20 +1413,17 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     Assumes one smooth skin with no designed creases or missing samples.
     With max_deviation, 'backoff' reduces smoothing globally. 'project'
     corrects individual violations in the fairing metric and can preserve
-    smoother regions. Check between samples and grade separately.
+    smoother regions. 'fair' solves for smoothing and point constraints
+    together on modest nets. Check between samples and grade separately.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:
         raise ValueError("expected a finite (mu, mv, 3) grid")
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
-    if peak_method not in ("backoff", "project"):
-        raise ValueError("peak_method must be 'backoff' or 'project'")
     whole = _quintic_panel(X, rms_tolerance, (len(ku) - 6, len(kv) - 6), ku, kv, max_deviation,
-                           project=peak_method == "project")
+                           peak_method=peak_method)
     _record_peak(whole, max_deviation)
-    if max_deviation is not None:
-        whole.fit["peakMethod"] = peak_method
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
     from scipy.interpolate import BSpline
@@ -1626,7 +1623,7 @@ def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
     return _correct_panel(X, Bu, Bv, rms, peak, P, inverse, ls, ls_inverse)
 
 
-def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *, project=False):
+def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *, peak_method="backoff"):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -1635,6 +1632,10 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     """
     from scipy.optimize import brentq
 
+    if peak_method not in ("backoff", "project", "fair"):
+        raise ValueError("peak_method must be 'backoff', 'project' or 'fair'")
+    project = peak_method == "project"
+    fair = max_deviation is not None and peak_method == "fair"
     _check_peak(max_deviation)
     degree = 5
     X = np.asarray(points, float)
@@ -1674,6 +1675,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         s = Surface(P, degree, degree, uknots=ku, vknots=kv)
         s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
                      maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
+        if max_deviation is not None:
+            s.fit["peakMethod"] = peak_method
         return s
 
     # A quadratic has exactly zero cost, even on nonuniform networks.
@@ -1693,6 +1696,9 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     else:
         w = None
     if w is None or w[6] <= len(w) * np.finfo(float).eps * w[-1]:
+        if fair:
+            raise ValueError("fair peak fitting needs a well-conditioned dense panel basis, "
+                             "use peak_method='project' for large networks")
         # For projection the first solve has no peak constraint. If the
         # zero-energy quadratic already meets RMS there is no finite
         # weight to bracket. Start the pointwise correction there.
@@ -1714,7 +1720,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         return P, np.linalg.norm(grid(P) - X, axis=-1)
 
     least_squares, d = evaluate(coeff)
-    budget = mu * mv * rms_tolerance**2 - np.sum(d**2)
+    minimum = np.sum(d**2)
+    budget = mu * mv * rms_tolerance**2 - minimum
     if budget < 0:
         raise ValueError(f"minimum RMS deviation {np.sqrt(np.mean(d**2)):.6g} exceeds tolerance")
     # At multiplier lambda each mode shrinks by 1/(1+lambda*w).
@@ -1751,7 +1758,22 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             step *= 2
         if np.mean(d**2) > rms_tolerance**2:
             raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
-    if max_deviation is not None and not project:
+    if fair and d.max() > max_deviation:
+        from ._panelfair import fair_modes
+
+        # No feasible fit can have an RMS larger than its peak limit.
+        # Start nearer the constrained solution if the RMS bound is loose.
+        peak_budget = mu * mv * max_deviation**2 - minimum
+        if peak_budget < 0:
+            raise ValueError("maximum error limit is below the minimum RMS of this panel net")
+        if peak_budget < budget:
+            t = fraction(peak_budget)
+        try:
+            c = fair_modes(Y, Bu, Bv, V, ratio, coeff, budget, max_deviation, t)
+        except (np.linalg.LinAlgError, RuntimeError) as exc:
+            raise ValueError("cannot resolve both limits on this panel net") from exc
+        P, d = evaluate(c)
+    elif max_deviation is not None and peak_method == "backoff":
         P, d = _limit_peak(fit_at, t, (P, d), lambda fit: fit[1].max(), max_deviation)
     elif max_deviation is not None and d.max() > max_deviation:
         # LS residuals are orthogonal to the displacement from fairing.
@@ -1767,7 +1789,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     return result(P, d)
 
 
-def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None):
+def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None,
+              peak_method="backoff"):
     """Fairest open patch within an RMS distance of a uniform sample grid.
     Default cubic. Use degree=5 for a quintic fit on modest control nets.
 
@@ -1776,13 +1799,16 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     long one. This approximates curvature variation on shallow panels.
     The tolerance bounds 3D distances at corresponding parameters, not the
     largest error or the distance to the mesh between samples.
-    With `max_deviation`, reduce the smoothing weight if necessary to
+    With `max_deviation`, the default reduces smoothing if necessary to
     bound each sample too. Raises if the RMS fit and the unsmoothed
-    least-squares endpoint both miss this limit.
+    least-squares endpoint both miss this limit. Quintics also support
+    the 'project' and 'fair' options described in fit_panel_grid.
     """
     if degree == 5:
-        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation)
+        s = _quintic_panel(points, rms_tolerance, poles, max_deviation=max_deviation, peak_method=peak_method)
         return _record_peak(s, max_deviation)
+    if peak_method != "backoff":
+        raise ValueError("peak methods other than 'backoff' require degree=5")
     _check_peak(max_deviation)
     if degree != 3:
         raise ValueError("fit_panel supports degree 3 or 5")

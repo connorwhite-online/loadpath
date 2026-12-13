@@ -185,6 +185,76 @@ def test_quintic_panel_modes_match_regularized_normal_equations():
         assert s.fit["rmsDeviation"] <= rms
 
 
+def test_fair_panel_recovers_joint_rms_and_peak_optimum():
+    """Construct the solution independently by prescribing its multipliers."""
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    u, v = np.mgrid[-1:1:15j, -1:1:13j]
+    X = np.stack((80*u + .4*v**4, 50*v + .3*u*v**3, 5*u**4 + 3*v**3 + u*v + u*v**2), axis=-1)
+    lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
+    R = np.kron(S.basis(8, 5, False, np.linspace(0, 1, 15)), S.basis(7, 5, False, np.linspace(0, 1, 13)))
+    E = S._energy(8, 7, 5, 5, False, False, "jerk", *lengths).toarray()
+    # Positive RMS weight and an extra multiplier only at the last point.
+    # Choosing the limits at equality makes this the unique optimum.
+    M = R.T.copy()
+    M[:, -1] *= 1.2
+    P = np.linalg.solve(M @ R + 1e6 * E, M @ X.reshape(-1, 3))
+    d = np.linalg.norm(R @ P - X.reshape(-1, 3), axis=1)
+    assert d.argmax() == len(d) - 1
+    rms, peak = float(np.sqrt(np.mean(d**2))), float(d[-1])
+    spec = dict(points=X.tolist(), poles=[8, 7], degree=5, rmsTolerance=rms, maxDeviation=peak, peakMethod="fair")
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    fit = freeform._surface(spec)
+    assert fit.fit["peakMethod"] == "fair"
+    measured = np.linalg.norm(fit.grid(15, 13)[2] - X, axis=2)
+    assert measured.max() <= peak and np.mean(measured**2) <= rms**2
+    np.testing.assert_allclose(fit.poles.reshape(-1, 3), P, atol=1e-7, rtol=0)
+
+    with np.testing.assert_raises_regex(ValueError, "degree=5"):
+        freeform._surface(dict(spec, degree=3))
+    with np.testing.assert_raises_regex(ValueError, "peakMethod"):
+        freeform._surface(dict(points=X.tolist(), peakMethod="fair"))
+
+
+def test_fair_panel_with_only_point_constraints_active():
+    # The jerk gradient of Z on quintics is proportional to the third
+    # difference at u = 0, 1/3, 2/3, 1 integrated along v. All six closed
+    # Newton-Cotes weights are positive, so the signed offsets below
+    # supply exactly the opposing gradient with nonnegative multipliers.
+    u, v = np.mgrid[0:1:13j, 0:1:6j]
+    Z = u * (u - 1) * (2*u - 1) * (3*u**2 - 3*u - 4)
+    X = np.stack([100*u, 60*v, Z], axis=-1)
+    X[::4, :, 2] += .1 * np.array([1, -1, 1, -1])[:, None]
+    f = S.fit_panel(X, 1., (6, 6), degree=5, max_deviation=.1, peak_method="fair")
+    assert f.fit["maxDeviation"] <= .1 and f.fit["rmsDeviation"] < .1
+    np.testing.assert_allclose(f.grid(13, 6)[2][:, :, 2], Z, atol=1e-8, rtol=0)
+
+
+def test_fair_network_keeps_join_and_rotates_with_samples():
+    from scipy.spatial.transform import Rotation
+    from unittest.mock import patch
+
+    u, v = np.mgrid[-1:1:25j, -1:1:21j]
+    X = np.stack((80*u + .4*v**4, 50*v + .3*u*v**3, 5*u**4 + 3*v**3 + u*v + u*v**2), axis=-1)
+    opts = dict(poles=(8, 8), u_seams=[12], v_seams=[11], max_deviation=.5, peak_method="fair")
+    whole, faces = S.fit_panel_grid(X, .25, **opts)
+    d = np.linalg.norm(whole.grid(25, 21)[2] - X, axis=2)
+    assert d.max() <= .5 and np.sqrt(np.mean(d**2)) <= .25
+    np.testing.assert_array_equal(faces[0][0].poles[:, -1], faces[0][1].poles[:, 0])
+    R = Rotation.from_rotvec([.3, -.2, .1]).as_matrix()
+    moved, _ = S.fit_panel_grid(X @ R + 700, .25, **opts)
+    np.testing.assert_allclose(moved.poles, whole.poles @ R + 700, atol=1e-7, rtol=0)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        with np.testing.assert_raises_regex(ValueError, "dense panel basis"):
+            S.fit_panel_grid(X, .25, **opts)
+    # The quartic itself fits exactly. Add a spike outside the spline
+    # space so the minimum RMS alone proves the peak bound impossible.
+    X[6, 7, 2] += 1.
+    with np.testing.assert_raises_regex(ValueError, "maximum error"):
+        S.fit_panel_grid(X, .25, **dict(opts, max_deviation=1e-12))
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))

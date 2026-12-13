@@ -54,7 +54,10 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   grid points. Check between samples and grade the reopened STEP separately.
   For a local error limit, add `"maxDeviation": 0.5` alongside
   `"rmsTolerance": 0.25` on a grid with jerk energy. The solver backs
-  off smoothing to meet both limits at the sampled points. Inspect
+  off smoothing to meet both limits at the sampled points by default.
+  For quintics, `"peakMethod": "project"` corrects the largest errors locally.
+  On small quintic nets, `"peakMethod": "fair"` solves for smoothness under
+  both limits together. It can spend more of the RMS budget. Inspect
   `maxDeviation` and `maxDeviationLimit` in the result.
   See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
   For periodic or custom grid parameters use
