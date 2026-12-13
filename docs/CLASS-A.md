@@ -133,6 +133,11 @@ labelled in pitches.
 Edges that turn more than `--crease-deg` (default 10 degrees, a design-intent
 switch and not a standard) or are named in `--creases` are design creases:
 counted and listed, not graded. Open edges are counted (`openEdges`).
+When a closed face uses an edge twice, the checker compares the two
+parameter curves along the seam. A tangent break can occur there even
+on a single face. Such a join lists the same face index twice. For
+example, `[0, 0]` means both sides belong to face zero. The two-face
+editing graph stays unchanged.
 
 ## Benchmarks
 

@@ -107,6 +107,8 @@ At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
+A closed face's seam is checked on both pcurves, tested on a clamped
+tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
 On B-spline faces we also probe knot spans missed by the uniform samples,
@@ -419,7 +421,7 @@ def stripe_kink(WA, WB, visible=0.0):
 
 # ---- topology ---------------------------------------------------------------
 
-def _topology(shape, *, rims=None):
+def _topology(shape, *, rims=None, seams=False):
     """faces (list), and per interior edge: (edge index as edge_continuity
     numbers it, edge, face a, face b, face indices)."""
     from OCP.BRep import BRep_Tool
@@ -445,8 +447,16 @@ def _topology(shape, *, rims=None):
             if k not in ids:
                 ids.append(k)
         if len(ids) == 1:
-            # A periodic face uses its seam twice, once on each side.
-            if not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, faces[ids[0] - 1]):
+            # A closed face can meet itself with only positional
+            # continuity. Keep this edge out of the free rims and the
+            # two-face editing graph, but grade the join on request.
+            f = faces[ids[0] - 1]
+            if BRep_Tool.Degenerated_s(e):
+                continue
+            if BRep_Tool.IsClosed_s(e, f):
+                if seams:
+                    edges.append((i, e, f, f, (ids[0] - 1,) * 2))
+            else:
                 openEdges += 1
                 if rims is not None:
                     rims.setdefault(ids[0] - 1, []).append(e)
@@ -514,6 +524,13 @@ def _edge_samples(topology, samples, ev):
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopoDS import TopoDS
+
+    def uses(e, fa, fb, ids):
+        # On a seam OCCT chooses the pcurve by edge orientation.
+        other = TopoDS.Edge(e.Reversed()) if ids[0] == ids[1] else e
+        return ((e, fa), (other, fb))
+
     faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
     params = []
@@ -521,7 +538,7 @@ def _edge_samples(topology, samples, ev):
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
-            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t)]
+            extra = [v for (edge, f), i in zip(uses(e, fa, fb, ids), ids) for v in _span_probes(edge, f, ev[i], t)]
             if extra:
                 probes = np.setdiff1d(extra, t)
                 t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
@@ -538,12 +555,16 @@ def _edge_samples(topology, samples, ev):
         t = params[r]
         s = slice(offsets[r], offsets[r + 1])
         regular[s.start:s.start + samples] = True
-        for side, f in enumerate((fa, fb)):
-            uv, duv = _pcurve_samples(e, f, t)
+        for side, (edge, f) in enumerate(uses(e, fa, fb, ids)):
+            uv, duv = _pcurve_samples(edge, f, t)
             UV[side][s] = uv
             # A forward wire keeps the face to its left in UV, so the
             # inward direction is (-dv, du), independent of face reversal.
-            rev = BRepTools.OriEdgeInFace_s(e, f) == TopAbs_REVERSED
+            if ids[0] == ids[1]:
+                # OriEdgeInFace returns the first occurrence for both.
+                rev = (edge.Orientation() == TopAbs_REVERSED) != (f.Orientation() == TopAbs_REVERSED)
+            else:
+                rev = BRepTools.OriEdgeInFace_s(edge, f) == TopAbs_REVERSED
             left[side][s, 0] = duv[:, 1] < 0 if rev else duv[:, 1] > 0
             left[side][s, 1] = duv[:, 0] > 0 if rev else duv[:, 0] < 0
             if side == 0:
@@ -710,14 +731,16 @@ def part_size(shape):
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
 
-def edge_metrics(shape, samples=12, size=None):
+def edge_metrics(shape, samples=12, size=None, *, seams=False):
     """Per shared edge, worst over `samples` points plus missed knot spans
     on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
-    "centre"} plus the uniform samples under "points". Returns (rows, info)."""
-    topology = _topology(shape)
+    "centre"} plus the uniform samples under "points". Returns (rows, info).
+    With seams=True, as in check(), include a closed face's two uses
+    of its seam as a join from the face to itself."""
+    topology = _topology(shape, seams=seams)
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size or part_size(shape), "evalFaces": 0}
@@ -1142,7 +1165,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     A face grade requires a measurable comb in both directions on the
     final grid. A missing direction raises ValueError."""
     t0 = time.perf_counter()
-    rows, info = edge_metrics(shape, samples)
+    rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]
     explicit = set(creases or [])
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
@@ -1261,7 +1284,7 @@ def failure_sheet(shape, rep, path, limit=12, stripes=16):
     from .surfacing import mesh as _mesh
     if not rep["failures"] or limit <= 0:
         return None
-    faces, edges, _ = _topology(shape)
+    faces, edges, _ = _topology(shape, seams=True)
     by = {idx: edge for idx, edge, *_ in edges}
     m = _mesh(shape, 0.01, 0.05)
     seen, items, titles = set(), [], []

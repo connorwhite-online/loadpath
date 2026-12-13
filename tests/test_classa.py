@@ -406,6 +406,37 @@ def test_partial_derivatives_for_deviations_and_reflections():
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
 
 
+def test_closed_face_grades_both_sides_of_its_step_seam():
+    import tempfile
+    from OCP.BRep import BRep_Tool
+    from OCP.gp import gp_Pnt
+
+    # Unroll the periodic representation and clamp both ends, keeping
+    # the same smooth geometry. Then tilt just the first tangent.
+    g = BRep_Tool.Surface_s(_tube(_ellipse(10., 10.), n=24))
+    g.SetUNotPeriodic()
+    g.Segment(*g.Bounds())
+    smooth = C.check(SU.face(g))
+    assert smooth["pass"] and smooth["counts"]["graded"] == 1, smooth
+    for j in range(1, g.NbVPoles() + 1):
+        x, y, z = g.Pole(2, j).Coord()
+        g.SetPole(2, j, gp_Pnt(x - .03, y, z))
+
+    def tangent(i, j):
+        return np.subtract(g.Pole(i, 1).Coord(), g.Pole(j, 1).Coord())
+
+    a, b = tangent(2, 1), tangent(g.NbUPoles(), g.NbUPoles() - 1)
+    angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tube.step")
+        SU.write_step(SU.face(g), path)
+        report = C.check_file(path)
+    assert not report["pass"] and report["counts"]["fail"]["G1"] == 1, report
+    assert report["counts"]["openEdges"] == 2
+    assert report["worst"]["G1"]["faces"] == [0, 0]
+    assert abs(report["worst"]["G1"]["value"] - angle) < 1e-8
+
+
 def test_a_periodic_seam_is_not_an_open_edge():
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
 
@@ -747,7 +778,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
+         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
