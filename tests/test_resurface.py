@@ -322,7 +322,8 @@ def fit(*args, **kw):
     return dict(valid=True, freeEdges=0)
 resurface.resurface_file = fit
 args = SimpleNamespace(source='mesh.stl', out=None, lines=None, size=None, scale=None,
-                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False)
+                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False,
+                       panels=False)
 raise SystemExit(__main__._resurface(args))
 """
     output = subprocess.check_output([sys.executable, "-c", script])
