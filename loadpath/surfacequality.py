@@ -628,7 +628,7 @@ def _pixel_kernel():
     from .raster import njit
 
     @njit(cache=True)
-    def interpolate(S, F, owner, X, perspective):
+    def interpolate(S, F, owner, X, perspective, clamp):
         """Interpolate only visible samples. Avoid a pixels × corners ×
         components array for a large inspection image."""
         out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
@@ -656,29 +656,37 @@ def _pixel_kernel():
                 scale = wa + wb + wc
                 wa, wb, wc = wa / scale, wb / scale, wc / scale
                 for d in range(X.shape[1]):
-                    out[k, d] = wa * X[a, d] + wb * X[b, d] + wc * X[c, d]
+                    va, vb, vc = X[a, d], X[b, d], X[c, d]
+                    value = wa * va + wb * vb + wc * vc
+                    if clamp:
+                        # Rounding a one-sided parameter back onto the
+                        # knot would pick the normal on the other side.
+                        value = min(max(va, vb, vc), max(min(va, vb, vc), value))
+                    out[k, d] = value
                 k += 1
         return out
 
     return interpolate
 
 
-def _pixel_values(S, F, owner, X, perspective):
+def _pixel_values(S, F, owner, X, perspective, *, clamp=False):
     X = np.asarray(X, float)
     if X.ndim not in (1, 2) or len(X) != len(S):
         raise ValueError("expected one value per vertex")
     values = X if X.ndim == 2 else X[:, None]
-    vals = _pixel_kernel()(S, F, owner, values, perspective)
+    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp)
     return vals if X.ndim == 2 else vals[:, 0]
 
 
-def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255)):
+def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
+                  *, spline_normals=False):
     """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
     analytic unit normals on an n=(nu, nv) parameter grid, with no normal
     smoothing. This keeps the edge of a curved panel from looking flat
     where facet normals would have neighbours on only one side. Checked
-    against a quadratic panel in tests/test_surfacing.py."""
-    return zebra_surfaces([surface], camera, stripes, axis, n, background)
+    against a quadratic panel in tests/test_surfacing.py. With
+    spline_normals=True, evaluate normals at visible UVs instead."""
+    return zebra_surfaces([surface], camera, stripes, axis, n, background, spline_normals=spline_normals)
 
 
 def _zebra_axis(surface, axis, count):
@@ -703,27 +711,62 @@ def _zebra_axis(surface, axis, count):
     return t, d
 
 
-def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255)):
+def _zebra_normals(a, b):
+    n = np.cross(a, b).reshape(-1, 3)
+    lengths = np.linalg.norm(n, axis=1, keepdims=True)
+    if not np.all(np.isfinite(lengths) & (lengths > 0)):
+        raise ValueError("undefined surface normal on the zebra grid")
+    return n / lengths
+
+
+def _visible_normals(patches, visible, params):
+    """Evaluate only the front patch at each visible sample, grouped by patch."""
+    from .classa import _BSplineFace
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    ends = np.cumsum([count for _, count in patches])
+    ids = np.searchsorted(ends, visible, side="right")
+    order = np.argsort(ids, kind="stable")
+    starts = np.r_[0, np.cumsum(np.bincount(ids, minlength=len(patches)))]
+    normals = np.empty((len(params), 3))
+    for (surface, _), start, end in zip(patches, starts, starts[1:]):
+        if start == end:
+            continue
+        ev = _BSplineFace.from_surface(surface)
+        # Bound the largest basis contraction for high-resolution views.
+        block = max(1, _BASIS_CACHE_MAX_ENTRY // max(ev.A[0].nbytes, ev.A[:, 0].nbytes))
+        for offset in range(start, end, block):
+            live = order[offset:min(offset + block, end)]
+            d = ev.derivs(params[live], order=1)
+            normals[live] = _zebra_normals(d[1, 0], d[0, 1])
+    return normals
+
+
+def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
+                   *, spline_normals=False):
     """Reflect strip lights on a flat iterable of untrimmed Surface patches.
     A shared depth buffer selects the visible patch at each pixel. Each
     side of a seam keeps its analytic normals, including at sharp folds.
     Aligned edges with matching knot vectors use the same tessellation.
     Each patch starts at n=(nu, nv) samples with extra probes in missed
-    knot spans. Checked on overlapping panels and a split quadratic."""
+    knot spans. With spline_normals=True, interpolate UVs with perspective
+    correction and evaluate spline tangents at the visible samples. The
+    tessellation still determines coverage and depth. Checked on overlapping
+    panels, sharp knots and a cubic with a hidden interior slope."""
     from .raster import _raster
     if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
-    points, normals, faces = [], [], []
+    points, samples, faces, patches = [], [], [], []
     offset = 0
     for surface in surfaces:
         u, a = _zebra_axis(surface, "u", n[0])
         v, b = _zebra_axis(surface, "v", n[1])
         points.append(surface(u, v).reshape(-1, 3))
-        N = np.cross(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)).reshape(-1, 3)
-        lengths = np.linalg.norm(N, axis=1, keepdims=True)
-        if not np.all(np.isfinite(lengths) & (lengths > 0)):
-            raise ValueError("undefined surface normal on the zebra grid")
-        normals.append(N / lengths)
+        if spline_normals:
+            samples.append(np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a)))))
+            patches.append((surface, 2 * (len(u) - 1) * (len(v) - 1)))
+        else:
+            samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
         nv = len(v)
         i = np.arange(len(u) * nv).reshape(len(u), nv)[:-1, :-1].reshape(-1, 1) + offset
         faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
@@ -738,7 +781,9 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     owner = np.full(depth.shape, -1, np.int64)
     _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective)
     mask = owner >= 0
-    values = _pixel_values(S, F, owner, np.concatenate(normals), camera.perspective)
+    values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective, clamp=spline_normals)
+    if spline_normals:
+        values = _visible_normals(patches, owner[mask], values)
     return _zebra_pixels(values, mask, camera, stripes, axis, background)
 
 

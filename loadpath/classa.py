@@ -164,7 +164,6 @@ class _BSplineFace:
     per derivative."""
 
     def __init__(self, surf, bounds=None):
-        from scipy.interpolate import BSpline
         self.bounds = bounds
         self.wrap = None
         if surf.IsUPeriodic() or surf.IsVPeriodic():
@@ -181,22 +180,46 @@ class _BSplineFace:
             for j in range(nv):
                 p = surf.Pole(i + 1, j + 1)
                 P[i, j] = (p.X(), p.Y(), p.Z())
+        w = None
+        if surf.IsURational() or surf.IsVRational():
+            w = np.empty((nu, nv))
+            for i in range(nu):
+                for j in range(nv):
+                    w[i, j] = surf.Weight(i + 1, j + 1)
+        self.tu, self.tv = _arr(surf.UKnotSequence()), _arr(surf.VKnotSequence())
+        self._set_net(P, w)
+
+    @classmethod
+    def from_surface(cls, surface):
+        """Read a surfacing.Surface directly, including without an OCCT copy."""
+        obj = cls.__new__(cls)
+        obj.bounds = obj.wrap = None
+        obj.p, obj.q = surface.udeg, surface.vdeg
+        obj.tu, obj.tv = surface.uknots, surface.vknots
+        P, w = surface.poles, surface.weights
+        if surface.uperiodic or surface.vperiodic:
+            # The extra basis functions beyond the last span wrap onto
+            # the first poles, just as in surfacing.basis.
+            periodic = surface.uperiodic, surface.vperiodic
+            obj.wrap = tuple((0., 1.) if flag else None for flag in periodic)
+            pad = [(0, d if flag else 0) for d, flag in zip((obj.p, obj.q), periodic)]
+            P = np.pad(P, [*pad, (0, 0)], mode="wrap")
+            if w is not None:
+                w = np.pad(w, pad, mode="wrap")
+        obj._set_net(P, w)
+        return obj
+
+    def _set_net(self, P, w):
+        from scipy.interpolate import BSpline
+        nu, nv = P.shape[:2]
         # Differentiate in a local frame. A world offset times roundoff in
         # the basis derivatives can dominate the comb on an almost flat seam.
         # For rational patches translate before weighting and restore the
         # origin only after the entire quotient recurrence.
         self.origin = P[0, 0].copy()
-        P -= self.origin
-        self.rational = bool(surf.IsURational() or surf.IsVRational())
-        if self.rational:
-            w = np.empty((nu, nv))
-            for i in range(nu):
-                for j in range(nv):
-                    w[i, j] = surf.Weight(i + 1, j + 1)
-            self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1)
-        else:
-            self.A = P
-        self.tu, self.tv = _arr(surf.UKnotSequence()), _arr(surf.VKnotSequence())
+        P = P - self.origin
+        self.rational = w is not None
+        self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1) if self.rational else P
         self.umin, self.umax = self.tu[self.p], self.tu[nu]
         self.vmin, self.vmax = self.tv[self.q], self.tv[nv]
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)

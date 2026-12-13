@@ -410,6 +410,21 @@ def test_partial_derivatives_for_deviations_and_reflections():
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
 
 
+def test_zebra_spline_evaluator_wraps_rational_poles():
+    rng = np.random.default_rng(731)
+    poles = rng.normal(size=(6, 7, 3))
+    weights = rng.uniform(.5, 1.5, size=poles.shape[:2])
+    uv = np.vstack((rng.random((10, 2)), [[0., 0.], [1., 1.], [.25, 1.]]))
+    for periodic in [(True, False), (False, True), (True, True), (False, False)]:
+        s = SU.Surface(poles.copy(), 2, 3, *periodic, weights=weights)
+        d = C._BSplineFace.from_surface(s).derivs(uv, order=1)
+        for (a, b), value in d.items():
+            ref = s.derivative(*uv.T, du=a, dv=b, grid=False)
+            np.testing.assert_allclose(value, ref, atol=1e-11)
+        np.testing.assert_array_equal(s.poles, poles)
+        np.testing.assert_array_equal(s.weights, weights)
+
+
 def test_closed_face_grades_both_sides_of_its_step_seam():
     import tempfile
     from OCP.BRep import BRep_Tool
@@ -847,6 +862,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
+         test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
