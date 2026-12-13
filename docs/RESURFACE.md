@@ -363,6 +363,7 @@ mirrors. Sealing that into one skin loses the layout Class A is judged on. `load
 
   The `nonmanifold`, `unchartable` and `unfitted` kinds carry a `why` in the JSON. No one piece stops the run. Size and holes do not decide: a fuel door is a panel, and holes are trimmed.
 - Shut lines are found between facing panel edges. Each gap's width is measured and nothing is bridged further than that.
+- Seams: edges that lie within the tolerance of each other have no gap. They are pieces of one sheet that an export cut apart, each tessellated on its own, or a crease. A seam is stitched rather than bridged: each side's edges are split at the other side's vertices. The fit then decides whether one surface carries both pieces; a crease does not, and its pieces keep their own surfaces. Seams are reported as lines with `seam: true` and counted apart from gaps.
 - One theme surface across the gaps:
   - Panels joined by shut lines are merged with a strip across each gap, charted as one with LSCM, and fitted with one cubic B-spline.
   - The knot span is the coarsest each panel needs alone. The fairness is the largest that keeps the RMS within the tolerance (discrepancy principle).
@@ -384,21 +385,22 @@ Measured on the synthetic car with `python -m loadpath.benchmarks.panelcar` (`lo
 - generated in code: a 4.4 m superquadric theme with a cabin ramp and tumblehome, marched at 20 mm;
 - 13 panels at 4 mm shut lines, measured along the surface;
 - 4 glass, 4 wheels, 2 mirrors;
+- a roof that is one node of two pieces meeting at a seam with no gap and sharing no edge: the rear piece is subdivided, so its seam vertices sit part way along the front piece's edges;
 - a hood vent: one node that is three sheets joined at edges only. One is a slotted plate with louvres standing on its interior edges, the shape that crashed a real car (below). The others are a fin touching the plate at a corner and a cover plate.
 
 The same eval runs in CI as surfacing.yml's `panelcar` case.
 
 | | |
 |---|---|
-| classified | 13 theme panels, 4 glass, 6 closed parts: as generated. The vent: the plate with its louvres is `nonmanifold` (28 edges on three faces); the fin and the cover are panels of their own (2 more faces) |
-| shut lines | 16, widths 3.99-4.05 mm (generated 4.0) |
-| theme | 2 surfaces. The 12 panels below the roof: one 140 × 87 B-spline, RMS 0.098 mm. The roof alone (its lines run only to glass): 51 × 38, RMS 0.095 mm. Tolerance 0.1 mm. |
-| faces | 15 valid open shells |
-| shape gate | pass on every panel, p99 0.00-0.59 mm against 0.67; whole car 0.42 mm (4.2 tau against 6.7) |
-| continuity | 16 of 16 lines: G0, G1, stripe offset and kink all 0 (same surface) |
-| to the theme | RMS 0.077, p99 0.33, max 0.81 mm (the theme panels' delivered surface sampled, to the implicit theme; unchanged by the vent) |
-| Class A | 11 of 15. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
-| time | 31 s: classify 1, alone fits 5, fit 10, gates 9, write 3 |
+| classified | 13 theme panels, 4 glass, 6 closed parts: as generated; the roof node's two pieces (clipped at x = -200, one side subdivided, so they share an edge with no gap) are 2 panels. The vent: the plate with its louvres is `nonmanifold` (28 edges on three faces); the fin and the cover are panels of their own (2 more faces) |
+| shut lines | 17: 16 gaps, widths 3.99-4.05 mm (generated 4.0), and 1 seam (the roof's, width 0) |
+| theme | 2 surfaces. The 12 panels below the roof: one 140 × 87 B-spline, RMS 0.098 mm. The roof's two pieces across their seam (its gaps run only to glass): 48 × 36, RMS 0.098 mm. Tolerance 0.1 mm. |
+| faces | 16 valid open shells |
+| shape gate | pass on every panel, p99 0.00-0.59 mm against 0.67; whole car 0.43 mm (4.3 tau against 6.7) |
+| continuity | 17 of 17 lines, the seam included: G0, G1, stripe offset and kink all 0 (same surface) |
+| to the theme | RMS 0.085, p99 0.40, max 0.81 mm (the theme panels' delivered surface sampled, to the implicit theme; unchanged by the vent) |
+| Class A | 12 of 16. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
+| time | 32 s: classify 1, alone fits 4, fit 10, mesh 5, gates 5, write 3 |
 
 Readings checked:
 - The wiggle is the theme's own. The true theme, sampled along the same iso-curve directions, has the same counts (quarters 4, bumpers 3). The rule reads a doubly curved panel in chart directions that do not follow its form; it is not ripple from the fit.
@@ -433,6 +435,7 @@ Not there:
 - Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
 - Glass and the other parts are passed through, not surfaced. A panel modelled closed (both skins of a sheet) is a part.
 - Wiggle on doubly curved panels (above) is reported. Whether Class A should read it along the form's own flow is open.
+- A seam is read from width alone: boundaries within the tolerance of each other. Two pieces of one node whose tessellations part by more than that read as a narrow gap, and enough of them would pull the natural break between gaps and steps down.
 
 ## Exit codes of `loadpath resurface`
 

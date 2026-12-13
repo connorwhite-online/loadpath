@@ -35,19 +35,25 @@ def test_pieces_are_told_apart_and_the_shut_lines_found():
         pieces, _ = pn.read_pieces(_car(tmp))
     pn.classify(pieces)
     kind = {p.name: p.kind for p in pieces}
-    # the vent's node is three sheets joined at edges only: the plate with its louvres, the corner fin, the cover
-    assert sorted(n for n, k in kind.items() if k == "panel") == sorted(pc.PANELS + ["hood_vent.1", "hood_vent.2"])
+    # the vent's node is three sheets joined at edges only: the plate with its louvres, the corner fin, the cover;
+    # the roof's node is two pieces that meet at a seam sharing no edge
+    want = [n for n in pc.PANELS if n != "roof"] + ["roof.0", "roof.1", "hood_vent.1", "hood_vent.2"]
+    assert sorted(n for n, k in kind.items() if k == "panel") == sorted(want)
     assert sorted(n for n, k in kind.items() if k == "glass") == sorted(pc.GLASS)
     assert sum(k == "closed" for k in kind.values()) == 6           # four wheels, two mirrors
     vent = next(p for p in pieces if p.name == "hood_vent.0")
     assert vent.kind == "nonmanifold" and "28 edges on three or more faces" in vent.extra["why"], vent.extra
     panels = [p for p in pieces if p.kind == "panel"]
-    _, widths = pn.shut_lines(panels)
+    _, widths = pn.shut_lines(panels, seam=0.1)
     # hood | fender x2 | bumper; trunk | quarter x2 | bumper; fender | bumper, fender | front door,
     # front | rear door, rear door | quarter, quarter | rear bumper, each side: each a gap wide (point to
-    # edge), however obliquely its cut met the theme
-    assert len(widths) == 16
-    assert all(abs(w - pc.GAP) < 0.05 * pc.GAP for w in widths.values()), sorted(widths.values())
+    # edge), however obliquely its cut met the theme; and the roof's seam, no gap
+    names = [p.name for p in panels]
+    seams = {tuple(sorted((names[i], names[j]))) for (i, j), w in widths.items() if w <= 0.1}
+    assert seams == {("roof.0", "roof.1")}, seams
+    gaps = [w for w in widths.values() if w > 0.1]
+    assert len(gaps) == 16
+    assert all(abs(w - pc.GAP) < 0.05 * pc.GAP for w in gaps), sorted(gaps)
 
 
 def test_cli_writes_open_shells_continuous_across_the_gaps():
@@ -65,9 +71,11 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
         assert run.returncode == 0, run.stderr[-2000:] + run.stdout[-2000:]
         rep = json.loads(run.stdout)
         assert rep["ok"] and rep["mode"] == "panels" and rep["valid"]
-        assert len(rep["panels"]) == 15 and all(p["valid"] and p["shapeGate"]["pass"] for p in rep["panels"])
+        assert len(rep["panels"]) == 16 and all(p["valid"] and p["shapeGate"]["pass"] for p in rep["panels"])
         assert rep["shapeGate"]["pass"]
-        assert len(rep["shutLines"]) == 16 and all(x["continuous"] for x in rep["shutLines"])
+        assert len(rep["shutLines"]) == 17 and all(x["continuous"] for x in rep["shutLines"])
+        seam = [x for x in rep["shutLines"] if x["seam"]]          # the roof's two pieces: one surface across the seam
+        assert len(seam) == 1 and seam[0]["sameSurface"], seam
         assert sorted(p["kind"] for p in rep["parts"]) == ["closed"] * 6 + ["glass"] * 4 + ["nonmanifold"]
         assert "why" in next(p for p in rep["parts"] if p["kind"] == "nonmanifold")
         for k in ("step", "zebra", "partsFile"):
@@ -85,7 +93,7 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
                 n += 1
                 ex.Next()
             return n
-        assert count(TopAbs_SHELL) == 15 and count(TopAbs_FACE) == 15 and count(TopAbs_SOLID) == 0
+        assert count(TopAbs_SHELL) == 16 and count(TopAbs_FACE) == 16 and count(TopAbs_SOLID) == 0
         assert BRepCheck_Analyzer(shape).IsValid()
 
 
@@ -181,10 +189,10 @@ def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out()
     dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
     assert len(dropped) == 1 and dropped[0]["why"] == "forced", dropped
     name = dropped[0]["name"]
-    assert len(r["panels"]) == 14 and r["valid"] and r["shapeGate"]["pass"]
+    assert len(r["panels"]) == 15 and r["valid"] and r["shapeGate"]["pass"]
     assert all(name not in x["panels"] for x in r["shutLines"]) and all(x["continuous"] for x in r["shutLines"])
     assert all(name not in s["panels"] for s in r["surfaces"])
-    assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(14))
+    assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(15))
 
 
 def test_the_deadline_stops_the_run():

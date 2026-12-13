@@ -18,7 +18,8 @@ Pieces (`PANELS`, `GLASS`; wheels and mirrors are closed solids): hood,
 roof, trunk lid, front and rear bumper, and per side the fender, front door,
 rear door and rear quarter (13 panels); windshield, backlight and the two
 side windows (glass, a transparent material in the GLB); four wheels, two
-mirrors; the hood vent (`vent`: one node that is three sheets joined at
+mirrors; the roof is one node of two pieces that meet at a seam with no
+gap and share no edge (`_seamed`); the hood vent (`vent`: one node that is three sheets joined at
 edges only, one of them louvres standing on a slotted plate, as a real
 car's vent crashed the panel path). The underside below the sill and the
 wheel arches are open.
@@ -48,6 +49,7 @@ X_DOOR = (900.0, 0.0, -900.0)                               # fender | front doo
 Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
 WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
 GAP = 4.0
+X_ROOF_SEAM = -200.0                                        # the roof node's two pieces meet here, no gap
 VENT_X, VENT_Y, VENT_CELL, VENT_LIFT, VENT_FIN = 1350.0, 250.0, 10.0, 3.0, 12.0   # the hood vent: centre, cell, height off the hood, louvre height
 
 PANELS = ["hood", "roof", "trunk", "front_bumper", "rear_bumper"] + [
@@ -218,6 +220,8 @@ def pieces(pitch=20.0, gap=GAP):
         V, F = V0, F0
         for n, d, g in _planes(name):
             V, F = clip(V, F, _cut(n, d, 0.5 * gap if g else 0.0))
+        if name == "roof":
+            V, F = _seamed(project(V), F)
         out[name] = (project(V), F, "glass" if name in GLASS else "panel")   # a cut's vertices off the chord, onto the theme
     for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
         w = trimesh.creation.cylinder(radius=WHEEL_R, height=WHEEL_W, sections=48)
@@ -232,6 +236,18 @@ def pieces(pitch=20.0, gap=GAP):
         out[f"mirror_{'left' if sy > 0 else 'right'}"] = (np.asarray(e.vertices), np.asarray(e.faces), "part")
     out["hood_vent"] = (*vent(), "trim")
     return out
+
+
+def _seamed(V, F):
+    """A panel as a modeller's CAD export often is: one node of two pieces
+    cut at x = `X_ROOF_SEAM` with no gap, each tessellated on its own (the
+    rear one subdivided once), so the rear piece's vertices sit part way
+    along the front piece's edges on the seam and the two share no edge."""
+    import trimesh
+    front = clip(V, F, lambda P: P[:, 0] - X_ROOF_SEAM)
+    rear = clip(V, F, lambda P: X_ROOF_SEAM - P[:, 0])
+    Vr, Fr = trimesh.remesh.subdivide(*rear)
+    return np.vstack([front[0], Vr]), np.vstack([front[1], Fr + len(front[0])])
 
 
 def vent():
@@ -335,7 +351,7 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     sec = time.time() - t
     write_report(r, step)
     names = [p["name"] for p in r["panels"]]
-    on = np.isin(np.asarray(r["surfacePanel"]), [k for k, n in enumerate(names) if n in PANELS])
+    on = np.isin(np.asarray(r["surfacePanel"]), [k for k, n in enumerate(names) if n.split(".")[0] in PANELS])
     X, _ = trimesh.sample.sample_surface(r["surface"].submesh([np.nonzero(on)[0]], append=True), 30000, seed=0)
     d = theme_distance(X)                       # the theme's panels (the vent's sheets stand off it by design)
     s = dict(pitch=pitch, gap=gap, seconds=round(sec, 1), stages=r["stages"], valid=r["valid"],

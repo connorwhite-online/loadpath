@@ -31,7 +31,11 @@ lamps and mirrors left as parts of their own.
    neighbour's corner, is not. Among those, a run of gap widths a decade
    wider than the rest (a window opening without its glass) is cut off at
    the widest jump in sorted widths when that jump exceeds the narrow
-   class's own spread. Each pair's width is the median of its runs.
+   class's own spread. Each pair's width is the median of its runs. Where
+   two panels' edges lie within the tolerance of each other there is no
+   gap: a seam (pieces of one sheet a modeller's export cut apart, each
+   tessellated on its own; or a crease). Seams are left out of the
+   widest-jump cut.
 4. One theme surface across the gaps (`theme`). Class A trims panels from
    theme surfaces that run across the shut lines, so two panels' highlights
    are one highlight; here panels joined by shut lines are put on one
@@ -47,10 +51,15 @@ lamps and mirrors left as parts of their own.
    for the set; fairness (thin plate) the largest that keeps the RMS to
    the vertices within the tolerance (Morozov's discrepancy principle: as
    fair as the measurement allows). A gap is bridged only where its two
-   edges are a shut line: up to its measured width. A panel left on a
+   edges are a shut line: up to its measured width. A seam is stitched,
+   not bridged (`_stitch`: each side's edges split at the other side's
+   vertices), so its pieces chart as one sheet; whether one surface
+   carries them is the fit's to say (a crease does not fit, and its
+   pieces keep their own surfaces). A panel left on a
    surface of its own is fitted with its neighbours' vertices within two
    knot spans of each shut line (a cubic's reach), charted with it across
-   the bridged gaps (`_patch`), so its surface carries on into theirs.
+   the bridged gaps (`_patch`), so its surface carries on into theirs;
+   never across a seam (a crease stays sharp).
 5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
    each gap pair) where a neighbour is, at the panel's own edge where none
    is (an arch, the sill, the glass opening). One open face per panel, one
@@ -401,11 +410,14 @@ def _natural_break(w):
     return np.inf
 
 
-def shut_lines(panels):
+def shut_lines(panels, seam=0.0):
     """The gaps between panels. Per panel, per boundary loop, per vertex:
     the neighbour across a gap (-1: none), the foot of the gap on the
-    neighbour's edge and the gap's width; and the pairs, {(i, j): width}
-    (median, mm). See the module docstring for the rule."""
+    neighbour's edge, the gap's width and whether it is a seam (`seam`: the
+    edges lie within `seam` mm of each other, no gap: two pieces of one
+    sheet, or a crease); and the pairs, {(i, j): width} (median, mm). The
+    widest-jump cut is read over the gaps alone. See the module docstring
+    for the rule."""
     from scipy.spatial import cKDTree
     B = [_boundary(p) for p in panels]
     seg_a, seg_b, seg_t, seg_na, seg_nb, owner = [], [], [], [], [], []
@@ -443,22 +455,30 @@ def shut_lines(panels):
             tf = t[r, best][:, None]
             nf = _unit((1 - tf) * NA[sid] + tf * NB[sid])
             g = _unit(foot - x)
-            ok = np.isfinite(w) & (w > 0)
+            ok = np.isfinite(w) & (w > seam)
             square = (np.abs((L["t"] * g).sum(1)) < SQUARE) & (np.abs((seg_t[sid] * g).sum(1)) < SQUARE)
             tangent = (np.abs((L["n"] * g).sum(1)) < SQUARE) & (np.abs((nf * g).sum(1)) < SQUARE)
-            cand = ok & square & tangent
-            L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf))
-            cand_w.append(w[cand])
+            on = np.isfinite(w) & (w <= seam)
+            cand = (ok & square & tangent) | on
+            L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf), seam=on)
+            cand_w.append(w[cand & ~on])
     allw = np.concatenate(cand_w) if cand_w else np.empty(0)
     cut = _natural_break(allw)
     pairs = {}
     for i, loops in enumerate(B):
         for L in loops:
-            far = L["w"] > cut
+            far = (L["w"] > cut) & ~L["seam"]
             L["q"] = np.where(far, -1, L["q"])
             for j in np.unique(L["q"][L["q"] >= 0]):
                 pairs.setdefault(tuple(sorted((i, int(j)))), []).append(L["w"][L["q"] == j])
-    widths = {k: float(np.median(np.concatenate(v))) for k, v in pairs.items()}
+    pairs = {k: np.concatenate(v) for k, v in pairs.items()}
+    for (i, j), w in list(pairs.items()):
+        if len(w) < 2:                  # sheets that meet at a point: no line
+            del pairs[(i, j)]
+            for k, other in ((i, j), (j, i)):
+                for L in B[k]:
+                    L["q"] = np.where(L["q"] == other, -1, L["q"])
+    widths = {k: float(np.median(v)) for k, v in pairs.items()}
     return B, widths
 
 
@@ -617,7 +637,7 @@ def _patch(panels, B, i, band):
     n = len(p.V)
     vn = p.mesh().vertex_normals
     ids, rows = {}, {}
-    for j in sorted({int(j) for L in B[i] for j in L["q"][L["q"] >= 0]}):
+    for j in sorted({int(j) for L in B[i] for j in L["q"][(L["q"] >= 0) & ~L["seam"]]}):    # across gaps, not seams
         Q = panels[j]
         cl = np.vstack([0.5 * (L["x"][L["q"] == j] + L["foot"][L["q"] == j]) for L in B[i] if (L["q"] == j).any()])
         d, _ = cKDTree(cl).query(Q.V, distance_upper_bound=band)
@@ -626,7 +646,7 @@ def _patch(panels, B, i, band):
         other = np.vstack(other) if other else np.empty((0, 3))
         if len(other):          # at a corner of three panels, a vertex goes to the shut line it is nearest
             keep &= d <= cKDTree(other).query(Q.V)[0]
-        brun = [M["v"][r] for M in B[j] for r in _runs(M["q"] == i)]
+        brun = [M["v"][r] for M in B[j] for r in _runs((M["q"] == i) & ~M["seam"])]
         for r in brun:
             keep[r] = True
         fq = Q.F[keep[Q.F].all(1)]
@@ -637,7 +657,7 @@ def _patch(panels, B, i, band):
         F.append(remap[fq])
         ids[j], rows[j] = sel, n + np.arange(len(sel))
         for L in B[i]:
-            for r in _runs(L["q"] == j):
+            for r in _runs((L["q"] == j) & ~L["seam"]):
                 a = L["v"][r]
                 if len(a) < 2 or not brun:
                     continue
@@ -659,43 +679,122 @@ def _patch(panels, B, i, band):
     return np.vstack(V), np.vstack(F), ids, rows
 
 
-def _merge(panels, B, members):
-    """Several panels as one mesh: their triangles and, across every shut
-    line between two of them, a strip of triangles between the two edges.
-    Returns (V, F, row offsets of each member, how many of F are the
-    members' own)."""
+def _stitch(V, F, a, b, eps):
+    """Two boundary runs on one curve (a seam: rows `a`, `b` of V, each in
+    order along it) made one: each side's edges split at the other side's
+    vertices that fall inside them (a fan to the edge's triangle), and a
+    vertex of `b` within `eps` of one of `a` taken as that one. Pieces of
+    one sheet cut apart by a modeller (each tessellated on its own, so one
+    side's vertices sit part way along the other's edges) chart as one
+    sheet then. Returns (F, {row of b: row of a it is one with})."""
+    P = V[a]
+    seg = np.diff(P, axis=0)
+    s_a = np.r_[0.0, np.cumsum(np.linalg.norm(seg, axis=1))]
+    Q = V[b]
+    t = np.clip(np.einsum("kmj,mj->km", Q[:, None] - P[None, :-1], seg) / np.maximum((seg * seg).sum(1), 1e-300), 0, 1)
+    foot = P[None, :-1] + t[..., None] * seg[None]
+    d = np.linalg.norm(foot - Q[:, None], axis=-1)
+    k = np.argmin(d, axis=1)
+    on = d[np.arange(len(b)), k] <= eps
+    s_b = s_a[k] + t[np.arange(len(b)), k] * np.linalg.norm(seg[k], axis=1)
+    alias = {}
+    for r, sb, ok in zip(b, s_b, on):
+        if not ok:
+            continue
+        m = int(np.argmin(np.abs(s_a - sb)))
+        if np.linalg.norm(V[r] - P[m]) <= eps:
+            alias[int(r)] = int(a[m])
+    pts = sorted([(float(s), int(r)) for s, r in zip(s_a, a)]
+                 + [(float(s), int(r)) for s, r, ok in zip(s_b, b, on) if ok and int(r) not in alias])
+    order = [r for _, r in pts]
+    where = {r: n for n, r in enumerate(order)}
+    for r, m in alias.items():
+        where[r] = where[m]
+    E = {}
+    for f, tri in enumerate(F):
+        for e in range(3):
+            E.setdefault(frozenset((int(tri[e]), int(tri[(e + 1) % 3]))), []).append(f)
+    new, gone = [], set()
+    for run in (a, b):
+        for x, y in zip(run[:-1], run[1:]):
+            x, y = int(x), int(y)
+            if x not in where or y not in where:
+                continue
+            lo, hi = sorted((where[x], where[y]))
+            inner = [r for r in order[lo + 1:hi] if r not in (x, y) and alias.get(r, r) not in (alias.get(x, x), alias.get(y, y))]
+            fs = E.get(frozenset((x, y)), [])
+            if not inner or len(fs) != 1:
+                continue
+            f = fs[0]
+            tri = [int(v) for v in F[f]]
+            e = next(e for e in range(3) if {tri[e], tri[(e + 1) % 3]} == {x, y})
+            u, w_, r3 = tri[e], tri[(e + 1) % 3], tri[(e + 2) % 3]
+            chain = [u] + (inner if where[u] < where[w_] else inner[::-1]) + [w_]
+            new += [[c0, c1, r3] for c0, c1 in zip(chain[:-1], chain[1:])]
+            gone.add(f)
+    F = np.vstack([F[[f for f in range(len(F)) if f not in gone]]] + ([np.array(new, np.int64)] if new else []))
+    if alias:
+        look = np.arange(len(V))
+        look[list(alias)] = list(alias.values())
+        F = look[F]
+    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+    return F, alias
+
+
+def _pair_runs(panels, B, i, j):
+    """The runs of panel i's boundary facing panel j, each with j's run it
+    faces in the same order: [(a, b, seam)] (vertex ids in each panel)."""
     from scipy.spatial import cKDTree
+    brun = [M["v"][r] for M in B[j] for r in _runs(M["q"] == i)]
+    out = []
+    for L in B[i]:
+        for r in _runs(L["q"] == j):
+            a = L["v"][r]
+            if len(a) < 2 or not brun:
+                continue
+            Xa = panels[i].V[a]
+            bb = min(brun, key=lambda r_: float(cKDTree(panels[j].V[r_]).query(Xa)[0].mean()))
+            s_a = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Xa, axis=0), axis=1))]
+            _, k = cKDTree(Xa).query(panels[j].V[bb])
+            if len(bb) > 1 and np.corrcoef(np.arange(len(bb)), s_a[k])[0, 1] < 0:
+                bb = bb[::-1]
+            out.append((a, bb, bool(L["seam"][r].mean() > 0.5)))
+    return out
+
+
+def _merge(panels, B, members, eps=0.0):
+    """Several panels as one mesh: their triangles, stitched along every
+    seam between two of them (`_stitch`, within `eps`), and across every
+    shut line a strip of triangles between the two edges. Returns (V, F,
+    row offsets of each member, how many of F are the members' own, {row:
+    row it is one with})."""
     members = list(members)
     off = np.r_[0, np.cumsum([len(panels[m].V) for m in members])]
     at = {m: int(o) for m, o in zip(members, off[:-1])}
     V = np.vstack([panels[m].V for m in members])
-    F = [panels[m].F + at[m] for m in members]
-    nown = sum(len(f) for f in F)
+    own = np.vstack([panels[m].F + at[m] for m in members])
     vn = np.vstack([panels[m].mesh().vertex_normals for m in members])
+    strips, alias = [], {}
     for i in members:
-        for L in B[i]:
-            for j in np.unique(L["q"][L["q"] >= 0]):
-                j = int(j)
-                if j not in at or j < i:
+        for j in sorted({int(j) for L in B[i] for j in L["q"][L["q"] >= 0]}):
+            if j not in at or j < i:
+                continue
+            for a, bb, seam in _pair_runs(panels, B, i, j):
+                if seam:
+                    own, al = _stitch(V, own, a + at[i], bb + at[j], eps)
+                    alias.update(al)
                     continue
-                brun = [M["v"][r] for M in B[j] for r in _runs(M["q"] == i)]
-                for r in _runs(L["q"] == j):
-                    a = L["v"][r]
-                    if len(a) < 2 or not brun:
-                        continue
-                    Xa = panels[i].V[a]
-                    bb = min(brun, key=lambda r_: float(cKDTree(panels[j].V[r_]).query(Xa)[0].mean()))
-                    s_a = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Xa, axis=0), axis=1))]
-                    _, k = cKDTree(Xa).query(panels[j].V[bb])
-                    if len(bb) > 1 and np.corrcoef(np.arange(len(bb)), s_a[k])[0, 1] < 0:
-                        bb = bb[::-1]
-                    tris = np.array(_zip(a + at[i], bb + at[j], Xa, panels[j].V[bb]), np.int64).reshape(-1, 3)
-                    if len(tris):
-                        nrm = np.cross(V[tris[:, 1]] - V[tris[:, 0]], V[tris[:, 2]] - V[tris[:, 0]])
-                        flip = (nrm * vn[tris[:, 0]]).sum(1) < 0
-                        tris[flip] = tris[flip][:, ::-1]
-                        F.append(tris)
-    return V, np.vstack(F), off, nown
+                tris = np.array(_zip(a + at[i], bb + at[j], V[a + at[i]], V[bb + at[j]]), np.int64).reshape(-1, 3)
+                if len(tris):
+                    nrm = np.cross(V[tris[:, 1]] - V[tris[:, 0]], V[tris[:, 2]] - V[tris[:, 0]])
+                    flip = (nrm * vn[tris[:, 0]]).sum(1) < 0
+                    tris[flip] = tris[flip][:, ::-1]
+                    strips.append(tris)
+    if alias and strips:
+        look = np.arange(len(V))
+        look[list(alias)] = list(alias.values())
+        strips = [look[t] for t in strips]
+    return V, np.vstack([own] + strips), off, len(own), alias
 
 
 def _patch_chart(V, F, own):
@@ -760,9 +859,11 @@ def _carry(panels, B, members, tol, span, span_min):
     (`_merge`) charted as one (no triangle of theirs lost or turned over in
     the chart) and fitted within `tol` by one B-spline at `span` (finer to
     `span_min` if needed). Returns a group dict, or None."""
-    V, F, off, nown = _merge(panels, B, members)
+    V, F, off, nown, alias = _merge(panels, B, members, eps=tol)
     try:
         uv = _patch_chart(V, F, nown)
+        for r, m in alias.items():          # a seam's vertex made one with its twin: its chart point too
+            uv[r] = uv[m]
     except (RuntimeError, ValueError):         # igl::lscm on a mesh it cannot chart
         return None
     if not np.isfinite(uv).all() or _turned(uv, F[:nown]):
@@ -849,6 +950,8 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
         i = g["members"][0]
         span, smin = g["span"], g["smin"]
         Vp, Fp, ids, rows = _patch(panels, B, i, 2.0 * span)
+        if not ids:                     # its neighbours are across seams only: a crease is not carried across
+            continue
         try:
             uvp = _patch_chart(Vp, Fp, len(panels[i].F))
         except (RuntimeError, ValueError):
@@ -1251,7 +1354,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
             raise ValueError("panels: no panel a surface fits; see the pieces' `why`")
     stage("alone fits", t)
     t = time.time()
-    B, widths = shut_lines(panels)
+    B, widths = shut_lines(panels, seam=tol)
     stage("shut lines", t)
     clock.check("finding the shut lines")
     t = time.time()
@@ -1341,7 +1444,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                 worst = int(np.argmax(np.maximum(m["offset"] / lim_off, m["kink"] / KINK_DEG)))
                 length = float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
                 lines.append(dict(panels=[p.name, panels[j].name], width=round(widths.get((i, j), float("nan")), 3),
-                                  sameSurface=bool(of[i] == of[j]),
+                                  seam=bool(widths.get((i, j), float("inf")) <= tol), sameSurface=bool(of[i] == of[j]),
                                   length=round(length, 1), samples=len(c), G0=round(float(m["G0"].max()), 4),
                                   G1=round(float(m["G1"].max()), 4), stripeOffset=round(offset, 4),
                                   stripeOffsetStripes=round(float(m["stripes"].max()), 4), stripeKink=round(kink, 3),
@@ -1363,7 +1466,10 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                 for g in groups]
     rep = dict(mode="panels", valid=bool(all(r["valid"] for r in rows)), faces=len(faces), panels=rows, surfaces=surfaces,
                shutLines=lines, parts=parts, shapeGate=gate, tolerance=round(tol, 4), sigma=None,
-               transform=np.round(T, 8).tolist(), gaps=dict(count=len(widths), widths=sorted(round(w, 3) for w in widths.values())),
+               transform=np.round(T, 8).tolist(),
+               gaps=dict(count=sum(w > tol for w in widths.values()),
+                         widths=sorted(round(w, 3) for w in widths.values() if w > tol),
+                         seams=sum(w <= tol for w in widths.values())),
                quality={"pass": bool(gate["pass"] and all(r["quality"]["passed"] for r in rows) and all(x["continuous"] for x in lines)),
                         "shutLines": len(lines), "continuous": sum(x["continuous"] for x in lines),
                         "panelsClassA": sum(r["quality"]["passed"] for r in rows)},
