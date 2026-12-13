@@ -17,10 +17,37 @@ then builds a sparse surface that follows the mesh loosely:
 | patches | `subdlines.py`, `subdg2.py` | rectangles along the cage's lines, curvature-continuous caps at star points |
 | gates | `classa.py`, `resurface.deviation`, `resurface.shape_gate` | Class-A check of the STEP faces; deviation to the input mesh; the shape gate (the source, before any seal, against the result: fails past (20/3) tau, see below); wall time against 60 s |
 
+## From a concept silhouette
+
+```sh
+loadpath outline-step concept.png --length 120 --depth 18 --out study.step
+loadpath outline-step photo.avif --outline trace.json --length 120 --depth 18 --out study.step
+```
+
+Use a single complete silhouette on a plain or transparent background. With a busy background,
+supply the outer contour as an ordered JSON array of pixel coordinates `[[u, v], ...]`, with the
+origin at the top left. The trace replaces segmentation. Use the `surface` and `render` extras.
+
+This reconstructs one symmetric envelope. The long axis is Z. Length in the picture plane and
+maximum thickness normal to that plane are supplied in mm. Each transverse section is an ellipse.
+Depth, back details, seams, holes and openings cannot be measured from this silhouette. For a
+perspective view the result is a design study. Two views can give different proportions.
+
+The JSON contains a projection from STEP coordinates `[X, Z, 1]` to pixels, the Class A checks of
+the reopened solid and a separate two-way outline measurement. Exit 3 means the solid missed the
+outline tolerance. Exit 0 means a valid closed solid matched the outline. Always read
+`quality.pass` separately. If a mesh is available, use `resurface --image` for a camera fit instead.
+
 ## Inspection and exact circles
 
-For a confirmed axis and a smooth pole-to-pole form, `turned.py` compares 16 half sections in the
-fit's coordinate system. A cubic meridian meets the axis normally at both ends. Four exact rational
+For a confirmed axis and a smooth pole-to-pole form, `axisfit.py` first registers 16 half sections
+of the mesh. A direct fit skips the cage when it preserves the mean section to the fit tolerance,
+agrees with independently sampled triangles within the noise and passes the shape and surface checks.
+Otherwise the cage is fitted as usual and `turned.py` can still turn its limit surface. The cage route
+remains necessary on both typical noisy bottle fixtures. Read `cage.route` and `stages.axisFit` to
+distinguish a direct fit (`axis`, zero quads) from a fallback.
+
+A cubic meridian meets the axis normally at both ends. Four exact rational
 quadrants per band replace the polynomial rings. Marked edges, multiple profiles, a crossing meridian
 or a failed shape or surface check leave the existing patch route available. A revolution must pass
 the regular Class A grid and a 36 by 36 grid. In the generated typical bottle runs at pitch 0.5, seeds

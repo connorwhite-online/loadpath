@@ -28,6 +28,7 @@ Exit codes: 0 done, 2 the input is invalid.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 import shutil
@@ -1010,6 +1011,12 @@ def main(argv=None):
                                                  "surface's own curvature ripple over one cage edge turns less "
                                                  "than this (1 is what surface-check counts as a wiggle; more "
                                                  "faces and time)")
+    ol = sub.add_parser("outline-step", help="a product silhouette to one NURBS envelope with elliptical sections")
+    ol.add_argument("image", help="a complete foreground on a plain background, or a concept image with --outline")
+    ol.add_argument("--outline", help="optional JSON array of ordered [x, y] silhouette pixels for a complex background")
+    ol.add_argument("--length", required=True, type=float, help="length on the dominant image axis, mm")
+    ol.add_argument("--depth", required=True, type=float, help="assumed maximum thickness normal to the image, mm")
+    ol.add_argument("--out", required=True, help="output STEP file")
     rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
                                           "feature lines and surface families are read from the mesh, a sparse "
                                           "symmetric cage is fitted for least curvature variation with the weight "
@@ -1562,6 +1569,8 @@ def main(argv=None):
         return _exterior(args)
     if args.cmd == "surface":
         return _surface(args)
+    if args.cmd == "outline-step":
+        return _outline_step(args)
     if args.cmd == "resurface":
         return _resurface(args)
     if args.cmd == "sdf":
@@ -2669,25 +2678,49 @@ def _surface(args):
     return 0 if rep["ok"] else 1
 
 
-def _resurface(args):
+@contextmanager
+def _surface_stdout():
+    """Drain native progress messages before restoring the CLI JSON stream."""
     import ctypes
-
-    from .resurface import resurface_file
     from .stepedit import _quiet
+
+    with _quiet():
+        try:
+            yield
+        finally:
+            sys.stdout.flush()
+            flush = getattr(ctypes.CDLL(None), "fflush", None)
+            if flush:
+                flush(None)
+
+
+def _outline_step(args):
+    from .outlinefit import outline_step
+
+    try:
+        trace = None
+        if args.outline:
+            with open(args.outline) as f:
+                trace = json.load(f)
+        with _surface_stdout():
+            report = outline_step(args.image, args.out, length=args.length, depth=args.depth, outline=trace)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(json.dumps(dict(ok=False, error=str(e))))
+        return 2
+    solid = bool(report["valid"] and not report["freeEdges"])
+    report["ok"] = solid and report["outline"]["pass"]
+    print(json.dumps(report, default=float))
+    return 0 if report["ok"] else 3 if solid else 1
+
+
+def _resurface(args):
+    from .resurface import resurface_file
     out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
     try:
-        # Both the remesher and the STEP writer print on fd 1. Drain
-        # native buffers before restoring the CLI's JSON stream.
-        with _quiet():
-            try:
-                rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
-                                     heatmap=args.heatmap, sharpen=args.sharpen,
-                                     view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
-            finally:
-                sys.stdout.flush()
-                flush = getattr(ctypes.CDLL(None), "fflush", None)
-                if flush:
-                    flush(None)
+        with _surface_stdout():
+            rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
+                                 heatmap=args.heatmap, sharpen=args.sharpen,
+                                 view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

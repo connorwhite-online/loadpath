@@ -633,10 +633,51 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if sealed is not None and not g0["pass"] and seal is not True:
         raise SealLost(sealed)
 
-    t = time.time()
     given = marked_lines(lines)
+    axis = next((s for s in syms if s.kind == "axis"), None)
+    can_turn = axis is not None and not given and not sharpen
+
+    def checked_turn(base, tol, baseline=None):
+        # An accepted profile needs both a valid graded solid and an
+        # independent measurement against the original input triangles.
+        from .axisfit import direct_candidate
+        from .turned import turned_surface
+
+        try:
+            candidate = (direct_candidate(base, axis, sigma, tol, target) if baseline is None
+                         else turned_surface(base, axis, tol, target))
+            if candidate is None:
+                return None
+            shape, faces, q = candidate
+            skin, ids = subd.tessellate(shape, deflection=float(tol) / 10)
+            if len(np.unique(ids)) != faces:
+                return None
+            if not samples:
+                samples["X"], samples["buried"] = source_samples(source)
+            g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"])
+            if not g["pass"]:
+                return None
+            if baseline is not None and (g["lostP99"] > baseline["lostP99"] + tol
+                                         or g["lostRms"] > baseline["lostRms"] + tol):
+                return None
+            return shape, faces, q, skin, g
+        except (ValueError, RuntimeError, ArithmeticError) as exc:
+            if progress:
+                progress(f"revolution skipped ({exc})")
+            return None
+
+    # The rotational fit uses the same tolerance as the eight images
+    # of a symmetric box cage. Avoid the cage altogether on a clean fit.
+    turned = None
+    if can_turn and sigma and (g0 is None or g0["pass"]):
+        t = time.time()
+        tol = float(tolerance) if tolerance else max(sigma / np.sqrt(8), floor)
+        turned = checked_turn(mesh, tol)
+        stage("axisFit", t)
+
+    t = time.time()
     found = []
-    if find_lines:
+    if find_lines and not turned:
         from .featurelines import feature_lines
         try:
             found = feature_lines(_coarse(mesh, sigma, floor), noise=sigma, symmetry=syms or None)
@@ -663,7 +704,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t = time.time()
     fam = None
-    if families:
+    if families and not turned:
         from .families import surface_families
         try:
             fam = surface_families(mesh, noise=sigma, lines=all_lines or None, symmetry=syms or None)
@@ -714,51 +755,35 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                      f"{'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
 
-    cage, crep, frep, surface, gate = laid()
-    if _quad_route_due(crep, gate, tol):
-        why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
-               f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
-               f"limit {gate['limit']:.1f})")
-        if progress:
-            progress(f"{why}: trying the quad_cage route")
-        routes = [_route_entry(crep, gate, len(cage.Q))]
-        try:
-            alt = laid("quad_cage", why)
-        except Exception as e:                   # the box's result stands; a second route is a chance, not a need
-            routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
-            alt = None
-        swap = alt is not None and _closer(alt[4], gate)
-        if alt is not None:
-            routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
-        routes[0]["kept"] = not swap
-        if swap:
-            cage, crep, frep, surface, gate = alt
-        crep["routes"] = routes
+    if turned:
+        cage, crep, frep = None, dict(route="axis", converged=True), dict(sigma=sigma)
+    else:
+        cage, crep, frep, surface, gate = laid()
+        if _quad_route_due(crep, gate, tol):
+            why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
+                   f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
+                   f"limit {gate['limit']:.1f})")
+            if progress:
+                progress(f"{why}: trying the quad_cage route")
+            routes = [_route_entry(crep, gate, len(cage.Q))]
+            try:
+                alt = laid("quad_cage", why)
+            except Exception as e:                   # the box's result stands; a second route is a chance, not a need
+                routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
+                alt = None
+            swap = alt is not None and _closer(alt[4], gate)
+            if alt is not None:
+                routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
+            routes[0]["kept"] = not swap
+            if swap:
+                cage, crep, frep, surface, gate = alt
+            crep["routes"] = routes
 
     t = time.time()
-    # Never replace a person's marked lines, sharp edges or a rejected
-    # form. Only turn a smooth profile confirmed by all the sections.
-    axis = next((s for s in syms if s.kind == "axis"), None)
-    turned = False
-    if axis is not None and not given and not sharpen and gate["pass"] and not np.any(cage.crease):
-        from .turned import turned_surface
-
-        try:
-            candidate = turned_surface(surface, axis, tol, target)
-            if candidate is not None:
-                shape, faces, q = candidate
-                skin, face_ids = subd.tessellate(shape, deflection=float(tol) / 10)
-                g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"])
-                # At most one fit tolerance on top of the cage's source
-                # errors, and no relaxation of the absolute shape gate.
-                if (len(np.unique(face_ids)) == faces and g["pass"]
-                        and g["lostP99"] <= gate["lostP99"] + tol and g["lostRms"] <= gate["lostRms"] + tol):
-                    turned = True
-                    surface, gate = skin, g
-        except (ValueError, RuntimeError, ArithmeticError) as exc:
-            if progress:
-                progress(f"revolution skipped ({exc})")
+    if not turned and can_turn and gate["pass"] and not np.any(cage.crease):
+        turned = checked_turn(surface, tol, gate)
     if turned:
+        shape, faces, q, surface, gate = turned
         valid, free = True, 0
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
@@ -821,10 +846,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             sealed["toSource"] = to_source
     stage("gates", t)
     sec = round(time.time() - t0, 2)
-    val = np.bincount(np.asarray(cage.Q).ravel(), minlength=len(cage.V))
+    val = np.bincount(np.asarray(cage.Q).ravel(), minlength=len(cage.V)) if cage is not None else np.empty(0)
     return {
         "surface": surface, "shape": shape, "step": step, "faces": faces, "valid": valid, "freeEdges": free,
-        "quads": int(len(cage.Q)), "stars": int((val != 4).sum()), "patches": q,
+        "quads": int(len(cage.Q)) if cage is not None else 0, "stars": int((val != 4).sum()), "patches": q,
         "symmetry": [dict(kind=s.kind, point=np.asarray(s.point, float).tolist(), normal=np.asarray(s.normal, float).tolist(),
                           rms=round(float(s.rms), 4), noise=round(float(s.noise), 4),
                           coverage=round(float(s.coverage), 3)) for s in syms],
