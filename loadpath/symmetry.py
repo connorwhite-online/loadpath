@@ -444,7 +444,8 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
         sc, d_pi = _axis_stats(ctx, pt, a, fine=True)
         rms, cov = _summ(ctx, d_pi, _scale(d_pi))
         if rms < MAX_MISMATCH * ctx.L:
-            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), d_pi))
+            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)),
+                       [ctx.mismatch(_rodrigues(ctx.S, pt, a, t), True) for t in ROT_ANGLES]))
 
     # ---- mirrors: (plane n, d, refined scale, mismatch, unrefined scale)
     cands = []
@@ -471,7 +472,7 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
             rms, cov = _summ(ctx, dm, s)
             if rms > MAX_MISMATCH * ctx.L:
                 continue
-            passed.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), dm))
+            passed.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), [dm]))
 
     found = _one_noise_level(ctx, passed)
     ax = next((z for z in found if z.kind == "axis"), None)
@@ -484,21 +485,69 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
     return found
 
 
+def _blocks(P, n_blocks):
+    """Index sets of a spatial partition of the sample points P into n_blocks compact patches (recursive
+    bisection at the median of the longest extent; deterministic)."""
+    parts = [np.arange(len(P))]
+    while len(parts) < n_blocks:
+        parts.sort(key=len)
+        i = parts.pop()
+        q = P[i]
+        o = np.argsort(q[:, int(np.argmax(np.ptp(q, axis=0)))], kind="stable")
+        h = len(o) // 2
+        parts += [i[o[:h]], i[o[h:]]]
+    return parts
+
+
+N_BLOCKS = 16        # patches of the block bootstrap; 8 to 128 gave the same sd (see "One noise level")
+N_BOOT = 100         # block resamples
+
+
+def _ln_stat_sd(ctx, fields, seed=0):
+    """(ln of the test scale of a candidate, its standard error) from the candidate's mismatch fields at
+    ctx.S (a mirror has one, an axis one per rotation angle; the scale is the largest, as in the accept
+    test). The standard error is the spread of ln scale over a block bootstrap: the patches of the surface
+    are resampled with replacement, so the spatial correlation of the lump field (a patch is several
+    correlation lengths across) is inside the patch and the variance of the scale comes out as it is, not
+    as a count of independent samples that has to be guessed from a correlation length."""
+    parts = _blocks(ctx.S, N_BLOCKS)
+    A = [[np.abs(f[i]) for i in parts] for f in fields]
+    x0 = np.log(max(_scale(f) for f in fields))
+    rng = np.random.default_rng(seed)
+    out = np.empty(N_BOOT)
+    for r in range(N_BOOT):
+        k = rng.integers(0, len(parts), len(parts))
+        out[r] = np.log(max(_scale(np.concatenate([a[j] for j in k])) for a in A))
+    return float(x0), float(out.std(ddof=1))
+
+
 def _one_noise_level(ctx, passed):
-    """The symmetries in `passed` ((Symmetry, mismatch at ctx.S)) that agree
-    with one lump level: the smallest scale is the floor, and one whose
-    scale is significantly larger is dropped (F test on the variance ratio,
-    Bonferroni over the candidates). Both degrees of freedom are the best
-    one's N_eff: under the null both mismatches are differences of the same
-    lump field, so they have its correlation length; a candidate's own
-    longer one (the form's asymmetry is broad) is evidence against it, not
-    fewer samples. See "One noise level" in the module docstring."""
+    """The symmetries in `passed` ((Symmetry, mismatch fields at ctx.S)) that
+    agree with one lump level. Every accepted symmetry measures the same
+    sigma, so ln scale of each is the same number up to the sampling
+    spread of the lump field. The worst candidate is tested against the mean
+    ln scale of the others (not the minimum: the floor of m candidates is
+    biased low by the selection, and a mirror found by a normal vote is
+    picked for matching), one-sided, with a t quantile on the block count
+    and Bonferroni over the candidates left. The standard error is the
+    others' (under the null the tested one has the same spread; its own is
+    inflated by the asymmetry that is the evidence against it) and takes
+    them as independent (conservative: they share the lump field, their
+    errors are positively correlated). Dropped, the test
+    repeats on the rest. See "One noise level" in the module docstring."""
     if len(passed) < 2:
         return [z for z, _ in passed]
-    best, d_best = min(passed, key=lambda c: c[0].scale)
-    neff = _n_eff(ctx, d_best)
-    return [z for z, _ in passed
-            if z.scale <= best.scale or stats.f.sf((z.scale / best.scale) ** 2, neff, neff) >= ALPHA / len(passed)]
+    live = [(z, *_ln_stat_sd(ctx, f)) for z, f in passed]
+    while len(live) > 1:
+        w = max(range(len(live)), key=lambda i: live[i][1])
+        rest = [c for i, c in enumerate(live) if i != w]
+        d = live[w][1] - np.mean([c[1] for c in rest])
+        se = np.sqrt(np.mean([c[2] ** 2 for c in rest]) * (1 + 1 / len(rest)))
+        p = float(stats.t.sf(d / max(se, 1e-9), N_BLOCKS - 1))
+        if p >= ALPHA / len(live):
+            break
+        live = rest
+    return [z for z, _, _ in live]
 
 
 # ---------------------------------------------------------------- spectrum
