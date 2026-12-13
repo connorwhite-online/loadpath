@@ -318,6 +318,23 @@ def test_the_search_stops_at_max_quads_and_says_so():
 
 
 
+def test_the_search_stops_when_its_own_error_curve_cannot_reach_the_tolerance_in_the_quads_allowed():
+    """The accepted rounds' (quads, form error) as measured 2026-12-13: a sealed car body's box search (error
+    falls as quads^-0.66: some 14000 quads for the 0.10 mm it was laid to, 400 allowed) and the bench's
+    bottles, whose search converges (steeply: 1.5 mm at 40 quads, 0.2 at 128). The car stops after its fourth
+    round; no prefix of a bench search stops."""
+    car = [(24, 6.015), (40, 5.342), (72, 3.135), (112, 2.296)]
+    assert sc._out_of_reach(car[:3], 0.10, 400) is None            # three rounds: the bound is too wide to say
+    why = sc._out_of_reach(car, 0.10, 400)
+    assert why and "out of reach" in why and "quads^-0.6" in why
+    assert sc._out_of_reach(car, 0.17, 240)
+    assert sc._out_of_reach([(24, 6.0)], 0.1, 400) is None and sc._out_of_reach(car, 0.1, None) is None
+    for tol, run in ((0.14, [(40, 1.478), (72, 0.865), (128, 0.203), (192, 0.111)]),
+                     (0.14, [(40, 1.371), (72, 0.915), (120, 0.234), (256, 0.16), (352, 0.124)]),
+                     (0.10, [(56, 0.34), (88, 0.135), (120, 0.073)])):
+        for k in range(1, len(run) + 1):
+            assert sc._out_of_reach(run[:k], tol, 400) is None, (tol, run[:k])
+
 def test_the_quad_cage_route_is_exactly_symmetric_in_a_mirror_plane_given():
     import trimesh
     m = trimesh.creation.icosphere(subdivisions=5, radius=1.0)

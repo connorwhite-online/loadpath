@@ -204,6 +204,16 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   (0.032, 0.026, 0.031 at 1e1) and raise to-truth 0.126 -> 0.146 -> 0.219 mm; without the reweighting (L2)
   weight 1e1 removes it (0.037, 0.029, 0.025) at 0.56 mm to truth. Variation falls with weight in every case
   (0.082, 0.058, 0.031, 0.017, 0.0096): the energy works, the sparse cage cannot carry the form fair.
+- Box search stops when out of reach (2026-12-13, `sparsecage._out_of_reach`): after each accepted round a line
+  through ln form error against ln quads (three rounds or more) is read at `max_quads`; the search stops when the
+  one-sided 97.5% prediction bound there is still over the tolerance. The sealed car body (BodyCarConcept, 0.10 mm
+  laid to): the fourth round (112 quads, 2.30 mm) gives quads^-0.66, 14000 quads to reach it, 0.37 mm or more at
+  400: stop, and the pruning pass (loops taken out again) is skipped. Box route 19.3 s -> 3.9 s, whole run 103 -> 75 s
+  (the 19 s was alone, the 3.9 s with one other job on the machine; times read high). The six bench cages (mouse,
+  bottle, remote, typical and rough, seed 0, pitch 0.5) have the same quads, knots and stop reason as before. The
+  bottles converge steeply (1.5 mm at 40 quads, 0.2 at 128) and no prefix of any bench search trips the rule
+  (tests/test_sparsecage.py). Assumed: a form that needs the next loop to resolve a feature the early rounds cannot
+  see (error flat, then a step down) would be stopped; none of the bench is such a case.
 - A marked crease does not yet improve the result (remote top edge: 0.204 mm with marks, 0.206 without, the edge
   still rounded; the whole true loop held as one crease made it worse, 0.57 mm).
 - The remote's sharp top edge comes out as a tight blend unless its line is marked: a melted edge cannot be

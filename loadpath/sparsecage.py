@@ -1273,6 +1273,42 @@ def _refine(box, H, b2, tol, G, lengths, min_len):
 
 # ------------------------------------------------------------------ routes
 
+def _out_of_reach(history, tol, max_quads, confidence=0.975):
+    """Whether the search's own measurements say the form is out of reach
+    of `max_quads`: None, or a reason. `history`: (quads, form error mm
+    RMS) of each accepted round. A line through ln error against ln quads
+    (least squares, at least three rounds) is read at `max_quads`, and
+    the search stops when even the line's low side there (a one-sided
+    `confidence` prediction bound, Student t with the fit's own residual
+    scatter) is above `tol`: a cage that converges comes down to the
+    tolerance within the quads it is allowed, a car body's box does
+    not (0.69 mm at 240 quads for 0.17: error falls as quads^-0.6 there).
+    Few rounds give a wide bound, so they stop only a search that is far
+    off. Checked against every bench cage's trajectory (tests/test_sparsecage.py)."""
+    if not max_quads or len(history) < 3:
+        return None
+    from scipy.stats import t as student
+
+    x = np.log([float(q) for q, _ in history])
+    y = np.log([max(float(e), 1e-12) for _, e in history])
+    n = len(x)
+    sxx = float(((x - x.mean()) ** 2).sum())
+    if sxx <= 0.0:
+        return None
+    b = float(((x - x.mean()) * (y - y.mean())).sum() / sxx)
+    a = float(y.mean() - b * x.mean())
+    s2 = float(((y - a - b * x) ** 2).sum() / (n - 2))
+    x0 = float(np.log(max_quads))
+    low = a + b * x0 - float(student.ppf(confidence, n - 2)) * np.sqrt(s2 * (1.0 + 1.0 / n + (x0 - x.mean()) ** 2 / sxx))
+    if low <= np.log(tol):
+        return None
+    reach = float(np.exp((np.log(tol) - a) / b)) if b < -1e-9 else float("inf")
+    return (f"out of reach: form error {history[-1][1]:.2f} mm at {history[-1][0]} quads falls as quads^{b:.2f}, "
+            f"{'never reaching' if not np.isfinite(reach) else f'reaching'} {tol:.2f} mm "
+            f"{'' if not np.isfinite(reach) else f'at about {reach:.0f} quads '}"
+            f"(at {max_quads}: {np.exp(low):.2f} mm or more, {confidence:.1%} bound)")
+
+
 def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, max_quads=None):
     import trimesh
 
@@ -1498,6 +1534,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         # the search starts with a loop in the middle of every family; only `start` has to stay
         knots = _sym_knots([np.r_[start[a], 0.5] for a in range(3)], G)
         last = None
+        history = []                    # (quads, form error) of every round that stood
         shut = set()                    # families whose loops, laid on the best layout, did not help
         for rnd in range(max_rounds):
             try:
@@ -1540,6 +1577,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                 best, new, score, last = got, new_, score_, rec
                 shut = set()
                 box, failing = best[0], best[5]
+                history.append((len(box.Q), float(best[4])))
                 if progress:
                     progress(f"sparse cage round {rnd}: {len(box.Q)} quads {box.n}, {failing} faces or strips over, "
                              f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
@@ -1557,13 +1595,17 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                                  if not open_ else f"{max_quads} quads" if not fits_ else f"{max_rounds} rounds")
             if not failing or not fits_:
                 break
+            gone = _out_of_reach(history, tol, max_quads)
+            if gone:
+                report["stopped"] = gone
+                break
             # one family a round, the one whose faces miss by most: a fit this
             # far off says little about the other directions yet
             a = max(fits_, key=lambda k: score[k])
             knots = with_loops(a)
         # fewest: every loop the search laid is tried without (the early rounds
         # split on fits far from the form), the first laid first
-        if not best[6]:
+        if not best[6] and not str(report.get("stopped")).startswith("out of reach"):      # (nor of a cage that cannot reach the form)
             tried = set()
             while True:
                 box = best[0]
