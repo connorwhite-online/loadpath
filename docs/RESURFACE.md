@@ -406,12 +406,34 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   16 / 0.345. Over seven cases (mouse and remote, typical and rough, seeds 0 and 1) tau 1e-4 gives 54 ripple faces
   against 49, swinging either way per case (rough mouse seed 1: 11 -> 1 at 0.310 -> 0.386 mm; rough remote seed 1:
   10 -> 19 at 47 -> 95 s), and kinks 38 faces of the typical mouse at seed 1. Not landed.
-  What would address (a): move the footpoints each round (squared-distance minimisation, Wang, Pottmann and Liu
-  2006) instead of a fixed tangential slack, and keep a new knot within a spacing ratio of its neighbours; 1.1 : 1
-  already ripples a circle 8-13%, so the plane loop would go where its neighbours do not need it. Cost: a footpoint
-  solve per round, and at today's quad counts the mid-span and tau runs above lost 0.01-0.14 mm to form, so the cage
-  would grow. (c) needs the corner's curvature carried by its own knot pair or a face break at its tangent line:
-  more faces.
+  Built for (a), 2026-12-13, on main after crisp-lines (mouse and remote, typical and rough, seeds 0 and 1, and the
+  four bottles; base 69 ripple faces, 2.853 mm summed to form, 492 faces, 492 s; mouse and remote alone 69, 2.039 mm):
+  (1) Footpoints moved each round (squared-distance minimisation, Wang, Pottmann and Liu 2006) in `fairfit._Round`:
+  each mesh sample's row the blend at its closest point on the fine limit mesh, each pair's quadratic the squared
+  distance's model (the normal whole, each principal direction d k / (1 + d k) where that is positive), the sample's
+  distance read to the limit surface through each corner's osculating paraboloid (read to the flat fine triangles it
+  carries their sag, 0.4 mm at the remote's 8 mm round). Mouse and remote: 56 ripple faces for 69, but the rough
+  ones lose 0.15-0.36 mm (remote rough 0.313 -> 0.577, seed 1 0.392 -> 0.669; rough mouse seed 1 0.309 -> 0.468):
+  with the points free to slide, the mirror cross-validation's weight swings both ways (remote rough 1e1.5 -> 1e0.2,
+  rough mouse seed 1 1e2.0 -> 1e5.5). The speed at the plane evens only partly (the typical mouse's least 0.12 ->
+  0.37 of the mean): the lumps' own offsets make d k about 0.01, a hundred times the slack a circle needs to even
+  out. The box-route bottles: 0 -> 2 ripple faces each, the rough one 0.273 -> 1.852 mm, 59 -> 951 s and 55 ->
+  524 s (a footpoint search for every sample of every image, each round). All twelve: 60 ripple faces for 69.
+  (2) Knot spacing in `sparsecage._refine`: neither new span shorter than half the other or the span beside it
+  (2 : 1, the least jump a split makes: the midpoint of an even layout), the midpoint where no split keeps that.
+  Mouse and remote: 62 for 69 and 1.937 mm for 2.039, 10 faces more, but the mouse loses mm in three of four (typical
+  0.138 -> 0.149, rough 0.325 -> 0.383, typical seed 1 0.173 -> 0.230: the search stops at fewer loops) and the
+  typical remote goes 10 -> 16 ripple faces; the typical bottle 0 -> 12 (20 -> 42 faces, 0.173 -> 0.202 mm), the
+  rough bottle 0.273 -> 0.380 mm. All twelve: 74 ripple faces for 69. Leaving out a span no split keeps at 2 : 1: 77
+  on mouse and remote.
+  Both together: 57 on mouse and remote, 2.608 mm. A tangential-only spacing term on the cage at the data's trace
+  (Wang, Pottmann and Liu's parametric smoothing without its pull across the surface) loses the shape: 0.9-1.8 mm,
+  the shape gate fails three.
+  Not landed: each lowers the count on some forms by losing mm on others. (c) does not fall out of either: the
+  remote's end faces fail in every run. What is left: a weight rule that holds when the footpoints slide (the
+  held-out half no longer pins the parametrisation), or a search that counts a knot's spacing ripple against the
+  form error it buys. (c) needs the corner's curvature carried by its own knot pair or a face break at its tangent
+  line: more faces.
   Separately: families fits each remote end as a cone (apex y = -+16 mm, half-angle about 70 degrees); with plane
   targets only, the rough remote comes 0.313 -> 0.267 mm from its form at the same ripple count (typical unchanged,
   0.201). Not changed here.
