@@ -822,30 +822,82 @@ def test_a_fit_that_cannot_hold_its_caps_says_so():
     assert info["capMiss"] > 0.1 and "past their cap" in info["why"] and "finest span, 20.000" in info["why"], info
 
 
-def test_a_lip_turned_under_is_held_by_knots_where_it_bends():
-    """An 800 x 600 mm sheet whose last 25 mm across one long edge turns under through 90 deg, its vertices 30 mm
-    along and 60 mm across (5 across the lip): its uniform span stops at the floor its vertices set, 58 mm, where the
-    lip's edge misses its cap; knots halved where it misses, on the axis it bends along there, hold it."""
+def _lip(noise=None):
+    """An 800 x 600 mm sheet, crowned (R 2000), whose last 25 mm across one long edge turns under through 90 deg; its
+    vertices 30 mm along and 60 mm across (5 across the lip), `noise` added (27 * 17, 3): the piece, charted."""
     import numpy as np
 
     from loadpath import panels as pn
-    from loadpath.resurface import shape_limit
-    tol, Rl = 0.05, 25.0 / (np.pi / 2)
+    Rl = 25.0 / (np.pi / 2)
     S, T = np.arange(0.0, 801.0, 30.0), np.r_[np.arange(0.0, 541.0, 60.0), 560.0, np.arange(575.0, 601.0, 5.0)]
     s, t = np.meshgrid(S, T, indexing="ij")
     phi = np.clip(t - 575.0, 0, None) / Rl
     V = np.column_stack([s.ravel(), np.where(t > 575.0, 575.0 + Rl * np.sin(phi), t).ravel(),
                          (-(s - 400.0) ** 2 / 4000.0 - np.where(t > 575.0, Rl * (1 - np.cos(phi)), 0.0)).ravel()])
+    if noise is not None:
+        V = V + noise
     m = len(T)
     a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
     F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
     p = pn.Piece("lip", V, F, kind="panel")
     p.area = float(p.mesh().area)
     p.extra["uv"], _ = pn.chart_or_why(p)
+    return p
+
+
+def test_a_lip_turned_under_is_held_by_knots_where_it_bends():
+    """The lip (`_lip`): its uniform span stops at the floor its vertices set, 58 mm, where the lip's edge misses its
+    cap; knots halved where it misses, on the axis it bends along there, hold it."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    tol = 0.05
+    p = _lip()
     _, _, fit, info = pn._alone_span(p, tol)
     miss = _edge_miss(p, fit, p.extra["uv"], pn.shut_lines([p], seam=tol)[0][0])
     assert sum(info.get("knots", [0])) > 0 and info.get("finest", info["span"]) < info["span"] / 2 and info["capMiss"] == 0 and "why" not in info, info
     assert np.percentile(miss, 99) <= shape_limit() * tol, np.percentile(miss, 99)
+
+
+def test_knots_added_where_caps_miss_leave_the_fairness_where_it_was():
+    """The lip turned under (above) with 1 mm of noise against a 0.01 mm tolerance: its caps are out of reach, knots
+    are added to the floor its vertices set and the fairness stays at its floor. Read again over the refined knots,
+    the energy's scale fell with its trace and the surface ran 450-520 mm off a sheet 56 mm deep (a real car's
+    panel, 20 m); kept, it lies within the sheet's depth over its chart."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    p = _lip(np.random.default_rng(0).normal(0.0, 1.0, (27 * 17, 3)))
+    _, _, fit, info = pn._alone_span(p, 0.01)
+    uv = p.extra["uv"]
+    lo, hi = uv.min(0), uv.max(0)
+    G = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 120), np.linspace(lo[1], hi[1], 120), indexing="ij"), -1)
+    z = fit.eval(fit.t(G.reshape(-1, 2)))[:, 2]
+    depth = float(np.ptp(p.V[:, 2]))
+    assert sum(info.get("knots", [0])) > 0 and "why" in info, info
+    assert z.max() - p.V[:, 2].max() < depth and p.V[:, 2].min() - z.min() < depth, (z.min(), z.max(), depth)
+
+
+def test_a_hole_whose_edge_touches_itself_is_one_loop_round_it():
+    """A 250 x 300 mm opening cut from a 30 x 60 mm grid by its triangles' centres leaves two triangles' corners on
+    its edge (four boundary edges at a vertex): each loop steps along the mesh's own boundary edges, every one of them
+    once, where igl's walk closed the opening's loop 361 mm across it."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    S, T = np.arange(0.0, 801.0, 30.0), np.arange(0.0, 601.0, 60.0)
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    P = np.stack(np.meshgrid(S, T, indexing="ij"), -1).reshape(-1, 2)
+    c = P[F].mean(1)
+    F = F[~((c[:, 0] > 100.0) & (c[:, 0] < 350.0) & (c[:, 1] > 150.0) & (c[:, 1] < 450.0))]
+    E, n = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    rim = {tuple(e) for e in E[n == 1].tolist()}
+    assert (np.bincount(E[n == 1].ravel()) == 4).sum() == 2
+    steps = [tuple(sorted((int(u), int(w)))) for L in pn._boundary_loops(F) for u, w in zip(L, np.roll(L, -1))]
+    assert len(steps) == len(rim) and set(steps) == rim
 
 
 def test_a_lifted_point_lies_on_its_circle_to_its_own_estimate():

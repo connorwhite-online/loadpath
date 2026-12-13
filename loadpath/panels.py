@@ -1064,6 +1064,53 @@ def _unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
+def _boundary_loops(F):
+    """A sheet's boundary loops (vertex ids, along its triangles' winding,
+    each from its lowest id and in that order, as igl's boundary_loop_all
+    gives them: with a ring's two loops the other way round, an oval and
+    its ring came out on two theme surfaces, not one),
+    walked through its triangles: from each boundary edge on to the next
+    round its end vertex through the triangles on that side. Where the
+    boundary touches itself at a vertex (one triangle's corner on a hole:
+    four boundary edges there), each side stays its own loop; igl's walk
+    took the wrong one there and closed a hole's loop across it, 362 mm on
+    a 250 x 300 mm opening cut from a grid, and on a real car's rim merged
+    and dropped three of its ten bolt holes. None where its triangles are
+    not wound one way (a boundary edge shared, or a vertex's triangles not
+    closing round it)."""
+    F = np.asarray(F, np.int64)
+    nf = len(F)
+    he = np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+    nxt = (np.arange(3 * nf) + nf) % (3 * nf)        # the half-edge leaving this one's end in its own triangle
+    row = {(int(a), int(b)): k for k, (a, b) in enumerate(he.tolist())}
+    twin = np.array([row.get((int(b), int(a)), -1) for a, b in he.tolist()])
+    bnd = np.nonzero(twin < 0)[0]
+    succ = {}
+    for h in bnd.tolist():
+        c = int(nxt[h])
+        for _ in range(nf):
+            if twin[c] < 0:
+                break
+            c = int(nxt[twin[c]])
+        else:
+            return None
+        succ[h] = c
+    if len(set(succ.values())) != len(succ) or len(row) != len(he):
+        return None
+    loops, seen = [], set()
+    for h in bnd.tolist():
+        if h in seen:
+            continue
+        L = []
+        while h not in seen:
+            seen.add(h)
+            L.append(int(he[h, 1]))
+            h = succ[h]
+        k = int(np.argmin(L))
+        loops.append(np.array(L[k:] + L[:k], np.int64))
+    return sorted(loops, key=lambda L: int(L[0]))
+
+
 def _boundary(p):
     """Boundary loops of a panel: [{"v": vertex ids, "x": points, "t":
     tangents, "n": normals}]. A tangent is the chord between the loop's
@@ -1081,7 +1128,8 @@ def _boundary(p):
     edge = float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1)))
     tree = cKDTree(p.V)
     out = []
-    for L in igl.boundary_loop_all(np.asarray(p.F, np.int64)):
+    walked = _boundary_loops(p.F)
+    for L in (igl.boundary_loop_all(np.asarray(p.F, np.int64)) if walked is None else walked):
         L = np.asarray(L, np.int64)
         if len(L) < 3:
             continue
@@ -1479,7 +1527,11 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     over trace of the energy): four decades above the 1e-10 ridge
     surfacing._solve_sparse adds, so the thin plate, not the ridge, sets
     the poles where no data is (with 1e-9 the margin's poles ran to 30 m on
-    a door). Where no point reaches (a pole whose support holds none: 69% of
+    a door). That scale is read on the uniform knots and kept when knots
+    are added (`_refine`): the energy is the sheet's, an integral no knot
+    changes, but its trace is not (20 times on four halvings of one
+    interval of 25), and read again, the weight fell with it everywhere
+    and a real car's panel ran 20 m off its loop. Where no point reaches (a pole whose support holds none: 69% of
     a wrapped 4 m piece's poles, its chart a ring in its box) the thin plate
     carries the surface's slope on, and those poles ran 384-491 mm outside
     the points' box (100-169 mm after); they are set to the net's membrane
@@ -1535,14 +1587,14 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     span = float(span0)
     short = False
 
-    def setup(nu, nv, knots, t, X, own, weight, cap, capped):
+    def setup(nu, nv, knots, t, X, own, weight, cap, capped, lam=None):
         R = _rows(nu, nv, knots, t)
         Ro, Rc = R[np.nonzero(own)[0]], None if capped is None else R[capped]
         E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]),
                     knots=knots or (None, None))
         Rw = sparse.diags(np.sqrt(weight)) @ R
         Xw = X * np.sqrt(weight)[:, None]
-        lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300))
+        lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300)) if lam is None else lam
 
         def solve(lg):
             t0 = time.time()
@@ -1592,7 +1644,7 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
                 break
             knots, inserted = nxt, [inserted[0] + more[0], inserted[1] + more[1]]
             nu, nv = len(knots[0]) - 4, len(knots[1]) - 4
-            R, lam0, solve = setup(nu, nv, knots, t, X, own, weight, cap, capped)
+            R, _, solve = setup(nu, nv, knots, t, X, own, weight, cap, capped, lam0)
             C, rms, over = solve(-6.0)
         if not any(inserted):
             knots = None
