@@ -14,7 +14,7 @@ arches' cylinders, each moved half a gap off the line it shares with its
 neighbour measured along the surface, so two panels' edges run `gap` mm
 apart however obliquely the cut meets the theme.
 
-Pieces (`PANELS`, `GLASS`; tyres and mirrors are closed solids): hood,
+Pieces (`PANELS`, `GLASS`; three tyres and the mirrors are closed solids): hood,
 roof, trunk lid, front and rear bumper, and per side the fender, front door,
 rear door and rear quarter (13 panels); windshield, backlight and the two
 side windows (glass, a transparent material in the GLB); four tyres, two
@@ -24,7 +24,9 @@ edges only, one of them louvres standing on a slotted plate, as a real
 car's vent crashed the panel path). And what a real car's export read as
 panels: per wheel a spoked rim (`rim`) and a caliper behind it (`caliper`),
 a badge on the trunk lid (`badge`) and a node of `TRIM_BITS` 5-20 mm trim
-bits lying on the skin (`trim_bits`), each an open sheet seen from outside.
+bits lying on the skin (`trim_bits`), each an open sheet seen from outside;
+and the front left tyre as one open sheet whose tread and lettering lay
+it on itself at no turn (`tyre`).
 And what a real car's body lost to the rules that read those: a rear wing,
 a panel 100 mm over the trunk lid (`wing`), and a hood whose tessellation
 folds at two points (`_pleated`), so LSCM turns 5 of its triangles over.
@@ -56,6 +58,9 @@ Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
 WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
 RIM_R, RIM_HUB, RIM_INSET, RIM_LIP, SPOKES = 228.0, 60.0, 20.0, 40.0, 5    # the tyre's bead seat; the rim's face inset, its lip
 TRIM_LIFT, TRIM_BITS = 1.5, 30                              # trim bits on the skin: height off it, how many
+LETTER_H, GROOVE = 2.0, 8.0                                   # the open tyre's raised lettering, its tread's depth, mm
+PITCHES = (2, 3, 4)                                           # its tread's pitch lengths, sectors of 96, in a random sequence
+WORDS = ((10.0, 25.0), (55.0, 15.0), (95.0, 30.0), (170.0, 20.0), (230.0, 35.0), (300.0, 10.0))   # its words: (from, arc), deg
 WING_X, WING_CHORD, WING_SPAN, WING_LIFT = -1755.0, 160.0, 1100.0, 100.0   # a rear wing over the trunk lid
 PLEATS = ((1500.0, -250.0), (1200.0, -350.0))                # where the hood's tessellation folds (plan x, y)
 GAP = 4.0
@@ -239,11 +244,14 @@ def pieces(pitch=20.0, gap=GAP):
         out[name] = (V, F, "glass" if name in GLASS else "panel")
     for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
         c = np.array([sx * WHEEL_X, sy * (0.5 * WIDTH - 0.5 * WHEEL_W - 20.0), WHEEL_Z])
-        w = trimesh.creation.annulus(r_min=RIM_R, r_max=WHEEL_R, height=WHEEL_W, sections=48)
-        w.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
-        w.apply_translation(c)
         at = f"{'front' if sx > 0 else 'rear'}_{'left' if sy > 0 else 'right'}"
-        out[f"tyre_{at}"] = (np.asarray(w.vertices), np.asarray(w.faces), "part")
+        if (sx, sy) == (1, 1):
+            out[f"tyre_{at}"] = (*tyre(c, sy), "tyre")
+        else:
+            w = trimesh.creation.annulus(r_min=RIM_R, r_max=WHEEL_R, height=WHEEL_W, sections=48)
+            w.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+            w.apply_translation(c)
+            out[f"tyre_{at}"] = (np.asarray(w.vertices), np.asarray(w.faces), "part")
         out[f"rim_{at}"] = (*rim(c, sy), "rim")
         out[f"caliper_{at}"] = (*caliper(c, sy, sx), "caliper")
     for sy in (1, -1):
@@ -338,6 +346,43 @@ def rim(c, sy):
             jn = (j + 1) % sectors
             G += [[p0[j], p1[jn], p1[j]], [p0[j], p0[jn], p1[jn]]]
     return np.vstack([V, lip]), np.vstack([F, np.array(G, np.int64)])
+
+
+def tyre(c, sy):
+    """A tyre as a game export often models it: one open sheet, its
+    outboard wall from the bead seat out and its tread, no inboard wall,
+    with lettering standing `LETTER_H` mm off the wall, 250-290 mm out,
+    in `WORDS` at irregular places round it, and transverse grooves
+    `GROOVE` mm deep at a pitch sequence of `PITCHES` (as a tread spreads
+    its noise), so no turn lays it on itself (a real car's tyre read as a
+    panel, then as attached to its rim)."""
+    sectors, a = 96, 0.5 * WHEEL_W
+    rings = [RIM_R, 250.0, 270.0, 290.0, 310.0, WHEEL_R]
+    V, F = _polar(c, sy, rings, sectors, a)
+    t = 2.0 * np.pi * np.arange(sectors) / sectors
+    deg = np.degrees(t)
+    word = np.zeros(sectors, bool)
+    for a0, arc in WORDS:
+        word |= (deg - a0) % 360.0 <= arc
+    for ring in (1, 2, 3):
+        V[ring * sectors + np.nonzero(word)[0], 1] += sy * LETTER_H
+    rng, j, groove = np.random.default_rng(11), 0, np.zeros(sectors, bool)
+    while j < sectors:
+        groove[j] = True
+        j += int(rng.choice(PITCHES))
+    r = WHEEL_R - GROOVE * groove
+    steps = 6
+    tread = np.vstack([np.column_stack([c[0] + r * np.cos(t), np.full(sectors, c[1] + sy * (a - WHEEL_W * k / steps)),
+                                        c[2] + r * np.sin(t)]) for k in range(1, steps + 1)])
+    base = (len(rings) - 1) * sectors + np.arange(sectors)
+    G = []
+    for k in range(steps):
+        p0 = base if k == 0 else len(V) + (k - 1) * sectors + np.arange(sectors)
+        p1 = len(V) + k * sectors + np.arange(sectors)
+        for j in range(sectors):
+            jn = (j + 1) % sectors
+            G += [[p0[j], p1[jn], p1[j]], [p0[j], p0[jn], p1[jn]]]
+    return np.vstack([V, tread]), np.vstack([F, np.array(G, np.int64)])
 
 
 def caliper(c, sy, sx):
@@ -495,6 +540,7 @@ def write_glb(path, pitch=20.0, gap=GAP):
     mats = {"panel": PBRMaterial(name="paint", baseColorFactor=[200, 40, 40, 255], metallicFactor=0.3),
             "glass": PBRMaterial(name="glass", baseColorFactor=[40, 60, 80, 90], alphaMode="BLEND"),
             "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255]),
+            "tyre": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255]),
             "trim": PBRMaterial(name="black plastic", baseColorFactor=[20, 20, 20, 255]),
             "rim": PBRMaterial(name="alloy", baseColorFactor=[180, 182, 186, 255], metallicFactor=0.9),
             "caliper": PBRMaterial(name="caliper", baseColorFactor=[200, 30, 20, 255]),

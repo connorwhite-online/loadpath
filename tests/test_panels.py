@@ -42,7 +42,7 @@ def test_pieces_are_told_apart_and_the_shut_lines_found():
     assert sorted(n for n, k in kind.items() if k == "panel") == sorted(want)
     assert sorted(n for n, k in kind.items() if k == "glass") == sorted(pc.GLASS)
     assert sorted(n for n, k in kind.items() if k == "closed") == sorted(
-        [f"tyre_{a}" for a in ("front_left", "front_right", "rear_left", "rear_right")] + ["mirror_left", "mirror_right"])
+        [f"tyre_{a}" for a in ("front_right", "rear_left", "rear_right")] + ["mirror_left", "mirror_right"])
     # the vent's node is three sheets joined at edges only: the plate with its louvres, the corner fin, the cover
     vent = next(p for p in pieces if p.name == "hood_vent.0")
     assert vent.kind == "nonmanifold" and "28 edges on three or more faces" in vent.extra["why"], vent.extra
@@ -57,19 +57,30 @@ def test_pieces_are_told_apart_and_the_shut_lines_found():
         assert by[n].exposure >= 0.5 and not any(pn.sheet_defects(by[n].F).values()), n
     assert all(kind[n] == "turned" and by[n].extra["turn"]["order"] == pc.SPOKES for n in rims), [by[n].extra for n in rims]
     assert all(kind[n] == "wheel" and "tyre_" in by[n].extra["why"] for n in calipers), [by[n].extra for n in calipers]
+    # an open tyre whose tread (pitch sequenced) and lettering lay it on itself at no turn: it goes round its rim's
+    # axis, and its cylinder holds the caliper as a closed tyre's does
+    tyre = by["tyre_front_left"]
+    assert tyre.exposure >= 0.5 and not any(pn.sheet_defects(tyre.F).values())
+    assert pn.turned(tyre.V, tyre.F, 0.1) is None
+    assert kind["tyre_front_left"] == "wheel" and "round the axis rim_front_left" in tyre.extra["why"], tyre.extra
     assert all(kind[n] == "attached" for n in on_skin), {n: kind[n] for n in on_skin if kind[n] != "attached"}
     assert "on trunk" in by["badge"].extra["why"] and "on hood" in by["hood_vent.2"].extra["why"]
     panels = [p for p in pieces if p.kind == "panel"]
     # what took a real car's body for parts: the wing lies over the larger lid, inside its outline, nearer than its
-    # own chord (the old bound); the car's own widest gap is the bound now
+    # own chord (the old bound); the car's shut-line gap is the bound now
     gap = pn.gap_width(panels, seam=0.1)
-    assert pc.GAP <= gap < 2.0 * pc.GAP, gap
+    assert abs(gap - pc.GAP) < 0.05 * pc.GAP, gap
     over, _ = pn._over(pieces, [by["wing"]], pc.WING_CHORD)
     assert over["wing"].mean() > 0.5
     # and the hood's tessellation folds at two points: LSCM turns a few triangles over, which are laid flat
     assert 3 <= by["hood"].extra.get("relaxed", 0) <= 5, by["hood"].extra.get("relaxed")
     sk = pn.skin(pieces)
     assert sk["pass"] and sk["share"] > 0.9, sk
+    assert not any(x["name"].startswith(("rim_", "tyre_", "caliper_")) for x in sk["lost"]), sk["lost"]
+    # a rim that is not one sheet (a real car's) is still a wheel's part, out of the skin's share
+    pn.demote(by["rim_rear_left"], "nonmanifold", "not one sheet: 1 edge on three or more faces")
+    pn.mounted(pieces, 0.1)
+    assert by["rim_rear_left"].kind == "turned" and "not one sheet" in by["rim_rear_left"].extra["why"]
     _, widths = pn.shut_lines(panels, seam=0.1)
     # hood | fender x2 | bumper; trunk | quarter x2 | bumper; fender | bumper, fender | front door,
     # front | rear door, rear door | quarter, quarter | rear bumper, each side: each a gap wide (point to
@@ -104,7 +115,7 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
         seam = [x for x in rep["shutLines"] if x["seam"]]          # the roof's two pieces: one surface across the seam
         assert len(seam) == 1 and seam[0]["sameSurface"], seam
         kinds = [p["kind"] for p in rep["parts"]]
-        assert {k: kinds.count(k) for k in set(kinds)} == dict(closed=6, glass=4, nonmanifold=1, turned=4, wheel=4,
+        assert {k: kinds.count(k) for k in set(kinds)} == dict(closed=5, glass=4, nonmanifold=1, turned=4, wheel=5,
                                                               attached=2 + pc.TRIM_BITS), kinds
         assert "why" in next(p for p in rep["parts"] if p["kind"] == "nonmanifold")
         for k in ("step", "zebra", "partsFile"):
@@ -193,14 +204,67 @@ def test_a_few_folded_triangles_are_laid_flat_not_the_panel_dropped():
     sliver = np.vstack([V, V[[0]]])                     # a triangle on two coincident vertices and a third: no area
     Fs = np.vstack([F, [[0, 1, len(V)]]])
     assert not pn._folded(np.vstack([uv, uv[[0]]]), Fs, sliver)[-1]
-    real = pn._unfold
-    pn._unfold = lambda *a: None
+
+
+
+def _hem(hole=True):
+    """A 9 x 7 grid sheet, curved, its edge folded back over it at four vertices (a hem, as a body piece's
+    return can be): LSCM turns triangles over that charting again around them does not lay flat. With a
+    hole: a disk with a hole, as the real piece had two."""
+    import numpy as np
+    n, m = 9, 7
+    a, b = np.meshgrid(np.arange(n) * 10.0, np.arange(m) * 10.0, indexing="ij")
+    V = np.column_stack([a.ravel(), b.ravel(), np.zeros(n * m)])
+    cells = [(i, j) for i in range(n - 1) for j in range(m - 1) if not (hole and (i, j) == (4, 4))]
+    F = np.array([q for i, j in cells for q in ([m * i + j, m * i + j + m, m * i + j + m + 1],
+                                                [m * i + j, m * i + j + m + 1, m * i + j + 1])])
+    for i in (2, 3, 4, 5):
+        V[i * m, :2] += 1.5 * (V[i * m + 2, :2] - V[i * m, :2])
+    V[:, 2] = 0.002 * V[:, 0] ** 2
+    return V, F
+
+
+def test_a_sheet_relaxing_cannot_lay_flat_gets_a_chart_that_cannot_fold():
+    """A real car's largest body piece (3.55 m2, a disk with two holes) was dropped for 7 triangles its LSCM chart
+    turned over that relaxing could not lay flat: it is charted by an embedding that cannot fold (Tutte on a
+    convex boundary, holes filled) and SLIM, and the folded triangles' vertices are left out of the fits. Only
+    when that too fails is the sheet passed through."""
+    import igl
+
+    from loadpath import panels as pn
+    V, F = _hem()
+    assert len(igl.boundary_loop_all(F)) == 2
+    uv0 = pn._chart(V, F, relax=False)
+    assert pn._turned(uv0, F, V) >= 1 and pn._unfold(V, F, uv0) is None
+    p = pn.Piece("hem", V, F)
+    uv, why = pn.chart_or_why(p)
+    assert why is None and pn._turned(uv, F, V) == 0 and p.extra["embedded"], why
+    assert p.extra["made"].sum() == len(set(F[pn._folded(uv0, F, V)].ravel()))
+    assert pn._dirichlet(V, F, uv) < pn._dirichlet(V, F, pn._embed(V, F, rounds=0))   # SLIM lowers Tutte's distortion
+    real = pn._embed
+    pn._embed = lambda *a, **k: None
     try:
-        q = pn.Piece("pleated", V, F)
-        uv, why = pn.chart_or_why(q)
+        uv, why = pn.chart_or_why(pn.Piece("hem", V, F))
     finally:
-        pn._unfold = real
-    assert uv is None and "does not lay them flat" in why, why
+        pn._embed = real
+    assert uv is None and "neither relaxing them nor a chart that cannot fold" in why, why
+
+
+def test_the_gap_is_the_car_s_not_its_widest_pairing():
+    """A real car's attach bound read 323.6 mm: the top of the narrow class of its gap widths, which ran on through
+    pairings that are not shut lines. The bound is their median, which such pairings, and a few near-seam ones,
+    move only while they are under half of them."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    real = pn._gap_candidates
+    w = np.r_[np.random.default_rng(0).normal(4.0, 0.3, 1000), np.geomspace(5.0, 323.6, 300), [0.15, 0.2]]
+    pn._gap_candidates = lambda panels, seam=0.0: ([], w)
+    try:
+        assert abs(pn.gap_width([]) - 4.0) < 0.3
+        assert pn._natural_break(w) > 4.0                     # the near-seam pairs do not cut the gaps off
+    finally:
+        pn._gap_candidates = real
 
 
 def test_a_run_that_takes_the_body_for_parts_fails():
