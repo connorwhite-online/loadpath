@@ -46,11 +46,16 @@ to reduce curvature variation. Coordinates in the viewing plane stay linear.
 If that fit misses the tolerance or ripples, a second solver smooths quintic
 splines inside a height band (`fit.method = band`). It penalizes excursions
 outside the band and estimates how much tolerance to reserve for interpolation
-from the fitting grid's second differences. Both paths leave the 48 × 48
-cell centres out of the fit, then use them to check the reopened STEP.
+from the fitting grid's second differences. Both paths check the reopened STEP on 7,008 withheld rays.
+The 48 × 48 cell centres and the two sets of 49 × 48 edge midpoints
+are tested separately. Each group must meet the p99 limit, so a problem
+along a row cannot disappear among the other samples. `validation.p99`
+is the largest group p99. `validation.groups` reports the individual
+results. RMS and maximum error cover all withheld rays.
 A missed ray is an input error. A ray through a gap can hit another part.
-Inspect `validation.max` and `validation.maxAt` (source XYZ in mm) too.
-Small features can fall between both sets of rays.
+Inspect `validation.max`, `validation.maxAt` (source XYZ in mm) and the
+corresponding `validation.stepPoint`. Features narrower than half the
+fitting spacing can still fall between rays.
 
 The default output is one face. To make four joined faces, place two seams
 at fixed coordinates in the scaled source frame. Each seam runs the full
@@ -68,7 +73,7 @@ After STEP import, every internal edge must be present and graded, even
 if it bends enough to look like a deliberate crease. The outside rim stays
 open. Use `resurface` for a closed body.
 
-Exit 0 requires both p99 checks and Class A at grids 12 and 36, including
+Exit 0 requires the fit and all three validation p99 checks and Class A at grids 12 and 36, including
 the whole-panel check for joined faces. Exit 1 keeps a failed candidate for
 inspection. Exit 2 reports an input or export error.
 
@@ -78,8 +83,8 @@ The benchmark reads all 652,660 triangles including the ground plane.
 It writes STEP files, JSON timings and paired zebra views (flat triangle
 normals on the left, analytic STEP normals on the right). Each timing is
 the median of three warm runs on a four-CPU Linux container, from loading
-the GLB through STEP readback and grading, excluding renders. Errors are
-on the 2,304 withheld samples, with a 0.5 mm p99 limit.
+the GLB through STEP readback and grading, excluding renders. These original timings and errors used only the 2,304 cell centres
+with a 0.5 mm p99 limit, before the midpoint checks were added.
 
 | +Y window in mm (X, Z) | poles | RMS mm | p99 mm | max mm | worst comb extrema | seconds | result |
 |---|---:|---:|---:|---:|---:|---:|---|

@@ -5,7 +5,7 @@ hit wins even when there is another sheet immediately behind it. Check
 the STEP on staggered rays, independently of the fit and curvature comb.
 Optional joins are knots of one C3 fit. Check the uncut comb as well so
 a ripple cannot disappear by straddling a seam. Checked on overlapping
-sheets and the Carrera roof and hood (RESURFACE.md).
+sheets, narrow trim and the Carrera roof and hood (RESURFACE.md).
 """
 import os
 import time
@@ -142,14 +142,29 @@ class _PanelMap:
         if len(self.faces) != (len(lines[0])-1)*(len(lines[1])-1):
             raise RuntimeError("missing STEP panel face")
 
-    def deviation(self, xy, heights, tolerance):
+    def deviation(self, xy, heights, tolerance, groups=None):
         """Compare corresponding positions after STEP import, including lateral drift."""
         points = self.evaluate(xy)[0]
         source = np.column_stack((xy, heights)) @ self.frame
         error = np.linalg.norm(points - source, axis=1)
-        p99 = float(np.percentile(error, 99))
-        return {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))), "p99": p99,
-                "max": float(error.max()), "maxAt": source[np.argmax(error)].tolist(), "pass": p99 <= tolerance}
+        worst = int(np.argmax(error))
+        report = {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))),
+                  "p99": float(np.percentile(error, 99)), "max": float(error[worst]),
+                  "maxAt": source[worst].tolist(), "stepPoint": points[worst].tolist()}
+        if groups is not None:
+            # Keep the centre check independent. Pooling all samples can
+            # hide a local failure in the tail of one sampling pattern.
+            checks = {}
+            start = 0
+            for name, group in groups.items():
+                section = error[start:start + len(group)]
+                p99 = float(np.percentile(section, 99))
+                checks[name] = {"samples": len(group), "p99": p99, "pass": p99 <= tolerance}
+                start += len(group)
+            report["groups"] = checks
+            report["p99"] = max(c["p99"] for c in checks.values())
+        report["pass"] = report["p99"] <= tolerance
+        return report
 
     def evaluate(self, xy):
         """Points and normals in the source frame from positions in the view plane."""
@@ -196,7 +211,11 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     mesh = _visible_mesh(source, scale, frame, x, y)
     loaded = time.perf_counter()
     train = _grid(x, y)
-    test = _grid((x[:-1] + x[1:])/2, (y[:-1] + y[1:])/2)
+    # Complete the half-step lattice. Centres alone can miss a feature
+    # aligned with a fitting row but lying between two columns.
+    xm, ym = (x[:-1] + x[1:])/2, (y[:-1] + y[1:])/2
+    groups = {"centres": _grid(xm, ym), "uMidpoints": _grid(xm, y), "vMidpoints": _grid(x, ym)}
+    test = np.vstack(list(groups.values()))
     h = _heights(mesh, np.vstack((train, test)))
     sampled = time.perf_counter()
     z = h[:len(train)].reshape(grid, grid)
@@ -224,7 +243,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
         raise RuntimeError("panel STEP failed validation on readback")
     back = saved["readBackShape"]
     quality = _grade(back, lines)
-    check = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance)
+    check = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance, groups)
     times = np.diff([start, loaded, sampled, fitted, time.perf_counter()])
     report = dict(ok=bool(fit["pass"] and check["pass"] and quality["pass"]), view=view,
                   window=list(window), scale=scale, grid=grid, tolerance=tolerance, fit=fit,

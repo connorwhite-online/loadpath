@@ -146,6 +146,28 @@ def test_panel_step_checks_between_fit_rays():
     assert not r["ok"] and not r["validation"]["pass"] and abs(r["validation"]["p99"] - .5) < 1e-6
 
 
+def test_panel_midpoints_locate_trim_missed_by_centres():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import panel_step
+
+    base = trimesh.creation.box([12, 1, 12])
+    # Three pads lie between fitting rows, centred on a column. The +Y
+    # view swaps the surface axes. Report the worst hit back in XYZ.
+    pads = [trimesh.creation.box([.2, .5, .2]).apply_translation([2., .75, z]) for z in (.5, 1.5, 2.5)]
+    with TemporaryDirectory() as folder:
+        r = panel_step(trimesh.util.concatenate([base, *pads]), Path(folder) / "panel.step",
+                       view="+y", window=(-5, 5, -5, 5), grid=11, tolerance=.1)
+    v = r["validation"]
+    assert r["fit"]["pass"] and v["groups"]["centres"]["pass"] and v["groups"]["vMidpoints"]["pass"]
+    assert not r["ok"] and not v["groups"]["uMidpoints"]["pass"]
+    assert v["samples"] == 21**2 - 11**2 and abs(v["p99"] - .5) < 1e-6
+    assert v["maxAt"][2] in (.5, 1.5, 2.5)
+    np.testing.assert_allclose(v["maxAt"][:2], [2., 1.], atol=1e-6)
+    np.testing.assert_allclose(v["stepPoint"], [2., .5, v["maxAt"][2]], atol=1e-6)
+
+
 def test_panel_fit_anisotropic_crown_and_unresolved_ripple():
     from loadpath.panelfit import fit_panel
 
