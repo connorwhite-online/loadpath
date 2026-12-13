@@ -829,25 +829,27 @@ class Surface:
 
 
 @lru_cache(maxsize=16)
-def _panel_quadratics(samples, poles):
+def _panel_quadratics(samples, poles, degree, knots):
     """Discrete orthogonal quadratics on a uniform grid and their exact
-    cubic pole coordinates. Checked on a dense interpolating crown."""
+    B-spline pole coordinates. Checked on a dense interpolating crown."""
     t = np.linspace(-1., 1., samples)
     mean_square = np.mean(t * t)
     modes = np.stack([np.ones_like(t), t, t * t - mean_square])
-    # The coefficients of t and t² are the means of three interior
-    # knots and their pairwise products. Inverting the collocation
-    # matrix instead can amplify roundoff between sample stations.
-    k = 2 * _flat_knots(poles, 3, False) - 1
-    a, b, c = k[1:-3], k[2:-2], k[3:-1]
-    net = np.column_stack([np.ones_like(a), (a + b + c) / 3, (a*b + b*c + c*a) / 3 - mean_square])
+    # The pole coordinates for t and t² average the interior knots
+    # of each basis function and their pairwise products. This avoids
+    # inverting an ill-conditioned collocation matrix near the ends.
+    k = _flat_knots(poles, degree, False) if knots is None else np.asarray(knots)
+    window = np.lib.stride_tricks.sliding_window_view(2 * k[1:-1] - 1, degree)
+    linear = window.mean(axis=1)
+    square = (degree * linear**2 - (window**2).mean(axis=1)) / (degree - 1)
+    net = np.column_stack([np.ones_like(linear), linear, square - mean_square])
     return modes / np.sum(modes**2, axis=1, keepdims=True), net
 
 
-def _panel_base(X, nu, nv):
+def _panel_base(X, nu, nv, degree, knots):
     """Project onto the six total-degree ≤ 2 modes of a sampled panel."""
-    u, U = _panel_quadratics(len(X), nu)
-    v, V = _panel_quadratics(X.shape[1], nv)
+    u, U = _panel_quadratics(len(X), nu, degree, knots[0])
+    v, V = _panel_quadratics(X.shape[1], nv, degree, knots[1])
     C = u @ (X - X[0, 0]).transpose(2, 0, 1) @ v.T
     C[:, 1, 2] = C[:, 2, 1:] = 0.
     return (U @ C @ V.T).transpose(1, 2, 0) + X[0, 0]
@@ -869,7 +871,7 @@ def _fair_to_rms(X, Bu, Bv, u, v, up, vp, degree, energy, tolerance, lengths=Non
     if lengths is not None and degree == 3:  # fit_panel's uniform open cubic grid
         mu, nu = Bu.shape
         mv, nv = Bv.shape
-        base = _panel_base(X.reshape(mu, mv, 3), nu, nv)
+        base = _panel_base(X.reshape(mu, mv, 3), nu, nv, degree, knots)
         diff = Bu @ base.transpose(2, 0, 1) @ Bv.T - X.T.reshape(3, mu, mv)
         if np.linalg.norm(diff) <= np.sqrt(len(X)) * tolerance and (
                 max_deviation is None or np.linalg.norm(diff, axis=0).max() <= max_deviation):
@@ -981,6 +983,7 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths, knot
 
         return _rms_limit(panel_trial, tolerance, nu, nv, peak, max_deviation)
 
+    quintic_panel = lengths is not None and degree == 5
     lengths = lengths or (1., 1.)
     A, rhs = _grid_normal(Bu, Bv, residual.reshape(len(Bu), len(Bv), 3))
     E = _energy(nu, nv, degree, degree, up, vp, energy, *lengths, knots=knots).tocsc()
@@ -1001,15 +1004,20 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths, knot
         A, E = band(A), band(E)
 
     def trial(weight):
-        matrix = A + weight * E
-        delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
+        if weight == 0. and quintic_panel:
+            # The unregularized tensor system can be numerically singular
+            # even with a full-rank basis along each axis.
+            delta = apply(np.linalg.pinv(Bu), np.linalg.pinv(Bv), residual)
+        else:
+            matrix = A + weight * E
+            delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
         candidate = base + delta
         return candidate, np.linalg.norm(apply(Bu, Bv, candidate) - Y) / np.sqrt(len(Y))
 
-    return _rms_limit(trial, tolerance, nu, nv, peak, max_deviation)
+    return _rms_limit(trial, tolerance, nu, nv, peak, max_deviation, quintic_panel=quintic_panel)
 
 
-def _rms_limit(trial, tolerance, nu, nv, peak=None, max_deviation=None):
+def _rms_limit(trial, tolerance, nu, nv, peak=None, max_deviation=None, *, quintic_panel=False):
     """Bracket the largest admissible weight, keeping the feasible side."""
     from scipy.optimize import brentq
 
@@ -1017,7 +1025,8 @@ def _rms_limit(trial, tolerance, nu, nv, peak=None, max_deviation=None):
     best_weight = 0.
     best, minimum = trial(0.)
     if minimum > tolerance:
-        raise ValueError(f"best RMS {minimum:.6g} exceeds {tolerance:g} with {nu} x {nv} poles")
+        label = "minimum RMS" if quintic_panel else "best RMS"
+        raise ValueError(f"{label} {minimum:.6g} exceeds {tolerance:g} with {nu} x {nv} poles")
 
     def residual(weight):
         nonlocal best, best_weight
@@ -1035,7 +1044,7 @@ def _rms_limit(trial, tolerance, nu, nv, peak=None, max_deviation=None):
         lo, hi = hi, 16 * hi
         if hi > 1 / np.finfo(float).eps:
             raise ValueError("cannot resolve the RMS budget near the polynomial fit")
-    brentq(residual, lo, hi, xtol=np.finfo(float).tiny, rtol=1e-7)
+    brentq(residual, lo, hi, xtol=np.finfo(float).tiny, rtol=4 * np.finfo(float).eps if quintic_panel else 1e-7)
     if max_deviation is not None:
         return _limit_peak(lambda w: trial(w)[0], best_weight, best, peak, max_deviation)
     return best
@@ -1446,46 +1455,46 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
 
 
 @lru_cache(maxsize=4)
-def _quintic_blocks(ku, kv):
-    """Even and odd pole combinations for two reflection-symmetric knot vectors.
+def _quintic_blocks(mu, mv, ku, kv):
+    """Sample-orthonormal basis and jerk terms per reflection block.
 
-    Reversal preserves each derivative Gram matrix (both derivatives
-    acquire the same sign). Uniform samples have the same symmetry, so
-    even and odd modes are orthogonal in both forms. Keep all four
-    tensor blocks: no symmetry is imposed on the measured panel.
+    Reversal preserves each derivative Gram matrix on a symmetric knot
+    sequence. All even and odd combinations are retained, regardless of
+    the shape of the data. A non-symmetric axis uses one full block.
     Only the layout is cached, never the data or its physical lengths.
     """
-    def axis(knots):
-        n = len(knots) - 6
-        grams = [_gram(n, 5, False, a, a, np.asarray(knots)).toarray() for a in range(4)]
-        eye = np.eye(n)
-        for Q in ((eye + eye[::-1])[:, :(n+1)//2], (eye - eye[::-1])[:, :n//2]):
-            yield Q, [Q.T @ G @ Q for G in grams]
-
     from itertools import product
-    return [(U, V, np.kron(U, V), {(a, 3-a): np.kron(Gu[a], Gv[3-a]) for a in range(4)})
-            for (U, Gu), (V, Gv) in product(axis(ku), axis(kv))]
+    from scipy.linalg import solve_triangular
+
+    def axis(m, knots):
+        k = np.asarray(knots)
+        n = len(k) - 6
+        B = _axis_basis(k, 5, False, np.linspace(0, 1, m))
+        grams = [_gram(n, 5, False, a, a, k).toarray() for a in range(4)]
+        eye = np.eye(n)
+        groups = [eye]
+        if np.max(abs(k + k[::-1] - 1)) <= np.finfo(float).eps:
+            groups = [(eye + eye[::-1])[:, :(n+1)//2], (eye - eye[::-1])[:, :n//2]]
+        for Q in groups:
+            # B Q R^-1 has orthonormal columns. Factor each axis once
+            # so each aspect ratio needs only an ordinary eigensolve.
+            R = np.linalg.qr(B @ Q, mode="r")
+            T = solve_triangular(R.T, Q.T, lower=True).T
+            yield T, [T.T @ G @ T for G in grams]
+
+    return [(np.kron(U, V), {(a, 3-a): np.kron(Gu[a], Gv[3-a]) for a in range(4)})
+            for (U, Gu), (V, Gv) in product(axis(mu, ku), axis(mv, kv))]
 
 
 @lru_cache(maxsize=8)
-def _quintic_modes(nu, nv, gram_u, gram_v, lengths, ku, kv):
-    """Reuse the eigensystem when changing a budget on the same panel.
-    Key the sample metric, lengths and knots exactly. No point coordinates,
-    fitted poles or tolerances are stored. Each dense net is size-limited."""
-    from scipy.linalg import eigh
-
-    A = np.frombuffer(gram_u, float).reshape(nu, nu)
-    B = np.frombuffer(gram_v, float).reshape(nv, nv)
-    ku, kv = (None if k is None else np.asarray(k) for k in (ku, kv))
-    if any(k is None or np.max(abs(k + k[::-1] - 1)) > np.finfo(float).eps for k in (ku, kv)):
-        E = _energy(len(A), len(B), 5, 5, False, False, "jerk", *lengths, dense=True, knots=(ku, kv))
-        return eigh(E, np.kron(A, B))
-
+def _quintic_modes(mu, mv, lengths, ku, kv):
+    """Reuse the eigensystem for different budgets on the same panel.
+    Uniform sample counts and knots determine the sample metric. Include
+    the physical lengths, never the measured coordinates or fitted poles."""
     weights = list(_energy_terms("jerk", *lengths))
     values, modes = [], []
-    for U, V, Q, terms in _quintic_blocks(tuple(ku), tuple(kv)):
-        E = sum(c * terms[a, b] for a, b, c in weights)
-        w, M = eigh(E, np.kron(U.T @ A @ U, V.T @ B @ V))
+    for Q, terms in _quintic_blocks(mu, mv, ku, kv):
+        w, M = np.linalg.eigh(sum(c * terms[a, b] for a, b, c in weights))
         values.append(w)
         modes.append(Q @ M)
     w = np.concatenate(values)
@@ -1644,61 +1653,57 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     def axis(n, m, knots):
         t = np.linspace(0, 1, m)
         if knots is None:
-            return basis(n, degree, False, t), _greville(n, degree)
+            return basis(n, degree, False, t), _flat_knots(n, degree, False)
         key = ("panel", degree, m, knots.tobytes())
-        if key in _BASIS_CACHE:
-            return _BASIS_CACHE[key]
-        B = _axis_basis(knots, degree, False, t)
-        g = np.convolve(knots[1:-1], np.ones(degree) / degree, "valid")
-        if B.nbytes <= _BASIS_CACHE_MAX_ENTRY:
+        if key not in _BASIS_CACHE:
+            B = _axis_basis(knots, degree, False, t)
+            if B.nbytes > _BASIS_CACHE_MAX_ENTRY:
+                return B, knots
             if len(_BASIS_CACHE) > 256:
                 _BASIS_CACHE.clear()
-            _BASIS_CACHE[key] = B, g
-        return B, g
+            _BASIS_CACHE[key] = B
+        return _BASIS_CACHE[key], knots
 
-    Bu, gu = axis(nu, mu, ku)
-    Bv, gv = axis(nv, mv, kv)
-
-    # As in _fair_to_rms, avoid a dense eigenbasis for large networks.
-    if (nu * nv)**2 * X.itemsize > _BASIS_CACHE_MAX_ENTRY:
-        P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, np.linspace(0, 1, mu), np.linspace(0, 1, mv),
-                         False, False, degree, "jerk", rms_tolerance, lengths, knots=(ku, kv),
-                         max_deviation=None if project else max_deviation)
-        P = P.reshape(nu, nv, 3)
-        if project and max_deviation is not None:
-            grid = (Bu @ P.transpose(2, 0, 1) @ Bv.T).transpose(1, 2, 0)
-            if np.linalg.norm(grid - X, axis=2).max() > max_deviation:
-                P = _sparse_peaks(X, Bu, Bv, lengths, (ku, kv), rms_tolerance, max_deviation, P)
-        s = Surface(P, degree, degree, uknots=ku, vknots=kv)
-        d = np.linalg.norm(s.grid(mu, mv)[2] - X, axis=2)
-        s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
-                     maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
-        return s
-
-    # In modes orthonormal on the samples, the penalty is diagonal.
-    w, V = _quintic_modes(nu, nv, (Bu.T @ Bu).tobytes(), (Bv.T @ Bv).tobytes(), tuple(lengths),
-                          None if ku is None else tuple(ku), None if kv is None else tuple(kv))
-    # The six quadratic modes (1, u, v, uu, uv, vv) cost exactly zero.
-    w = w.copy()
-    w[:6] = 0
-    if w[6] <= 0:
-        raise ValueError("ill-conditioned panel basis")
-    # Remove the affine span before solving. A long flat panel should
-    # not lose precision to cancellation against its own width.
-    du = (X[-1] - X[0]).mean(axis=0)
-    dv = (X[:, -1] - X[:, 0]).mean(axis=0)
-    plane = (X.mean(axis=(0, 1)) + (gu[:, None, None] - 0.5) * du
-             + (gv[None, :, None] - 0.5) * dv)
+    Bu, tu = axis(nu, mu, ku)
+    Bv, tv = axis(nv, mv, kv)
 
     def grid(P):
         return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
 
-    Y = X - grid(plane)
-    rhs = np.einsum("ai,abk,bj->ijk", Bu, Y, Bv, optimize=True)
+    def result(P, d):
+        s = Surface(P, degree, degree, uknots=ku, vknots=kv)
+        s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
+                     maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
+        return s
+
+    # A quadratic has exactly zero cost, even on nonuniform networks.
+    key = tuple(tu), tuple(tv)
+    base = _panel_base(X, nu, nv, degree, key)
+    Y = X - grid(base)
+    d = np.linalg.norm(Y, axis=-1)
+    if np.mean(d**2) <= rms_tolerance**2 and (max_deviation is None or d.max() <= max_deviation):
+        return result(base, d)
+
+    # The first six modes span the quadratics (1, u, v, uu, uv, vv).
+    # Use direct regularized solves for large nets or when the largest
+    # jerk mode obscures the first nonzero eigenvalue in double precision.
+    if (nu * nv)**2 * X.itemsize <= _BASIS_CACHE_MAX_ENTRY:
+        w, V = _quintic_modes(mu, mv, tuple(lengths), *key)
+    else:
+        w = None
+    if w is None or w[6] <= len(w) * np.finfo(float).eps * w[-1]:
+        P = _rms_solve(X.reshape(-1, 3), base.reshape(-1, 3), Bu, Bv, False, False, degree,
+                       "jerk", rms_tolerance, lengths, (tu, tv),
+                       None if project else max_deviation).reshape(nu, nv, 3)
+        if project and max_deviation is not None and np.linalg.norm(grid(P) - X, axis=2).max() > max_deviation:
+            P = _sparse_peaks(X, Bu, Bv, lengths, (tu, tv), rms_tolerance, max_deviation, P)
+        return result(P, np.linalg.norm(grid(P) - X, axis=-1))
+
+    rhs = (Bu.T @ Y.transpose(2, 0, 1) @ Bv).transpose(1, 2, 0)
     coeff = V.T @ rhs.reshape(-1, 3)
 
     def evaluate(c):
-        P = (V @ c).reshape(nu, nv, 3) + plane
+        P = (V @ c).reshape(nu, nv, 3) + base
         return P, np.linalg.norm(grid(P) - X, axis=-1)
 
     least_squares, d = evaluate(coeff)
@@ -1728,9 +1733,11 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
 
     P, d = fit_at(t)
     if np.mean(d**2) > rms_tolerance**2:
-        # Back off from the root by the smallest representable changes
-        # first; a very flat residual curve may need more than one ulp.
-        step = np.spacing(t)
+        # Estimate the correction from the derivative of the squared
+        # modal residual. Recheck in Cartesian space after each step.
+        slope = 2 * (power @ (removed(t) * ratio / ((1 - t) + t * ratio)**2))
+        excess = np.sum(d**2) - mu * mv * rms_tolerance**2
+        step = max(np.spacing(t), excess / slope) if slope else np.spacing(t)
         while t > 0 and np.mean(d**2) > rms_tolerance**2:
             t = max(0., t - step)
             P, d = fit_at(t)
@@ -1750,10 +1757,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             P = _correct_panel(X, Bu, Bv, rms_tolerance, max_deviation, P, lambda b: V @ (keep * (V.T @ b)),
                                least_squares, lambda b: V @ (V.T @ b))
             d = np.linalg.norm(grid(P) - X, axis=-1)
-    s = Surface(P, degree, degree, uknots=ku, vknots=kv)
-    s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))), maxDeviation=float(d.max()),
-                 meanDeviation=float(d.mean()), poles=[nu, nv])
-    return s
+    return result(P, d)
 
 
 def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=None):

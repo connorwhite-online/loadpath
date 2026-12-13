@@ -154,6 +154,37 @@ def test_panel_rms_and_fairness():
         fit(X[:4], 0.1)
 
 
+def test_quintic_panel_keeps_the_crown_between_stations():
+    # Interpolating quintic bases magnify roundoff between sample rows.
+    # A quadratic is in the nullspace even with double network knots.
+    u, v = np.mgrid[-1:1:39j, -1:1:31j]
+    X = np.stack([90*u, 30*v, 4*u**2 + u*v - v**2], axis=-1)
+    points = X[::2, ::2]
+    single = S.fit_panel(points, 0.01, poles=points.shape[:2], degree=5)
+    whole, _ = S.fit_panel_grid(points, 0.01, poles=(8, 7), u_seams=[8], v_seams=[7])
+    for s in (single, whole):
+        np.testing.assert_allclose(s.grid(*u.shape)[2], X, atol=1e-10, rtol=0)
+
+
+def test_quintic_panel_modes_match_regularized_normal_equations():
+    # Same knot layout, different sample counts. Construct the target
+    # RMS by solving at a known positive weight, then recover that net.
+    for mu, mv in ((13, 17), (31, 24)):
+        u, v = np.meshgrid(np.linspace(-1, 1, mu), np.linspace(-1, 1, mv), indexing="ij")
+        X = np.stack([60*u, 40*v, u**2 + np.sin(4*u + v + .25)], axis=-1)
+        lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
+        U = S.basis(9, 5, False, np.linspace(0, 1, mu))
+        V = S.basis(8, 5, False, np.linspace(0, 1, mv))
+        R = np.kron(U, V)
+        E = S._energy(9, 8, 5, 5, False, False, "jerk", *lengths).toarray()
+        pts = X.reshape(-1, 3)
+        P = np.linalg.solve(R.T @ R + E, R.T @ pts)
+        rms = np.linalg.norm(R @ P - pts) / np.sqrt(len(pts))
+        s = S.fit_panel(X, rms, (9, 8), degree=5)
+        np.testing.assert_allclose(s.poles.reshape(-1, 3), P, atol=1e-7, rtol=0)
+        assert s.fit["rmsDeviation"] <= rms
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
