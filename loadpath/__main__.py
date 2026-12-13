@@ -1046,6 +1046,12 @@ def main(argv=None):
                          "rack and mirrors): resurface the BODY alone. Parts thinner than the body that leave it at a "
                          "re-entrant root are found on its solid (no size is given), reported in the JSON's \"parts\" "
                          "and left out of the surface and of its shape gate")
+    rs.add_argument("--panels", action="store_true",
+                    help="a car exterior in panels (separate open sheets with shut-line gaps; glass, wheels, lamps "
+                         "and mirrors as pieces of their own): one theme surface across the gaps, trimmed per panel "
+                         "at the gap's centreline; a STEP of one open shell per panel, the parts passed through to "
+                         "<out>.parts.glb, each shut line graded for stripe continuity with a zebra sheet "
+                         "(docs/RESURFACE.md, Panels)")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "
@@ -2716,6 +2722,8 @@ def _outline_step(args):
 def _resurface(args):
     from .resurface import resurface_file
     out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
+    if args.panels:
+        return _resurface_panels(args, out)
     try:
         with _surface_stdout():
             rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
@@ -2732,6 +2740,48 @@ def _resurface(args):
     if why:
         print(f"loadpath resurface: FAILED: {why}", file=sys.stderr)
     return code
+
+
+def _resurface_panels(args, out):
+    from .panels import resurface_panels_file
+    given = [f for f, v in (("--lines", args.lines), ("--image", args.image), ("--marks", args.marks),
+                            ("--body", args.body), ("--sharpen", args.sharpen), ("--heatmap", args.heatmap),
+                            ("--seal/--no-seal", args.seal != "auto")) if v]
+    if given:
+        print(json.dumps({"ok": False, "error": f"--panels reads its shut lines from the gaps between the panels; "
+                                                f"{', '.join(given)} is not used with it"}))
+        return 2
+    try:
+        with _surface_stdout():
+            rep = resurface_panels_file(args.source, out, size=args.size, scale=args.scale, up=args.up)
+    except (ValueError, RuntimeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    code, why = _panels_exit(rep)
+    rep["ok"] = code == 0
+    if why:
+        rep["failed"] = why
+    print(json.dumps(rep, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)))
+    if why:
+        print(f"loadpath resurface --panels: FAILED: {why}", file=sys.stderr)
+    return code
+
+
+def _panels_exit(rep):
+    """(exit code, reason) of a panel-mode report: 1 when a panel's face is
+    not valid, 3 when the shape gate failed (a panel lost part of its
+    source); open shells are what panel mode writes, so free edges are not a
+    failure. Stripe continuity and the Class-A grade are reported, not exit
+    codes, as for a closed body."""
+    bad = [r["name"] for r in rep.get("panels", []) if not r.get("valid")]
+    if bad or not rep.get("valid"):
+        return 1, f"not a valid face: {', '.join(bad) or 'the STEP'}"
+    gate = rep.get("shapeGate")
+    if isinstance(gate, dict) and gate.get("pass") is False:
+        lost = [r["name"] for r in rep.get("panels", []) if not r.get("shapeGate", {}).get("pass", True)]
+        return 3, (f"the panels lost the source's shape (shape gate: {gate.get('lostP99')} mm at the 99th percentile, "
+                   f"limit {gate.get('limit')} x the noise; worst: {', '.join(lost)})")
+    return 0, None
 
 
 def _resurface_exit(rep):

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [classa, fairfit, seal, subd, sparsecage, symmetry, featurelines, resurface, viewlines, bodyparts, bottle-0, bottle-1]
+        case: [classa, fairfit, seal, subd, sparsecage, symmetry, featurelines, resurface, viewlines, bodyparts, bottle-0, bottle-1, panelcar]
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
@@ -29,7 +29,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[render,surface]' pytest
       - name: Surface checks
-        if: "!startsWith(matrix.case, 'bottle-')"
+        if: "!startsWith(matrix.case, 'bottle-') && matrix.case != 'panelcar'"
         run: python -u "tests/test_${CASE}.py"
       - name: Read back a generated bottle and inspect the curvature comb
         if: startsWith(matrix.case, 'bottle-')
@@ -56,6 +56,25 @@ jobs:
           if report['patches'].get('layout') == 'revolution':
               assert report['quality']['pass'] and dense['pass']
           PY
+      # the synthetic car (benchmarks/panelcar.py): 13 panels cut from one
+      # theme at 4 mm shut lines, `loadpath resurface --panels` on it, the
+      # delivered surface measured against the theme; fails unless every
+      # face is valid, every panel passes the shape gate and every shut line
+      # is continuous
+      - name: Resurface the synthetic car's panels
+        if: matrix.case == 'panelcar'
+        run: |
+          python -u -m loadpath.benchmarks.panelcar panelcar | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.case == 'panelcar'
+        with:
+          name: panelcar
+          path: |
+            panelcar/car.step
+            panelcar/car.json
+            panelcar/car-zebra.png
+            panelcar/summary.json
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always() && startsWith(matrix.case, 'bottle-')
         with:

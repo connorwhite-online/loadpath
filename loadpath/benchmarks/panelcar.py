@@ -1,0 +1,298 @@
+"""A car exterior as a modeller hands it over, generated in code: body
+panels as separate open sheets with a shut-line gap between them, glass,
+wheels and mirrors as parts of their own, an open underside. The input for
+`loadpath resurface --panels` with a known theme surface to measure against
+(no outside model file).
+
+The theme is one smooth implicit body, mm, x forward, z up, mirror
+symmetric in y: a superquadric in plan whose upper half rises from the hood
+and deck height to the roof over the cabin (quintic ramps: the windshield and
+the backlight) and whose sides tuck in above the middle (the tumblehome). It
+is marched on a grid, every vertex put back on the zero set (Newton on the
+field over its gradient), and cut into pieces by planes and by the wheel
+arches' cylinders, each moved half a gap off the line it shares with its
+neighbour measured along the surface, so two panels' edges run `gap` mm
+apart however obliquely the cut meets the theme.
+
+Pieces (`PANELS`, `GLASS`; wheels and mirrors are closed solids): hood,
+roof, trunk lid, front and rear bumper, and per side the fender, front door,
+rear door and rear quarter (13 panels); windshield, backlight and the two
+side windows (glass, a transparent material in the GLB); four wheels, two
+mirrors. The underside below the sill and the wheel arches are open.
+
+    from loadpath.benchmarks.panelcar import write_glb, theme_distance
+    info = write_glb("car.glb")            # glTF axes: y up, as a GLB comes
+    loadpath resurface car.glb --panels --out car.step
+
+`theme_distance(P)` is the unsigned distance from points (mm, z up) to the
+theme surface: the truth the panels are measured against. Checked against:
+the marched vertices sit on the zero set to 1e-6 mm after projection, and
+every shut line's two edges lie `gap` apart to 5 % (tests/test_panels.py).
+
+`evaluate(out)` is the eval: the car at a 20 mm pitch through the panel
+path, scored against the theme (CI: surfacing.yml's panelcar case).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+LENGTH, WIDTH = 4400.0, 1800.0
+Z0, C_LOW, C_HOOD, C_ROOF = 600.0, 380.0, 380.0, 800.0      # body centre height; half heights below, at the hood, at the roof
+EXP_X, EXP_Y, EXP_Z = 6.0, 4.0, 4.0
+X_COWL, X_A, X_C, X_DECK = 900.0, 500.0, -950.0, -1350.0    # windshield foot and top, backlight top and foot
+X_FB, X_RB = 1850.0, -1850.0                                # bumper lines
+X_DOOR = (900.0, 0.0, -900.0)                               # fender | front door | rear door | quarter
+Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
+WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
+GAP = 4.0
+
+PANELS = ["hood", "roof", "trunk", "front_bumper", "rear_bumper"] + [
+    f"{p}_{s}" for s in ("left", "right") for p in ("fender", "front_door", "rear_door", "quarter")]
+GLASS = ["windshield", "backlight", "side_window_left", "side_window_right"]
+
+
+def _ramp(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+
+
+def _half_height(x):
+    """The upper half height over x: the hood and deck, the roof over the cabin, quintic ramps between."""
+    up = _ramp((x - X_DECK) / (X_C - X_DECK)) * _ramp((X_COWL - x) / (X_COWL - X_A))
+    return C_HOOD + (C_ROOF - C_HOOD) * up
+
+
+def field(P):
+    """The theme's implicit function (negative inside; not a distance)."""
+    P = np.atleast_2d(np.asarray(P, float))
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    c = np.where(z >= Z0, _half_height(x), C_LOW)
+    tuck = 1.0 - 0.18 * _ramp((z - Z_BELT) / (Z0 + C_ROOF - Z_BELT))
+    return (np.abs(x / (0.5 * LENGTH)) ** EXP_X + np.abs(y / (0.5 * WIDTH * tuck)) ** EXP_Y
+            + np.abs((z - Z0) / c) ** EXP_Z) - 1.0
+
+
+def _grad(P, h=1e-3):
+    g = np.empty_like(P)
+    for k in range(3):
+        d = np.zeros(3)
+        d[k] = h
+        g[:, k] = (field(P + d) - field(P - d)) / (2 * h)
+    return g
+
+
+def project(P, steps=8):
+    """Points moved onto the theme's zero set (Newton along the gradient)."""
+    X = np.array(P, float)
+    for _ in range(steps):
+        g = _grad(X)
+        X -= (field(X) / np.maximum((g * g).sum(1), 1e-300))[:, None] * g
+    return X
+
+
+def theme_distance(P):
+    """Unsigned distance, mm, from points to the theme surface."""
+    P = np.atleast_2d(np.asarray(P, float))
+    return np.linalg.norm(P - project(P), axis=1)
+
+
+def theme_mesh(pitch=20.0):
+    """The whole theme surface, marched at `pitch` mm and put on the zero set."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    lo = np.array([-0.5 * LENGTH, -0.5 * WIDTH, Z0 - C_LOW]) - 2.37 * pitch
+    hi = np.array([0.5 * LENGTH, 0.5 * WIDTH, Z0 + C_ROOF]) + 2.37 * pitch
+    n = np.ceil((hi - lo) / pitch).astype(int) + 1
+    ax = [lo[i] + np.arange(n[i]) * pitch for i in range(3)]
+    G = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    F = field(G).reshape(n)
+    V, T, _, _ = marching_cubes(F, 0.0, spacing=(pitch,) * 3)
+    m = trimesh.Trimesh(project(V + lo), T, process=False)
+    m.merge_vertices()
+    if m.volume < 0:
+        m.invert()
+    return m
+
+
+# ---- cutting ------------------------------------------------------------------
+
+def clip(V, F, f):
+    """The part of a triangle mesh where f >= 0, cut along the zero set of
+    `f` (a function of points) by linear interpolation on each crossing
+    edge; shared crossings stay one vertex. Returns (V, F)."""
+    V, F = np.asarray(V, float), np.asarray(F, np.int64)
+    s = f(V)
+    keep = s >= 0
+    inside = keep[F]
+    n_in = inside.sum(1)
+    out = [F[n_in == 3]]
+    newV = [V]
+    cache = {}
+
+    def cross(a, b):
+        k = (min(a, b), max(a, b))
+        if k not in cache:
+            t = s[a] / (s[a] - s[b])
+            cache[k] = len(V) + len(cache)
+            newV.append((V[a] + t * (V[b] - V[a]))[None])
+        return cache[k]
+
+    for tri, ins in zip(F[(n_in == 1) | (n_in == 2)], inside[(n_in == 1) | (n_in == 2)]):
+        r = int(np.argmax(ins)) if ins.sum() == 1 else int(np.argmin(ins))
+        a, b, c = tri[r], tri[(r + 1) % 3], tri[(r + 2) % 3]
+        ab, ac = cross(a, b), cross(a, c)
+        if ins.sum() == 1:
+            out.append(np.array([[a, ab, ac]]))
+        else:
+            out.append(np.array([[ab, b, c], [ab, c, ac]]))
+    V2 = np.vstack(newV)
+    F2 = np.vstack(out) if out else np.zeros((0, 3), np.int64)
+    used = np.unique(F2)
+    remap = -np.ones(len(V2), np.int64)
+    remap[used] = np.arange(len(used))
+    return V2[used], remap[F2]
+
+
+def _planes(name):
+    """Cuts (normal, offset, gap): the piece keeps n . p >= d; `gap` (bool)
+    when the cut is a shut line, moved half a gap off it."""
+    X, Y, Z = np.eye(3)
+    side = 1.0 if name.endswith("left") else -1.0
+    cuts = {
+        "front_bumper": [(X, X_FB)],
+        "rear_bumper": [(-X, -X_RB)],
+        "hood": [(-X, -X_FB), (X, X_COWL), (Z, Z_BELT)],
+        "trunk": [(X, X_RB), (-X, -X_DECK), (Z, Z_BELT)],
+        "roof": [(-X, -X_COWL), (X, X_DECK), (Z, Z_ROOF)],
+        "windshield": [(X, X_A), (-X, -X_COWL), (Z, Z_BELT), (-Z, -Z_ROOF)],
+        "backlight": [(-X, -X_C), (X, X_DECK), (Z, Z_BELT), (-Z, -Z_ROOF)],
+    }
+    if name in cuts:
+        return [(n, d, True) for n, d in cuts[name]]
+    base = name.rsplit("_", 1)[0]
+    lat = (side * Y, 0.0, False)
+    if base == "side_window":
+        return [(X, X_C, True), (-X, -X_A, True), (Z, Z_BELT, True), (-Z, -Z_ROOF, True), lat]
+    xs = {"fender": (X_DOOR[0], X_FB), "front_door": (X_DOOR[1], X_DOOR[0]),
+          "rear_door": (X_DOOR[2], X_DOOR[1]), "quarter": (X_RB, X_DOOR[2])}
+    a, b = xs[base]
+    return [(Z, Z_SILL, False), (-Z, -Z_BELT, True), lat, (X, a, True), (-X, -b, True)]
+
+
+def _cut(n, d, s):
+    """The cut n . p >= d moved `s` mm off its line measured along the
+    surface (the plane's distance over the length of its normal's part in
+    the tangent plane), so a gap is `2 s` wide on the panel however
+    obliquely the plane meets the theme."""
+    def f(P):
+        N = _grad(P)
+        N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+        nt = n[None, :] - (N @ n)[:, None] * N
+        return (P @ n - d) / np.maximum(np.linalg.norm(nt, axis=1), 0.1) - s
+    return f
+
+
+def _arches(P):
+    """Outside both wheel arches (>= 0), mm."""
+    d = [np.hypot(P[:, 0] - sx * WHEEL_X, P[:, 2] - WHEEL_Z) - ARCH_R for sx in (1.0, -1.0)]
+    return np.minimum(d[0], d[1])
+
+
+def pieces(pitch=20.0, gap=GAP):
+    """{name: (V, F, kind)}: kind "panel", "glass" or "part" (a closed
+    solid). Panels and glass are the theme marched at `pitch`, cut."""
+    import trimesh
+
+    m = theme_mesh(pitch)
+    V0, F0 = np.asarray(m.vertices), np.asarray(m.faces)
+    V0, F0 = clip(V0, F0, lambda P: P[:, 2] - Z_SILL)             # the open underside
+    V0, F0 = clip(V0, F0, _arches)
+    out = {}
+    for name in PANELS + GLASS:
+        V, F = V0, F0
+        for n, d, g in _planes(name):
+            V, F = clip(V, F, _cut(n, d, 0.5 * gap if g else 0.0))
+        out[name] = (project(V), F, "glass" if name in GLASS else "panel")   # a cut's vertices off the chord, onto the theme
+    for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+        w = trimesh.creation.cylinder(radius=WHEEL_R, height=WHEEL_W, sections=48)
+        w.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        w.apply_translation([sx * WHEEL_X, sy * (0.5 * WIDTH - 0.5 * WHEEL_W - 20.0), WHEEL_Z])
+        out[f"wheel_{'front' if sx > 0 else 'rear'}_{'left' if sy > 0 else 'right'}"] = (
+            np.asarray(w.vertices), np.asarray(w.faces), "part")
+    for sy in (1, -1):
+        e = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
+        e.apply_scale([80.0, 100.0, 60.0])
+        e.apply_translation([X_COWL - 60.0, sy * (0.5 * WIDTH * 0.93 + 60.0), Z_BELT + 60.0])
+        out[f"mirror_{'left' if sy > 0 else 'right'}"] = (np.asarray(e.vertices), np.asarray(e.faces), "part")
+    return out
+
+
+def write_glb(path, pitch=20.0, gap=GAP):
+    """The pieces as one GLB in glTF axes (y up): each piece a node with its
+    own mesh and material, glass transparent. Returns {name: kind}."""
+    import trimesh
+    from trimesh.visual.material import PBRMaterial
+
+    mats = {"panel": PBRMaterial(name="paint", baseColorFactor=[200, 40, 40, 255], metallicFactor=0.3),
+            "glass": PBRMaterial(name="glass", baseColorFactor=[40, 60, 80, 90], alphaMode="BLEND"),
+            "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255])}
+    scene = trimesh.Scene()
+    kinds = {}
+    for name, (V, F, kind) in pieces(pitch, gap).items():
+        gl = np.column_stack([V[:, 0], V[:, 2], -V[:, 1]])          # z up -> glTF y up
+        m = trimesh.Trimesh(gl, F, process=False)
+        m.visual = trimesh.visual.TextureVisuals(material=mats[kind])
+        scene.add_geometry(m, node_name=name, geom_name=name)
+        kinds[name] = kind
+    scene.export(path)
+    return kinds
+
+
+def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
+    """The eval: the car written at `pitch`, `loadpath resurface --panels`'s
+    path on it (the STEP, the .json report and the zebra sheet in `out`),
+    and the delivered surface measured against the theme it was cut from
+    (its tessellation sampled, `theme_distance`). Returns the summary (also
+    `<out>/summary.json`): the report's verdicts and the truth distances.
+    `pass` = every face valid, the shape gate passed and every shut line
+    continuous. Run: `python -m loadpath.benchmarks.panelcar [out]`."""
+    import json
+    import os
+    import time
+
+    import trimesh
+
+    from ..panels import resurface_panels, write_report
+    os.makedirs(out, exist_ok=True)
+    src = os.path.join(out, "car.glb")
+    write_glb(src, pitch=pitch, gap=gap)
+    t = time.time()
+    step = os.path.join(out, "car.step")
+    r = resurface_panels(src, out=step, progress=progress)
+    sec = time.time() - t
+    write_report(r, step)
+    X, _ = trimesh.sample.sample_surface(r["surface"], 30000, seed=0)
+    d = theme_distance(X)
+    s = dict(pitch=pitch, gap=gap, seconds=round(sec, 1), stages=r["stages"], valid=r["valid"],
+             panels=len(r["panels"]), surfaces=[x["panels"] for x in r["surfaces"]],
+             shapeGate={k: r["shapeGate"][k] for k in ("lostP99", "limit", "ratio", "pass")},
+             panelGates={p["name"]: p["shapeGate"]["lostP99"] for p in r["panels"]},
+             shutLines=len(r["shutLines"]), continuous=sum(x["continuous"] for x in r["shutLines"]),
+             worstLine={k: max(x[k] for x in r["shutLines"]) for k in ("G0", "G1", "stripeOffset", "stripeKink")},
+             classA={p["name"]: p["quality"]["cls"] for p in r["panels"]},
+             parts=sorted(p["kind"] for p in r["parts"]), tolerance=r["tolerance"],
+             toTheme=dict(rms=round(float(np.sqrt((d ** 2).mean())), 4), p99=round(float(np.percentile(d, 99)), 4),
+                          max=round(float(d.max()), 4)))
+    s["pass"] = bool(s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
+    with open(os.path.join(out, "summary.json"), "w") as f:
+        json.dump(s, f, indent=1, default=float)
+    return s
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    summary = evaluate(sys.argv[1] if len(sys.argv) > 1 else "panelcar")
+    print(json.dumps(summary, indent=1, default=float))
+    sys.exit(0 if summary["pass"] else 1)

@@ -1,0 +1,1081 @@
+"""Panel mode of `loadpath resurface` (`--panels`): a car exterior surfaced
+the way automotive Class A is done. Not one closed body: a continuous theme
+surface trimmed into open panels at the shut lines, with wheels, glass,
+lamps and mirrors left as parts of their own.
+
+1. Pieces. A mesh file's pieces: each primitive of a glTF scene (with its
+   material) or the file's one mesh, welded by position
+   (exterior.load_mesh's weld) and split into connected parts.
+2. Classified by measurement (`classify`). A closed piece is a part (a
+   wheel, a lamp, a mirror body). A transparent material is glass. An open
+   sheet is a panel when most of its area is seen from outside by an
+   observer standing on the ground: rays cast from samples of every piece
+   towards directions of the upper hemisphere (the ground blocks every ray
+   that goes down), each piece an occluder. A sheet seen only in part (a
+   grille behind its opening) is a recessed part; one never seen (a cabin)
+   is hidden. Parts are reported and passed through to a mesh file beside
+   the STEP, never sealed into the body.
+3. Shut lines (`shut_lines`). For every panel boundary vertex, the nearest
+   point on another panel's boundary. A pair is a gap when the gap vector
+   is square to both boundaries and lies in both tangent planes (each
+   within 45 degrees: nearer square than parallel, nearer tangent than
+   normal); an opening across the underside, or between a free edge and a
+   neighbour's corner, is not. Among those, a run of gap widths a decade
+   wider than the rest (a window opening without its glass) is cut off at
+   the widest jump in sorted widths when that jump exceeds the narrow
+   class's own spread. Each pair's width is the median of its runs.
+4. One theme surface across the gaps (`theme`). Class A trims panels from
+   theme surfaces that run across the shut lines, so two panels' highlights
+   are one highlight; here panels joined by shut lines are put on one
+   cubic B-spline whenever one carries them: their meshes merged with a
+   strip of triangles across every gap between them (`_merge`), charted
+   as one (libigl LSCM, scaled to mm), and fitted to all their vertices
+   within the tolerance (`_carry`). A connected set is tried whole first;
+   if no one surface carries it, panels are merged a shut line at a time,
+   longest first, while the merged surface still does. A surface is
+   refused when the chart turns a triangle over or the fit misses the
+   tolerance at half the vertex spacing. Knot span: the coarsest that
+   meets the tolerance on each panel alone, the finest of those taken
+   for the set; fairness (thin plate) the largest that keeps the RMS to
+   the vertices within the tolerance (Morozov's discrepancy principle: as
+   fair as the measurement allows). A gap is bridged only where its two
+   edges are a shut line: up to its measured width. A panel left on a
+   surface of its own is fitted with its neighbours' vertices within two
+   knot spans of each shut line (a cubic's reach), charted with it across
+   the bridged gaps (`_patch`), so its surface carries on into theirs.
+5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
+   each gap pair) where a neighbour is, at the panel's own edge where none
+   is (an arch, the sill, the glass opening). One open face per panel, one
+   shell each, all in one STEP.
+6. Graded like a design review. Per shut line, at its centreline points:
+   the gap between the two panels' surfaces (G0), the angle between their
+   normals (G1), the zebra stripe's offset across it (2 G1 of reflected
+   direction, also in stripes of `classa.STRIPE_PITCH`) and the angle
+   between the stripes on either side, worst over every light direction
+   (`classa.stripe_kink`, the same closed form as a shared edge), with a
+   zebra close-up of each line (`surfacequality._closeups`). A line is
+   continuous when the offset is within Class A's tangent limit (2 x 0.1
+   degrees) and the stripes bend less than 1 degree and gain or lose under
+   one stripe (classa's thresholds and sources). Per panel the Class-A
+   face checks (wiggle; one face has no inner edge for G0/G1/kink), and
+   the shape gate (`resurface._distance_gate`) on the panel's own area,
+   not a filled volume: samples of the source panel to their closest
+   point on the panel's surface, or to its triangulated face where that
+   point falls off the trimmed face (`offFace`: a trim that cut into the
+   panel).
+
+Not built: a fused mesh (one closed skin) has no panels to trim and is
+refused; cutting one at grooves found in the mesh or at a caller's
+`lines`/`view_lines` is the next step (docs/RESURFACE.md, Panels).
+
+Assumed: the input is in mm once scaled and turned up (`size`, `scale`,
+`up`, as `loadpath resurface`); a gap's two edges are flush to well under
+its width; a set of panels merged across its gaps charts without
+overlapping itself where no triangle turns over (the fit's tolerance
+catches the rest). Checked against
+the code-generated panel car (benchmarks/panelcar.py, theme known): see
+docs/RESURFACE.md, "Panels".
+"""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+SAMPLES = 20000          # exposure samples over all pieces, by area
+DIRECTIONS = 64          # upper-hemisphere directions each sample is tried in
+SQUARE = np.cos(np.radians(45.0))   # nearer square than parallel, nearer tangent than normal
+
+
+@dataclass
+class Piece:
+    name: str
+    V: np.ndarray
+    F: np.ndarray
+    transparent: bool = False
+    closed: bool = False
+    kind: str = ""
+    exposure: float = 0.0
+    depth: float | None = None
+    area: float = 0.0
+    extra: dict = field(default_factory=dict)
+
+    def mesh(self):
+        import trimesh
+        return trimesh.Trimesh(self.V, self.F, process=False)
+
+
+# ---- reading --------------------------------------------------------------------
+
+def _components(V, F):
+    """(V, F) of each connected part (faces joined through shared vertices), compact."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    n = len(V)
+    a = np.concatenate([F[:, 0], F[:, 1], F[:, 2]])
+    b = np.concatenate([F[:, 1], F[:, 2], F[:, 0]])
+    k, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
+    flab = lab[F[:, 0]]
+    out = []
+    for c in range(k):
+        fs = F[flab == c]
+        if not len(fs):
+            continue
+        used = np.unique(fs)
+        remap = -np.ones(n, np.int64)
+        remap[used] = np.arange(len(used))
+        out.append((V[used], remap[fs]))
+    return out
+
+
+def _transparent(material):
+    if material is None:
+        return False
+    c = getattr(material, "baseColorFactor", None)
+    mode = str(getattr(material, "alphaMode", None) or "").upper()
+    alpha = 1.0 if c is None else float(np.asarray(c, float).ravel()[3]) / (255.0 if np.asarray(c).dtype.kind in "ui" else 1.0)
+    return mode == "BLEND" and alpha < 1.0
+
+
+def read_pieces(source, size=None, scale=None, up=None):
+    """The pieces of a mesh file (or trimesh / Scene), scaled and turned up
+    as `loadpath resurface` does (`size`: the longest extent in mm; `up`:
+    the source's up axis, default +y for glTF, +z otherwise). Returns
+    ([Piece], 4x4 transform)."""
+    import trimesh
+
+    from . import exterior as ex
+
+    glb = isinstance(source, (str, os.PathLike)) and str(source).lower().endswith((".glb", ".gltf"))
+    if isinstance(source, (str, os.PathLike)):
+        loaded = trimesh.load(source, process=False)
+    else:
+        loaded = source
+    if isinstance(loaded, trimesh.Scene):
+        geoms = [(g.metadata.get("name") or f"piece{i}", g) for i, g in enumerate(loaded.dump(concatenate=False))]
+    else:
+        geoms = [(os.path.splitext(os.path.basename(str(source)))[0] if isinstance(source, (str, os.PathLike)) else "mesh",
+                  loaded)]
+    raw = []
+    for name, g in geoms:
+        if not isinstance(g, trimesh.Trimesh) or not len(g.faces):
+            continue
+        g = trimesh.Trimesh(np.asarray(g.vertices, float), np.asarray(g.faces, np.int64), process=False,
+                            visual=g.visual)
+        g.remove_infinite_values()
+        ex._weld(g)
+        mat = getattr(g.visual, "material", None)
+        parts = _components(np.asarray(g.vertices, float), np.asarray(g.faces, np.int64))
+        for j, (V, F) in enumerate(parts):
+            raw.append(Piece(name if len(parts) == 1 else f"{name}.{j}", V, F, transparent=_transparent(mat)))
+    if not raw:
+        raise ValueError("panels: no triangles in the source")
+    T = ex._up_matrix(up or ("+y" if glb else "+z"))
+    allV = np.vstack([p.V for p in raw])
+    s = float(scale) if scale else (float(size) / float(np.ptp(allV, axis=0).max()) if size else 1.0)
+    T = T.copy()
+    T[:3, :3] *= s
+    for p in raw:
+        p.V = p.V @ T[:3, :3].T + T[:3, 3]
+        m = p.mesh()
+        p.closed = bool(m.is_watertight)
+        p.area = float(m.area)
+    return raw, T
+
+
+# ---- classifying ----------------------------------------------------------------
+
+def _hemisphere(k):
+    """About `k` unit directions spread evenly over z >= 0 (a Fibonacci sphere's upper half)."""
+    n = 2 * int(k)
+    i = np.arange(n) + 0.5
+    z = 1.0 - 2.0 * i / n
+    r = np.sqrt(np.maximum(0.0, 1.0 - z * z))
+    a = np.pi * (1.0 + 5 ** 0.5) * i
+    D = np.column_stack([r * np.cos(a), r * np.sin(a), z])
+    return D[D[:, 2] >= 0.0]
+
+
+def exposure(pieces, n=SAMPLES, k=DIRECTIONS, seed=0):
+    """Per piece, the share of its area seen from outside by an observer on
+    the ground: samples (by area) from which a ray towards at least one of
+    `k` upper-hemisphere directions, on either side of the sheet, leaves
+    every piece behind. Returns (shares, {piece: (samples, seen)})."""
+    import trimesh
+
+    allV, allF, off = [], [], 0
+    for p in pieces:
+        allV.append(p.V)
+        allF.append(p.F + off)
+        off += len(p.V)
+    scene = trimesh.Trimesh(np.vstack(allV), np.vstack(allF), process=False)
+    diag = float(np.linalg.norm(np.ptp(scene.vertices, axis=0)))
+    eps = 1e-4 * diag
+    D = _hemisphere(k)
+    total = sum(p.area for p in pieces) or 1.0
+    rng = np.random.default_rng(seed)
+    shares, seen_by = [], {}
+    for p in pieces:
+        m = p.mesh()
+        cnt = int(max(16, round(n * p.area / total)))
+        X, fi = trimesh.sample.sample_surface(m, cnt, seed=int(rng.integers(1 << 30)))
+        N = m.face_normals[fi]
+        side = np.sign(N @ D.T)                                   # (cnt, k): which side of the sheet each ray leaves from
+        O = (X[:, None, :] + eps * side[..., None] * N[:, None, :]).reshape(-1, 3)
+        R = np.broadcast_to(D[None], (cnt, len(D), 3)).reshape(-1, 3)
+        ok = side.ravel() != 0
+        hit = np.ones(len(O), bool)
+        hit[ok] = scene.ray.intersects_any(O[ok], R[ok])
+        seen = (~hit).reshape(cnt, len(D)).any(1)
+        shares.append(float(seen.mean()))
+        seen_by[p.name] = (X, seen)
+    return shares, seen_by
+
+
+def classify(pieces, n=SAMPLES, k=DIRECTIONS):
+    """Each piece's kind, in place: "panel" (an open sheet seen from outside
+    over most of its area), "glass" (a transparent material), "closed" (a
+    closed solid: a wheel, a lamp, a mirror), "recessed" (an open sheet seen
+    over less than half its area: a grille behind an opening) or "hidden"
+    (never seen: a cabin). `depth`: median distance of a non-panel's samples
+    to the nearest panel, mm."""
+    shares, seen = exposure(pieces, n, k)
+    for p, s in zip(pieces, shares):
+        p.exposure = round(s, 4)
+        if p.closed:
+            p.kind = "closed"
+        elif p.transparent:
+            p.kind = "glass"
+        elif s >= 0.5:
+            p.kind = "panel"
+        elif s > 0.0:
+            p.kind = "recessed"
+        else:
+            p.kind = "hidden"
+    panels = [p for p in pieces if p.kind == "panel"]
+    if panels:
+        import trimesh
+
+        from .resurface import _nearest
+        body = trimesh.util.concatenate([p.mesh() for p in panels])
+        for p in pieces:
+            if p.kind != "panel":
+                p.depth = round(float(np.median(_nearest(body, seen[p.name][0])[1])), 3)
+    return pieces
+
+
+# ---- shut lines -----------------------------------------------------------------
+
+def _unit(a):
+    return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
+
+
+def _boundary(p):
+    """Boundary loops of a panel: [{"v": vertex ids, "x": points, "t": tangents, "n": normals}]."""
+    import igl
+    vn = p.mesh().vertex_normals
+    out = []
+    for L in igl.boundary_loop_all(np.asarray(p.F, np.int64)):
+        L = np.asarray(L, np.int64)
+        if len(L) < 3:
+            continue
+        x = p.V[L]
+        out.append({"v": L, "x": x, "t": _unit(np.roll(x, -1, 0) - np.roll(x, 1, 0)), "n": _unit(vn[L])})
+    return out
+
+
+def _natural_break(w):
+    """The widths of the narrow class: everything below the widest jump in
+    sorted log width when that jump exceeds the narrow class's own spread
+    (log), else all of them."""
+    if len(w) < 2:
+        return np.inf
+    lw = np.sort(np.log(np.maximum(w, 1e-12)))
+    jump = np.diff(lw)
+    i = int(np.argmax(jump))
+    if jump[i] > lw[i] - lw[0]:
+        return float(np.exp(0.5 * (lw[i] + lw[i + 1])))
+    return np.inf
+
+
+def shut_lines(panels):
+    """The gaps between panels. Per panel, per boundary loop, per vertex:
+    the neighbour across a gap (-1: none), the foot of the gap on the
+    neighbour's edge and the gap's width; and the pairs, {(i, j): width}
+    (median, mm). See the module docstring for the rule."""
+    from scipy.spatial import cKDTree
+    B = [_boundary(p) for p in panels]
+    seg_a, seg_b, seg_t, seg_na, seg_nb, owner = [], [], [], [], [], []
+    for j, loops in enumerate(B):
+        for L in loops:
+            seg_a.append(L["x"])
+            seg_b.append(np.roll(L["x"], -1, 0))
+            seg_na.append(L["n"])
+            seg_nb.append(np.roll(L["n"], -1, 0))
+            owner.append(np.full(len(L["x"]), j))
+    if not seg_a:
+        return B, {}
+    A, Bb, NA, NB, own = (np.vstack(seg_a), np.vstack(seg_b), np.vstack(seg_na), np.vstack(seg_nb),
+                          np.concatenate(owner))
+    seg_t = _unit(Bb - A)
+    tree = cKDTree(0.5 * (A + Bb))
+    kq = min(16, len(A))
+    cand_w = []
+    for i, loops in enumerate(B):
+        for L in loops:
+            x = L["x"]
+            _, nb = tree.query(x, k=kq)
+            nb = np.atleast_2d(nb)
+            a, b = A[nb], Bb[nb]
+            ab = b - a
+            t = np.clip(np.einsum("kmj,kmj->km", x[:, None] - a, ab) / np.maximum((ab * ab).sum(-1), 1e-300), 0, 1)
+            f = a + t[..., None] * ab
+            d = np.linalg.norm(f - x[:, None], axis=-1)
+            d = np.where(own[nb] == i, np.inf, d)
+            best = np.argmin(d, axis=1)
+            r = np.arange(len(x))
+            w = d[r, best]
+            sid = nb[r, best]
+            foot = f[r, best]
+            tf = t[r, best][:, None]
+            nf = _unit((1 - tf) * NA[sid] + tf * NB[sid])
+            g = _unit(foot - x)
+            ok = np.isfinite(w) & (w > 0)
+            square = (np.abs((L["t"] * g).sum(1)) < SQUARE) & (np.abs((seg_t[sid] * g).sum(1)) < SQUARE)
+            tangent = (np.abs((L["n"] * g).sum(1)) < SQUARE) & (np.abs((nf * g).sum(1)) < SQUARE)
+            cand = ok & square & tangent
+            L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf))
+            cand_w.append(w[cand])
+    allw = np.concatenate(cand_w) if cand_w else np.empty(0)
+    cut = _natural_break(allw)
+    pairs = {}
+    for i, loops in enumerate(B):
+        for L in loops:
+            far = L["w"] > cut
+            L["q"] = np.where(far, -1, L["q"])
+            for j in np.unique(L["q"][L["q"] >= 0]):
+                pairs.setdefault(tuple(sorted((i, int(j)))), []).append(L["w"][L["q"] == j])
+    widths = {k: float(np.median(np.concatenate(v))) for k, v in pairs.items()}
+    return B, widths
+
+
+# ---- fitting ----------------------------------------------------------------------
+
+def _chart(V, F):
+    """A conformal chart (libigl LSCM) of a panel, turned to its principal
+    axes and scaled to mm (its area equals the panel's)."""
+    import igl
+    loops = igl.boundary_loop_all(np.asarray(F, np.int64))
+    L = np.asarray(max(loops, key=len), np.int64)
+    P = V[L]
+    i = int(np.argmax(np.linalg.norm(P - P[0], axis=1)))
+    j = int(np.argmax(np.linalg.norm(P - P[i], axis=1)))
+    b = np.array([L[i], L[j]], np.int64)
+    bc = np.array([[0.0, 0.0], [1.0, 0.0]])
+    res = igl.lscm(np.asarray(V, float), np.asarray(F, np.int64), b, bc)
+    uv = np.asarray(res[0] if isinstance(res, tuple) else res, float)
+    a3 = 0.5 * np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1).sum()
+    e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
+    a2 = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
+    uv = (uv - uv.mean(0)) * np.sqrt(a3 / max(a2, 1e-300))
+    _, _, W = np.linalg.svd(uv - uv.mean(0), full_matrices=False)
+    return uv @ W.T
+
+
+class _Fit:
+    """One panel's B-spline: the surfacing.Surface on (0, 1)^2 and the
+    chart box (lo, size) that maps chart mm to its parameters."""
+
+    def __init__(self, poles, lo, size):
+        from .surfacing import Surface
+        self.S = Surface(poles)
+        self.lo, self.size = np.asarray(lo, float), np.asarray(size, float)
+
+    def t(self, uv):
+        return (np.asarray(uv, float) - self.lo) / self.size
+
+    def eval(self, t, d=0):
+        """Points (d=0), or (points, d/du, d/dv) at parameters t (K, 2)."""
+        from .surfacing import _rowbasis
+        P = self.S.poles
+        nu, nv, _ = P.shape
+        flat = P.reshape(nu * nv, 3)
+        t = np.clip(np.asarray(t, float), 0.0, 1.0)
+        X = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1]) @ flat
+        if not d:
+            return X
+        return (X, _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], du=1) @ flat,
+                _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], dv=1) @ flat)
+
+    def project(self, X, t0, steps=10):
+        """Parameters of the closest points to X (Gauss-Newton from t0)."""
+        t = np.clip(np.array(t0, float), 0.0, 1.0)
+        X = np.asarray(X, float)
+        for _ in range(steps):
+            S, Su, Sv = self.eval(t, 1)
+            r = X - S
+            a, b, c = (Su * Su).sum(1), (Su * Sv).sum(1), (Sv * Sv).sum(1)
+            p, q = (Su * r).sum(1), (Sv * r).sum(1)
+            det = np.maximum(a * c - b * b, 1e-300)
+            t = np.clip(t + np.column_stack([(c * p - b * q) / det, (a * q - b * p) / det]), 0.0, 1.0)
+        return t
+
+
+def _fit(uv, X, own, tol, box, span0, span_min):
+    """Least squares B-spline over the chart box with the thin-plate
+    energy: span halved from `span0` until the panel's own points (`own`)
+    can be met to `tol` (RMS) or the span reaches `span_min`, then the
+    largest fairness weight that keeps them within `tol`. The weight runs
+    from 1e-6 of the data's own scale (trace of R'R over trace of the
+    energy): four decades above the 1e-10 ridge surfacing._solve_sparse
+    adds, so the thin plate, not the ridge, sets the poles where no data
+    is (with 1e-9 the margin's poles ran to 30 m on a door). Returns
+    (_Fit, info)."""
+    from .surfacing import _energy, _rowbasis, _solve_sparse
+    lo, hi = box
+    size = np.maximum(hi - lo, 1e-9)
+    t = (uv - lo) / size
+    span = float(span0)
+    while True:
+        nu, nv = (int(np.ceil(s / span)) + 3 for s in size)
+        R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
+        E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
+        lam0 = float((R.multiply(R)).sum() / max(E.diagonal().sum(), 1e-300))
+        Ro = R[np.nonzero(own)[0]]
+
+        def solve(lg, R=R, E=E, Ro=Ro, lam0=lam0):
+            C = _solve_sparse(R, X, (lam0 * 10.0 ** lg) * E)
+            return C, float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
+
+        C, rms = solve(-6.0)
+        if rms > tol and span / 1.5 >= span_min:
+            span /= 1.5
+            continue
+        lo_g, hi_g = -6.0, 3.0
+        if rms <= tol:
+            Ch, rh = solve(hi_g)
+            if rh <= tol:
+                C, rms, lo_g = Ch, rh, hi_g
+            else:
+                for _ in range(8):                      # to 0.04 of a decade
+                    mid = 0.5 * (lo_g + hi_g)
+                    Cm, rm = solve(mid)
+                    if rm <= tol:
+                        lo_g, C, rms = mid, Cm, rm
+                    else:
+                        hi_g = mid
+        fit = _Fit(np.asarray(C).reshape(nu, nv, 3), lo, size)
+        return fit, dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+
+
+def _runs(mask):
+    """Index arrays of the cyclic runs of True in a loop's mask, in order."""
+    n = len(mask)
+    if not mask.any():
+        return []
+    if mask.all():
+        return [np.arange(n)]
+    order = (np.arange(n) + int(np.nonzero(~mask)[0][0])) % n
+    runs, cur = [], []
+    for o in order:
+        if mask[o]:
+            cur.append(o)
+        elif cur:
+            runs.append(np.array(cur))
+            cur = []
+    if cur:
+        runs.append(np.array(cur))
+    return runs
+
+
+def _zip(a, b, Xa, Xb):
+    """Triangles across a gap between two edge runs in order (ids a, b,
+    points Xa, Xb), each step taking the shorter diagonal."""
+    tris, i, j = [], 0, 0
+    while i < len(a) - 1 or j < len(b) - 1:
+        if j == len(b) - 1 or (i < len(a) - 1 and
+                                np.linalg.norm(Xa[i + 1] - Xb[j]) <= np.linalg.norm(Xa[i] - Xb[j + 1])):
+            tris.append((a[i], a[i + 1], b[j]))
+            i += 1
+        else:
+            tris.append((a[i], b[j + 1], b[j]))
+            j += 1
+    return tris
+
+
+def _patch(panels, B, i, band):
+    """Panel i with its neighbours' vertices within `band` mm of each shut
+    line (and the triangles among them), joined across every gap by a strip
+    of triangles between the two edges. Returns (V, F, {j: the neighbour's
+    vertex ids}, {j: their rows in V})."""
+    from scipy.spatial import cKDTree
+    p = panels[i]
+    V, F = [p.V], [p.F]
+    n = len(p.V)
+    vn = p.mesh().vertex_normals
+    ids, rows = {}, {}
+    for j in sorted({int(j) for L in B[i] for j in L["q"][L["q"] >= 0]}):
+        Q = panels[j]
+        cl = np.vstack([0.5 * (L["x"][L["q"] == j] + L["foot"][L["q"] == j]) for L in B[i] if (L["q"] == j).any()])
+        d, _ = cKDTree(cl).query(Q.V, distance_upper_bound=band)
+        keep = np.isfinite(d)
+        other = [0.5 * (M["x"][(M["q"] >= 0) & (M["q"] != i)] + M["foot"][(M["q"] >= 0) & (M["q"] != i)]) for M in B[j]]
+        other = np.vstack(other) if other else np.empty((0, 3))
+        if len(other):          # at a corner of three panels, a vertex goes to the shut line it is nearest
+            keep &= d <= cKDTree(other).query(Q.V)[0]
+        brun = [M["v"][r] for M in B[j] for r in _runs(M["q"] == i)]
+        for r in brun:
+            keep[r] = True
+        fq = Q.F[keep[Q.F].all(1)]
+        sel = np.nonzero(keep)[0]
+        remap = -np.ones(len(Q.V), np.int64)
+        remap[sel] = n + np.arange(len(sel))
+        V.append(Q.V[sel])
+        F.append(remap[fq])
+        ids[j], rows[j] = sel, n + np.arange(len(sel))
+        for L in B[i]:
+            for r in _runs(L["q"] == j):
+                a = L["v"][r]
+                if len(a) < 2 or not brun:
+                    continue
+                Xa = p.V[a]
+                bb = min(brun, key=lambda r_: float(cKDTree(Q.V[r_]).query(Xa)[0].mean()))
+                # order the neighbour's run along ours
+                s_a = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Xa, axis=0), axis=1))]
+                _, k = cKDTree(Xa).query(Q.V[bb])
+                if len(bb) > 1 and np.corrcoef(np.arange(len(bb)), s_a[k])[0, 1] < 0:
+                    bb = bb[::-1]
+                tris = np.array(_zip(a, remap[bb], Xa, Q.V[bb]), np.int64).reshape(-1, 3)
+                if len(tris):
+                    allV = np.vstack(V)
+                    nrm = np.cross(allV[tris[:, 1]] - allV[tris[:, 0]], allV[tris[:, 2]] - allV[tris[:, 0]])
+                    flip = (nrm * vn[tris[:, 0]]).sum(1) < 0
+                    tris[flip] = tris[flip][:, ::-1]
+                    F.append(tris)
+        n += len(sel)
+    return np.vstack(V), np.vstack(F), ids, rows
+
+
+def _merge(panels, B, members):
+    """Several panels as one mesh: their triangles and, across every shut
+    line between two of them, a strip of triangles between the two edges.
+    Returns (V, F, row offsets of each member, how many of F are the
+    members' own)."""
+    from scipy.spatial import cKDTree
+    members = list(members)
+    off = np.r_[0, np.cumsum([len(panels[m].V) for m in members])]
+    at = {m: int(o) for m, o in zip(members, off[:-1])}
+    V = np.vstack([panels[m].V for m in members])
+    F = [panels[m].F + at[m] for m in members]
+    nown = sum(len(f) for f in F)
+    vn = np.vstack([panels[m].mesh().vertex_normals for m in members])
+    for i in members:
+        for L in B[i]:
+            for j in np.unique(L["q"][L["q"] >= 0]):
+                j = int(j)
+                if j not in at or j < i:
+                    continue
+                brun = [M["v"][r] for M in B[j] for r in _runs(M["q"] == i)]
+                for r in _runs(L["q"] == j):
+                    a = L["v"][r]
+                    if len(a) < 2 or not brun:
+                        continue
+                    Xa = panels[i].V[a]
+                    bb = min(brun, key=lambda r_: float(cKDTree(panels[j].V[r_]).query(Xa)[0].mean()))
+                    s_a = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(Xa, axis=0), axis=1))]
+                    _, k = cKDTree(Xa).query(panels[j].V[bb])
+                    if len(bb) > 1 and np.corrcoef(np.arange(len(bb)), s_a[k])[0, 1] < 0:
+                        bb = bb[::-1]
+                    tris = np.array(_zip(a + at[i], bb + at[j], Xa, panels[j].V[bb]), np.int64).reshape(-1, 3)
+                    if len(tris):
+                        nrm = np.cross(V[tris[:, 1]] - V[tris[:, 0]], V[tris[:, 2]] - V[tris[:, 0]])
+                        flip = (nrm * vn[tris[:, 0]]).sum(1) < 0
+                        tris[flip] = tris[flip][:, ::-1]
+                        F.append(tris)
+    return V, np.vstack(F), off, nown
+
+
+def _patch_chart(V, F, own):
+    """The chart of a patch (`_chart`; `own`: how many of F are the panel's
+    own triangles, first), kept to the triangles joined to the
+    panel's own through shared edges (a neighbour's triangle that touches
+    the rest at a corner only would pinch the chart); rows of V outside it
+    get NaN."""
+    import igl
+    import trimesh
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    for _ in range(16):         # a neighbour's or a bridge's triangle that folds or pinches: drop it
+        D = np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+        _, inv, cnt = np.unique(D, axis=0, return_inverse=True, return_counts=True)
+        _, uinv, ucnt = np.unique(np.sort(D, axis=1), axis=0, return_inverse=True, return_counts=True)
+        badf = ((cnt[inv.ravel()] > 1) | (ucnt[uinv.ravel()] > 2)).reshape(3, -1).any(0)
+        r = igl.is_vertex_manifold(np.asarray(F, np.int64))
+        bad = np.nonzero(~np.asarray(r[0] if isinstance(r, tuple) else r).astype(bool).ravel())[0]
+        drop = (badf | np.isin(F, bad).any(1)) & (np.arange(len(F)) >= own)
+        if not drop.any():
+            break
+        F = F[~drop]
+    adj = trimesh.Trimesh(V, F, process=False).face_adjacency
+    nf = len(F)
+    _, lab = connected_components(coo_matrix((np.ones(len(adj)), (adj[:, 0], adj[:, 1])), shape=(nf, nf)),
+                                  directed=False)
+    Fm = F[lab == lab[0]]
+    used = np.unique(Fm)
+    remap = -np.ones(len(V), np.int64)
+    remap[used] = np.arange(len(used))
+    uv = np.full((len(V), 2), np.nan)
+    uv[used] = _chart(V[used], remap[Fm])
+    return uv
+
+
+def _band_fit(p, uv, Yuv, Y, tol, span, span_min):
+    """A panel's B-spline through its own vertices and its neighbours'
+    points across the gaps (`Y` at chart places `Yuv`), on a box a span
+    past all of them; the span made finer (to `span_min`) where the
+    panel's own vertices ask for it on this box."""
+    U = np.vstack([uv, Yuv]) if len(Y) else uv
+    X = np.vstack([p.V, Y]) if len(Y) else p.V
+    own = np.r_[np.ones(len(uv), bool), np.zeros(len(Y), bool)]
+    box = (U.min(0) - span, U.max(0) + span)
+    return _fit(U, X, own, tol, box, span, span_min)
+
+
+def _alone_spans(panels, tol):
+    """The knot span each panel's own vertices need (`_fit` on its own
+    chart), and its mean edge length."""
+    edge = [float(np.mean(np.linalg.norm(p.V[p.F[:, 1]] - p.V[p.F[:, 0]], axis=1))) for p in panels]
+    spans = []
+    for i, p in enumerate(panels):
+        uv = _chart(p.V, p.F)
+        ext = np.ptp(uv, axis=0)
+        span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge[i])))
+        _, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0, edge[i])
+        spans.append(float(info["span"]))
+    return spans, edge
+
+
+def _carry(panels, B, members, tol, span, span_min):
+    """One surface for several panels, if it carries them: their merged mesh
+    (`_merge`) charted as one (no triangle of theirs lost or turned over in
+    the chart) and fitted within `tol` by one B-spline at `span` (finer to
+    `span_min` if needed). Returns a group dict, or None."""
+    V, F, off, nown = _merge(panels, B, members)
+    try:
+        uv = _patch_chart(V, F, nown)
+    except RuntimeError:                       # igl::lscm on a mesh it cannot chart
+        return None
+    if not np.isfinite(uv).all():
+        return None
+    Fo = F[:nown]
+    e1, e2 = uv[Fo[:, 1]] - uv[Fo[:, 0]], uv[Fo[:, 2]] - uv[Fo[:, 0]]
+    signed = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    if min((signed > 0).sum(), (signed < 0).sum()) > 0:
+        return None
+    f, info = _fit(uv, V, np.ones(len(V), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, span_min)
+    if info["rms"] > tol:
+        return None
+    info.pop("lam", None)
+    return dict(members=list(members), fit=f, info=info, chart={m: uv[off[k]:off[k + 1]] for k, m in enumerate(members)})
+
+
+def _components_of(n, pairs):
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    a = np.array([i for i, _ in pairs] + [0], np.int64)
+    b = np.array([j for _, j in pairs] + [0], np.int64)
+    _, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
+    return [list(np.nonzero(lab == k)[0]) for k in np.unique(lab)]
+
+
+def theme(panels, B, widths, tol, progress=None):
+    """The theme surfaces: panels joined by shut lines grouped onto one
+    B-spline each, so a shut line inside a group is continuous by
+    construction (both panels are trimmed from the same surface). A
+    connected set of panels is first tried whole (`_carry`); if one surface
+    cannot carry it, panels are merged a shut line at a time, longest line
+    first, while the merged surface still carries them. Knot span: the
+    finest any panel needs alone. A group with neighbouring groups is
+    fitted again with their vertices within two spans of each line (a
+    cubic's reach) charted with it across the bridged gaps (`_patch`), so
+    the surfaces carry on into each other there. Returns ([group dict],
+    {panel: group index})."""
+    spans, edge = _alone_spans(panels, tol)
+    length = {}
+    for i, loops in enumerate(B):
+        for L in loops:
+            for j in np.unique(L["q"][L["q"] >= 0]):
+                c = 0.5 * (L["x"][L["q"] == j] + L["foot"][L["q"] == j])
+                key = tuple(sorted((i, int(j))))
+                length[key] = length.get(key, 0.0) + float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
+    groups = []
+    for comp in _components_of(len(panels), sorted(widths)):
+        span = float(min(spans[m] for m in comp))
+        smin = 0.5 * float(min(edge[m] for m in comp))      # half the vertex spacing: below it no vertex sets a pole
+        whole = _carry(panels, B, comp, tol, span, smin) if len(comp) > 1 else None
+        if whole is not None:
+            groups.append(dict(whole, span=span, smin=smin))
+            continue
+        part = {m: [m] for m in comp}
+        for (i, j) in sorted((k for k in length if k[0] in part), key=lambda k: -length[k]):
+            gi, gj = part[i], part[j]
+            if gi is gj:
+                continue
+            g = _carry(panels, B, gi + gj, tol, span, smin)
+            if g is not None:
+                merged = gi + gj
+                for m in merged:
+                    part[m] = merged
+        seen = []
+        for m in comp:
+            if not any(part[m] is x for x in seen):
+                seen.append(part[m])
+        for members in seen:
+            g = _carry(panels, B, members, tol, span, smin) if len(members) > 1 else None
+            if g is None:
+                p = panels[members[0]]
+                uv = _chart(p.V, p.F)
+                f, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, smin)
+                info.pop("lam", None)
+                g = dict(members=[members[0]], fit=f, info=info, chart={members[0]: uv})
+            groups.append(dict(g, span=span, smin=smin))
+    of = {m: k for k, g in enumerate(groups) for m in g["members"]}
+    # between groups: refit each group with its neighbours' vertices across the gaps
+    for k, g in enumerate(groups):
+        nb = sorted({of[int(j)] for m in g["members"] for L in B[m] for j in L["q"][L["q"] >= 0]} - {k})
+        g["neighbours"] = nb
+        if not nb or len(g["members"]) > 1:
+            continue
+        i = g["members"][0]
+        span, smin = g["span"], g["smin"]
+        Vp, Fp, ids, rows = _patch(panels, B, i, 2.0 * span)
+        try:
+            uvp = _patch_chart(Vp, Fp, len(panels[i].F))
+        except RuntimeError:
+            continue
+        n = len(panels[i].V)
+        if not np.isfinite(uvp[:n]).all():
+            continue
+        Y, Yuv = [], []
+        for j in sorted(ids):
+            ok = np.isfinite(uvp[rows[j]]).all(1)
+            Y.append(panels[j].V[ids[j][ok]])
+            Yuv.append(uvp[rows[j]][ok])
+        Y, Yuv = np.vstack(Y), np.vstack(Yuv)
+        f, info = _band_fit(panels[i], uvp[:n], Yuv, Y, tol, span, smin)
+        info.pop("lam", None)
+        g.update(fit=f, info=dict(info, band=len(Y)), chart={i: uvp[:n]})
+    for k, g in enumerate(groups):
+        g["info"].update(rms=round(float(g["info"]["rms"]), 4), aloneSpans=[round(spans[m], 3) for m in g["members"]])
+        if progress:
+            progress(f"theme surface {k}: {', '.join(panels[m].name for m in g['members'])}: "
+                     f"{g['info']['poles']} poles, RMS {g['info']['rms']} mm")
+    return groups, of
+
+
+# ---- trimming -----------------------------------------------------------------------
+
+def _resample_closed(P, n):
+    seg = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)
+    s = np.r_[0.0, np.cumsum(seg)]
+    tot = s[-1]
+    q = np.linspace(0.0, tot, n, endpoint=False)
+    Pc = np.vstack([P, P[:1]])
+    return np.column_stack([np.interp(q, s, Pc[:, k]) for k in range(P.shape[1])])
+
+
+def trim_loops(p, loops, fit, chart):
+    """Each boundary loop as points on the shut line: the gap's centreline
+    where a neighbour is across, the panel's own edge where none is; with
+    their parameters on the panel's surface. [(points (K, 3), t (K, 2))]."""
+    out = []
+    for L in loops:
+        x = L["x"].copy()
+        g = L["q"] >= 0
+        x[g] = 0.5 * (L["x"][g] + L["foot"][g])
+        t0 = fit.t(chart[L["v"]])
+        out.append((x, fit.project(x, t0), g))
+    return out
+
+
+def trim_face(fit, loops):
+    """The panel's open face: its surface trimmed by the loops (the
+    longest outer, the rest holes), each a periodic cubic through the
+    loop's parameters. Returns (TopoDS_Face, valid)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.ShapeFix import ShapeFix_Face
+
+    from .surfacing import _edge_on
+
+    wires = []
+    for x, t, _ in loops:
+        n = max(48, min(400, 2 * len(t)))
+        tt = _resample_closed(t, n)
+        area = 0.5 * float(np.sum(tt[:, 0] * np.roll(tt[:, 1], -1) - np.roll(tt[:, 0], -1) * tt[:, 1]))
+        wires.append((abs(area), area, tt))
+    wires.sort(key=lambda w: -w[0])
+    mf = None
+    for k, (_, area, tt) in enumerate(wires):
+        if (k == 0) != (area > 0):
+            tt = tt[::-1]
+        e = _edge_on(fit.S.geom, tt, True)
+        w = BRepBuilderAPI_MakeWire(e).Wire()
+        if mf is None:
+            mf = BRepBuilderAPI_MakeFace(fit.S.geom, w, True)
+        else:
+            mf.Add(w)
+    face = mf.Face()
+    fx = ShapeFix_Face(face)
+    fx.Perform()
+    face = fx.Face()
+    return face, bool(BRepCheck_Analyzer(face).IsValid())
+
+
+# ---- grading ---------------------------------------------------------------------------
+
+def _derivs(fit, t):
+    from .classa import _BSplineFace
+    return _BSplineFace(fit.S.geom).derivs(np.clip(t, 0.0, 1.0))
+
+
+def shut_line_metrics(pts, tP, tQ, fitP, fitQ, size):
+    """Across one shut line, at its centreline points: G0 (mm, the two
+    surfaces apart), G1 (deg), the stripe's offset (deg of reflected
+    direction and in stripes) and kink (deg, worst light), and the stripes
+    gained or lost (classa's measures of a shared edge, taken across the
+    gap). Arrays, one per point."""
+    from .classa import STRIPE_PITCH, _dot, local, stripe_kink
+    DA, DB = _derivs(fitP, tP), _derivs(fitQ, tQ)
+    nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)]))
+    nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)]))
+    nB = np.where((_dot(nA, nB) < 0)[:, None], -nB, nB)
+    T = _unit(np.gradient(pts, axis=0)) if len(pts) > 1 else np.tile([1.0, 0, 0], (len(pts), 1))
+    a, b = local(DA, nA, T), local(DB, nB, T)
+    g0 = np.linalg.norm(DA[(0, 0)] - DB[(0, 0)], axis=1)
+    g1 = np.degrees(np.arctan2(np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))))
+    WA = np.stack([a["TT"], a["Td"], a["dd"]], -1)
+    WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
+    kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
+    jump = np.abs(a["dd"] - b["dd"]) * size / STRIPE_PITCH
+    return dict(G0=g0, G1=g1, offset=2.0 * g1, stripes=np.radians(2.0 * g1) / STRIPE_PITCH, kink=kink, jump=jump,
+                points=DA[(0, 0)], normal=nA)
+
+
+def _params(fit, chart, V, X):
+    """Parameters on a surface of points X near a panel: from the nearest
+    vertex's place in the panel's chart, then the closest point."""
+    from scipy.spatial import cKDTree
+    _, k = cKDTree(V).query(X)
+    return fit.project(X, fit.t(chart[k]))
+
+
+def _tessellate(faces, tol):
+    """All the trimmed faces triangulated at once (chord `tol`, the shape
+    gate's own unit): (trimesh, face index of each triangle)."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+
+    from .subd import tessellate
+    c = TopoDS_Compound()
+    b = BRep_Builder()
+    b.MakeCompound(c)
+    for f in faces:
+        b.Add(c, f)
+    return tessellate(c, deflection=float(tol))
+
+
+# ---- the run ------------------------------------------------------------------------------
+
+def _write_parts(pieces, path):
+    import trimesh
+    scene = trimesh.Scene()
+    for p in pieces:
+        scene.add_geometry(p.mesh(), node_name=p.name, geom_name=p.name)
+    scene.export(path)
+    return path
+
+
+def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance=None, zebra=True, progress=None,
+                     samples=30000):
+    """`loadpath resurface --panels`: see the module docstring. Writes `out`
+    (a STEP of one open shell per panel), a .json report and, with `zebra`,
+    a zebra sheet of every shut line beside it, and the parts (glass,
+    wheels, ...) as a mesh file `<stem>.parts.glb`. Returns the report."""
+    import trimesh
+
+    from . import classa, subd
+    from .classa import CLASSES, KINK_DEG
+    from .resurface import _distance_gate, _nearest
+
+    t0 = time.time()
+    stages = {}
+
+    def stage(name, t):
+        stages[name] = round(time.time() - t, 2)
+        if progress:
+            progress(f"{name}: {stages[name]} s")
+
+    t = time.time()
+    pieces, T = read_pieces(source, size=size, scale=scale, up=up)
+    stage("read", t)
+    t = time.time()
+    classify(pieces)
+    panels = [p for p in pieces if p.kind == "panel"]
+    stage("classify", t)
+    if not panels:
+        kinds = sorted({p.kind for p in pieces})
+        raise ValueError(f"panels: no open panel seen from outside among {len(pieces)} pieces ({', '.join(kinds)}); a fused "
+                         "closed body has no panels to trim: resurface it without --panels")
+    t = time.time()
+    B, widths = shut_lines(panels)
+    stage("shut lines", t)
+    body = trimesh.util.concatenate([p.mesh() for p in panels])
+    floor = subd.pick_tolerance(noise=subd.noise(body))[0]
+    tol = float(tolerance) if tolerance else floor
+    t = time.time()
+    groups, of = theme(panels, B, widths, tol, progress)
+    fits = [groups[of[i]]["fit"] for i in range(len(panels))]
+    charts = [groups[of[i]]["chart"][i] for i in range(len(panels))]
+    stage("fit", t)
+    t = time.time()
+    faces, rows = [], []
+    for i, p in enumerate(panels):
+        loops = trim_loops(p, B[i], fits[i], charts[i])
+        face, valid = trim_face(fits[i], loops)
+        faces.append(face)
+        rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i]))
+    stage("trim", t)
+    size_mm = float(np.linalg.norm(np.ptp(body.vertices, axis=0)))
+
+    # the result's surfaces, the shape gate on each panel's own area, the Class-A face checks
+    t = time.time()
+    surface, face_ids = _tessellate(faces, tol)
+    total = sum(p.area for p in panels)
+    gates = []
+    for i, p in enumerate(panels):
+        k = int(max(200, samples * p.area / total))
+        X, _ = trimesh.sample.sample_surface(p.mesh(), k, seed=i)
+        tt = _params(fits[i], charts[i], p.V, X)
+        d = np.linalg.norm(fits[i].eval(tt) - X, axis=1)          # to the panel's surface: its closest point
+        out_ = ~classa._inside(faces[i], tt)                        # ... unless that falls off the trimmed face
+        mine = surface.submesh([np.nonzero(face_ids == i)[0]], append=True)
+        if out_.any():
+            d[out_] = _nearest(mine, X[out_])[1]
+        g = _distance_gate(d, None, tol, 0.0)
+        gates.append(d)
+        q = classa.check(faces[i], target="A")
+        rows[i].update(shapeGate=dict({k_: g[k_] for k_ in ("lostP99", "lostRms", "ratio", "limit", "pass")},
+                                      offFace=round(float(out_.mean()), 4)),
+                       quality=dict(passed=q["pass"], cls=q["class"], wiggleFaces=q["counts"]["wiggleFaces"],
+                                    worstWiggle=q["worst"].get("wiggle", {}).get("value")))
+    gate = _distance_gate(np.concatenate(gates), None, tol, 0.0)
+    stage("gates", t)
+
+    # every shut line: stripes across the gap
+    t = time.time()
+    lines = []
+    items, titles = [], []
+    lim_off = 2.0 * CLASSES["A"]["G1"]
+    for i, p in enumerate(panels):
+        for L in B[i]:
+            for j in np.unique(L["q"][L["q"] >= 0]):
+                j = int(j)
+                if j < i:
+                    continue        # each line once, from the lower panel's side
+                sel = np.nonzero(L["q"] == j)[0]
+                if len(sel) < 2:
+                    continue
+                c = 0.5 * (L["x"][sel] + L["foot"][sel])
+                tP = fits[i].project(c, fits[i].t(charts[i][L["v"][sel]]))
+                tQ = _params(fits[j], charts[j], panels[j].V, c)
+                m = shut_line_metrics(c, tP, tQ, fits[i], fits[j], size_mm)
+                offset, kink, jump = float(m["offset"].max()), float(m["kink"].max()), float(m["jump"].max())
+                cont = bool(offset <= lim_off and kink <= KINK_DEG and jump <= 1.0)
+                worst = int(np.argmax(np.maximum(m["offset"] / lim_off, m["kink"] / KINK_DEG)))
+                length = float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
+                lines.append(dict(panels=[p.name, panels[j].name], width=round(widths.get((i, j), float("nan")), 3),
+                                  sameSurface=bool(of[i] == of[j]),
+                                  length=round(length, 1), samples=len(c), G0=round(float(m["G0"].max()), 4),
+                                  G1=round(float(m["G1"].max()), 4), stripeOffset=round(offset, 4),
+                                  stripeOffsetStripes=round(float(m["stripes"].max()), 4), stripeKink=round(kink, 3),
+                                  stripeJump=round(jump, 3), continuous=cont,
+                                  point=np.round(m["points"][worst], 2).tolist()))
+                mid = len(c) // 2
+                items.append(dict(centre=m["points"][mid], normal=m["normal"][mid],
+                                  radius=float(np.clip(0.2 * length, 6.0 * max(widths.get((i, j), 1.0), 1.0), 0.5 * length))))
+                titles.append(f"{p.name} | {panels[j].name}: gap {widths.get((i, j), 0):.1f} mm\n"
+                              f"stripe offset {offset:.3f} deg ({float(m['stripes'].max()):.3f} stripe), "
+                              f"kink {kink:.2f} deg{'' if cont else '  NOT CONTINUOUS'}")
+    stage("shut line grades", t)
+
+    parts = [dict(name=p.name, kind=p.kind, area=round(p.area, 1), closed=p.closed, transparent=p.transparent,
+                  exposure=p.exposure, depth=p.depth, lo=np.round(p.V.min(0), 2).tolist(), hi=np.round(p.V.max(0), 2).tolist())
+             for p in pieces if p.kind != "panel"]
+    surfaces = [dict(panels=[panels[m].name for m in g["members"]], neighbours=g.get("neighbours", []), **g["info"])
+                for g in groups]
+    rep = dict(mode="panels", valid=bool(all(r["valid"] for r in rows)), faces=len(faces), panels=rows, surfaces=surfaces,
+               shutLines=lines, parts=parts, shapeGate=gate, tolerance=round(tol, 4), sigma=None,
+               transform=np.round(T, 8).tolist(), gaps=dict(count=len(widths), widths=sorted(round(w, 3) for w in widths.values())),
+               quality={"pass": bool(gate["pass"] and all(r["quality"]["passed"] for r in rows) and all(x["continuous"] for x in lines)),
+                        "shutLines": len(lines), "continuous": sum(x["continuous"] for x in lines),
+                        "panelsClassA": sum(r["quality"]["passed"] for r in rows)},
+               step=None, zebra=None, partsFile=None)
+    rep["surface"] = surface
+    rep["shape"] = faces
+    if out:
+        t = time.time()
+        os.makedirs(os.path.dirname(os.path.abspath(str(out))), exist_ok=True)
+        _write_step(faces, [p.name for p in panels], out)
+        rep["step"] = str(out)
+        stem = os.path.splitext(str(out))[0]
+        others = [p for p in pieces if p.kind != "panel"]
+        if others:
+            rep["partsFile"] = _write_parts(others, stem + ".parts.glb")
+        if zebra and items:
+            from .surfacequality import _closeups
+            order = np.argsort([-(x["stripeOffset"] / lim_off + x["stripeKink"] / KINK_DEG) for x in lines])
+            sel = order[:12]
+            rep["zebra"] = stem + "-zebra.png"
+            _closeups(rep["surface"], [items[k] for k in sel], [titles[k] for k in sel], rep["zebra"], 16, 520,
+                      overview=True)
+        stage("write", t)
+    rep["stages"] = stages
+    rep["seconds"] = round(time.time() - t0, 2)
+    return rep
+
+
+def resurface_panels_file(source, out, size=None, scale=None, up=None, tolerance=None, progress=None, **kw):
+    """`loadpath resurface --panels`: `resurface_panels`, with its report
+    also written as .json beside the STEP. Returns the report (without the
+    shapes)."""
+    r = resurface_panels(source, out=out, size=size, scale=scale, up=up, tolerance=tolerance, progress=progress, **kw)
+    return write_report(r, out)
+
+
+def write_report(r, out):
+    """The report of `resurface_panels` without its shapes, written as .json
+    beside the STEP `out`; returns it."""
+    import json
+    rep = {k: v for k, v in r.items() if k not in ("surface", "shape")}
+    with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
+        json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    return rep
+
+
+def _write_step(faces, names, path):
+    """One open shell per panel, named, in one STEP."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Shell
+
+    from .surfacing import write_step
+    shells = []
+    b = BRep_Builder()
+    for f in faces:
+        s = TopoDS_Shell()
+        b.MakeShell(s)
+        b.Add(s, f)
+        shells.append(s)
+    return write_step(shells, path, names=names)

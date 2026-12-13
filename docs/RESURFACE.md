@@ -345,12 +345,72 @@ cores shared with other runs. Before is a517d84, after is the four changes toget
 The character still fails, correctly: the seal (see below) swallows the petals and webs the arms to the
 body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a spindle).
 
+## Panels: `--panels` (2026-12-13)
+
+A modeller's car comes as panels: open sheets with a shut-line gap between them, plus glass, wheels and
+mirrors. Sealing that into one skin loses the layout Class A is judged on. `loadpath resurface car.glb --panels`
+(`loadpath/panels.py`; its docstring has the rules) keeps it:
+
+- Pieces are classified by measurement, as listed below. Parts go to `car.parts.glb` and the JSON's `parts`, never into the body.
+  - Closed: a wheel or a mirror.
+  - Transparent material: glass.
+  - Open sheet seen from outside over most of its area: a panel. Rays are cast over the upper hemisphere, with every piece occluding.
+  - Seen in part: recessed.
+  - Never seen: hidden.
+- Shut lines are found between facing panel edges. Each gap's width is measured and nothing is bridged further than that.
+- One theme surface across the gaps:
+  - Panels joined by shut lines are merged with a strip across each gap, charted as one with LSCM, and fitted with one cubic B-spline.
+  - The knot span is the coarsest each panel needs alone. The fairness is the largest that keeps the RMS within the tolerance (discrepancy principle).
+  - A set no single surface carries is merged a line at a time, longest first.
+  - A panel left alone is fitted with a band of its neighbours.
+  - Panels on one surface are trimmed from it, so across their shut lines the highlight is the same surface, not a matched one.
+- Output: one STEP with a named open shell per panel, the JSON report beside it, and a zebra sheet of the twelve worst lines with an overview.
+- Grades per shut line: width, G0, G1, stripe offset (degrees and stripes) and stripe kink (`classa.stripe_kink`). A line is continuous when the offset is under 2 × 0.1° and the kink under 1°.
+- Grades per panel: a valid face, Class A wiggle, and the shape gate on the panel's own area. The source panel's samples are measured to its surface, or to the triangulated face where the foot falls off the trim (`offFace`).
+- Exit codes:
+  - 0: pass;
+  - 1: a face is not valid;
+  - 2: no open panel seen from outside (a fused body: refused);
+  - 3: the shape gate failed.
+
+  Continuity and Class A are reported, not exit codes.
+
+Measured on the synthetic car with `python -m loadpath.benchmarks.panelcar` (`loadpath/benchmarks/panelcar.py`), on 4 cores. The car:
+- generated in code: a 4.4 m superquadric theme with a cabin ramp and tumblehome, marched at 20 mm;
+- 13 panels at 4 mm shut lines, measured along the surface;
+- 4 glass, 4 wheels, 2 mirrors.
+
+The same eval runs in CI as surfacing.yml's `panelcar` case.
+
+| | |
+|---|---|
+| classified | 13 panels, 4 glass, 6 closed parts: as generated |
+| shut lines | 16, widths 3.99-4.05 mm (generated 4.0) |
+| theme | 2 surfaces. The 12 panels below the roof: one 140 × 87 B-spline, RMS 0.098 mm. The roof alone (its lines run only to glass): 51 × 38, RMS 0.095 mm. Tolerance 0.1 mm. |
+| faces | 13 valid open shells |
+| shape gate | pass on every panel, p99 0.09-0.58 mm against 0.67; whole car 0.42 mm (4.2 tau against 6.7) |
+| continuity | 16 of 16 lines: G0, G1, stripe offset and kink all 0 (same surface) |
+| to the theme | RMS 0.077, p99 0.33, max 0.81 mm (delivered surface sampled, to the implicit theme) |
+| Class A | 9 of 13. The quarters (4 curvature extrema along one iso-curve) and bumpers (3) fail wiggle. |
+| time | 29 s: fit 14, gates 8, write 3 |
+
+Readings checked:
+- The wiggle is the theme's own. The true theme, sampled along the same iso-curve directions, has the same counts (quarters 4, bumpers 3). The rule reads a doubly curved panel in chart directions that do not follow its form; it is not ripple from the fit.
+- On the zebra sheet the stripes cross every line unbroken. The ragged outlines and wavy stripe edges come from the 0.1 mm tessellation: they look the same when those triangles are drawn with the theme's exact normals. So does the bright patch at the left A-pillar base, which is the theme's form.
+
+Not there:
+- Fused meshes. A car modelled as one welded skin, with grooves where its shut lines are, has no panels and is refused (exit 2). Cutting it at the grooves, or at the caller's `lines`/`view_lines`, is the next step.
+- Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
+- Glass and the other parts are passed through, not surfaced. A panel modelled closed (both skins of a sheet) is a part.
+- Wiggle on doubly curved panels (above) is reported. Whether Class A should read it along the form's own flow is open.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
 (the error is in the JSON; a seal that lost the shape stops here, before fitting, and its numbers are in the
 `.json` beside the STEP's path under `seal`). 3: the shape gate failed, the result lost part of the source; the JSON carries
 `"ok": false` and `"failed"`, and one line goes to stderr. The Class-A grade (`quality`) is not an exit code.
+`--panels` has its own (see Panels above).
 
 Every mesh file the package reads (study mesh shapes, MCP, the CLI's part loads, interface sources) is welded by
 position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits are not read as shells.
