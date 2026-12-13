@@ -315,6 +315,34 @@ def test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_
     print("  variation by weight 1, 1e2, 1e4:", np.round(v, 4))
 
 
+def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
+    """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
+    remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
+    at a star point are the only ones missing, and the energy density there is 1.2 x the rest's
+    (mouse, after fairing), so the minimiser is not hiding variation in the gap. A crease takes the
+    faces within a fine ring of it (here the top rim of a remote's box cage: 84 % at level 2)."""
+    mesh, _ = g.generate("remote", "typical", 0, pitch=1.0)
+    k = (14, 5, 2)
+    cage, G = box_cage(mesh, k)
+
+    def share(c, level):
+        H = subd.Hierarchy(c, level)
+        X = ff._Exact(H)
+        F, P = H.fine, H.limit(c.V)
+        A = np.linalg.norm(np.cross(P[F.Q[:, 1]] - P[F.Q[:, 0]], P[F.Q[:, 3]] - P[F.Q[:, 0]]), axis=1) + \
+            np.linalg.norm(np.cross(P[F.Q[:, 2]] - P[F.Q[:, 1]], P[F.Q[:, 2]] - P[F.Q[:, 3]]), axis=1)
+        cov = np.zeros(len(F.Q), bool)
+        cov[X.faces] = True
+        return float(A[cov].sum() / A.sum())
+    assert share(cage, 2) > 0.99
+    E = cage.E
+    rim = (G[:, 2] == k[2])
+    top = E[rim[E].all(1) & ((G[E[:, 0], 0] == G[E[:, 1], 0]) & (G[E[:, 0], 0] % k[0] == 0)
+                             | (G[E[:, 0], 1] == G[E[:, 1], 1]) & (G[E[:, 0], 1] % k[1] == 0))]
+    creased = share(subd.Cage(cage.V, cage.Q, sharp=top), 2)
+    assert 0.5 < creased < 0.99
+
+
 if __name__ == "__main__":
     import time
     for f in (test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
@@ -324,7 +352,8 @@ if __name__ == "__main__":
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,
-              test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy):
+              test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy,
+              test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
         t = time.time()
         f()
         print(f.__name__, round(time.time() - t, 1), "s")
