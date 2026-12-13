@@ -40,8 +40,29 @@ def test_zebra_crease_has_two_one_sided_reflections():
     split = [_Panel(poles[:, i:i+2], 1, 1) for i in (0, 1)]
     fold = _Panel(poles, 1, 1, vknots=[0., 0., .73, 1., 1.])
     for surfaces in (split, [fold]):
-        image = Q.zebra_surfaces(surfaces, cam, n=(2, 2))
-        assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
+        for spline in (False, True):
+            image = Q.zebra_surfaces(surfaces, cam, n=(2, 2), spline_normals=spline)
+            assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
+
+
+def test_zebra_visible_spline_normals_follow_hidden_slope():
+    # z = y/2 + .6(y³ - y/4). All three tessellation rows lie on
+    # z = y/2, so the visible triangle's UV follows that plane exactly.
+    poles = [[[x, y, y/2 + z] for y, z in zip(np.linspace(-.5, .5, 4), (0., .1, -.1, 0.))]
+             for x in (-.5, .5)]
+    sheet = _Panel(poles, 1, 3)
+    for lens in (dict(ortho=1.), dict(fov=14.)):
+        cam = Camera(position=(0, 0, 3), direction="top", width=81, height=81, **lens)
+        rows = 40 - np.arange(81)
+        ray = rows / cam.focal if cam.perspective else 0.
+        y = 3 * ray / (1 + ray/2) if cam.perspective else rows / 81
+        slope = .5 + .6 * (3*y*y - .25)
+        angle = np.arctan(ray) - 2 * np.arctan(slope)
+        ref = (140 + 100*np.tanh(6*np.sin(14*angle))).astype(np.uint8)
+        precise = Q.zebra_surface(sheet, cam, n=(2, 2), spline_normals=True)
+        assert np.allclose(precise[:, :, 0], ref[:, None], atol=1)
+        preview = Q.zebra_surface(sheet, cam, n=(2, 2))
+        assert np.any((preview[:, :, 0] >= 140) != (ref[:, None] >= 140))
 
 
 def test_zebra_catches_a_ripple_between_uniform_samples():
@@ -66,7 +87,9 @@ def test_zebra_occlusion_uses_depth_in_either_order():
     assert near[40, 40, 0] > 238 and far[40, 40, 0] < 41
     expected = np.where(near < 255, near, far)
     for pair in ([front, rear], [rear, front]):
-        assert np.array_equal(Q.zebra_surfaces(iter(pair), cam, n=(2, 2)), expected)
+        for spline in (False, True):
+            image = Q.zebra_surfaces(iter(pair), cam, n=(2, 2), spline_normals=spline)
+            assert np.array_equal(image, expected)
     with np.testing.assert_raises_regex(ValueError, "at least one surface"):
         Q.zebra_surfaces([], cam)
 
