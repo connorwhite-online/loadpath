@@ -655,6 +655,59 @@ def demote(p, kind, why):
     p.extra.pop("made", None)
 
 
+def scenery(pieces):
+    """The pieces that are the scene, not the car: an open sheet with all
+    the rest on one side of its plane and off it (all but the shape gate's
+    share of their vertices, `resurface.SHAPE_SHARE`, beyond its own
+    thickness on that side; a sheet beside another in its plane is not
+    the scene) that
+    reaches past their bounds in its plane on two sides or more: a ground
+    under every wheel, a backdrop behind it (read again without the
+    ground, which reaches past it). Read from where it lies, not its name
+    or its flatness (a backdrop may curve). A body panel has the rest of
+    the car on one side at most where it is outermost (a roof), and never
+    reaches past the car's footprint; a floor pan has the tyres below it.
+    Seen from the ground's observer (`exposure`), a ground plane is all
+    seen and was a real car's largest panel (11 m2, skin share 0.90 on
+    another). Returns {index: why}."""
+    from .resurface import SHAPE_SHARE
+    out = {}
+    if len(pieces) < 2:
+        return out
+    allV = np.vstack([p.V for p in pieces])
+    owner = np.repeat(np.arange(len(pieces)), [len(p.V) for p in pieces])
+    every = max(1, len(allV) // SAMPLES)            # a screen on SAMPLES of the vertices first: a share of 1% has a
+    sub, sub_owner = allV[::every], owner[::every]  # standard error of 0.07% there, so twice it rejects none of them
+    frames = {}
+    while True:
+        live = np.array([i not in out for i in range(len(pieces))])
+        found = {}
+        for i, p in enumerate(pieces):
+            if p.closed or not live[i] or live.sum() < 2:
+                continue
+            if i not in frames:
+                c = p.V.mean(0)
+                W = np.linalg.svd(p.V - c, full_matrices=False)[2]
+                frames[i] = (c, W, float(np.abs((p.V - c) @ W[2]).max()))
+            c, W, thick = frames[i]
+            a, b = (p.V - c) @ W[:2].T, (sub[(sub_owner != i) & live[sub_owner]] - c) @ W.T
+            if (a.min(0) < b[:, :2].min(0)).sum() + (a.max(0) > b[:, :2].max(0)).sum() < 2:
+                continue                            # not past even these bounds: not past all of them
+            side = 1.0 if np.median(b[:, 2]) >= 0.0 else -1.0
+            if (side * b[:, 2] <= thick).mean() > 2.0 * SHAPE_SHARE:
+                continue
+            rest = (owner != i) & live[owner]
+            Q = allV[rest] @ W.T - c @ W.T          # the rest in the piece's frame: in plane, in plane, normal
+            far = float((side * Q[:, 2] <= thick).mean())
+            past = int((a.min(0) < Q[:, :2].min(0)).sum() + (a.max(0) > Q[:, :2].max(0)).sum())
+            if far <= SHAPE_SHARE and past >= 2:
+                found[i] = (f"the scene, not the car: all the rest lies on one side of its plane ({far:.1%} of their "
+                            f"vertices in or past it) and it reaches past their bounds on {past} sides")
+        if not found:
+            return out
+        out.update(found)
+
+
 def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
     """Each piece's kind, in place: "panel" (an open sheet seen from outside
     over most of its area that a chart lays flat), "glass" (a transparent
@@ -672,9 +725,15 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
     `depth`: median distance of a non-panel's samples to the nearest panel,
     mm. A panel is not judged by its size (a fuel door is a panel) nor by
     its holes (`trim_face` trims them): by whether one surface can carry it
-    and whether it is skin rather than something on it."""
-    shares, seen = exposure(pieces, n, k)
-    for p, s in zip(pieces, shares):
+    and whether it is skin rather than something on it. The scene's pieces
+    (`scenery`: a ground, a backdrop) are "scene", with `why`, and are not
+    read at all."""
+    scene = scenery(pieces)
+    for i, why in scene.items():
+        demote(pieces[i], "scene", why)
+    car = [p for i, p in enumerate(pieces) if i not in scene]
+    shares, seen = exposure(car, n, k)
+    for p, s in zip(car, shares):
         p.exposure = round(s, 4)
         if p.closed:
             p.kind = "closed"
@@ -695,10 +754,10 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
             p.kind = "recessed"
         else:
             p.kind = "hidden"
-    for p in pieces:
+    for p in car:
         p.extra["samples"] = seen[p.name][0]
-    mounted(pieces, tolerance)
-    depths(pieces)
+    mounted(car, tolerance)
+    depths(car)
     return pieces
 
 
@@ -1212,11 +1271,14 @@ def _chart(V, F, relax=True, made=False):
 
 class _Fit:
     """One panel's B-spline: the surfacing.Surface on (0, 1)^2 and the
-    chart box (lo, size) that maps chart mm to its parameters."""
+    chart box (lo, size) that maps chart mm to its parameters; `knots`
+    (u, v), full and clamped, where refined along its edge (`_refine`),
+    else uniform."""
 
-    def __init__(self, poles, lo, size):
+    def __init__(self, poles, lo, size, knots=None):
         from .surfacing import Surface
-        self.S = Surface(poles)
+        self.knots = knots
+        self.S = Surface(poles) if knots is None else Surface(poles, uknots=knots[0], vknots=knots[1])
         self.lo, self.size = np.asarray(lo, float), np.asarray(size, float)
 
     def t(self, uv):
@@ -1224,16 +1286,14 @@ class _Fit:
 
     def eval(self, t, d=0):
         """Points (d=0), or (points, d/du, d/dv) at parameters t (K, 2)."""
-        from .surfacing import _rowbasis
         P = self.S.poles
         nu, nv, _ = P.shape
         flat = P.reshape(nu * nv, 3)
         t = np.clip(np.asarray(t, float), 0.0, 1.0)
-        X = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1]) @ flat
+        X = _rows(nu, nv, self.knots, t) @ flat
         if not d:
             return X
-        return (X, _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], du=1) @ flat,
-                _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], dv=1) @ flat)
+        return X, _rows(nu, nv, self.knots, t, du=1) @ flat, _rows(nu, nv, self.knots, t, dv=1) @ flat
 
     def project(self, X, t0, steps=10, halvings=4):
         """Parameters of the closest points to X (Gauss-Newton from t0). A
@@ -1278,6 +1338,69 @@ AFTER_FIT = 1.6         # the stages after the theme surfaces (trim, mesh, gates
                         # theme surfaces get 1 / (1 + AFTER_FIT)
 
 
+def _rows(nu, nv, knots, t, du=0, dv=0):
+    """Sparse (len(t), nu*nv): each pole's weight (du, dv: of that
+    derivative) at parameters t (K, 2) of a cubic, its knots uniform
+    (`knots` None) or given (u, v)."""
+    from scipy import sparse
+
+    from .surfacing import _axis_basis, _rowbasis, _rowkron
+    t = np.asarray(t, float)
+    if knots is None:
+        return _rowbasis(nu, nv, 3, t[:, 0], t[:, 1], du=du, dv=dv)
+    return _rowkron(sparse.csr_matrix(_axis_basis(knots[0], 3, False, t[:, 0], du)),
+                    sparse.csr_matrix(_axis_basis(knots[1], 3, False, t[:, 1], dv)))
+
+
+def _refine(mesh, U, T, size, knots, bad):
+    """Knots (u, v) with each interval that holds a missed capped point
+    (`bad`; places U in the chart, parameters T) halved, on the axis the
+    panel bends along there (at its nearest vertex, its normals' turn per
+    chart mm along its edges, summed into the chart's axes), while the
+    halves are no finer than half the panel's own vertex spacing along that
+    axis there (that vertex's shortest edge running nearer that axis than
+    the other; its shortest, where none does): a panel's edge bends over
+    10-30 mm (an arch lip, a sill, a door's turn-under) where its span is
+    40-100 mm, and one knot line costs a row of poles, not the square.
+    Across its edge is not the axis: on a 25 mm lip turned under along an
+    800 mm edge, the misses lay where its ends cross the lip, which bends
+    along the ends. Returns (knots, [added u, added v]), or (None, [0, 0])
+    where none may be halved."""
+    from scipy.spatial import cKDTree
+    V, F, chart = mesh[0], np.asarray(mesh[1], np.int64), mesh[2]
+    F = F[np.isfinite(chart[F]).all((1, 2))]
+    if not len(F) or not np.any(bad):
+        return None, [0, 0]
+    N = _normals(V, F)
+    E = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
+    d = chart[E[:, 1]] - chart[E[:, 0]]
+    L = np.maximum(np.linalg.norm(d, axis=1), 1e-300)
+    turn = (np.linalg.norm(N[E[:, 1]] - N[E[:, 0]], axis=1) / L) ** 2
+    du = np.abs(d[:, 0]) >= np.abs(d[:, 1])
+    spacing = np.full((len(V), 3), np.inf)          # shortest edge at each vertex: running nearer u, nearer v, any
+    bend = np.zeros((len(V), 2))
+    for c in (0, 1):
+        np.minimum.at(spacing[:, 0], E[du, c], L[du])
+        np.minimum.at(spacing[:, 1], E[~du, c], L[~du])
+        np.minimum.at(spacing[:, 2], E[:, c], L)
+        np.add.at(bend, E[:, c], turn[:, None] * (d / L[:, None]) ** 2)
+    used = np.unique(E)
+    vid = used[cKDTree(chart[used]).query(np.asarray(U)[bad])[1]]
+    on_u = bend[vid, 0] >= bend[vid, 1]
+    new = []
+    for a in (0, 1):
+        br = np.unique(knots[a])
+        sel = on_u if a == 0 else ~on_u
+        sp = spacing[vid[sel]]
+        lb = np.where(np.isfinite(sp[:, a]), sp[:, a], sp[:, 2])
+        j = np.clip(np.searchsorted(br, np.asarray(T)[bad][sel, a], side="right") - 1, 0, len(br) - 2)
+        new.append(np.array([0.5 * (br[q] + br[q + 1]) for q in np.unique(j)
+                             if (br[q + 1] - br[q]) * size[a] >= lb[j == q].min()]))
+    if not len(new[0]) and not len(new[1]):
+        return None, [0, 0]
+    return (np.sort(np.r_[knots[0], new[0]]), np.sort(np.r_[knots[1], new[1]])), [len(new[0]), len(new[1])]
+
+
 def _poles(box, span):
     """(nu, nv) of a cubic B-spline over a chart box (lo, hi) at a knot span."""
     return tuple(int(np.ceil(s / span)) + 3 for s in np.maximum(np.asarray(box[1]) - np.asarray(box[0]), 1e-9))
@@ -1311,20 +1434,26 @@ def _affords(rate, until, P, solves=1):
     return until is None or rate is None or time.time() + rate.predict(P, solves) <= until
 
 
-def _harmonic_free(C, nu, nv, su, sv, free):
+def _harmonic_free(C, nu, nv, su, sv, free, knots=None):
     """The poles no point reaches (`free`, (nu*nv,) bool) set to the control
     net's membrane over the others: each the aspect-weighted mean of its
     four neighbours on the net (the discrete Laplace equation on a cubic's
-    uniform knots, `su` x `sv` mm), so, harmonic, none lies outside the
-    poles around the free region (the maximum principle). No point lies in
-    such a pole's support, so the fit to the points is the same. C (nu*nv,
-    3), changed in place and returned."""
+    uniform knots, `su` x `sv` mm, the net taken as even; with `knots`, on
+    the net's Greville places), so, harmonic, none lies outside the poles
+    around the free region (the maximum principle). No point lies in such
+    a pole's support, so the fit to the points is the same. C (nu*nv, 3),
+    changed in place and returned."""
     from scipy import sparse
     from scipy.sparse.linalg import splu
     idx = np.arange(nu * nv).reshape(nu, nv)
-    hu, hv = su / max(nu - 3, 1), sv / max(nv - 3, 1)
+    if knots is None:
+        hu, hv = np.full(nu - 1, su / max(nu - 3, 1)), np.full(nv - 1, sv / max(nv - 3, 1))
+    else:
+        hu, hv = [np.maximum(np.diff(np.lib.stride_tricks.sliding_window_view(k[1:-1], 3).mean(1)) * s, 1e-300)
+                  for k, s in zip(knots, (su, sv))]
+    cu, cv = [np.r_[h[0], 0.5 * (h[1:] + h[:-1]), h[-1]] for h in (hu, hv)]     # each pole's share of the net, mm
     a, b = np.r_[idx[:-1, :].ravel(), idx[:, :-1].ravel()], np.r_[idx[1:, :].ravel(), idx[:, 1:].ravel()]
-    w = np.r_[np.full((nu - 1) * nv, hv / hu), np.full(nu * (nv - 1), hu / hv)]
+    w = np.r_[(cv[None, :] / hu[:, None]).ravel(), (cu[:, None] / hv[None, :]).ravel()]
     W = sparse.csr_matrix((np.r_[w, w], (np.r_[a, b], np.r_[b, a])), (nu * nv, nu * nv))
     L = (sparse.diags(np.asarray(W.sum(1)).ravel()) - W).tocsr()
     f, k = np.nonzero(free)[0], np.nonzero(~free)[0]
@@ -1397,7 +1526,7 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
     from scipy.spatial import cKDTree
 
     from .resurface import SHAPE_SHARE
-    from .surfacing import _energy, _rowbasis, _solve_sparse
+    from .surfacing import _energy, _flat_knots, _solve_sparse
     lo, hi = box
     size = np.maximum(hi - lo, 1e-9)
     base = (np.asarray(uv, float), np.asarray(X, float), np.asarray(own, bool),
@@ -1405,6 +1534,27 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
             np.full(len(uv), np.inf) if cap is None else np.asarray(cap, float))
     span = float(span0)
     short = False
+
+    def setup(nu, nv, knots, t, X, own, weight, cap, capped):
+        R = _rows(nu, nv, knots, t)
+        Ro, Rc = R[np.nonzero(own)[0]], None if capped is None else R[capped]
+        E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]),
+                    knots=knots or (None, None))
+        Rw = sparse.diags(np.sqrt(weight)) @ R
+        Xw = X * np.sqrt(weight)[:, None]
+        lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300))
+
+        def solve(lg):
+            t0 = time.time()
+            C = _solve_sparse(Rw, Xw, (lam0 * 10.0 ** lg) * E)
+            if rate is not None:
+                rate.record(nu * nv, time.time() - t0)
+            rms = float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
+            over = -np.inf if Rc is None else \
+                float(np.percentile(np.linalg.norm(Rc @ C - X[capped], axis=1) - cap[capped], 100.0 * (1.0 - SHAPE_SHARE)))
+            return C, rms, over
+        return R, lam0, solve
+
     while True:
         uv, X, own, weight, cap = base
         nu, nv = _poles(box, span)
@@ -1416,72 +1566,81 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
             uv, X, own = np.vstack([uv, Um]), np.vstack([X, Xm]), np.r_[own, np.zeros(len(Um), bool)]
             weight = np.r_[weight, np.ones(len(Um))]
             cap = np.r_[cap, np.where(rim, mesh[4] + err, np.inf)]
-        Xw = X * np.sqrt(weight)[:, None]
         capped = np.nonzero(np.isfinite(cap))[0]
         capped = capped if len(capped) else None
         t = (uv - lo) / size
-        R = _rowbasis(nu, nv, 3, t[:, 0], t[:, 1])
-        Ro = R[np.nonzero(own)[0]]
-        E = _energy(nu, nv, 3, 3, False, False, "bending", float(size[0]), float(size[1]))
-        Rw = sparse.diags(np.sqrt(weight)) @ R
-        lam0 = float((Rw.multiply(Rw)).sum() / max(E.diagonal().sum(), 1e-300))
-
-        Rc = None if capped is None else R[capped]
-
-        def solve(lg, Rw=Rw, Xw=Xw, E=E, Ro=Ro, Rc=Rc, lam0=lam0, P=nu * nv, X=X, own=own, cap=cap, capped=capped):
-            t0 = time.time()
-            C = _solve_sparse(Rw, Xw, (lam0 * 10.0 ** lg) * E)
-            if rate is not None:
-                rate.record(P, time.time() - t0)
-            rms = float(np.sqrt(((Ro @ C - X[own]) ** 2).sum(1).mean()))
-            over = -np.inf if Rc is None else \
-                float(np.percentile(np.linalg.norm(Rc @ C - X[capped], axis=1) - cap[capped], 100.0 * (1.0 - SHAPE_SHARE)))
-            return C, rms, over
-
+        knots = None
+        R, lam0, solve = setup(nu, nv, None, t, X, own, weight, cap, capped)
         C, rms, over = solve(-6.0)
         if (rms > tol or over > 0) and span / REFINE >= span_min:
             if _affords(rate, until, int(np.prod(_poles(box, span / REFINE)))):
                 span /= REFINE
                 continue
             short = True
-        lo_g, hi_g = -6.0, 3.0
-        bound = max(over, 0.0)          # caps out of reach: fairing may not leave them further past than this
-        floor = rms
-        aim = tol if rms <= tol else float(np.sqrt(rms * rms + tol * tol * min(1.0, nu * nv / max(int(own.sum()), 1))))
-        if _affords(rate, until, nu * nv):
-            Ch, rh, oh = solve(hi_g)
-            if rh <= aim and oh <= bound:
-                C, rms, over, lo_g = Ch, rh, oh, hi_g
-            else:
-                for _ in range(FAIR_STEPS):
-                    if not _affords(rate, until, nu * nv):
-                        short = True
-                        break
-                    mid = 0.5 * (lo_g + hi_g)
-                    Cm, rm, om = solve(mid)
-                    if rm <= aim and om <= bound:
-                        lo_g, C, rms, over = mid, Cm, rm, om
-                    else:
-                        hi_g = mid
+        break
+    stop, inserted = "time" if short else "span", [0, 0]
+    if over > 0 and not short and mesh is not None and capped is not None:
+        knots = (_flat_knots(nu, 3, False), _flat_knots(nv, 3, False))
+        while over > 0:             # the knot intervals that hold its misses, along its edge only
+            miss = np.linalg.norm(R[capped] @ C - X[capped], axis=1) - cap[capped]
+            nxt, more = _refine(mesh, uv[capped], t[capped], size, knots, miss > 0)
+            if nxt is None:
+                stop = "edge"
+                break
+            if not _affords(rate, until, (len(nxt[0]) - 4) * (len(nxt[1]) - 4)):
+                stop, short = "time", True
+                break
+            knots, inserted = nxt, [inserted[0] + more[0], inserted[1] + more[1]]
+            nu, nv = len(knots[0]) - 4, len(knots[1]) - 4
+            R, lam0, solve = setup(nu, nv, knots, t, X, own, weight, cap, capped)
+            C, rms, over = solve(-6.0)
+        if not any(inserted):
+            knots = None
+    lo_g, hi_g = -6.0, 3.0
+    bound = max(over, 0.0)          # caps out of reach: fairing may not leave them further past than this
+    floor = rms
+    aim = tol if rms <= tol else float(np.sqrt(rms * rms + tol * tol * min(1.0, nu * nv / max(int(own.sum()), 1))))
+    if _affords(rate, until, nu * nv):
+        Ch, rh, oh = solve(hi_g)
+        if rh <= aim and oh <= bound:
+            C, rms, over, lo_g = Ch, rh, oh, hi_g
         else:
-            short = True
-        free = np.asarray(abs(R).sum(0)).ravel() == 0
-        C = _harmonic_free(np.array(C, float), nu, nv, float(size[0]), float(size[1]), free)
-        fit = _Fit(C.reshape(nu, nv, 3), lo, size)
-        info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
-        if floor > tol:
-            info["floor"] = round(floor, 4)
-        if capped is not None:
-            info["capMiss"] = round(max(over, 0.0), 4)
-            if over > 0:
-                miss = np.linalg.norm(fit.eval(t[capped]) - X[capped], axis=1) - cap[capped]
-                info["why"] = (f"{int((miss > 0).sum())} of its {len(capped)} capped points (on its edge or its loops) lie "
-                               f"past their cap, more than the gate's share, {over:.2f} mm at that share and "
-                               f"{float(miss.max()):.2f} at most, "
-                               + ("when the time ran out" if short else f"at its finest span, {span:.3f} mm"))
-        if short:
-            info["short"] = True
-        return fit, info
+            for _ in range(FAIR_STEPS):
+                if not _affords(rate, until, nu * nv):
+                    short = True
+                    break
+                mid = 0.5 * (lo_g + hi_g)
+                Cm, rm, om = solve(mid)
+                if rm <= aim and om <= bound:
+                    lo_g, C, rms, over = mid, Cm, rm, om
+                else:
+                    hi_g = mid
+    else:
+        short = True
+    free = np.asarray(abs(R).sum(0)).ravel() == 0
+    C = _harmonic_free(np.array(C, float), nu, nv, float(size[0]), float(size[1]), free, knots)
+    fit = _Fit(C.reshape(nu, nv, 3), lo, size, knots)
+    info = dict(poles=[nu, nv], span=round(span, 3), fair=round(lo_g, 2), rms=rms, lam=lam0 * 10.0 ** lo_g)
+    if knots is not None:
+        info["knots"] = inserted
+        info["finest"] = round(float(min(np.diff(np.unique(k)).min() * s for k, s in zip(knots, size))), 3)
+    if floor > tol:
+        info["floor"] = round(floor, 4)
+    if capped is not None:
+        info["capMiss"] = round(max(over, 0.0), 4)
+        if over > 0:
+            miss = np.linalg.norm(fit.eval(t[capped]) - X[capped], axis=1) - cap[capped]
+            limit = {"time": "when the time ran out (the deadline)",
+                     "span": f"at its finest span, {span:.3f} mm (the floor its vertices set)",
+                     "edge": f"at its finest span, {span:.3f} mm, and its knots where it bends and misses at "
+                             f"{info.get('finest', span):.3f} mm at the finest (the floor: half its own vertex spacing "
+                             "there)"}[stop]
+            info["why"] = (f"{int((miss > 0).sum())} of its {len(capped)} capped points (on its edge or its loops) lie "
+                           f"past their cap, more than the gate's share, {over:.2f} mm at that share and "
+                           f"{float(miss.max()):.2f} at most, " + limit)
+    if short:
+        info["short"] = True
+    return fit, info
 
 
 def _runs(mask):
@@ -1779,6 +1938,21 @@ def _phong(P, N, b):
     return p - lift, 3.0 / 16.0 * np.linalg.norm(lift, axis=1) * th * th
 
 
+def _normals(V, F):
+    """Unit vertex normals of a mesh: its facets' weighted by their angles
+    at the vertex (Thuermer and Wuethrich 1998), so long slivers along a
+    coarse boundary do not set them (see `_mesh_rows`)."""
+    F = np.asarray(F, np.int64)
+    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    N = np.zeros((len(V), 3))
+    for c in range(3):
+        a, b = V[F[:, (c + 1) % 3]] - V[F[:, c]], V[F[:, (c + 2) % 3]] - V[F[:, c]]
+        ang = np.arccos(np.clip(np.einsum("nd,nd->n", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-300), -1, 1))
+        np.add.at(N, F[:, c], ang[:, None] * n)
+    return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+
+
 def _mesh_rows(V, F, uv, h, keep=None, hr=None):
     """Points of the mesh between its vertices, where its chart is coarser
     than `h` (chart mm): every `h` along each edge longer than that in the
@@ -1799,14 +1973,7 @@ def _mesh_rows(V, F, uv, h, keep=None, hr=None):
     (n, 2), points (n, 3), on the boundary of F (n,), each point's own
     error estimate (n,))."""
     F = np.asarray(F, np.int64)
-    n = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
-    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-    N = np.zeros((len(V), 3))
-    for c in range(3):
-        a, b = V[F[:, (c + 1) % 3]] - V[F[:, c]], V[F[:, (c + 2) % 3]] - V[F[:, c]]
-        ang = np.arccos(np.clip(np.einsum("nd,nd->n", a, b) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-300), -1, 1))
-        np.add.at(N, F[:, c], ang[:, None] * n)
-    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+    N = _normals(V, F)
     Eall = np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1)
     Eu, cnt = np.unique(Eall, axis=0, return_counts=True)
     rim = {tuple(e) for e in Eu[cnt == 1].tolist()}

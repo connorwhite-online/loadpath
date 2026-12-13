@@ -137,6 +137,27 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
         assert BRepCheck_Analyzer(shape).IsValid()
 
 
+def test_a_ground_and_a_backdrop_are_the_scene_not_the_car():
+    """A real car's export carried its ground as one sheet: seen from above all over, it was the largest panel (11 m2;
+    skin share 0.90 on another car). A sheet with the rest on one side of its plane that reaches past their bounds is
+    the scene, a ground sunk 2 mm into the tyres included; none of the car's own pieces is."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    car = [pn.Piece(n, np.asarray(V, float), np.asarray(F, np.int64)) for n, (V, F, _) in pc.pieces(PITCH).items()]
+    for p in car:
+        p.closed = bool(p.mesh().is_watertight)
+    lo, hi = np.vstack([p.V for p in car]).min(0), np.vstack([p.V for p in car]).max(0)
+    quad = np.array([[0, 1, 2], [0, 2, 3]], np.int64)
+    ground = pn.Piece("ground", np.array([[lo[0] - 900, lo[1] - 900, lo[2] + 2], [hi[0] + 900, lo[1] - 900, lo[2] + 2],
+                                          [hi[0] + 900, hi[1] + 900, lo[2] + 2], [lo[0] - 900, hi[1] + 900, lo[2] + 2]]), quad)
+    back = pn.Piece("backdrop", np.array([[lo[0] - 500, hi[1] + 300, lo[2]], [hi[0] + 500, hi[1] + 300, lo[2]],
+                                          [hi[0] + 500, hi[1] + 300, hi[2] + 500], [lo[0] - 500, hi[1] + 300, hi[2] + 500]]), quad)
+    assert pn.scenery(car) == {}
+    found = pn.scenery(car + [ground, back])
+    assert sorted((car + [ground, back])[i].name for i in found) == ["backdrop", "ground"], found
+
+
 def test_the_old_split_joined_the_vent_into_one_piece_lscm_cannot_chart():
     """The crash on a real car, reproduced: joined through shared vertices the vent is one piece with edges on
     three faces, and LSCM fails on it; joined through edges it is three sheets, one of them not a sheet."""
@@ -799,6 +820,32 @@ def test_a_fit_that_cannot_hold_its_caps_says_so():
     _, info = pn._fit(U, X, np.ones(len(U), bool), 0.1, (U.min(0) - 10.0, U.max(0) + 10.0), 20.0, 20.0,
                       cap=np.where(rim, 0.1, np.inf))
     assert info["capMiss"] > 0.1 and "past their cap" in info["why"] and "finest span, 20.000" in info["why"], info
+
+
+def test_a_lip_turned_under_is_held_by_knots_where_it_bends():
+    """An 800 x 600 mm sheet whose last 25 mm across one long edge turns under through 90 deg, its vertices 30 mm
+    along and 60 mm across (5 across the lip): its uniform span stops at the floor its vertices set, 58 mm, where the
+    lip's edge misses its cap; knots halved where it misses, on the axis it bends along there, hold it."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    tol, Rl = 0.05, 25.0 / (np.pi / 2)
+    S, T = np.arange(0.0, 801.0, 30.0), np.r_[np.arange(0.0, 541.0, 60.0), 560.0, np.arange(575.0, 601.0, 5.0)]
+    s, t = np.meshgrid(S, T, indexing="ij")
+    phi = np.clip(t - 575.0, 0, None) / Rl
+    V = np.column_stack([s.ravel(), np.where(t > 575.0, 575.0 + Rl * np.sin(phi), t).ravel(),
+                         (-(s - 400.0) ** 2 / 4000.0 - np.where(t > 575.0, Rl * (1 - np.cos(phi)), 0.0)).ravel()])
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    p = pn.Piece("lip", V, F, kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    _, _, fit, info = pn._alone_span(p, tol)
+    miss = _edge_miss(p, fit, p.extra["uv"], pn.shut_lines([p], seam=tol)[0][0])
+    assert sum(info.get("knots", [0])) > 0 and info.get("finest", info["span"]) < info["span"] / 2 and info["capMiss"] == 0 and "why" not in info, info
+    assert np.percentile(miss, 99) <= shape_limit() * tol, np.percentile(miss, 99)
 
 
 def test_a_lifted_point_lies_on_its_circle_to_its_own_estimate():
