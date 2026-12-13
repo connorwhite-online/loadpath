@@ -21,6 +21,37 @@ def test_porsche_map_samples_inside_each_triangle_in_source_order():
     np.testing.assert_allclose(errors, [16/27, 8/27], atol=1e-10)
 
 
+def test_porsche_normal_error_uses_triangle_winding_and_step_centre_slopes():
+    from loadpath.benchmarks.porsche_zebra import _normal_errors
+    from loadpath.surfacing import Surface
+
+    # z = 4u(1-u)v has nonzero slope inside each flat reference triangle.
+    poles = np.array([[[u/2, v, 2*v if u == 1 else 0] for v in range(2)] for u in range(3)])
+    face = Surface(poles, udeg=2, vdeg=1).face()
+    points = poles[[0, 2, 2, 0], [0, 0, 1, 1]]
+    triangles = np.array([[2, 3, 0], [1, 2, 0]])
+    expected = np.degrees(np.arctan(np.hypot([8/9, -4/9], 8/9)))
+    for winding in (triangles, triangles[:, ::-1]):
+        angles = _normal_errors(points, winding, points[:, :2], face)
+        np.testing.assert_allclose(angles, expected, atol=1e-10)
+    # A single flipped triangle must remain visible in the map.
+    triangles[1] = triangles[1, ::-1]
+    angles = _normal_errors(points, triangles, points[:, :2], face)
+    np.testing.assert_allclose(angles, [expected[0], 180 - expected[1]], atol=1e-10)
+
+
+def test_porsche_normal_bands_are_fixed_across_distance_budgets():
+    from loadpath.benchmarks.porsche_zebra import _deviation_bands, _band_area
+
+    errors = np.array([.5, 1., 2., 5., 5.1, np.nan])
+    areas = np.array([3., 1., 4., 8., 2.])
+    for budget in (.5, 1000.):
+        levels, colours = _deviation_bands(errors, budget, normal_error=True)
+        np.testing.assert_array_equal(levels, [.5, 1., 2., 5.])
+        assert len(np.unique(colours[:-1], axis=0)) == 5 and np.isnan(colours[-1]).all()
+        np.testing.assert_array_equal(_band_area(errors[:-1], areas, budget, normal_error=True), areas)
+
+
 def test_porsche_replay_keeps_glb_corner_order_and_rejects_changed_faces():
     import trimesh
     from loadpath.benchmarks.porsche_zebra import _match
@@ -476,6 +507,44 @@ def test_detail_passes_preserve_the_primary_fit_and_welded_vertex_exclusion():
             fit(invalid)
     with np.testing.assert_raises_regex(ValueError, "peak_method"):
         paneltrim.fit_panel_regions(mesh, 30., .01, peak_method="unknown")
+
+
+def test_normal_limit_refits_a_shallow_lip_and_keeps_its_source_indices():
+    from loadpath import paneltrim, step
+
+    # All corners meet both height budgets, but the last row turns 6 degrees.
+    sheet = _panel_sheet(np.arange(11.), np.r_[np.zeros(10), np.tan(np.radians(6))], 6)
+    options = dict(rms_tolerance=.3, max_deviation=.2)
+    (original,), _ = paneltrim.fit_panel_regions(sheet, 30., **options)
+    assert original[1].fit["maxDeviation"] < .2
+    assert paneltrim._centre_angles(*original).max() > 4.
+    (fit,), _ = paneltrim.fit_panel_regions(sheet, 30., max_normal_deg=3., refine=True, **options)
+    panel, support, face = fit
+    assert panel.area == 45 and step.shape_valid(face)
+    assert support.fit["maxDeviation"] <= .2 and paneltrim._centre_angles(*fit).max() < 1e-6
+    np.testing.assert_array_equal(panel.triangles, sheet.triangles[panel.face_attributes["source"]])
+    fits, failed = paneltrim.fit_panel_regions(sheet, 46., max_normal_deg=3., **options)
+    assert not fits and any("normal limit" in row["reason"] for row in failed)
+    for limit in (0., 90., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "max_normal_deg"):
+            paneltrim.fit_panel_regions(sheet, 30., max_normal_deg=limit, **options)
+
+
+def test_normal_error_tracks_winding_and_detects_opposing_slopes():
+    from loadpath import paneltrim
+
+    # A plane inclined by 60 degrees versus one sloped the opposite way.
+    # The 120 degree error must survive a reversal of the whole mesh.
+    sheet = _panel_sheet(np.arange(3.), np.arange(3.) * np.sqrt(3), 2)
+    uv = sheet.vertices[:, :2]
+    derivatives = {(1, 0): np.tile([1., 0., -np.sqrt(3)], (len(sheet.faces), 1)),
+                   (0, 1): np.tile([0., 1., 0.], (len(sheet.faces), 1))}
+    for _ in range(2):
+        np.testing.assert_allclose(paneltrim._normal_error(sheet, uv, derivatives), 120.)
+        sheet.invert()
+    derivatives[1, 0][:] = 0.
+    with np.testing.assert_raises_regex(ValueError, "undefined panel normal"):
+        paneltrim._normal_error(sheet, uv, derivatives)
 
 
 def test_panel_comb_classification_preserves_short_open_sections():

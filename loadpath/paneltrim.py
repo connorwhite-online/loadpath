@@ -278,7 +278,7 @@ def _panels(sheets, min_area, crease_deg, trim_spurs):
         yield part, _crowns(part, np.radians(crease_deg), min_area, trim_spurs), source[ids]
 
 
-def _fill_remainders(sheets, fits, rejected, min_area, rms_tolerance, max_deviation, peak_method):
+def _fill_remainders(sheets, fits, rejected, min_area, fit_cut):
     """Try whole sheets left between fitted regions without moving their rims."""
     from trimesh.graph import connected_component_labels
 
@@ -304,13 +304,13 @@ def _fill_remainders(sheets, fits, rejected, min_area, rms_tolerance, max_deviat
         if len(panel.vertices) < 6:
             continue
         panel.face_attributes["source"] = source[ids]
-        panel.metadata["remainder"] = True
         try:
-            fit = _fit_region(panel, rms_tolerance, range(6, 11), max_deviation, peak_method)
+            fit = fit_cut(panel, range(6, 11))
         except ValueError as exc:
             rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
             continue
-        busy[m.faces[ids]] = True
+        fit[0].metadata["remainder"] = True
+        busy[m.faces[np.searchsorted(source, fit[0].face_attributes["source"])]] = True
         fits.append(fit)
 
 
@@ -533,6 +533,36 @@ def _selection(mesh, groups):
     return choose
 
 
+def _normal_error(panel, uv, derivatives):
+    """Angle in degrees between source facets and spline normals at their centres.
+
+    The UV winding fixes the sign for the entire graph, independently of
+    STEP face orientation. An individual backward normal is still an error.
+    """
+    a, b, c = uv[panel.faces[0]]
+    x, y = b - a, c - a
+    normal = np.cross(derivatives[1, 0], derivatives[0, 1])
+    if x[0]*y[1] < x[1]*y[0]:
+        normal *= -1
+    # Derive facet normals from positions. A mesh can carry stale or
+    # artist-supplied normals that disagree with its actual winding.
+    a, b, c = panel.triangles.transpose(1, 0, 2)
+    source = np.cross(b - a, c - a)
+    sine = np.linalg.norm(np.cross(normal, source), axis=1)
+    cosine = np.einsum("ij,ij->i", normal, source)
+    if not np.all(np.hypot(sine, cosine) > 0):
+        raise ValueError("undefined panel normal")
+    return np.degrees(np.arctan2(sine, cosine))
+
+
+def _centre_angles(panel, surface, face):
+    from . import classa
+
+    uv = surface.sample_uv
+    d = classa._face_eval(face).derivs(uv[panel.faces].mean(axis=1), order=1)
+    return _normal_error(panel, uv, d)
+
+
 def _regular_trim(face, reference_turns=None):
     from . import classa
 
@@ -554,7 +584,7 @@ def _regular_trim(face, reference_turns=None):
     return True
 
 
-def _refine_region(panel, surface, face):
+def _refine_region(panel, surface, face, max_normal_deg=None):
     from . import classa, surfacing
 
     reference_turns = classa._comb_metrics(face, 72, [face])[0]["extrema"]
@@ -562,6 +592,8 @@ def _refine_region(panel, surface, face):
         try:
             trim = surfacing.trim_panel(candidate, panel.faces)
         except ValueError:
+            continue
+        if max_normal_deg is not None and _centre_angles(panel, candidate, trim).max() > max_normal_deg:
             continue
         if _regular_trim(trim, reference_turns):
             return panel, candidate, trim
@@ -584,9 +616,54 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method):
     raise ValueError("no regular face met both the RMS and curvature checks")
 
 
+def _cut_normals(panel, keep, min_area, trim_spurs):
+    """Keep the largest surviving sheet and open any point contacts.
+
+    An excluded facet can sit inside an island, so never reclaim islands
+    here. Each pass removes at least one face or returns a simple rim.
+    """
+    from trimesh.graph import connected_component_labels
+
+    adj = panel.face_adjacency
+    edges = panel.edges_unique_inverse.reshape(-1, 3)
+    while True:
+        if trim_spurs:
+            keep = _trim_spurs(keep, adj)
+        labels = connected_component_labels(adj[keep[adj].all(axis=1)], len(keep))
+        area = np.bincount(labels, weights=panel.area_faces * keep)
+        if area.max() < min_area:
+            raise ValueError("normal limit leaves too little connected area")
+        keep = labels == area.argmax()
+        counts = np.bincount(edges[keep].ravel(), minlength=len(panel.edges_unique))
+        rim = panel.edges_unique[counts == 1]
+        branch = np.bincount(rim.ravel(), minlength=len(panel.vertices)) > 2
+        if not branch.any():
+            break
+        keep &= ~branch[panel.faces].any(axis=1)
+
+    cut = panel.submesh([keep], append=True, repair=False)
+    cut.face_attributes["source"] = panel.face_attributes["source"][keep]
+    return cut
+
+
+def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs, max_normal_deg):
+    # A small height error can hide a rolled edge. Refit the retained
+    # vertices so the spline, source mapping and trim use the same frame.
+    while True:
+        fit = _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method)
+        if max_normal_deg is None:
+            return fit
+        keep = _centre_angles(*fit) <= max_normal_deg
+        if keep.all():
+            return fit
+        panel = _cut_normals(panel, keep, min_area, trim_spurs)
+        n = fit[1].fit["poles"][0]
+        poles = [n] + [i for i in range(6, 11) if i != n]
+
+
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
-                      detail_areas=(), refine=False):
+                      detail_areas=(), refine=False, max_normal_deg=None):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -605,6 +682,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     cuts. This can increase curvature variation. Keep the original
     support if no closer fit passes all the trim and curvature checks.
     peak_method selects the peak treatment in fit_scattered_panel.
+    max_normal_deg optionally limits the angle from each triangle normal
+    at its projected centre. Cut and refit the largest remaining sheet
+    until every sample passes. Selection uses pre-cut proposal areas.
+    The limit measures facet agreement, not inter-panel continuity.
 
     Give decreasing positive detail_areas to fit smaller features after
     the main sheets. Each pass excludes all triangles touching a vertex
@@ -613,9 +694,12 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     indices, control nets and trims. Each added patch records its
     area threshold in metadata["detail_area"].
     """
+    from functools import partial
     from .surfacing import _check_peak
 
     _check_peak(max_deviation)
+    if max_normal_deg is not None and not 0 < max_normal_deg < 90:
+        raise ValueError("max_normal_deg must be between 0 and 90 degrees")
     if peak_method not in ("backoff", "project"):
         raise ValueError("peak_method must be 'backoff' or 'project'")
     if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
@@ -632,11 +716,14 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         if sheets is None:
             break
         parts = _panels(sheets, level, crease_deg, trim_spurs)
-        chosen, failed = _fit_regions(parts, level, rms_tolerance, trim_spurs, angles, max_deviation, peak_method)
+        fit_cut = partial(_fit_cut, rms_tolerance=rms_tolerance, max_deviation=max_deviation,
+                          peak_method=peak_method, min_area=level, trim_spurs=trim_spurs,
+                          max_normal_deg=max_normal_deg)
+        chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
         if fill:
-            _fill_remainders(sheets, chosen, failed, level, rms_tolerance, max_deviation, peak_method)
+            _fill_remainders(sheets, chosen, failed, level, fit_cut)
         if refine:
-            chosen = [_refine_region(*fit) for fit in chosen]
+            chosen = [_refine_region(*fit, max_normal_deg) for fit in chosen]
         if level != min_area:
             for panel, _, _ in chosen:
                 panel.metadata["detail_area"] = level
@@ -650,14 +737,14 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     return result, rejected
 
 
-def _fit_regions(parts, min_area, rms_tolerance, trim_spurs, angles, max_deviation, peak_method):
+def _fit_regions(parts, min_area, trim_spurs, angles, fit_cut):
     result, rejected = [], []
     for part, base, source in parts:
         def attempt(ids, poles):
             panel = part.submesh([ids], append=True, repair=False)
             panel.face_attributes["source"] = source[ids]
             try:
-                return _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method)
+                return fit_cut(panel, poles)
             except ValueError as exc:
                 rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
                 return None
