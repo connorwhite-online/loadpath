@@ -343,19 +343,20 @@ def test_wrapped_panels_cover_disjoint_arcs_after_rotation():
 
 def test_panel_comb_classification_preserves_short_open_sections():
     """A small sheet can fit inside the unscaled gap but still be open."""
-    from loadpath import classa, paneltrim, surfacing
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
 
     grids = (12, 36, 72)
     for scale in (1., classa.CLASSES["A"]["G0"] / 10):
         m = _panel_sheet(np.arange(6.), np.zeros(6), 5).apply_scale(scale)
         s = surfacing.fit_scattered_panel(m.vertices, scale, (6, 6))
         face = surfacing.trim_panel(s, m.faces)
-        size = paneltrim._comb_scale(face, grids)
         exact = classa.part_size(face)
-        if scale < 1:
-            assert size == exact
         for grid in grids:
-            a, = classa.face_metrics(face, grid=grid, size=size)
+            with patch.object(classa, "part_size", wraps=classa.part_size) as measured:
+                a, = classa._comb_metrics(face, grid, [face])
+            if scale < 1:
+                measured.assert_called_once_with(face)
             b, = classa.face_metrics(face, grid=grid, size=exact)
             for key in ("combSections", "closed", "singular", "wiggle", "extrema"):
                 assert a[key] == b[key]

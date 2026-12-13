@@ -566,6 +566,20 @@ def _ellipse(a, b, bump=0.0, lobes=0):
     return lambda t: np.column_stack([a * np.cos(t), b * np.sin(t)]) * (1.0 + bump * np.sin(lobes * t))[:, None]
 
 
+def test_candidate_comb_checks_use_the_full_closure_decision():
+    from unittest.mock import patch
+
+    for shape, needs_size in [(_graph(lambda x, y: x*y, 0, 10, 0, 3), False),
+                              (_graph(lambda x, y: 0, 0, .005, 0, 3), True),
+                              (_tube(_ellipse(12, 6)), True), (_tube(_ellipse(12, 6, .4, 6)), True)]:
+        faces = C._topology(shape)[0]
+        full, = C.face_metrics(shape, grid=36)
+        with patch.object(C, "part_size", wraps=C.part_size) as measure:
+            checks, = C._comb_metrics(shape, 36, faces)
+        assert measure.call_count == int(needs_size)
+        assert checks == {key: full[key] for key in ("wiggle", "singular", "combSections", "closed", "extrema")}
+
+
 def test_a_closed_section_is_allowed_the_four_extrema_closure_forces():
     """A closed curve that is not a circle has four curvature extrema (four-vertex theorem): a 2:1
     elliptic tube passes wherever its seam is, as a circular one does; a ripple of six lobes, 2 % of
@@ -692,6 +706,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_comb_grid_agrees_with_individual_samples,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
+         test_candidate_comb_checks_use_the_full_closure_decision,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,
          test_failure_sheet_shows_comb_turns_and_disappearing_stripes]

@@ -809,9 +809,21 @@ def face_metrics(shape, grid=12, size=None, info=None):
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
+    return _comb_metrics(shape, grid, faces, size)
+
+
+def _comb_metrics(shape, grid, faces, size=None):
+    """Without a size, return only the checks needed to screen candidate faces.
+
+    Open curves need no bounding box. A curve whose ends meet within the
+    absolute G0 cap still needs the same size-dependent closure decision
+    as a full report. Checked on open graphs and periodic tubes.
+    """
     from OCP.BRepTools import BRepTools
     eps = np.radians(KINK_DEG)
-    gap, bend = thresholds("A", size)["G0"], CLASSES["A"]["G1"]     # ends closer than this are one point
+    checks_only = size is None
+    gap = CLASSES["A"]["G0"] if checks_only else thresholds("A", size)["G0"]
+    bend = CLASSES["A"]["G1"]
     out = []
     g = grid
     if not isinstance(g, (int, np.integer)) or g < 3:
@@ -832,7 +844,6 @@ def face_metrics(shape, grid=12, size=None, info=None):
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
             n, dn = _comb_frame(D, tag, g, width)
             Ea = _dot(Sa, Sa)
             sp = np.sqrt(Ea)
@@ -845,20 +856,26 @@ def face_metrics(shape, grid=12, size=None, info=None):
                 continue
             Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
             kn = _dot(Saa, n) / Ea
-            dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-            dk = dk_da / np.sqrt(Ea)
-            kmax = max(kmax, float(np.nanmax(np.abs(kn))))
             ax = 0 if tag == "u" else 1
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
-            DK = np.moveaxis(dk.reshape(g, g), ax, -1)
             SP = np.moveaxis(sp.reshape(g, g), ax, -1)
-            closed = _closed(np.moveaxis(D[(0, 0)].reshape(g, g, 3), ax, 1), np.moveaxis(Sa.reshape(g, g, 3), ax, 1),
-                             gap, bend)
-            r_ = np.nanmax(np.abs(DK)) * size * size
-            if r_ > rate:
-                rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
-            cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
+            points = np.moveaxis(D[0, 0].reshape(g, g, 3), ax, 1)
+            tangents = np.moveaxis(Sa.reshape(g, g, 3), ax, 1)
+            closed = _closed(points, tangents, gap, bend)
+            if size is None and closed.any():
+                size = part_size(shape)
+                gap = thresholds("A", size)["G0"]
+                closed = _closed(points, tangents, gap, bend)
+            if not checks_only:
+                Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
+                dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
+                dk = dk_da / np.sqrt(Ea)
+                kmax = max(kmax, float(np.nanmax(np.abs(kn))))
+                r_ = np.nanmax(np.abs(dk)) * size * size
+                if r_ > rate:
+                    rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
+                cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
             seg = SP * h
             for r in range(g):
                 for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
@@ -876,11 +893,17 @@ def face_metrics(shape, grid=12, size=None, info=None):
                     if (count - lim, count) > rep[:2]:
                         j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
                         rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
+                    if checks_only:
+                        continue
                     kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
                     sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
                     amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
                     infl_max = max(infl_max, int((sc & amp).sum()))
         excess, ext, loop, wig_at = rep
+        if checks_only:
+            out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
+                        "closed": loop, "extrema": int(ext)})
+            continue
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
