@@ -915,8 +915,77 @@ def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
     return s
 
 
-def fit_panel(points, rms_tolerance, poles=(12, 12)):
-    """Fairest open cubic patch within an RMS distance of a uniform sample grid.
+def _quintic_panel(points, rms_tolerance, poles):
+    """Fit an open grid with minimum integrated squared third derivatives
+    within a specified RMS point error (same units as points). Assumes
+    evenly spaced sections in each direction. Mean section lengths set
+    the aspect ratio. Intended for modest control nets (dense eigensolve).
+    Checked against a sampled quadratic crown and noisy panel in test_surfacing.
+    """
+    from scipy.linalg import eigh
+    from scipy.optimize import brentq
+
+    degree = 5
+    X = np.asarray(points, float)
+    nu, nv = poles
+    if X.ndim != 3 or X.shape[-1] != 3 or not np.isfinite(X).all():
+        raise ValueError("expected a finite (mu, mv, 3) grid")
+    mu, mv, _ = X.shape
+    if not (degree < nu <= mu and degree < nv <= mv):
+        raise ValueError("need 6 to sample-count poles per direction")
+    if not np.isfinite(rms_tolerance) or rms_tolerance <= 0:
+        raise ValueError("expected a positive RMS tolerance")
+    lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
+    if min(lengths) <= 0:
+        raise ValueError("collapsed panel direction")
+    Bu, Bv = [basis(n, degree, False, np.linspace(0, 1, m)) for n, m in ((nu, mu), (nv, mv))]
+    E = _energy(nu, nv, degree, degree, False, False, "jerk", *lengths)
+    # In modes orthonormal on the samples, the penalty is diagonal.
+    # The six quadratic modes (1, u, v, uu, uv, vv) cost exactly zero.
+    w, V = eigh(E.toarray(), np.kron(Bu.T @ Bu, Bv.T @ Bv))
+    w[:6] = 0
+    if w[6] <= 0:
+        raise ValueError("ill-conditioned panel basis")
+    # Remove the affine span before solving. A long flat panel should
+    # not lose precision to cancellation against its own width.
+    du = (X[-1] - X[0]).mean(axis=0)
+    dv = (X[:, -1] - X[:, 0]).mean(axis=0)
+    plane = (X.mean(axis=(0, 1)) + (_greville(nu, degree)[:, None, None] - 0.5) * du
+             + (_greville(nv, degree)[None, :, None] - 0.5) * dv)
+    Y = X - np.einsum("ai,ijk,bj->abk", Bu, plane, Bv, optimize=True)
+    rhs = np.einsum("ai,abk,bj->ijk", Bu, Y, Bv, optimize=True)
+    coeff = V.T @ rhs.reshape(-1, 3)
+
+    def evaluate(c):
+        P = (V @ c).reshape(nu, nv, 3)
+        residual = np.einsum("ai,ijk,bj->abk", Bu, P, Bv, optimize=True) - Y
+        return P, np.linalg.norm(residual, axis=-1)
+
+    _, d = evaluate(coeff)
+    budget = mu * mv * rms_tolerance**2 - np.sum(d**2)
+    if budget < 0:
+        raise ValueError(f"minimum RMS deviation {np.sqrt(np.mean(d**2)):.6g} exceeds tolerance")
+    # At multiplier lambda each mode shrinks by 1/(1+lambda*w).
+    # Parameterize by the fraction removed from the least costly mode.
+    ratio = w[6:] / w[6]
+
+    def removed(t):
+        return t * ratio / ((1 - t) + t * ratio)
+
+    power = np.sum(coeff[6:]**2, axis=1)
+    t = 1.0 if power.sum() <= budget else brentq(lambda x: power @ removed(x)**2 - budget, 0, 1,
+                                                 xtol=np.finfo(float).tiny)
+    coeff[6:] *= (1 - removed(t))[:, None]
+    P, d = evaluate(coeff)
+    s = Surface(P + plane, degree, degree)
+    s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))), maxDeviation=float(d.max()),
+                 meanDeviation=float(d.mean()), poles=[nu, nv])
+    return s
+
+
+def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3):
+    """Fairest open patch within an RMS distance of a uniform sample grid.
+    Default cubic. Use degree=5 for a quintic fit on modest control nets.
 
     Minimize integrated squared third derivatives in physical coordinates.
     Lengths are mean grid-line lengths, so a short span costs more than a
@@ -924,6 +993,10 @@ def fit_panel(points, rms_tolerance, poles=(12, 12)):
     The tolerance bounds 3D distances at corresponding parameters, not the
     largest error or the distance to the mesh between samples.
     """
+    if degree == 5:
+        return _quintic_panel(points, rms_tolerance, poles)
+    if degree != 3:
+        raise ValueError("fit_panel supports degree 3 or 5")
     from scipy import sparse
     from scipy.sparse.linalg import splu
 

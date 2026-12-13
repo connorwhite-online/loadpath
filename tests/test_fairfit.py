@@ -176,6 +176,22 @@ def test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band(
     assert ff._cv_choice([fair, best], w, blocks, 3, None, None) is best   # no curvature energy
 
 
+def test_unevenly_sampled_creases_project_to_the_nearest_segment():
+    from unittest.mock import patch
+
+    # Four midpoints on the shorter line are closer than the first
+    # midpoint of the long line, pulling the crease onto the wrong edge.
+    lines = [dict(points=[[10.0 * i, 0, 0] for i in range(6)]),
+             dict(points=[[0.7, 0.1 * i, 0] for i in range(5)])]
+    pts = np.array([[0.2, 0.1, 0.1], [-0.1, 0, 0], [0.71, 0.2, 0]])
+    q, d = ff._on_lines(pts, lines)
+    assert np.allclose(q, [[0.2, 0, 0], [0, 0, 0], [0.7, 0.2, 0]])
+    assert np.allclose(d, [np.sqrt(0.02), 0.1, 0.01])
+    with patch.dict("sys.modules", igl=None):
+        fallback, distances = ff._on_lines(pts, lines)
+    assert np.allclose(fallback, q) and np.allclose(distances, d)
+
+
 class Line:
     kind, closed = "crease", True
 
@@ -406,6 +422,7 @@ if __name__ == "__main__":
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,
               test_mirror_cv_only_guards_a_spike_with_a_safe_fit_in_the_paired_error_band,
+              test_unevenly_sampled_creases_project_to_the_nearest_segment,
               test_creases_stay_on_their_line_and_a_plane_region_comes_out_flat,
               test_two_declared_planes_reduce_the_unknowns_to_a_quarter_and_every_solution_is_symmetric,
               test_curvature_variation_reads_a_sphere_as_its_analytic_value_and_grows_with_lumps,

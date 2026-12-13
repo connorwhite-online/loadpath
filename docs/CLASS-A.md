@@ -230,3 +230,41 @@ Peak error on the extra samples fell on all four, while RMS rose by
 - G0 limit scaling, the 1 degree stripe/comb limit, the stripe pitch and the
   crease angle are the choices made here, each with its argument above; the
   published numbers are G0 and G1 only.
+
+## Fair a sampled panel
+
+For evenly spaced points on one open panel, use the allowed RMS distance
+in the grid's units to control the fit. For example, with a grid in mm,
+
+```python
+from loadpath import classa, surfacing
+
+panel = surfacing.fit_panel(points, rms_tolerance=0.25, degree=5)
+print(panel.fit)
+print(classa.check(panel, grid=36))
+```
+
+This example uses a 12 × 12 quintic control net. The default degree is cubic. The solver minimizes the
+integral of squared third derivatives using mean section lengths along
+each axis. This approximates curvature variation on shallow panels.
+The RMS bound applies at the input parameters. Check maximum deviation
+separately, especially where a grid crosses a seam. An unattainable
+tolerance raises an error with the best RMS for this net. The dense
+eigensolve is intended for small control nets. A single face has no joins
+to grade. Check the sewn shape separately for continuity.
+
+To reproduce the Porsche comparison, install the surface extra and use the
+[911 Carrera 4S by Karol Miklas](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
+via PlayCanvas ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)).
+
+```sh
+OPENBLAS_NUM_THREADS=1 python tools/porsche_bench.py porsche-911-carrera-4s.glb out/porsche
+```
+
+Each rectangle uses 41 × 41 paint samples for fitting and 40 × 40 cell
+centres for testing. Both methods use the same net and training RMS, set
+by the default bending penalty in `fit_surface`. The JSON gives the median
+of 20 alternating warm fits in milliseconds, excluding import, sampling,
+rendering, STEP export and inspection. Grades and curvature variation
+come from a 36 × 36 check of each reopened STEP face. The images show
+four-degree reflection stripes under identical lighting.

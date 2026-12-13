@@ -119,7 +119,8 @@ the same cage with
    `_cage_planes`), the mesh fitted together with its images under every
    symmetry given whether the cage declares it or not; creases
    (`cage.sharp`), a crease point on a given line held there as a
-   constraint; families (targets on the ideal surface).
+   constraint; families (targets on the ideal surface). The crease
+   projection is checked against nearby lines with unequal sample spacing.
 
 MEASURED (2026-12-12; loadpath/benchmarks/generated.py, seed 0, pitch 0.5:
 170-370k faces; cage `subd.quad_cage(mesh, 600)`, which declares no
@@ -599,32 +600,34 @@ def _isometries(symmetry, skip=(), turns=1):
 
 def _on_lines(P, lines):
     """Closest points on the crease polylines to P and the distances."""
-    from scipy.spatial import cKDTree
-
+    P = np.ascontiguousarray(P, dtype=float)
     A, B = [], []
     for ln in lines:
         pts = np.asarray(_get(ln, "points"), float)
+        if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) < 2 or not np.isfinite(pts).all():
+            raise ValueError("a crease needs at least two finite 3D points")
         if _get(ln, "closed", False):
             pts = np.vstack([pts, pts[:1]])
         A.append(pts[:-1])
         B.append(pts[1:])
     A, B = np.concatenate(A), np.concatenate(B)
-    L = np.linalg.norm(B - A, axis=1)
-    step = max(float(np.median(L)), 1e-9)
-    k = np.maximum(np.ceil(L / step).astype(int), 1)
-    seg = np.repeat(np.arange(len(A)), k)
-    u = (np.concatenate([np.arange(c) for c in k]) + 0.5) / k[seg]
-    mid = A[seg] + u[:, None] * (B - A)[seg]
-    cand = seg[cKDTree(mid).query(P, k=min(4, len(mid)))[1]].reshape(len(P), -1)
-    best, bd = np.zeros_like(P), np.full(len(P), np.inf)
-    for c in cand.T:
-        a, d = A[c], (B - A)[c]
-        t = np.clip(np.einsum("ij,ij->i", P - a, d) / np.maximum(np.einsum("ij,ij->i", d, d), 1e-300), 0, 1)
-        q = a + t[:, None] * d
-        dist = np.linalg.norm(P - q, axis=1)
-        better = dist < bd
-        best[better], bd[better] = q[better], dist[better]
-    return best, bd
+    # A long span can pass closer than any of the nearest midpoints.
+    # Query the segments themselves, including the end of an open line.
+    try:
+        import igl
+    except ImportError:
+        best, bd = np.zeros_like(P), np.full(len(P), np.inf)
+        for a, d in zip(A, B - A):
+            t = np.clip(((P - a) @ d) / max(d @ d, 1e-300), 0, 1)
+            q = a + t[:, None] * d
+            dist = np.linalg.norm(P - q, axis=1)
+            better = dist < bd
+            best[better], bd[better] = q[better], dist[better]
+        return best, bd
+    vertices = np.stack([A, B], axis=1).reshape(-1, 3)
+    segments = np.arange(len(vertices), dtype=np.int64).reshape(-1, 2)
+    squared, _, closest = igl.point_mesh_squared_distance(P, vertices, segments)
+    return closest, np.sqrt(np.maximum(np.asarray(squared).ravel(), 0))
 
 
 class _Data:

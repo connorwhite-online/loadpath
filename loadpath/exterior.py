@@ -87,6 +87,23 @@ def _occ_shape(obj):
     return None
 
 
+def _scene_mesh(scene):
+    """Catch undecoded glTF primitives before node transforms hide the zeros.
+
+    Without a Draco decoder, trimesh can return zero-filled accessors for
+    the compressed primitives. Even one among valid panels corrupts the
+    envelope. Checked on the PlayCanvas Porsche 911 (652,660 triangles
+    reduced to 12 distinct positions when the decoder was missing).
+    """
+    import trimesh
+    for part in scene.geometry.values():
+        if (isinstance(part, trimesh.Trimesh) and len(part.faces)
+                and not part.vertices.any() and not part.faces.any()):
+            raise ValueError("exterior: scene contains all-zero triangle data. For Draco-compressed "
+                             "glTF install loadpath[surface] (trimesh and DracoPy) or export uncompressed")
+    return scene.to_mesh() if hasattr(scene, "to_mesh") else scene.dump(concatenate=True)
+
+
 def load_mesh(source, **kw):
     """A mesh file as one mesh, welded by position (`_weld`): the one way
     the package reads a mesh file whose topology matters, so no topology
@@ -100,7 +117,11 @@ def load_mesh(source, **kw):
     (file_type for a stream)."""
     import trimesh
 
-    m = trimesh.load(source, force="mesh", process=False, **kw)
+    ext = kw.get("file_type") or (os.path.splitext(source)[1] if isinstance(source, (str, os.PathLike)) else "")
+    if ext.lower().lstrip(".") in ("glb", "gltf"):
+        m = _scene_mesh(trimesh.load(source, force="scene", process=False, **kw))
+    else:
+        m = trimesh.load(source, force="mesh", process=False, **kw)
     if not len(getattr(m, "faces", [])):
         return m
     m.remove_infinite_values()
@@ -180,7 +201,7 @@ def _from_source(src, *, bounds=None, pitch=None, name=None):
             return m, "mesh", info, None
         raise ValueError(f"exterior: {ext} is not a known format (STEP, STL/OBJ/PLY/3MF/GLB, .npz/.vdb SDF, .py)")
     if isinstance(src, trimesh.Scene):
-        return _weld(src.dump(concatenate=True)), "mesh", info, None
+        return _weld(_scene_mesh(src)), "mesh", info, None
     if isinstance(src, trimesh.Trimesh):
         return _weld(src.copy()), "mesh", info, None
     if isinstance(src, Shape):
@@ -456,7 +477,12 @@ def _defects(m):
     import trimesh
     e = np.sort(m.edges, axis=1)
     _, cnt = np.unique(e, axis=0, return_counts=True)
-    bodies = m.split(only_watertight=False) if len(m.faces) < 2_000_000 else []
+    # split deep-copies metadata into every piece. A PLY can carry its
+    # entire vertex and triangle buffers there, once per body on a car.
+    bodies = []
+    if len(m.faces) < 2_000_000:
+        geometry = trimesh.Trimesh(vertices=m.vertices, faces=m.faces, process=False)
+        bodies = geometry.split(only_watertight=False)
     inv = 0
     for b in bodies:
         if b.is_watertight and b.volume < 0:

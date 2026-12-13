@@ -828,8 +828,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if check:
         from . import classa
         try:
-            # Grade first: a cached triangulation changes OpenCascade's
-            # bounding box and therefore the size-scaled limits.
             if turned:
                 from .turned import grade
                 quality = grade(shape, target)

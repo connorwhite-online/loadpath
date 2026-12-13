@@ -207,10 +207,33 @@ def test_a_jump_is_marked_where_the_curvature_break_peaks():
     # stripes and the curvature across the edge grows like 2(1+x).
     a = _graph(lambda x, y: 0.0, 0, 1, -1, 0)
     b = _graph(lambda x, y: (1 + x) * y ** 2, 0, 1, 0, 1)
-    rep = C.check(_shell([a, b]), samples=12)
+    shape = _shell([a, b])
+    rep = C.check(shape, samples=12)
     worst = rep["worst"]["kink"]
     assert worst["stripeJump"] > 1 and worst["point"] == [round(12 / 13, 2), 0., 0.], worst
     assert next(r["point"] for r in rep["failures"] if r["metric"] == "kink") == worst["point"]
+
+    assert worst["value"] == worst["stripeJump"] and worst["unit"] == "stripes" and worst["stripeKink"] == 0
+    _check_closeup(shape, rep, "stripe jump", worst["point"])
+
+    # Both effects fail. The curvature difference grows to the right,
+    # but the ratio (and therefore the kink angle) is largest at the left.
+    a = _graph(lambda x, y: 0.25 * x ** 2 + (0.3 + 5 * x) * y ** 2 / 2, -0.02, 0.02, -1, 0)
+    b = _graph(lambda x, y: 0.25 * x ** 2 + (1 + 10 * x) * y ** 2 / 2, -0.02, 0.02, 0, 1)
+    worst = C.check(_shell([a, b]))["worst"]["kink"]
+    assert worst["value"] == worst["stripeKink"] > worst["stripeJump"] > 1, worst
+    assert worst["unit"] == "deg" and worst["point"][0] < 0, worst
+
+
+def _check_closeup(shape, rep, label, point):
+    from unittest.mock import patch
+    with patch.object(Q, "_closeups") as draw:
+        assert C.failure_sheet(shape, rep, "sheet.png") == "sheet.png"
+    items, titles = draw.call_args.args[1:3]
+    assert label in titles[0] and items[0]["centre"] == point, titles
+    assert np.isclose(np.linalg.norm(items[0]["normal"]), 1)
+    # Meshing for display must leave the analytical grade unchanged.
+    assert C.part_size(shape) == rep["size"]
 
 
 def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
@@ -220,7 +243,10 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     rip = SU.Surface(P)
     ripple_metrics = C.face_metrics(rip.face(), 24, size=1.5)[0]
     assert ripple_metrics["wiggle"]
-    assert C.check(rip.face(), grid=24)["worst"]["wiggle"]["point"] == ripple_metrics["turn"]
+    shape = rip.face()
+    rep = C.check(shape, grid=24)
+    assert rep["worst"]["wiggle"]["point"] == ripple_metrics["turn"]
+    _check_closeup(shape, rep, "face 0 (open section)\nwiggle", ripple_metrics["turn"])
     bowl = _graph(lambda x, y: 0.2 * (x * x + y * y), 0, 1, 0, 1)
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 

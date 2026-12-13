@@ -115,6 +115,29 @@ def test_nurbs_input_errors_are_caught_before_occ():
         s.insert_knots(u=0)
 
 
+def test_panel_rms_and_fairness():
+    # A quadratic crown costs no third derivative. A measured ripple does.
+    u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")
+    X = np.stack([90*u, 30*v, 4*u**2 + u*v - v**2], axis=-1)
+    fit = lambda A, tol: S.fit_panel(A, tol, poles=(9, 8), degree=5)
+    assert fit(X, 0.01).fit["maxDeviation"] < 1e-7
+    X[:, :, 2] += 0.4 * np.sin(2*np.pi*u)
+    tight, loose = fit(X, 0.04), fit(X, 0.15)
+    E = S._energy(9, 8, 5, 5, False, False, "jerk", 180, 60)
+
+    def energy(s):
+        P = s.poles.reshape(-1, 3)
+        return np.sum(P * (E @ P))
+
+    assert energy(loose) < energy(tight)
+    assert abs(np.sqrt(np.mean(np.sum((loose.grid(*u.shape)[2] - X)**2, axis=2))) - 0.15) < 1e-9
+    assert np.allclose(fit(X * 10 + 900, 1.5).poles, loose.poles * 10 + 900)
+    with np.testing.assert_raises_regex(ValueError, "minimum RMS"):
+        fit(X, 1e-8)
+    with np.testing.assert_raises_regex(ValueError, "poles"):
+        fit(X[:4], 0.1)
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)

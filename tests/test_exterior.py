@@ -26,6 +26,24 @@ from loadpath.shapes import shape_from_spec  # noqa: E402
 _DIR = tempfile.mkdtemp()
 
 
+def test_defects_ignore_payload():
+    import trimesh
+    from loadpath.exterior import _defects
+
+    class Payload:
+        def __deepcopy__(self, memo):
+            raise AssertionError("copied source payload into component")
+
+    a = trimesh.creation.box()
+    b = a.copy().apply_translation([2, 0, 0])
+    b.invert()
+    mesh = trimesh.util.concatenate([a, b])
+    mesh.metadata["raw"] = Payload()
+    defects = _defects(mesh)
+    assert defects["bodies"] == 2 and defects["invertedBodies"] == 1
+    assert "raw" in mesh.metadata
+
+
 def _standin():
     """The broken stand-in (docs/tutorials/generated-exterior/generated_standin.py) at a
     coarse pitch, and the true shape in the frame the intake puts it in."""
@@ -115,6 +133,29 @@ def test_clean_mesh_is_untouched():
     assert any("unit scale or metres" in w for w in load_exterior(p2).report["warnings"])
     e3 = load_exterior(p2, scale=1000)
     assert np.allclose(e3.mesh.extents, [40, 30, 12])
+
+
+def test_draco_glb_instances():
+    """Decode each primitive before placing its instances, even without textures."""
+    import trimesh
+    from unittest.mock import patch
+    from loadpath.exterior import load_mesh
+    try:
+        import DracoPy  # noqa: F401
+    except ImportError:
+        print("  (DracoPy not installed: skipped)")
+        return
+    scene = trimesh.Scene()
+    scene.add_geometry(trimesh.creation.box(), geom_name="panel")
+    scene.graph.update(frame_to="other", geometry="panel", translation=[3, 0, 0])
+    path = Path(_DIR) / "instances.glb"
+    path.write_bytes(trimesh.exchange.gltf.export_glb(scene, extension_draco=True))
+    m = load_mesh(path)
+    assert len(m.faces) == 24 and m.is_watertight and m.body_count == 2
+    assert np.allclose(m.bounds, [[-0.5, -0.5, -0.5], [3.5, 0.5, 0.5]])
+    with patch.dict(sys.modules, {"DracoPy": None}):
+        with np.testing.assert_raises_regex(ValueError, "DracoPy"):
+            load_mesh(path)
 
 
 def test_seam_split_glb_is_one_body():

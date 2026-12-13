@@ -483,7 +483,9 @@ def part_size(shape):
     from OCP.BRepBndLib import BRepBndLib
     from .surfacequality import _as_face
     b = Bnd_Box()
-    BRepBndLib.Add_s(_as_face(shape), b)
+    # A cached display triangulation carries its own deflection. Keep the
+    # same analytical bounds (and grade) before and after drawing a sheet.
+    BRepBndLib.Add_s(_as_face(shape), b, False)
     lo, hi = b.CornerMin(), b.CornerMax()
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
@@ -867,31 +869,35 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     th, bad = passes(target)
     keys = {"G0": ("G0", "mm"), "G1": ("G1", "deg"), "kink": ("stripeKink", "deg"), "G3kink": ("combKink", "deg")}
 
-    def location(row, metric):
-        # The gap, tangent angle and reflection break can peak at different
-        # samples on the same edge. A stripe that ends is reported as a jump.
+    def reading(row, metric):
+        key, unit = keys[metric]
+        lim = th[metric]
+        result = {"edge": row["edge"], "faces": row["faces"]}
         if metric == "kink":
-            return row["pointJump"] if row["stripeJump"] > 1.0 else row["pointKink"]
-        return row[{"G0": "pointGap", "G1": "point", "G3kink": "pointComb"}[metric]]
+            # Report the same effect that ranked this edge, at its own
+            # peak. A stripe can end even when its angle stays at zero.
+            result.update(stripeJump=row["stripeJump"], stripeKink=row["stripeKink"])
+            if row["stripeJump"] > row["stripeKink"] / lim:
+                key, unit, lim, point = "stripeJump", "stripes", 1.0, "pointJump"
+            else:
+                point = "pointKink"
+        else:
+            point = {"G0": "pointGap", "G1": "point", "G3kink": "pointComb"}[metric]
+        return dict(result, value=row[key], limit=lim, unit=unit, point=row[point])
 
     worst, failures = {}, []
-    for m, (key, unit) in keys.items():
-        if m not in bad and m != "G3kink":
+    for m, (key, _) in keys.items():
+        if not live:
             continue
-        pool = live
-        if not pool:
-            continue
-        r = max(pool, key=lambda x: x[key])
-        lim = th[m]
-        if m == "kink":
-            r = max(pool, key=lambda x: max(x["stripeKink"] / lim, x["stripeJump"]))
-        worst[m] = {"value": r[key], "limit": lim, "unit": unit, "edge": r["edge"], "faces": r["faces"],
-                    "point": location(r, m),
-                    **({"stripeJump": r["stripeJump"]} if m == "kink" else {})}
-        for x in sorted(bad.get(m, []), key=lambda x: -(max(x[key] / lim, x["stripeJump"]) if m == "kink" else x[key]))[:limit]:
-            failures.append({"metric": m, "value": x[key], "limit": lim, "unit": unit, "edge": x["edge"],
-                             "faces": x["faces"], "point": location(x, m),
-                             **({"stripeJump": x["stripeJump"]} if m == "kink" else {})})
+
+        def severity(row):
+            if m == "kink":
+                return max(row[key] / th[m], row["stripeJump"])
+            return row[key]
+
+        worst[m] = reading(max(live, key=severity), m)
+        for x in sorted(bad.get(m, []), key=severity, reverse=True)[:limit]:
+            failures.append(dict(reading(x, m), metric=m))
     if fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
@@ -953,7 +959,7 @@ def failure_sheet(shape, rep, path, limit=12, stripes=16):
             where = f"edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})"
         # A stripe may disappear without bending. In that case check()
         # locates the jump and the angular kink can be below its limit.
-        if f.get("stripeJump", 0) > 1:
+        if f["unit"] == "stripes":
             why = f"stripe jump {f['stripeJump']:.3g} > 1 pitch"
         else:
             why = f"{f['metric']} {f['value']:.3g} {f['unit']} > {f['limit']:.3g}"
