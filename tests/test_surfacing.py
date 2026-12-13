@@ -163,6 +163,13 @@ def test_scattered_panel_fairing_spends_only_the_requested_error():
         sparse = S.fit_scattered_panel(P[::3], .05)
     assert small.fit["rmsDeviation"] <= .05 and sparse.fit["rmsDeviation"] <= .05
     np.testing.assert_allclose(small.poles, sparse.poles, atol=1e-8, rtol=0)
+    # Force a partial final block, preserving the full set of samples.
+    many = np.tile(P, (3, 1))
+    full = S.fit_scattered_panel(many, .05)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 400 * 100 * P.itemsize):
+        blocked = S.fit_scattered_panel(many, .05)
+    assert .05 - 1e-8 < blocked.fit["rmsDeviation"] <= .05
+    np.testing.assert_allclose(blocked.poles, full.poles, atol=1e-8, rtol=0)
     with np.testing.assert_raises_regex(ValueError, "unreachable"):
         S.fit_scattered_panel(P, rms_tolerance=1e-6, poles=(6, 6))
     with np.testing.assert_raises(ValueError):

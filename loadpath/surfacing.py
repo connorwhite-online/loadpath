@@ -1476,10 +1476,26 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     # The eigensolve needs dense forms. For small panels assemble them
     # directly, avoiding sparse conversions and products for each fit.
     n = nu * nv
-    if max(n, len(P)) * n * P.itemsize <= _BASIS_CACHE_MAX_ENTRY:
+    rows = _BASIS_CACHE_MAX_ENTRY // (n * P.itemsize)
+    if max(n, len(P)) <= rows:
         Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
         R = (Bu[:, :, None] * Bv[:, None, :]).reshape(len(P), n)
         A = R.T @ R
+        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    elif 4 * n <= rows:
+        # Many samples on a small net: the four square forms (A, E,
+        # A+E, modes) fit together, but the design matrix does not.
+        # Accumulate its products a block at a time, keeping only the
+        # one-dimensional bases for the repeated height evaluations.
+        Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
+        A, rhs = np.zeros((n, n)), np.zeros(n)
+        for start in range(0, len(P), rows):
+            sl = slice(start, start + rows)
+            block = (Bu[sl, :, None] * Bv[sl, None, :]).reshape(-1, n)
+            A += block.T @ block
+            rhs += block.T @ z[sl]
+            del block
+        R = None
         E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     else:
         R = _rowbasis(nu, nv, 5, u, v)
@@ -1492,7 +1508,12 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     e, Q = eigh(E, A + E)
     e[:6] = 0
     a = 1 - e
-    b = Q.T @ (R.T @ z)
+    b = Q.T @ (rhs if R is None else R.T @ z)
+
+    def evaluate(h):
+        if R is not None:
+            return R @ h
+        return np.einsum("ai,ai->a", Bu @ h.reshape(nu, nv), Bv)
 
     def solve(t):
         # t/(1-t) is the jerk weight. At t=1 keep just the best quadratic.
@@ -1501,7 +1522,7 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
         return Q @ ((1-t) * b / ((1-t) * a + t * e))
 
     def error(t):
-        return np.sqrt(np.mean((R @ solve(t) - z)**2))
+        return np.sqrt(np.mean((evaluate(solve(t)) - z)**2))
 
     if error(1) <= rms_tolerance:
         t = 1
@@ -1530,7 +1551,7 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
     s = Surface(net @ axes + centre, 5, 5)
     s.sample_uv = np.column_stack([u, v])
-    d = np.abs(R @ heights - z)
+    d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return s
