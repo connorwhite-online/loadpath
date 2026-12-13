@@ -68,7 +68,7 @@ def _inspect(model, order, original, normals, mesh):
     return metrics, patches, move
 
 
-def benchmark(path, out, max_move=.01):
+def benchmark(path, out, max_move=.01, c3_refine=0):
     """Compare STEP edits on the same files. Seven warm calls per method,
     including read, solve, write, face identification and readback checks."""
     out = Path(out)
@@ -96,7 +96,8 @@ def benchmark(path, out, max_move=.01):
         for mode, widths, limit in (("unit", None, None), ("auto", "auto", None), ("bounded", "auto", max_move)):
             dst = out / f"{name}-{mode}.step"
             edit, ms = _median_ms(lambda: stepedit.edit(
-                src, "match-all", out=dst, faces=faces, continuity="C3", c3_widths=widths, target="A+", max_move=limit))
+                src, "match-all", out=dst, faces=faces, continuity="C3", c3_widths=widths, target="A+",
+                max_move=limit, c3_refine=c3_refine if limit is not None else 0))
             if not edit["ok"] or len(edit["gate"]["touched"]) != 12:
                 raise RuntimeError(f"{name} {mode}: {edit['file']}")
             mapping = edit["file"]["faceMap"] or list(range(9))
@@ -107,7 +108,7 @@ def benchmark(path, out, max_move=.01):
                 bound = edit["file"]["movementBound"]
                 if bound > limit or stats["maxMoveMm"] > bound + base["maxMoveMm"]:
                     raise RuntimeError(f"{name}: movement outside the control net bound")
-                stats.update(limitMm=limit, movementBoundMm=bound)
+                stats.update(limitMm=limit, movementBoundMm=bound, refined=edit["edit"]["refined"])
             results[name][mode] = stats
             if mode in images:
                 images[mode][name] = before, after, move
@@ -168,5 +169,6 @@ if __name__ == "__main__":
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-repair")
     parser.add_argument("--max-move", type=float, default=.01, help="movement budget in mm for the bounded edit")
+    parser.add_argument("--c3-refine", type=int, default=0, help="maximum rounds of knot insertion for the bounded edit")
     args = parser.parse_args()
-    benchmark(args.glb, args.out, args.max_move)
+    benchmark(args.glb, args.out, args.max_move, args.c3_refine)

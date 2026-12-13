@@ -340,6 +340,38 @@ def test_c3_cli_enforces_max_move_and_refuses_an_uncertified_edit():
     assert all(X.to_surface(f, nurbs=True)[0].udeg == 5 for f in X.Model.read(out).faces)
 
 
+def test_c3_cli_span_halving_respects_the_round_limit_after_elevation():
+    # The two cubics differ only in the third derivative at x = 0.
+    # At 0.1 micron even quintic elevation needs two span halvings.
+    a, b = _plane(-10, 0), _plane(0, 10)
+    p = b.poles.copy()
+    p[-1, :, 2] = .05
+    src = _file("c3-span.step", a, b.with_poles(p))
+    first = int(_poles(src, 0)[0, 0, 0] > -5)
+    out = os.path.join(TMP, "c3-span-out.step")
+    args = ["surface-edit", "match-all", src, "--faces", f"{first};{1-first}", "--out", out,
+            "--continuity", "C3", "--class", "A+", "--max-move", "0.0001", "--c3-refine"]
+    code, result = _cli(*args, "1")
+    assert code == 2 and "cannot certify" in result["error"] and not os.path.exists(out)
+    code, result = _cli(*args, "2")
+    assert code == 0 and result["ok"] and result["file"]["joinCheck"]["pass"], result
+    assert result["edit"]["elevations"] == result["edit"]["refined"] == 2
+    assert 0 < result["file"]["movementBound"] <= .0001
+    for face in X.Model.read(out).faces:
+        s, _ = X.to_surface(face, nurbs=True)
+        np.testing.assert_allclose(s.breaks("u"), np.linspace(0, 1, 5))
+        np.testing.assert_allclose(s.breaks("v"), [0., 1.])
+
+
+def test_c3_refine_requires_a_bounded_grid_edit():
+    src = _kink_file()
+    for op in ("info", "fair", "match-all"):
+        code, result = _cli("surface-edit", op, src, "--c3-refine", "1")
+        assert code == 2 and "refine" in result["error"]
+    with np.testing.assert_raises_regex(ValueError, "c3_refine"):
+        X.edit(src, "match-all", continuity="C3", faces=[[0], [1]], c3_refine=1)
+
+
 def test_c3_verifies_every_reopened_join_in_a_large_grid():
     # Seventeen joins. A report cut off at twelve used to hide some.
     def panel(i, j):

@@ -1104,6 +1104,8 @@ def main(argv=None):
     se.add_argument("--continuity", default="G1", help="G0, G1 or G2 (default G1). C3 for match-all on aligned polynomial grids")
     se.add_argument("--c3-widths", help="C3 match-all: positive parameter widths as JSON [[u rows], [v columns]], "
                                      "or auto to estimate widths from transverse speeds (default equal)")
+    se.add_argument("--c3-refine", type=int, default=0, help="C3 match-all with --max-move allows this many rounds "
+                    "of span halving in joining directions after degree elevation (default 0)")
     se.add_argument("--max-move", type=float, help="maximum movement in mm (required for fair, optional for C3 match-all)")
     se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
                                       "[u, v] are 0..1 on the face")
@@ -1115,7 +1117,7 @@ def main(argv=None):
     se.add_argument("--class", dest="target", default="A", choices=["A", "A+"], help="the class the result is graded to")
     se.add_argument("--crease-deg", type=float, default=10.0)
     se.add_argument("--creases", help="edge indices meant to be sharp, comma separated")
-    se.add_argument("--max-poles", type=int, default=48, help="match: refine the face up to this many poles along the edge")
+    se.add_argument("--max-poles", type=int, default=48, help="pole limit per refined direction for match and match-all")
     se.add_argument("--list", action="store_true", help="info: one row per face")
     sd = sub.add_parser("sdf", help="a part (STL/STEP/GLB) or an SDF as a signed distance grid (.npz: distance, "
                                     "origin, pitch; mm, negative inside) for SDF tools; loads back as a study "
@@ -2821,6 +2823,8 @@ def _surface_edit(args):
     from . import stepedit
     try:
         if args.op == "info":
+            if args.c3_refine:
+                raise ValueError("--c3-refine requires C3 match-all with --max-move")
             rep = stepedit.info(args.source, faces=args.list)
         else:
             rep = stepedit.edit(
@@ -2829,7 +2833,7 @@ def _surface_edit(args):
                 targets=stepedit.load_json(args.targets), keep=stepedit.load_json(args.keep) or (), hold=args.hold,
                 faces=stepedit.parse_grid(args.faces), target=args.target, crease_deg=args.crease_deg,
                 creases=[int(x) for x in args.creases.split(",") if x.strip()] if args.creases else None,
-                overwrite=args.overwrite, max_poles=args.max_poles,
+                overwrite=args.overwrite, max_poles=args.max_poles, c3_refine=args.c3_refine,
                 c3_widths="auto" if args.c3_widths == "auto" else stepedit.load_json(args.c3_widths))
     except (ValueError, RuntimeError, OSError, NotImplementedError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))

@@ -594,7 +594,7 @@ def _need_face(m, i):
 
 def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_side=None, continuity="G1",
          max_move=None, targets=None, keep=(), hold="auto", faces=None, target="A", crease_deg=10.0,
-         creases=None, overwrite=False, max_poles=48, c3_widths=None):
+         creases=None, overwrite=False, max_poles=48, c3_widths=None, c3_refine=0):
     """Run `op` ("match", "fair", "move", "match-all") on a STEP and write the
     edited STEP to `out` (default <path>-edit.step; the input is never
     overwritten unless `overwrite`). Returns a JSON-ready report:
@@ -608,7 +608,9 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
 
     `ok` requires the edit's own verdict (measured by surfaceedit), a valid
     file as closed as the input and the touched surfaces read back within
-    G0. C3 also requires the grid joins to pass A+ on readback. The
+    G0. C3 also requires the grid joins to pass A+ on readback. For
+    C3 with max_move, c3_refine permits that many rounds of exact span
+    halving after degree elevation, subject to max_poles. The
     whole-part Class A verdict is in "gate". Raises ValueError
     (NotEditable is one) when the request cannot be done, naming why."""
     from . import classa
@@ -618,6 +620,8 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     c3 = op == "match-all" and continuity == "C3"
     if c3_widths is not None and not c3:
         raise ValueError("c3_widths apply only to C3 match-all")
+    if c3_refine and not c3:
+        raise ValueError("c3_refine requires C3 match-all with max_move")
     src = os.path.abspath(str(path))
     dst = os.path.abspath(str(out)) if out else os.path.splitext(src)[0] + "-edit.step"
     if dst == src and not overwrite:
@@ -630,7 +634,7 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     rows_by_edge = {r["edge"]: r for r in before["edges"]}
     new, res, meta, note = {}, None, {}, None
     if op == "match-all":
-        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths, max_move)
+        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths, max_move, c3_refine)
         touched = sorted(new)
     else:
         if face is None:
@@ -804,7 +808,7 @@ def _edge_index(m, e):
     return None
 
 
-def _match_all(m, grid, continuity, tol, max_poles, c3_widths, max_move):
+def _match_all(m, grid, continuity, tol, max_poles, c3_widths, max_move, c3_refine=0):
     if not grid or not all(grid) or len({len(r) for r in grid}) != 1:
         raise ValueError("match-all: faces is a rectangular grid of face indices, e.g. [[3, 4], [7, 8]] (rows run "
                          "along u, columns along v)")
@@ -829,7 +833,7 @@ def _match_all(m, grid, continuity, tol, max_poles, c3_widths, max_move):
                                       f"{sorted(got)}: the faces' parametrisations are turned against each other, "
                                       "and match-all does not re-orient them")
     res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles,
-                      c3_widths=c3_widths, max_move=max_move)
+                      c3_widths=c3_widths, max_move=max_move, c3_refine=c3_refine)
     new = {grid[a][b]: res["surfaces"][a][b] for a in range(ni) for b in range(nj)}
     return res, new, {"faces": flat, "grid": grid, "continuity": continuity}, (
         "match-all moves the poles of the shared corners of the grid, so a grid's outer edges can come off the "

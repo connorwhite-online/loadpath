@@ -16,7 +16,8 @@ so an edit is never taken on trust. No hidden state, deterministic.
 - `match_all(grid, continuity)`: the same for a regular grid of patches,
   every interior edge at once (corners are shared, so twist compatibility
   is solved for, not hoped for). Aligned polynomial grids also support
-  C3, checked on a four-way corner, unequal splits and Porsche panels.
+  C3, checked on a four-way corner, unequal splits, a submicron movement
+  budget and Porsche panels.
 - `fair(s, max_move=...)`: remove wobble: the least variation of curvature
   the allowed movement buys, edges' continuity held.
 - `move(s, targets)`: pull points to places, exactly, the edges untouched.
@@ -861,35 +862,37 @@ def _check_c3_orientation(old, new, index):
                          "Check parameter widths or use G2.")
 
 
-def _elevate_c3(grid, max_poles):
-    """Increase degree by one up to quintic in each joining direction.
-    Elevation preserves the geometry and the continuity at interior
-    knots. The next projection can then change a smaller neighbourhood."""
+def _enrich_c3(grid, max_poles, *, insert=False):
+    """Elevate by one up to quintic, or bisect spans. Both operations
+    preserve the unedited surface and add one pole per distinct span.
+    The same basis along each seam gives the same decision on both sides."""
     active = len(grid) > 1, len(grid[0]) > 1
     changed = False
     result = []
     for row in grid:
         out = []
         for s in row:
-            degrees = [s.udeg, s.vdeg]
-            for i, axis in enumerate("uv"):
-                # Every distinct span adds one pole on degree elevation.
-                if (active[i] and degrees[i] < 5 and
-                        s.poles.shape[i] + len(s.breaks(axis)) - 1 <= max_poles):
-                    degrees[i] += 1
-            if tuple(degrees) == (s.udeg, s.vdeg):
+            # A simple knot has continuity C^(degree - 1). Do not add
+            # another C2 break to a cubic patch.
+            axes = [axis for i, (axis, degree) in enumerate(zip("uv", (s.udeg, s.vdeg)))
+                    if active[i] and (degree >= 4 if insert else degree < 5)
+                    and _refined_count(s, axis) <= max_poles]
+            if not axes:
                 out.append(s)
+                continue
+            changed = True
+            if insert:
+                out.append(refine(s, "both" if len(axes) == 2 else axes[0]))
             else:
                 g = s.geom.Copy()
-                g.IncreaseDegree(*degrees)
+                g.IncreaseDegree(s.udeg + ("u" in axes), s.vdeg + ("v" in axes))
                 out.append(s._copy_ranges(S.Surface.from_geom(g)))
-                changed = True
         result.append(out)
     return result if changed else None
 
 
 def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30, *,
-              c3_widths=None, max_move=None):
+              c3_widths=None, max_move=None, c3_refine=0):
     """Make a regular grid of patches continuous across every interior edge
     at once. `grid[i][j]` is a Surface; patch (i, j)'s u = 1 edge is patch
     (i + 1, j)'s u = 0 edge, its v = 1 edge patch (i, j + 1)'s v = 0 edge
@@ -915,7 +918,9 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     edge. The four pole rows each side of a join are projected together
     onto equal derivatives through third order. With max_move (C3 only),
     bound the displacement everywhere by the largest pole displacement.
-    Retry on exactly elevated input patches up to degree five and max_poles.
+    Retry on exactly elevated input patches up to degree five. Then
+    c3_refine permits that many rounds of exact span halving in joining
+    directions of degree four or higher. Both steps respect max_poles.
     Raise ValueError if the bound cannot be met. Outer boundaries can
     move within that budget. The sewn edges
     are checked against the Class A+ continuity limits. A sampled reversal
@@ -928,6 +933,10 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     t0 = time.perf_counter()
     tol = _tol(tol)
     level = 3 if continuity == "C3" else _level(continuity)
+    if isinstance(c3_refine, bool) or not isinstance(c3_refine, (int, np.integer)) or c3_refine < 0:
+        raise ValueError("c3_refine must be a nonnegative integer")
+    if c3_refine and (level != 3 or max_move is None):
+        raise ValueError("c3_refine requires C3 and max_move")
     if max_move is not None:
         if level != 3 or not np.isfinite(max_move) or max_move <= 0:
             raise ValueError("match_all max_move needs C3 and a finite positive movement budget")
@@ -994,12 +1003,19 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
             # to the original in the same basis, never to a previous edit.
             bound = max(float(np.linalg.norm(P - s.poles, axis=2).max()) for s, P in zip(patches, newP))
             if bound > max_move:
-                cur = _elevate_c3(cur, max_poles)
-                if cur is None:
-                    raise ValueError(f"C3 cannot certify max_move={max_move:g} mm. The last pole bound "
-                                     f"was {bound:.6g} mm. Check widths and the pole limit.")
-                elevations += 1
-                continue
+                elevated = _enrich_c3(cur, max_poles) if not refined else None
+                if elevated is not None:
+                    cur = elevated
+                    elevations += 1
+                    continue
+                if refined < c3_refine:
+                    finer = _enrich_c3(cur, max_poles, insert=True)
+                    if finer is not None:
+                        cur = finer
+                        refined += 1
+                        continue
+                raise ValueError(f"C3 cannot certify max_move={max_move:g} mm. The last pole bound "
+                                 f"was {bound:.6g} mm. Check widths and the pole limit.")
         new = [p.with_poles(P) for p, P in zip(patches, newP)]
         if level == 3:
             for ij, k in index.items():

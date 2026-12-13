@@ -188,6 +188,51 @@ def test_c3_bounds_the_entire_edit_from_the_unelevated_inputs():
         E.match_all(grid, "G2", max_move=.001)
 
 
+def test_c3_refines_only_across_a_join_to_meet_a_submicron_bound():
+    # A cubic lift opens the third derivative at v=0 without disturbing
+    # position, normal or curvature. Keep nonuniform knots along the seam.
+    a, b = [S.Surface(s.poles.transpose(1, 0, 2)).insert_knots(u=.125)
+            for s in (_plane(-10, 0), _plane(0, 10))]
+    p = b.poles.copy()
+    p[:, -1, 2] = .05
+    grid = [[a, b.with_poles(p)]]
+    for rounds, poles in ((0, 48), (1, 48), (2, 8)):
+        with np.testing.assert_raises_regex(ValueError, "cannot certify"):
+            E.match_all(grid, "C3", max_move=.0001, c3_refine=rounds, max_poles=poles)
+
+    r = E.match_all(grid, "C3", max_move=.0001, c3_refine=3, max_poles=9)
+    assert r["ok"] and r["elevations"] == r["refined"] == 2
+    assert r["moved"]["max"] <= r["moved"]["max_pole"] <= .0001
+    for old, new in zip(grid[0], r["surfaces"][0]):
+        assert (old.vdeg, old.poles.shape[1]) == (3, 4)
+        assert (new.udeg, new.vdeg) == (3, 5)
+        np.testing.assert_array_equal(new.uknots, old.uknots)
+        np.testing.assert_array_equal(new.vknots[6:-6], [.25, .5, .75])
+        d = np.linalg.norm(new.grid(31, 301)[2] - old.grid(31, 301)[2], axis=2)
+        assert d.max() <= r["moved"]["max_pole"]
+
+    for invalid in (-1, 1.5, True, "1"):
+        with np.testing.assert_raises_regex(ValueError, "c3_refine"):
+            E.match_all(grid, "C3", max_move=.01, c3_refine=invalid)
+    for mode in ("C3", "G2"):
+        with np.testing.assert_raises_regex(ValueError, "c3_refine"):
+            E.match_all(grid, mode, c3_refine=1)
+
+
+def test_c3_refines_a_four_way_corner_without_losing_alignment():
+    def panel(i, j):
+        x, y = np.meshgrid(np.linspace(i - 1, i, 4), np.linspace(j - 1, j, 4), indexing="ij")
+        z = np.zeros_like(x)
+        z[-1, :] += .05 * i
+        z[:, -1] += .05 * j
+        return S.Surface(np.stack([10*x, 10*y, z], axis=-1))
+
+    grid = [[panel(i, j) for j in range(2)] for i in range(2)]
+    r = E.match_all(grid, "C3", max_move=.0001, c3_refine=2)
+    assert r["ok"] and r["refined"] == 2 and r["joinCheck"]["counts"]["graded"] == 4
+    assert r["moved"]["max_pole"] <= .0001
+
+
 def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
     a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
     # Put the shared arc on v1/v0 and reverse its direction on b.

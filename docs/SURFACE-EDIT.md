@@ -144,7 +144,7 @@ edit before export. This local check cannot rule out all self-intersections.
 The solver projects the four rows of poles on either side of each join
 onto equal position and first through third derivatives. A QR factorization
 per axis handles all columns at once. The two projections commute, so a
-four-way corner keeps both sets of constraints. No knot insertion is needed.
+four-way corner keeps both sets of constraints.
 Check `moved.max` and inspect the outer boundaries, which can move too.
 
 To limit the displacement of the entire grid, add `--max-move 0.01`
@@ -154,6 +154,14 @@ a time in joining directions, up to quintic and within `max_poles`.
 Each attempt starts from an exact representation of the input. An
 elevated patch has more poles available near the seam and retains the
 existing knot locations and continuity away from the edit.
+
+For a tighter bound, `--max-move 0.001 --c3-refine 2` allows up to
+two rounds of span halving after degree elevation. The Python and MCP
+keyword is `c3_refine` and defaults to zero. Each round inserts exact
+midpoint knots in joining directions where the pole limit allows it.
+New knots have at least C3 continuity because insertion requires degree
+four or higher. Check `edit.refined` for the rounds used. More knots
+increase file size and inspection time.
 
 B-spline basis functions are nonnegative and sum to one. At any
 parameter the displacement is a weighted average of pole displacements,
@@ -195,6 +203,7 @@ All three matching modes pass A+ on all four crops at 64 edge samples and
 | Unit | 10.228 | 0.328 | 2.401 |
 | Auto | 0.125 | 0.111 | 0.227 |
 | Auto with a 0.010 mm limit | 0.00209 | 0.00186 | 0.222 |
+| Auto with a 0.001 mm limit and up to two refinements | 0.000263 | 0.000253 | 0.222 |
 
 The first two columns use a 257 × 257 grid at corresponding parameters
 and the original unit normals. Much of the displacement with unit
@@ -206,7 +215,12 @@ glass needed degree four, the hood and windshield degree five. The
 largest control net bound on the reopened files was 8.994 µm. The
 output contains sixteen STEP files, `repair.png`, `bounded.png` and
 `repair.json`. Edit times include file I/O and checks. Use `--max-move`
-to change the budget of the bounded run.
+to change the budget of the bounded run. To reproduce the last row,
+add `--max-move 0.001 --c3-refine 2` and choose another output directory.
+The hood and windshield needed two rounds each, the roof and rear glass
+none. All 48 test joins again passed A+ on readback. The largest bound
+was 0.793 µm rounded up. The movement budget limits change from the
+input STEP. The fit to the original mesh still has 0.222 mm withheld RMS.
 
 ## What it was checked against
 
