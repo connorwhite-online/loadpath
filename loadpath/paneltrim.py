@@ -383,8 +383,43 @@ def _selection(mesh, groups):
     return choose
 
 
-def _fit_region(panel, rms_tolerance, poles, max_deviation):
+def _regular_trim(face, reference_turns=None):
+    from . import classa
+
+    # Check every density, without computing dimensional curvature
+    # statistics for rejected trims. Thin cuts need usable sections.
+    grids = (12, 36, 72)
+    if reference_turns is not None:
+        # Insert a midpoint between each pair of stations. Sampling
+        # exactly twice as many points would shift the original lines.
+        grids += (2 * (grids[-1] - 1) + 1,)
+    for grid in grids:
+        metrics = classa._comb_metrics(face, grid, [face])
+        if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
+            return False
+        if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:
+            return False
+        if grid >= 36 and not all(metrics[0]["combSections"].values()):
+            return False
+    return True
+
+
+def _refine_region(panel, surface, face):
     from . import classa, surfacing
+
+    reference_turns = classa._comb_metrics(face, 72, [face])[0]["extrema"]
+    for candidate in surfacing.scattered_refinements(panel.vertices, surface):
+        try:
+            trim = surfacing.trim_panel(candidate, panel.faces)
+        except ValueError:
+            continue
+        if _regular_trim(trim, reference_turns):
+            return panel, candidate, trim
+    return panel, surface, face
+
+
+def _fit_region(panel, rms_tolerance, poles, max_deviation):
+    from . import surfacing
 
     for n in poles:
         try:
@@ -393,21 +428,13 @@ def _fit_region(panel, rms_tolerance, poles, max_deviation):
             continue
         # A fold or pinched boundary is independent of the pole count.
         face = surfacing.trim_panel(s, panel.faces)
-        # Apply the full comb and singularity checks at each density
-        # without computing the dimensional rate and energy for rejected fits.
-        for grid in (12, 36, 72):
-            metrics = classa._comb_metrics(face, grid, [face])
-            if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
-                break
-            if grid >= 36 and not all(metrics[0]["combSections"].values()):
-                break
-        else:
+        if _regular_trim(face):
             return panel, s, face
     raise ValueError("no regular face met both the RMS and curvature checks")
 
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
-                      angles=(10, 15, 20, 25, 30), max_deviation=None, fill=False):
+                      angles=(10, 15, 20, 25, 30), max_deviation=None, fill=False, refine=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -422,6 +449,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     bounds the fit at each input vertex of every accepted patch.
     With fill=True, try the remaining whole smooth sheets without
     sharing vertices or modifying any of the earlier fits.
+    With refine=True, try to reduce peak vertex errors on the final
+    cuts. This can increase curvature variation. Keep the original
+    support if no closer fit passes all the trim and curvature checks.
     """
     from .surfacing import _check_peak
 
@@ -474,6 +504,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
                 break
     if fill:
         _fill_remainders(sheets, result, rejected, min_area, rms_tolerance, max_deviation)
+    if refine:
+        result = [_refine_region(*fit) for fit in result]
     return result, rejected
 
 

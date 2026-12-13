@@ -416,6 +416,35 @@ def test_fill_keeps_the_original_trim_and_welded_vertex_clearance():
         assert support.fit["rmsDeviation"] <= options["rms_tolerance"]
 
 
+def test_refinement_checks_the_midpoints_between_comb_lines():
+    """One local basis lies entirely between the two middle stations."""
+    from loadpath import paneltrim, surfacing
+
+    knots = np.r_[np.zeros(6), np.linspace(.494, .506, 7), np.ones(6)]
+    net = np.zeros((13, 6, 3))
+    net[:, :, 0] = np.array([knots[i+1:i+6].mean() for i in range(13)])[:, None]
+    net[:, :, 1] = np.linspace(0, 1, 6)
+    net[6, :, 2] = .001
+    face = surfacing.face(surfacing.Surface(net, 5, 5, uknots=knots))
+    assert paneltrim._regular_trim(face)
+    assert not paneltrim._regular_trim(face, reference_turns=0)
+
+
+def test_refining_a_crown_reduces_peak_without_changing_the_cut():
+    from loadpath import paneltrim
+
+    x = np.linspace(-10, 10, 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/10), 7)
+    original, _ = paneltrim.fit_panel_regions(sheet, 1., .1)
+    refined, _ = paneltrim.fit_panel_regions(sheet, 1., .1, refine=True)
+    (a, base, _), = original
+    (b, closer, _), = refined
+    np.testing.assert_array_equal(a.face_attributes["source"], b.face_attributes["source"])
+    np.testing.assert_array_equal(base.sample_uv, closer.sample_uv)
+    assert closer.fit["maxDeviation"] < base.fit["maxDeviation"]
+    assert closer.fit["rmsDeviation"] <= base.fit["rmsDeviation"]
+
+
 def test_panel_selection_chooses_area_across_conflicts():
     """Two smaller patches together can cover more area than the largest."""
     from loadpath.paneltrim import _selection

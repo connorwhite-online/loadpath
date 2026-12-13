@@ -591,6 +591,7 @@ triangle centres, weighted by triangle area.
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
 | Fill remaining sheets | 32 | 9.28 m² | 0.489 | 1.285 | 2.517 |
+| Fill and refine the same sheets | 32 | 9.28 m² | 0.440 | 1.136 | 2.410 |
 | Search folded regions with a 2.5 mm vertex limit | 30 | 9.02 m² | 0.478 | 1.245 | 2.329 |
 | Search folded regions with a 2.0 mm vertex limit | 34 | 9.00 m² | 0.475 | 1.240 | 2.024 |
 
@@ -669,6 +670,23 @@ vertex error and curvature requirements. The benchmark appends successful
 fits to preserve the original face numbers. The Carrera gains two patches
 above the rear wheels, covering 1,550 more triangles. All 32 reopened
 faces grade A+ individually, including at grid 72.
+
+Use `--wraps --fill --refine` for a closer fit on the same cuts.
+`fit_panel_regions(..., refine=True)` tries `surfacing.scattered_refinements`
+only on selected faces. It pulls harder on high residuals and halves the
+jerk penalty. It then halves the proposed change until the vertex peak
+falls, the actual vertex RMS stays within its original value and the
+trim passes the curvature checks. If no step qualifies, the face stays
+unchanged. Triangle centres remain independent of the fit.
+
+The refined face must have at most as many significant curvature turns
+at grids 72 and 143 as the original at 72. The second grid retains the
+original lines and adds their midpoints. A door trim showed a third
+turn on this grid that grids 72 and 216 both missed. After backing off,
+all 32 reopened trims passed the comb checks at all three densities.
+Refinement improved the peak centre error on every face but raised
+median `cvEnergy` at grid 72 from 202 to 272. Leave it off when smoother
+curvature matters more than proximity to the mesh.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
