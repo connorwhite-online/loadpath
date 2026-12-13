@@ -404,6 +404,12 @@ Readings checked:
 - The wiggle is the theme's own. The true theme, sampled along the same iso-curve directions, has the same counts (quarters 4, bumpers 3). The rule reads a doubly curved panel in chart directions that do not follow its form; it is not ripple from the fit.
 - On the zebra sheet the stripes cross every line unbroken. The ragged outlines and wavy stripe edges come from the 0.1 mm tessellation: they look the same when those triangles are drawn with the theme's exact normals. So does the bright patch at the left A-pillar base, which is the theme's form.
 
+What it changes for the other cases (CI on `vizcom/panel-mode`, 2026-12-13): nothing.
+- Only `--panels` imports `panels.py`. The default resurface path and the printed-part pipeline are untouched.
+- tests.yml and surfacing.yml are green in every group and case, `panelcar` included. The product-surfaces comparison passes.
+- The evals summary passes. Every case matches the run on the loader-weld branch, which contains the same main (5f16ed5), except for two cases that move between any two runs. Both runs differ from main's last eval run (395269a) only through main's own five commits since: printed-hook 29.4 → 31.5 g, mbb-beam 11.2 → 11.5 g, robot-upper-arm SF 7.58 → 9.53.
+- robot-turret's crease length is run-to-run noise around its 60 mm limit: 87.7 (main), 104 (loader-weld), 41.3 here. It passes here by that noise, not by this change. robot-wrist-yoke's crease moves the same way: 0.8, 5.8, 0.8.
+
 A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers relayed):
 - The run exited 2 with `igl::lscm failed` after 74 s.
 - The cause was one node classified as a panel: 4479 vertices, 126 × 178 × 173 mm, a vent on a 4.5 m car. It had 4 edge-connected components, 4 non-manifold edges and 57 boundary loops. The split joined faces through shared vertices, so it reached LSCM as one piece, and LSCM's two pins left three components free.
