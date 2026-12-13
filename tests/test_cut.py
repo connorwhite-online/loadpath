@@ -3,10 +3,11 @@ flat ends (R 15 mm, 100 mm long) carries a 3 mm V groove and a 4 mm U
 groove round it (three panels designed), a 2 mm groove leaving the V and
 fading out along the top (it closes off nothing), and a convex crease round
 one end (the surface beyond it tapers in). The two grooves cut and nothing
-else does; each cut's width is read within an edge of the groove's; a
-groove only a few noise floors deep is not read; a drawn line cuts where it
-closes off a sheet and not where it stops short; the panel path's reader
-cuts a fused source before classifying it. The car-sized case is
+else does; each cut's width is read within an edge of the groove's; a cut
+leaves no sliver (a crossing beside a vertex moves onto it); a groove only
+a few noise floors deep is not read; a drawn line cuts where it closes off
+a sheet and not where it stops short; the panel path's reader cuts a fused
+source before classifying it. The car-sized case is
 benchmarks/fusedcar.py (docs/RESURFACE.md, Panels)."""
 import os
 import tempfile
@@ -128,6 +129,23 @@ def test_a_groove_the_mesh_barely_carries_is_split_on_the_envelope():
         r = np.concatenate([np.hypot(p[:, 1], p[:, 2]) for p in near if len(p)])
         if any(c["width"] and abs(c["width"] - w) < 1.5 and c["mode"] == "split" for c in rep["cuts"]):
             assert r.min() > R - 0.25 * w, (x0, r.min(), rep["cuts"])
+
+
+def _thinness(V, F):
+    """Each triangle's height over its longest edge, squared ratio: 2 area / longest edge^2."""
+    e = np.max([np.linalg.norm(V[F[:, (k + 1) % 3]] - V[F[:, k]], axis=1) for k in range(3)], axis=0)
+    return np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1) / e ** 2
+
+
+def test_a_cut_leaves_no_sliver():
+    # the tube's rings run along the cuts, so a crossing beside a vertex is the rule here: a crossing within a
+    # quarter edge moves onto the vertex, and a piece of a cut triangle is no thinner than (1/4 / 3/4)^2 of it
+    for kw in ({}, dict(fine=1.2, sections=80)):
+        V, F = tube(**kw)
+        sheets, rep = cut.cut(V, F)
+        assert len(sheets) == 3, rep
+        worst = min(float(_thinness(v, f).min()) for v, f in sheets)
+        assert worst >= float(_thinness(V, F).min()) / 9.0, (kw, worst)
 
 
 def test_a_groove_inside_the_noise_is_not_read():

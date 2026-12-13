@@ -50,8 +50,10 @@ the gap between two panels. `cut` returns open sheets (V, F) and a report;
    moved up to its resting ball, about the chord between the lips) and
    split down its centre line (equal geodesic distance to both sheets):
    the panels meet at a seam on the envelope, neither keeping half a
-   channel down its edge. Both cuts follow the zero set of a field interpolated along the
-   crossing edges, not the edges, so the panels' edges are clean.
+   channel down its edge. Both cuts follow the zero set of a field
+   interpolated along the crossing edges, not the edges, so the panels'
+   edges are clean; a crossing within a quarter edge of a vertex moves onto
+   it (`_clip`), so no sliver is left for a chart to fold.
 4. User lines: polylines on the surface (the 3D Studio's drawn lines),
    laid on the mesh and split like a narrow groove (the band of vertices
    within half their longest edge of the line). Like a groove, a line cuts
@@ -247,31 +249,57 @@ def _lay(V, F, line):
     return S, float(np.max(dist)) if len(dist) else 0.0
 
 
-def _clip(V, F, s, attrs=()):
+def _clip(V, F, s, attrs=(), snap=0.25):
     """The part of a mesh where s >= 0, cut along the zero set of the
     per-vertex field s by linear interpolation on each crossing edge;
-    `attrs` (per-vertex arrays) interpolated the same way. Returns (V, F, attrs)."""
+    `attrs` (per-vertex arrays) interpolated the same way. Returns (V, F, attrs).
+    A crossing nearer an edge's end than `snap` of the edge is moved onto
+    that vertex (its s set to 0, a boundary vertex), unless the vertex's
+    ring changes side more than twice (snapping would pinch the sheet
+    there): a crossing beside a vertex leaves a sliver that a chart folds and
+    boundary points far closer together than the edges, which hide the
+    other side of a gap from a nearest-neighbour search. A quarter edge is
+    inside the error of the graph distances the fields are made of (2/sqrt 3
+    over the channel's crossing, at least two edges)."""
+    s = np.asarray(s, float).copy()
+    F = np.asarray(F, np.int64)
+    E = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0)
     keep = s >= 0
-    ins = keep[F]
-    n_in = ins.sum(1)
-    out = [F[n_in == 3]]
-    part = (n_in == 1) | (n_in == 2)
-    tri, tin = F[part], ins[part]
-    if len(tri):
-        one = tin.sum(1) == 1
-        r = np.where(one, np.argmax(tin, 1), np.argmin(tin, 1))
-        i = np.arange(len(tri))
-        a, b, c = tri[i, r], tri[i, (r + 1) % 3], tri[i, (r + 2) % 3]
-        pairs = np.sort(np.vstack([np.column_stack([a, b]), np.column_stack([a, c])]), axis=1)
-        uq, inv = np.unique(pairs, axis=0, return_inverse=True)
-        t = s[uq[:, 0]] / (s[uq[:, 0]] - s[uq[:, 1]])
-        nV = len(V) + np.arange(len(uq))
-        ab, ac = nV[inv[:len(tri)]], nV[inv[len(tri):]]
-        out.append(np.column_stack([a, ab, ac])[one])
-        out.append(np.column_stack([ab, b, c])[~one])
-        out.append(np.column_stack([ab, c, ac])[~one])
-        V = np.vstack([V, V[uq[:, 0]] + t[:, None] * (V[uq[:, 1]] - V[uq[:, 0]])])
-        attrs = [np.concatenate([x, x[uq[:, 0]] + t * (x[uq[:, 1]] - x[uq[:, 0]])]) for x in attrs]
+    x = keep[E[:, 0]] != keep[E[:, 1]]
+    t = s[E[x, 0]] / (s[E[x, 0]] - s[E[x, 1]])
+    turns = np.zeros(len(V), np.int64)          # side changes round each vertex's ring
+    for r in range(3):
+        np.add.at(turns, F[:, r], keep[F[:, (r + 1) % 3]] != keep[F[:, (r + 2) % 3]])
+    near = np.concatenate([E[x, 0][t < snap], E[x, 1][t > 1.0 - snap]])
+    near = near[turns[near] <= 2]
+    s[near] = 0.0
+    pos, neg = s > 0, s < 0
+    npos, nneg = pos[F].sum(1), neg[F].sum(1)
+    whole = (nneg == 0) & ((npos > 0) | (s[F] == 0).all(1))
+    out = [F[whole]]
+    mixed = np.nonzero((npos > 0) & (nneg > 0))[0]
+    if len(mixed):
+        T = F[mixed]
+        a, b = np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]).T
+        cr = s[a] * s[b] < 0
+        uq, inv = np.unique(np.sort(np.column_stack([a[cr], b[cr]]), axis=1), axis=0, return_inverse=True)
+        tq = s[uq[:, 0]] / (s[uq[:, 0]] - s[uq[:, 1]])
+        xid = -np.ones(len(a), np.int64)
+        xid[cr] = len(V) + inv.ravel()
+        xid = xid.reshape(3, -1).T                 # the crossing on edge r -> r+1 of each face, or -1
+        poly = -np.ones((len(T), 6), np.int64)     # each face's kept polygon, in order
+        cnt = np.zeros(len(T), np.int64)
+        rows = np.arange(len(T))
+        for r in range(3):
+            v = T[:, r]
+            for val, ok in ((v, s[v] >= 0), (xid[:, r], xid[:, r] >= 0)):
+                poly[rows[ok], cnt[ok]] = val[ok]
+                cnt += ok
+        for j in range(1, 5):                      # fan from the first corner
+            ok = cnt > j + 1
+            out.append(np.column_stack([poly[ok, 0], poly[ok, j], poly[ok, j + 1]]))
+        V = np.vstack([V, V[uq[:, 0]] + tq[:, None] * (V[uq[:, 1]] - V[uq[:, 0]])])
+        attrs = [np.concatenate([x, x[uq[:, 0]] + tq * (x[uq[:, 1]] - x[uq[:, 0]])]) for x in attrs]
     F2 = np.vstack(out) if out else np.zeros((0, 3), np.int64)
     used = np.unique(F2)
     remap = -np.ones(len(V), np.int64)
