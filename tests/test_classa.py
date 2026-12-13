@@ -196,6 +196,33 @@ def test_tangent_break_between_regular_samples():
         C.edge_metrics(sh)
 
 
+def test_nonlinear_pcurve_crosses_short_spans_after_step():
+    # Both panels meet along a straight segment. Only the first uses
+    # x = u. On the second, x = u + .04 u(1-u), so the peak at u = .5
+    # is at x = .51. The entire bump fits between samples 6 and 7 of 12.
+    import tempfile
+    from OCP.gp import gp_Pnt
+    from loadpath import step
+
+    a = _graph(lambda x, y: 0., 0, 1, -1, 0)
+    b = SU.Surface([[[x, y, 0.] for y in np.linspace(0, 1, 4)]
+                    for x in (0., 1.04 / 3, 2.04 / 3, 1.)])
+    for u in (.48, .49, .5, .51, .52):
+        b.geom.InsertUKnot(u, 1, 1e-10)
+    p = b.geom.Pole(5, 2)
+    b.geom.SetPole(5, 2, gp_Pnt(p.X(), p.Y(), .02))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "seam.step")
+        SU.write_step(_shell([a, b]), path)
+        report = C.check(step.read_step(path))
+    assert not report["pass"] and report["counts"]["fail"]["G1"] == 1, report
+    worst = report["worst"]["G1"]
+    assert worst["point"] == [.51, 0., 0.]
+    # Slope at the peak is .02 times the cubic endpoint derivative
+    # times the central uniform B-spline basis, 3 * .02 * (2/3).
+    assert abs(worst["value"] - np.degrees(np.arctan(.04))) < 1e-8, worst
+
+
 def test_tangent_angle_is_read_back():
     th = np.radians(7.0)
     a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
@@ -604,7 +631,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
-         test_tangent_break_between_regular_samples,
+         test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,

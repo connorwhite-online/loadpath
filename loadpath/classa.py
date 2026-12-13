@@ -106,10 +106,11 @@ panel with a transverse ripple under two knot scalings.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a parabola trimmed back to a short panel.
-For linear pcurves we also probe knot spans missed by the uniform samples, checked
-on a bicubic patch with a tangent break localized to one pole's support.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
+On B-spline faces we also probe knot spans missed by the uniform samples,
+checked on a localized tangent break with linear and nonlinear pcurves
+through a STEP round trip.
 """
 from __future__ import annotations
 
@@ -462,33 +463,24 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
-def _span_probes(e, f, ev, t0, t1, t):
-    """Probe missed spans on a linear pcurve, where the inverse map
-    from a surface knot to the common edge parameter is exact."""
-    from OCP.BRep import BRep_Tool
-    from OCP.Geom2d import Geom2d_Line
-    if not isinstance(ev, _BSplineFace) or ev.A.shape[:2] == (ev.p + 1, ev.q + 1):
+def _span_probes(e, f, ev, t):
+    """Probe spans missed by the uniform samples in edge parameters."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_CN
+    from OCP.OCP.collections import Array1_double
+
+    if not isinstance(ev, _BSplineFace):
         return []
-    c = BRep_Tool.CurveOnSurface_s(e, f, 0., 0.)
-    if not isinstance(c, Geom2d_Line):
+    # The edge alone may be a straight line while its pcurve on one
+    # face is nonlinear. Ask for all continuity intervals of the curve
+    # on that face, including its crossings of the surface knot lines.
+    curve = BRepAdaptor_Curve(e, f)
+    n = curve.NbIntervals(GeomAbs_CN)
+    if n <= 1:
         return []
-    cuts = []
-    for k, (origin, slope, knots, degree) in enumerate(zip(
-            c.Location().Coord(), c.Direction().Coord(), (ev.tu, ev.tv), (ev.p, ev.q))):
-        if not slope:
-            continue
-        inner = knots[degree + 1:-degree - 1]
-        if ev.wrap and ev.wrap[k]:
-            start, period = ev.wrap[k]
-            lo, hi = sorted((origin + slope * t0, origin + slope * t1))
-            periods = np.arange(np.floor((lo - start) / period), np.ceil((hi - start) / period))
-            inner = (np.r_[start, inner][:, None] + periods * period).ravel()
-        if len(inner):
-            params = (inner - origin) / slope
-            cuts.extend(params[(params > t0) & (params < t1)])
-    if not cuts:
-        return []
-    bounds = np.unique([t0, *cuts, t1])
+    cuts = Array1_double(1, n + 1)
+    curve.Intervals(cuts, GeomAbs_CN)
+    bounds = _arr(cuts)
     left, right = bounds[:-1], bounds[1:]
     empty = np.searchsorted(t, left, 'right') == np.searchsorted(t, right)
     if not empty.any():
@@ -508,7 +500,7 @@ def _edge_samples(topology, samples, ev):
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
-            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t0, t1, t)]
+            extra = [v for f, i in zip((fa, fb), ids) for v in _span_probes(e, f, ev[i], t)]
             if extra:
                 probes = np.setdiff1d(extra, t)
                 t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
@@ -578,7 +570,7 @@ def part_size(shape):
 
 def edge_metrics(shape, samples=12, size=None):
     """Per shared edge, worst over `samples` points plus missed knot spans
-    on linear pcurves: {"edge" (index as
+    on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
