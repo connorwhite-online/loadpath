@@ -83,7 +83,11 @@ number nobody publishes.
   (two bumps on a comb) has a wobble no reflection hides. "Significant":
   the turning the extremum pair adds, change in curvature times the length
   between them, exceeds the stripe kink above (1 degree): a ripple that
-  bends the stripe by what the eye sees.
+  bends the stripe by what the eye sees. A closed iso-curve (a tube's
+  section, a periodic face) is allowed four: what closure forces is not a
+  wiggle, and every closed plane curve that is not a circle has at least
+  four curvature extrema (the four-vertex theorem), so an ellipse has
+  exactly the four and a ripple on it makes six (`face_metrics`).
 - Design creases are not judged: an edge whose G1 exceeds `crease_deg`
   (default 10 degrees; a design-intent switch, not a standard) or one in
   the explicit `creases` list is counted and listed, not graded.
@@ -107,6 +111,8 @@ G0_PER_MM = 0.01 / 4000.0              # mm of gap allowed per mm of part: 0.01 
 KINK_DEG = 1.0                         # stripe / comb kink the eye sees (perceptual, see docstring)
 SINGULAR = 0.3                         # iso-curve speed under this share of the face's median: a collapsed corner
 INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
+EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
+EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
 
 CLASSES = {
     "A": {"G0": 0.01, "G1": 0.1, "kink": KINK_DEG, "G3kink": None},
@@ -516,12 +522,38 @@ def face_metrics(shape, grid=12, size=None, info=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
     "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
     (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
-    circle), "extrema" (most significant curvature extrema on one iso-curve),
-    "inflections" (most sign changes of k on one iso-curve), "wiggle" (bool),
-    "point" (where the rate peaks), "turn" (the middle curvature extremum
-    of the iso-curve with the most, None with none)}. k is the normal curvature of the
-    iso-curve (u or v = const), dk/ds along it, from the derivatives of the
-    surface up to third order."""
+    circle), "extrema" (significant curvature extrema on the iso-curve
+    furthest over its limit), "extremaLimit" (that limit: `EXTREMA_OPEN`,
+    or `EXTREMA_CLOSED` when "closed"), "closed" (that iso-curve closes on
+    itself), "inflections" (most sign changes of k on one iso-curve),
+    "wiggle" (bool: an iso-curve over its limit), "point" (where the rate
+    peaks), "turn" (the middle curvature extremum of the iso-curve reported,
+    None with none)}. k is the normal curvature of the iso-curve (u or v =
+    const), dk/ds along it, from the derivatives of the surface up to third
+    order.
+
+    Open and closed iso-curves. A wiggle is curvature that turns more often
+    than the curve's shape makes it. An open iso-curve may have one bump and
+    one dip (`EXTREMA_OPEN`, 2); a third extremum is a second bump on its
+    comb. A closed one has no ends to start or stop on: its extrema
+    alternate round it, so they come in pairs, and every closed plane curve
+    that is not a circle has at least four (the four-vertex theorem:
+    Mukhopadhyaya 1909 for convex curves, Kneser 1912 for simple ones). An
+    ellipse has exactly those four, a ripple on it adds a pair, so a closed
+    iso-curve is allowed `EXTREMA_CLOSED` (4) and fails at six. The open
+    rule agrees: cut into two faces between extrema, a closed curve with
+    six leaves three on one of them however it is cut, one with four can
+    leave two on each. (A closed iso-curve that is not a plane section need
+    not have four extrema of normal curvature; it is held to the same four,
+    what two faces cut from it may have between them.) The seam, where the
+    face's parameters start, is not a place on a closed curve, and reading
+    it as two ends is what failed every elliptic tube on three extrema
+    while a circular one passed: the walk goes round instead
+    (`_turns_closed`). A closed iso-curve that a trim breaks is the one
+    stretch left, read across the seam, and graded as open, as the same arc
+    is on a face cut from the surface by its parameter range.
+    Assumed: an iso-curve is closed when its two ends meet within the
+    class-A G0 and G1 limits (`thresholds`)."""
     from .surfacequality import _as_face
     if info is None:
         faces, _, _ = _topology(shape)
@@ -530,6 +562,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
         faces, size = info["faces"], size or info["size"]
     from OCP.BRepTools import BRepTools
     eps = np.radians(KINK_DEG)
+    gap, bend = thresholds("A", size)["G0"], CLASSES["A"]["G1"]     # ends closer than this are one point
     out = []
     g = grid
     for fi, f in enumerate(faces):
@@ -563,12 +596,13 @@ def face_metrics(shape, grid=12, size=None, info=None):
                 dN = np.cross(Sab, Sv) + np.cross(Su, Saa)
             dn = (dN - n * _dot(n, dN)[:, None]) / Nl
             dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-            res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea))
-        ext_max, infl_max, rate, cv, wpt, wig_at = 0, 0, 0.0, 0.0, 0, None
+            res[tag] = (kn, dk_da / np.sqrt(Ea), np.sqrt(Ea), Sa)
+        infl_max, rate, cv, wpt = 0, 0.0, 0.0, 0
+        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
         med = float(np.median(np.concatenate([res["u"][2][inside], res["v"][2][inside]])))
         sing = bool(min(res["u"][2][inside].min(), res["v"][2][inside].min()) < SINGULAR * med)
         for tag in ("u", "v"):
-            kn, dk, sp = res[tag]
+            kn, dk, sp, Sa = res[tag]
             ok = (sp >= SINGULAR * med) & inside # off the face nothing is graded; near a collapsed corner (a star point) the iso-curve's speed
             kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)   # vanishes and its curvature with it
             if not ok.any():
@@ -578,32 +612,65 @@ def face_metrics(shape, grid=12, size=None, info=None):
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
             DK = np.moveaxis(dk.reshape(g, g), ax, -1)
             SP = np.moveaxis(sp.reshape(g, g), ax, -1)
+            closed = _closed(np.moveaxis(D[(0, 0)].reshape(g, g, 3), ax, 1), np.moveaxis(Sa.reshape(g, g, 3), ax, 1),
+                             gap, bend)
             r_ = np.nanmax(np.abs(DK)) * size * size
             if r_ > rate:
                 rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
             cv = max(cv, size ** 4 * float(np.nanmean(DK ** 2)))
             seg = SP * h
             for r in range(g):
-                v = _longest_run(~np.isnan(K[r]))     # one unbroken stretch: arclength does not jump a cut-out
-                if v.stop - v.start < 3:
+                idx, loop = _stretch(~np.isnan(K[r]), closed[r])   # one unbroken stretch: arclength does not jump a cut-out
+                if len(idx) < 3:
                     continue
-                kr, sr = K[r][v], seg[r][v][:-1]
+                kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
+                tn = []
                 if (kr.max() - kr.min()) * sr.sum() >= eps:
-                    tn = _turns(kr, sr, eps)
-                    if len(tn) > ext_max:
-                        ext_max = len(tn)
-                        j = v.start + tn[len(tn) // 2]            # the middle turn, as a sample of the grid
-                        wig_at = (r * g + j) if tag == "v" else (j * g + r)
-                sc = np.sign(kr[1:]) * np.sign(kr[:-1]) < 0
-                amp = np.maximum(np.abs(kr[1:]), np.abs(kr[:-1])) * sr >= eps
+                    tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
+                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                if (len(tn) - lim, len(tn)) > rep[:2]:
+                    j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
+                    rep = (len(tn) - lim, len(tn), bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
+                kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
+                sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
+                amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
                 infl_max = max(infl_max, int((sc & amp).sum()))
         kk = np.concatenate([np.abs(res[t][0])[(res[t][2] >= SINGULAR * med) & inside] for t in ("u", "v")])
         kmax = float(kk.max()) if len(kk) else 0.0
+        excess, ext, loop, wig_at = rep
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
-                    "extrema": int(ext_max), "singular": sing, "inflections": int(infl_max), "wiggle": bool(ext_max >= 3),
+                    "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
+                    "singular": sing, "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
+
+
+def _closed(P, T, gap, bend):
+    """Which iso-curves close on themselves: rows of P (m, g, 3) whose first
+    and last points meet within `gap` (mm), with the tangents T there
+    (along the rows) within `bend` degrees."""
+    a, b = T[:, 0], T[:, -1]
+    ang = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), _dot(a, b)))
+    return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
+
+
+def _stretch(mask, closed):
+    """The samples of one iso-curve to grade, in order, and whether they go
+    right round: the longest unbroken run of `mask`. On a closed iso-curve
+    the last sample is the first again, so all the others round it (True),
+    or, where something is cut out, the longest run with the seam not
+    counted as a break."""
+    if not closed:
+        v = _longest_run(mask)
+        return np.arange(v.start, v.stop), False
+    n = len(mask) - 1
+    m = np.asarray(mask[:n], bool)
+    if m.all():
+        return np.arange(n), True
+    order = (int(np.argmin(m)) + 1 + np.arange(n)) % n           # start after a gap: a run then never wraps
+    v = _longest_run(m[order])
+    return order[v], False
 
 
 def _inside(face, uv):
@@ -653,6 +720,20 @@ def _turns(k, ds, eps):
             direction = -direction
             ref_k, ref_s, ref_i = k[i], s, i
     return out
+
+
+def _turns_closed(k, ds, eps):
+    """`_turns` round a closed iso-curve: k (n,) at its samples, ds (n,) the
+    arclength from each to the next (the last to the first). A walk that
+    starts somewhere has not yet turned there, so the seam would read as an
+    end; this one starts at the largest curvature, goes round three times
+    and keeps the turns made in the middle lap (the first lap only sets up
+    where the walk is): every extremum once, wherever the seam is. Returns
+    their indices into k, in order round the curve."""
+    n = len(k)
+    i0 = int(np.argmax(k))
+    idx = (i0 + np.arange(3 * n + 1)) % n
+    return sorted(int(idx[t]) for t in _turns(k[idx], ds[idx[:-1]], eps) if n <= t < 2 * n)
 
 
 def _significant_extrema(k, ds, eps):
@@ -723,11 +804,14 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
                              "faces": x["faces"], "point": x["point"] if key != "stripeKink" else x["pointKink"],
                              **({"stripeJump": x["stripeJump"]} if m == "kink" else {})})
     if fm:
-        w = max(fm, key=lambda f: f["extrema"])
-        worst["wiggle"] = {"value": w["extrema"], "limit": 2, "unit": "extrema", "face": w["face"], "point": w["point"]}
-        for f in sorted(wig, key=lambda f: -f["extrema"])[:limit]:
-            failures.append({"metric": "wiggle", "value": f["extrema"], "limit": 2, "unit": "extrema",
-                             "face": f["face"], "point": f["point"]})
+        def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
+            return f["extrema"] - f["extremaLimit"], f["extrema"]
+        w = max(fm, key=over)
+        worst["wiggle"] = {"value": w["extrema"], "limit": w["extremaLimit"], "unit": "extrema", "closed": w["closed"],
+                           "face": w["face"], "point": w["point"]}
+        for f in sorted(wig, key=over, reverse=True)[:limit]:
+            failures.append({"metric": "wiggle", "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema",
+                             "closed": f["closed"], "face": f["face"], "point": f["point"]})
     worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})
     worst["G3"] = ({"value": max(r["G3"] for r in live), "unit": "1/mm^2"} if live else {})
     ok = not any(bad.values())
