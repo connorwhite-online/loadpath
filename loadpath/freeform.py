@@ -50,8 +50,8 @@ def _surface(d):
     from . import surfacing as S
     if sum(k in d for k in ("loft", "points", "flat", "nurbs", "revolve")) != 1:
         raise ValueError("choose one surface type from loft, points, flat, nurbs or revolve")
-    if "peakSamples" in d and d.get("peakMethod") != "fair":
-        raise ValueError("peakSamples requires peakMethod='fair'")
+    if "peakSamples" in d and d.get("peakMethod") not in ("fair", "project"):
+        raise ValueError("peakSamples requires peakMethod='fair' or 'project'")
     if "peakMethod" in d and "maxDeviation" not in d:
         raise ValueError("peakMethod requires maxDeviation")
     if "maxDeviation" in d and ("rmsTolerance" not in d or d.get("energy", "jerk") != "jerk"):

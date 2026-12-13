@@ -59,8 +59,10 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   On small quintic nets, `"peakMethod": "fair"` solves for smoothness under
   both limits together. It can spend more of the RMS budget. Inspect
   `maxDeviation` and `maxDeviationLimit` in the result.
-  With `"peakMethod": "fair"`, use `"peakSamples"` for extra rows of
+  With `"peakMethod": "fair"` or `"project"`, use `"peakSamples"` for extra rows of
   `[u, v, x, y, z]` between grid points. Parameters run from 0 to 1.
+  For `"project"`, the grid must be rectangular in XY and the extra
+  XY coordinates must match the linear mapping from the supplied UV.
   These measurements in mm count towards the maximum error only.
   See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
   For periodic or custom grid parameters use

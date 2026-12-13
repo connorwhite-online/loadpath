@@ -455,6 +455,49 @@ points separate. The returned `.fit` includes `peakSampleCount`,
 `peakSampleMax` and `gridMaxDeviation`. The larger of the two maxima
 is `maxDeviation`. RMS and mean error still describe the grid alone.
 
+### Constraining the mesh between grid samples
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche.glb --network --peak .5 --edge-peak .48 --out edges
+python bench/porsche_network_check.py porsche.glb --bounded edges > edges/random.json
+python bench/porsche_network_check.py porsche.glb --bounded edges --samples 25000 --seed 8675309 > edges/independent.json
+python bench/porsche_network_bound.py porsche.glb edges > edges/bound.json
+```
+
+In this comparison the `joint` files are the previous grid fit capped at
+0.50 mm. The `bounded` files use a 0.48 mm working limit to leave 0.02 mm
+for excursions between samples. The inspection limit stays at 0.50 mm.
+Both fits use 33 × 33 training grids, 8 × 8 poles per patch, C3 joins
+and a 0.25 mm grid RMS budget. For these single-sheet windows, clip
+every source edge to the window, include its endpoints and divide it
+into intervals no longer than one training interval in normalized XY.
+Pass those 8,129 extra UV and XYZ rows across the four windows to
+`fit_panel_grid` as `peak_samples` with `peak_method="project"`.
+The probes constrain deviations without adding extra RMS weight near
+denser tessellation. This option requires a regular rectangular XY scan
+and a modest, well-conditioned net.
+
+| Panel | Nearest above 0.50 mm | Nearest peak, mm | Nearest RMS, mm |
+|---|---:|---:|---:|
+| Roof | 1 → 0 | 0.502 → 0.447 | 0.124 → 0.125 |
+| Hood | 4 → 0 | 0.534 → 0.457 | 0.116 → 0.113 |
+| Windshield | 17 → 0 | 0.575 → 0.421 | 0.164 → 0.190 |
+| Rear glass | 0 → 0 | 0.429 → 0.437 | 0.121 → 0.125 |
+
+On the original 40,000 rays, corresponding XY misses also fell from
+74 to zero. The nearest RMS rose from 0.133 to 0.141 mm. Inspect the
+windshield corners in the zebra images for the change in reflection
+shape. All four constrained panels graded A+ as whole surfaces and as
+reopened STEP networks at both 36 and 72 samples, with all 16 joins
+graded. A second seed produced zero misses in 100,000 rays.
+
+The last command independently checks every clipped triangle against
+the exported polynomial faces. It bounds interpolation error from
+second derivative poles and subdivides uncertain triangles. All 16
+patches passed. This is a floating-point upper bound on distance from
+the GLB to the STEP inside these windows. It does not bound the reverse
+direction or establish the shape of the original vehicle's CAD skin.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

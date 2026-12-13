@@ -455,7 +455,7 @@
                 "type": "number"
               }
             },
-            "description": "With peakMethod fair, extra [u, v, x, y, z] measurements for maxDeviation only. u and v in [0, 1], coordinates in mm."
+            "description": "With peakMethod fair or project (regular XY height scans only for project), extra [u, v, x, y, z] measurements for maxDeviation only. u and v in [0, 1], coordinates in mm."
           },
           "rmsTolerance": {
             "type": "number",

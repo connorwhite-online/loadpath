@@ -131,6 +131,15 @@ def test_nurbs_input_errors_are_caught_before_occ():
         s.insert_knots(u=0)
 
 
+def test_surface_layout_cache_does_not_share_mutable_knots():
+    poles = np.zeros((7, 6, 3))
+    a = S.Surface(poles, 5, 5)
+    a.geom.SetUKnot(2, .4)
+    a.uknots[6] = .3
+    b = S.Surface(poles, 5, 5)
+    assert b.uknots[6] == b.geom.UKnot(2) == .5
+
+
 def test_panel_rms_and_fairness():
     # A quadratic crown costs no third derivative. A measured ripple does.
     u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")
@@ -657,6 +666,43 @@ def test_sparse_peak_projection_when_quadratic_already_meets_rms():
         fitted, _ = S.fit_panel_grid(X, 1., max_deviation=.15, peak_method="project", **opts)
     d = np.linalg.norm(fitted.grid(33, 25)[2] - X, axis=2)
     assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
+
+
+def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
+    x, y = np.mgrid[-8:8:17j, 6:-6:13j]
+    X = np.stack((x, y, x + 2*y), axis=-1)
+    # Even a perfectly quadratic grid fit has to check the extra samples.
+    probes = np.array([[.5, -.5, -.2], [-2.25, 1.5, .45], [.5, -.5, -.2]])
+    uv = (probes[:, :2] - [-8., 6.]) / [16., -12.]
+    opts = dict(u_seams=[8], poles=(7, 6), max_deviation=.2, peak_method="project")
+    s, rows = S.fit_panel_grid(X, .1, peak_samples=np.column_stack((uv, probes)), **opts)
+    grid = s.grid(17, 13)[2]
+    np.testing.assert_allclose(grid[:, :, :2], X[:, :, :2], atol=1e-12)
+    d = np.linalg.norm(grid - X, axis=-1)
+    assert d.max() <= .2 and np.isclose(np.mean(d**2), s.fit["rmsDeviation"]**2)
+    assert s.fit["rmsDeviation"] <= .1
+    observed = [s((a+8)/16, (6-b)/12)[0, 0] for a, b, _ in probes]
+    peak = np.max(np.linalg.norm(observed - probes, axis=1))
+    assert .19999 < peak <= .2 and np.isclose(peak, s.fit["peakSampleMax"])
+    np.testing.assert_array_equal(rows[0][0].poles[-1], rows[1][0].poles[0])
+    # Reuse exactly the same layout with the opposite measured deviations.
+    probes[:, 2] = 2*(probes[:, 0] + 2*probes[:, 1]) - probes[:, 2]
+    other, _ = S.fit_panel_grid(X, .1, peak_samples=np.column_stack((uv, probes)), **opts)
+    np.testing.assert_allclose(grid + other.grid(17, 13)[2], 2*X, atol=1e-10)
+
+
+def test_panel_grid_rejects_invalid_or_impossible_height_probes():
+    x, y = np.mgrid[:9., :9.]
+    X = np.stack((x, y, 0*x), axis=-1)
+    opts = dict(max_deviation=.1, peak_method="project")
+    for probes in ([], [[0., 0.]], [[.5, .5, 3., 4., 0.]], [[.5, .5, 4., 4., .5]]):
+        with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+            S.fit_panel_grid(X, .1, peak_samples=probes, **opts)
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_panel_grid(X, .1, peak_samples=[[.125, .125, 1., 1., 0.]])
+    X[1, 0, 0] += .01
+    with np.testing.assert_raises_regex(ValueError, "rectangular XY"):
+        S.fit_panel_grid(X, .1, peak_samples=[[.125, .125, 1., 1., 0.]], **opts)
 
 
 def test_panel_grid_impossible_sample_limit():

@@ -7,6 +7,34 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_porsche_edge_probes_clip_outside_endpoints_and_parallel_edges():
+    from types import SimpleNamespace
+    from loadpath.benchmarks.porsche import _edge_probes
+
+    mesh = SimpleNamespace(vertices=[[-1., 0., -1.], [2., 0., 2.], [.5, -1., 0.], [.5, 2., 3.],
+                                     [-1., -1., 1.], [-1., 2., 2.]],
+                           edges=[[0, 1], [1, 0], [2, 3], [4, 5]])
+    probes = _edge_probes(mesh, np.zeros(2), np.ones(2), resolution=2)
+    np.testing.assert_allclose(probes, [[0., 0., 0.], [.5, 0., .5], [.5, 0., 1.],
+                                        [.5, .5, 1.5], [.5, 1., 2.], [1., 0., 1.]], atol=1e-12)
+
+
+def test_porsche_triangle_bound_refines_a_bowed_interior():
+    from bench.porsche_network_bound import certify
+    from loadpath.surfacing import Surface
+
+    # z = 4u(1-u) on a flat source. All vertex errors are zero.
+    u, v = np.mgrid[:3, :3]
+    poles = np.stack((u/2, v/2, 2*(u == 1)), axis=2)
+    tri = np.array([[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]])
+    args = Surface(poles, 2, 2), tri, np.zeros(2), np.ones(2)
+    assert not certify(*args, .5, 3)["bounded"]
+    miss = certify(*args, .5, 1000)
+    assert not miss["bounded"] and miss["sampledMaxMm"] >= 1. - 1e-12
+    ok = certify(*args, 1.1, 1000)
+    assert ok["bounded"] and 1 <= ok["upperMm"] <= 1.1
+
+
 def test_porsche_map_samples_inside_each_triangle_in_source_order():
     """All four vertices fit exactly. A nonlinear STEP still bows away between them."""
     from loadpath.benchmarks.porsche_zebra import _centre_errors

@@ -4202,7 +4202,7 @@ FREEFORM_SCHEMA = {
                                "(fair). The last two require degree 5. Use fair for modest control nets."},
                 "peakSamples": {"type": "array", "minItems": 1,
                                 "items": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"type": "number"}},
-                                "description": "With peakMethod fair, extra [u, v, x, y, z] measurements for "
+                                "description": "With peakMethod fair or project (regular XY height scans only for project), extra [u, v, x, y, z] measurements for "
                                 "maxDeviation only. u and v in [0, 1], coordinates in mm."},
                 "rmsTolerance": {"type": "number", "exclusiveMinimum": 0,
                                  "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness "
