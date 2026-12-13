@@ -499,6 +499,35 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_peak_pruning_preserves_the_violating_witness():
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+    from loadpath import panelerror
+
+    # The quintic falls steeply outside the retained triangle. Its
+    # strongly concave height has one interior maximum on this trim.
+    basis = BSpline(np.r_[np.zeros(6), np.ones(6)], np.eye(6), 5)
+    uv = np.array([[0., 0.], [.2, 0.], [0., .2]])
+    t = np.arange(6)/5
+
+    def profile(a):
+        # Bernstein coefficients of -(u-a)^2 - 10 u^5.
+        return -(t-a)**2 + t*(1-t)/4 - 10*(t == 1)
+
+    net = 1 + profile(.07)[:, None] + profile(.09)[None, :]
+    roots = np.array([brentq(lambda x: x + 25*x**4 - a, 0, a) for a in (.07, .09)])
+    peak = 1 - np.sum((roots - [.07, .09])**2 + 10*roots**5)
+    args = basis, basis, net[:, :, None], uv, np.zeros((3, 1)), np.array([[0, 1, 2]]), .00005
+    full = panelerror._bound(*args)
+    pruned = panelerror._bound(*args, limit=.8)
+    assert pruned[0] == full[0] and pruned[2] == full[2] and pruned[4] < full[4]
+    np.testing.assert_array_equal(pruned[3], full[3])
+    assert pruned[0] <= peak <= pruned[1] <= pruned[0] + args[-1]
+    # A still-feasible fit keeps its original upper bound and stopping rule.
+    feasible = panelerror._bound(*args, limit=1.)
+    assert feasible[:3] == full[:3] and feasible[4] == full[4]
+
+
 def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
     # Greville coordinates on a flat panel lose precision on translation.
     x, y = np.meshgrid([-10., 0, 10], [-5., 0, 5])

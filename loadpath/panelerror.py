@@ -22,11 +22,17 @@ def _indices(triangles, size):
     return f
 
 
-def _spans(basis):
+def _spans(basis, finer=False):
     """Extract Bezier spans, then halve to localize off-trim curvature."""
     from .classa import _bezier_spans, _halves
+    from .surfacing import _BASIS_CACHE, _BASIS_CACHE_MAX_ENTRY
 
+    # The callers pass identity bases. The mapping is independent of
+    # the control points and reused across the panel's constrained solves.
     p = basis.k
+    key = ("panel_spans", p, basis.t.tobytes(), finer)
+    if key in _BASIS_CACHE:
+        return _BASIS_CACHE[key]
     t = np.unique(basis.t)
     if p == 2 and len(t) == 2 and len(basis.t) == 6:
         B = np.eye(3)
@@ -36,14 +42,22 @@ def _spans(basis):
         B = None
     if B is None:
         raise ValueError("expected cubic to quintic panel spans with continuous endpoint jets")
-    B = _halves(p) @ B.reshape(-1, p+1, B.shape[1])
-    return np.sort(np.r_[t, (t[1:] + t[:-1])/2]), B.reshape(-1, B.shape[-1])
+    halve = _halves(p)
+    for _ in range(2 if finer else 1):
+        B = halve @ B.reshape(-1, p+1, B.shape[-1])
+        t = np.sort(np.r_[t, (t[1:] + t[:-1])/2])
+    spans = t, B.reshape(-1, B.shape[-1])
+    if t.nbytes + B.nbytes <= _BASIS_CACHE_MAX_ENTRY:
+        if len(_BASIS_CACHE) > 256:
+            _BASIS_CACHE.clear()
+        _BASIS_CACHE[key] = spans
+    return spans
 
 
-def _curvature(U, V, net, vertices):
+def _curvature(U, V, net, vertices, finer=False):
     """Bound directional second derivatives over each triangle's knot spans."""
-    u, Bu = _spans(U)
-    v, Bv = _spans(V)
+    u, Bu = _spans(U, finer)
+    v, Bv = _spans(V, finer)
     p, q = U.k, V.k
     controls = Bu @ net.transpose(2, 0, 1) @ Bv.T
     cells = controls.reshape(len(controls), len(u)-1, p+1, len(v)-1, q+1).transpose(0, 1, 3, 2, 4)
@@ -70,11 +84,12 @@ def _curvature(U, V, net, vertices):
     return result
 
 
-def _bound(U, V, net, uv, points, triangles, precision):
+def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
     """Enclose the largest corresponding-point distance and return a witness."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     curvature = _curvature(U, V, net, uv[triangles])
+    finer = None
     samples = 0
 
     def evaluate(x):
@@ -99,11 +114,26 @@ def _bound(U, V, net, uv, points, triangles, precision):
         # In the degree-two Bernstein basis the vertex coefficients are
         # attained and the three edge coefficients are bounded as follows.
         other = np.roll(cells, -1, axis=1)
-        edge = np.linalg.norm(cells[:, :, offset:] + other[:, :, offset:], axis=2)/2
-        edge += np.einsum("ijk,ik->ij", np.square(cells[:, :, :2] - other[:, :, :2]), curvature[ids])/4
-        upper = edge.max(axis=1)
+        if points.shape[1] == 1:
+            edge = np.abs(cells[:, :, offset] + other[:, :, offset])/2
+        else:
+            edge = np.linalg.norm(cells[:, :, offset:] + other[:, :, offset:], axis=2)/2
+        delta2 = np.square(cells[:, :, :2] - other[:, :, :2])
+        # Once a fit needs another constraint, only its witness matters.
+        # If subdivision grew the active set, localize off-trim curvature
+        # again to discard cells that cannot beat an attained distance.
+        # Keep the original bisection order on all surviving cells.
+        if finer is None and limit is not None and max(best, retired) > limit and len(ids) > len(triangles):
+            finer = _curvature(U, V, net, uv[triangles], finer=True)
+        if finer is not None:
+            tight = edge + np.einsum("ijk,ik->ij", delta2, finer[ids])/4
+        edge += np.einsum("ijk,ik->ij", delta2, curvature[ids])/4
+        upper = np.maximum(np.maximum(edge[:, 0], edge[:, 1]), edge[:, 2])
         if not np.isfinite(upper).all() or not np.isfinite(best):
             raise ValueError("non-finite triangle bound")
+        if finer is not None:
+            # All three vertex coefficients are already bounded by best.
+            upper[(tight < best).all(axis=1)] = best
         keep = upper > best + precision
         retired = max(retired, upper[~keep].max(initial=0.))
         if not keep.any():
@@ -169,8 +199,10 @@ class _MeshPeak:
 
     def add_violation(self, h):
         net = h.reshape(*self.shape, 1)
-        _, hi, _, sample, _ = _bound(self.U, self.V, net, self.uv, self.z[:, None], self.triangles, self.gap)
-        if hi <= self.target + self.gap:
+        limit = self.target + self.gap
+        _, hi, _, sample, _ = _bound(self.U, self.V, net, self.uv, self.z[:, None], self.triangles, self.gap,
+                                     limit=limit)
+        if hi <= limit:
             return False
         u, v, value = sample[:3]
         self.rows.append(np.outer(self.U(u), self.V(v)).ravel())
