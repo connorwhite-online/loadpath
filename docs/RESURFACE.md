@@ -53,23 +53,78 @@ loop, which is the melted mesh's own floor.
 
 ## Real meshes: sealing the outer skin
 
-A car or a product from a mesh library is not one closed skin: panels and glass with gaps between them, an open
-underside, a cabin behind the glass, a kettle's handle. `loadpath resurface` seals such an input first
-(`resurface(seal="auto")`, CLI `--seal` / `--no-seal`): `envelope.envelope_mesh` returns the skin a ball rolled
-round the outside cannot enter, exact on the source panels where the ball touches them from one side and the
-ball's own surface across a gap. `auto` seals when the mesh is not watertight, has more than one shell or an Euler
-number other than 2; `--seal` always; `--no-seal` never (the CLI then wraps an open mesh as before). The probe is the
-smallest ball on a ladder (1.5 to 32 pitches, pitch 1/300 of the longest extent) that makes one closed shell of
-genus 0; if none does, the run stops with that reason. The result's `seal` is `{probe, closed, seconds, pitch,
-faces, buried, toSource}`; `toSource` is the output's distance to the input's own triangles, so the gaps the skin
-bridged count in it, and the report's `deviation` is to the sealed skin.
+A car, a product from a mesh library or a generated figure is not one closed skin: panels and glass with gaps
+between them, an open underside, a cabin behind the glass; or a body, arms and petals as separate closed shells
+that overlap. `loadpath resurface` seals such an input first (`resurface(seal="auto")`, CLI `--seal` /
+`--no-seal`; `envelope.seal`), changing it as little as closing it needs:
+
+- Closed parts are solids already. A part (faces joined through welded vertices) is closed when every edge has
+  two triangles wound opposite ways. Their union is taken as it is, whatever its genus: a grid node is inside
+  when its generalized winding number is over a half, the distance is to the triangles themselves. No ball: arms
+  stay clear of the body, a handle stays a handle (a figure's union against an exact boolean of the same shells:
+  0.03 mm RMS at a 0.75 mm pitch).
+- Open sheets have no inside until a ball rolled round the outside cannot get behind them
+  (`envelope.outer_envelope`: exact on the panels the ball touches from one side, the ball's own surface across a
+  gap). Its skin is united with the closed parts.
+- The probe is not the smallest that gives genus 0 any more. A ball of radius r fills every hollow narrower than
+  2 r and webs parts nearer than 2 r; too small a ball gets behind the sheets, which then enclose nothing. Both
+  show as source the skin does not carry, so a probe is judged by the shape gate's own measure: the p99 of the
+  source's samples to the skin against (20/3) x the tolerance floor (0.1 mm unless the mesh is coarser). Among
+  the candidates that keep the source (the union alone, then the ladder of 1.5 to 32 pitches, pitch 1/300 of the
+  longest extent) the one with the fewest handles is taken, then the smallest ball. So a tunnel between three
+  shells that touch is closed by a ball of a pitch or two, and a handle is not, because filling it loses it.
+- The honest stop. When the chosen skin fails the shape gate by itself (read as soon as the symmetry gives the
+  noise, before any line, cage or fit), the run stops: `resurface.SealLost`, CLI exit 2, the reason in the
+  JSON beside where the STEP would be, with the probes tried, the ball that loses least and how far it leaves
+  the skin from the source. `--seal` (`seal=True`) fits that skin regardless, and the result then fails the
+  shape gate at the end as before (with nothing kept, the skin is the old rule's, node for node).
+
+`auto` seals when the mesh is not watertight, has more than one shell or an Euler number other than 2; `--seal`
+always; `--no-seal` never (the CLI then wraps an open mesh as before). The result's `seal` is `{probe (0: no
+ball), kept, genus, parts, closedParts, seconds, pitch, faces, buried, reach, limit, tried, gate, toSource}`;
+`gate` is the shape gate on the skin alone, `toSource` the output's distance to the input's own triangles, and
+the report's `deviation` is to the sealed skin. A source sample counts against a skin when it lies outside it
+(however far) or under it within `reach` (the ball's radius, or the pitch for a union).
+
+Measured 2026-12-13 with `python -I -m loadpath resurface <file> [--size S] --out x.step`, before = 1b7b011,
+4 cores shared with another agent's runs (seconds read high). Skin = the seal alone against the source (p99 of
+the source's samples, mm); result = the STEP's surface:
+
+| case | | seal (ball, genus, s) | skin p99 | faces | to source RMS / p99 | shape gate | Class A | s | exit |
+|---|---|---|---|---|---|---|---|---|---|
+| figure GLB, `--size 100` (16 closed shells: body, head, arms on hips, legs, 8 petals) | before | 8 mm, 0, 7.7 | 5.86 | - | - | - | - | 33 | 2 (cage not manifold) |
+| | after | none, 2, 5.4 | 0.21 | 892 | 0.025 / 0.097 | pass, 3.2 x | no (228 ripple) | 117 | 0 |
+| spray bottle `all_purpose_cleaner.stl`, `--size 300` (bottle with a handle, trigger: 2 closed shells) | before | 24 mm, 0, 6.2 | 13.5 | 250 | 1.66 / 10.1 | FAIL, 136 x | no (63) | 121 | 3 |
+| | after | none, 1, 4.9 | 0.08 | 499 | 0.077 / 0.27 | pass, 3.2 x | no (146) | 130 | 0 |
+| Flipper One exterior, 155 mm (one open part, 71 open edges) | before | 6.2 mm, 0, 8.0 | 5.42 | 52 | 1.28 / 4.12 | pass, 6.2 x | A | 37 | 0 |
+| | after | 0.77 mm, 4, 28 | 0.72 | 148 | 0.94 / 3.04 | pass, 2.8 x | no (41) | 75 | 0 |
+| kettle `vintage_electric_kettle.stl`, `--size 250` (22 parts, 20 open) | before | none closes (26.7 mm: Euler -2) | - | - | - | - | - | 22 | 2 |
+| | after | refused: 26.7 mm leaves p99 9.1 | 9.06 | - | - | - | - | KETTLE_S | 2 |
+| car body panels (CarConcept `Body*`, 435 mm, 54 parts, 42 open) | before | 5.8 mm, 0, 8.4 | 5.09 | 585 | 0.22 / 0.99 | FAIL, 49 x | no (189) | 193 | 3 |
+| | after | refused: 5.8 mm leaves p99 5.1 | 5.09 | - | - | - | - | 26 | 2 |
+| | after, `--seal` | 5.8 mm, 0, 10.9 (the same skin, node for node) | 5.09 | 585 | 0.22 / 0.99 | FAIL, 52 x | no (189) | 193 | 3 |
+
+What the table says. Closed shells (the figure, the bottle) now keep their arms, petals and handle and pass the
+shape gate: the bottle's result is 0.077 mm RMS from its source for 1.66, the figure had no result before. They
+take the quad_cage route (any genus), so more faces, ripple and about two minutes. The Flipper is the trade in
+one row: its halves differ by 0.9 mm, so the gate's bound there is 7.1 mm and the old 6.2 mm ball passed it, with
+52 Class-A faces in 37 s; sealed to the tolerance floor it keeps four handles, is 0.94 mm from its source
+instead of 1.28, and loses Class A and the minute. (Sealing again at the skin's own noise gives the old result
+back at twice the seal time: measured, not taken.) The kettle and the car's panels are refused: no ball both
+closes their sheets and keeps their shape by the gate. On the car that verdict is mostly the gate's `reach`
+rule: of its samples past the bound (15.4% of all), 13.0% are under the skin with their nearest skin point on a
+panel (the panels' inner faces), 2.2% are outside the skin (parts thinner than the ball's grid can hold) and
+0.2% under a bridge; without the first group the p99 is 2.6 mm for 5.1, still over the 0.67 bound. The same
+count failed the fitted result before (49 x) and sent it down the quad_cage route.
 
 Speed: the concept car (145k source triangles, 372 x 244 x 145 grid at 1.45 mm) took 38 s; it takes 8-11 s on
 the shared 4 cores (probe found on a grid three times coarser, then confirmed on the fine grid cropped to the
 ball's reach; a compiled distance transform, edtjit.py, equal to scipy's). A rung closed on the fine grid is taken
 as the probe without rerunning the one below it. Side changes at a one-sided sheet are reverted patch by patch,
 only where a patch breaks the skin's topology on its own box: the share of the car's skin within 0.15 mm of its
-panels went from 58% to 71% (`/tmp/seal-products/chk.py CarConcept`).
+panels went from 58% to 71% (`/tmp/seal-products/chk.py CarConcept`). `seal` runs its ladder on the coarse grid
+first as well and the fine grid only on rungs the scan does not rule out; past a probe that kept the source the
+first rung that loses it ends the search.
 
 ## Generated GLBs and the shape gate (2026-12-12)
 
@@ -111,7 +166,8 @@ body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a s
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
-(the error is in the JSON). 3: the shape gate failed, the result lost part of the source; the JSON carries
+(the error is in the JSON; a seal that lost the shape stops here, before fitting, and its numbers are in the
+`.json` beside the STEP's path under `seal`). 3: the shape gate failed, the result lost part of the source; the JSON carries
 `"ok": false` and `"failed"`, and one line goes to stderr. The Class-A grade (`quality`) is not an exit code.
 
 Every mesh file the package reads (study mesh shapes, MCP, the CLI's part loads, interface sources) is welded by
@@ -145,11 +201,18 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   box cage stopped short and lost the shape (the typical car), or when its first fit folds (the clean car). It
   keeps the form (car 0.237 mm) but is not symmetric, has more star points (62 on the clean car), ripples (68 of
   the car's 285 faces and 116 of the clean car's 394 fail the ripple count) and takes 44-66 s.
-- A generated character seals badly: welded, one genus-0 skin still needs an 8 to 10.7 mm ball on a 100 mm
-  figure (the two files below), which rolls over petals and webs arms to the body; the skin is 2.8 mm RMS from
-  the source before any surfacing. The shape gate now fails it (25 to 44 times its noise), but nothing yet seals
-  thin parts per part or caps the probe by local feature size. Generated products with handles, triggers or
-  straps will meet the same ball.
+- Sealing (2026-12-13, see the table above). A generated character of closed shells is now united with no
+  ball; the Vizcom character itself (10 bodies, an 8 to 10.7 mm ball before) was not at hand and is not
+  re-run. Still open: (a) sheets that only a large ball closes (the kettle: its body is open at 20 mm and more)
+  are refused, not fixed; closing each open part on its own was not built. (b) The seal's bound is the
+  tolerance floor, since the lumps are not known before a skin exists: a lumpy mesh keeps handles its own
+  noise would let a larger ball close (the Flipper row). (c) The gate counts source under the skin within the
+  ball's radius as lost, so the inner faces of thick or double-walled parts count against a seal (13% of the
+  car's samples; on the Flipper the p99 tracks the probe: 0.71, 0.96, 1.46 mm at 0.77, 1.03, 1.55);
+  leaving out samples whose nearest skin point lies on the source reads 0.65 for 0.72 there, but
+  tests/test_resurface.py holds a part under a source skin within reach to count as lost. (d) Parts thinner
+  than the seal's pitch (1/300 of the size) are not in the skin; they count as lost, and nothing refines
+  the grid for them. (e) Any genus above 0 takes the quad_cage route: about two minutes, no Class A.
 - Fixed 2026-12-13: a mesh is put in a canonical vertex and face order at intake (`resurface.canonical`), so two
   files of one mesh that differ only in order give the same seal and the same result (the character took a 10.7
   and an 8 mm seal and came out 0.60 and 0.32 mm from its skin before). Not yet re-run on that character.
