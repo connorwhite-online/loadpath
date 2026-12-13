@@ -38,26 +38,38 @@ def _mean_section(paths, tolerance):
     return mean
 
 
-def _straighten(curve, u, mean, allowance):
+def _straighten(curve, u, mean, allowance, *, by_pole=False):
     """A cubic span is straight in one coordinate when the four active
     poles agree in it. Tie them and refit the remaining degrees of freedom.
-    Shared poles keep the blends tangent and curvature continuous."""
+    Shared poles keep the blends tangent and curvature continuous.
+
+    A short flat span can have poles well into an adjacent blend. Try
+    grouping adjacent poles by the measured profile at their Greville
+    abscissae instead. Two measurements within 2 * allowance admit a
+    common coordinate to tolerance. This only proposes ties. The refit
+    must still pass the full section, curvature and mesh checks."""
     from scipy.interpolate import BSpline
     from scipy.sparse import csr_matrix
     from scipy.sparse.linalg import spsolve
 
     knots = curve.t
     basis = BSpline.design_matrix(u, knots, 3)
-    spans = list(zip(u.searchsorted(knots[3:-4]), u.searchsorted(knots[4:-3], side="right")))
+    if by_pole:
+        sites = (knots[1:-3] + knots[2:-2] + knots[3:-1]) / 3
+    else:
+        spans = list(zip(u.searchsorted(knots[3:-4]), u.searchsorted(knots[4:-3], side="right")))
     poles = np.zeros_like(curve.c)
     for k in (0, 1):
-        joined = np.zeros(len(poles) - 1, bool)
+        if by_pole:
+            joined = np.abs(np.diff(np.interp(sites, u, mean[:, k]))) <= 2 * allowance
+        else:
+            joined = np.zeros(len(poles) - 1, bool)
+            for i, (a, b) in enumerate(spans):
+                data = mean[a:b]
+                if len(data) > 1 and np.std(data[:, k]) <= allowance < np.std(data[:, 1 - k]):
+                    joined[i:i + 3] = True
         if k == 1:
             joined[[0, -1]] = True                    # radial tangents at the two poles
-        for i, (a, b) in enumerate(spans):
-            data = mean[a:b]
-            if len(data) > 1 and np.std(data[:, k]) <= allowance < np.std(data[:, 1 - k]):
-                joined[i:i + 3] = True
         group = np.r_[0, np.cumsum(~joined)]
         tie = csr_matrix((np.ones(len(group)), (np.arange(len(group)), group)))
         if k == 0:
@@ -66,6 +78,12 @@ def _straighten(curve, u, mean, allowance):
             design = basis @ tie
             poles[:, k] = tie @ spsolve(design.T @ design, design.T @ mean[:, k])
     return BSpline(knots, poles, 3)
+
+
+def _refits(initial, u, mean, tolerance):
+    yield _straighten(initial, u, mean, tolerance)
+    yield initial
+    yield _straighten(initial, u, mean, tolerance, by_pole=True)
 
 
 def direct_candidate(mesh, symmetry, sigma, tolerance, target):
@@ -103,7 +121,7 @@ def direct_candidate(mesh, symmetry, sigma, tolerance, target):
         # reproduce its scatter and the cage fit is the safer choice.
         if len(initial.c) >= n or (len(initial.c) - 3) * 2 * noise > length:
             continue
-        for curve in (_straighten(initial, u, mean, tolerance), initial):
+        for curve in _refits(initial, u, mean, tolerance):
             if not np.isfinite(curve.c).all() or np.any(curve.c[1:-1, 0] <= 0):
                 continue
             profile = curve(u)

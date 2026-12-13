@@ -40,6 +40,36 @@ def test_melt_theory_matches_a_blurred_wedge():
     assert abs(fl.melt_radius_factor(np.pi / 2) - 2.16) < 0.01
 
 
+def test_flat_candidate_does_not_discard_the_other_edges():
+    from unittest.mock import patch
+
+    points = np.c_[np.arange(8), np.zeros((8, 2))]
+    flat = dict(points=points, area=np.zeros(8), theta=np.zeros(8), n=2, closed=False, S=6, z=3)
+    corner = dict(flat, theta=np.full(8, np.pi / 2), area=np.ones(8))
+    with patch.object(fl, "_analyse", return_value=([flat, corner], 1.0, {})):
+        lines = fl.feature_lines(None)
+    assert len(lines) == 1 and lines[0].angle == 90
+    assert np.isfinite(lines[0].melt_ratio)
+
+
+def test_join_keeps_exhaustive_tie_order_after_reversal():
+    # The second chain joins the fourth at distance 1, reversing itself.
+    # Its new start and the third chain now both lie exactly 1.25 from
+    # the first chain. The earlier slot wins, as in the exhaustive scan.
+    P = np.zeros((30, 3))
+    P[:, 0] = np.r_[0:6, 11:5:-1, 6:12, 12:18, 18:24]
+    P[6:12, 1] = P[18:, 1] = 0.75
+    P[12:18, 1] = -0.75
+    E1 = np.zeros_like(P)
+    E1[:, 2] = 1
+    chains = [(np.arange(i, i + 6), i == 24) for i in range(0, 30, 6)]
+    result = fl._join(chains, P, E1, d=1, reach=1.25)
+    assert [closed for _, closed in result] == [False, False, True]
+    np.testing.assert_array_equal(result[0][0], np.r_[0:6, 11:5:-1, 18:24])
+    np.testing.assert_array_equal(result[1][0], np.arange(12, 18))
+    np.testing.assert_array_equal(result[2][0], np.arange(24, 30))
+
+
 def _remote_top_truth():
     pts = []
     for sx, sy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
@@ -86,6 +116,26 @@ def test_mirror_symmetric_set():
     one = fl.FeatureLine(P, False, "crease", 1.0, 90.0, 0.9)
     out = fl._symmetrise([one], [NS(kind="mirror", point=(0, 0, 0), normal=(0, 1, 0))], 2.0)
     assert len(out) == 2 and np.allclose(sorted(out[0].points[:, 1] + out[1].points[:, 1]), 0.0)
+
+
+def test_edge_or_blend_by_what_the_shortest_span_carries():
+    # a smooth cubic spline across a sharp 90 degree edge: 0.080 span off it, whatever the span; a crease: nothing
+    for w in (1.0, 6.6):
+        assert abs(fl.span_miss(0.0, np.pi / 2, w) / w - 0.0798) < 2e-3, fl.span_miss(0.0, np.pi / 2, w) / w
+        assert fl.span_miss(0.0, np.pi / 2, w, crease=True) < 1e-9 * w
+    # a fillet as wide as the spans is carried smooth, and the miss falls with the radius
+    m = [fl.span_miss(R, np.pi / 2, 1.0) for R in (0.0, 0.25, 0.5, 4.0)]
+    assert m[0] > m[1] > m[2] > m[3] and m[3] < 2e-3, m
+    # the bench's melted edge (a sharp edge blurred by 0.8 mm reads 2.16 x 0.8, 0.5 mm mesh edges, laid to 0.13)
+    # stays a blend, as does the edge of a rough remote that reads sharp (0.9 mm lumps, laid to 0.27)
+    span = 2.0 * max(0.13, 2 * 0.52)
+    assert fl.edge_kind(fl.melt_radius_factor(np.pi / 2) * 0.8, 90.0, 0.13, span) == "ridge"
+    assert fl.edge_kind(0.0, 90.0, 0.265, 2.11) == "ridge"
+    # a crisp mesh's edge (the radius its 1.65 mm sampling leaves, laid to 0.1) is an edge; its 4 mm fillet is not
+    assert fl.edge_kind(0.85, 91.0, 0.1, 6.6) == "crease" and fl.edge_kind(0.0, 33.0, 0.1, 6.6) == "crease"
+    assert fl.edge_kind(4.0, 91.5, 0.1, 6.6) == "ridge"
+    # a turn too slight for the spans to miss is no edge
+    assert fl.edge_kind(0.0, 8.0, 0.1, 6.6) == "ridge"
 
 
 if __name__ == "__main__":

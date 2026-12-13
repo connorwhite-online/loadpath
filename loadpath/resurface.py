@@ -329,6 +329,12 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     half (libigl; without it, when it lies on the outward side of its
     closest triangle, which misreads samples whose closest point is on a
     crease: 128 of a figure's 30,000, all deep in its neck)."""
+    return _sample_distances(source, skin, probe, n, seed)[:2]
+
+
+def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
+    """Keep the distances measured to select exposed samples. The first
+    seal gate uses exactly those triangles and points, in the same order."""
     import trimesh
 
     # Same area-weighted draw as trimesh.sample_surface, but a dense upload
@@ -346,7 +352,7 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     uv[flip] = 1 - uv[flip]
     X = T[:, 0] + ((T[:, 1:] - T[:, :1]) * uv).sum(axis=1)
     if skin is None or not probe:
-        return X, 0.0
+        return X, 0.0, None
     q, d, tri = _nearest(skin, X)
     try:
         import igl
@@ -354,7 +360,7 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     except ImportError:
         out = np.einsum("ij,ij->i", X - q, skin.face_normals[tri]) > 0
     reach = (d <= float(probe)) | out
-    return X[reach], float(1.0 - reach.mean())
+    return X[reach], float(1.0 - reach.mean()), d[reach]
 
 
 def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
@@ -385,14 +391,17 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     the greenhouse and arches 14.2 (15% of the source past the bound); a
     generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
     (54%)."""
-    d = _nearest(surface, X)[1]
+    return _distance_gate(_nearest(surface, X)[1], sigma, tolerance, buried, share)
+
+
+def _distance_gate(d, sigma, tolerance, buried, share=SHAPE_SHARE):
     tau = float(np.hypot(float(sigma or 0.0), float(tolerance)))
     k = shape_limit(share)
     p = float(np.percentile(d, 100.0 * (1.0 - share)))
     return dict(lostP99=round(p, 4), lostRms=round(float(np.sqrt((d ** 2).mean())), 4),
                 lostShare=round(float((d > k * tau).mean()), 4), noise=round(tau, 4),
                 sigma=round(float(sigma or 0.0), 4), tolerance=round(float(tolerance), 4),
-                ratio=round(p / tau, 2), limit=round(k, 2), samples=int(len(X)), buried=round(float(buried), 3),
+                ratio=round(p / tau, 2), limit=round(k, 2), samples=int(len(d)), buried=round(float(buried), 3),
                 **{"pass": bool(p <= k * tau)})
 
 
@@ -443,7 +452,8 @@ def _closer(new, old):
 
 def _route_entry(rep, gate, quads):
     """What a route laid, for the report's "routes"."""
-    return dict(route=rep.get("route"), quads=int(quads), formError=round(float(rep.get("formError") or 0.0), 4),
+    return dict(route=rep.get("route"), handles=rep.get("handles"), quads=int(quads),
+                formError=round(float(rep.get("formError") or 0.0), 4),
                 converged=None if rep.get("converged") is None else bool(rep["converged"]), seconds=rep.get("seconds"),
                 shapeGate={k: gate[k] for k in ("lostP99", "ratio", "pass")})
 
@@ -604,15 +614,20 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # the seal against the source before anything is fitted to it: a skin that has already lost the
             # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
             t = time.time()
-            samples["X"], samples["buried"] = source_samples(source, m, sealed["reach"])
+            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"])
             if bparts is not None:
                 # the body's share of the source: a wheel's samples are not the body's to carry
                 own = bodyparts.assign(samples["X"], bparts["labels"], bparts["lo"], bparts["pitch"]) < 0
                 samples["X"] = samples["X"][own]
+                if distances is not None:
+                    distances = distances[own]
             g_ = 1
             for s_ in syms:
                 g_ *= 8 if s_.kind == "axis" else 2
-            g0 = shape_gate(m, samples["X"], sigma, max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor, samples["buried"])
+            tol = max(sigma / np.sqrt(min(g_, 8)), floor) if sigma else floor
+            if distances is None:
+                distances = _nearest(m, samples["X"])[1]
+            g0 = _distance_gate(distances, sigma, tol, samples["buried"])
             sealed["gate"] = {k: g0[k] for k in ("lostP99", "lostRms", "lostShare", "noise", "ratio", "limit", "pass", "buried")}
             stage("gates", t)
             if progress:
@@ -632,6 +647,13 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     mesh, sealed, syms, sigma, floor, samples, g0 = intake(lim)
     if sealed is not None and not g0["pass"] and seal is not True:
         raise SealLost(sealed)
+
+    def laid_to():
+        """How far the cage may miss the form, mm (the comment at the cage stage says why)."""
+        g_img = 1
+        for s_ in syms:
+            g_img *= 8 if s_.kind == "axis" else 2
+        return float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
 
     given = marked_lines(lines)
     axis = next((s for s in syms if s.kind == "axis"), None)
@@ -678,21 +700,23 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     t = time.time()
     found = []
     if find_lines and not turned:
-        from .featurelines import feature_lines
+        from .featurelines import edge_kind, feature_lines
         try:
             found = feature_lines(_coarse(mesh, sigma, floor), noise=sigma, symmetry=syms or None)
         except Exception as e:
             if progress:
                 progress(f"feature lines not read ({type(e).__name__}: {e})")
         if not sharpen:
-            # a melted edge cannot be told from a tight blend (featurelines: a sharp edge blurred by s
-            # reads as a radius of about 2 s), and the blend is the reading that is right to within the
-            # melt either way: a found line guides the layout and stays smooth. Measured on the bench at
-            # typical lumps, found lines taken sharp against taken as ridges: mouse 0.33 against 0.13 mm
-            # to truth, with kinks of 3-5 degrees where a half-read crease met the fairing. Sharp is
-            # said by a person (`lines=`) or asked for (`sharpen`).
+            # edge or blend, line by line (featurelines.edge_kind): a found line is a crease only where no
+            # smooth span the cage may lay carries the mesh's own profile across it to the tolerance and a
+            # creased one stands nearer. On a melted, lumpy mesh that is no line (a sharp edge blurred by s
+            # reads a radius of about 2 s, which the spans the mesh allows carry: the bench, where found
+            # lines taken sharp read mouse 0.33 against 0.13 mm to truth); on a crisp one its edges.
+            # featurelines' own kind (the radius against the melt it read off the sharpest line, which that
+            # line passes by construction) is what `sharpen` keeps.
+            span = sparsecage.shortest_span(float(np.median(mesh.edges_unique_length)), laid_to())
             for f in found:
-                f.kind = "ridge"
+                f.kind = edge_kind(f.radius, f.angle, laid_to(), span)
         if given:
             # a marked line stands; a found line beside one is the same line read worse
             from scipy.spatial import cKDTree
@@ -722,10 +746,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # leads (mouse, seed 1: 32 quads and 0.39 mm to truth at sigma, 48 quads and 0.18 mm at sigma / sqrt 2).
     # The tolerance sets which cages the search visits; with a symmetry the one kept is the one the held-out
     # half of the mesh scores best (sparsecage: mirror cross-validation), and fair_fit's weight likewise.
-    g_img = 1
-    for s_ in syms:
-        g_img *= 8 if s_.kind == "axis" else 2
-    tol = float(tolerance) if tolerance else (max(sigma / np.sqrt(min(g_img, 8)), floor) if sigma else floor)
+    tol = laid_to()
     stage("cage", t)
 
     def laid(route="auto", why=None):
@@ -771,7 +792,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             except Exception as e:                   # the box's result stands; a second route is a chance, not a need
                 routes.append(dict(route="quad_cage", error=f"{type(e).__name__}: {e}", kept=False))
                 alt = None
-            swap = alt is not None and _closer(alt[4], gate)
+            swap = alt is not None and alt[1].get("handles") is not False and _closer(alt[4], gate)
             if alt is not None:
                 routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
             routes[0]["kept"] = not swap
@@ -793,11 +814,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     if out:
         from .step import write_step
         from .stepedit import Model
-        wrote = write_step(shape, str(out), verify=valid and not free, decimals=None)
+        wrote = write_step(shape, str(out), verify=valid and not free, decimals=None, keep_readback=True)
         step = str(out)
         # Verification checks BRep validity and the solid count. Count
         # open edges on the file, excluding seams and collapsed poles.
-        back = Model.read(step)
+        back = Model(wrote["readBackShape"]) if "readBackShape" in wrote else Model.read(step)
         shape, faces, free = back.shape, len(back.faces), back.open
         valid = bool(wrote.get("readBackValid") and back.solids and not free)
     stage("patches", t)

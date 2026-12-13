@@ -165,6 +165,22 @@ def test_twisted_elliptic_section_is_no_axis():
     assert all(s.kind != "axis" for s in syms), [(s.kind, s.scale) for s in syms]
 
 
+def test_block_rank_search_matches_explicit_resampling():
+    # Unequal patch sizes and ties exercise both central ranks.
+    rng = np.random.default_rng(37)
+    for n in (157, 160):
+        points = rng.normal(size=(n, 3))
+        fields = [rng.normal(size=n), rng.integers(-4, 5, n).astype(float)]
+        parts = S._blocks(points, S.N_BLOCKS)
+        draws = np.random.default_rng(19)
+        expected = []
+        for _ in range(S.N_BOOT):
+            k = draws.integers(0, len(parts), len(parts))
+            idx = np.concatenate([parts[j] for j in k])
+            expected.append([S._scale(field[idx]) for field in fields])
+        np.testing.assert_array_equal(S._boot_scales(points, fields, 19), expected)
+
+
 def test_block_bootstrap_sees_correlation():
     # a field with correlation length l on a sheet: the bootstrap spread of ln scale is larger than for the
     # same number of white samples, in the ratio sqrt(N_white / N_eff) the correlation implies
