@@ -193,6 +193,17 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   bottle's round sections, whose curvature varies about 20% either way where it should be constant. A few are
   the open-curve rule reading the form's own curvature (CLASS-A.md, Limits). No resurface face is a closed
   section (they are clamped rectangles), so the closed-curve rule in classa.py does not change these counts.
+- Fairing ripple, tested 2026-12-13 (mouse typical seed 0 pitch 0.5, 40 quads; wiggle 2 faces). The suspicion that
+  `fairfit._Exact` leaves too much of the surface without energy points is not borne out: the area with points is
+  97.6% (mouse), 99.9% (bottle, 320 quads), 99.5% (remote, 128 quads), none of these cages has a crease, and after
+  fairing the energy density in the cage faces at a star point is 1.2 x the rest's, not a pile-up. Only a crease
+  takes a real share (the remote's box cage with its top rim creased: 84% at level 2, 92% at level 3), not
+  built: no bench cage has one. What the mouse's top does: the default fit picks weight 1e-14 (cv rule), so the W in
+  curvature across the mirror plane (k 0.030, 0.026, 0.032 at 0, 8, 22 mm at x = 0; the truth falls 0.037, 0.036,
+  0.029) is the cage's own and fairing does not touch it; weights 1e0 and 1e1 with the L1 reweighting leave it
+  (0.032, 0.026, 0.031 at 1e1) and raise to-truth 0.126 -> 0.146 -> 0.219 mm; without the reweighting (L2)
+  weight 1e1 removes it (0.037, 0.029, 0.025) at 0.56 mm to truth. Variation falls with weight in every case
+  (0.082, 0.058, 0.031, 0.017, 0.0096): the energy works, the sparse cage cannot carry the form fair.
 - A marked crease does not yet improve the result (remote top edge: 0.204 mm with marks, 0.206 without, the edge
   still rounded; the whole true loop held as one crease made it worse, 0.57 mm).
 - The remote's sharp top edge comes out as a tight blend unless its line is marked: a melted edge cannot be
