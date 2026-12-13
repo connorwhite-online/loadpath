@@ -311,8 +311,8 @@ def _union(V, Fc, g):
     number (libigl; Jacobson et al. 2013) is over a half: the number of shells round it, so parts that
     overlap or pierce each other need no boolean and no ball. The winding is read at the nodes near the
     surface and once per region between (no surface crosses a region farther than two nodes from every
-    sample, so it has one answer). Triangles wholly inside another shell (winding over 1.25 at their
-    corners and centre, where their own shell gives a half) are left out of the distances."""
+    sample, so it has one answer). Triangles wholly inside another shell (winding over a half just off
+    their outward side, at the centre and towards each corner) are left out of the distances."""
     import igl
     from scipy import ndimage
 
@@ -331,9 +331,11 @@ def _union(V, Fc, g):
     inside |= region[lab]
     inside = _outer(inside)
     C = V[Fc]
-    Q = np.concatenate([C.reshape(-1, 3), C.mean(1)])
-    deep = (np.asarray(igl.fast_winding_number(V, Fc, Q)) > 1.25)
-    deep = deep[:3 * len(Fc)].reshape(-1, 3).all(1) & deep[3 * len(Fc):]
+    nrm = np.cross(C[:, 1] - C[:, 0], C[:, 2] - C[:, 0])
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-300)
+    mid = C.mean(1)
+    Q = np.concatenate([mid] + [0.8 * C[:, i] + 0.2 * mid for i in range(3)]) + 0.01 * pitch * np.tile(nrm, (4, 1))
+    deep = (np.asarray(igl.fast_winding_number(V, Fc, Q)) > 0.5).reshape(4, -1).all(0)
     Fs = Fc[~deep] if (~deep).any() else Fc
     F = (edtjit.distance(inside) - edtjit.distance(~inside)) * pitch
     F -= np.sign(F) * 0.5 * pitch
@@ -341,6 +343,20 @@ def _union(V, Fc, g):
     d = np.maximum(d, 1e-3 * pitch)         # no node on the skin itself (a zero at a node marches to a pinched vertex)
     F[near[:, 0], near[:, 1], near[:, 2]] = np.where(inside[near[:, 0], near[:, 1], near[:, 2]], -d, d)
     return inside, F
+
+
+def _euler(F):
+    """Euler number of the skin F = 0 as it will be marched (`generated._march`): of the field, not of its
+    signs alone. Where two parts meet in a sharp groove the signs leave diagonal neighbours that a march
+    at half a node joins either way (a figure's union read 5 to 8 handles from its signs at three pitches,
+    3 from its field at each); the field's own values decide them."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
+    V, T, _, _ = marching_cubes(np.pad(F, 1, constant_values=float(np.abs(F).max())), 0.0)
+    m = trimesh.Trimesh(V, T, process=False)
+    m.merge_vertices()
+    return int(m.euler_number)
 
 
 def _embed(A, lo_a, g, fill):
@@ -436,6 +452,9 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         """The candidate at r pitches off the transforms alone, on a grid c times coarser."""
         h = pitch * c
         u = union(c)
+        if r == 0.0 and c == 1:             # the union's own field is at hand: no need to judge it off its signs
+            p99 = _lost(u[2], u[0].lo, h, X, h, share)[0]
+            return dict(probe=0.0, r=0.0, euler=_euler(u[2]), lostP99=p99, dropped=0.0, kept=bool(limit is None or p99 <= limit))
         if r == 0.0:
             g, ins = u[0], u[1]
         else:
@@ -472,7 +491,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         off = (F < 0) & ~keep
         F[off] = np.abs(F[off])
         p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share)
-        return F, lo, dict(c, euler=_topology(F < 0)[1], lostP99=p99, lostRms=rms, buried=buried, dropped=drop,
+        return F, lo, dict(c, euler=_euler(F), lostP99=p99, lostRms=rms, buried=buried, dropped=drop,
                            kept=bool(limit is None or p99 <= limit))
 
     tried, done = [], {}
@@ -546,10 +565,23 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
             got = done[c["r"]]
             break
     kept = got is not None
-    if got is None:                         # nothing keeps the source: the one that loses least, for the report
-        c = min(cands, key=lambda c: (c["lostP99"], c["r"]))
-        if c["r"] not in done:
-            done[c["r"]] = exact(c)
+    if got is None:
+        # nothing keeps the source: the candidate that loses least, with the old rule's among them (the
+        # smallest ball that makes one skin of genus 0: `outer_envelope`'s own search), for the caller to refuse
+        if probe is None:
+            r0 = outer_envelope(V, Fa, pitch)[3]["probe"] / pitch
+            if not any(abs(c["r"] - r0) < 1e-9 for c in cands):
+                c = dict(probe=r0 * pitch, r=r0, kept=False)
+                done[r0] = exact(c)
+                c.update({k: done[r0][2][k] for k in ("euler", "lostP99", "dropped")})
+                tried.append(c)
+                cands.append(c)
+                say(c, " (the smallest ball to genus 0)")
+        for c in cands:
+            if c["r"] not in done and c["lostP99"] <= min(x["lostP99"] for x in cands) + pitch:
+                done[c["r"]] = exact(c)
+                c.update({k: done[c["r"]][2][k] for k in ("euler", "lostP99")})
+        c = min((c for c in cands if c["r"] in done), key=lambda c: (c["lostP99"], c["r"]))
         got = done[c["r"]]
     F, lo, e = got
     tiny = np.abs(F) < 1e-3 * pitch
