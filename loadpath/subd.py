@@ -66,10 +66,14 @@ class Cage:
         self.V = np.asarray(V, float)
         self.Q = np.asarray(Q, np.int64)
         Q = self.Q
+        # Cleanup may remove the last doublet or repeated corner. Hand
+        # that draw back to the layout search before building edge keys.
+        if not Q.size:
+            raise CageTopologyError("no quads remain in the cage")
         m = len(Q)
         a = Q.ravel()
         b = np.roll(Q, -1, axis=1).ravel()
-        nv = max(len(self.V), int(Q.max()) + 1 if Q.size else 0)
+        nv = max(len(self.V), int(Q.max()) + 1)
         # an edge as one integer (lo n + hi): the same order as unique rows, a fraction of the time
         key = np.minimum(a, b) * nv + np.maximum(a, b)
         # sorted once (np.unique hashes int keys: seconds on a subdivided cage)

@@ -145,14 +145,24 @@ fell by 63–91% per panel. Only the hood passed the dense check.
 Times in the JSON are medians of seven warm calls per panel, excluding
 file I/O, sampling and rendering.
 
-The zebra renders use `surfacequality.zebra_surface(surface, camera)`.
-It computes normals from the surface derivatives at the tessellation
-vertices, then interpolates them for the reflection calculation.
-For multiple patches use `surfacequality.zebra_surfaces(patches, camera)`
-with a flat list of regular untrimmed surfaces. A shared depth buffer
-resolves overlapping patches. Normals on opposite sides of a seam or
-sharp knot stay independent. Use matching edge knots and sampling to
-avoid cracks in the tessellation.
+Use `surfacequality.zebra_surface(surface, camera)` on one regular
+untrimmed surface or `surfacequality.zebra_surfaces(patches, camera)`
+on a flat list of patches. By default the renderer interpolates the
+unit normals at the tessellation vertices. For a closer look at a
+reflection, pass `spline_normals=True` to either function.
+
+```python
+image = surfacequality.zebra_surfaces(
+    patches, camera, stripes=64, n=(81, 81), spline_normals=True)
+```
+
+This mode interpolates the visible triangle's parameters with perspective
+correction, then evaluates both spline tangents at each pixel. It costs
+more per visible pixel and can show slope changes between vertex samples.
+Each side of a sharp knot keeps its own limiting normal. The triangle
+grid still determines visibility, depth and the mapping from screen
+coordinates to surface parameters. Increase `n` to check silhouettes and
+use matching edge knots and sampling to avoid cracks between patches.
 
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half

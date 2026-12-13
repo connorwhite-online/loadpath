@@ -575,6 +575,33 @@ def test_normal_error_tracks_winding_and_detects_opposing_slopes():
         paneltrim._normal_error(sheet, uv, derivatives)
 
 
+def test_panel_comb_runs_match_each_point_at_notches_and_holes():
+    from unittest.mock import patch
+    from OCP.BRepTools import BRepTools
+    from loadpath import classa, surfacing
+
+    # One notch, one square hole and a slit narrower than the comb pitch.
+    x = np.insert(np.arange(9.), 6, 5.01)
+    sheet = _panel_sheet(x, np.zeros(len(x)), 7, omit=[(3, 5), (1, 1), (5, 3)])
+    for shear, triangles in ((0., sheet.faces), (.4, sheet.faces[:, ::-1])):
+        points = sheet.vertices.copy()
+        points[:, 0] += shear * points[:, 1]
+        support = surfacing.fit_scattered_panel(points, .01)
+        face, loops = surfacing._trim_panel_with_loops(support, triangles)
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+        for g in (12, 25, 72):
+            us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+            uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
+            expected = classa._inside(face, uv)
+            actual = classa._panel_inside(face, uv, us, vs, loops)
+            np.testing.assert_array_equal(actual, expected)
+            np.testing.assert_array_equal(classa._spline_inside(face, uv, us, vs), expected)
+        with patch.object(classa, "_inside", wraps=classa._inside) as classify:
+            screened = classa._comb_metrics(face, 72, [face], panel_loops=loops)
+        assert len(classify.call_args.args[1]) < 72**2
+        assert screened == classa._comb_metrics(face, 72, [face])
+
+
 def test_panel_comb_classification_preserves_short_open_sections():
     """A small sheet can fit inside the unscaled gap but still be open."""
     from unittest.mock import patch
@@ -633,6 +660,23 @@ def test_refinement_checks_the_midpoints_between_comb_lines():
     face = surfacing.face(surfacing.Surface(net, 5, 5, uknots=knots))
     assert paneltrim._regular_trim(face)
     assert not paneltrim._regular_trim(face, reference_turns=0)
+
+
+def test_nested_comb_rejects_ripple_between_even_grid_stations():
+    from loadpath import classa, paneltrim, surfacing
+
+    # Confine a rippled V profile to the gap straddling U=.5 on grid
+    # 72. Even a denser grid with an even station count can miss it.
+    knots = np.r_[np.zeros(6), np.linspace(.494, .506, 7), np.ones(6)]
+    net = np.zeros((13, 10, 3))
+    net[:, :, 0] = np.array([knots[i+1:i+6].mean() for i in range(13)])[:, None]
+    net[:, :, 1] = surfacing._greville(10, 5)
+    net[6, :, 2] = .01 * (-1)**np.arange(10)
+    face = surfacing.Surface(net, 5, 5, uknots=knots).face()
+    assert paneltrim._regular_trim(face)
+    assert not classa._comb_metrics(face, 216, [face])[0]["wiggle"]
+    assert classa._comb_metrics(face, 143, [face])[0]["wiggle"]
+    assert not paneltrim._regular_trim(face, nested_comb=True)
 
 
 def test_refining_a_crown_reduces_peak_without_changing_the_cut():
@@ -1130,6 +1174,62 @@ def test_image_alone_compares_the_written_step_in_the_inputs_camera():
     assert view.compare(mesh.copy().apply_translation([80, 0, 0])) == dict(iou=0., residual_px=None, residual_mm=None)
 
 
+def test_unscaled_stl_tries_original_before_decimation():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import exterior, productfit, symmetry
+
+    box = trimesh.creation.box([10., 8., 6.]).apply_translation([15., 7., 4.])
+    with tempfile.TemporaryDirectory() as tmp:
+        source, dest = Path(tmp)/"case.stl", Path(tmp)/"case.step"
+        box.export(source)
+        with patch.object(R, "_input_meshes", wraps=R._input_meshes) as intake, \
+             patch.object(productfit, "recover", return_value={"valid": True}) as direct:
+            R.resurface_file(source, dest)
+            intake.assert_not_called()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, box.bounds)
+            R.resurface_file(source, dest, size=20.)
+            intake.assert_called_once()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, [[-10., -8., 0.], [10., 8., 12.]])
+            box.invert()
+            box.export(source)
+            R.resurface_file(source, dest)
+            assert direct.call_args.args[0].volume > 0
+            box.invert()
+            box.export(source)
+
+        # A declined layout must return to the usual simplified mesh.
+        # Stop before fitting, at symmetry detection on that mesh.
+        other = trimesh.creation.box([9., 7., 5.])
+        with patch.object(R, "_input_meshes", return_value=(other, box)) as intake, \
+             patch.object(productfit, "recover", return_value=None) as direct, \
+             patch.object(symmetry, "find_symmetries", side_effect=RuntimeError("end of intake")) as read:
+            with np.testing.assert_raises_regex(RuntimeError, "end of intake"):
+                R.resurface_file(source, dest)
+            direct.assert_called_once()
+            np.testing.assert_equal(direct.call_args.args[0].bounds, box.bounds)
+            np.testing.assert_equal(read.call_args.args[0].bounds, other.bounds)
+            with np.testing.assert_raises_regex(RuntimeError, "end of intake"):
+                R.resurface_file(source, dest, lines=[{"points": [[1, 0, 0], [2, 0, 0]]}])
+            assert intake.call_count == 2 and direct.call_count == 1
+
+
+def test_weld_verifies_colliding_position_keys_and_keeps_first_occurrences():
+    import trimesh
+    from loadpath import exterior
+
+    # The low and high halves of the mixed Z word cancel X and Y
+    # exactly. These three finite coordinates share the origin's key.
+    collision = np.array([0x40657ae3, 0x41ed015f, 0x3f8000a3], np.uint32).view(np.float32)
+    v = np.array([[0., -0., 0.], collision, [1., 2., 3.], [0., 0., 0.], collision])
+    mesh = trimesh.Trimesh(v, [[0, 1, 2], [2, 4, 3]], process=False)
+    exterior._weld(mesh)
+    np.testing.assert_equal(mesh.vertices, v[:3])
+    np.testing.assert_equal(mesh.faces, [[0, 1, 2], [2, 1, 0]])
+
+
 def test_preprocessing_cannot_discard_form_before_grading():
     import tempfile
     from unittest.mock import patch
@@ -1174,6 +1274,68 @@ raise SystemExit(__main__._resurface(args))
 """
     output = subprocess.check_output([sys.executable, "-c", script])
     assert json.loads(output)["ok"] is True
+
+
+def test_direct_assembly_measures_the_written_step_and_refuses_vanishing_clearance():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import productfit
+    from loadpath.stepedit import Model
+
+    def assembly(gap):
+        a = trimesh.creation.box([10., 10., 2.])
+        b = trimesh.creation.box([10., 8., 3.])
+        b.apply_translation([10. + gap, 0., 0.])
+        return trimesh.util.concatenate([a, b])
+
+    # A cylinder through each measured midsection fits these tapers
+    # inside the p99 limit, but fails the actual RMS error budget.
+    frustum = trimesh.creation.revolve([[0, 0], [2.5, 0], [1.5, 4], [0, 4]], sections=96)
+    tapers = trimesh.util.concatenate([frustum, frustum.copy().apply_translation([10., 0., 0.])])
+    assert productfit.recover(tapers, None, None, "A", True, None) is None
+    close = assembly(.005)
+    for angle in [0., 5.]:
+        close.apply_transform(trimesh.transformations.rotation_matrix(np.deg2rad(angle), [0, 0, 1]))
+        assert productfit.recover(close, None, None, "A", True, None) is None
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "parts.step"
+        m = assembly(1.)
+        r = R.resurface(m, out=path)
+        assert r["inspection"]["basis"] == "step" and r["quality"]["pass"]
+        assert r["cage"]["route"] == "axial_sections" and r["shapeGate"]["pass"]
+        assert r["fit"]["components"] == Model.read(path).solids == 2
+        before = path.read_bytes()
+        # A trial with good topology in the wrong frame must never
+        # replace the last accepted output.
+        m.apply_translation([0., 0., 10.])
+        with patch.object(productfit, "_layout", return_value=(r["shape"], r["patches"])):
+            assert productfit.recover(m, path, None, "A", True, None) is None
+        assert path.read_bytes() == before
+
+
+def test_obround_chamfer_blends_to_both_rails():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from scipy.interpolate import BPoly
+    from loadpath import classa, obroundfit, surfacing
+
+    quarter = obroundfit._quarter()
+    samples = BPoly(quarter[:, None, :], [0., 1.])(np.linspace(0., 1., 2001))
+    assert np.max(np.abs(np.linalg.norm(samples, axis=1)-1.)) < .0015
+
+    def loop(radius):
+        t = np.linspace(-np.pi/2, np.pi/2, 33)
+        arc = np.column_stack([7.+radius*np.cos(t), radius*np.sin(t)])
+        return np.vstack([arc, -arc])[:, ::-1]
+
+    base, top = loop(3.), np.roll(loop(2.5)[::-1], 6, axis=0)
+    rim, sides = obroundfit.cap_faces(base, top, 0., 1., 1.5, .1)
+    solid = surfacing.sew_solid(sides + [BRepBuilderAPI_MakeFace(rim, True).Face()], tol=1e-6)
+    grade = classa.check(solid, target="A+", grid=36, samples=36)
+    assert grade["pass"] and grade["counts"]["singularFaces"] == 0
+    base[8, 1] += 1.
+    assert obroundfit.cap_faces(base, top, 0., 1., 1.5, .1) is None
 
 
 def test_a_marked_line_is_taken_as_given():
