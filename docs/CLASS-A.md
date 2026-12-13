@@ -277,8 +277,7 @@ unstructured vertices from one open patch that is a
 height field over its principal plane. Give it XYZ samples in mm, after
 separating the panel from rolled edges, adjacent sheets and any duplicate
 clearcoat. Each point has equal weight. The result is a rectangular
-quintic B-spline in the input frame. Trim it to the required outline before
-joining it to anything. The RMS budget measures height error at the samples.
+quintic B-spline in the input frame. The RMS budget measures height error at the samples.
 Read `surface.fit["maxDeviation"]` separately for local departures.
 
 The solver minimises the integrated squared third derivatives of height.
@@ -287,11 +286,27 @@ forms together lets a one-dimensional search spend the error budget
 without repeatedly factoring the system. This dense solve suits small
 control nets (default 10 × 10). An unreachable budget raises `ValueError`.
 
+For a welded mesh with consistent winding, retain the original triangle
+indices and trim the surface to its projected footprint. The trim lifts
+each straight outline segment onto the spline and preserves concavities
+and openings. It assumes a single sheet without folds. The rim follows
+the polygon in projection, so each mesh boundary segment gives one STEP
+edge. The trim does not force a match to adjacent panels.
+
+```python
+from loadpath import surfacing as S
+
+surface = S.fit_scattered_panel(mesh.vertices, rms_tolerance=0.5)
+panel = S.trim_panel(surface, mesh.faces)
+S.write_step(panel, "panel.step")
+```
+
 To repeat the vertex evaluation using the same Carrera model as above,
 install the surface and render extras and run
 
 ```sh
 OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --zebra
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out
 ```
 
 The pinned reference uses `fair_patch` on the same points, plane, quintic
@@ -300,15 +315,22 @@ reopens each STEP, grades the full rectangle on a 36 × 36 grid and reports
 median wall times over seven warm runs. Fit times exclude GLB intake and
 STEP writing. Inspection times include STEP reading.
 
-| Panel | Samples | Pinned RMS (mm) | Pinned → fair curvature extrema | Fair max (mm) | Fair grade |
-|---|---:|---:|---:|---:|---|
-| Roof | 1214 | 0.110 | 5 → 1 | 2.02 | A+ |
-| Windshield | 147 | 0.146 | 8 → 1 | 1.37 | A+ |
-| Rear glass | 351 | 0.083 | 5 → 1 | 2.23 | A+ |
+| Panel | Vertices | Pinned RMS (mm) | Support extrema, pinned → fair | Fair max (mm) | Trimmed grade | Triangle centre RMS (mm) |
+|---|---:|---:|---:|---:|---|---:|
+| Hood | 2353 | 0.155 | 5 → 2 | 1.77 | A+ | 0.534 |
+| Roof | 1214 | 0.110 | 5 → 1 | 2.02 | A+ | 0.335 |
+| Windshield | 147 | 0.146 | 8 → 1 | 1.37 | A+ | 0.651 |
+| Rear glass | 351 | 0.083 | 5 → 1 | 2.23 | A+ | 0.396 |
 
-At 0.50 mm RMS all three faces pass. At `--rms 0.25` only the windshield
-passes. Each file has one face, so these grades cover face fairness alone.
-No seam between panels or other part of the vehicle is graded here.
+At 0.50 mm vertex RMS all four fair supports and all four trimmed faces
+pass separately. The additional check compares the reopened face with
+the centre of every source triangle, weighted by triangle area. This
+measures agreement with the faceted model between the fitted vertices.
+
+`porsche-panels.step` contains the four trimmed faces in the glTF scene
+frame in mm. The front and rear comparisons interpolate the reopened STEP
+positions and normals on the source triangles. The rest of the car keeps
+its original geometry. The grades cover individual faces only.
 
 ## Porsche panel comparison
 

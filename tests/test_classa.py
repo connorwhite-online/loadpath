@@ -314,6 +314,21 @@ def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
     assert C._most_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == 3      # rests at 2 and 4; bump, dip, bump after
 
 
+def test_comb_grid_agrees_with_individual_samples():
+    from OCP.BRepTools import BRepTools
+    panel = _graph(lambda x, y: x * x * y + y ** 3, 0, 1, 0, 1)
+    panel.geom.SetWeight(2, 3, 0.75)
+    assert C._uv_rectangle(panel.face(), *BRepTools.UVBounds_s(panel.face()))
+    for face in (panel.face(), _tube(_ellipse(2, 3), n=8)):
+        e = C._face_eval(face)
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+        u, v = np.linspace(u0, u1, 9), np.linspace(v0, v1, 9)
+        grid = e.derivs(np.column_stack([u, v]), grid=True)
+        pairs = e.derivs([(x, y) for x in u for y in v])
+        for key in pairs:
+            np.testing.assert_allclose(grid[key], pairs[key], atol=1e-10)
+
+
 def test_a_trimmed_face_is_graded_on_what_it_keeps():
     # the rippled surface again, but the face keeps only a strip a sixth of a wave wide: what was cut
     # away is not the face's to answer for (rectangles under star-point caps are trimmed like this)
@@ -341,6 +356,7 @@ def test_ripple_on_the_shorter_arm_of_a_notched_face():
     path = [(0, 0), (1, 0), (1, 1), (0.68, 1), (0.68, 0.01), (0.5, 0.01), (0.5, 1), (0, 1), (0, 0)]
     wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
     face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    assert not C._uv_rectangle(face, 0., 1., 0., 1.)
     m, = C.face_metrics(face, grid=48, size=1.5)
     assert m["wiggle"] and m["turn"][0] > 0.68 and m["turn"][1] > 0.01, m
 
@@ -476,6 +492,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
+         test_comb_grid_agrees_with_individual_samples,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,

@@ -24,7 +24,9 @@ does:
 - `fit_panel`: minimize third derivatives within a measured RMS budget,
   checked on quadratic crowns and sampled Porsche bodywork;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
-  checked on a rotated quadratic and Porsche roof and glass vertices;
+  checked on a rotated quadratic and Porsche roof and glass vertices.
+  `trim_panel` restores the projected rim and openings, checked on a
+  notched panel with a hole and the Porsche hood;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -283,8 +285,8 @@ def _gram(n, degree, periodic, a, b):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
-def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0):
-    """The surface map's fairness energy as a sparse quadratic form in the
+def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False):
+    """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
     side `su` mm long, the v side `sv`):
 
@@ -300,9 +302,10 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0):
     from scipy import sparse
 
     def gram(a, b):
-        return sparse.kron(_gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b))
+        U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
+        return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
-    return _fairness_matrix(gram, nu * nv, energy, su, sv)
+    return _fairness_matrix(gram, nu * nv, energy, su, sv, packed=dense)
 
 
 def _energy_weights(energy):
@@ -1331,6 +1334,7 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     RMS height error of at most `rms_tolerance` (same units as the points). Returns
     the untrimmed rectangle in the original frame. The budget applies at
     the samples, not to extrapolated corners or a folded sheet.
+    `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     from scipy.linalg import eigh
     from scipy.optimize import brentq
@@ -1352,9 +1356,18 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     if np.linalg.matrix_rank(np.column_stack([np.ones_like(u), u, v, u*u, u*v, v*v])) < 6:
         raise ValueError("samples do not determine a quadratic panel")
 
-    R = _rowbasis(nu, nv, 5, u, v)
-    A = (R.T @ R).toarray()
-    E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy).toarray()
+    # The eigensolve needs dense forms. For small panels assemble them
+    # directly, avoiding sparse conversions and products for each fit.
+    n = nu * nv
+    if max(n, len(P)) * n * P.itemsize <= _BASIS_CACHE_MAX_ENTRY:
+        Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
+        R = (Bu[:, :, None] * Bv[:, None, :]).reshape(len(P), n)
+        A = R.T @ R
+        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    else:
+        R = _rowbasis(nu, nv, 5, u, v)
+        A = (R.T @ R).toarray()
+        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy).toarray()
     # Diagonalise both forms once. Their sum is positive definite even
     # with unsampled corners: only quadratics cost zero jerk, and the
     # samples determine all six quadratic coefficients. Balance units first.
@@ -1399,10 +1412,84 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10)):
     heights = solve(t)
     net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
     s = Surface(net @ axes + centre, 5, 5)
+    s.sample_uv = np.column_stack([u, v])
     d = np.abs(R @ heights - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return s
+
+
+def _panel_loops(uv, triangles):
+    """Walk the unpaired half-edges. A height graph projects with
+    consistent winding everywhere, even around a hole."""
+    f = np.asarray(triangles)
+    if (f.ndim != 2 or f.shape[1] != 3 or not len(f) or f.dtype.kind not in "iu"
+            or f.min() < 0 or f.max() >= len(uv)):
+        raise ValueError("expected triangles indexing the fitted samples")
+    a, b, c = uv[f].transpose(1, 0, 2)
+    area = (b[:, 0]-a[:, 0]) * (c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1]) * (c[:, 0]-a[:, 0])
+    reverse = bool(np.all(area < 0))
+    if not reverse and not np.all(area > 0):
+        raise ValueError("folded, degenerate or inconsistently wound panel in the sample plane")
+    if reverse:
+        f = f[:, ::-1]
+    edges = np.stack([f.ravel(), np.roll(f, -1, axis=1).ravel()], axis=1)
+    _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
+    if counts.max() > 2 or len(np.unique(edges, axis=0)) != len(edges):
+        raise ValueError("overlapping or nonmanifold panel triangles")
+    rim = edges[first[counts == 1]]
+    following = dict(rim.tolist())
+    if len(following) != len(rim) or set(following) != set(following.values()):
+        raise ValueError("panel outlines must be disjoint closed loops")
+    loops = []
+    while following:
+        i = start = next(iter(following))
+        loop = []
+        while True:
+            loop.append(i)
+            i = following.pop(i)
+            if i == start:
+                break
+        loops.append(uv[loop])
+    loops.sort(key=_signed_area, reverse=True)
+    if not loops or _signed_area(loops[0]) <= 0 or any(_signed_area(h) >= 0 for h in loops[1:]):
+        raise ValueError("expected a single connected panel")
+    return loops, reverse
+
+
+def trim_panel(panel, triangles):
+    """Trim a fit_scattered_panel surface to the sampled mesh footprint.
+
+    Give the original triangle indices into the fitted points. One welded,
+    consistently wound sheet, possibly with holes. Keep the projected
+    polygon exactly, lifting each segment onto the spline. This preserves
+    concavities and corner locations without interpolating a curve across
+    a gap or pulling the surface back to noisy boundary heights.
+    """
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepLib import BRepLib
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+
+    loops, reverse = _panel_loops(panel.sample_uv, triangles)
+
+    def wire(loop):
+        edges = []
+        for a, delta in zip(loop, np.roll(loop, -1, axis=0) - loop):
+            line = Geom2d_Line(gp_Pnt2d(*a), gp_Dir2d(*delta))
+            edges.append(BRepBuilderAPI_MakeEdge(line, panel.geom, 0., np.linalg.norm(delta)).Edge())
+        return wire_of(edges)
+
+    maker = BRepBuilderAPI_MakeFace(panel.geom, wire(loops[0]), True)
+    for hole in loops[1:]:
+        maker.Add(wire(hole))
+    face = maker.Face()
+    if reverse:
+        face.Reverse()
+    if not BRepLib.BuildCurves3d_s(face) or not BRepCheck_Analyzer(face).IsValid():
+        raise ValueError("invalid panel trim, check for intersecting outlines")
+    return face
 
 
 def fair_patch(x_range, z_range, pins, poles=(24, 24), fair=1e-3, soft=None, degree=3, slopes=None, pin_weight=1e4,

@@ -155,10 +155,52 @@ def test_scattered_panel_fairing_spends_only_the_requested_error():
     assert .05 - 1e-8 < smooth.fit["rmsDeviation"] <= .05
     scaled = S.fit_scattered_panel(1000 * P, rms_tolerance=50)
     assert np.allclose(scaled.poles / 1000, smooth.poles)
+    # Fewer samples than poles: the energy must make the same choice
+    # for the unconstrained modes in both dense and sparse assembly.
+    from unittest.mock import patch
+    small = S.fit_scattered_panel(P[::3], .05)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse = S.fit_scattered_panel(P[::3], .05)
+    assert small.fit["rmsDeviation"] <= .05 and sparse.fit["rmsDeviation"] <= .05
+    np.testing.assert_allclose(small.poles, sparse.poles, atol=1e-8, rtol=0)
     with np.testing.assert_raises_regex(ValueError, "unreachable"):
         S.fit_scattered_panel(P, rms_tolerance=1e-6, poles=(6, 6))
     with np.testing.assert_raises(ValueError):
         S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
+
+
+def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from loadpath.step import read_step
+
+    # A flat 5 x 4 panel, missing one corner cell and one interior cell.
+    points = np.array([[i, j, 0.] for i in range(6) for j in range(5)])
+    triangles = []
+    for i in range(5):
+        for j in range(4):
+            if (i, j) not in ((4, 3), (1, 1)):
+                k = 5*i + j
+                triangles.extend([[k, k+5, k+1], [k+1, k+5, k+6]])
+    triangles = np.array(triangles)
+    s = S.fit_scattered_panel(points[:-1], .01)
+    a = S.trim_panel(s, triangles)
+    b = S.trim_panel(s, triangles[:, ::-1])
+    assert a.Orientation() != b.Orientation()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "panel.step")
+        S.write_step(a, path)
+        reopened = read_step(path)
+        assert BRepCheck_Analyzer(reopened).IsValid()
+        assert abs(S._area(reopened) - 18) < 1e-7
+        assert len(S.boundary_edges(reopened)) == 22
+    mixed = triangles.copy()
+    mixed[0] = mixed[0, ::-1]
+    with np.testing.assert_raises_regex(ValueError, "inconsistently wound"):
+        S.trim_panel(s, mixed)
+    with np.testing.assert_raises_regex(ValueError, "single connected"):
+        S.trim_panel(s, triangles[[0, -1]])
+    with np.testing.assert_raises_regex(ValueError, "nonmanifold"):
+        S.trim_panel(s, np.vstack([triangles, triangles[0]]))
 
 
 def test_basis_matches_opencascade():

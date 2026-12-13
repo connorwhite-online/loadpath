@@ -182,7 +182,8 @@ class _BSplineFace:
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
-    def derivs(self, uv):
+    def derivs(self, uv, *, grid=False):
+        """Evaluate paired parameters or, for grid=True, every u with every v in row-major order."""
         uv = np.array(uv, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
             x = uv[:, k]
@@ -207,7 +208,10 @@ class _BSplineFace:
         nu, nv, c = self.A.shape
         A2 = self.A.reshape(nu, nv * c)
         X = [(Bu[a] @ A2).reshape(K, nv, c) for a in range(4)]
-        raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a], optimize=False) for a, b in _DERIV}
+        # On a square comb grid each basis row and u contraction is
+        # shared by a whole line. Edge samples still come in pairs.
+        contraction = "kj,ijc->ikc" if grid else "kj,kjc->kc"
+        raw = {(a, b): np.einsum(contraction, Bv[b], X[a]).reshape(-1, c) for a, b in _DERIV}
         if not self.rational:
             return raw
         from math import comb
@@ -635,12 +639,11 @@ def face_metrics(shape, grid=12, size=None, info=None):
         e = _face_eval(f)
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
-        UU, VV = np.meshgrid(us, vs, indexing="ij")
-        uv = np.column_stack([UU.ravel(), VV.ravel()])
-        inside = _inside(f, uv)
+        uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
+        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
         if inside.sum() < 3:
             continue
-        D = e.derivs(uv)
+        D = e.derivs(np.column_stack([us, vs]), grid=True) if isinstance(e, _BSplineFace) else e.derivs(uv)
         masked = {}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
         rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
@@ -736,6 +739,32 @@ def _stretches(mask, closed):
             start = None
     if start is not None:
         yield order[start:], False
+
+
+def _uv_rectangle(face, u0, u1, v0, v1):
+    """Skip point classification only if four straight pcurves coincide
+    exactly with the four sides of the UV box. Extra trims, holes and
+    uncertain corners all fall back to the classifier."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    sides = {(u0, u0, v0, v1), (u1, u1, v0, v1), (u0, u1, v0, v0), (u0, u1, v1, v1)}
+    it = TopExp_Explorer(face, TopAbs_EDGE)
+    while it.More():
+        edge = TopoDS.Edge(it.Current())
+        curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+        if not isinstance(curve, Geom2d_Line):
+            return False
+        a, b = (curve.Value(t) for t in BRep_Tool.Range_s(edge, face))
+        side = (*sorted((a.X(), b.X())), *sorted((a.Y(), b.Y())))
+        if side not in sides:
+            return False
+        sides.remove(side)
+        it.Next()
+    # Confirm that the face keeps the interior, not its complement.
+    return not sides and _inside(face, [((u0 + u1) / 2, (v0 + v1) / 2)])[0]
 
 
 def _inside(face, uv):
