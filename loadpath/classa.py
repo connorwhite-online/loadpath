@@ -594,7 +594,9 @@ def face_metrics(shape, grid=12, size=None, info=None):
     peaks), "turn" (the middle curvature extremum of the iso-curve reported,
     None with none)}. k is the normal curvature of the iso-curve (u or v =
     const), dk/ds along it, from the derivatives of the surface up to third
-    order.
+    order. `maskedSamples` counts in-face points skipped per direction
+    for a missing normal or a vanishing or unusually slow tangent.
+    `singular` flags a face with at least one such sample.
 
     Open and closed iso-curves. A wiggle is curvature that turns more often
     than the curve's shape makes it. An open iso-curve may have one bump and
@@ -619,7 +621,6 @@ def face_metrics(shape, grid=12, size=None, info=None):
     as an open arc, including any stretch that crosses the seam.
     Assumed: an iso-curve is closed when its two ends meet within the
     class-A G0 and G1 limits (`thresholds`)."""
-    from .surfacequality import _as_face
     if info is None:
         faces, _, _ = _topology(shape)
         size = size or part_size(shape)
@@ -640,31 +641,27 @@ def face_metrics(shape, grid=12, size=None, info=None):
         if inside.sum() < 3:
             continue
         D = e.derivs(uv)
-        res = {}
+        masked = {}
+        infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
+        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
             Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
             n, dn = _comb_frame(D, tag, g, width)
             Ea = _dot(Sa, Sa)
-            speed = np.sqrt(Ea)
-            Ea[Ea == 0] = 1.0           # the collapsed parallel has no comb, unlike its meridian
-            kn = _dot(Saa, n) / Ea
-            dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-            res[tag] = (kn, dk_da / np.sqrt(Ea), speed, Sa)
-        infl_max, rate, cv, wpt = 0, 0.0, 0.0, 0
-        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
-        sing, kmax = False, 0.0
-        for tag in ("u", "v"):
-            kn, dk, sp, Sa = res[tag]
-            # U and V have independent units. Pooling their speeds can erase
-            # the entire transverse comb on a long, narrow panel.
+            sp = np.sqrt(Ea)
+            # U and V can have arbitrary, independent parameter units.
+            # Pooling speeds can hide the entire comb across a narrow strip.
             med = np.median(sp[inside])
-            ok = inside & (sp > 0) & (sp >= SINGULAR * med)
-            sing |= bool(np.any(inside & ~ok))
-            kn, dk = np.where(ok, kn, np.nan), np.where(ok, dk, np.nan)
+            ok = inside & (sp > 0) & (sp >= SINGULAR * med) & (_dot(n, n) > 0)
+            masked[tag] = int(np.count_nonzero(inside & ~ok))
             if not ok.any():
                 continue
+            Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
+            kn = _dot(Saa, n) / Ea
+            dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
+            dk = dk_da / np.sqrt(Ea)
             kmax = max(kmax, float(np.nanmax(np.abs(kn))))
             ax = 0 if tag == "u" else 1
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
@@ -700,7 +697,8 @@ def face_metrics(shape, grid=12, size=None, info=None):
         excess, ext, loop, wig_at = rep
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
-                    "singular": sing, "inflections": int(infl_max), "wiggle": bool(excess > 0),
+                    "singular": any(masked.values()), "maskedSamples": masked,
+                    "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out

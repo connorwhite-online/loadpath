@@ -190,13 +190,14 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
     rot = np.array([[1, 2, 2], [2, 1, -2], [-2, 2, -1]]) / 3
     poles = radius * poles @ rot + [320., -215., 140.]
     weights = [1., np.sqrt(0.5), 1.]
-    for net in (poles, poles[:, ::-1].transpose(1, 0, 2)):   # high v and low u
+    for net, parallel, meridian in ((poles, "u", "v"), (poles[:, ::-1].transpose(1, 0, 2), "v", "u")):
         surface = SU.Surface(net, 2, 2)
         for i, w in enumerate(weights, 1):
             for j, h in enumerate(weights, 1):
                 surface.geom.SetWeight(i, j, w * h)
         m, = C.face_metrics(surface.face(), grid=16, size=2 * radius)
         assert m["singular"] and not m["wiggle"] and m["extrema"] == 0, m
+        assert m["maskedSamples"][parallel] >= 16 and m["maskedSamples"][meridian] == 0, m
         assert abs(m["kmax"] - 1 / radius) < 1e-9, m
         assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
 
@@ -283,6 +284,7 @@ def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
     scaled, = C.face_metrics(panel.face(), grid=24)
     for m in (narrow, scaled):
         assert m["wiggle"] and not m["singular"], m
+        assert m["maskedSamples"] == {"u": 0, "v": 0}
     for key in ("extrema", "kmax", "rate", "cvEnergy"):
         assert np.isclose(narrow[key], scaled[key]), (key, narrow, scaled)
 

@@ -241,6 +241,36 @@ def test_panel_preserves_a_crown_and_spends_only_the_rms_budget():
         freeform._surface(dict(doc, tolerance=0.1))
 
 
+def test_faired_tensor_fit_matches_sample_by_sample_system():
+    from scipy import sparse
+    u, v = np.linspace(0, 1, 21, endpoint=False), np.linspace(0, 1, 15) ** 2
+    X = np.random.default_rng(24).normal(size=(len(u), len(v), 3))
+    energy, weight = (1., .01), 1e-6
+    s = S.fit_surface(X, (8, 6), uperiodic=True, fair=weight, u=u, v=v, energy=energy)
+    R = sparse.kron(S.basis(8, 3, True, u), S.basis(6, 3, False, v), format="csr")
+    E = s.energy(energy) * (weight * len(u) * len(v))
+    expected = S._solve_sparse(R, X.reshape(-1, 3), E)
+    np.testing.assert_allclose(s.poles.reshape(-1, 3), expected, atol=1e-11, rtol=1e-11)
+
+
+def test_unsmoothed_grid_fit_solves_the_tensor_system_even_at_deficient_rank():
+    rng = np.random.default_rng(23)
+    for up, vp, nu, nv in [(False, False, 5, 6), (True, False, 5, 6),
+                           (False, True, 10, 6), (True, True, 5, 6)]:
+        u, v = np.linspace(0, 1, 8, endpoint=not up), np.linspace(0, 1, 11, endpoint=not vp)
+        if up and vp:
+            v[2:] = v[1]  # repeated observations, potentially conflicting
+        X = rng.normal(size=(len(u), len(v), 3))
+        s = S.fit_surface(X, (nu, nv), up, vp, fair=0, u=u, v=v, energy=(1, 1))
+        R = np.kron(S.basis(nu, 3, up, u), S.basis(nv, 3, vp, v))
+        P = s.poles.reshape(-1, 3)
+        err = R @ P - X.reshape(-1, 3)
+        ridge = S._SOLVE_RIDGE * np.diag(R.T @ R).mean()
+        np.testing.assert_allclose(R.T @ err + ridge * P, 0, atol=1e-12)
+        np.testing.assert_allclose(np.linalg.pinv(R) @ (R @ P), P, atol=1e-11)
+        assert abs(s.fit["maxDeviation"] - np.linalg.norm(err, axis=1).max()) < 1e-12
+
+
 def test_curves():
     th = np.linspace(0, 2 * np.pi, 200, endpoint=False)
     pts = np.c_[30 * np.cos(th), 20 * np.sin(th), 0 * th]
@@ -750,6 +780,26 @@ def test_adaptive_surface_finds_a_shoulder_and_reports_budget_misses():
     assert short.fit["maxDeviation"] == np.linalg.norm(short(u, v) - X, axis=2).max()
 
 
+def test_adaptive_knot_gain_matches_full_least_squares_on_uneven_grid():
+    """Compare the projected score with refitting every possible extra row."""
+    from unittest.mock import patch
+    u, v = np.linspace(0, 1, 17)**2, np.linspace(0, 1, 8)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack((x, y, np.cos(5 * x) * (1 + y) + np.sin(2 * y)), axis=2)
+    Bv = S.basis(4, 3, False, v)
+    sites = np.lib.stride_tricks.sliding_window_view(u[1:-1], 3).mean(axis=1)
+    costs = []
+    for k in sites:
+        Bu = S._axis_basis(np.repeat([0., k, 1.], [4, 1, 4]), 3, False, u)
+        _, rss, _, _ = np.linalg.lstsq(np.kron(Bu, Bv), X.reshape(-1, 3), rcond=None)
+        costs.append(rss.sum())
+    for scratch in (S._BASIS_CACHE_MAX_ENTRY, 3 * u.nbytes):
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", scratch):
+            s = S.fit_surface(X, (5, 4), tolerance=1e-4, fair=0, u=u, v=v)
+        assert s.uknots[4] == sites[np.argmin(costs)]
+        np.testing.assert_allclose(np.square(s(u, v) - X).sum(), min(costs), rtol=1e-10)
+
+
 def test_adaptive_surface_two_axes_and_parameters():
     u, v = np.linspace(0, 1, 13)**2, np.linspace(0, 1, 10)
     x, y = np.meshgrid(u, v, indexing="ij")
@@ -762,6 +812,27 @@ def test_adaptive_surface_two_axes_and_parameters():
     for tol in (-1, np.nan, np.inf):
         with np.testing.assert_raises(ValueError):
             S.fit_surface(X, tolerance=tol)
+
+
+def test_adaptive_smoothing_matches_full_grid_penalty():
+    """The reduced search must still solve the full integral on uneven spans."""
+    from scipy import sparse
+    from unittest.mock import patch
+    u, v = np.linspace(0, 1, 31), np.linspace(0, 1, 17) ** 2
+    x, y = np.meshgrid(u, v, indexing="ij")
+    X = np.stack([10*x, 5*y, 200*np.maximum(.3 - x, 0)**3 * (1+y)], axis=2)
+    centre = X.mean(axis=(0, 1))
+    for energy, scratch in (("bending", S._BASIS_CACHE_MAX_ENTRY), ("jerk", 32),
+                            ((1., .02), S._BASIS_CACHE_MAX_ENTRY)):
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", scratch):
+            s = S.fit_surface(X, (5, 4), u=u, v=v, energy=energy, tolerance=.02)
+        assert s.fit["poles"] == [5, 4] and not s.uniform
+        assert 0 < s.fit["fair"] and s.fit["withinTolerance"]
+        R = sparse.kron(s._basis("u", u, 0), s._basis("v", v, 0), format="csr")
+        E = s.energy(energy) * (len(u) * len(v) * s.fit["fair"])
+        ref = S._solve_sparse(R, (X - centre).reshape(-1, 3), E)
+        np.testing.assert_allclose(s.poles.reshape(-1, 3), ref + centre, atol=1e-10, rtol=1e-11)
+        assert s.fit["maxDeviation"] == np.linalg.norm(s(u, v) - X, axis=2).max() <= .02
 
 
 def test_freeform_ring_round_trip_is_one_exact_solid():

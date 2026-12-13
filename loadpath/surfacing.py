@@ -305,18 +305,31 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0):
     return _fairness_matrix(gram, nu * nv, energy, su, sv)
 
 
-def _fairness_matrix(gram, n, energy, su, sv, *, packed=False):
-    from math import comb
-    from scipy import sparse
+def _energy_weights(energy):
     wb, wj = _ENERGY[energy] if isinstance(energy, str) else map(float, energy)
-    E = 0. if packed else sparse.csr_matrix((n, n))
+    return wb, wj
+
+
+def _energy_terms(energy, su, sv):
+    from math import comb
+    wb, wj = _energy_weights(energy)
     for order, weight in ((2, wb), (3, wj)):
         if weight:
             for a in range(order, -1, -1):
                 b = order - a
                 c = weight * comb(order, a) * (su * sv) / (su ** (2 * a) * sv ** (2 * b))
-                E = E + c * gram(a, b)
+                yield a, b, c
+
+
+def _fairness_matrix(gram, n, energy, su, sv, *, packed=False):
+    from scipy import sparse
+    E = 0. if packed else sparse.csr_matrix((n, n))
+    for a, b, c in _energy_terms(energy, su, sv):
+        E = E + c * gram(a, b)
     return E if packed else E.tocsr()
+
+
+_SOLVE_RIDGE = 1e-10  # fraction of the mean diagonal in the normal equations
 
 
 def _solve_sparse(R, rhs, E, hard=None, eps=1e-12):
@@ -325,13 +338,19 @@ def _solve_sparse(R, rhs, E, hard=None, eps=1e-12):
     not make the system singular; `eps` as an array is each row's own give,
     1 / its weight: a weighted least-squares row without squaring the
     system's condition). Sparse throughout."""
-    from scipy import sparse
-    from scipy.sparse.linalg import splu
     n = E.shape[0]
     A = (R.T @ R + E).tocsc() if R is not None and R.shape[0] else E.tocsc()
     b = R.T @ rhs if R is not None and R.shape[0] else np.zeros((n, rhs.shape[1] if rhs is not None else 1))
+    return _solve_normal(A, b, hard, eps)
+
+
+def _solve_normal(A, b, hard=None, eps=1e-12):
+    """Apply the same stabilization and constraints to preassembled systems."""
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+    n = A.shape[0]
     tr = A.diagonal().mean()
-    A = A + (1e-10 * tr) * sparse.identity(n, format="csc")
+    A = A + (_SOLVE_RIDGE * tr) * sparse.identity(n, format="csc")
     if hard is None or hard[0].shape[0] == 0:
         return splu(A).solve(np.asarray(b))
     H, h = sparse.csr_matrix(hard[0]), np.asarray(hard[1], float)
@@ -851,17 +870,19 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
     from scipy.sparse.linalg import splu
 
     nu, nv = Bu.shape[1], Bv.shape[1]
+
+    def apply(U, V, values):
+        xyz = values.reshape(U.shape[1], V.shape[1], 3).transpose(2, 0, 1)
+        return ((U @ xyz) @ V.T).transpose(1, 2, 0).reshape(-1, 3)
+
+    residual = Y - apply(Bu, Bv, base)
     if lengths is not None and max(nu, nv) <= 20:
         # fit_panel supplies physical lengths and a uniform open cubic layout.
         A, terms = _panel_bands(len(Bu), len(Bv), nu, nv)
         E = _fairness_matrix(lambda a, b: terms[a, b], nu * nv, energy, *lengths, packed=True)
         E *= A[0].mean() / E[0].mean()
 
-        def apply(U, V, values):
-            xyz = values.reshape(U.shape[1], V.shape[1], 3).transpose(2, 0, 1)
-            return ((U @ xyz) @ V.T).transpose(1, 2, 0).reshape(-1, 3)
-
-        rhs = apply(Bu.T, Bv.T, Y - apply(Bu, Bv, base))
+        rhs = apply(Bu.T, Bv.T, residual)
 
         def panel_trial(weight):
             poles = base + solveh_banded(A + weight * E, rhs, lower=True)
@@ -870,9 +891,7 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
         return _rms_limit(panel_trial, tolerance, nu, nv)
 
     lengths = lengths or (1., 1.)
-    R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
-    A = (R.T @ R).tocsc()
-    rhs = R.T @ (Y - R @ base)
+    A, rhs = _grid_normal(Bu, Bv, residual.reshape(len(Bu), len(Bv), 3))
     E = _energy(nu, nv, degree, degree, up, vp, energy, *lengths).tocsc()
     E *= A.diagonal().mean() / E.diagonal().mean()
 
@@ -894,7 +913,7 @@ def _rms_solve(Y, base, Bu, Bv, up, vp, degree, energy, tolerance, lengths):
         matrix = A + weight * E
         delta = solveh_banded(matrix, rhs, lower=True) if banded else splu(matrix).solve(rhs)
         candidate = base + delta
-        return candidate, np.linalg.norm(R @ candidate - Y) / np.sqrt(len(Y))
+        return candidate, np.linalg.norm(apply(Bu, Bv, candidate) - Y) / np.sqrt(len(Y))
 
     return _rms_limit(trial, tolerance, nu, nv)
 
@@ -924,6 +943,20 @@ def _rms_limit(trial, tolerance, nu, nv):
     return best
 
 
+def _grid_normal(Bu, Bv, X):
+    """Normal equations of the tensor grid, without forming a row per sample."""
+    from scipy import sparse
+
+    def gram(B):
+        if B.shape[1] ** 2 * B.itemsize > _BASIS_CACHE_MAX_ENTRY:
+            B = sparse.csr_matrix(B)
+        return sparse.csr_matrix(B.T @ B)
+
+    A = sparse.kron(gram(Bu), gram(Bv), format="csc")
+    b = (Bu.T @ X.transpose(2, 0, 1) @ Bv).transpose(1, 2, 0).reshape(-1, 3)
+    return A, b
+
+
 def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree=3, fair=1e-5,
                 u=None, v=None, energy="bending", *, tolerance=None, rms_tolerance=None):
     """One C2 B-spline surface near a grid of points `points` (mu, mv, 3)
@@ -944,7 +977,6 @@ def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree
     the budget. Check `.fit["withinTolerance"]` for the result at the grid
     samples. On a miss the best measured fit is returned with that flag
     false. Checked on a C2 shoulder with a known off-centre knot."""
-    from scipy import sparse
     X = np.asarray(points, float)
     mu, mv, _ = X.shape
     nu, nv = int(poles[0]), int(poles[1])
@@ -956,16 +988,37 @@ def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree
         if uperiodic or vperiodic:
             raise ValueError("adaptive fitting requires an open grid")
         return _adaptive_surface(X, (nu, nv), degree, float(fair), u, v, energy, float(tolerance))
+    if X.shape[2] != 3 or not mu or not mv or not np.isfinite(X).all():
+        raise ValueError("expected a nonempty finite grid of 3D points")
+    if u.shape != (mu,) or v.shape != (mv,) or not (np.isfinite(u).all() and np.isfinite(v).all()):
+        raise ValueError("expected one finite parameter per grid row and column")
+    if not isinstance(degree, (int, np.integer)) or not 1 <= degree <= 25 or min(nu, nv) <= degree:
+        raise ValueError("need degree 1..25 and more poles than the degree on both axes")
+    if rms_tolerance is None and (not np.isfinite(fair) or fair < 0):
+        raise ValueError("need finite nonnegative fair")
     Bu, Bv = basis(nu, degree, uperiodic, u), basis(nv, degree, vperiodic, v)
-    if rms_tolerance is None:
-        R = sparse.kron(sparse.csr_matrix(Bu), sparse.csr_matrix(Bv), format="csr")
-        E = _energy(nu, nv, degree, degree, uperiodic, vperiodic, energy)
-        P = _solve_sparse(R, X.reshape(-1, 3), (fair * mu * mv) * E).reshape(nu, nv, 3)
-    else:
+    if rms_tolerance is not None:
         if degree < (3 if energy == "jerk" else 2):
             raise ValueError("degree too low for the requested fairness energy")
         P = _fair_to_rms(X.reshape(-1, 3), Bu, Bv, u, v, uperiodic, vperiodic,
                          degree, energy, float(rms_tolerance)).reshape(nu, nv, 3)
+    elif fair == 0:
+        _energy_weights(energy)
+        # The singular values of Bu (x) Bv are the pairwise products.
+        # Keep _solve_sparse's ridge, including for undersampled grids,
+        # without constructing the grid-by-poles matrix or its Gramian.
+        Uu, su, Vu = np.linalg.svd(Bu, full_matrices=False)
+        Uv, sv, Vv = np.linalg.svd(Bv, full_matrices=False)
+        sigma = np.outer(su, sv)
+        ridge = _SOLVE_RIDGE * np.sum(sigma ** 2) / (nu * nv)
+        # Suppress roundoff in null directions (e.g. repeated parameters).
+        sigma[sigma <= sigma[0, 0] * np.finfo(float).eps * max(mu, mv, nu, nv)] = 0
+        Y = Uu.T @ X.transpose(2, 0, 1) @ Uv
+        P = np.moveaxis(Vu.T @ (Y * (sigma / (sigma ** 2 + ridge))) @ Vv, 0, -1)
+    else:
+        A, b = _grid_normal(Bu, Bv, X)
+        E = _energy(nu, nv, degree, degree, uperiodic, vperiodic, energy)
+        P = _solve_normal(A + (fair * mu * mv) * E, b).reshape(nu, nv, 3)
     s = Surface(P, degree, degree, uperiodic, vperiodic)
     d = np.linalg.norm(s(u, v) - X, axis=-1)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
@@ -975,33 +1028,74 @@ def fit_surface(points, poles=(16, 16), uperiodic=False, vperiodic=False, degree
     return s
 
 
-def _knot_gain(t, degree, knots, Q, residual):
+def _knot_basis(t, degree, knots):
+    """Orthogonal factorization of the sample basis on one axis."""
+    from scipy.interpolate import BSpline
+    B = BSpline.design_matrix(t, knots, degree).toarray()
+    return np.linalg.qr(B)
+
+
+def _truncated_powers(t, degree, sites):
+    # Either half truncated power gives the same direction modulo a
+    # polynomial. Use the shorter half to reduce cancellation.
+    return np.maximum((t[:, None] - sites) * np.where(sites < 0.5, -1, 1), 0) ** degree
+
+
+def _knot_gain(t, degree, candidates, H, Q, residual):
     """Adding a simple knot k adds just (t-k)_+^degree to the spline space.
     Project it off the old space and normalise it. The residual along that
     direction gives the exact least-squares gain without a refit per knot."""
-    # Subsets of the interpolation knots (averages of consecutive interior
-    # parameters) admit independent columns, up to a square interpolation.
-    sites = np.lib.stride_tricks.sliding_window_view(t[1:-1], degree).mean(axis=1)
-    candidates = np.setdiff1d(sites, knots)
     # Bound scratch space on long, narrow grids.
     step = max(1, _BASIS_CACHE_MAX_ENTRY // t.nbytes)
     best = (-1.0, None)
     for start in range(0, len(candidates), step):
-        k = candidates[start:start + step]
-        # Either half truncated power gives the same new direction modulo
-        # a polynomial. Use the shorter half to reduce cancellation.
-        H = np.maximum((t[:, None] - k) * np.where(k < 0.5, -1, 1), 0) ** degree
-        H -= Q @ (Q.T @ H)
-        H /= np.maximum(np.linalg.norm(H, axis=0), np.finfo(float).tiny)
-        gains = np.square(H.T @ residual).sum(axis=1)
+        h = H if H is not None else _truncated_powers(t, degree, candidates[start:start + step])
+        h = h - Q @ (Q.T @ h)
+        scores = h.T @ residual
+        d2 = np.einsum("ij,ij->j", h, h)
+        gains = np.einsum("cij,cij->i", scores, scores) / np.maximum(d2, np.finfo(float).tiny)
         i = gains.argmax()
         if gains[i] > best[0]:
-            best = gains[i], k[i]
+            best = gains[i], start + i
     return best
 
 
+def _fit_smoother(s, Ru, Rv, rhs, samples, energy):
+    """Return the pole solve as a function of smoothing strength.
+
+    QR has already reduced the data to one row per pole. For small open
+    polynomial nets the entire normal matrix fits in the basis scratch
+    budget. Assemble it once, using the same span integrals and ridge
+    as Surface.energy and _solve_sparse. Keep large nets sparse.
+    """
+    n = len(rhs)
+    if n * n * rhs.itemsize > _BASIS_CACHE_MAX_ENTRY:
+        A, b = _grid_normal(Ru, Rv, rhs.reshape(len(Ru), len(Rv), 3))
+        E = s.energy(energy) * samples
+        return lambda w: _solve_normal(A + w * E, b)
+
+    data = np.kron(Ru.T @ Ru, Rv.T @ Rv)
+    target = np.kron(Ru.T, Rv.T) @ rhs
+    penalty = np.zeros_like(data)
+    rules = {axis: s.quadrature(axis) for axis in ("u", "v")}
+    grams = {}
+
+    def gram(axis, d):
+        if (axis, d) not in grams:
+            x, wt = rules[axis]
+            B = s._basis(axis, x, d)
+            grams[axis, d] = B.T @ (wt[:, None] * B)
+        return grams[axis, d]
+
+    for a, b, c in _energy_terms(energy, 1., 1.):
+        penalty += c * np.kron(gram("u", a), gram("v", b))
+    penalty *= samples
+    for matrix in (data, penalty):
+        matrix.flat[::n + 1] += _SOLVE_RIDGE * matrix.diagonal().mean()
+    return lambda w: np.linalg.solve(data + w * penalty, target)
+
+
 def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
-    from scipy import sparse
     from scipy.optimize import brentq
 
     if not (np.isfinite(tolerance) and tolerance > 0 and np.isfinite(fair) and fair >= 0):
@@ -1017,58 +1111,81 @@ def _adaptive_surface(X, budget, degree, fair, u, v, energy, tolerance):
     centre = X.mean(axis=(0, 1))
     Y = X - centre
     knots = [_flat_knots(degree + 1, degree, False) for _ in range(2)]
-    best = None
+    # Any subset of the interpolation knots (averages of consecutive
+    # interior parameters) gives independent columns on the samples.
+    sites = []
+    for t, limit in zip((u, v), budget):
+        if min(len(t), limit) == degree + 1:
+            sites.append(np.empty(0))
+        else:
+            k = np.lib.stride_tricks.sliding_window_view(t[1:-1], degree).mean(axis=1)
+            sites.append(np.unique(k[(k > 0) & (k < 1)]))
+    powers = [_truncated_powers(t, degree, k) if t.nbytes * len(k) <= _BASIS_CACHE_MAX_ENTRY else None
+              for t, k in zip((u, v), sites)]
+    factors = [_knot_basis(t, degree, k) for t, k in zip((u, v), knots)]
+    coords = np.ascontiguousarray(Y.transpose(2, 0, 1))
+    lowest, selected = np.inf, None
     while True:
-        Bu, Bv = [_axis_basis(k, degree, False, t) for k, t in zip(knots, (u, v))]
-        Qu, Ru = np.linalg.qr(Bu)
-        Qv, Rv = np.linalg.qr(Bv)
-        P = np.einsum("ai,ijc,bj->abc", np.linalg.solve(Ru, Qu.T), Y, np.linalg.solve(Rv, Qv.T), optimize=True)
-        trial = Surface(P + centre, degree, degree, uknots=knots[0], vknots=knots[1])
-        error = X - trial(u, v)
-        peak = np.linalg.norm(error, axis=2).max()
-        if best is None or peak < best[0]:
-            best = peak, trial
-        if peak <= tolerance:
-            break
+        # Orthogonal projection onto the tensor-product space gives the
+        # residual directly. Defer the pole solves and OpenCascade build.
+        a, b = factors[0][0], factors[1][0]
+        error = coords - a @ (a.T @ coords @ b) @ b.T
+        peak = np.sqrt(np.einsum("cij,cij->ij", error, error).max())
+        if selected is None or peak < lowest:
+            lowest, selected = peak, (tuple(knots), tuple(factors))
+        active = [i for i in (0, 1) if factors[i][0].shape[1] < budget[i] and sites[i].size]
+        if peak <= tolerance or not active:
+            # Check the true miss before accepting a borderline projection.
+            # Roundoff is amplified on ill-conditioned parameter grids.
+            (ku, kv), ((Qu, Ru), (Qv, Rv)) = selected
+            P = (np.linalg.solve(Ru, Qu.T) @ coords @ np.linalg.solve(Rv, Qv.T).T).transpose(1, 2, 0)
+            trial = Surface(P + centre, degree, degree, uknots=ku, vknots=kv)
+            lowest = np.linalg.norm(X - trial(u, v), axis=2).max()
+            if lowest <= tolerance or not active:
+                peak, s = lowest, trial
+                break
         gains = []
         # A new row of poles can only fix the part of the residual in the
         # existing column space of the other axis (and conversely).
-        for axis, (t, Q, other) in enumerate(((u, Qu, Qv), (v, Qv, Qu))):
-            if Q.shape[1] >= min(len(t), budget[axis]):
-                continue
-            projected = np.einsum("ijc,jb->ibc", error.swapaxes(0, axis), other, optimize=True)
-            gain, k = _knot_gain(t, degree, knots[axis], Q, projected.reshape(len(t), -1))
-            if k is not None:
-                gains.append((gain / other.shape[1], axis, k))
-        if not gains:
-            break
-        _, axis, k = max(gains)
-        knots[axis] = np.sort(np.append(knots[axis], k))
+        for axis in active:
+            t, basis, other = (u, a, b) if axis == 0 else (v, b, a)
+            residual = error.swapaxes(1, axis + 1) @ other
+            gain, index = _knot_gain(t, degree, sites[axis], powers[axis], basis, residual)
+            gains.append((gain / other.shape[1], axis, index))
+        _, axis, index = max(gains)
+        knots[axis] = np.sort(np.append(knots[axis], sites[axis][index]))
+        sites[axis] = np.delete(sites[axis], index)
+        if powers[axis] is not None:
+            powers[axis] = np.delete(powers[axis], index, axis=1)
+        factors[axis] = _knot_basis((u, v)[axis], degree, knots[axis])
 
-    peak, s = best
     weight = 0.0
     if fair and peak <= tolerance:
-        # The passing trial was the last. Its two QR factors reduce the
-        # entire data term to one row per pole for the smoothing search.
-        R = sparse.kron(sparse.csr_matrix(Ru), sparse.csr_matrix(Rv), format="csr")
-        rhs = np.einsum("ia,ijc,jb->abc", Qu, Y, Qv, optimize=True).reshape(-1, 3)
-        E = s.energy(energy) * (len(u) * len(v))
+        rhs = (Qu.T @ coords @ Qv).transpose(1, 2, 0).reshape(-1, 3)
+        solve = _fit_smoother(s, Ru, Rv, rhs, len(u) * len(v), energy)
+        accepted = None
+        # Use the evaluator's exact arithmetic at the tolerance boundary.
+        Bu, Bv = s._basis("u", u, 0), s._basis("v", v, 0)
 
         def excess(w):
-            nonlocal s, weight
+            nonlocal accepted, weight
             if w == 0:
                 return peak - tolerance
-            poles = _solve_sparse(R, rhs, w * E).reshape(P.shape) + centre
-            trial = s.with_poles(poles)
-            miss = np.linalg.norm(trial(u, v) - X, axis=2).max() - tolerance
+            poles = np.ascontiguousarray(solve(w).reshape(P.shape) + centre)
+            # Only the poles change in this search. Reuse the two bases
+            # and construct an OpenCascade surface once for the winner.
+            delta = (Bu @ poles.transpose(2, 0, 1)) @ Bv.T - X.transpose(2, 0, 1)
+            miss = np.linalg.norm(delta, axis=0).max() - tolerance
             # Keep only measured feasible trials. The largest miss need
             # not increase monotonically with smoothing.
             if miss <= 0 and w > weight:
-                s, weight = trial, float(w)
+                accepted, weight = poles, float(w)
             return miss
 
         if excess(fair) > 0:
             brentq(excess, 0.0, fair)
+        if accepted is not None:
+            s = s.with_poles(accepted)
     d = np.linalg.norm(s(u, v) - X, axis=2)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "poles": list(s.poles.shape[:2]),
