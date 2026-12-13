@@ -322,6 +322,24 @@ def test_c3_preserves_a_flat_comb_far_from_the_origin():
     assert result["file"]["joinCheck"]["pass"]
 
 
+def test_c3_cli_enforces_max_move_and_refuses_an_uncertified_edit():
+    a, b = _plane(-10, 0), _plane(0, 10)
+    p = b.poles.copy()
+    p[-1, :, 2] = .05
+    src = _file("c3-limited.step", a, b.with_poles(p))
+    first = int(_poles(src, 0)[0, 0, 0] > -5)
+    out = os.path.join(TMP, "limited-out.step")
+    args = ["surface-edit", "match-all", src, "--faces", f"{first};{1-first}", "--out", out,
+            "--continuity", "C3", "--class", "A+", "--max-move"]
+    code, result = _cli(*args, "0.00001")
+    assert code == 2 and "cannot certify" in result["error"] and not os.path.exists(out)
+    code, result = _cli(*args, "0.001")
+    assert code == 0 and result["ok"] and result["gate"]["after"]["pass"]
+    assert result["edit"]["elevations"] == 2
+    assert 0 < result["file"]["movementBound"] <= .001
+    assert all(X.to_surface(f, nurbs=True)[0].udeg == 5 for f in X.Model.read(out).faces)
+
+
 def test_c3_verifies_every_reopened_join_in_a_large_grid():
     # Seventeen joins. A report cut off at twelve used to hide some.
     def panel(i, j):

@@ -3,7 +3,8 @@
 Fit one cubic to each panel, then expose four existing knot lines as STEP
 edges by exact knot insertion. The cuts create unequal parameter widths
 without adding noise or changing the surface. Compare matching in unit
-intervals with recovering the original chart from boundary derivatives.
+intervals with recovering the original chart from boundary derivatives,
+both with and without an explicit movement budget.
 The joins are internal test cuts, not production part lines.
 """
 import json
@@ -67,12 +68,12 @@ def _inspect(model, order, original, normals, mesh):
     return metrics, patches, move
 
 
-def benchmark(path, out):
+def benchmark(path, out, max_move=.01):
     """Compare STEP edits on the same files. Seven warm calls per method,
     including read, solve, write, face identification and readback checks."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    results, images = {}, {}
+    results, images = {}, {"auto": {}, "bounded": {}}
     for name, grid in panels(path).items():
         s = surfacing.fit_panel(grid[::2, ::2], .25, poles=(11, 11))
         patches = _split(s)
@@ -92,25 +93,31 @@ def benchmark(path, out):
         if base["maxMoveMm"] > 1.e-8:
             raise RuntimeError(f"{name}: STEP split changed the source by {base['maxMoveMm']} mm")
         results[name] = {"source": base}
-        for mode, spans in (("unit", None), ("auto", "auto")):
+        for mode, widths, limit in (("unit", None, None), ("auto", "auto", None), ("bounded", "auto", max_move)):
             dst = out / f"{name}-{mode}.step"
-            edit, ms = _median_ms(lambda: stepedit.edit(src, "match-all", out=dst, faces=faces,
-                                                         continuity="C3", c3_widths=spans, target="A+"))
+            edit, ms = _median_ms(lambda: stepedit.edit(
+                src, "match-all", out=dst, faces=faces, continuity="C3", c3_widths=widths, target="A+", max_move=limit))
             if not edit["ok"] or len(edit["gate"]["touched"]) != 12:
                 raise RuntimeError(f"{name} {mode}: {edit['file']}")
             mapping = edit["file"]["faceMap"] or list(range(9))
             ids = [mapping[k] for k in order]
             stats, after, move = _inspect(stepedit.Model.read(dst), ids, ref, n, grid)
-            stats.update(editMs=ms, c3Widths=edit["edit"]["c3Widths"])
+            stats.update(editMs=ms, c3Widths=edit["edit"]["c3Widths"], elevations=edit["edit"]["elevations"])
+            if limit is not None:
+                bound = edit["file"]["movementBound"]
+                if bound > limit or stats["maxMoveMm"] > bound + base["maxMoveMm"]:
+                    raise RuntimeError(f"{name}: movement outside the control net bound")
+                stats.update(limitMm=limit, movementBoundMm=bound)
             results[name][mode] = stats
-            if mode == "auto":
-                images[name] = before, after, move
+            if mode in images:
+                images[mode][name] = before, after, move
     (out / "repair.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
-    _sheet(images, results, out / "repair.png")
+    _sheet(images["auto"], results, "auto", out / "repair.png")
+    _sheet(images["bounded"], results, "bounded", out / "bounded.png")
     return results
 
 
-def _sheet(images, results, path):
+def _sheet(images, results, mode, path):
     """Compare the reflected strips and map displacement in the input chart."""
     import matplotlib.pyplot as plt
     from ..raster import Camera
@@ -118,11 +125,15 @@ def _sheet(images, results, path):
 
     fig, axes = plt.subplots(len(images), 3, figsize=(16, 13), facecolor="#eff4f6")
     ink = "#203746"
-    fig.suptitle("Porsche 911 Carrera 4S    /    Repair across unequal patches", fontsize=22, color=ink)
+    caption = "Repair across unequal patches"
+    if mode == "bounded":
+        limit = next(iter(results.values()))[mode]["limitMm"]
+        caption = f"Repair within {limit * 1000:g} μm"
+    fig.suptitle("Porsche 911 Carrera 4S    /    " + caption, fontsize=22, color=ink)
     for i, (name, (before, after, move)) in enumerate(images.items()):
         cam = Camera(direction="top", width=800, height=420)
         cam.fit(np.concatenate([s.poles.reshape(-1, 3) for s in before + after]))
-        for j, (key, patches) in enumerate((("source", before), ("auto", after))):
+        for j, (key, patches) in enumerate((("source", before), (mode, after))):
             tile = axes[i, j]
             tile.imshow(zebra_surfaces(patches, cam, stripes=64, axis=[1., .35, 0.], n=(81, 81)))
             r = results[name][key]
@@ -137,8 +148,11 @@ def _sheet(images, results, path):
             ax.axvline(x*u/8, color="white", ls=":", lw=.8)
             ax.axhline(y*v/8, color="white", ls=":", lw=.8)
         ax.set_axis_off()
-        ax.set_title(f"0 – {move.max()*1000:.1f} μm", color=ink)
-    for j, label in enumerate(("Input    /    C2", "Repaired    /    C3 auto", "Movement    /    per-panel scale")):
+        movement = f"0 – {move.max()*1000:.3g} μm"
+        if mode == "bounded":
+            movement += f"    /    Bound {results[name][mode]['movementBoundMm']*1000:.2f} μm"
+        ax.set_title(movement, color=ink)
+    for j, label in enumerate(("Input    /    C2", f"Repaired    /    C3 {mode}", "Movement    /    per-panel scale")):
         fig.text((j+.5)/3, .92, label, ha="center", color=ink, fontsize=16, weight="bold")
     fig.text(.5, .025, "Reopened STEP    /    Worst comb angle over 12 joins per panel    /    "
              "Dotted lines mark the cuts. Lighter means more movement at the same parameter.",
@@ -153,5 +167,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("glb")
     parser.add_argument("--out", default="porsche-repair")
+    parser.add_argument("--max-move", type=float, default=.01, help="movement budget in mm for the bounded edit")
     args = parser.parse_args()
-    benchmark(args.glb, args.out)
+    benchmark(args.glb, args.out, args.max_move)

@@ -1961,7 +1961,8 @@ def build_server():
         face indices [[a, b], [c, d]], a to c across u, a to b across v: every join at once). For
         'match-all' only, C3 requires polynomial patches with matching knots and degrees along each edge.
         C3 assumes equal parameter widths. For unequal patches set c3_widths to [[row widths], [column widths]]
-        or 'auto' to infer them from edge speeds. Check combKink and the A+ gate after editing. hold: which
+        or 'auto' to infer them from edge speeds. Optional max_move (mm) for C3 bounds movement, trying
+        degree elevation through quintic if needed. Check file.joinCheck and gate after editing. hold: which
         rows of the face's other sides stay: 'auto' (the continuity the file has there), 'none', 'G0' | 'G1'
         | 'G2', or 'u1=G1,v0=G0'. Returns ok (the edit held, the shell is as closed as before), edit
         (before, after: G0 mm, G1 degrees, G2 1/mm; moved: max and rms mm), file (valid, openEdges), gate

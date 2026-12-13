@@ -1104,7 +1104,7 @@ def main(argv=None):
     se.add_argument("--continuity", default="G1", help="G0, G1 or G2 (default G1). C3 for match-all on aligned polynomial grids")
     se.add_argument("--c3-widths", help="C3 match-all: positive parameter widths as JSON [[u rows], [v columns]], "
                                      "or auto to estimate widths from transverse speeds (default equal)")
-    se.add_argument("--max-move", type=float, help="fair: how far, mm, any point may move (required)")
+    se.add_argument("--max-move", type=float, help="maximum movement in mm (required for fair, optional for C3 match-all)")
     se.add_argument("--targets", help="move: a JSON file or text [{\"at\": [u, v] or [x, y, z], \"to\": [x, y, z]}]; "
                                       "[u, v] are 0..1 on the face")
     se.add_argument("--keep", help="move: JSON [[u, v], ...] points that must not move")

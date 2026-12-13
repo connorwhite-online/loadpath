@@ -163,6 +163,31 @@ def test_c3_recovers_unequal_quintic_chart_from_curved_seams():
     np.testing.assert_allclose(r["c3Widths"], [[12/20, 1], [1, 14/18]], atol=1e-11)
 
 
+def test_c3_bounds_the_entire_edit_from_the_unelevated_inputs():
+    a, b = _plane(-10, 0), _plane(0, 10)
+    p = b.poles.copy()
+    p[-1, :, 2] = .05
+    b = b.with_poles(p)
+    grid = [[a], [b]]
+    loose = E.match_all(grid, "C3", max_move=.01)
+    assert loose["elevations"] == 0 and loose["moved"]["max"] > .001
+    r = E.match_all(grid, "C3", max_move=.001)
+    assert r["ok"] and r["elevations"] == 2
+    assert r["moved"]["max"] <= r["moved"]["max_pole"] <= .001
+    for old, (s,) in zip((a, b), r["surfaces"]):
+        assert (old.udeg, old.vdeg) == (3, 3)
+        assert (s.udeg, s.vdeg) == (5, 3)  # no join across v
+        d = np.linalg.norm(s.grid(301, 21)[2] - old.grid(301, 21)[2], axis=2)
+        assert d.max() <= r["moved"]["max_pole"]
+    with np.testing.assert_raises_regex(ValueError, "cannot certify"):
+        E.match_all(grid, "C3", max_move=.001, max_poles=5)
+    for limit in (0, np.nan, np.inf, -.01):
+        with np.testing.assert_raises_regex(ValueError, "max_move"):
+            E.match_all(grid, "C3", max_move=limit)
+    with np.testing.assert_raises_regex(ValueError, "max_move"):
+        E.match_all(grid, "G2", max_move=.001)
+
+
 def test_match_all_reads_both_directions_on_a_reversed_rational_edge():
     a, b = _half_cylinder(-10, 0), _half_cylinder(0, 10)
     # Put the shared arc on v1/v0 and reverse its direction on b.

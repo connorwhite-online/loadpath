@@ -485,6 +485,19 @@ def _readback_error(s, face):
 
 # ---- the gate ---------------------------------------------------------------
 
+def _readback_pole_bound(new, back, fmap):
+    """Bound any further movement from STEP serialization in the same
+    polynomial basis. A changed basis would invalidate this comparison."""
+    bound = 0.
+    for i, s in new.items():
+        other, _ = to_surface(back.faces[fmap[i]], nurbs=True)
+        if (other is None or other.weights is not None or s.udeg != other.udeg or s.vdeg != other.vdeg
+                or not np.array_equal(s.uknots, other.uknots) or not np.array_equal(s.vknots, other.vknots)):
+            return None
+        bound = max(bound, float(np.linalg.norm(s.poles - other.poles, axis=2).max()))
+    return bound
+
+
 def _gate_summary(rep):
     return {"pass": rep["pass"], "class": rep["class"], "target": rep["target"], "fail": rep["counts"]["fail"],
             "graded": rep["counts"]["graded"], "creases": rep["counts"]["creases"], "openEdges": rep["counts"]["openEdges"]}
@@ -617,7 +630,7 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
     rows_by_edge = {r["edge"]: r for r in before["edges"]}
     new, res, meta, note = {}, None, {}, None
     if op == "match-all":
-        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths)
+        res, new, meta, note = _match_all(m, faces, continuity, tol, max_poles, c3_widths, max_move)
         touched = sorted(new)
     else:
         if face is None:
@@ -671,6 +684,13 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
         joins = _check_grid_joins(after, fmap, faces)
         rep["file"]["joinCheck"] = joins
         rep["ok"] = ok and joins["pass"]
+        if max_move is not None:
+            extra = _readback_pole_bound(new, back, fmap)
+            total = None if extra is None else res["moved"]["max_pole"] + extra
+            rep["file"]["movementBound"] = total
+            if total is None or total > max_move:
+                rep["ok"] = False
+                note = (note or "") + " Cannot certify max_move after STEP readback."
     if note:
         rep["note"] = note
     if before["pass"] and not after["pass"]:
@@ -784,7 +804,7 @@ def _edge_index(m, e):
     return None
 
 
-def _match_all(m, grid, continuity, tol, max_poles, c3_widths):
+def _match_all(m, grid, continuity, tol, max_poles, c3_widths, max_move):
     if not grid or not all(grid) or len({len(r) for r in grid}) != 1:
         raise ValueError("match-all: faces is a rectangular grid of face indices, e.g. [[3, 4], [7, 8]] (rows run "
                          "along u, columns along v)")
@@ -808,7 +828,8 @@ def _match_all(m, grid, continuity, tol, max_poles, c3_widths):
                                       f"directions agreeing across the grid); in this file the shared edge is "
                                       f"{sorted(got)}: the faces' parametrisations are turned against each other, "
                                       "and match-all does not re-orient them")
-    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles, c3_widths=c3_widths)
+    res = E.match_all([[surf[x] for x in r] for r in grid], continuity, tol=tol, max_poles=max_poles,
+                      c3_widths=c3_widths, max_move=max_move)
     new = {grid[a][b]: res["surfaces"][a][b] for a in range(ni) for b in range(nj)}
     return res, new, {"faces": flat, "grid": grid, "continuity": continuity}, (
         "match-all moves the poles of the shared corners of the grid, so a grid's outer edges can come off the "

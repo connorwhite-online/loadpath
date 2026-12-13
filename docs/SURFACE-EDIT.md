@@ -147,6 +147,23 @@ per axis handles all columns at once. The two projections commute, so a
 four-way corner keeps both sets of constraints. No knot insertion is needed.
 Check `moved.max` and inspect the outer boundaries, which can move too.
 
+To limit the displacement of the entire grid, add `--max-move 0.01`
+or pass `max_move=.01` in Python for 10 µm. The solver tries the
+original degrees first. If necessary it raises the degree one step at
+a time in joining directions, up to quintic and within `max_poles`.
+Each attempt starts from an exact representation of the input. An
+elevated patch has more poles available near the seam and retains the
+existing knot locations and continuity away from the edit.
+
+B-spline basis functions are nonnegative and sum to one. At any
+parameter the displacement is a weighted average of pole displacements,
+so `moved.max_pole` bounds its magnitude. This conservative test can
+refuse an edit even if the sampled maximum is small. The editor refuses
+to write if none of these projections meets the requested bound.
+On STEP readback `file.movementBound` includes any additional pole
+displacement from serialization. If the basis changes or the bound
+is lost the report has `ok=false`.
+
 The Python result includes `joinCheck`, an A+ check of the sewn interior
 edges. The file editor writes 17 significant digits for C3 to preserve
 the comb on translated panels. It checks each intended pair of faces
@@ -169,7 +186,7 @@ Each 11 × 11 cubic fit has eight spans per axis. Exact knot insertion
 splits those into strips of 2, 3 and 3 spans in u and 3, 3 and 2 in v.
 This exposes twelve C2 joins per panel without adding noise. The file
 editor reads that STEP, matches all nine faces and reopens the result.
-Both matching modes pass A+ on all four crops at 64 edge samples and
+All three matching modes pass A+ on all four crops at 64 edge samples and
 36 × 36 samples per face. Their movement differs substantially.
 
 | Widths | Peak movement (mm) | Peak normal component (mm) | Withheld RMS (mm) |
@@ -177,14 +194,19 @@ Both matching modes pass A+ on all four crops at 64 edge samples and
 | Original split | 0 | 0 | 0.222 |
 | Unit | 10.228 | 0.328 | 2.401 |
 | Auto | 0.125 | 0.111 | 0.227 |
+| Auto with a 0.010 mm limit | 0.00209 | 0.00186 | 0.222 |
 
 The first two columns use a 257 × 257 grid at corresponding parameters
 and the original unit normals. Much of the displacement with unit
 widths is tangential. The RMS compares corresponding 3D positions with
 the 3,200 withheld mesh samples across all four panel interiors. The
 auto edit reduced the worst join angle on the curvature comb from
-16.47° to below 0.0001°. The output contains twelve STEP files,
-`repair.png` and `repair.json`. Edit times include file I/O and checks.
+16.47° to below 0.0001°. With the 10 µm limit, the roof and rear
+glass needed degree four, the hood and windshield degree five. The
+largest control net bound on the reopened files was 8.994 µm. The
+output contains sixteen STEP files, `repair.png`, `bounded.png` and
+`repair.json`. Edit times include file I/O and checks. Use `--max-move`
+to change the budget of the bounded run.
 
 ## What it was checked against
 

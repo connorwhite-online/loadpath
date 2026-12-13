@@ -861,7 +861,35 @@ def _check_c3_orientation(old, new, index):
                          "Check parameter widths or use G2.")
 
 
-def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30, *, c3_widths=None):
+def _elevate_c3(grid, max_poles):
+    """Increase degree by one up to quintic in each joining direction.
+    Elevation preserves the geometry and the continuity at interior
+    knots. The next projection can then change a smaller neighbourhood."""
+    active = len(grid) > 1, len(grid[0]) > 1
+    changed = False
+    result = []
+    for row in grid:
+        out = []
+        for s in row:
+            degrees = [s.udeg, s.vdeg]
+            for i, axis in enumerate("uv"):
+                # Every distinct span adds one pole on degree elevation.
+                if (active[i] and degrees[i] < 5 and
+                        s.poles.shape[i] + len(s.breaks(axis)) - 1 <= max_poles):
+                    degrees[i] += 1
+            if tuple(degrees) == (s.udeg, s.vdeg):
+                out.append(s)
+            else:
+                g = s.geom.Copy()
+                g.IncreaseDegree(*degrees)
+                out.append(s._copy_ranges(S.Surface.from_geom(g)))
+                changed = True
+        result.append(out)
+    return result if changed else None
+
+
+def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=30, *,
+              c3_widths=None, max_move=None):
     """Make a regular grid of patches continuous across every interior edge
     at once. `grid[i][j]` is a Surface; patch (i, j)'s u = 1 edge is patch
     (i + 1, j)'s u = 0 edge, its v = 1 edge patch (i, j + 1)'s v = 0 edge
@@ -885,8 +913,11 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     The result reports c3Widths normalized to the widest strip per axis.
     Use only on aligned polynomial grids with common knots along each
     edge. The four pole rows each side of a join are projected together
-    onto equal derivatives through third order. This stronger condition
-    needs no refinement. It may move outer boundaries. The sewn edges
+    onto equal derivatives through third order. With max_move (C3 only),
+    bound the displacement everywhere by the largest pole displacement.
+    Retry on exactly elevated input patches up to degree five and max_poles.
+    Raise ValueError if the bound cannot be met. Outer boundaries can
+    move within that budget. The sewn edges
     are checked against the Class A+ continuity limits. A sampled reversal
     or collapse of a patch's tangent frame raises ValueError.
 
@@ -897,6 +928,9 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     t0 = time.perf_counter()
     tol = _tol(tol)
     level = 3 if continuity == "C3" else _level(continuity)
+    if max_move is not None:
+        if level != 3 or not np.isfinite(max_move) or max_move <= 0:
+            raise ValueError("match_all max_move needs C3 and a finite positive movement budget")
     if len(grid) == 0 or len(grid[0]) == 0 or len(grid) * len(grid[0]) == 1:
         raise ValueError("match_all needs at least two patches")
     ni, nj = len(grid), len(grid[0])
@@ -951,9 +985,21 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     before = measure(grid)
     cur = [list(r) for r in grid]
     refined = 0
+    elevations = 0
     while True:
         patches = [cur[i][j] for i in range(ni) for j in range(nj)]
         newP, info = solve(cur, patches)
+        if max_move is not None:
+            # The B-spline basis is nonnegative and sums to one. Compare
+            # to the original in the same basis, never to a previous edit.
+            bound = max(float(np.linalg.norm(P - s.poles, axis=2).max()) for s, P in zip(patches, newP))
+            if bound > max_move:
+                cur = _elevate_c3(cur, max_poles)
+                if cur is None:
+                    raise ValueError(f"C3 cannot certify max_move={max_move:g} mm. The last pole bound "
+                                     f"was {bound:.6g} mm. Check widths and the pole limit.")
+                elevations += 1
+                continue
         new = [p.with_poles(P) for p, P in zip(patches, newP)]
         if level == 3:
             for ij, k in index.items():
@@ -979,6 +1025,10 @@ def match_all(grid, continuity="G2", tol=None, max_poles=48, check=None, max_it=
     if level == 3:
         from . import classa
         gate = classa.check(S.sew(new, tol=tol["g0"]), target="A+", faces=False, samples=64)
+        res["moved"]["max_pole"] = max(m["max_pole"] for m in moved)
+        res["elevations"] = elevations
+        if max_move is not None:
+            res["maxMove"] = float(max_move)
         res["c3Widths"] = [h.tolist() for h in widths]
         res["joinCheck"] = gate
         res["ok"] = bool(res["ok"] and gate["pass"] and gate["counts"]["graded"] == len(pairs))
