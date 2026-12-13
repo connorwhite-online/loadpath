@@ -443,9 +443,9 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
         pt, a = _refine_axis(ctx, pt0, a0, idx=ctx.fit)
         sc, d_pi = _axis_stats(ctx, pt, a, fine=True)
         rms, cov = _summ(ctx, d_pi, _scale(d_pi))
-        if rms < MAX_MISMATCH * ctx.L:
-            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)),
-                       [ctx.mismatch(_rodrigues(ctx.S, pt, a, t), True) for t in ROT_ANGLES]))
+        turns = [d_pi] + [ctx.mismatch(_rodrigues(ctx.S, pt, a, t), True) for t in ROT_ANGLES[1:]]
+        if rms < MAX_MISMATCH * ctx.L and _turns_agree(ctx, turns):
+            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), turns))
 
     # ---- mirrors: (plane n, d, refined scale, mismatch, unrefined scale)
     cands = []
@@ -519,6 +519,36 @@ def _ln_stat_sd(ctx, fields, seed=0):
         k = rng.integers(0, len(parts), len(parts))
         out[r] = np.log(max(_scale(np.concatenate([a[j] for j in k])) for a in A))
     return float(x0), float(out.std(ddof=1))
+
+
+def _turns_agree(ctx, fields):
+    """True when the mismatch scale of the axis is the same at every rotation angle in `fields` (the
+    mismatch at ctx.S after each turn of ROT_ANGLES). A revolution with lumps has one scale whatever the
+    angle (the lumps at two azimuths are independent once the chord is longer than their correlation
+    length), so the fields' ln scales agree up to the sampling spread; a form that is only a revolution
+    in a rough sense (an elliptic or lobed section, twisted: no mirror, a 2-fold turn that matches
+    perfectly at pi) has a scale that depends on the angle. Each pair is tested one-sided (the larger ln
+    scale against the smaller, t quantile on the block count, Bonferroni over the pairs) with the block
+    bootstrap spread of the smaller one (under the null they share it), taking the two as independent
+    (conservative). This is the mirror test's footing for a lone axis: the number it has to match is not
+    random lines but the axis's own scale at the other turns."""
+    parts = _blocks(ctx.S, N_BLOCKS)
+    A = [[np.abs(f[i]) for i in parts] for f in fields]
+    x = np.log([_scale(f) for f in fields])
+    rng = np.random.default_rng(0)
+    boot = np.empty((N_BOOT, len(fields)))
+    for r in range(N_BOOT):
+        k = rng.integers(0, len(parts), len(parts))
+        boot[r] = [np.log(_scale(np.concatenate([a[j] for j in k]))) for a in A]
+    sd = boot.std(axis=0, ddof=1)
+    n_pairs = len(fields) * (len(fields) - 1) // 2
+    for i in range(len(fields)):
+        for j in range(len(fields)):
+            if x[i] > x[j]:
+                se = np.sqrt(2.0) * sd[j]
+                if stats.t.sf((x[i] - x[j]) / max(se, 1e-9), N_BLOCKS - 1) < ALPHA / n_pairs:
+                    return False
+    return True
 
 
 def _one_noise_level(ctx, passed):
