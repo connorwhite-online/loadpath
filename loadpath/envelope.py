@@ -487,13 +487,18 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
 
     def exact(c, ball=None):
         """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it.
-        `ball`: the ball's (F, lo) from `outer_envelope` when the caller has it."""
+        `ball`: `outer_envelope`'s own (F, lo), taken as it is (the old rule's skin, node for node)."""
         r = c["r"]
-        u = union(1)
+        u = union(1) if ball is None else None
+        if ball is not None:
+            F, lo = ball
+            p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share)
+            return F, lo, dict(c, euler=_euler(F), lostP99=p99, lostRms=rms, buried=buried, dropped=0.0,
+                               kept=bool(limit is None or p99 <= limit))
         if r == 0.0:
             F, lo = u[2].copy(), u[0].lo
         else:
-            F, lo = ball if ball is not None else outer_envelope(V, Fa, pitch, r * pitch)[:2]
+            F, lo = outer_envelope(V, Fa, pitch, r * pitch)[:2]
             if u is not None:
                 gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
                 F = np.minimum(F, _embed(u[2], u[0].lo, gg, float(np.abs(u[2]).max())))
@@ -580,7 +585,8 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
     kept = got is not None
     if got is None:
         # nothing keeps the source: the candidate that loses least, with the old rule's among them (the
-        # smallest ball that makes one skin of genus 0: `outer_envelope`'s own search), for the caller to refuse
+        # smallest ball that makes one skin of genus 0: `outer_envelope`'s own search and its field as it
+        # is, so a caller that fits the skin regardless gets the skin it got before), for the caller to refuse
         if probe is None:
             F0, l0, _, rep0 = outer_envelope(V, Fa, pitch)
             r0 = rep0["probe"] / pitch
