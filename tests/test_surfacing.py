@@ -317,6 +317,43 @@ def test_scattered_panel_peak_cap_checks_every_sample():
             S.fit_scattered_panel(P, .05, max_deviation=invalid)
 
 
+def test_scattered_refinements_hold_actual_error_and_preserve_the_parameter_plane():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    P = np.column_stack((x.ravel(), y.ravel(), .3*np.cos(x.ravel()/4)))
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    P = P @ frame + [100, -20, 300]
+    # Loose RMS accepts the minimum-jerk quadratic. A peak cap forces
+    # a finite weight even though the RMS constraint stays inactive.
+    assert not list(S.scattered_refinements(P, S.fit_scattered_panel(P, 1.)))
+    base = S.fit_scattered_panel(P, 1., max_deviation=.05)
+    poles = base.poles.copy()
+    trials = S.scattered_refinements(P, base)
+    first, second = next(trials), next(trials)
+    np.testing.assert_allclose(second.poles, (poles + first.poles)/2)
+    np.testing.assert_array_equal(base.poles, poles)
+    for s in (first, second):
+        np.testing.assert_array_equal(s.sample_uv, base.sample_uv)
+        xyz = classa._face_eval(S.face(s)).derivs(s.sample_uv, order=0)[0, 0]
+        delta = (xyz - P) @ frame.T
+        np.testing.assert_allclose(delta[:, :2], 0, atol=1e-10)
+        err = np.abs(delta[:, 2])
+        assert s.fit["maxDeviationLimit"] == .05 and s.fit["rmsTolerance"] == 1.
+        assert s.fit["rmsDeviation"] <= base.fit["rmsDeviation"]
+        assert s.fit["maxDeviation"] < base.fit["maxDeviation"]
+        np.testing.assert_allclose([err.max(), np.sqrt(np.mean(err**2))],
+                                   [s.fit["maxDeviation"], s.fit["rmsDeviation"]], atol=1e-10)
+    # Force multiple design matrix blocks and change length units.
+    scaled = S.fit_scattered_panel(1000*P, 1000., max_deviation=50.)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 30 * 100 * P.itemsize):
+        other = next(S.scattered_refinements(1000*P, scaled))
+    np.testing.assert_allclose(other.poles/1000, first.poles, atol=1e-7, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "order"):
+        next(S.scattered_refinements(P[::-1], base))
+
+
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
     from OCP.BRepCheck import BRepCheck_Analyzer
     from loadpath.step import read_step

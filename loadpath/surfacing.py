@@ -26,6 +26,8 @@ does:
   Porsche bodywork;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
+  `scattered_refinements` trades some fairness for lower peak error,
+  checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
   notched panel with a hole and the Porsche hood;
 - `fit_panel_grid`: a rectangular network of quintic patches sharing
@@ -1900,7 +1902,8 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     # Diagonalise both forms once. Their sum is positive definite even
     # with unsampled corners: only quadratics cost zero jerk, and the
     # samples determine all six quadratic coefficients. Balance units first.
-    E *= np.trace(A) / np.trace(E)
+    scale = np.trace(A) / np.trace(E)
+    E *= scale
     e, Q = eigh(E, A + E)
     e[:6] = 0
     a = 1 - e
@@ -1945,15 +1948,93 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     Y = y.min() + sy * _greville(nv, 5)
     heights = solve(t)
     if max_deviation is not None:
-        heights = _limit_peak(lambda w: solve(max(w, floor)), t, heights,
-                              lambda h: np.max(np.abs(evaluate(h) - z)), max_deviation)
+        # Keep the weight of the actual peak-limited fit for subsequent refinement.
+        t, heights = _limit_peak(lambda w: (max(w, floor), solve(max(w, floor))), t, (t, heights),
+                                 lambda pair: np.max(np.abs(evaluate(pair[1]) - z)), max_deviation)
     net = np.stack(np.broadcast_arrays(X[:, None], Y[None, :], heights.reshape(nu, nv)), -1)
     s = Surface(net @ axes + centre, 5, 5)
     s.sample_uv = np.column_stack([u, v])
+    # The optional outlier pass reuses this frame, even for equal principal
+    # lengths, and the dimensional penalty instead of the balanced one.
+    penalty = scale * t / (1 - t) if 1 - t > floor else None
+    s._scattered = centre, axes, X[0], Y[0], sx, sy, penalty
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     return _record_peak(s, max_deviation)
+
+
+def scattered_refinements(points, base):
+    """Yield lower-peak quintic fits in the frame of a fit_scattered_panel.
+
+    Supply the original points in the original order. A single reweighted
+    solve adds a squared residual weight to each observation (one IRLS
+    step toward a fourth-power loss), with unit extra weight at the RMS.
+    Halve the original jerk penalty to allow a closer fit. Try the whole
+    move, then halve it back towards the original until the improvement
+    is lost to roundoff. No candidate may increase the actual vertex RMS.
+
+    Trim and grade each candidate before accepting it. The stronger pull
+    towards isolated samples can introduce a ripple. Keep base if none
+    qualify, including when the original was already a quadratic.
+    """
+    if not hasattr(base, "_scattered"):
+        raise ValueError("base must come from fit_scattered_panel")
+    centre, axes, x0, y0, sx, sy, penalty = base._scattered
+    P = np.asarray(points, float)
+    uv = base.sample_uv
+    if P.shape != (len(uv), 3) or not np.isfinite(P).all():
+        raise ValueError("expected the original panel samples")
+    x, y, z = ((P - centre) @ axes.T).T
+    tol = np.sqrt(np.finfo(float).eps)
+    if not (np.allclose(x, x0 + sx * uv[:, 0], rtol=0, atol=tol*sx)
+            and np.allclose(y, y0 + sy * uv[:, 1], rtol=0, atol=tol*sy)):
+        raise ValueError("panel samples must match the original order")
+    rms, peak = base.fit["rmsDeviation"], base.fit["maxDeviation"]
+    if penalty is None or rms <= tol * sx:
+        return
+    nu, nv = base.poles.shape[:2]
+    n = nu * nv
+    h = ((base.poles - centre) @ axes[2]).ravel()
+    # Only the normal equations need a dense pole-by-pole array.
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (P.itemsize * n))
+
+    def rows():
+        for start in range(0, len(P), block):
+            sl = slice(start, start + block)
+            U = basis(nu, 5, False, uv[sl, 0])
+            V = basis(nv, 5, False, uv[sl, 1])
+            yield sl, (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+
+    A = (penalty / 2) * _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    b = np.zeros(n)
+    residual = np.empty_like(z)
+    for sl, R in rows():
+        residual[sl] = R @ h - z[sl]
+        w = 1 + (residual[sl] / rms)**2
+        A += R.T @ (w[:, None] * R)
+        b += R.T @ (w * z[sl])
+    if not np.isclose(np.sqrt(np.mean(residual**2)), rms, rtol=tol, atol=tol*sx):
+        raise ValueError("panel heights must match the original samples")
+    try:
+        move = np.linalg.solve(A, b) - h
+    except np.linalg.LinAlgError:
+        return
+    delta = np.empty_like(z)
+    for sl, R in rows():
+        delta[sl] = R @ move
+    if not np.isfinite(delta).all() or residual @ delta >= 0:
+        return
+    step = 1.
+    while step > tol:
+        d = np.abs(residual + step * delta)
+        high, error = float(d.max()), float(np.sqrt(np.mean(d*d)))
+        if high < peak * (1 - tol) and error <= rms:
+            candidate = Surface(base.poles + (step*move).reshape(nu, nv, 1) * axes[2], 5, 5)
+            candidate.sample_uv = uv.copy()
+            candidate.fit = dict(base.fit, maxDeviation=high, meanDeviation=float(d.mean()), rmsDeviation=error)
+            yield candidate
+        step *= .5
 
 
 def _panel_loops(uv, triangles):
