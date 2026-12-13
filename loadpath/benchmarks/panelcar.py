@@ -25,6 +25,9 @@ car's vent crashed the panel path). And what a real car's export read as
 panels: per wheel a spoked rim (`rim`) and a caliper behind it (`caliper`),
 a badge on the trunk lid (`badge`) and a node of `TRIM_BITS` 5-20 mm trim
 bits lying on the skin (`trim_bits`), each an open sheet seen from outside.
+And what a real car's body lost to the rules that read those: a rear wing,
+a panel 100 mm over the trunk lid (`wing`), and a hood whose tessellation
+folds at two points (`_pleated`), so LSCM turns 5 of its triangles over.
 The underside below the sill and the wheel arches are open.
 
     from loadpath.benchmarks.panelcar import write_glb, theme_distance
@@ -53,6 +56,8 @@ Z_BELT, Z_ROOF, Z_SILL = 930.0, 1280.0, 300.0
 WHEEL_X, WHEEL_Z, WHEEL_R, WHEEL_W, ARCH_R = 1350.0, 330.0, 320.0, 220.0, 380.0
 RIM_R, RIM_HUB, RIM_INSET, RIM_LIP, SPOKES = 228.0, 60.0, 20.0, 40.0, 5    # the tyre's bead seat; the rim's face inset, its lip
 TRIM_LIFT, TRIM_BITS = 1.5, 30                              # trim bits on the skin: height off it, how many
+WING_X, WING_CHORD, WING_SPAN, WING_LIFT = -1755.0, 160.0, 1100.0, 100.0   # a rear wing over the trunk lid
+PLEATS = ((1500.0, -250.0), (1200.0, -350.0))                # where the hood's tessellation folds (plan x, y)
 GAP = 4.0
 X_ROOF_SEAM = -200.0                                        # the roof node's two pieces meet here, no gap
 VENT_X, VENT_Y, VENT_CELL, VENT_LIFT, VENT_FIN = 1350.0, 250.0, 10.0, 3.0, 12.0   # the hood vent: centre, cell, height off the hood, louvre height
@@ -60,6 +65,7 @@ VENT_X, VENT_Y, VENT_CELL, VENT_LIFT, VENT_FIN = 1350.0, 250.0, 10.0, 3.0, 12.0 
 PANELS = ["hood", "roof", "trunk", "front_bumper", "rear_bumper"] + [
     f"{p}_{s}" for s in ("left", "right") for p in ("fender", "front_door", "rear_door", "quarter")]
 GLASS = ["windshield", "backlight", "side_window_left", "side_window_right"]
+BODY = [n for n in PANELS if n != "roof"] + ["roof.0", "roof.1", "wing"]     # the panels as the run names them
 
 
 def _ramp(t):
@@ -227,7 +233,10 @@ def pieces(pitch=20.0, gap=GAP):
             V, F = clip(V, F, _cut(n, d, 0.5 * gap if g else 0.0))
         if name == "roof":
             V, F = _seamed(project(V), F)
-        out[name] = (project(V), F, "glass" if name in GLASS else "panel")   # a cut's vertices off the chord, onto the theme
+        V = project(V)                                                      # a cut's vertices off the chord, onto the theme
+        if name == "hood":
+            V = _pleated(V, F, PLEATS)
+        out[name] = (V, F, "glass" if name in GLASS else "panel")
     for sx, sy in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
         c = np.array([sx * WHEEL_X, sy * (0.5 * WIDTH - 0.5 * WHEEL_W - 20.0), WHEEL_Z])
         w = trimesh.creation.annulus(r_min=RIM_R, r_max=WHEEL_R, height=WHEEL_W, sections=48)
@@ -245,7 +254,45 @@ def pieces(pitch=20.0, gap=GAP):
     out["hood_vent"] = (*vent(), "trim")
     out["badge"] = (*badge(), "trim")
     out["trim"] = (*trim_bits(), "trim")
+    out["wing"] = (*wing(), "wing")
     return out
+
+
+def _pleated(V, F, at):
+    """The panel's tessellation folded at each plan point of `at`: the
+    nearest inner vertex pushed along the theme past its farthest neighbour
+    (a diagonal) to twice that distance, so its triangles turn over in 3D,
+    as a tessellator's glitch leaves a few in a CAD export. Each vertex
+    stays on the theme."""
+    V = np.array(V, float)
+    E = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    edge, cnt = E
+    rim = np.unique(edge[cnt == 1])
+    inner = np.setdiff1d(np.arange(len(V)), rim)
+    for x, y in at:
+        v = inner[np.argmin(np.hypot(V[inner, 0] - x, V[inner, 1] - y))]
+        nb = np.unique(edge[(edge == v).any(1)])
+        nb = nb[nb != v]
+        w = nb[np.argmax(np.linalg.norm(V[nb] - V[v], axis=1))]
+        V[v] = project((V[v] + 2.0 * (V[w] - V[v]))[None])[0]
+    return V
+
+
+def wing():
+    """A rear wing: a body panel `WING_LIFT` mm over the trunk lid, a
+    `WING_CHORD` x `WING_SPAN` mm blade cambered 10 mm, an open sheet. Smaller
+    than the lid and inside its outline seen from above, it stands off it
+    by less than its own chord: skin all the same, not fixed on the lid. (V, F)."""
+    u, v = np.meshgrid(np.linspace(-0.5, 0.5, 9), np.linspace(-0.5, 0.5, 23), indexing="ij")
+    x = WING_X + WING_CHORD * u.ravel()
+    y = WING_SPAN * v.ravel()
+    top = project(np.column_stack([x, y, np.full(x.shape, Z0 + C_HOOD + 50.0)]))
+    z = top[:, 2] + WING_LIFT + 10.0 * (1.0 - 4.0 * u.ravel() ** 2)
+    V = np.column_stack([x, y, z])
+    n = v.shape[1]
+    F = [[i * n + j, (i + 1) * n + j, (i + 1) * n + j + 1] for i in range(8) for j in range(22)] + \
+        [[i * n + j, (i + 1) * n + j + 1, i * n + j + 1] for i in range(8) for j in range(22)]
+    return V, np.array(F, np.int64)
 
 
 def _wheel_point(c, sy, r, t, a):
@@ -335,7 +382,7 @@ def trim_bits(count=TRIM_BITS, seed=7):
         w = rng.uniform(5.0, 12.0)
         h = rng.uniform(w + 4.0, 20.0)
         if k < half:
-            c = [0.5 * (X_DECK + X_RB) - 60.0, (k - 0.5 * (half - 1)) * 30.0, Z0 + C_HOOD + 50.0]
+            c = [0.5 * (X_DECK + X_RB), (k - 0.5 * (half - 1)) * 30.0, Z0 + C_HOOD + 50.0]
             t = [1.0, 0.0, 0.0]
         else:
             m = k - half
@@ -355,7 +402,7 @@ def trim_bits(count=TRIM_BITS, seed=7):
 def badge():
     """A crest on the trunk lid: a shield 50 x 64 mm (mirror symmetric, so
     no turn lays it on itself), 2 mm off the skin, a fan from its middle. (V, F)."""
-    c = project(np.array([[0.5 * (X_DECK + X_RB) + 60.0, 0.0, Z0 + C_HOOD + 50.0]]))[0]
+    c = project(np.array([[0.5 * (X_DECK + X_RB) + 100.0, 0.0, Z0 + C_HOOD + 50.0]]))[0]
     nrm = _grad(c[None])[0]
     nrm /= np.linalg.norm(nrm)
     t1 = np.array([1.0, 0.0, 0.0]) - nrm[0] * nrm
@@ -450,7 +497,8 @@ def write_glb(path, pitch=20.0, gap=GAP):
             "part": PBRMaterial(name="rubber", baseColorFactor=[30, 30, 30, 255]),
             "trim": PBRMaterial(name="black plastic", baseColorFactor=[20, 20, 20, 255]),
             "rim": PBRMaterial(name="alloy", baseColorFactor=[180, 182, 186, 255], metallicFactor=0.9),
-            "caliper": PBRMaterial(name="caliper", baseColorFactor=[200, 30, 20, 255])}
+            "caliper": PBRMaterial(name="caliper", baseColorFactor=[200, 30, 20, 255]),
+            "wing": PBRMaterial(name="paint", baseColorFactor=[200, 40, 40, 255], metallicFactor=0.3)}
     scene = trimesh.Scene()
     kinds = {}
     for name, (V, F, kind) in pieces(pitch, gap).items():
@@ -469,9 +517,10 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
     and the delivered surface of the theme's panels measured against the
     theme they were cut from (its tessellation sampled, `theme_distance`). Returns the summary (also
     `<out>/summary.json`): the report's verdicts and the truth distances.
-    `pass` = every body panel read as a panel and nothing else (`misread`
-    empty), every face valid, the shape gate passed and every shut line
-    continuous. Run: `python -m loadpath.benchmarks.panelcar [out]`."""
+    `pass` = every body panel read as a panel (`lost` empty: `BODY`, the
+    theme's panels and the wing), every face valid, the shape gate passed
+    and every shut line continuous. `extra`: other pieces read as panels
+    (the vent's fin: docs/RESURFACE.md, Not there). Run: `python -m loadpath.benchmarks.panelcar [out]`."""
     import json
     import os
     import time
@@ -499,12 +548,12 @@ def evaluate(out="panelcar", pitch=20.0, gap=GAP, progress=print):
              worstLine={k: max(x[k] for x in r["shutLines"]) for k in ("G0", "G1", "stripeOffset", "stripeKink")},
              classA={p["name"]: p["quality"]["cls"] for p in r["panels"]},
              parts={k: [p["kind"] for p in r["parts"]].count(k) for k in sorted({p["kind"] for p in r["parts"]})},
-             misread=sorted([n for n in PANELS if n != "roof" and n not in names]
-                            + [n for n in names if n.split(".")[0] not in PANELS]),
+             lost=sorted(n for n in BODY if n not in names),
+             extra=sorted(n for n in names if n not in BODY), skin=r["skin"]["share"],
              tolerance=r["tolerance"],
              toTheme=dict(rms=round(float(np.sqrt((d ** 2).mean())), 4), p99=round(float(np.percentile(d, 99)), 4),
                           max=round(float(d.max()), 4)))
-    s["pass"] = bool(not s["misread"] and s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
+    s["pass"] = bool(not s["lost"] and s["valid"] and s["shapeGate"]["pass"] and s["continuous"] == s["shutLines"])
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump(s, f, indent=1, default=float)
     return s

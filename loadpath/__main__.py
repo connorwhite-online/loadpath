@@ -2777,13 +2777,18 @@ def _resurface_panels(args, out):
 
 def _panels_exit(rep):
     """(exit code, reason) of a panel-mode report: 1 when a panel's face is
-    not valid, 3 when the shape gate failed (a panel lost part of its
-    source); open shells are what panel mode writes, so free edges are not a
+    not valid, 3 when the body came out as parts (`skin`: panels.skin) or
+    the shape gate failed (a panel lost part of its source); open shells
+    are what panel mode writes, so free edges are not a
     failure. Stripe continuity and the Class-A grade are reported, not exit
     codes, as for a closed body."""
     bad = [r["name"] for r in rep.get("panels", []) if not r.get("valid")]
     if bad or not rep.get("valid"):
         return 1, f"not a valid face: {', '.join(bad) or 'the STEP'}"
+    sk = rep.get("skin")
+    if isinstance(sk, dict) and sk.get("pass") is False:
+        return 3, (f"the body came out as parts: panels hold {sk.get('share', 0):.0%} of the seen sheets' area, the largest "
+                   f"seen sheet ({sk.get('largest')}) is {sk.get('largestKind')}")
     gate = rep.get("shapeGate")
     if isinstance(gate, dict) and gate.get("pass") is False:
         lost = [r["name"] for r in rep.get("panels", []) if not r.get("shapeGate", {}).get("pass", True)]

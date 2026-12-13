@@ -15,7 +15,9 @@ lamps and mirrors left as parts of their own.
    ray that goes down, each piece an occluder), it is one sheet (no edge on
    three faces, no sheets meeting at a point, no two faces turned against
    each other: `sheet_defects`) and its chart lays it flat (LSCM runs and
-   turns no triangle over: `chart_or_why`). Seen but not one sheet (a
+   turns no triangle over: `chart_or_why`; where a tessellation's fold
+   turns a few over, the panel is charted again around them and they are
+   relaxed flat, `_unfold`, before it is given up). Seen but not one sheet (a
    vent's louvres on their plate) is "nonmanifold"; a sheet no chart lays
    flat is "unchartable"; a panel no surface fits is "unfitted": each a
    part, with its reason (`why`), so no one piece stops the run. Neither a
@@ -25,11 +27,13 @@ lamps and mirrors left as parts of their own.
    (`mounted`): one that turns onto itself by 1/n of a turn, n >= 3, about
    a principal axis within the shape gate is "turned" (a rim: `turned`);
    one inside the cylinder a turned piece sweeps (a closed tyre's too) is
-   "wheel" (a caliper behind the spokes); one lying over a larger seen
-   sheet (nearer its normal than its tangent plane, inside it, closer than
-   its own width) on most of its area is "attached" (a badge, a trim bit).
-   Parts are reported and passed
+   "wheel" (a caliper behind the spokes); one lying on a larger seen
+   sheet (nearer its normal than its tangent plane, inside it, no further
+   off it than the car's widest shut-line gap: `gap_width`) on most of its
+   area is "attached" (a badge, a trim bit). Parts are reported and passed
    through to a mesh file beside the STEP, never sealed into the body.
+   A run whose seen sheets are not mostly panels, or whose largest seen
+   sheet is not one, stops (`skin`): no rule drops a car's body silently.
 3. Shut lines (`shut_lines`). For every panel boundary vertex, the nearest
    point on another panel's boundary. A pair is a gap when the gap vector
    is square to both boundaries and lies in both tangent planes (each
@@ -298,31 +302,161 @@ def exposure(pieces, n=SAMPLES, k=DIRECTIONS, seed=0):
 def chart_or_why(p):
     """A panel's chart (`_chart`), or why it has none: LSCM failed, the
     chart is not finite, or it folds (a triangle turned over: one surface
-    over that chart would cover the panel twice). Returns (uv, None) or
+    over that chart would cover the panel twice) where charting it again
+    around the folded triangles (`_unfold`) does not lay them flat. A chart relaxed counts the
+    triangles it unfolded in `p.extra["relaxed"]` and marks the vertices it
+    placed rather than charted in `p.extra["made"]`. Returns (uv, None) or
     (None, why)."""
     try:
-        uv = _chart(p.V, p.F)
+        uv = _chart(p.V, p.F, relax=False)
     except (RuntimeError, ValueError, np.linalg.LinAlgError) as e:
         return None, f"no chart: {e}"
     if not np.isfinite(uv).all():
         return None, "no chart: LSCM left vertices unplaced"
-    turned = _turned(uv, p.F)
+    turned = _turned(uv, p.F, p.V)
     if turned:
-        return None, f"the chart folds: {turned} of {len(p.F)} triangles turned over or flat"
+        fixed = _unfold(p.V, p.F, uv)
+        if fixed is None:
+            return None, (f"the chart folds: {turned} of {len(p.F)} triangles turned over or flat, and relaxing them "
+                          "does not lay them flat")
+        p.extra["relaxed"] = turned
+        uv, p.extra["made"] = fixed
     return uv, None
 
 
-def _turned(uv, F):
-    """Triangles of F a chart turns over (the minority orientation) or flattens."""
+def _folded(uv, F, V=None):
+    """Per triangle of F, whether a chart turns it over (the minority
+    orientation) or flattens it. With V, a triangle with no area in 3D (to
+    float precision: a sliver a tessellator left) is not counted: no chart
+    can give it one."""
     e1, e2 = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
     a = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
-    return int(min((a > 0).sum(), (a < 0).sum()) + (a == 0).sum())
+    live = np.ones(len(F), bool)
+    if V is not None:
+        d1, d2 = V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]
+        a3 = np.linalg.norm(np.cross(d1, d2), axis=1)
+        L2 = np.maximum.reduce([(d1 * d1).sum(1), (d2 * d2).sum(1), ((d2 - d1) ** 2).sum(1)])
+        live = a3 > 64.0 * np.finfo(float).eps * L2
+    s = 1.0 if (a[live] > 0).sum() >= (a[live] < 0).sum() else -1.0
+    return live & (a * s <= 0)
+
+
+def _turned(uv, F, V=None):
+    """How many triangles of F a chart turns over or flattens (`_folded`)."""
+    return int(_folded(uv, F, V).sum())
+
+
+def _weights(F, n):
+    """Who each vertex averages when it is freed in a chart: its neighbours
+    inside the sheet, its two neighbours along the edge on the sheet's edge
+    (sparse rows); the adjacency; which vertices are on the edge."""
+    import scipy.sparse as sp
+    ids, u = _edges(F)
+    be = u[np.bincount(ids.ravel(), minlength=len(u)) == 1]
+    edge = np.zeros(n, bool)
+    edge[be.ravel()] = True
+    A = sp.csr_matrix((np.ones(2 * len(u)), (np.r_[u[:, 0], u[:, 1]], np.r_[u[:, 1], u[:, 0]])), shape=(n, n))
+    Bm = sp.csr_matrix((np.ones(2 * len(be)), (np.r_[be[:, 0], be[:, 1]], np.r_[be[:, 1], be[:, 0]])), shape=(n, n))
+    W = (sp.diags((~edge).astype(float)) @ A + sp.diags(edge.astype(float)) @ Bm).tocsr()
+    return W, A, edge
+
+
+def _free_mean(x, free, W):
+    """x with its `free` rows each the mean of its neighbours (`_weights`),
+    the rest held: one sparse solve. None if it has no answer."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    fi, fx = np.nonzero(free)[0], np.nonzero(~free)[0]
+    Wf = W[fi]
+    L = (sp.diags(np.asarray(Wf.sum(1)).ravel()) - Wf[:, fi]).tocsc()
+    try:
+        y = np.asarray(spsolve(L, np.asarray(Wf[:, fx] @ x[fx]))).reshape(len(fi), 2)
+    except (RuntimeError, ValueError):
+        return None
+    if not np.isfinite(y).all():
+        return None
+    x = np.array(x, float)
+    x[fi] = y
+    return x
+
+
+def _relax(V, F, uv):
+    """The chart with its few folded triangles laid flat, or None. The
+    folded triangles' inner vertices are freed and each put at the mean of
+    its neighbours, the rest held (Tutte's convex-combination map, which
+    cannot fold inside a convex hold); while a fold remains, the next ring
+    of inner vertices is freed. If one remains with every inner vertex
+    free, the same again with the folded triangles' vertices on the
+    panel's edge freed too, each at the mean of its two neighbours along
+    the edge. Returns (chart, the vertices it placed), or None if that
+    leaves a fold."""
+    F = np.asarray(F, np.int64)
+    n = len(uv)
+    bad = _folded(uv, F, V)
+    if not bad.any():
+        return uv, np.zeros(n, bool)
+    W, A, edge = _weights(F, n)
+    seed = np.zeros(n, bool)
+    seed[np.unique(F[bad])] = True
+    for free in (seed & ~edge, seed):
+        while free.any():
+            x = _free_mean(uv, free, W)
+            if x is None:
+                break
+            if not _folded(x, F, V).any():
+                return x, free
+            grow = free | ((A @ free.astype(float)) > 0) & ~edge
+            if (grow == free).all():
+                break
+            free = grow
+    return None
+
+
+def _unfold(V, F, uv):
+    """A chart of a sheet whose tessellation folds (a vertex pushed past its
+    neighbour turns its triangles over in 3D). LSCM gives the turned
+    triangles turned images, and their pull bends the whole chart: on the
+    panel car's hood two such vertices take its scale from 1.00 to
+    0.04-2.2 of the surface's. Charted again without the folded triangles
+    and the ring sharing a vertex with them (the largest piece left joined
+    through edges), the vertices left out put at the mean of their
+    neighbours, and any fold left relaxed (`_relax`). Returns (chart, the
+    vertices it placed rather than charted), or None. A placed vertex's
+    chart point is the mean of its neighbours', not where its own 3D point
+    lies, so it is no evidence of the surface: the fits leave it out."""
+    F = np.asarray(F, np.int64)
+    bad = _folded(uv, F, V)
+    if not bad.any():
+        return uv, np.zeros(len(V), bool)
+    ring = np.isin(F, np.unique(F[bad])).any(1)
+    parts = _components(np.arange(len(V), dtype=float)[:, None], F[~ring]) if (~ring).any() else []
+    if parts:
+        idx, sub = max(parts, key=lambda c: len(c[1]))
+        idx = idx[:, 0].astype(np.int64)
+        try:
+            inner = _chart(V[idx], sub, relax=False)
+        except (RuntimeError, ValueError, np.linalg.LinAlgError):
+            inner = None
+        if inner is not None and np.isfinite(inner).all() and not _turned(inner, sub, V[idx]):
+            x = np.array(uv, float)
+            x[idx] = inner
+            free = np.ones(len(V), bool)
+            free[idx] = False
+            W, _, _ = _weights(F, len(V))
+            x = _free_mean(x, free, W)
+            if x is not None:
+                if not _folded(x, F, V).any():
+                    return x, free
+                r = _relax(V, F, x)
+                return None if r is None else (r[0], free | r[1])
+    return _relax(V, F, uv)
 
 
 def demote(p, kind, why):
     p.kind = kind
     p.extra["why"] = why
     p.extra.pop("uv", None)
+    p.extra.pop("made", None)
 
 
 def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
@@ -370,6 +504,35 @@ def classify(pieces, n=SAMPLES, k=DIRECTIONS, tolerance=None):
     mounted(pieces, tolerance)
     depths(pieces)
     return pieces
+
+
+def skin(pieces):
+    """Whether the body came out as panels. A car's skin is most of what
+    is seen of it, and its largest seen sheet is skin: over the seen sheets
+    (open, not glass, seen over most of their area), the share of their
+    seen area (area x exposure) that is panels, and the largest one's kind.
+    `pass` when the share is most of it and the largest is a panel, so a
+    rule that takes the body for parts fails the run instead of passing
+    it silently; `lost`: the five largest seen sheets that are not
+    panels, with why."""
+    sheets = [p for p in pieces if not p.closed and not p.transparent and p.exposure >= 0.5]
+    if not sheets:
+        return {"share": 0.0, "largest": None, "largestKind": None, "lost": [], "pass": False}
+    seen = np.array([p.area * p.exposure for p in sheets])
+    on = np.array([p.kind == "panel" for p in sheets])
+    big = sheets[int(np.argmax(seen))]
+    share = float(seen[on].sum() / max(seen.sum(), 1e-300))
+    lost = sorted((k for k in range(len(sheets)) if not on[k]), key=lambda k: -seen[k])[:5]
+    return {"share": round(share, 3), "largest": big.name, "largestKind": big.kind,
+            "lost": [{"name": sheets[k].name, "kind": sheets[k].kind, "area": round(sheets[k].area, 1),
+                      "exposure": sheets[k].exposure, "why": sheets[k].extra.get("why")} for k in lost],
+            "pass": bool(share > 0.5 and big.kind == "panel")}
+
+
+def _skin_error(sk):
+    lost = "; ".join(f"{x['name']} ({x['kind']}, {x['area'] / 1e6:.2f} m2: {x['why']})" for x in sk["lost"])
+    return (f"panels: the body came out as parts: panels hold {sk['share']:.0%} of the seen sheets' seen area and the "
+            f"largest seen sheet, {sk['largest']}, is {sk['largestKind']}. Largest lost: {lost}")
 
 
 def depths(pieces):
@@ -478,23 +641,21 @@ def _host_boundary(F):
     return once[ids][:, [1, 2, 0]]                # edge k runs (k, k+1): opposite vertex k + 2
 
 
-def _over(pieces, cands):
-    """Per candidate, which of its samples lie over a larger seen sheet
+def _over(pieces, cands, bound):
+    """Per candidate, which of its samples lie on a larger seen sheet
     (a panel candidate, a seen part that is not one sheet, or glass): the
     nearest point on that sheet is inside it (not on its edge: a neighbour
-    across a gap or a seam is beside it, not under it), the way there is
-    nearer the sheet's normal than its tangent plane (`SQUARE`), and it is
-    closer than the candidate's own width (its middle principal extent:
-    a piece standing further off than it is wide is on a stalk, not lying
-    on it). Returns ({piece: bool per sample}, {piece: (host, distance) per sample})."""
+    across a gap or a seam is beside it, not under it, and a piece outside
+    the sheet's outline seen along its normal is not on it), the way there
+    is nearer the sheet's normal than its tangent plane (`SQUARE`), and it
+    is no further than `bound` mm (`gap_width`: two pieces nearer than the
+    car's own shut-line gaps are not two panels of its skin; one is on the
+    other). Returns ({piece: bool per sample}, {piece: (host, distance) per sample})."""
     import igl
     hosts = [h for h in pieces if h.transparent or (not h.closed and h.exposure >= 0.5)]
-    width, box, over, near = {}, {}, {}, {}
+    box, over, near = {}, {}, {}
     for p in cands:
-        _, g, Q, _ = _moments(p.V, p.F)
-        ext = np.sort(np.ptp((p.V - g) @ Q, axis=0))
-        width[p.name] = float(ext[1])
-        box[p.name] = (p.V.min(0) - ext[1], p.V.max(0) + ext[1])
+        box[p.name] = (p.V.min(0) - bound, p.V.max(0) + bound)
         X = p.extra["samples"]
         over[p.name] = np.zeros(len(X), bool)
         near[p.name] = [None] * len(X)
@@ -519,7 +680,7 @@ def _over(pieces, cands):
         on_edge = ((bc < 1e-6) & edge).any(1)
         cut = np.cumsum([len(p.extra["samples"]) for p in qs])[:-1]
         for p, ok, dp in zip(qs, np.split(square & ~on_edge, cut), np.split(d, cut)):
-            ok = ok & (dp < width[p.name])
+            ok = ok & (dp <= bound)
             over[p.name] |= ok
             for s in np.nonzero(ok)[0]:
                 if near[p.name][s] is None or dp[s] < near[p.name][s][1]:
@@ -535,10 +696,14 @@ def mounted(pieces, tolerance=None):
     - "wheel": most of its samples lie in the cylinder a turned piece
       (any kind: a closed tyre too) sweeps about its axis: a caliper
       seen through the spokes.
-    - "attached": most of its samples lie over a larger seen sheet
-      (`_over`): a badge, a trim bit, a cover plate.
-    `tolerance`: the gate's for `turned`; by default the one the panel
-    candidates' own noise sets (`subd.pick_tolerance`)."""
+    - "attached": most of its samples lie on a larger seen sheet, no
+      further off it than the car's widest shut-line gap (`_over`,
+      `gap_width` over the sheets left): a badge, a trim bit, a cover
+      plate. Skin a few cm or more over another piece (an upper body
+      panel over a lower one) is not on it.
+    `tolerance`: the gate's for `turned`, and the width under which an edge
+    pair is a seam, not a gap; by default the one the panel candidates' own
+    noise sets (`subd.pick_tolerance`)."""
     import trimesh
 
     from . import subd
@@ -558,19 +723,11 @@ def mounted(pieces, tolerance=None):
             t["radius"] = float(np.linalg.norm(R - np.outer(z, t["axis"]), axis=1).max())
             t["span"] = (float(z.min()), float(z.max()))
             turns[p.name] = t
-    over, near = _over(pieces, cands)
     for p in cands:
-        t, X = turns.get(p.name), p.extra["samples"]
-        on = float(over[p.name].mean()) > 0.5
-        if t is not None and not on:               # lying on a sheet (a round badge, a square cover) says more
-            demote(p, "turned", f"turns onto itself by 1/{t['order']} of a turn about an axis (p99 {t['p99']:.2f} mm): "
-                                "a turned part (a rim, a disc), not skin")
-            p.extra["turn"] = dict(order=t["order"], centre=[round(float(x), 2) for x in t["centre"]],
-                                   axis=[round(float(x), 4) for x in t["axis"]])
+        if p.name in turns:
             continue
+        X = p.extra["samples"]
         for name, w in turns.items():
-            if name == p.name:
-                continue
             R = X - w["centre"]
             z = R @ w["axis"]
             r = np.linalg.norm(R - np.outer(z, w["axis"]), axis=1)
@@ -579,13 +736,24 @@ def mounted(pieces, tolerance=None):
                 demote(p, "wheel", f"inside the cylinder {name} sweeps turning (r {w['radius']:.0f} mm) on "
                                    f"{share:.0%} of its area: a wheel's part, not skin")
                 break
-        if p.kind == "panel" and on:
+    rest = [p for p in cands if p.kind == "panel"]
+    bound = gap_width([p for p in rest if p.name not in turns], seam=tol)
+    over, near = _over(pieces, rest, bound) if bound > 0.0 else ({}, {})
+    for p in rest:
+        share = float(over[p.name].mean()) if p.name in over else 0.0
+        if share > 0.5:                     # lying on a sheet (a round badge, a square cover) says more than turning
             hits = [x for x in near[p.name] if x is not None]
             names = [h for h, _ in hits]
             host = max(set(names), key=names.count)
             d = float(np.median([dd for h, dd in hits if h == host]))
-            demote(p, "attached", f"lies {d:.1f} mm over {host} on {over[p.name].mean():.0%} of its area: fixed on the "
-                                  "skin, not skin")
+            demote(p, "attached", f"lies {d:.1f} mm on {host} on {share:.0%} of its area, within the car's widest "
+                                  f"shut-line gap ({bound:.1f} mm): fixed on the skin, not skin")
+        elif p.name in turns:
+            t = turns[p.name]
+            demote(p, "turned", f"turns onto itself by 1/{t['order']} of a turn about an axis (p99 {t['p99']:.2f} mm): "
+                                "a turned part (a rim, a disc), not skin")
+            p.extra["turn"] = dict(order=t["order"], centre=[round(float(x), 2) for x in t["centre"]],
+                                   axis=[round(float(x), 4) for x in t["axis"]])
     return pieces
 
 
@@ -631,6 +799,41 @@ def shut_lines(panels, seam=0.0):
     sheet, or a crease); and the pairs, {(i, j): width} (median, mm). The
     widest-jump cut is read over the gaps alone. See the module docstring
     for the rule."""
+    B, allw = _gap_candidates(panels, seam)
+    cut = _natural_break(allw)
+    pairs = {}
+    for i, loops in enumerate(B):
+        for L in loops:
+            far = (L["w"] > cut) & ~L["seam"]
+            L["q"] = np.where(far, -1, L["q"])
+            for j in np.unique(L["q"][L["q"] >= 0]):
+                pairs.setdefault(tuple(sorted((i, int(j)))), []).append(L["w"][L["q"] == j])
+    pairs = {k: np.concatenate(v) for k, v in pairs.items()}
+    for (i, j), w in list(pairs.items()):
+        if len(w) < 2:                  # sheets that meet at a point: no line
+            del pairs[(i, j)]
+            for k, other in ((i, j), (j, i)):
+                for L in B[k]:
+                    L["q"] = np.where(L["q"] == other, -1, L["q"])
+    widths = {k: float(np.median(v)) for k, v in pairs.items()}
+    return B, widths
+
+
+def gap_width(panels, seam=0.0):
+    """The widest shut-line gap between `panels`, mm: the top of the narrow
+    class of the gap widths at their boundary vertices (`_gap_candidates`,
+    `_natural_break`), each vertex one count, so the long lines between
+    the body's panels outweigh a few small pieces' edges. 0 when there is
+    no gap."""
+    _, w = _gap_candidates(panels, seam)
+    if not len(w):
+        return 0.0
+    return float(w[w <= _natural_break(w)].max(initial=0.0))
+
+
+def _gap_candidates(panels, seam=0.0):
+    """Every panel boundary vertex's neighbour across a gap (square to both
+    edges and in both tangent planes) or a seam: (B, the gaps' widths)."""
     from scipy.spatial import cKDTree
     B = [_boundary(p) for p in panels]
     seg_a, seg_b, seg_t, seg_na, seg_nb, owner = [], [], [], [], [], []
@@ -642,7 +845,7 @@ def shut_lines(panels, seam=0.0):
             seg_nb.append(np.roll(L["n"], -1, 0))
             owner.append(np.full(len(L["x"]), j))
     if not seg_a:
-        return B, {}
+        return B, np.empty(0)
     A, Bb, NA, NB, own = (np.vstack(seg_a), np.vstack(seg_b), np.vstack(seg_na), np.vstack(seg_nb),
                           np.concatenate(owner))
     seg_t = _unit(Bb - A)
@@ -675,31 +878,16 @@ def shut_lines(panels, seam=0.0):
             cand = (ok & square & tangent) | on
             L.update(q=np.where(cand, own[sid], -1), foot=foot, w=np.where(cand, w, np.inf), seam=on)
             cand_w.append(w[cand & ~on])
-    allw = np.concatenate(cand_w) if cand_w else np.empty(0)
-    cut = _natural_break(allw)
-    pairs = {}
-    for i, loops in enumerate(B):
-        for L in loops:
-            far = (L["w"] > cut) & ~L["seam"]
-            L["q"] = np.where(far, -1, L["q"])
-            for j in np.unique(L["q"][L["q"] >= 0]):
-                pairs.setdefault(tuple(sorted((i, int(j)))), []).append(L["w"][L["q"] == j])
-    pairs = {k: np.concatenate(v) for k, v in pairs.items()}
-    for (i, j), w in list(pairs.items()):
-        if len(w) < 2:                  # sheets that meet at a point: no line
-            del pairs[(i, j)]
-            for k, other in ((i, j), (j, i)):
-                for L in B[k]:
-                    L["q"] = np.where(L["q"] == other, -1, L["q"])
-    widths = {k: float(np.median(v)) for k, v in pairs.items()}
-    return B, widths
+    return B, (np.concatenate(cand_w) if cand_w else np.empty(0))
 
 
 # ---- fitting ----------------------------------------------------------------------
 
-def _chart(V, F):
+def _chart(V, F, relax=True, made=False):
     """A conformal chart (libigl LSCM) of a panel, turned to its principal
-    axes and scaled to mm (its area equals the panel's)."""
+    axes and scaled to mm (its area equals the panel's); with `relax`, the
+    few triangles it folds laid flat where `_unfold` can. With `made`,
+    (chart, the vertices `_unfold` placed rather than charted)."""
     import igl
     loops = igl.boundary_loop_all(np.asarray(F, np.int64))
     L = np.asarray(max(loops, key=len), np.int64)
@@ -715,7 +903,13 @@ def _chart(V, F):
     a2 = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
     uv = (uv - uv.mean(0)) * np.sqrt(a3 / max(a2, 1e-300))
     _, _, W = np.linalg.svd(uv - uv.mean(0), full_matrices=False)
-    return uv @ W.T
+    uv = uv @ W.T
+    placed = np.zeros(len(V), bool)
+    if relax and np.isfinite(uv).all() and _turned(uv, F, V):
+        fixed = _unfold(V, F, uv)
+        if fixed is not None:
+            uv, placed = fixed
+    return (uv, placed) if made else uv
 
 
 class _Fit:
@@ -1015,7 +1209,8 @@ def _patch_chart(V, F, own):
     own triangles, first), kept to the triangles joined to the
     panel's own through shared edges (a neighbour's triangle that touches
     the rest at a corner only would pinch the chart); rows of V outside it
-    get NaN."""
+    get NaN. Returns (chart, the vertices placed rather than charted:
+    `_unfold`)."""
     import igl
     import trimesh
     from scipy.sparse import coo_matrix
@@ -1040,19 +1235,24 @@ def _patch_chart(V, F, own):
     remap = -np.ones(len(V), np.int64)
     remap[used] = np.arange(len(used))
     uv = np.full((len(V), 2), np.nan)
-    uv[used] = _chart(V[used], remap[Fm])
-    return uv
+    placed = np.zeros(len(V), bool)
+    uv[used], placed[used] = _chart(V[used], remap[Fm], made=True)
+    return uv, placed
 
 
-def _band_fit(p, uv, Yuv, Y, tol, span, span_min):
-    """A panel's B-spline through its own vertices and its neighbours'
-    points across the gaps (`Y` at chart places `Yuv`), on a box a span
-    past all of them; the span made finer (to `span_min`) where the
-    panel's own vertices ask for it on this box."""
+def _band_fit(p, uv, Yuv, Y, tol, span, span_min, keep=None):
+    """A panel's B-spline through its own vertices (those in `keep`: not
+    placed by `_unfold`) and its neighbours' points across the gaps (`Y`
+    at chart places `Yuv`), on a box a span past all of them; the span
+    made finer (to `span_min`) where the panel's own vertices ask for it
+    on this box."""
+    box = (np.vstack([uv, Yuv]).min(0) - span, np.vstack([uv, Yuv]).max(0) + span) if len(Y) else \
+        (uv.min(0) - span, uv.max(0) + span)
+    keep = np.ones(len(uv), bool) if keep is None else keep
+    uv, V = uv[keep], p.V[keep]
     U = np.vstack([uv, Yuv]) if len(Y) else uv
-    X = np.vstack([p.V, Y]) if len(Y) else p.V
+    X = np.vstack([V, Y]) if len(Y) else V
     own = np.r_[np.ones(len(uv), bool), np.zeros(len(Y), bool)]
-    box = (U.min(0) - span, U.max(0) + span)
     return _fit(U, X, own, tol, box, span, span_min)
 
 
@@ -1063,7 +1263,9 @@ def _alone_span(p, tol):
     uv = p.extra["uv"]
     ext = np.ptp(uv, axis=0)
     span0 = float(min(ext.max() / 4.0, max(ext.min() / 2.0, 4 * edge)))
-    _, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0, edge)
+    k = ~p.extra.get("made", np.zeros(len(uv), bool))
+    _, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span0, uv.max(0) + span0), span0,
+                   edge)
     return float(info["span"]), edge
 
 
@@ -1074,14 +1276,16 @@ def _carry(panels, B, members, tol, span, span_min):
     `span_min` if needed). Returns a group dict, or None."""
     V, F, off, nown, alias = _merge(panels, B, members, eps=tol)
     try:
-        uv = _patch_chart(V, F, nown)
+        uv, placed = _patch_chart(V, F, nown)
         for r, m in alias.items():          # a seam's vertex made one with its twin: its chart point too
-            uv[r] = uv[m]
+            uv[r], placed[r] = uv[m], placed[m]
     except (RuntimeError, ValueError):         # igl::lscm on a mesh it cannot chart
         return None
-    if not np.isfinite(uv).all() or _turned(uv, F[:nown]):
+    if not np.isfinite(uv).all() or _turned(uv, F[:nown], V):
         return None
-    f, info = _fit(uv, V, np.ones(len(V), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, span_min)
+    k = ~placed                                # a vertex `_unfold` placed is no evidence of the surface
+    f, info = _fit(uv[k], V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span, uv.max(0) + span), span,
+                   span_min)
     if info["rms"] > tol:
         return None
     info.pop("lam", None)
@@ -1148,7 +1352,9 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
             if g is None:
                 p = panels[members[0]]
                 uv = p.extra["uv"]
-                f, info = _fit(uv, p.V, np.ones(len(uv), bool), tol, (uv.min(0) - span, uv.max(0) + span), span, smin)
+                k = ~p.extra.get("made", np.zeros(len(uv), bool))
+                f, info = _fit(uv[k], p.V[k], np.ones(int(k.sum()), bool), tol, (uv.min(0) - span, uv.max(0) + span),
+                               span, smin)
                 info.pop("lam", None)
                 g = dict(members=[members[0]], fit=f, info=info, chart={members[0]: uv})
             groups.append(dict(g, span=span, smin=smin))
@@ -1166,19 +1372,19 @@ def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
         if not ids:                     # its neighbours are across seams only: a crease is not carried across
             continue
         try:
-            uvp = _patch_chart(Vp, Fp, len(panels[i].F))
+            uvp, placed = _patch_chart(Vp, Fp, len(panels[i].F))
         except (RuntimeError, ValueError):
             continue
         n = len(panels[i].V)
-        if not np.isfinite(uvp[:n]).all() or _turned(uvp, panels[i].F):
+        if not np.isfinite(uvp[:n]).all() or _turned(uvp, panels[i].F, panels[i].V):
             continue
         Y, Yuv = [], []
         for j in sorted(ids):
-            ok = np.isfinite(uvp[rows[j]]).all(1)
+            ok = np.isfinite(uvp[rows[j]]).all(1) & ~placed[rows[j]]
             Y.append(panels[j].V[ids[j][ok]])
             Yuv.append(uvp[rows[j]][ok])
         Y, Yuv = np.vstack(Y), np.vstack(Yuv)
-        f, info = _band_fit(panels[i], uvp[:n], Yuv, Y, tol, span, smin)
+        f, info = _band_fit(panels[i], uvp[:n], Yuv, Y, tol, span, smin, keep=~placed[:n])
         info.pop("lam", None)
         g.update(fit=f, info=dict(info, band=len(Y)), chart={i: uvp[:n]})
     for k, g in enumerate(groups):
@@ -1547,6 +1753,9 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         kinds = sorted({p.kind for p in pieces})
         raise ValueError(f"panels: no open panel seen from outside among {len(pieces)} pieces ({', '.join(kinds)}); a fused "
                          "closed body has no panels to trim: resurface it without --panels")
+    sk = skin(pieces)
+    if not sk["pass"]:
+        raise ValueError(_skin_error(sk))
     body = trimesh.util.concatenate([p.mesh() for p in panels])
     floor = subd.pick_tolerance(noise=subd.noise(body))[0]
     tol = float(tolerance) if tolerance else floor
@@ -1585,7 +1794,8 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         if why:
             bad[i] = why
         faces.append(face)
-        rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i]))
+        rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i],
+                         **({"relaxed": p.extra["relaxed"]} if p.extra.get("relaxed") else {})))
     stage("trim", t)
     size_mm = float(np.linalg.norm(np.ptp(body.vertices, axis=0)))
 
@@ -1686,7 +1896,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                quality={"pass": bool(gate["pass"] and all(r["quality"]["passed"] for r in rows) and all(x["continuous"] for x in lines)),
                         "shutLines": len(lines), "continuous": sum(x["continuous"] for x in lines),
                         "panelsClassA": sum(r["quality"]["passed"] for r in rows)},
-               step=None, zebra=None, partsFile=None)
+               step=None, zebra=None, partsFile=None, skin=skin(pieces))
     rep["surface"] = surface
     rep["surfacePanel"] = face_ids             # each tessellation triangle's panel (index into `panels`)
     rep["shape"] = faces
