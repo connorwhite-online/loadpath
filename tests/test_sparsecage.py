@@ -97,6 +97,54 @@ def test_form_error_takes_the_lumps_out():
     assert abs(est - 0.04) < 0.004
 
 
+def test_scoring_grid_follows_new_controls_and_respects_creases_and_face_order():
+    box = sc._Box([[0, 0.3, 1], [0, 1], [0, 1]])
+    V = box.ijk.astype(float)
+    moved = V.copy()
+    moved[moved[:, 0] == 1, 0] = 1.4
+    base = sc._score_grid(subd.Hierarchy(subd.Cage(V, box.Q), sc.LEVEL_S))
+    for Q, sharp, reuse in ((box.Q, None, True), (box.Q, box.loop_sharp(0, [1]), False),
+                            (box.Q[::-1], None, False)):
+        H = subd.Hierarchy(subd.Cage(moved, Q, sharp=sharp), sc.LEVEL_S)
+        grid = sc._score_grid(H, base)
+        assert (grid is base) == reuse
+        fresh = subd.Hierarchy(H.cage, grid[0].level)
+        expected = fresh.M @ moved
+        points = grid[0].M @ moved
+        assert np.array_equal(points, expected)
+        assert np.array_equal(subd._limit_normals(grid[0], points), subd._limit_normals(fresh, expected))
+        face = np.zeros(len(points), int)
+        face[fresh.G.reshape(len(Q), -1)] = np.arange(len(Q))[:, None]
+        assert np.array_equal(grid[1], face)
+
+
+def test_cage_projections_match_all_triangles_on_flats_slivers_and_clipped_rings():
+    from loadpath import brep, closestjit
+    if not closestjit.available():
+        return
+    rng = np.random.default_rng(72)
+    # More overlapping triangles than the projection cache holds.
+    tri = rng.uniform(-3, 3, (35, 3, 3))
+    tri[0] = [[-5, -5, 0], [5, -5, 0], [0, 5, 0]]
+    tri[16] = [[-4, 0, 1], [4, 0, 1], [0, 0.002, 1]]
+    cell = 0.5
+    grid = closestjit.Grid(tri, cell, brep._reps(tri, cell / 2))
+    P = np.vstack([rng.uniform(-8, 8, (256, 3)), [0, 0.001, 1], [0, 0, 0]])
+    cand = np.tile(np.arange(len(tri)), (len(P), 1))
+    expected, ids = closestjit.closest_k(P, tri, cand)
+    for radius in (1, int(grid.dims.max()) + 1):
+        q, picked, done = grid.closest(P, max_ring=radius)
+        assert done.any() and (not done.all() if radius == 1 else done.all())
+        assert np.array_equal(picked[done], ids[done])
+        assert np.array_equal(q[done], expected[done])
+    # On a tie the first cell reached wins, even if its triangle number is higher.
+    wall = np.array([[0., 0, 0], [0., 2, 0], [0., 0, 2]])
+    tri = np.stack([wall + [4, 0, 0], wall])
+    grid = closestjit.Grid(tri, 1., brep._reps(tri, 0.5))
+    q, picked, done = grid.closest(np.array([[2., 0.5, 0.25]]))
+    assert done[0] and picked[0] == 1 and np.array_equal(q[0], [0., 0.5, 0.25])
+
+
 def test_mouse_sparse_symmetric_nearer_truth():
     mesh, info = g.generate("mouse", "typical", 0, 1.0)
     cage = sc.sparse_cage(mesh, info["lumps"], symmetry=_syms(info))
@@ -186,6 +234,63 @@ def test_span_ripple_is_the_splines_own_and_sets_ten_spans_round_a_circle():
         assert (sc.span_ripple(th) < np.radians(KINK_DEG)) == (n == 10)
     lim = sc.span_turn_limit()
     assert 2 * np.pi / 10 < lim < 2 * np.pi / 9
+
+
+def test_torn_layout_retry_preserves_handles_and_respects_face_budget():
+    from unittest.mock import patch
+
+    # A 74-sided extraction tear is already too large to repair.
+    # Splitting the same quads would only make a 148-sided tear.
+    i = np.arange(74)
+    v = np.c_[np.cos(i * 2*np.pi / 74), np.sin(i * 2*np.pi / 74), np.zeros(74)]
+    vertices = np.vstack([v, v + [0, 0, 1]])
+    j = np.roll(i, -1)
+    side = np.c_[i, j, j+74, i+74]
+    source = trimesh.creation.torus(20., 6., major_sections=74, minor_sections=4)
+    with patch.object(subd, "_split_quads", side_effect=AssertionError("tear doubles")):
+        try:
+            subd._cage_from_quads(source, vertices, side)
+        except subd.CageHole as exc:
+            assert exc.sides == 74
+        else:
+            raise AssertionError("an open cylinder cannot be a cage")
+
+    # The first closed replacement has lost the handle. The next
+    # density at the budget keeps it.
+    cube = subd.Cage(trimesh.creation.box().vertices, np.array([
+        [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]))
+    rings = np.arange(74*4).reshape(74, 4)
+    a, b = rings, np.roll(rings, -1, axis=0)
+    quads = np.stack([a, b, np.roll(b, -1, axis=1), np.roll(a, -1, axis=1)], axis=2)
+    torus = subd.Cage(source.vertices, quads.reshape(-1, 4))
+
+    # An unbroken layout can still invent or lose a handle.
+    assert sc._layout_rank(cube, (0, 1), 0.2) < sc._layout_rank(torus, (0, 1), 0.1)
+    assert sc._layout_rank(torus, (1, 1), 0.2) < sc._layout_rank(cube, (1, 1), 0.1)
+    assert sc._layout_rank(torus, (1, 1), 0.1) < sc._layout_rank(torus, (1, 1), 0.2)
+
+    def lay(n):
+        if n == 24:
+            raise subd.CageHole(74)
+        return (torus if n >= 296 else cube), None
+
+    def pinched(n):
+        if n < 296:
+            # Duplicating a face puts three quads on each of its edges.
+            return subd.Cage(cube.V, np.vstack([cube.Q, cube.Q[0]])), None
+        return torus, None
+
+    assert sc._recover_layout(source, pinched, 74, 296, {}, None)[0] is torus
+    report = {}
+    cage, _, asked = sc._recover_layout(source, lay, 24, 296, report, None)
+    assert cage is torus and asked == 296
+    assert [r["requested"] for r in report["layoutRetries"]] == [24, 96]
+    try:
+        sc._recover_layout(source, lay, 24, 128, {}, None)
+    except sc.LayoutRejected as exc:
+        assert "handle" in str(exc)
+    else:
+        raise AssertionError("a closed cage with a filled hole is not a recovery")
 
 
 def test_falls_back_and_says_so():
@@ -356,6 +461,53 @@ def test_a_split_adds_no_star_point_and_keeps_the_mirror():
     c2, mir2 = sc._split(c, mir, p, n)
     assert len(c2.Q) == 4 * len(c.Q) and (c2.valence != 4).sum() == (c.valence != 4).sum()
     assert np.abs(c2.V[mir2] - c2.V * [1, -1, 1]).max() < 1e-9 and (mir2[mir2] == np.arange(len(mir2))).all()
+
+def _cut_box(pitch=1.0, depth=3.0):
+    """A crisp form whose edges end on it: a 100 x 60 x 30 box rounded by 8 mm, each long top edge cut by a
+    flat 3 mm deep. A cut has two sharp 45 degree edges (one on the side at z = 6.07, one on the top at
+    |y| = 21.07) that run 84 mm and end on the rounded corners. Returns the mesh and the four edges."""
+    from loadpath.benchmarks.generated import _march
+
+    lo = np.array([-54.0, -34.0, -19.0]) + np.array([0.123, 0.217, 0.331]) * pitch       # no grid node on a face
+    X, Y, Z = np.meshgrid(*[np.arange(lo[i], -lo[i] + 2 * pitch, pitch) for i in range(3)], indexing="ij")
+    q = np.stack([np.abs(X) - 42.0, np.abs(Y) - 22.0, np.abs(Z) - 7.0], -1)
+    box = np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - 8.0
+    d = (22.0 + 7.0) / np.sqrt(2.0) + 8.0 - depth
+    m = _march(np.maximum(box, (np.abs(Y) + Z) / np.sqrt(2.0) - d), lo, pitch)
+    x = np.linspace(-40.0, 40.0, 81)
+    lines = [np.stack([x, np.full(81, sy * yy), np.full(81, zz)], 1)
+             for sy in (-1, 1) for yy, zz in ((30.0, d * np.sqrt(2.0) - 30.0), (d * np.sqrt(2.0) - 15.0, 15.0))]
+    return m, lines
+
+
+def test_an_edge_that_ends_on_the_form_is_a_crease_that_ends_at_a_lattice_vertex():
+    from scipy.spatial import cKDTree
+
+    m, lines = _cut_box()
+    syms = [dict(kind="mirror", point=(0, 0, 0), normal=n) for n in ((1, 0, 0), (0, 1, 0))]
+    got = {}
+    for kind in ("crease", "ridge"):
+        got[kind] = sc.sparse_cage(m, 0.1, symmetry=syms, lines=[dict(points=P, closed=False, kind=kind) for P in lines],
+                                   max_quads=200)
+    cage, rep = got["crease"], got["crease"].report
+    # the faces' maps are laid for the lines' sake, and every line has a loop on it
+    assert rep["route"] == "box" and rep["charts"] == "crease lines to carry", rep.get("charts")
+    assert rep["carried"] == [0, 1, 2, 3] and rep["unaligned"] == [], (rep["carried"], rep["unaligned"])
+    # creases along the lines only, each ending inside a face at a vertex (a dart), none met by another
+    sh = cage.sharpness
+    assert cage.crease.sum() >= 4 and (sh == 1).sum() >= 4 and not (sh > 2).any(), (int(cage.crease.sum()), np.bincount(sh))
+    on = np.unique(cage.sharp)
+    off = cKDTree(np.concatenate(lines)).query(cage.V[on])[0]
+    assert off.max() < 2.0 * float(np.median(m.edges_unique_length)), off.max()         # on the edge, to the mesh's own edges
+    assert np.abs(cage.V[on, 0]).max() < 40.0 + 1e-6                                   # and never past its end
+    # as symmetric as the cage's points
+    pairs = {tuple(sorted(e)) for e in cage.sharp.tolist()}
+    for pl in cage.mirrors:
+        assert {tuple(sorted(e)) for e in pl["index"][cage.sharp].tolist()} == pairs
+    # the same search with the lines taken smooth misses the form by more
+    assert got["ridge"].report.get("charts") is None and not got["ridge"].crease.any()
+    assert rep["formError"] < got["ridge"].report["formError"], (rep["formError"], got["ridge"].report["formError"])
+
 
 if __name__ == "__main__":
     import time

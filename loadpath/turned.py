@@ -7,20 +7,54 @@ rational quadrants. Only a single smooth profile with two poles qualifies.
 import numpy as np
 
 
+def _section_loop(vertices, faces, distance):
+    """Intersect an oriented triangle shell with a plane. Each cut edge
+    identifies one node by its negative and positive vertex IDs. Walking
+    the directed segments avoids welding neighbouring hits by proximity
+    (a cut passing close to a vertex can have arbitrarily short segments).
+    A second cycle or an open chain disqualifies the entire profile.
+    Checked against trimesh plane sections of a tilted icosphere."""
+    positive = distance >= 0
+    a, b, c = (positive[faces[:, k]] for k in range(3))
+    cut = faces[(a != b) | (a != c)]
+    if not len(cut):
+        raise ValueError("expected one closed section")
+    side = positive[cut]
+    following = np.roll(cut, -1, axis=1)
+    start = ~side & positive[following]
+    end = side & ~positive[following]
+    # Adjacent triangles traverse their shared edge in opposite directions.
+    n = len(vertices)
+    src = cut[start] * n + following[start]
+    dst = following[end] * n + cut[end]
+    links = dict(zip(src.tolist(), dst.tolist()))
+    current = first = int(src[0])
+    order = []
+    while current in links:
+        order.append(current)
+        current = links.pop(current)
+    if current != first or len(order) != len(cut):
+        raise ValueError("expected one closed section")
+    i, j = np.divmod(np.asarray(order), n)
+    fraction = distance[j] / (distance[j] - distance[i])
+    p = vertices[j] + fraction[:, None] * (vertices[i] - vertices[j])
+    # A plane through a vertex can visit that position on multiple edges.
+    return p[np.any(p != np.roll(p, 1, axis=0), axis=1)]
+
+
 def _sections(surface, origin, axis):
     """Meridians in (radius, height). Keep both halves and their exact
     intersections with the axis. A torus or second shell is ineligible."""
     from .brep import _frame
 
     x, y = _frame(axis)
+    v = np.asarray(surface.vertices) - origin
+    f = np.asarray(surface.faces, dtype=np.int64)
     # Sample between symmetry planes to avoid coincident triangle edges.
     for angle in (np.arange(8) + 0.5) * np.pi / 8:
         ray = np.cos(angle) * x + np.sin(angle) * y
-        section = surface.section(plane_origin=origin, plane_normal=np.cross(axis, ray))
-        paths = section.discrete if section is not None else []
-        if len(paths) != 1 or not section.is_closed:
-            raise ValueError("expected one closed section")
-        p = (paths[0][:-1] - origin) @ np.stack([ray, axis], axis=1)
+        loop = _section_loop(v, f, v @ np.cross(axis, ray))
+        p = loop @ np.stack([ray, axis], axis=1)
         sides = p[:, 0] >= 0
         hits = np.flatnonzero(sides != np.roll(sides, -1))
         if len(hits) != 2:

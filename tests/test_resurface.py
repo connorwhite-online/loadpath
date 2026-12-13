@@ -91,6 +91,11 @@ def test_shape_gate_leaves_out_what_the_seal_buried_and_counts_what_it_bridged()
     share = cabin.area / src.area
     assert abs(buried - share) < 0.02, (buried, share)
     assert R.shape_gate(skin, X, 0.05, 0.1, buried)["pass"]
+    # Body selection can retain a noncontiguous subset of the exposed points.
+    points, left_out, distances = R._sample_distances(src, skin, probe=2.0, n=20000)
+    own = points[:, 0] > 0
+    assert left_out == buried and np.array_equal(points, X)
+    assert R._distance_gate(distances[own], 0.05, 0.1, buried) == R.shape_gate(skin, X[own], 0.05, 0.1, buried)
     # unsealed, the cabin is the source's surface: the skin does not carry it
     assert not R.shape_gate(skin, R.source_samples(src, n=20000)[0], 0.05, 0.1)["pass"]
     # a part under the skin within the probe's reach (a limb whose gap to the body the ball bridged) is not
@@ -149,11 +154,11 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
     source = fairfit.limit_mesh(subd.Hierarchy(_cube_cage(10.0), 3))
     asked = []
 
-    def cages(converged):
+    def cages(converged, handles=None):
         def stub(mesh, tol, route="auto", fallback=None, **kw):
             asked.append(route)
             c = _cube_cage(10.0 if route == "quad_cage" else 8.0)
-            c.report = (dict(route="quad_cage", fallback=fallback, converged=True, formError=0.0) if route == "quad_cage"
+            c.report = (dict(route="quad_cage", fallback=fallback, converged=True, formError=0.0, handles=handles) if route == "quad_cage"
                         else dict(route="box", converged=converged, formError=2.0, stopped="no failing span has room"))
             return c
         return stub
@@ -168,6 +173,12 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
         assert [(x["route"], x["kept"], x["shapeGate"]["pass"]) for x in r["cage"]["routes"]] == \
             [("box", False, False), ("quad_cage", True, True)], r["cage"]["routes"]
         assert r["shapeGate"]["pass"] and r["quads"] == 6
+        # A lower distance on the alternate cannot excuse a spurious opening.
+        asked.clear()
+        sparsecage.sparse_cage = cages(converged=False, handles=False)
+        r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
+        assert asked == ["auto", "quad_cage"] and r["cage"]["route"] == "box"
+        assert not r["cage"]["routes"][1]["handles"] and not r["shapeGate"]["pass"]
         # a box search that met the form is not second-guessed: its result's verdict is reported as it is
         asked.clear()
         sparsecage.sparse_cage = cages(converged=True)
@@ -226,9 +237,13 @@ def test_written_step_decides_the_grade_and_both_distances():
     import tempfile
     import trimesh
 
+    from unittest.mock import patch
+    from loadpath import step
+
     mesh = trimesh.creation.box([20.] * 3)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, patch.object(step, "read_step", wraps=step.read_step) as read:
         fit = _box_file(tmp, mesh)
+        assert read.call_count == 1
         moved = _box_file(tmp, mesh, shift=3.)
     assert fit["inspection"]["basis"] == "step" and fit["inspection"]["triangles"] >= 12
     assert fit["valid"] and fit["freeEdges"] == 0 and fit["faces"] == 6

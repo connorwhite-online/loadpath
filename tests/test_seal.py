@@ -99,6 +99,19 @@ def test_a_figure_of_closed_shells_keeps_its_arms_and_petals():
     assert np.percentile(_off(old, X2), 99) > 10.0 * rep["lostP99"]
 
 
+def test_coarse_union_preserves_the_full_mask_without_measuring_distances():
+    from loadpath.envelope import _Grid, _samples, _union
+
+    m = mug()
+    pitch = 3.0
+    points = _samples(m.vertices, m.faces, pitch / 3)
+    grid = _Grid(points, pitch, points.min(0) - 0.37 * pitch, 3)
+    full, field = _union(m.vertices, m.faces, grid)
+    coarse, skipped = _union(m.vertices, m.faces, grid, field=False)
+    assert field is not None and skipped is None
+    assert full.any() and np.array_equal(coarse, full)
+
+
 def test_a_mug_keeps_its_handle():
     m = mug()
     pitch = 1.0
@@ -120,6 +133,19 @@ def test_the_seal_does_not_depend_on_vertex_or_face_order():
     Fa, la, _, ra = seal(a.vertices, a.faces, pitch=2.0, limit=R.shape_limit() * 0.1)
     Fb, lb, _, rb = seal(b.vertices, b.faces, pitch=2.0, limit=R.shape_limit() * 0.1)
     assert np.array_equal(Fa, Fb) and np.array_equal(la, lb) and ra == rb
+
+
+def test_open_sheet_reuses_the_same_ball_for_exact_projection():
+    from unittest.mock import patch
+    from loadpath import envelope
+
+    shell = trimesh.creation.icosphere(subdivisions=2, radius=8.0)
+    v, f = shell.vertices, shell.faces[1:]
+    expected, origin, _, _ = envelope.outer_envelope(v, f, pitch=1., probe=3.)
+    with patch.object(envelope, "_ball", wraps=envelope._ball) as roll:
+        field, lo, _, rep = seal(v, f, pitch=1., probe=3.)
+    assert roll.call_count == 1 and rep["closedParts"] == 0
+    assert np.array_equal(lo, origin) and np.array_equal(field, expected)
 
 
 def test_open_sheets_still_take_the_smallest_ball_that_closes_them():

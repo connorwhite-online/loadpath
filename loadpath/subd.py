@@ -49,6 +49,10 @@ SEW = 1e-4           # mm: sewing tolerance; shared edges are identical, so this
 
 # ------------------------------------------------------------------ cage
 
+class CageTopologyError(ValueError):
+    """The extracted faces cannot form a closed, oriented quad cage."""
+
+
 class Cage:
     """A closed, consistently oriented all-quad mesh: V (n, 3), Q (m, 4).
     `sharp`: (k, 2) vertex pairs, the cage edges that are creases (the
@@ -75,8 +79,8 @@ class Cage:
         cnt = np.diff(np.r_[np.flatnonzero(head), len(ks)])
         E = np.stack([u // nv, u % nv], 1)
         if (cnt != 2).any():
-            raise ValueError(f"cage is not closed and manifold: {int((cnt != 2).sum())} edges with "
-                             f"{sorted(set(cnt.tolist()) - {2})} faces")
+            raise CageTopologyError(f"cage is not closed and manifold: {int((cnt != 2).sum())} edges with "
+                                    f"{sorted(set(cnt.tolist()) - {2})} faces")
         self.E = E
         self.QE = inv.reshape(m, 4)
         n = len(self.V)
@@ -84,7 +88,7 @@ class Cage:
         # each directed half-edge once (orientation consistent)
         d = np.sort(a * n + b)
         if (d[1:] == d[:-1]).any():
-            raise ValueError("cage faces are not consistently oriented")
+            raise CageTopologyError("cage faces are not consistently oriented")
         self.crease = np.zeros(len(E), bool)
         if sharp is not None and len(sharp):
             sh = np.asarray(sharp, np.int64).reshape(-1, 2)
@@ -477,7 +481,7 @@ def _quads(mesh, faces, crease):
         # an even resampling of it; the fit is to `mesh` itself.
         v, f = _instant_quads(_even(mesh, 0.25 * float(np.sqrt(mesh.area / max(int(faces), 1)))), kw)
     if not len(f):
-        raise ValueError("Instant Meshes extracted no faces")
+        raise CageTopologyError("Instant Meshes extracted no faces")
     return v, f
 
 
@@ -585,7 +589,10 @@ def _cage_from_quads(mesh, v, f):
         f = f[:, ::-1]
     try:
         v, f = _close_holes(v, f)
-    except ValueError:
+    except CageHole as exc:
+        if exc.sides * 2 > MAX_HOLE_SIDES:
+            # A split doubles the boundary. It can fix parity, never size.
+            raise
         # a hole with an odd number of sides cannot be tiled by quads on its
         # own corners (every quad tiling has an even boundary); split every
         # quad in four, which doubles every side, and close it then. The
@@ -725,6 +732,17 @@ def _hole_loops(f):
     return loops
 
 
+MAX_HOLE_SIDES = 64
+
+
+class CageHole(CageTopologyError):
+    """An open extraction boundary too large or odd to repair locally."""
+
+    def __init__(self, sides):
+        self.sides = sides
+        super().__init__(f"quad cage has a hole of {sides} sides")
+
+
 def _close_holes(v, f, leave=None):
     """Instant Meshes can leave a small hole where its extraction gives up;
     a hole with an even number of sides closes with quads round a new
@@ -736,8 +754,8 @@ def _close_holes(v, f, leave=None):
         if leave is not None and leave(loop):
             continue
         L = len(loop)
-        if L % 2 or L > 64:
-            raise ValueError(f"quad cage has a hole of {L} sides")
+        if L % 2 or L > MAX_HOLE_SIDES:
+            raise CageHole(L)
         if L == 4:
             new_f.append(loop)
             continue
@@ -805,7 +823,7 @@ def _dissolve_doublets(v, f):
         w = int(bad[0])
         fs = np.nonzero((f == w).any(1))[0]
         if len(fs) != 2:
-            raise ValueError("quad cage has a folded doublet")
+            raise CageTopologyError("quad cage has a folded doublet")
         q1, q2 = f[fs[0]], f[fs[1]]
         k1 = int(np.nonzero(q1 == w)[0][0])
         r1 = np.roll(q1, -k1)                     # (w, a, x, b)
@@ -1176,6 +1194,22 @@ def topology(mesh, cage, holes, min_hole, bound=None):
     return out
 
 
+def _quadric_scatter(points):
+    """Local height residuals for equal-size neighbourhoods. Project
+    onto the six columns with a batched thin SVD, using the same rank
+    cutoff as lstsq(rcond=None). Checked against individual solves on
+    scans, flats and rank-deficient rings."""
+    p = points - points.mean(axis=1, keepdims=True)
+    _, _, vt = np.linalg.svd(p, full_matrices=False)
+    x, y, z = np.moveaxis(p @ vt.swapaxes(1, 2), 2, 0)
+    design = np.stack([x * x, x * y, y * y, x, y, np.ones_like(x)], axis=2)
+    u, s, _ = np.linalg.svd(design, full_matrices=False)
+    rank = s > s[:, :1] * (np.finfo(s.dtype).eps * max(design.shape[1:]))
+    coeff = np.einsum("ijk,ij->ik", u, z)
+    residual = z - np.einsum("ijk,ik->ij", u, coeff * rank)
+    return np.sqrt(np.sum(residual ** 2, axis=1) / max(z.shape[1] - 6, 1))
+
+
 def noise(mesh, n=20000, rings=2):
     """The scatter the mesh carries at its own sampling scale, mm: the
     median RMS distance of vertices' neighbourhoods (`rings` edges out
@@ -1186,26 +1220,32 @@ def noise(mesh, n=20000, rings=2):
 
     m = trimesh.Trimesh(np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64), process=False)
     m.merge_vertices()
-    V = m.vertices
+    V = np.asarray(m.vertices)
     nb = m.vertex_neighbors
     rng = np.random.default_rng(0)
     idx = rng.choice(len(V), min(n, len(V)), replace=False)
-    r = []
+    r, groups = [], {}
+
+    def flush():
+        for indices in groups.values():
+            r.append(_quadric_scatter(V[indices]))
+        groups.clear()
+
+    count = 0
     for i in idx:
         ring = {int(i)}
         front = {int(i)}
         for _ in range(rings):
             front = {w for u in front for w in nb[u]} - ring
             ring |= front
-        if len(ring) < 8:
-            continue
-        P = V[list(ring)] - V[list(ring)].mean(axis=0)
-        _, _, vt = np.linalg.svd(P, full_matrices=False)
-        x, y, z = P @ vt[0], P @ vt[1], P @ vt[2]
-        A = np.stack([x * x, x * y, y * y, x, y, np.ones_like(x)], 1)
-        c, *_ = np.linalg.lstsq(A, z, rcond=None)
-        r.append(np.sqrt(np.mean((z - A @ c) ** 2) * len(z) / max(len(z) - 6, 1)))
-    return float(np.median(r)) if r else 0.0
+        if len(ring) >= 8:
+            groups.setdefault(len(ring), []).append(list(ring))
+            count += len(ring)
+            if count >= 65536:         # bound temporary design matrices even on large fans
+                flush()
+                count = 0
+    flush()
+    return float(np.median(np.concatenate(r))) if r else 0.0
 
 
 REMESH_STEP = 0.25  # the even remesh under a creased lay: a quarter of the cage's faces (as `_even`)

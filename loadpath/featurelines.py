@@ -47,7 +47,8 @@ quadratic along the line) and intersected; the corner line is smoothed along
 itself over rho.
 
 Checked against loadpath.benchmarks.generated (remote, bottle, mouse x three
-levels x two seeds): table in the commit message.
+levels x two seeds): table in the commit message. Indexed endpoint joins
+checked against exhaustive search on fragmented lines with ties and loops.
 """
 from dataclasses import dataclass
 import os
@@ -81,6 +82,84 @@ def melt_apex_bias(theta, s):
     return float(sqrt(2.0 / np.pi) * np.tan(theta / 2.0) * s)
 
 
+# ------------------------------------------------------------------ edge or blend
+
+def span_miss(radius, theta, span, crease=False):
+    """How far a cubic spline with knots every `span` mm stands off a line's
+    profile at worst, mm: two straight sides turning `theta` (rad) through a
+    circular fillet of `radius`, the spline fitted by least squares with a
+    knot on the line (where a layout that takes the line lays its loop).
+    `crease`: the knot on the line is a crease (the spline is only
+    continuous there). In the bisector frame, the spans measured along the
+    sides and the miss square to them, read within two spans of the line
+    (exact from the B-spline basis; the frame is the docstring's above, and
+    like it holds for turns short of 180 degrees). A smooth spline misses a
+    sharp edge of 90 degrees by 0.080 span and a fillet of half a span's
+    radius by 0.008; a creased one misses the sharp edge by nothing and
+    fillets of a quarter span and more as the smooth one does."""
+    from scipy.interpolate import BSpline
+    theta = float(np.clip(theta, 1e-6, np.pi - 1e-3))
+    c, t = np.cos(theta / 2.0), np.tan(theta / 2.0)
+    R, wx = max(float(radius), 0.0), float(span) * c
+    spans, per = 6, 48
+    kn = np.arange(-spans, spans + 1) * wx
+    if crease:
+        kn = np.sort(np.r_[kn, 0.0, 0.0])
+    kn = np.r_[[kn[0]] * 3, kn, [kn[-1]] * 3]
+    x = np.linspace(kn[0], kn[-1], 2 * spans * per + 1)
+    y = -t * np.abs(x)
+    if R > 0:
+        y = np.where(np.abs(x) < R * np.sin(theta / 2.0), np.sqrt(np.maximum(R * R - x * x, 0.0)) - R / c, y)
+    B = BSpline.design_matrix(x, kn, 3).toarray()
+    r = (B @ np.linalg.lstsq(B, y, rcond=None)[0] - y) * c
+    return float(np.abs(r[np.abs(x) <= 2.0 * wx]).max())
+
+
+def edge_kind(radius, angle, tolerance, span):
+    """"crease" or "ridge": whether a found line of area-equivalent `radius`
+    (mm) and turn `angle` (degrees) is an edge of the surface or a blend in
+    it, for a surface laid to `tolerance` (mm) by a layout whose shortest
+    span is `span` (mm; sparsecage.shortest_span).
+
+    The decision is which reading stands nearer the MESH, since that is
+    what the deviation and the shape gate measure and what the mesh shows
+    (melt and sampling only round an edge, so the measured radius is an
+    upper bound of the meant one, and the profile with that radius is the
+    mesh's own):
+      smooth  the best a smooth layout can do is its shortest span across
+              the line with a loop on it: span_miss(radius, theta, span);
+      creased the same spans with the loop a crease:
+              span_miss(..., crease=True).
+    A line is an edge when the smooth reading cannot be laid to tolerance
+    (its miss is over `tolerance`) and the creased one stands nearer.
+    Otherwise it stays a blend: the layout can carry the mesh's own profile,
+    and no assumption about what was meant is needed.
+
+    What follows, without a constant set for it. A melted mesh: a sharp edge
+    blurred by s reads a radius c(theta) s (2.16 s at 90 degrees: 1.7 mm at
+    the bench's typical melt of 0.8), three quarters of the 2.1 mm span its
+    0.5 mm mesh allows, and the smooth spline carries that profile to 0.03
+    mm for a tolerance of 0.12 to 0.5: every bench line stays a blend, which
+    is the measured rule this replaces (found lines taken sharp there:
+    mouse 0.33 against 0.13 mm to truth). The lumps enter through the
+    tolerance (sigma / sqrt(images), floored). A crisp mesh: an edge reads
+    the radius its sampling leaves, about c h / 2 for edges of h, a quarter
+    of the shortest span 4 h, where the smooth miss is 0.02 to 0.08 span
+    (0.15 to 0.5 mm at h = 1.65 for a tolerance of 0.1) and the crease's
+    is less: an edge. Measured (2026-12-13, pitch 0.5, seeds 0 and 1): the
+    twelve bench meshes 0 edges of 205 lines, the nearest a rough remote's
+    true sharp top edge at 0.64 of the tolerance; a generated truck body
+    (410k faces, 1.65 mm edges, mirror mismatch 0.07 mm) 92 edges of 141.
+    Assumed: the line's profile is a circular fillet between flats (a
+    curved side adds its own miss to both readings alike); a line the
+    layout lays no loop on is missed by more, whichever its kind."""
+    th = np.radians(float(angle))
+    smooth = span_miss(radius, th, span)
+    if smooth <= float(tolerance):
+        return "ridge"
+    return "crease" if span_miss(radius, th, span, crease=True) < smooth else "ridge"
+
+
 # ------------------------------------------------------------------ curvature
 
 def _thin(V, d):
@@ -103,10 +182,6 @@ def _curvature(V, VN, tree, Q, rho):
     """Largest-|k| principal curvature (positive convex) and its cross
     direction at points Q, from Gaussian-weighted quadrics over rho."""
     n = len(Q)
-    dist, idx = tree.query(Q, k=300, distance_upper_bound=rho, workers=1)
-    # the columns past the fullest neighbourhood hold only padding (weight 0): leave them out
-    cols = max(int(np.isfinite(dist).sum(axis=1).max()), 1)
-    dist, idx = dist[:, :cols], idx[:, :cols]
     kmax = np.zeros(n)
     e1 = np.zeros((n, 3))
     N = np.zeros((n, 3))
@@ -115,7 +190,11 @@ def _curvature(V, VN, tree, Q, rho):
     VNp = np.vstack([VN, np.zeros((1, 3))])
     for s0 in range(0, n, 3000):
         sl = slice(s0, min(n, s0 + 3000))
-        ii, dd = idx[sl], dist[sl]
+        # Keep neighbour storage bounded by one fit batch. Columns past
+        # the fullest neighbourhood in this batch carry only zero weight.
+        dd, ii = tree.query(Q[sl], k=300, distance_upper_bound=rho, workers=1)
+        cols = max(int(np.isfinite(dd).sum(axis=1).max()), 1)
+        dd, ii = dd[:, :cols], ii[:, :cols]
         ok = np.isfinite(dd)
         w = np.where(ok, np.exp(-0.5 * (np.where(ok, dd, 0) / sig) ** 2), 0.0)
         ii = np.where(ok, ii, len(V))
@@ -239,10 +318,13 @@ def _chains(P, E1, d):
         T = T + T.T
         nc, lab = connected_components(T, directed=False)
         used = np.zeros(len(X), bool)
-        for c in range(nc):
-            mem = np.flatnonzero(lab == c)
-            if len(mem) < 6:
-                continue
+        # Keep the same member order as flatnonzero without scanning
+        # every crest point again for every disconnected fragment.
+        order = np.argsort(lab, kind="stable")
+        counts = np.bincount(lab, minlength=nc)
+        ends = np.cumsum(counts)
+        for c in np.flatnonzero(counts >= 6):
+            mem = order[ends[c] - counts[c]:ends[c]]
             sub = T[mem][:, mem]
             d0 = dijkstra(sub, indices=0, directed=False)
             a = int(np.argmax(np.where(np.isfinite(d0), d0, -1)))
@@ -265,50 +347,76 @@ def _join(chains, P, E1, d, reach):
     """Join open chains whose end points lie within `reach` of each other and
     continue each other's direction (a gap in the crest where the lumps flatten
     it); a chain whose two ends meet is closed. Returns [(index array, closed)]."""
-    chains = [(np.asarray(i), c) for i, c in chains]
+    from heapq import heappop, heappush
+    from scipy.spatial import cKDTree
+
+    # A join only removes endpoints. Their positions never change, so one
+    # spatial index suffices. The merged chain occupies the earlier slot,
+    # preserving the exhaustive scan's tie order (a, b, wa, wb).
+    live = {i: (np.asarray(idx), closed) for i, (idx, closed) in enumerate(chains)}
+    ends = {}
+    points = []
+    for i, (idx, closed) in live.items():
+        if not closed:
+            ends[i] = (len(points), len(points) + 1)
+            points.extend((idx[0], idx[-1]))
+    if not points:
+        return list(live.values())
+    tree = cKDTree(P[points])
+    owner = {p: (i, w) for i, pair in ends.items() for w, p in enumerate(pair)}
+    version = [0] * len(live)
+    queue = []
+
     def end_dir(idx, which):
         v = P[idx[0]] - P[idx[min(3, len(idx) - 1)]] if which == 0 else P[idx[-1]] - P[idx[max(-4, -len(idx))]]
         return v / max(np.linalg.norm(v), 1e-12)
-    changed = True
-    while changed:
-        changed = False
-        best = None
-        for a in range(len(chains)):
-            if chains[a][1]:
-                continue
-            for b in range(a, len(chains)):
-                if chains[b][1]:
+
+    def offer(i, initial=False):
+        for p in ends[i]:
+            # The box is a broad phase only. Use the original Euclidean
+            # norm for both the reach test and the priority.
+            for q in tree.query_ball_point(P[points[p]], reach, p=np.inf):
+                if q not in owner or p == q:
                     continue
-                for wa in (0, 1):
-                    for wb in (0, 1):
-                        if a == b and wa == wb:
-                            continue
-                        pa = P[chains[a][0][0 if wa == 0 else -1]]
-                        pb = P[chains[b][0][0 if wb == 0 else -1]]
-                        g = pb - pa
-                        L = np.linalg.norm(g)
-                        if L > reach or (a == b and len(chains[a][0]) < 8):
-                            continue
-                        ga = g / max(L, 1e-9)
-                        ia_, ib_ = chains[a][0][0 if wa == 0 else -1], chains[b][0][0 if wb == 0 else -1]
-                        if L > 0.5 * d and max(abs(g @ E1[ia_]), abs(g @ E1[ib_])) > 0.5 * L:
-                            continue                      # the gap runs across the line: another line, not this one's continuation
-                        if L > 0.5 * d and (end_dir(chains[a][0], wa) @ ga < 0.3 or end_dir(chains[b][0], wb) @ -ga < 0.3):
-                            continue
-                        if best is None or L < best[0]:
-                            best = (L, a, b, wa, wb)
-        if best is None:
-            break
-        _, a, b, wa, wb = best
-        ia = chains[a][0] if wa == 1 else chains[a][0][::-1]
+                j = owner[q][0]
+                if i == j and p > q:
+                    continue
+                if initial and i > j:
+                    continue
+                (a, wa), (b, wb) = sorted((owner[p], owner[q]))
+                ia, ib = live[a][0], live[b][0]
+                u, v = points[ends[a][wa]], points[ends[b][wb]]
+                g = P[v] - P[u]
+                L = np.linalg.norm(g)
+                if L > reach or (a == b and len(ia) < 8):
+                    continue
+                if L > 0.5 * d:
+                    if max(abs(g @ E1[u]), abs(g @ E1[v])) > 0.5 * L:
+                        continue
+                    ga = g / max(L, 1e-9)
+                    if end_dir(ia, wa) @ ga < 0.3 or end_dir(ib, wb) @ -ga < 0.3:
+                        continue
+                heappush(queue, (L, a, b, wa, wb, version[a], version[b]))
+
+    for i in ends:
+        offer(i, initial=True)
+    while queue:
+        _, a, b, wa, wb, va, vb = heappop(queue)
+        if version[a] != va or version[b] != vb:
+            continue                          # a previous join replaced this chain
+        version[a] += 1
+        del owner[ends[a][wa]], owner[ends[b][wb]]
         if a == b:
-            chains[a] = (chains[a][0], True)
+            live[a] = (live[a][0], True)
+            del ends[a]
         else:
-            ib = chains[b][0] if wb == 0 else chains[b][0][::-1]
-            chains[a] = (np.r_[ia, ib], False)
-            chains.pop(b)
-        changed = True
-    return chains
+            version[b] += 1
+            ia, ib = live[a][0], live.pop(b)[0]
+            live[a] = (np.r_[ia if wa else ia[::-1], ib[::-1] if wb else ib], False)
+            ends[a] = (ends[a][1 - wa], ends.pop(b)[1 - wb])
+            owner[ends[a][0]], owner[ends[a][1]] = (a, 0), (a, 1)
+            offer(a)                          # only this chain has new neighbours or directions
+    return list(live.values())
 
 
 def _resample(P, closed, step):
@@ -438,8 +546,8 @@ def _detect(mesh, noise=None, s_known=None, memo=None):
         chains = _join(_chains(Q[cand], e1[cand], d), Q[cand], e1[cand], d, 7.0 * d) if len(cand) >= 6 else []
         scored = []
         for idx, closed in chains:
-            zl = (k[cand][idx] - mu) / sigma
-            ln = float(np.linalg.norm(np.diff(Q[cand][idx], axis=0), axis=1).sum())
+            zl = (k[cand[idx]] - mu) / sigma
+            ln = float(np.linalg.norm(np.diff(Q[cand[idx]], axis=0), axis=1).sum())
             nl = max(ln / max(2.5 * rho, ell), 1.0)
             scored.append((float(np.mean(zl)) * sqrt(nl), nl, ln))
         top = max((x[0] for x in scored), default=0.0)
@@ -463,7 +571,7 @@ def _detect(mesh, noise=None, s_known=None, memo=None):
             continue
         t0 = max(3.0 * s_fit, 0.5 * rho)
         W = t0 + 2.0 * rho
-        P = _resample(Q[cand][idx], closed, step)
+        P = _resample(Q[cand[idx]], closed, step)
         if len(P) < 8:
             continue
         P = _smooth_line(P, closed, rho / 2.0, step)
@@ -534,7 +642,9 @@ def feature_lines(mesh, noise=None, symmetry=None):
     out = []
     for L in lines:
         th, R, s = _stats(L)
-        if not np.isfinite(R):
+        # A fitted line between coplanar sides has no turn or melt
+        # radius. Discard that line alone, retaining the measured edges.
+        if not np.isfinite(R) or not th > 0 or not s_melt > 0:
             continue
         c = melt_radius_factor(np.radians(th))
         per = L["area"][np.isfinite(L["area"])]
