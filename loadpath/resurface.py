@@ -434,7 +434,7 @@ class SealLost(ValueError):
     def __init__(self, report):
         self.report = report
         g = report["gate"]
-        ball = (f"the least ball that closes it is {report['probe']:g} mm" if report["probe"]
+        ball = (f"the ball that loses least of it is {report['probe']:g} mm" if report["probe"]
                 else "its closed parts were united with no ball")
         tried = "; ".join(f"{c['probe']:g} mm: " + ("nothing enclosed" if c["euler"] is None else
                           f"genus {(2 - c['euler']) // 2}, p99 {c['lostP99']} mm") for c in report["tried"])

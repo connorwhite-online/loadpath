@@ -25,6 +25,13 @@ Checked against (tests/test_envelope.py): a sphere shell with a round
 window comes back a closed sphere to within the stated error, with the
 probe found just over the window's leak radius; a closed box is returned
 as it is, at the smallest probe.
+
+One skin of genus 0 is more than closing a mesh needs, and the ball that
+makes it fills a handle and webs a figure's arms to its body. `seal` (and
+`seal_mesh`) is what `loadpath resurface` calls: the closed parts are
+united as they are (generalized winding number, no ball, any genus), the
+ball is rolled only for open sheets, and the probe is the one whose skin
+still carries the source by the shape gate's own measure. See `seal`.
 """
 import numpy as np
 
@@ -445,7 +452,12 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         """(grid, inside, field) of the closed parts' union at c pitches a node, or None."""
         if c not in unions:
             g = _Grid(P, pitch * c, lo0, 3.0)
-            unions[c] = (g,) + _union(V, Fc, g) if isc.any() else None
+            unions[c] = None
+            if isc.any():
+                ins, F = _union(V, Fc, g)
+                keep, drop = _largest(ins)          # one skin: a part that touches no other is left out, and counts as lost
+                F[ins & ~keep] = np.abs(F[ins & ~keep])
+                unions[c] = (g, keep, F, drop)
         return unions[c]
 
     def cheap(r, c=1):
@@ -454,7 +466,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         u = union(c)
         if r == 0.0 and c == 1:             # the union's own field is at hand: no need to judge it off its signs
             p99 = _lost(u[2], u[0].lo, h, X, h, share)[0]
-            return dict(probe=0.0, r=0.0, euler=_euler(u[2]), lostP99=p99, dropped=0.0, kept=bool(limit is None or p99 <= limit))
+            return dict(probe=0.0, r=0.0, euler=_euler(u[2]), lostP99=p99, dropped=u[3], kept=bool(limit is None or p99 <= limit))
         if r == 0.0:
             g, ins = u[0], u[1]
         else:
@@ -473,14 +485,15 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         return dict(probe=r * pitch, r=r, euler=_topology(ins)[1], lostP99=p99, dropped=drop,
                     kept=bool(limit is None or p99 <= limit + h))
 
-    def exact(c):
-        """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it."""
+    def exact(c, ball=None):
+        """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it.
+        `ball`: the ball's (F, lo) from `outer_envelope` when the caller has it."""
         r = c["r"]
         u = union(1)
         if r == 0.0:
             F, lo = u[2].copy(), u[0].lo
         else:
-            F, lo, _, _ = outer_envelope(V, Fa, pitch, r * pitch)
+            F, lo = ball if ball is not None else outer_envelope(V, Fa, pitch, r * pitch)[:2]
             if u is not None:
                 gg = type("G", (), dict(n=np.array(F.shape), lo=lo, pitch=pitch))
                 F = np.minimum(F, _embed(u[2], u[0].lo, gg, float(np.abs(u[2]).max())))
@@ -569,10 +582,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         # nothing keeps the source: the candidate that loses least, with the old rule's among them (the
         # smallest ball that makes one skin of genus 0: `outer_envelope`'s own search), for the caller to refuse
         if probe is None:
-            r0 = outer_envelope(V, Fa, pitch)[3]["probe"] / pitch
+            F0, l0, _, rep0 = outer_envelope(V, Fa, pitch)
+            r0 = rep0["probe"] / pitch
             if not any(abs(c["r"] - r0) < 1e-9 for c in cands):
                 c = dict(probe=r0 * pitch, r=r0, kept=False)
-                done[r0] = exact(c)
+                done[r0] = exact(c, (F0, l0))
                 c.update({k: done[r0][2][k] for k in ("euler", "lostP99", "dropped")})
                 tried.append(c)
                 cands.append(c)
