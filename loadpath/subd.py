@@ -1495,6 +1495,12 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
                                                     np.concatenate([d2, d1]), 0.9 * tol, rate)
                 size = subdsize.for_field(mesh, h_new, budget=max_faces)
                 n = min(max_faces, max(96, size["faces"]))
+                if size["floor"] and len(tries) >= 2 and tries[-2]["faces"] > 0.9 * len(cage.Q):
+                    # the field is at the face limit and so was the cage
+                    # before this one: another lay is the same cage again
+                    # (a handheld's hull: 10,900, 11,141, 11,261 faces at
+                    # p99 0.208, 0.202, 0.205 mm, 75 s each)
+                    break
                 if progress:
                     progress(f"finer where it missed: edges {float(size['h'].min()):.2f} to "
                              f"{float(size['h'].max()):.2f} mm, {size['faces']} faces")

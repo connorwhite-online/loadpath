@@ -66,7 +66,7 @@ def size_field(mesh, tol, ripple, hmax=None, grade=GRADE):
     if ripple:
         h = np.minimum(h, span_angle(ripple) / k)
     h = np.minimum(h, np.sqrt(float(mesh.area) / 96.0) if hmax is None else hmax)
-    return graded(mesh, h, grade)
+    return h if grade is None else graded(mesh, h, grade)
 
 
 def graded(mesh, h, grade=GRADE):
