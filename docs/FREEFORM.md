@@ -52,6 +52,10 @@ f = S.sdf(solid, pitch=0.4)                       # exact signed distance, for f
   the achievable RMS. Read `.fit` for RMS
   and maximum 3D sample errors in mm. The budget only covers corresponding
   grid points. Check between samples and grade the reopened STEP separately.
+  For a local error limit, add `"maxDeviation": 0.5` alongside
+  `"rmsTolerance": 0.25` on a grid with jerk energy. The solver backs
+  off smoothing to meet both limits at the sampled points. Inspect
+  `maxDeviation` and `maxDeviationLimit` in the result.
   See the [Porsche zebra comparison](CLASS-A.md#porsche-panel-comparison).
   For periodic or custom grid parameters use
   `S.fit_surface(grid, degree=5, energy="jerk", rms_tolerance=0.25)`.

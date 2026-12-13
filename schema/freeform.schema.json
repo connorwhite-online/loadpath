@@ -431,6 +431,11 @@
             ],
             "description": "grid fairness energy (default jerk with rmsTolerance, bending otherwise)"
           },
+          "maxDeviation": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "With rmsTolerance and jerk energy, cap every point's 3D fitting error in mm by backing off smoothing."
+          },
           "rmsTolerance": {
             "type": "number",
             "exclusiveMinimum": 0,

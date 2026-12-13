@@ -4194,6 +4194,8 @@ FREEFORM_SCHEMA = {
                 "degree": {"enum": [3, 5], "description": "spline degree for a points grid (default 3)"},
                 "energy": {"enum": ["bending", "jerk"], "description": "grid fairness energy (default jerk "
                            "with rmsTolerance, bending otherwise)"},
+                "maxDeviation": {**_POS, "description": "With rmsTolerance and jerk energy, cap every point's "
+                                "3D fitting error in mm by backing off smoothing."},
                 "rmsTolerance": {"type": "number", "exclusiveMinimum": 0,
                                  "description": "points grid only, exclusive with fair or tolerance. Minimize the fairness "
                                                 "energy within this RMS sample error in mm."},

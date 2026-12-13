@@ -50,6 +50,8 @@ def _surface(d):
     from . import surfacing as S
     if sum(k in d for k in ("loft", "points", "flat", "nurbs", "revolve")) != 1:
         raise ValueError("choose one surface type from loft, points, flat, nurbs or revolve")
+    if "maxDeviation" in d and ("rmsTolerance" not in d or d.get("energy", "jerk") != "jerk"):
+        raise ValueError("maxDeviation needs rmsTolerance and jerk energy on a points grid")
     if "rmsTolerance" in d and ("points" not in d or "fair" in d or "tolerance" in d):
         raise ValueError("rmsTolerance requires a points grid and cannot be combined with fair or tolerance")
     for key in ("tolerance", "degree", "energy"):
@@ -88,7 +90,7 @@ def _surface(d):
         energy = d.get("energy", "jerk" if rms is not None else "bending")
         degree = int(d.get("degree", 3))
         if rms is not None and energy == "jerk":
-            return S.fit_panel(P, float(rms), poles, degree=degree)
+            return S.fit_panel(P, float(rms), poles, degree=degree, max_deviation=d.get("maxDeviation"))
         return S.fit_surface(P, poles, fair=float(d.get("fair", 1e-6)), degree=degree,
                              energy=energy, tolerance=d.get("tolerance"), rms_tolerance=rms)
     if "flat" in d:

@@ -263,6 +263,67 @@ def test_panel_grid_symmetric_knots_keep_asymmetric_data():
             np.testing.assert_allclose(surface.poles, expected, atol=1e-11, rtol=0)
 
 
+def test_panel_caps_worst_sample_even_when_quadratic_meets_rms():
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    for degree in (3, 5):
+        spec = dict(points=X.tolist(), poles=[10, 9], rmsTolerance=1., degree=degree)
+        original = freeform._surface(spec)
+        assert original.fit["maxDeviation"] > .8
+        assert not lint({"surfaces": {"panel": dict(spec, maxDeviation=.15)}}, "freeform")
+        capped = freeform._surface(dict(spec, maxDeviation=.15))
+        d = np.linalg.norm(capped.grid(33, 25)[2] - X, axis=2)
+        assert .14999 < d.max() <= capped.fit["maxDeviationLimit"] == .15
+        assert np.sqrt(np.mean(d**2)) <= spec["rmsTolerance"]
+        loose = freeform._surface(dict(spec, maxDeviation=1.))
+        np.testing.assert_array_equal(loose.poles, original.poles)
+        for invalid in (0, np.inf, np.nan):
+            with np.testing.assert_raises_regex(ValueError, "max_deviation"):
+                S.fit_panel(X, 1., degree=degree, max_deviation=invalid)
+        noisy = X.copy()
+        noisy[0, 0, 2] += 4
+        with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+            S.fit_panel(noisy, .4, (7, 7), degree=degree, max_deviation=.01)
+    with np.testing.assert_raises_regex(ValueError, "maxDeviation"):
+        freeform._surface(dict(points=X.tolist(), maxDeviation=.15))
+
+
+def test_peak_limited_network_retains_seams_and_reuses_only_modes():
+    from unittest.mock import patch
+
+    x, y = np.mgrid[-1:1:33j, -1:1:25j]
+    X = np.stack([100*x, 60*y, 4*x*x + x*y - 2*y*y + 1.6*x**3 + .7*y**3], axis=-1)
+    opts = dict(u_seams=[16], v_seams=[8], poles=(8, 7))
+    S._quintic_modes.cache_clear()
+    original, _ = S.fit_panel_grid(X, .1, **opts)
+    assert original.fit["maxDeviation"] > .3
+    whole, parts = S.fit_panel_grid(X, .1, max_deviation=.15, **opts)
+    assert S._quintic_modes.cache_info().hits == 1
+    assert .14999 < whole.fit["maxDeviation"] <= .15
+    # Reflect a coordinate without changing the lengths. The same modes
+    # must give different poles. Moving the seam changes the modes too.
+    mirror = np.array([-1., 1., 1.])
+    reflected, _ = S.fit_panel_grid(X*mirror, .1, max_deviation=.15, **opts)
+    np.testing.assert_allclose(reflected.poles, whole.poles*mirror, atol=1e-10)
+    S.fit_panel_grid(X, .1, **dict(opts, v_seams=[12]))
+    assert S._quintic_modes.cache_info().misses == 2
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        sparse, _ = S.fit_panel_grid(X, .1, max_deviation=.15, **opts)
+    np.testing.assert_allclose(sparse.poles, whole.poles, atol=1e-7)
+    for i, u in enumerate([slice(0, 17), slice(16, 33)]):
+        for j, v in enumerate([slice(0, 9), slice(8, 25)]):
+            points = X[u, v]
+            patch_grid = parts[i][j].grid(*points.shape[:2])[2]
+            assert np.max(np.linalg.norm(patch_grid - points, axis=2)) <= .15 + 1e-10
+    t = np.linspace(0, 1, 7)
+    for order in range(4):
+        np.testing.assert_allclose(parts[0][0].derivative([1.], t, order, 0),
+                                   parts[1][0].derivative([0.], t, order, 0), atol=1e-8)
+
+
 def test_panel_grid_seams_and_budget():
     x, y = np.meshgrid(np.arange(26.), np.arange(12.), indexing="ij")
     X = np.stack([x, y, np.sin(x)], axis=-1)

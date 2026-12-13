@@ -254,11 +254,25 @@ print(classa.check(panel, grid=36))
 This example uses a 12 × 12 quintic control net. The default degree is cubic. The solver minimizes the
 integral of squared third derivatives using mean section lengths along
 each axis. This approximates curvature variation on shallow panels.
-The RMS bound applies at the input parameters. Check maximum deviation
-separately, especially where a grid crosses a seam. An unattainable
-tolerance raises an error with the best RMS for this net. Large nets
-use sparse normal equations in place of a dense eigensolve. A single face has no joins
-to grade. Check the sewn shape separately for continuity.
+An RMS budget controls the average squared distance at the supplied grid
+points. Use `max_deviation` to cap each of those 3D distances as well.
+
+```python
+panel = surfacing.fit_panel(points, rms_tolerance=0.25, degree=5, max_deviation=0.5)
+print(panel.fit["maxDeviation"], panel.fit["rmsDeviation"])
+```
+
+The peak limit is optional on cubic and quintic panels and on
+`fit_panel_grid`. The solver reduces smoothing along the same family
+of fits until it finds one satisfying both limits. If it needs to back
+off and the unsmoothed least-squares fit also exceeds the peak limit,
+it raises an error. The peak can move from one station to another, so
+this search cannot prove that every possible fit would miss the limit.
+Check between stations separately. Large nets use sparse normal equations.
+For smaller quintic nets, changing a budget reuses the matrix decomposition
+when the sample metric, knot vectors and measured lengths match. Each
+fit recomputes the control points. Check the sewn shape separately for
+continuity.
 
 To reproduce the Porsche comparison, install the surface extra and use the
 [911 Carrera 4S by Karol Miklas](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
@@ -443,37 +457,44 @@ The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/we
 by Karol Miklas provides the triangulated reference. The zebra sheet
 shows fitted surfaces derived from that model and is shared under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-Each panel window has a 33 × 33 grid
-of ray hits for fitting and 1,024 additional hits at cell centres for
-checking deviation. Both fits use 16 × 16 poles. The default is cubic
-with a bending penalty. The quintic fit minimizes squared third derivatives
-scaled by the panel's mean grid-line lengths, matching the default fit's
-training RMS for each panel. Lower `cvEnergy` means
-less variation in curvature along the sampled curves.
+Each window has a 33 × 33 grid of ray hits for fitting and 1,024
+additional hits at cell centres for testing. The three fits use 16 × 16
+poles. The cubic baseline uses the default bending penalty. The two
+quintic fits minimize squared third derivatives scaled by mean grid-line
+lengths, using the baseline's training RMS as their budget. The third
+also caps the worst training miss at 0.5 mm, an example limit for this
+experiment.
 
-![Zebra reflections on four Porsche panel interiors before and after fairing](images/benchmarks/porsche.png)
+![Porsche zebra reflections for cubic, RMS-only quintic and peak-limited quintic fits](images/benchmarks/porsche.png)
 
-The 65 × 65 comb check grades each face separately. Both doors go from
-three significant extrema to two. Exporting and reopening all eight STEP
-faces preserves the grades. These windows exclude panel edges, so this
-experiment says nothing about continuity across seams. The worst held-out
-miss rises from 0.854 to 0.928 mm. An RMS budget allows local errors.
+Both quintic variants grade A+ on all four interiors after STEP readback
+at 65 × 65. The peak limit lowers the worst held-out error from 0.928 to
+0.518 mm and leaves the roof unchanged. On the doors, the closer fit
+increases curvature variation (`cvEnergy`) while retaining two significant
+extrema. The cubic baseline has three and fails on both doors.
 
-Each pair below gives default → quintic on a Xeon Platinum 8573C.
-The RMS column uses only the held-out cell centres.
+The table compares the RMS-only and peak-limited quintics. Test distances
+are in mm. Lower `cvEnergy` means less variation along the sampled curves.
 
-| Panel | Grade | cvEnergy | RMS (mm) | Fit (ms) | Check (ms) |
-|---|---|---|---|---|---|
-| Hood | A+ → A+ | 6.126 → 1.486 | 0.107 → 0.115 | 7.09 → 14.25 | 50.08 → 56.62 |
-| Roof | A+ → A+ | 5.591 → 0.143 | 0.117 → 0.138 | 9.44 → 14.63 | 42.89 → 47.39 |
-| Door −X | Fail → A+ | 208.365 → 13.217 | 0.194 → 0.229 | 8.18 → 15.59 | 48.95 → 44.95 |
-| Door +X | Fail → A+ | 205.256 → 11.085 | 0.198 → 0.229 | 6.55 → 14.06 | 43.43 → 47.30 |
+| Panel | Test RMS | Test maximum | cvEnergy | Warm fit (ms) |
+|---|---|---|---|---|
+| Hood | 0.115 → 0.098 | 0.421 → 0.336 | 1.49 → 1.71 | 1.66 → 3.18 |
+| Roof | 0.138 → 0.138 | 0.357 → 0.357 | 0.14 → 0.14 | 2.95 → 2.74 |
+| Door −X | 0.229 → 0.091 | 0.928 → 0.476 | 13.22 → 56.87 | 2.94 → 3.50 |
+| Door +X | 0.229 → 0.113 | 0.903 → 0.518 | 11.09 → 42.36 | 1.84 → 3.19 |
 
-Reproduce with the linked file saved as `porsche.glb`. The script reports
-median wall times over seven warm runs per panel, excluding file loading,
-ray casts and rendering.
+On a Xeon Platinum 8573C the first peak-limited fit took 11.75–15.40 ms
+per panel. Warm times are medians of seven repeats after that first
+factorization. Fit timings exclude file loading, sampling, inspection
+and rendering. Omit the flag for the two-column comparison.
 
 ```sh
 pip install -e '.[step,render]' DracoPy
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche.py porsche.glb zebra.png
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche.py porsche.glb zebra.png --max-deviation 0.5
 ```
+
+A second check uses `fit_panel_grid` with the same budgets and peak
+limit, seams at row and column 16 and 10 × 10 poles per patch.
+All 16 internal joins across the four reopened shells passed A+ at 36
+samples per edge. The four windows do not meet, so this test does
+not grade the car's physical panel gaps.
