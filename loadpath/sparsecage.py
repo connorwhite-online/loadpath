@@ -636,6 +636,55 @@ def _line_points(lines, A, o, step):
     return out
 
 
+def _line_runs(faces, lines, lengths, min_len):
+    """The pieces of feature lines a box lattice can carry inside a face,
+    read on the faces' maps (`_charts`): [{face (axis, side), fam (the
+    family whose loop runs along the piece), t (that loop's knot), other
+    (the family the piece runs across), lo, hi (its range of the other
+    family's parameter), y, pts (its points, by that parameter), crease,
+    line (index), length (mm)}]. A loop of a box lattice is one parameter
+    held on a face, so a piece is carried where the line holds one: of the
+    run of a line on a face, the longest stretch that stays in a band of
+    one shortest span (2 `min_len`: no second loop fits in it), taken when
+    it is at least half the run (the rule for a line along a cube edge)
+    and a shortest span long. A line that runs diagonally over a face's
+    map, or round a closed curve inside one face (an arch's lip), has no
+    such stretch: a loop there would be a staircase."""
+    from scipy.spatial import cKDTree
+
+    keys = list(faces)
+    trees = [cKDTree(faces[k][1]) for k in keys]
+    out = []
+    for li, (P, kind, _) in enumerate(lines):
+        near = [t.query(P) for t in trees]
+        f = np.argmin(np.stack([d for d, _ in near]), axis=0)
+        for run in np.split(np.arange(len(P)), np.flatnonzero(np.diff(f)) + 1):
+            if len(run) < 3:
+                continue
+            a, sd = keys[int(f[run[0]])]
+            uv = faces[(a, sd)][0][near[int(f[run[0]])][1][run]]
+            arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(P[run], axis=0), axis=1))]
+            fams = ((a + 1) % 3, (a + 2) % 3)
+            best = None
+            for col in (0, 1):
+                x, band = uv[:, col], 2.0 * min_len / lengths[fams[col]]
+                i = 0
+                for j in range(len(run)):
+                    while x[i:j + 1].max() - x[i:j + 1].min() > band:
+                        i += 1
+                    if best is None or arc[j] - arc[i] > best[0]:
+                        best = (float(arc[j] - arc[i]), col, i, j)
+            ln, col, i, j = best
+            if ln < 2.0 * min_len or ln < 0.5 * arc[-1]:
+                continue
+            x, y = uv[i:j + 1, col], uv[i:j + 1, 1 - col]
+            o = np.argsort(y, kind="stable")
+            out.append(dict(face=(a, sd), fam=fams[col], other=fams[1 - col], t=float(0.5 * (x.min() + x.max())),
+                            lo=float(y.min()), hi=float(y.max()), y=y[o], pts=P[run[i:j + 1]][o],
+                            crease=kind == "crease", line=li, length=ln))
+    return out
+
+
 def _plateau(mesh, a, side, tol):
     """The flat the form shows along frame axis a (side +1 / -1): the
     2 tol band of height holding the most projected area. Returns (its
@@ -693,6 +742,16 @@ def _layout(mesh, G, tol, lines, min_len, axis=None):
         else:
             p = gauss[s]
         corners[s] = subd._closest(mesh, p[None], edge)[0][0]
+    # the eight are one set under the group: where the images of the support points do not agree (a
+    # form with pockets: a support point is the extreme of a flat-topped height, and a millimetre of
+    # asymmetry moves it across the pocket), their average is not on the form, and edge curves laid
+    # between corners that are not each other's images average to curves off the form (a generated
+    # truck body: the cube's edges 4 to 17 mm off its skin, no face map could be laid). Then the
+    # corners are the averages set back on the form, before the curves are cut
+    avg = {s: np.mean([_matrix(g).T @ corners[_corner_image(g, s)] for g in G], axis=0) for s in signs}
+    seat = {s: subd._closest(mesh, avg[s][None], edge)[0][0] for s in signs}
+    if len(G) > 1 and max(float(np.linalg.norm(avg[s] - seat[s])) for s in signs) > min_len:
+        corners = seat
     edges = [(k, sb, sc) for k in range(3) for sb in (-1, 1) for sc in (-1, 1)]
 
     def ends(e):
@@ -800,7 +859,7 @@ def _layout(mesh, G, tol, lines, min_len, axis=None):
             C = curves[e].copy()
             C[near] = Q[near]
             curves[e] = C
-            sharp[e] = lines[li][1] == "crease"
+            sharp[e] = near if lines[li][1] == "crease" else False     # a crease only where the line is along the edge
             used[li] = True
     unaligned = [i for i, u in enumerate(used) if not u]
     # the group's average: corner s from its images, a curve from its images
@@ -809,18 +868,19 @@ def _layout(mesh, G, tol, lines, min_len, axis=None):
     cv2, sh2 = {}, {}
     for e in edges:
         acc = []
-        any_sharp = False
+        any_sharp = np.zeros(CURVE, bool)
         for g in G:
             e2, rev = _edge_image(g, e)
             C = curves[e2][::-1] if rev else curves[e2]
             acc.append(C @ Gm[g])          # rows: G^T y
-            any_sharp |= sharp[e2]
+            if sharp[e2] is not False:
+                any_sharp |= sharp[e2][::-1] if rev else sharp[e2]
         C = np.mean(acc, axis=0)
         lo, hi, _ = ends(e)
         # ends on the corners: the offset blended out along the curve
         t = np.linspace(0, 1, len(C))[:, None]
         cv2[e] = C + (1 - t) * (c2[lo] - C[0]) + t * (c2[hi] - C[-1])
-        sh2[e] = any_sharp
+        sh2[e] = any_sharp if any_sharp.any() else False
     return dict(axis=a, corners=c2, curves=cv2, edge_sharp=sh2, unaligned=unaligned, knots=T, knot_crease=crease_T,
                 knot_line={round(float(mean[k]), 9): lines[k[1]][0] for k in keep if k[0] == "line"},
                 caps=[sd for sd in (-1, 1) if cap[sd]])
@@ -891,7 +951,28 @@ class _Box:
             out[:, perm[a]] = self.n[a] - self.ijk[:, a] if sg[a] < 0 else self.ijk[:, a]
         return self.idx[out[:, 0], out[:, 1], out[:, 2]]
 
-    def positions(self, mesh, curves, axis, cache=None, knot_line=None, charts=None):
+    def on_runs(self, runs, reach):
+        """Where the lattice meets the line pieces of `_line_runs`: for
+        each piece with a loop on it (a knot of its family within `reach`
+        [family] of the piece's), the vertices of that loop on the piece's
+        face inside the piece's range: [(piece, vertex indices in order,
+        their parameters along the piece)]."""
+        n, out = self.n, []
+        for r in runs:
+            a, sd = r["face"]
+            k = int(np.argmin(np.abs(self.t[r["fam"]] - r["t"])))
+            if abs(self.t[r["fam"]][k] - r["t"]) > reach[r["fam"]] or not 0 < k < n[r["fam"]]:
+                continue
+            tt = self.t[r["other"]]
+            js = np.flatnonzero((tt >= r["lo"] - 1e-9) & (tt <= r["hi"] + 1e-9))
+            if not len(js):
+                continue
+            x = np.zeros((len(js), 3), np.int64)
+            x[:, a], x[:, r["fam"]], x[:, r["other"]] = (n[a] if sd > 0 else 0), k, js
+            out.append((r, self.idx[x[:, 0], x[:, 1], x[:, 2]], tt[js]))
+        return out
+
+    def positions(self, mesh, curves, axis, cache=None, knot_line=None, charts=None, runs=None):
         """Vertices on the mesh: the two faces across `axis` by a Coons
         blend of their edge curves set on the mesh; round the axis each
         loop is the mesh's section between the points it has on the four
@@ -912,7 +993,12 @@ class _Box:
         a = axis
         b, c = (a + 1) % 3, (a + 2) % 3
         if charts is not None:
-            return self._on_charts(charts, P, a, cache, knot_line)
+            P = self._on_charts(charts, P, a, cache, knot_line)
+            for r, vi, y in runs or []:
+                # a loop on a line piece: its vertices inside a face on the line itself
+                ins = np.all((self.ijk[vi] > 0) & (self.ijk[vi] < np.asarray(n)) | (np.arange(3) == r["face"][0]), axis=1)
+                P[vi[ins]] = np.stack([np.interp(y[ins], r["y"], r["pts"][:, j]) for j in range(3)], 1)
+            return P
         inner = np.zeros(len(P), bool)
         for side in (-1, 1):
             sel = np.flatnonzero(self.ijk[:, a] == (n[a] if side > 0 else 0))
@@ -1045,16 +1131,24 @@ class _Box:
         return np.asarray(out, np.int64).reshape(-1, 2)
 
     def sharp(self, edge_sharp):
-        """Vertex pairs of the cage edges on the cube edges tagged sharp."""
+        """Vertex pairs of the cage edges on the cube edges tagged sharp
+        (`edge_sharp`: per cube edge False, or along its curve where a
+        crease line lies on it: a cage edge is a crease when the line is
+        on at least half of it, the rule that laid the cube edge on the
+        line)."""
         out = []
         n = self.n
         for (a, sb, sc), on in edge_sharp.items():
-            if not on:
+            if on is False or not np.any(on):
                 continue
             b, c = (a + 1) % 3, (a + 2) % 3
             x = [0, 0, 0]
             x[b], x[c] = (n[b] if sb > 0 else 0), (n[c] if sc > 0 else 0)
+            m = len(on) - 1
             for i in range(n[a]):
+                i0, i1 = int(round(self.t[a][i] * m)), int(round(self.t[a][i + 1] * m))
+                if np.mean(on[i0:i1 + 1]) < 0.5:
+                    continue
                 x[a] = i
                 p = self.idx[tuple(x)]
                 x[a] = i + 1
@@ -1356,9 +1450,20 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         k = order[:4 * len(box.Q) * 4 ** level]
         return pool[0][k], pool[1][k]
 
+    runs = []                         # the pieces of lines the lattice can carry inside its faces (`_line_runs`)
+    reach = [min_len / L for L in lengths]
+
     def sharp_of(box):
         ks = [int(np.argmin(np.abs(box.t[axis] - t))) for t in crease_t]
-        return np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
+        sh = np.concatenate([box.sharp(edge_sharp), box.loop_sharp(axis, ks)])
+        on = [np.stack([vi[:-1], vi[1:]], 1) for r, vi, _ in (box.on_runs(runs, reach) if charts is not None else [])
+              if r["crease"] and len(vi) > 1]
+        if on:
+            # a crease along a piece of line ends at the lattice's last vertex inside the piece (a dart), and
+            # is one with its images: the cage's creases are as symmetric as its points
+            on = np.concatenate(on)
+            sh = np.concatenate([sh] + [box.image(g)[on] for g in G])
+        return sh
 
     revolved = any(_get(s, "kind") == "axis" for s in symmetry or [])
 
@@ -1486,7 +1591,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
     def measure(knots, warm=None):
         box = _Box(knots)
         if warm is None:
-            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts)
+            V0 = box.positions(mf, curves, axis, cache, lay["knot_line"], charts, box.on_runs(runs, reach))
         else:
             # a layout with loops taken out of a fitted one starts from that fit's control points
             wb, wC = warm
@@ -1528,6 +1633,30 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         sections, cache = cache, {}
         report["charts"] = why
         return True
+
+    def snap(box, a, ts):
+        """New knots of family a moved onto the line pieces they can reach: a loop asked for in a span
+        that holds a piece's knot, or the end of a crease (where the crease can stop at a vertex), is
+        laid there (the nearest such to where it was asked), if the spans left keep their floor."""
+        if not runs or charts is None:
+            return ts
+        want = sorted({r["t"] for r in runs if r["fam"] == a}
+                      | {r[k] for r in runs if r["other"] == a and r["crease"] for k in ("lo", "hi")})
+        out = []
+        for t in ts:
+            i = int(np.clip(np.searchsorted(box.t[a], t) - 1, 0, box.n[a] - 1))
+            for c in sorted((c for c in want if box.t[a][i] < c < box.t[a][i + 1]), key=lambda c: abs(c - t)):
+                orbit = _sym_knots([[c] if k == a else [] for k in range(3)], G)
+                if all(np.diff(np.sort(np.r_[box.t[k], orbit[k]])).min() >= reach[k] * (1 - 1e-9) for k in range(3)):
+                    t = c
+                    break
+            out.append(float(t))
+        return out
+
+    if any(kind == "crease" for _, kind, _ in fl) and by_charts("crease lines to carry"):
+        # edges of the form (resurface says which found lines are: featurelines.edge_kind): a section
+        # lattice has no parameter to hold a line at, the faces' maps have
+        runs = _line_runs(charts[0], fl, lengths, min_len)
 
     def held_out_better(r1, r0):
         if "_e" not in r1 or "_e" not in r0:
@@ -1589,7 +1718,7 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
                              f"form error {best[4]:.3f} mm RMS (worst face {best[3]:.3f}), lumps {best[2]:.3f}")
 
             def with_loops(a):
-                return _sym_knots([np.r_[box.t[k], new[k] if k == a else []] for k in range(3)], G)
+                return _sym_knots([np.r_[box.t[k], snap(box, a, new[k]) if k == a else []] for k in range(3)], G)
 
             def quads(t):
                 n = [len(x) - 1 for x in t]
@@ -1681,6 +1810,13 @@ def _box_route(mesh, tol, symmetry, lines, sigma, max_rounds, report, progress, 
         Vw[on] -= ((Vw[on] - p["point"]) @ n)[:, None] * n
     cage.mirrors = planes
     cage.mirror = planes[0]["index"] if planes else None
+    if runs:
+        on = box.on_runs(runs, reach) if charts is not None else []
+        unaligned = sorted(set(unaligned) - {r["line"] for r, _, _ in on})
+        report.update(lineRuns=len(runs), carried=sorted({r["line"] for r, _, _ in on}),
+                      creaseLength=round(float(sum(r["length"] * (r["hi"] - r["lo"] > 0 and (y[-1] - y[0]) / (r["hi"] - r["lo"]))
+                                                   for r, vi, y in on if r["crease"] and len(vi) > 1)), 1),
+                      creaseLines=round(float(sum(np.linalg.norm(np.diff(P, axis=0), axis=1).sum() for P, k, _ in fl if k == "crease")), 1))
     report.update(route="box", knots=[np.round(k, 6).tolist() for k in box.t], sigma=sg, formError=mean,
                   worstFace=worst, facesOver=failing, converged=not failing, unaligned=unaligned,
                   creaseEdges=int(cage.crease.sum()), loopAxis=A[axis].tolist(), flats=lay['caps'], frame=A.tolist(), origin=o.tolist(), group=len(G))

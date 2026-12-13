@@ -612,7 +612,7 @@ def feature_lines(mesh, noise=None, symmetry=None):
     out = []
     for L in lines:
         th, R, s = _stats(L)
-        if not np.isfinite(R):
+        if not np.isfinite(R) or th <= 0.0:       # (sides that do not turn: a crest of exact flats, no line)
             continue
         c = melt_radius_factor(np.radians(th))
         per = L["area"][np.isfinite(L["area"])]
