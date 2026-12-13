@@ -2,8 +2,9 @@
 Symmetry of generated meshes (loadpath/symmetry.py): find the mirror planes
 and axis of revolution of the bench forms (loadpath/benchmarks/generated.py)
 to within the lump sigma, reject a form with none, find a partial symmetry,
-and average a mesh with its images (distance to the clean form must fall).
-About a minute.
+take no axis that is far worse than a mirror of the same mesh (one lump
+level), and average a mesh with its images (distance to the clean form
+must fall). About a minute.
 
 Run: `python3 tests/test_symmetry.py`.
 """
@@ -15,9 +16,10 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 import trimesh  # noqa: E402
+from scipy import ndimage  # noqa: E402
 
 from loadpath import symmetry as S  # noqa: E402
-from loadpath.benchmarks.generated import generate, to_truth  # noqa: E402
+from loadpath.benchmarks.generated import _march, _smax, generate, to_truth  # noqa: E402
 
 _CACHE = {}
 
@@ -92,6 +94,51 @@ def test_asymmetric_form_has_none():
     cyl.apply_translation([-14, -6, 10])
     m = trimesh.util.concatenate([box.subdivide().subdivide().subdivide(), sph, cyl.subdivide().subdivide()])
     assert S.find_symmetries(m) == []
+
+
+def _lumped(sdf, seed, mirror_exact, half=(30, 30, 52), pitch=1.0):
+    """A form as the bench's generator hands it over (melt 0.8, lumps 0.4 mm at 12 mm, march, jitter 0.03),
+    on a grid whose y nodes mirror about y = 0 so the lumps can be made mirror-exact, as some generators
+    make a character's two halves."""
+    rng = np.random.default_rng(seed)
+    n = (2 * np.ceil(np.asarray(half) / pitch)).astype(int) + 1
+    lo = -(n - 1) / 2 * pitch + np.array([0.37, 0.0, 0.37]) * pitch
+    G = np.stack(np.meshgrid(*[lo[i] + np.arange(n[i]) * pitch for i in range(3)], indexing="ij"), -1)
+    F = ndimage.gaussian_filter(sdf(G.reshape(-1, 3)).reshape(n), 0.8 / pitch)
+    N = ndimage.gaussian_filter(rng.standard_normal(n), 12.0 / (2 * np.pi) / pitch)
+    if mirror_exact:
+        N = N + N[:, ::-1]
+    m = _march(F + N * 0.4 / N.std(), lo, pitch)
+    m.vertices = m.vertices + rng.normal(0, 0.03, m.vertices.shape)
+    return m
+
+
+def _ellipsoid(P, c, r):
+    return (np.linalg.norm((P - np.asarray(c, float)) / np.asarray(r, float), axis=1) - 1.0) * min(r)
+
+
+def test_mirror_exact_figure_takes_no_axis():
+    # an elongated figure, body and head of elliptic section (13 x 17 mm: no revolution), a stalk and a leaf
+    # on one side; mirror-exact as a generated character came (pikmin: mirror 0.044 mm, a false axis 32x
+    # worse that made the fit a spindle). The axis fit leans to the leaf, out of the mirror plane.
+    def figure(P):
+        d = _ellipsoid(P, (0, 0, -18), (13, 17, 28))
+        for c, r in [((0, 0, 24), (14, 16, 17)), ((0, 2, 42), (2, 2, 5)), ((0, 14, 47), (3, 9, 2.5))]:
+            d = -_smax(-d, -_ellipsoid(P, c, r), 2.0)
+        return d
+    syms = S.find_symmetries(_lumped(figure, 0, mirror_exact=True))
+    assert [s.kind for s in syms] == ["mirror"], [(s.kind, s.normal, s.scale) for s in syms]
+    assert abs(syms[0].normal[1]) > 0.999
+
+
+def test_lumped_revolution_keeps_its_axis():
+    def revolution(P):
+        z = P[:, 2]
+        return np.maximum(0.9 * (np.hypot(P[:, 0], P[:, 1]) - 14.0 - 4.0 * np.sin(z / 12.0) + 0.002 * z ** 2),
+                          np.abs(z) - 45.0)
+    syms = S.find_symmetries(_lumped(revolution, 0, mirror_exact=False))
+    assert [s.kind for s in syms] == ["axis"], [(s.kind, s.normal, s.scale) for s in syms]
+    assert abs(syms[0].normal[2]) > 0.998
 
 
 def test_partial_symmetry_has_coverage_below_one():

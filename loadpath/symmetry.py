@@ -53,11 +53,25 @@ Method
   symmetry reports coverage < 1 and the rms of the part that matches).
 - Gate: an RMS mismatch above MAX_MISMATCH (2%) of the bounding diagonal is
   no lump (assumption, see the constant).
-- Competition: a candidate significantly worse than the best accepted one
-  (F test on the variance ratio, N_eff independent lump patches from the
-  best one's own autocorrelation) is dropped: the x plane of the mouse
-  (narrower at the front) is a near-symmetry 2x worse than y. An axis must
-  not be worse than its own mirror planes (the remote's long axis is not).
+- One noise level: a mesh has one lump field, so every true symmetry's
+  mismatch measures the same sigma. Every candidate that beat its null and
+  the gate, mirror or axis, goes into one competition: the smallest scale
+  sets the floor and a candidate significantly worse is dropped (F test on
+  the variance ratio, both df the N_eff independent lump patches of the
+  best one's mismatch autocorrelation, Bonferroni over the candidates).
+  The x plane of the mouse (narrower at the front) is a near-symmetry 2x
+  worse than y; the remote's long axis (a 2-fold turn, not a revolution)
+  is 18x worse than its mirrors. The axis used to be compared only with
+  the mirrors a geometric test put through it, at an angle tolerance of
+  3 s / (L / 2) from the mirror's own scale: a generated character made
+  mirror-exact by its generator (mirror scale 0.044 mm, 0.04% of its size)
+  had its plane 0.57 deg off the axis fit against a 0.14 deg tolerance, so
+  nothing compared them and an axis 32x worse made the fit a spindle
+  (pikmin, 2026-12-12). ASSUMED: lumps are not made symmetric by the
+  generator about only some of a form's symmetries; where they are (a
+  mirror-exact generator and a true revolution) the axis is dropped, as
+  the test against its own planes already did: a symmetry missed, never a
+  false one imposed.
 - Axis noise: the mismatch at rotation by pi (the sides are as far apart as
   they can be, arc pi r, so the lumps are independent when pi r exceeds
   the lump correlation length); same factor sqrt(2).
@@ -65,6 +79,11 @@ Method
 Checked against (bench, loadpath/benchmarks/generated.py, pitch 1.0): plane
 and axis error against info["mirrors"] / info["axis"], `noise` against
 info["lumps"]; tests/test_symmetry.py and the table in the commit message.
+One noise level, against the same bench (mouse, bottle, remote at typical
+seeds 0 and 1 and rough, pitch 0.5 and 1.0: the same symmetries as the
+mirror-only competition found), a mirror-exact elongated figure that is
+no revolution (test_symmetry, the pikmin's case: mirror kept, axis
+dropped) and a lumped solid of revolution (axis kept).
 The bench's warp (a bend of up to 1 mm) is a mismatch at the size of the
 part, not a lump: it appears in the longest band of lump_spectrum and
 inflates `noise` of the whole-surface number, which is why the spectrum is
@@ -413,7 +432,7 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
     docstring for the test), best first; [] when there is none."""
     ctx = _Ctx(mesh, seed=seed)
     rng = np.random.default_rng(seed + 7)
-    found: list[Symmetry] = []
+    passed = []        # (Symmetry, its mismatch at ctx.S on the full target): beat the null, under the gate
 
     # ---- axis
     pt0, a0, gap = _axis_fit(ctx)
@@ -421,10 +440,11 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
     nullA = _null_axis(ctx, n_null, rng)
     tA, pA, okA, rA = _test(max(sc0), [x for _, x in nullA], 1)
     if okA:
-        okA = False
         pt, a = _refine_axis(ctx, pt0, a0, idx=ctx.fit)
         sc, d_pi = _axis_stats(ctx, pt, a, fine=True)
-        okA = _summ(ctx, d_pi, _scale(d_pi))[0] < MAX_MISMATCH * ctx.L
+        rms, cov = _summ(ctx, d_pi, _scale(d_pi))
+        if rms < MAX_MISMATCH * ctx.L:
+            passed.append((Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)), d_pi))
 
     # ---- mirrors: (plane n, d, refined scale, mismatch, unrefined scale)
     cands = []
@@ -439,46 +459,46 @@ def find_symmetries(mesh, seed=0, n_null=N_NULL) -> list[Symmetry]:
                 cands[dup[0]] = (n1, d1, s, dm, s0)
             continue
         cands.append((n1, d1, s, dm, s0))
-    mirrors = []
     if cands:
         nullM = _null_mirror(ctx, n_null, rng)
         xs = [x for _, x in nullM]
-        ok_c = []
         for n1, d1, s, dm, s0 in cands:
             t, p, ok, r = _test(s0, xs, len(cands))
-            if ok:
-                ok_c.append((n1, d1, s, dm, t, p, r))
-        if ok_c:
-            # the best candidate sets the noise floor; another must not be significantly worse (F test on the
-            # variance ratio, the effective number of independent lump patches from the best one's own mismatch)
-            best = min(ok_c, key=lambda c: c[2])
-            neff = _n_eff(ctx, best[3])
-            for n1, d1, s, dm, t, p, r in ok_c:
-                if s > best[2] and stats.f.sf((s / best[2]) ** 2, neff, neff) < ALPHA / len(ok_c):
-                    continue
-                dm = _mirror_stat(ctx, n1, d1, fine=True)
-                s = _scale(dm)
-                rms, cov = _summ(ctx, dm, s)
-                if rms > MAX_MISMATCH * ctx.L:
-                    continue
-                mirrors.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), dm))
-    if okA:
-        # a revolution is as good as its own mirror planes (the ones through the axis): if one is accepted,
-        # the axis must not be significantly worse at generic angles (F test, as above)
-        thru = [(m, dm) for m, dm in mirrors
-                if abs(m.normal @ a) < 3 * m.scale / (0.5 * ctx.L) and abs(m.normal @ pt - m.normal @ m.point) < 3 * m.scale]
-        if thru:
-            floor = min(m.scale for m, _ in thru)
-            neff = _n_eff(ctx, thru[0][1])
-            if max(sc) > floor and stats.f.sf((max(sc) / floor) ** 2, neff, neff) < ALPHA:
-                okA = False
-        if okA:
-            rms, cov = _summ(ctx, d_pi, _scale(d_pi))
-            found.append(Symmetry("axis", pt, a, rms, rms / np.sqrt(2), cov, tA, pA, rA, max(sc)))
-            mirrors = [(m, dm) for m, dm in mirrors if all(m is not q for q, _ in thru)]
-    found += [m for m, _ in mirrors]
+            if not ok:
+                continue
+            dm = _mirror_stat(ctx, n1, d1, fine=True)
+            s = _scale(dm)
+            rms, cov = _summ(ctx, dm, s)
+            if rms > MAX_MISMATCH * ctx.L:
+                continue
+            passed.append((Symmetry("mirror", n1 * d1, n1, rms, rms / np.sqrt(2), cov, t, p, r, s), dm))
+
+    found = _one_noise_level(ctx, passed)
+    ax = next((z for z in found if z.kind == "axis"), None)
+    if ax is not None:
+        # a revolution has every plane through its axis as a mirror: those are the axis, not reported apart
+        found = [z for z in found if z is ax or not (
+            abs(z.normal @ ax.normal) < 3 * z.scale / (0.5 * ctx.L)
+            and abs(z.normal @ ax.point - z.normal @ z.point) < 3 * z.scale)]
     found.sort(key=lambda z: -z.significance)
     return found
+
+
+def _one_noise_level(ctx, passed):
+    """The symmetries in `passed` ((Symmetry, mismatch at ctx.S)) that agree
+    with one lump level: the smallest scale is the floor, and one whose
+    scale is significantly larger is dropped (F test on the variance ratio,
+    Bonferroni over the candidates). Both degrees of freedom are the best
+    one's N_eff: under the null both mismatches are differences of the same
+    lump field, so they have its correlation length; a candidate's own
+    longer one (the form's asymmetry is broad) is evidence against it, not
+    fewer samples. See "One noise level" in the module docstring."""
+    if len(passed) < 2:
+        return [z for z, _ in passed]
+    best, d_best = min(passed, key=lambda c: c[0].scale)
+    neff = _n_eff(ctx, d_best)
+    return [z for z, _ in passed
+            if z.scale <= best.scale or stats.f.sf((z.scale / best.scale) ** 2, neff, neff) >= ALPHA / len(passed)]
 
 
 # ---------------------------------------------------------------- spectrum
