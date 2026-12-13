@@ -1052,6 +1052,9 @@ def main(argv=None):
                          "at the gap's centreline; a STEP of one open shell per panel, the parts passed through to "
                          "<out>.parts.glb, each shut line graded for stripe continuity with a zebra sheet "
                          "(docs/RESURFACE.md, Panels)")
+    rs.add_argument("--deadline", type=float, default=None, metavar="SECONDS",
+                    help="with --panels: stop the run (exit 2) once this many seconds have passed; meshing is watched "
+                         "face by face either way, and a face that does not mesh is passed through as a part")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "patches and flats joined by cuts, fillets, blends, caps and edits, "
                                          "curvature-continuous by default; writes STEP, STL, a report of every join "
@@ -2724,6 +2727,9 @@ def _resurface(args):
     out = args.out or os.path.splitext(args.source)[0] + ".resurface.step"
     if args.panels:
         return _resurface_panels(args, out)
+    if getattr(args, "deadline", None) is not None:
+        print(json.dumps({"ok": False, "error": "--deadline is read with --panels only"}))
+        return 2
     try:
         with _surface_stdout():
             rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
@@ -2747,14 +2753,16 @@ def _resurface_panels(args, out):
     given = [f for f, v in (("--lines", args.lines), ("--image", args.image), ("--marks", args.marks),
                             ("--body", args.body), ("--sharpen", args.sharpen), ("--heatmap", args.heatmap),
                             ("--seal/--no-seal", args.seal != "auto")) if v]
+    deadline = getattr(args, "deadline", None)
     if given:
         print(json.dumps({"ok": False, "error": f"--panels reads its shut lines from the gaps between the panels; "
                                                 f"{', '.join(given)} is not used with it"}))
         return 2
     try:
         with _surface_stdout():
-            rep = resurface_panels_file(args.source, out, size=args.size, scale=args.scale, up=args.up)
-    except (ValueError, RuntimeError) as exc:
+            rep = resurface_panels_file(args.source, out, size=args.size, scale=args.scale, up=args.up,
+                                        deadline=deadline)
+    except (ValueError, RuntimeError, TimeoutError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
     code, why = _panels_exit(rep)

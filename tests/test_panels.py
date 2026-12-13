@@ -124,6 +124,81 @@ def test_a_sheet_no_chart_lays_flat_is_passed_through():
     assert bad.kind == "unchartable" and bad.extra["why"].startswith("no chart"), bad.extra
 
 
+def _flat_face(centre=(0.5, 0.5), radius=0.3, shift=0.0):
+    """A 100 mm square B-spline sheet trimmed by a circle in its parameters: (face, loops) as the run builds them."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    g = np.linspace(0.0, 100.0, 5)
+    poles = np.stack([*np.meshgrid(g, g, indexing="ij"), np.zeros((5, 5))], -1)
+    fit = pn._Fit(poles, (0.0, 0.0), (1.0, 1.0))
+    a = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
+    t = np.column_stack([centre[0] + radius * np.cos(a), centre[1] + radius * np.sin(a)])
+    loops = [(fit.eval(t) + [shift, 0.0, 0.0], t, np.zeros(len(t), bool))]
+    face, _ = pn.trim_face(fit, loops)
+    return face, loops
+
+
+def test_a_trim_edge_that_runs_off_is_caught_before_meshing():
+    from loadpath import panels as pn
+    face, loops = _flat_face()
+    assert pn.trim_problem(face, loops, 0.1) is None
+    face, loops = _flat_face(shift=50.0)                           # the edge 50 mm from the loop it should follow
+    assert "off its loop" in pn.trim_problem(face, loops, 0.1)
+    face, loops = _flat_face(centre=(0.9, 0.5))                    # the circle leaves the surface's domain
+    assert "domain" in pn.trim_problem(face, loops, 0.1)
+
+
+def test_a_face_that_does_not_mesh_is_given_up_and_the_rest_are_meshed():
+    import time
+
+    import numpy as np
+
+    from loadpath import panels as pn
+    faces = [_flat_face()[0] for _ in range(3)]
+    t = time.time()
+    m, ids, failed = pn._tessellate(faces, 0.1, face_seconds=2.0, _stall=1, workers=2)
+    assert set(failed) == {1} and "over 2 s" in failed[1], failed
+    assert sorted(set(np.asarray(ids).tolist())) == [0, 2] and len(m.faces)
+    assert time.time() - t < 30.0
+
+
+def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out():
+    import numpy as np
+
+    from loadpath import panels as pn
+    real, seen = pn.trim_problem, []
+
+    def flag(face, loops, tol):
+        seen.append(1)
+        return "forced" if len(seen) == 5 else real(face, loops, tol)
+    pn.trim_problem = flag
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            r = pn.resurface_panels(_car(tmp), size=0.25 * pc.LENGTH, zebra=False)
+    finally:
+        pn.trim_problem = real
+    dropped = [p for p in r["parts"] if p["kind"] == "unmeshable"]
+    assert len(dropped) == 1 and dropped[0]["why"] == "forced", dropped
+    name = dropped[0]["name"]
+    assert len(r["panels"]) == 14 and r["valid"] and r["shapeGate"]["pass"]
+    assert all(name not in x["panels"] for x in r["shutLines"]) and all(x["continuous"] for x in r["shutLines"])
+    assert all(name not in s["panels"] for s in r["surfaces"])
+    assert sorted(set(np.asarray(r["surfacePanel"]).tolist())) == list(range(14))
+
+
+def test_the_deadline_stops_the_run():
+    with tempfile.TemporaryDirectory() as tmp:
+        src = _car(tmp)
+        run = subprocess.run([sys.executable, "-m", "loadpath", "resurface", src, "--panels", "--deadline", "0.001",
+                              "--out", os.path.join(tmp, "car.step")], capture_output=True, text=True, check=False)
+        assert run.returncode == 2, run.stdout[-2000:]
+        assert "deadline" in json.loads(run.stdout)["error"]
+        run = subprocess.run([sys.executable, "-m", "loadpath", "resurface", src, "--deadline", "10"],
+                             capture_output=True, text=True, check=False)
+        assert run.returncode == 2 and "--panels only" in json.loads(run.stdout)["error"]
+
+
 def test_a_fused_closed_body_is_refused():
     import trimesh
     with tempfile.TemporaryDirectory() as tmp:

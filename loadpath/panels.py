@@ -54,7 +54,12 @@ lamps and mirrors left as parts of their own.
 5. Trimmed at the shut lines: at the gap's centreline (the midpoint of
    each gap pair) where a neighbour is, at the panel's own edge where none
    is (an arch, the sill, the glass opening). One open face per panel, one
-   shell each, all in one STEP.
+   shell each, all in one STEP. Each face's edges are checked before it is
+   meshed (`trim_problem`: each pcurve in its surface's domain, each 3D
+   curve on its loop), and each face is meshed on its own, watched
+   (`_tessellate`: a face not done in `FACE_SECONDS` is given up); a face
+   that fails either makes its panel an "unmeshable" part. `deadline`
+   bounds the whole run.
 6. Graded like a design review. Per shut line, at its centreline points:
    the gap between the two panels' surfaces (G0), the angle between their
    normals (G1), the zebra stripe's offset across it (2 G1 of reflected
@@ -778,7 +783,7 @@ def _components_of(n, pairs):
     return [list(np.nonzero(lab == k)[0]) for k in np.unique(lab)]
 
 
-def theme(panels, B, widths, tol, progress=None, spans=None):
+def theme(panels, B, widths, tol, progress=None, spans=None, clock=None):
     """The theme surfaces: panels joined by shut lines grouped onto one
     B-spline each, so a shut line inside a group is continuous by
     construction (both panels are trimmed from the same surface). A
@@ -800,7 +805,9 @@ def theme(panels, B, widths, tol, progress=None, spans=None):
                 key = tuple(sorted((i, int(j))))
                 length[key] = length.get(key, 0.0) + float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum())
     groups = []
+    clock = clock or _Clock()
     for comp in _components_of(len(panels), sorted(widths)):
+        clock.check("the theme surfaces")
         span = float(min(spans[m] for m in comp))
         smin = 0.5 * float(min(edge[m] for m in comp))      # half the vertex spacing: below it no vertex sets a pole
         whole = _carry(panels, B, comp, tol, span, smin) if len(comp) > 1 else None
@@ -809,6 +816,7 @@ def theme(panels, B, widths, tol, progress=None, spans=None):
             continue
         part = {m: [m] for m in comp}
         for (i, j) in sorted((k for k in length if k[0] in part), key=lambda k: -length[k]):
+            clock.check("the theme surfaces")
             gi, gj = part[i], part[j]
             if gi is gj:
                 continue
@@ -833,6 +841,7 @@ def theme(panels, B, widths, tol, progress=None, spans=None):
     of = {m: k for k, g in enumerate(groups) for m in g["members"]}
     # between groups: refit each group with its neighbours' vertices across the gaps
     for k, g in enumerate(groups):
+        clock.check("the theme surfaces")
         nb = sorted({of[int(j)] for m in g["members"] for L in B[m] for j in L["q"][L["q"] >= 0]} - {k})
         g["neighbours"] = nb
         if not nb or len(g["members"]) > 1:
@@ -961,22 +970,218 @@ def _params(fit, chart, V, X):
     return fit.project(X, fit.t(chart[k]))
 
 
-def _tessellate(faces, tol):
-    """All the trimmed faces triangulated at once (chord `tol`, the shape
-    gate's own unit): (trimesh, face index of each triangle)."""
+def trim_problem(face, loops, tol):
+    """Why a trimmed face's edges should not be meshed, or None. Every edge's
+    pcurve must stay in its surface's domain, and its 3D curve must follow
+    the loop it was built from: no sample of it farther from the loop's
+    points than the loop's longest step (a point between two neighbours is
+    never farther from both) plus `tol`. A curve that runs off (a pcurve
+    interpolated through clamped or repeated parameters overshoots and
+    loops) is what BRepMesh's tangential deflection subdivides without end
+    (a real car's run sat in GCPnts_TangentialDeflection for 2 h 20 min)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from scipy.spatial import cKDTree
+
+    X = np.vstack([x for x, _, _ in loops])
+    step = max(float(np.linalg.norm(np.roll(x, -1, 0) - x, axis=1).max()) for x, _, _ in loops)
+    tree = cKDTree(X)
+    ex = TopExp_Explorer(face, TopAbs_EDGE)
+    while ex.More():
+        e = TopoDS.Edge(ex.Current())
+        ex.Next()
+        c2 = BRepAdaptor_Curve2d(e, face)
+        Q = np.array([[q.X(), q.Y()] for q in (c2.Value(u) for u in np.linspace(c2.FirstParameter(), c2.LastParameter(), 257))])
+        if not np.isfinite(Q).all() or Q.min() < -1e-6 or Q.max() > 1.0 + 1e-6:
+            return "a trim edge leaves its surface's domain"
+        c = BRepAdaptor_Curve(e)
+        P = np.array([[q.X(), q.Y(), q.Z()] for q in (c.Value(u) for u in np.linspace(c.FirstParameter(), c.LastParameter(), 257))])
+        if not np.isfinite(P).all():
+            return "a trim edge is not finite"
+        off = float(tree.query(P)[0].max())
+        if off > step + tol:
+            return f"a trim edge runs {off:.1f} mm off its loop (longest step {step:.1f} mm)"
+    return None
+
+
+FACE_SECONDS = 60.0     # a face that takes longer to mesh than this is taken as hung (the panel car's mesh in well under one)
+
+
+class _Clock:
+    """The run's deadline: `check` raises TimeoutError once `seconds` have passed."""
+
+    def __init__(self, seconds=None):
+        self.end = None if not seconds else time.time() + float(seconds)
+        self.seconds = seconds
+
+    def left(self):
+        return float("inf") if self.end is None else self.end - time.time()
+
+    def check(self, where):
+        if self.left() <= 0:
+            raise TimeoutError(f"panels: the {self.seconds} s deadline passed in {where}")
+
+
+def _mesh_worker(argv):
+    """Child process of `_tessellate`: mesh the faces of a BRep compound
+    whose indices are listed (comma separated), one at a time, saving each
+    as <out>/<k>.npz and saying "start k" / "done k" on stdout. `stall`: a
+    face index to sleep on (the test of the watchdog)."""
     from OCP.BRep import BRep_Builder
-    from OCP.TopoDS import TopoDS_Compound
+    from OCP.BRepTools import BRepTools
+    from OCP.TopoDS import TopoDS_Iterator, TopoDS_Shape
 
     from .subd import tessellate
-    c = TopoDS_Compound()
-    b = BRep_Builder()
-    b.MakeCompound(c)
-    for f in faces:
-        b.Add(c, f)
-    return tessellate(c, deflection=float(tol))
+    path, tol, out, todo, stall = argv[0], float(argv[1]), argv[2], {int(k) for k in argv[3].split(",")}, int(argv[4])
+    shape = TopoDS_Shape()
+    BRepTools.Read_s(shape, path, BRep_Builder())
+    it, k = TopoDS_Iterator(shape), 0
+    while it.More():
+        f = it.Value()
+        it.Next()
+        if k in todo:
+            print("start", k, flush=True)
+            if k == stall:
+                time.sleep(1e6)
+            m, _ = tessellate(f, deflection=tol)
+            np.savez(os.path.join(out, f"{k}.npz"), V=np.asarray(m.vertices), F=np.asarray(m.faces))
+            print("done", k, flush=True)
+        k += 1
+
+
+def _watch(todo, path, tol, out, face_seconds, clock, stall, failed):
+    """Mesh the faces `todo` (indices) in a child process, watched: a face
+    not done within `face_seconds` (or before the deadline), or one the
+    child dies on, goes into `failed` and the child is started again on the
+    rest."""
+    import selectors
+    import subprocess
+    import sys
+    todo = list(todo)
+    while todo:
+        cmd = [sys.executable, "-c", "import sys; from loadpath.panels import _mesh_worker; _mesh_worker(sys.argv[1:])",
+               path, repr(float(tol)), out, ",".join(map(str, todo)), str(stall)]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        current, since = None, time.time()
+        while True:
+            if current is None:                     # between faces (or the child's imports): not a face's time
+                wait = face_seconds - (time.time() - since)
+            else:
+                wait = min(face_seconds - (time.time() - since), clock.left())
+            if wait <= 0 or not sel.select(timeout=wait):
+                proc.kill()
+                proc.wait()
+                k = todo[0] if current is None else current
+                failed[k] = (f"meshing it took over {face_seconds:g} s" if clock.left() > 0
+                             else "the run's deadline passed while meshing it")
+                todo = todo[todo.index(k) + 1:]
+                break
+            line = proc.stdout.readline()
+            if not line:                            # the child ended
+                proc.wait()
+                if todo:                            # ... before it was through: it died on this face
+                    k = todo[0] if current is None else current
+                    failed[k] = f"meshing it stopped the mesher (exit {proc.returncode})"
+                    todo = todo[todo.index(k) + 1:]
+                break
+            word, k = line.split()
+            k = int(k)
+            if word == "start":
+                current, since = k, time.time()
+            else:
+                current, since = None, time.time()
+                todo = todo[todo.index(k) + 1:]
+        sel.close()
+        if clock.left() <= 0:
+            failed.update({k: "the run's deadline passed before it was meshed" for k in todo})
+            return
+
+
+def _tessellate(faces, tol, face_seconds=FACE_SECONDS, clock=None, _stall=-1, workers=None):
+    """The trimmed faces triangulated (chord `tol`, the shape gate's own
+    unit), each face on its own in child processes watched by this one
+    (`_watch`; faces dealt out in turn to `workers`, default the cores up
+    to 8): a face not done within `face_seconds` (or the run's deadline) is
+    given up. Returns (trimesh, face index of each triangle, {face index:
+    why})."""
+    import tempfile
+    import threading
+
+    import trimesh
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepTools import BRepTools
+    from OCP.TopoDS import TopoDS_Compound
+
+    clock = clock or _Clock()
+    failed = {}
+    n = max(1, min(int(workers or min(os.cpu_count() or 1, 8)), len(faces)))
+    with tempfile.TemporaryDirectory() as tmp:
+        c = TopoDS_Compound()
+        b = BRep_Builder()
+        b.MakeCompound(c)
+        for f in faces:
+            b.Add(c, f)
+        path = os.path.join(tmp, "faces.brep")
+        BRepTools.Write_s(c, path)
+        threads = [threading.Thread(target=_watch, args=(range(w, len(faces), n), path, tol, tmp, face_seconds, clock,
+                                                         _stall, failed)) for w in range(n)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        clock.check("meshing")
+        V, F, I, off = [], [], [], 0
+        for k in range(len(faces)):
+            f = os.path.join(tmp, f"{k}.npz")
+            if k in failed or not os.path.exists(f):
+                failed.setdefault(k, "the mesher left it without triangles")
+                continue
+            z = np.load(f)
+            V.append(z["V"])
+            F.append(z["F"] + off)
+            I.append(np.full(len(z["F"]), k))
+            off += len(z["V"])
+    if not V:
+        return trimesh.Trimesh(), np.zeros(0, np.int64), failed
+    return trimesh.Trimesh(np.vstack(V), np.vstack(F), process=False), np.concatenate(I), failed
 
 
 # ---- the run ------------------------------------------------------------------------------
+
+def _drop(keep, panels, faces, rows, fits, charts, B, widths, groups, of):
+    """Everything per panel kept only for the panels `keep` (indices), the
+    shut lines and surfaces renumbered; a line to a dropped panel is now an
+    edge with no neighbour."""
+    new = -np.ones(len(panels), np.int64)
+    new[keep] = np.arange(len(keep))
+    B2 = []
+    for i in keep:
+        loops = []
+        for L in B[i]:
+            L = dict(L)
+            q = np.asarray(L["q"])
+            L["q"] = np.where(q >= 0, new[np.maximum(q, 0)], -1)
+            loops.append(L)
+        B2.append(loops)
+    widths2 = {(int(new[i]), int(new[j])): w for (i, j), w in widths.items() if new[i] >= 0 and new[j] >= 0}
+    gmap, groups2 = {}, []
+    for k, g in enumerate(groups):
+        members = [int(new[m]) for m in g["members"] if new[m] >= 0]
+        if members:
+            gmap[k] = len(groups2)
+            groups2.append(dict(g, members=members, chart={int(new[m]): c for m, c in g["chart"].items() if new[m] >= 0}))
+    for g in groups2:
+        g["neighbours"] = sorted(gmap[n] for n in g.get("neighbours", []) if n in gmap)
+    of2 = {int(new[i]): gmap[of[i]] for i in keep}
+    for i in keep:
+        rows[i]["surface"] = of2[int(new[i])]
+    pick = [faces, rows, fits, charts]
+    return ([panels[i] for i in keep], *([x[i] for i in keep] for x in pick), B2, widths2, groups2, of2)
+
 
 def _write_parts(pieces, path):
     import trimesh
@@ -988,11 +1193,16 @@ def _write_parts(pieces, path):
 
 
 def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance=None, zebra=True, progress=None,
-                     samples=30000):
+                     samples=30000, deadline=None, face_seconds=FACE_SECONDS):
     """`loadpath resurface --panels`: see the module docstring. Writes `out`
     (a STEP of one open shell per panel), a .json report and, with `zebra`,
     a zebra sheet of every shut line beside it, and the parts (glass,
-    wheels, ...) as a mesh file `<stem>.parts.glb`. Returns the report."""
+    wheels, ...) as a mesh file `<stem>.parts.glb`. Returns the report.
+    `deadline`: seconds for the whole run, checked between steps (a step
+    in native code runs to its end; meshing is watched: `_tessellate`);
+    past it, TimeoutError. A trimmed face whose edges run off
+    (`trim_problem`) or that does not mesh within `face_seconds` makes its
+    panel a part ("unmeshable", with `why`), and the run goes on."""
     import trimesh
 
     from . import classa, subd
@@ -1007,13 +1217,16 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
         if progress:
             progress(f"{name}: {stages[name]} s")
 
+    clock = _Clock(deadline)
     t = time.time()
     pieces, T = read_pieces(source, size=size, scale=scale, up=up)
     stage("read", t)
+    clock.check("reading")
     t = time.time()
     classify(pieces)
     panels = [p for p in pieces if p.kind == "panel"]
     stage("classify", t)
+    clock.check("classifying")
     if not panels:
         kinds = sorted({p.kind for p in pieces})
         raise ValueError(f"panels: no open panel seen from outside among {len(pieces)} pieces ({', '.join(kinds)}); a fused "
@@ -1024,6 +1237,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     t = time.time()
     spans = []
     for p in panels:                    # no one panel stops the run: one no surface fits is passed through
+        clock.check("the panels' own fits")
         try:
             spans.append(_alone_span(p, tol))
         except (RuntimeError, ValueError, np.linalg.LinAlgError, MemoryError) as e:
@@ -1039,27 +1253,52 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     t = time.time()
     B, widths = shut_lines(panels)
     stage("shut lines", t)
+    clock.check("finding the shut lines")
     t = time.time()
-    groups, of = theme(panels, B, widths, tol, progress, spans=spans)
+    groups, of = theme(panels, B, widths, tol, progress, spans=spans, clock=clock)
     fits = [groups[of[i]]["fit"] for i in range(len(panels))]
     charts = [groups[of[i]]["chart"][i] for i in range(len(panels))]
     stage("fit", t)
     t = time.time()
-    faces, rows = [], []
+    faces, rows, bad = [], [], {}
     for i, p in enumerate(panels):
+        clock.check("trimming")
         loops = trim_loops(p, B[i], fits[i], charts[i])
         face, valid = trim_face(fits[i], loops)
+        why = trim_problem(face, loops, tol)
+        if why:
+            bad[i] = why
         faces.append(face)
         rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i]))
     stage("trim", t)
     size_mm = float(np.linalg.norm(np.ptp(body.vertices, axis=0)))
 
-    # the result's surfaces, the shape gate on each panel's own area, the Class-A face checks
+    # the result's surfaces (each face meshed on its own, watched), the shape gate on each panel's own area, the
+    # Class-A face checks
     t = time.time()
-    surface, face_ids = _tessellate(faces, tol)
+    good = [i for i in range(len(panels)) if i not in bad]
+    surface, face_ids, failed = _tessellate([faces[i] for i in good], tol, face_seconds=face_seconds, clock=clock)
+    bad.update({good[k]: why for k, why in failed.items()})
+    stage("mesh", t)
+    if bad:
+        for i, why in bad.items():
+            demote(panels[i], "unmeshable", why)
+        keep = [i for i in range(len(panels)) if i not in bad]
+        new = {i: k for k, i in enumerate(keep)}
+        face_ids = np.array([new[good[k]] for k in face_ids], np.int64)
+        meshed = [k for k in range(len(good)) if k not in failed]
+        surface = surface.submesh([np.nonzero(np.isin(face_ids, [new[good[k]] for k in meshed]))[0]], append=True) \
+            if len(face_ids) else surface
+        panels, faces, rows, fits, charts, B, widths, groups, of = _drop(keep, panels, faces, rows, fits, charts, B, widths,
+                                                                         groups, of)
+        depths(pieces)
+        if not panels:
+            raise ValueError("panels: no panel's face meshed; see the pieces' `why`")
+    t = time.time()
     total = sum(p.area for p in panels)
     gates = []
     for i, p in enumerate(panels):
+        clock.check("the gates")
         k = int(max(200, samples * p.area / total))
         X, _ = trimesh.sample.sample_surface(p.mesh(), k, seed=i)
         tt = _params(fits[i], charts[i], p.V, X)
@@ -1084,6 +1323,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     items, titles = [], []
     lim_off = 2.0 * CLASSES["A"]["G1"]
     for i, p in enumerate(panels):
+        clock.check("grading the shut lines")
         for L in B[i]:
             for j in np.unique(L["q"][L["q"] >= 0]):
                 j = int(j)

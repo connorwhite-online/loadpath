@@ -375,7 +375,7 @@ mirrors. Sealing that into one skin loses the layout Class A is judged on. `load
 - Exit codes:
   - 0: pass;
   - 1: a face is not valid;
-  - 2: no open panel seen from outside (a fused body: refused);
+  - 2: no open panel seen from outside (a fused body: refused), or the `--deadline` passed;
   - 3: the shape gate failed.
 
   Continuity and Class A are reported, not exit codes.
@@ -420,7 +420,13 @@ A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers
 
   The hood vent reproduces the failure: on the old split the same LSCM error is raised (`tests/test_panels.py`).
 - Classify took 66 of the 74 s. The depth of each part (its distance to the panels) was one nearest-point query per part, each building its search tree over the whole body. With 412 parts on a 385k-face car (the 10 mm eval car plus 400 clips) those queries took 81 s; as one query, classify takes 4.1 s.
-- Not yet re-run on the Porsche.
+- Re-run on the Porsche with the change above. It then sat in meshing for 2 h 20 min: 402 trimmed faces were meshed as one compound, and two of OpenCascade's mesher threads subdivided one edge curve without end (GCPnts_TangentialDeflection), out of reach of Python. Now:
+  - Each trimmed face's edges are checked before meshing (`trim_problem`). Each pcurve must stay in its surface's domain. Each 3D curve must stay within the loop's longest step (+ tolerance) of the loop it was built from.
+  - Each face is meshed on its own in child processes. A watcher gives up a face after `FACE_SECONDS` (60 s; the eval car's faces take well under one), kills the child and starts it again on the rest.
+  - A face that fails either test makes its panel a part (`unmeshable`, with `why`), and its shut lines are dropped.
+  - `--deadline SECONDS` stops the whole run (exit 2), checked between steps and while meshing.
+
+  On the eval car meshing takes 5.5 s against 2.9 s as one compound, with the same 232,339 triangles.
 
 Not there:
 - Fused meshes. A car modelled as one welded skin, with grooves where its shut lines are, has no panels and is refused (exit 2). Cutting it at the grooves, or at the caller's `lines`/`view_lines`, is the next step.
