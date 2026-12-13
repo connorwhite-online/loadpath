@@ -1659,21 +1659,28 @@ def _split(cage, mir, point, normal):
 
 def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None):
     """A subd.quad_cage laid coarse, star points cancelled, then split
-    (every quad in four) until its fit carries the form.
+    (every quad in four) where a split serves as well as a new lay.
 
-    Fresh cages are laid, each at the face count the h^4 law gives from
-    the last fit (error ~ h^4 ~ faces^-2), only while the measured error
-    falls at that law's rate: that is a smooth form not resolved yet, and
-    only a new lay can follow it. Once the error falls slower (crisp edges
-    and steps, which a smooth cage rounds by ~h: faces^-1/2, measured on a
-    sealed car body 3.74, 2.75, 1.83, 1.36 mm at 301, 444, 839, 2046
-    quads) a new lay buys star points and no form, so the cage is split
-    instead: a split adds no star point, and split cages were measured as
-    close as fresh ones of their size (1204 quads from 301: 1.85 mm with
-    30 star points; a fresh 1004: 1.88 with 66; 4816 from 301: 1.08 with
-    30; a fresh 5887: 126 star points). Splits stop at the tolerance or at
-    `max_quads` (QUADS_DENSE: the fit and the patches of more quads do not
-    fit in the minute; the report then says not converged).
+    Fresh cages are laid first, each at the face count the h^4 law gives
+    from the last fit (error ~ h^4 ~ faces^-2; at most four times the last
+    count, up to a quarter of `max_quads`). What the error then does says
+    what is left of it. Of A faces^-2 (a smooth form not resolved) and
+    B faces^-1/2 (crisp edges and steps, which a smooth cage rounds by
+    ~h) the crisp share is the larger one when the measured rate is under
+    the mean of the two, 1.25 (a sealed car body: 3.74, 2.75, 1.83, 1.36
+    mm at 301, 444, 839, 2046 quads, rate 0.5: the old loop of four law
+    steps ended at 5887 quads without reaching 0.17). There a new lay
+    buys star points and no form, so the cage is split instead: a split
+    adds no star point, and on that body split cages were as close as
+    fresh ones of their size (1204 quads from 301: 1.85 mm with 30 star
+    points; a fresh 1004: 1.88 with 66; 1776 from 444: 1.42 with 39; a
+    fresh 2046: 1.36 with 99). Where the rate is the smooth law's, or the
+    cage has not the mesh's handles (a spray bottle's grip is closed at
+    540 quads and open at 1052: split, 0.55 mm p99 at 2160 quads; laid
+    anew, 0.31 at 2607), one more cage is laid at the law's count
+    instead. Nothing goes past `max_quads` (QUADS_DENSE: the fit and the
+    patches of more quads do not fit in the minute); the report says
+    converged or not, the rate, the splits and whether the handles match.
 
     With a mirror plane in `symmetry` the cage is laid on one half and
     reflected (subd.mirrored_quad_cage), its star points cancelled on one
@@ -1722,28 +1729,48 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         D = b2[H.G].mean(axis=(1, 2))
         return c0, float(np.sqrt(max(np.percentile(D, 99), 0.0))) * PROFILE
 
-    cage = mir = None
-    last = None                     # (quads, error) of the lay before
     splits = 0
-    for rnd in range(4):
+    cage = mir = e = None
+    hist = []                       # (quads, error) of the fresh lays kept
+    asked = n
+    for rnd in range(6):
         c0, m0 = lay(n) if rnd else lay(n, (1.0,))       # the first guess is only measured: not worth five lays
         c0, e0 = fit(c0, m0)
         if progress:
             progress(f"sparse cage (quad_cage route) lay {rnd}: {len(c0.Q)} quads, form error {e0:.3f} mm")
         if cage is not None and e0 >= e:
             break                   # a denser lay that is no closer: keep the one before
-        slow = last is not None and len(c0.Q) > last[0] and e0 * (len(c0.Q) / last[0]) ** 2 > last[1]
-        cage, mir, e = c0, m0, e0
-        last = (len(c0.Q), e0)
-        if e <= tol or slow or n >= cap // 4:
+        cage, mir, e, asked = c0, m0, e0, n
+        hist.append((len(c0.Q), e0))
+        if e <= tol or n >= cap // 4:
             break
-        n = min(int(np.ceil(len(c0.Q) * np.sqrt(e / tol))), cap // 4)       # a lay leaves room for one split
-    while e > tol and 4 * len(cage.Q) <= cap:
+        # the law's step, at most four times the quads (the rate is read between like cages) and room left to split
+        n = min(int(np.ceil(len(c0.Q) * np.sqrt(e / tol))), 4 * len(c0.Q), cap // 4)
+    # the rate the error fell at between the last two lays: the crisp share of
+    # A faces^-2 + B faces^-1/2 is the larger one below the mean of the two rates
+    rate = None
+    if len(hist) > 1 and hist[-1][0] > hist[-2][0]:
+        rate = float(np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]))
+    crisp = rate is not None and rate < 0.5 * (2.0 + 0.5)
+    # a cage that closed one of the mesh's handles (a bottle's grip at 540 quads) has not resolved the form either
+    whole = cage.n - len(cage.E) + len(cage.Q) == int(mesh.euler_number)
+    crisp = crisp and whole
+    while e > tol and not crisp and asked < cap:
+        # a smooth form not resolved yet: a new lay follows it, a split would not
+        n = min(max(int(np.ceil(len(cage.Q) * np.sqrt(e / tol))), 2 * asked), cap)
+        c0, m0 = lay(n)
+        c0, e0 = fit(c0, m0)
+        if progress:
+            progress(f"sparse cage (quad_cage route) lay at {n}: {len(c0.Q)} quads, form error {e0:.3f} mm")
+        if e0 >= e:
+            break
+        cage, mir, e, asked = c0, m0, e0, n
+    while e > tol and 4 * asked <= cap:         # by the count asked: Instant Meshes lays about it (540, 704 for 500)
         try:
             c0, m0 = _split(cage, mir, pp, pn)
         except ValueError:
             break
-        cage, mir = c0, m0
+        cage, mir, asked = c0, m0, 4 * asked
         cage, e = fit(cage, mir)
         splits += 1
         if progress:
@@ -1751,7 +1778,8 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     cage.mirror, cage.mirrors = None, []
     if mir is not None:
         cage.mirror, cage.mirrors = mir, [{"point": pp, "normal": pn, "index": mir}]
-    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None, splits=splits)
+    report.update(route="quad_cage", formError=e, converged=e <= tol, mirrored=mir is not None, splits=splits,
+                  rate=rate, handles=bool(cage.n - len(cage.E) + len(cage.Q) == int(mesh.euler_number)))
     return cage
 
 
