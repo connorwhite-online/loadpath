@@ -208,6 +208,10 @@ def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
         S.trim_panel(s, triangles[[0, -1]])
     with np.testing.assert_raises_regex(ValueError, "nonmanifold"):
         S.trim_panel(s, np.vstack([triangles, triangles[0]]))
+    # Both triangles have positive winding but traverse 0 -> 5 in the
+    # same direction. No edge appears more than twice.
+    with np.testing.assert_raises_regex(ValueError, "nonmanifold"):
+        S.trim_panel(s, np.array([[0, 5, 1], [0, 5, 6]], dtype=np.uint16))
 
 
 def test_panel_grid_preserves_third_derivatives_on_unequal_patches():

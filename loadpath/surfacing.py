@@ -1633,13 +1633,19 @@ def _panel_loops(uv, triangles):
         raise ValueError("folded, degenerate or inconsistently wound panel in the sample plane")
     if reverse:
         f = f[:, ::-1]
-    edges = np.stack([f.ravel(), np.roll(f, -1, axis=1).ravel()], axis=1)
-    _, first, counts = np.unique(np.sort(edges, axis=1), axis=0, return_index=True, return_counts=True)
-    if counts.max() > 2 or len(np.unique(edges, axis=0)) != len(edges):
+    # One sort by unordered endpoints. An interior edge must occur
+    # exactly twice, once in each direction. Keep the unpaired edges in
+    # lexicographic order so each trim starts at the same vertex.
+    i, j = f.ravel(), np.roll(f, -1, axis=1).ravel()
+    lo, hi = np.minimum(i, j), np.maximum(i, j)
+    order = np.lexsort((hi, lo))
+    i, j, lo, hi = i[order], j[order], lo[order], hi[order]
+    paired = (lo[1:] == lo[:-1]) & (hi[1:] == hi[:-1])
+    if (paired[:-1] & paired[1:]).any() or (paired & (i[1:] == i[:-1])).any():
         raise ValueError("overlapping or nonmanifold panel triangles")
-    rim = edges[first[counts == 1]]
-    following = dict(rim.tolist())
-    if len(following) != len(rim) or set(following) != set(following.values()):
+    rim = ~(np.r_[False, paired] | np.r_[paired, False])
+    following = dict(zip(i[rim].tolist(), j[rim].tolist()))
+    if len(following) != rim.sum() or set(following) != set(following.values()):
         raise ValueError("panel outlines must be disjoint closed loops")
     loops = []
     while following:
