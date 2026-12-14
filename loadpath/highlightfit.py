@@ -5,6 +5,8 @@ strip lights run in four directions. The image derivatives below are checked
 against finite differences of the mirror law and an analytic parabolic
 cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
+Local normal equations are checked against the dense spline Jacobian,
+including at knot lines and clamped ends.
 """
 import numpy as np
 
@@ -56,32 +58,77 @@ def zebra_field(jets, size, angles=np.arange(4)*np.pi/4):
                      -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
 
 
-def _jets(uv, poles, span):
+def _axes(uv, poles, span):
     """Differentiate the spline in physical lengths, once for all rounds."""
-    u, v = uv.T
-    U, V = [np.array([S.basis(n, 5, False, t, k) / length**k for k in range(4)])
-            for n, t, length in zip(poles, (u, v), span)]
-    return np.stack([(U[i, :, :, None] * V[j, :, None, :]).reshape(len(u), -1)
+    return [[S.basis(n, 5, False, t, k) / length**k for k in range(4)]
+            for n, t, length in zip(poles, uv.T, span)]
+
+
+def _jets(uv, poles, span):
+    U, V = _axes(uv, poles, span)
+    return np.stack([(U[i][:, :, None] * V[j][:, None, :]).reshape(len(uv), -1)
                      for i, j in fairfit._DERIVS], axis=1)
 
 
-def _step(h, J, r, R, delta, band):
+class _JetBasis:
+    """Group triangle samples by knot cell. A quintic has only 6 × 6
+    supporting controls per cell, regardless of the overall panel size.
+    Keep the input order for quadrature weights and line search.
+    """
+
+    def __init__(self, uv, poles, span):
+        U, V = _axes(uv, poles, span)
+        # Only interior knots separate the clamped spans. At 1 the
+        # last span stays active, as in the basis evaluator.
+        i, j = (np.searchsorted(S._flat_knots(n, 5, False)[6:-6], t, side="right")
+                for n, t in zip(poles, uv.T))
+        self.count = len(uv)
+        self.n = poles[0] * poles[1]
+        self.cells = []
+        keys = i*poles[1] + j
+        order = np.argsort(keys, kind="stable")
+        for ids in np.split(order, np.flatnonzero(np.diff(keys[order])) + 1):
+            a, b = i[ids[0]], j[ids[0]]
+            cols = ((a + np.arange(6))[:, None]*poles[1] + b + np.arange(6)).ravel()
+            left = [row[ids, a:a+6, None] for row in U]
+            right = [row[ids, None, b:b+6] for row in V]
+            W = np.stack([left[k]*right[l] for k, l in fairfit._DERIVS], axis=1)
+            self.cells.append((ids, cols, W.reshape(len(ids), len(fairfit._DERIVS), len(cols))))
+
+    def __matmul__(self, h):
+        jets = np.empty((self.count, len(fairfit._DERIVS)), dtype=np.result_type(h, float))
+        for ids, cols, W in self.cells:
+            jets[ids] = W @ h[cols]
+        return jets
+
+    def normal_equations(self, dr, r):
+        """Assemble J.T @ J and J.T @ r without a samples-by-net Jacobian."""
+        H = np.zeros((self.n, self.n))
+        g = np.zeros(self.n)
+        for ids, cols, W in self.cells:
+            local = (dr[ids] @ W).reshape(-1, len(cols))
+            H[np.ix_(cols, cols)] += local.T @ local
+            g[cols] += local.T @ r[ids].ravel()
+        return H, g
+
+
+def _normal_step(H, g, R, delta, band):
     """Gauss-Newton model plus a quadratic data term. Choose the data
     weight by discrepancy, matching the RMS budget for both energies."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
 
-    A, H = R.T @ R, J.T @ J
+    A = R.T @ R
     if not np.trace(H):
-        return np.zeros_like(h)
+        return np.zeros_like(g)
     scale = np.trace(A) / np.trace(H)
-    H *= scale
+    H = H * scale
     # Unsupported corners can have null columns in both forms. A
     # roundoff-sized diagonal holds such increments at zero.
-    H.flat[::len(h)+1] += np.finfo(float).eps * np.trace(H)
+    H.flat[::len(g)+1] += np.finfo(float).eps * np.trace(H)
     e, Q = eigh(H, A + H)
     e = np.clip(e, 0, 1)
-    d, f = Q.T @ (R.T @ delta), scale * (Q.T @ (J.T @ r))
+    d, f = Q.T @ (R.T @ delta), scale * (Q.T @ g)
 
     def move(t):
         return -Q @ (((1-t)*d + t*f) / ((1-t)*(1-e) + t*e))
@@ -89,9 +136,9 @@ def _step(h, J, r, R, delta, band):
     def excess(t):
         return np.mean((R @ move(t) + delta)**2) - band**2
 
-    floor = len(h) * np.finfo(float).eps
+    floor = len(g) * np.finfo(float).eps
     if excess(floor) > 0:
-        return np.zeros_like(h)
+        return np.zeros_like(g)
     if excess(1-floor) <= 0:
         return move(1-floor)
     t = floor
@@ -108,6 +155,10 @@ def _step(h, J, r, R, delta, band):
     return move(t)
 
 
+def _dense_step(J, r, R, delta, band):
+    return _normal_step(J.T @ J, J.T @ r, R, delta, band)
+
+
 def _peak_step(h, J, r, R, delta, rms, peak):
     """Solve in the null space of outward-moving active data rows.
 
@@ -122,11 +173,11 @@ def _peak_step(h, J, r, R, delta, rms, peak):
     Q = None
     while True:
         if Q is None:
-            move = _step(h, J, r, R, delta, rms)
+            move = _dense_step(J, r, R, delta, rms)
         else:
             if not Q.shape[1]:
                 return np.zeros_like(h)
-            move = Q @ _step(np.zeros(Q.shape[1]), J @ Q, r, R @ Q, delta, rms)
+            move = Q @ _dense_step(J @ Q, r, R @ Q, delta, rms)
         de = R @ move
         contact = (np.abs(delta) >= peak*(1-eps)) & (np.abs(delta+de) > peak)
         if not (contact & ~active).any():
@@ -171,12 +222,16 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None):
         # All points are independent. Differentiate with respect to
         # nine jet entries, then apply the exact spline chain rule.
         dr = np.stack([residual(jets + 1j*1e-30*d).imag / 1e-30 for d in np.eye(9)], -1)
-        J = (dr @ W).reshape(r.size, -1)
         delta = R @ h - z
-        if peak is None:
-            step = _step(h, J, r.ravel(), R, delta, band)
+        if isinstance(W, _JetBasis):
+            step = _normal_step(*W.normal_equations(dr, r), R, delta, band)
         else:
-            step = _balanced_step(h, J, r.ravel(), R, delta, band, peak)
+            J = (dr @ W).reshape(r.size, -1)
+            if peak is None:
+                step = _dense_step(J, r.ravel(), R, delta, band)
+            else:
+                step = _balanced_step(h, J, r.ravel(), R, delta, band, peak)
+            del J
         if not step.any():
             break
         value = np.sum(r*r)
@@ -238,7 +293,11 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     a, b, c = corners.transpose(1, 0, 2)
     area = np.abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
     area /= area.sum()
-    W = _jets(corners.mean(1), poles, span)
+    # The balanced pass uses the variation fit as a hard reference.
+    # Preserve the dense summation order for both: last-bit differences
+    # can activate a different contact and change the subsequent steps.
+    basis = _JetBasis if energy == "highlight" else _jets
+    W = basis(corners.mean(1), poles, span)
 
     def residual(jets):
         if energy in ("variation", "balanced"):
