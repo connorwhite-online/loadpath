@@ -1511,7 +1511,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if no_harm and not gate["pass"] and not turned:
             # do no harm: a result farther from the source than its lumps allow is farther from the form
             # than the source itself, so the source fitted within that noise (`_no_harm`) is kept instead
-            harm = _no_harm(mesh, str(out), gate, lambda S: _with_folds(shape_gate(
+            # the source itself when it is closed: a sealed skin has already filled the vents and gaps
+            # the fit should keep (Flipper One measured: 1.74 mm RMS to the input fitting the sealed skin)
+            fit_on = source if getattr(source, "is_watertight", False) else mesh
+            harm = _no_harm(fit_on, str(out), gate, lambda S: _with_folds(shape_gate(
                 S, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"], features=True), frep),
                 chord, progress)
             if harm["kept"]:
