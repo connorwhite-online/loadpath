@@ -462,16 +462,49 @@ def _folds(V, Q, vq, vs, X):
     return bool(((flip[0] | flip[1]) & (flip[2] | flip[3])).any())
 
 
-def lay_creases(cage, mesh, tol, h=None, progress=None):
+def network(polylines, reach):
+    """Polylines ((points (k, 3), closed) pairs) as feature_lines returns
+    its lines: (points, closed, (start node, end node)) and the node
+    positions. Open ends within `reach` of each other are one node (a
+    corner where found lines stop short of meeting), at their mean, and
+    each such line is carried on to its nodes."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+
+    ends = np.array([P[i] for P, closed in polylines if not closed for i in (0, -1)], float).reshape(-1, 3)
+    if len(ends) > 1:
+        lab = fcluster(linkage(ends, "single"), float(reach), "distance") - 1
+    else:
+        lab = np.zeros(len(ends), int)
+    nodes = np.array([ends[lab == k].mean(0) for k in range(int(lab.max()) + 1)]) if len(ends) else np.zeros((0, 3))
+    out, k = [], 0
+    for P, closed in polylines:
+        P = np.asarray(P, float)
+        if closed:
+            out.append((P, True, (None, None)))
+            continue
+        a, b = int(lab[k]), int(lab[k + 1])
+        k += 2
+        Q = P
+        if np.linalg.norm(nodes[a] - Q[0]) > 1e-9:
+            Q = np.vstack([nodes[a], Q])
+        if np.linalg.norm(nodes[b] - Q[-1]) > 1e-9:
+            Q = np.vstack([Q, nodes[b]])
+        out.append((Q, False, (a, b)))
+    return out, nodes
+
+
+def lay_creases(cage, mesh, tol, h=None, progress=None, lines=None):
     """The cage with its edges on the mesh's feature lines made creases:
     returns (cage, report). The cage's vertices on each taken line are
-    moved onto it."""
+    moved onto it. `lines`: the lines to lay ((lines, nodes) as
+    feature_lines or `network` returns them) in place of feature_lines'
+    own."""
     from scipy.spatial import cKDTree
 
     from .subd import Cage
 
     h = float(h) if h else float(np.sqrt(mesh.area / len(cage.Q)))
-    lines, nodes = feature_lines(mesh, tol, h)
+    lines, nodes = feature_lines(mesh, tol, h) if lines is None else lines
     rep = {"lines": len(lines), "taken": 0, "creaseEdges": 0, "refused": {}, "refusedAt": [], "length": 0.0,
            "takenLength": 0.0}
 

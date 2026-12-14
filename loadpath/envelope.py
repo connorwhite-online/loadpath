@@ -33,6 +33,14 @@ makes it fills a handle and webs a figure's arms to its body. `seal` (and
 united as they are (generalized winding number, no ball, any genus), the
 ball is rolled only for open sheets, and the probe is the one whose skin
 still carries the source by the shape gate's own measure. See `seal`.
+
+A hollow part that opens through one mouth (a generated pod: a shell 2 mm thick round an empty inside, a
+pipe opening into it) defeats every ball: one that passes the mouth fills the inside as outside and leaves
+only the wall's slab, one that does not webs the part's own concavities. `seal` then tries rooms and doors
+(`_rooms`): the inside a small ball reaches only through a door the ladder's largest ball cannot pass, and
+that is wider and deeper behind its door than that ball, is filled, and its door is the large ball's
+surface across the mouth. The room's own walls (the inner face of the shell, a bore into it) are then
+buried at any depth (`room_walls`), and its outer face still counts.
 """
 import numpy as np
 
@@ -124,6 +132,121 @@ def _rung(g, r):
     """`_ball` and the (shells, Euler number) of its skin."""
     inside, centres, dc = _ball(g, r)
     return inside, centres, dc, _topology(inside)
+
+
+# How much farther than r_b - r_s from the big ball's centres a small ball's centre still counts as inside the
+# big ball's sweep, pitches: each ball's centres are read off the distance to the samples' nodes, each up to half
+# a node diagonal off the surface, so the two can disagree by sqrt(3). Within it, the small balls resting on a
+# flat or convex face lie in the big ball's sweep, and no film of small centres joins one concavity to another.
+DOOR_SLACK = float(np.sqrt(3.0))
+
+
+def _big(g, rb):
+    """The distance of every node to the centres of a ball of rb pitches rolled round the outside, pitches."""
+    from scipy import ndimage
+
+    lab, _ = ndimage.label(g.D > rb)
+    return edtjit.distance(lab == lab[0, 0, 0])
+
+
+def _rooms(g, rs, rb, dcb=None):
+    """Rooms and doors: the small ball's centres (r_s pitches) with the rooms taken out, and the rooms.
+
+    S, the centres a ball of r_s reaches from outside that the sweep of a ball of r_b does not cover, is the
+    concavities the big ball webs (a fillet at a boss's root, the gap between two bosses, the space under a
+    pipe) and the hollows the small ball enters through an opening the big one cannot pass (a pod's inside,
+    reached through its mouth). Each face-connected piece of S meets the big ball's sweep across its door.
+    A piece is a room when it is both:
+    - wider behind its door than at it: the largest ball inside it (its largest distance to the source)
+      more than a pitch (D's resolution) larger than the largest that sits in its door; a slot as wide
+      inside as at its mouth is not a room, however deep;
+    - deeper behind its door than the big ball: its volume over its door's area over r_b. Behind its
+      opening, a concavity the big ball webs lies within about r_b of the ball's surface (a dovetail, an
+      undercut), so a room is measured past that, not picked by size.
+    `dcb`: the distance of every node to the big ball's centres (`_big`), when the caller has it.
+    Returns (centres, [{volume (pitches^3), door (pitches^2), depth (pitches), wide, narrow (the largest
+    ball inside and in the door, pitches)}] of the rooms, the rooms' centres), the last two None for no room."""
+    from scipy import ndimage
+
+    lab, _ = ndimage.label(g.D > rs)
+    cs = lab == lab[0, 0, 0]
+    dcb = _big(g, rb) if dcb is None else dcb
+    swept = dcb <= rb - rs + DOOR_SLACK
+    kl, k = ndimage.label(cs & ~swept)
+    if k == 0:
+        return cs, None, None
+    by = cs & swept                                     # the small ball's centres the big ball's sweep holds
+    door = np.zeros(k + 1)
+    at = np.zeros(g.D.shape, bool)                      # a piece's nodes beside its door
+    for a in range(3):
+        lo_, hi_ = [slice(None)] * 3, [slice(None)] * 3
+        lo_[a], hi_[a] = slice(None, -1), slice(1, None)
+        lo_, hi_ = tuple(lo_), tuple(hi_)
+        for x, y in ((lo_, hi_), (hi_, lo_)):
+            face = (kl[x] > 0) & by[y]
+            door += np.bincount(kl[x][face], minlength=k + 1)
+            at[x] |= face
+    idx = np.arange(1, k + 1)
+    volume = np.bincount(kl.ravel(), minlength=k + 1)[1:].astype(float)
+    wide = np.asarray(ndimage.maximum(g.D, kl, idx), float)
+    narrow = np.asarray(ndimage.maximum(g.D, np.where(at, kl, 0), idx), float)
+    depth = volume / np.maximum(door[1:], 1.0)
+    room = (door[1:] > 0) & (depth > rb) & (wide > narrow + 1.0)
+    if not room.any():
+        return cs, None, None
+    keep = np.zeros(k + 1, bool)
+    keep[idx[room]] = True
+    info = [dict(volume=float(volume[i]), door=float(door[1 + i]), depth=float(depth[i]), wide=float(wide[i]),
+                 narrow=float(narrow[i])) for i in np.flatnonzero(room)]
+    rm = keep[kl]
+    # The door is where the sweep itself ends. DOOR_SLACK only absorbs D's resolution when the pieces are told
+    # apart; the swept nodes it adds beside a room are the room's. Left outside, they let the small ball
+    # past the door's rim, and a lip thinner than the grid there is left outside the skin as a fin. On the
+    # test pod at 5 mm, the last 20 mm of its 2 mm pipe was lost that way (19 mm off; 10 with this).
+    rm |= by & (dcb > rb - rs) & (edtjit.distance(rm) <= DOOR_SLACK + 1.0)
+    return cs & ~rm, info, rm
+
+
+def _walls(rm, g, rs):
+    """What `room_walls` needs of the rooms whose centres are `rm` (r_s pitches): their centres' outer layer
+    (mm) and how near a source sample lies to it when it bounds a room (r_s and two pitches: a node is a
+    centre when it lies over r_s from its nearest sample's node, which is itself up to a pitch off)."""
+    from scipy import ndimage
+
+    edge = rm & ~ndimage.binary_erosion(rm)
+    return dict(points=(g.lo + np.argwhere(edge) * g.pitch).astype(np.float32), near=float((rs + 2.0) * g.pitch),
+                pitch=float(g.pitch))
+
+
+def room_walls(source, X, walls):
+    """Which of the samples X (of the trimesh `source`) bound a room the seal filled (`walls`: its report's):
+    within walls["near"] of the room's centres, with no source between the sample and its nearest centre.
+    The inner face of a wall round the room, the bore of a pipe or fitting that opens into it, a floater
+    inside it. The outer face of the same wall sees the room only through the wall, so it is not one,
+    however thin the wall. Filling the room is what put these under the skin: they are buried at any
+    depth, where the gate's reach rule would count those within the small ball's radius."""
+    X = np.asarray(X, float)
+    out = np.zeros(len(X), bool)
+    if not walls or not len(walls["points"]) or not len(X):
+        return out
+    from scipy.spatial import cKDTree
+
+    pts = np.asarray(walls["points"], float)
+    d, i = cKDTree(pts).query(X, distance_upper_bound=walls["near"])
+    near = np.flatnonzero(np.isfinite(d))
+    if not len(near):
+        return out
+    O = X[near]
+    v = pts[i[near]] - O
+    L = np.linalg.norm(v, axis=1)
+    u = v / np.maximum(L, 1e-12)[:, None]
+    eps = 0.02 * walls["pitch"]                         # off the sample's own triangle
+    loc, ray, _ = source.ray.intersects_location(O + eps * u, u, multiple_hits=False)
+    hit = np.full(len(O), np.inf)
+    if len(ray):
+        np.minimum.at(hit, ray, np.einsum("ij,ij->i", loc - O[ray], u[ray]))
+    out[near] = hit >= L
+    return out
 
 
 COARSE_ABOVE = 2e6   # nodes of the fine grid below which the whole ladder runs on it
@@ -429,14 +552,17 @@ def _embed(A, lo_a, g, fill):
     return out
 
 
-def _lost(F, lo, pitch, X, reach, share):
+def _lost(F, lo, pitch, X, reach, share, wall=None):
     """How far the source's samples X lie from the skin F < 0 (`resurface.source_samples`' rule: a sample
-    inside the skin and deeper than `reach` is buried, not lost): (the 1 - share quantile, RMS, buried
-    share), read off the field, so good to what the field is (a pitch off the source triangles)."""
+    inside the skin and deeper than `reach` is buried, not lost; so is one inside that bounds a filled
+    room, `wall`: `room_walls`): (the 1 - share quantile, RMS, buried share), read off the field, so good
+    to what the field is (a pitch off the source triangles)."""
     from scipy import ndimage
 
     f = ndimage.map_coordinates(F, ((X - lo) / pitch).T, order=1, mode="nearest")
     keep = f > -reach
+    if wall is not None:
+        keep &= (f > 0) | ~wall
     if not keep.any():
         return float("inf"), float("inf"), 1.0
     d = np.abs(f[keep])
@@ -464,6 +590,11 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
       handle), then the smallest probe. With none that keeps it: the candidate that loses least, `kept`
       False, for the caller to refuse (resurface does, before any fitting). `limit` None: no test, the
       first candidate of genus 0 (the old rule), else the largest Euler number.
+    - With no candidate that keeps the source: rooms and doors (`_rooms`), from the smallest probe up, with
+      the ladder's largest ball as the door's: the small ball's skin with its rooms filled, judged by the
+      same test with the small ball's reach, and the samples that bound a room buried at any depth
+      (`room_walls`: filling it put them there). The first that keeps the source is taken; with none, the
+      room skins are weighed with the balls for the candidate that loses least.
     - A piece not joined to the largest one (a floating button) is dropped and counts as lost source.
     - `probe` (mm): that ball and no search; 0 for the union of the closed parts alone.
 
@@ -477,13 +608,20 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
     report: probe (0.0: no ball), pitch, closed (always True: the skin is the boundary of a voxel set),
     kept, euler, genus, parts, closedParts, lostP99, lostRms (mm, off the field: good to a third of a
     pitch on the source), buried, dropped (volume share of the pieces dropped), limit, reach (mm: how deep
-    under the skin a source sample still counts, max(probe, pitch)), tried: [{probe, euler, lostP99,
-    kept}] on the fine grid.
+    under the skin a source sample still counts, max(probe, pitch)), rooms (how many filled; 0 for a
+    ball's skin), roomInfo (`_rooms`' per room), walls (what `room_walls` needs to bury the rooms' walls
+    among other samples; None for a ball's skin), tried: [{probe, euler, lostP99, kept, rooms}] on the
+    fine grid.
 
     Checked against (tests/test_seal.py): a figure of overlapping closed shells keeps its arms and
     petals at probe 0 to a third of a pitch where `outer_envelope` webs them; a mug keeps its handle; a
-    sphere with a window still takes the ball that `outer_envelope` finds."""
+    sphere with a window still takes the ball that `outer_envelope` finds; a pod (a box and an L pipe as
+    one wall 2 mm thick, 6 mm on one side and 20 mm on another with a bore through it, the pipe opening
+    through a 190 mm mouth, two bosses 30 mm apart) comes back genus 0 with its inside and bore filled,
+    its mouth closed and its bosses kept, where every ball on the ladder loses it (to 80 mm by 510-550
+    mm, 120-160 mm by 78-88). On a grid too coarse for it, the refusal names the room skin, not a ball."""
     import trimesh
+    from scipy import ndimage
 
     V = np.asarray(vertices, float)
     Fa = np.asarray(faces, np.int64)
@@ -557,18 +695,30 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         return dict(probe=r * pitch, r=r, euler=topo[1], lostP99=p99, dropped=drop,
                     kept=bool(limit is None or p99 <= limit + h))
 
-    def exact(c, ball=None):
+    def exact(c, ball=None, rooms=None):
         """The candidate's field, exact on the source where the skin lies on it, and its loss measured on it.
-        `ball`: `outer_envelope`'s own (F, lo), taken as it is (the old rule's skin, node for node)."""
+        `ball`: `outer_envelope`'s own (F, lo), taken as it is (the old rule's skin, node for node).
+        `rooms`: (grid, the small ball's centres' distance with the rooms out, its inside, which of X bound a
+        room) of a rooms candidate."""
         nonlocal last_ball
         r = c["r"]
         u = union(1) if ball is None else None
-        if ball is not None:
+        wall = None
+        if rooms is not None:
+            g, dc, raw, wall = rooms
+            F, _ = _project_ball(src, r, g, dc, _topology(raw), _grid_field(raw, pitch))
+            lo = g.lo
+            if u is not None:
+                F = np.minimum(F, _embed(u[2], u[0].lo, g, float(np.abs(u[2]).max())))
+            ball = None
+        elif ball is not None:
             F, lo = ball
             p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share)
             return F, lo, dict(c, euler=_euler(F), lostP99=p99, lostRms=rms, buried=buried, dropped=0.0,
                                kept=bool(limit is None or p99 <= limit))
-        if r == 0.0:
+        if rooms is not None:
+            pass
+        elif r == 0.0:
             F, lo = u[2].copy(), u[0].lo
         elif last_ball is not None and last_ball[0] == r:
             lo = last_ball[1].lo
@@ -586,7 +736,7 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         keep, drop = _largest(F < 0)
         off = (F < 0) & ~keep
         F[off] = np.abs(F[off])
-        p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share)
+        p99, rms, buried = _lost(F, lo, pitch, X, max(r, 1.0) * pitch, share, wall)
         return F, lo, dict(c, euler=_euler(F), lostP99=p99, lostRms=rms, buried=buried, dropped=drop,
                            kept=bool(limit is None or p99 <= limit))
 
@@ -650,19 +800,77 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
         c = fine(ladder[i])
         if limit is not None and b is not None and not c["kept"]:
             break                           # past a probe that kept the source a larger ball only fills more of it
-    cands = [c for c in tried if c["euler"] is not None]
-    if not cands and probe is None and hint:
+    # Rooms and doors (`_rooms`): when no ball keeps the source, a hollow the small ball enters through an
+    # opening the big one cannot pass is filled and its door closed by the big ball's surface. Tried from the
+    # smallest probe up; the shape gate decides as for any candidate, with the small ball's reach and the
+    # room's own walls buried (`room_walls`: filling the room is what put them under the skin).
+    roomy, rbest = None, None
+    if probe is None and limit is not None and best() is None and ladder:
+        rb = ladder[-1]
+        gR = _Grid(P, pitch, lo0, rb + 3.0)
+        dcb = _big(gR, rb)
+
+        def room(rs):
+            """The candidate with the rooms at rs pitches filled, and what `exact` needs of it; None for no room."""
+            cs, info, rm = _rooms(gR, rs, rb, dcb)
+            if info is None:
+                return None
+            dc = edtjit.distance(cs)
+            raw = ndimage.binary_opening(dc > rs + 0.5, np.ones((3, 3, 3), bool))
+            u = union(1)
+            ins = _outer(raw | _embed(u[1], u[0].lo, gR, False) if u is not None else raw)
+            ins, drop = _largest(ins)
+            if not ins.any():
+                return None
+            walls = _walls(rm, gR, rs)
+            wall = room_walls(src, X, walls)
+            p99 = _lost(_grid_field(ins, pitch), gR.lo, pitch, X, rs * pitch, share, wall)[0]
+            return (dict(probe=rs * pitch, r=rs, rooms=len(info), euler=_topology(ins)[1], lostP99=p99, dropped=drop,
+                         kept=bool(p99 <= limit + pitch), roomInfo=info, walls=walls), (gR, dc, raw, wall))
+
+        inputs = None
+        for rs in (r for r in ladder if r < rb):
+            last_ball = None
+            got_ = room(rs)
+            if got_ is None:
+                continue
+            c, inputs = got_
+            tried.append(c)
+            say(c, f" with {c['rooms']} room(s) filled")
+            if not c["kept"]:
+                if rbest is None or c["lostP99"] < rbest[0]["lostP99"]:
+                    rbest = (c, None)
+                continue
+            got_ = exact(c, rooms=inputs)
+            c.update({k: got_[2][k] for k in ("euler", "lostP99", "kept")})
+            say(c, f" with {c['rooms']} room(s) filled, on the exact field")
+            if rbest is None or c["lostP99"] < rbest[0]["lostP99"]:
+                rbest = (c, got_)
+            if c["kept"]:
+                roomy = got_
+                break
+        del inputs
+        if roomy is None and rbest is not None and rbest[1] is None:
+            # the room candidate that loses least, on its exact field, for the fallback below to weigh
+            c, inputs = room(rbest[0]["r"])
+            got_ = exact(c, rooms=inputs)
+            rbest[0].update({k: got_[2][k] for k in ("euler", "lostP99", "kept")})
+            rbest = (rbest[0], got_)
+            del inputs
+        del gR, dcb
+    cands = [c for c in tried if c["euler"] is not None and not c.get("rooms")]
+    if not cands and probe is None and hint and roomy is None:
         # A coarse scan may reject every ball on distance alone. Keep
         # the best measured fine skin for the shape gate's diagnosis.
         i = min(hint, key=lambda i: hint[i]["lostP99"])
         candidate = fine(ladder[i])
         if candidate["euler"] is not None:
             cands.append(candidate)
-    if not cands:
+    if not cands and rbest is None:
         raise ValueError("seal: nothing is enclosed at any probe on the ladder (the input has a gap wider than the largest "
                          f"ball, {max(ladder) * pitch:.1f} mm)")
-    got = None
-    for c in sorted((c for c in cands if c["kept"]), key=lambda c: (-c["euler"], c["r"])):
+    got = roomy
+    for c in sorted((c for c in cands if c["kept"] and roomy is None), key=lambda c: (-c["euler"], c["r"])):
         if c["r"] not in done:
             done[c["r"]] = exact(c)
             c.update({k: done[c["r"]][2][k] for k in ("euler", "lostP99", "kept")})
@@ -689,15 +897,17 @@ def seal(vertices, faces, pitch=None, limit=None, share=0.01, probe=None, progre
             if c["r"] not in done and c["lostP99"] <= min(x["lostP99"] for x in cands) + pitch:
                 done[c["r"]] = exact(c)
                 c.update({k: done[c["r"]][2][k] for k in ("euler", "lostP99")})
-        c = min((c for c in cands if c["r"] in done), key=lambda c: (c["lostP99"], c["r"]))
-        got = done[c["r"]]
+        least = [done[c["r"]] for c in cands if c["r"] in done] + ([rbest[1]] if rbest is not None else [])
+        got = min(least, key=lambda e: (e[2]["lostP99"], e[2]["r"]))
     F, lo, e = got
     tiny = np.abs(F) < 1e-3 * pitch
     F[tiny] = np.where(F[tiny] < 0, -1e-3, 1e-3) * pitch
     rep = dict(probe=e["probe"], pitch=pitch, closed=True, kept=bool(kept), euler=int(e["euler"]), genus=int((2 - e["euler"]) // 2),
                parts=int(len(closed)), closedParts=int(closed.sum()), lostP99=e["lostP99"], lostRms=e["lostRms"],
                buried=e["buried"], dropped=e["dropped"], limit=limit, reach=max(e["probe"], pitch),
-               tried=[{k: c.get(k) for k in ("probe", "euler", "lostP99", "kept")} for c in sorted(tried, key=lambda c: c["r"])])
+               rooms=int(e.get("rooms", 0)), roomInfo=e.get("roomInfo", []), walls=e.get("walls"),
+               tried=[{k: c.get(k) for k in ("probe", "euler", "lostP99", "kept", "rooms")}
+                      for c in sorted(tried, key=lambda c: (c["r"], bool(c.get("rooms"))))])
     return F, lo, pitch, rep
 
 
