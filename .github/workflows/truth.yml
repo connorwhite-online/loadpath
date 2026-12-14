@@ -1,0 +1,47 @@
+name: Ground-truth evals
+# One runner, every case with a known answer (docs/TRUTH-EVALS.md). `fast` is offline and takes about
+# a minute; `full` downloads the licence-clean sources (cached by sha256) and runs each case in its own process.
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: fast or full
+        default: fast
+  push:
+    branches: [main]
+    paths: ["loadpath/evals/truth/**", "loadpath/resurface.py", "loadpath/benchmarks/generated.py"]
+permissions:
+  contents: read
+jobs:
+  truth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      LOADPATH_TRUTH_CACHE: ${{ github.workspace }}/.truth-cache
+      TIER: ${{ inputs.tier || 'fast' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/cache@v4
+        with:
+          path: .truth-cache
+          key: truth-${{ hashFiles('loadpath/evals/truth/manifest.json') }}
+      - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
+      - name: Run the tier
+        run: python -m loadpath.evals.truth.run --tier "$TIER" --out truth-out --baseline loadpath/evals/truth/baseline.json --gate regressions
+      - name: Table
+        if: always()
+        run: cat truth-out/results.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: truth-${{ inputs.tier || 'fast' }}
+          path: truth-out

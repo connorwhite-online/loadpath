@@ -1,0 +1,134 @@
+[
+ {
+  "case": "synthetic-mouse",
+  "kind": "surfacing",
+  "seconds": 26.1,
+  "pass": true,
+  "checks": [
+   {
+    "check": "valid",
+    "value": true,
+    "op": "==",
+    "limit": true,
+    "pass": true
+   },
+   {
+    "check": "closerThanInput",
+    "value": 0.1281,
+    "op": "<=",
+    "limit": 0.3763,
+    "pass": true
+   },
+   {
+    "check": "classA",
+    "value": false,
+    "op": "==",
+    "limit": true,
+    "pass": false,
+    "target": true
+   },
+   {
+    "check": "seconds",
+    "value": 26.1,
+    "op": "<=",
+    "limit": 60.0,
+    "pass": true,
+    "target": true
+   }
+  ],
+  "metrics": {
+   "toTruthRms": 0.1281,
+   "toTruthP99": 0.3951,
+   "inputToTruthRms": 0.3763,
+   "inputToTruthP99": 0.9799,
+   "toInputRms": 0.3721,
+   "toInputP99": 0.9769,
+   "faces": 38,
+   "wiggleFaces": 1,
+   "failFaces": {
+    "G0": 0,
+    "G1": 0,
+    "kink": 0,
+    "wiggle": 1,
+    "shape": 0
+   },
+   "quads": 40,
+   "improvement": 2.94
+  },
+  "noise": {
+   "level": "typical",
+   "seed": 0,
+   "lumps": 0.4,
+   "wavelength": 12.0,
+   "melt": 0.8,
+   "warp": 0.5,
+   "jitter": 0.03
+  }
+ },
+ {
+  "case": "so101-under-arm",
+  "kind": "surfacing",
+  "seconds": 150.7,
+  "pass": false,
+  "checks": [
+   {
+    "check": "valid",
+    "value": true,
+    "op": "==",
+    "limit": true,
+    "pass": true
+   },
+   {
+    "check": "closerThanInput",
+    "value": 0.5928,
+    "op": "<=",
+    "limit": 0.4231,
+    "pass": false
+   },
+   {
+    "check": "classA",
+    "value": false,
+    "op": "==",
+    "limit": true,
+    "pass": false,
+    "target": true
+   },
+   {
+    "check": "seconds",
+    "value": 150.7,
+    "op": "<=",
+    "limit": 60.0,
+    "pass": false,
+    "target": true
+   }
+  ],
+  "metrics": {
+   "toTruthRms": 0.5928,
+   "toTruthP99": 2.3307,
+   "inputToTruthRms": 0.4231,
+   "inputToTruthP99": 1.151,
+   "toInputRms": 0.5357,
+   "toInputP99": 2.032,
+   "faces": 236,
+   "wiggleFaces": 46,
+   "failFaces": {
+    "G0": 0,
+    "G1": 0,
+    "kink": 0,
+    "wiggle": 46,
+    "shape": 0
+   },
+   "quads": 440,
+   "improvement": 0.71
+  },
+  "noise": {
+   "level": "typical",
+   "seed": 0,
+   "lumps": 0.40215327591758404,
+   "wavelength": 12.06459827752752,
+   "melt": 0.8043065518351681,
+   "warp": 0.50269159489698,
+   "jitter": 0.0301614956938188
+  }
+ }
+]

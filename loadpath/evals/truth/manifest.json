@@ -1,0 +1,249 @@
+{
+ "schema": 1,
+ "cache": "~/.cache/loadpath/truth (LOADPATH_TRUTH_CACHE)",
+ "sources": [
+  {
+   "id": "so101-under-arm",
+   "name": "SO-ARM101 under arm",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/STEP/SO101/Under_arm_SO101.step",
+   "licence": "Apache-2.0",
+   "sha256": "677a1a57efeddc439d97ebdc309b1c2853cfcb83f14c7d695c312fcf13a89713",
+   "bytes": 626245,
+   "units": "mm",
+   "realSizeMm": [
+    130.7,
+    24.0,
+    64.4
+   ],
+   "kind": "robot link",
+   "publicOk": true
+  },
+  {
+   "id": "so101-upper-arm",
+   "name": "SO-ARM101 upper arm",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/STEP/SO101/Upper_arm_SO101.step",
+   "licence": "Apache-2.0",
+   "sha256": "efa19a6dd2ccb459248500c76629cfa840630e7e15d9e146394d31da1525dd61",
+   "bytes": 551437,
+   "units": "mm",
+   "realSizeMm": [
+    142.2,
+    24.5,
+    67.3
+   ],
+   "kind": "robot link",
+   "publicOk": true
+  },
+  {
+   "id": "so101-base",
+   "name": "SO-ARM101 base",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/STEP/SO101/Base_SO101.step",
+   "licence": "Apache-2.0",
+   "sha256": "95209ec6a3ca06b1ec084f72d9c73324bdcf9d0e17213ef293f45f95a3993288",
+   "bytes": 1092553,
+   "units": "mm",
+   "realSizeMm": [
+    110.9,
+    72.0,
+    87.0
+   ],
+   "kind": "robot base",
+   "publicOk": true
+  },
+  {
+   "id": "so101-wrist-roll-pitch",
+   "name": "SO-ARM101 wrist roll/pitch",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/STEP/SO101/Wrist_Roll_Pitch_SO101.step",
+   "licence": "Apache-2.0",
+   "sha256": "39c5e78647d471ab4e4328ec6d00f06ad90dc48a0b1ffe4baf1a951c1304f74b",
+   "bytes": 1203030,
+   "units": "mm",
+   "realSizeMm": [
+    62.3,
+    35.7,
+    77.8
+   ],
+   "kind": "robot wrist",
+   "publicOk": true
+  },
+  {
+   "id": "so101-rotation-pitch",
+   "name": "SO-ARM101 rotation/pitch",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/STEP/SO101/Rotation_Pitch_SO101.step",
+   "licence": "Apache-2.0",
+   "sha256": "a392681efb05bf4009c17115a9b3e37bbee9d2fcfe25e2066b11b95aaa380915",
+   "bytes": 370844,
+   "units": "mm",
+   "realSizeMm": [
+    59.8,
+    84.2,
+    46.0
+   ],
+   "kind": "robot shoulder",
+   "publicOk": true
+  },
+  {
+   "id": "flipper-one",
+   "name": "Flipper One enclosure (B.1)",
+   "url": "https://raw.githubusercontent.com/flipperdevices/flipperone-mechanics/dev/CURRENT/B.1/Flipper%20One%20(B.1).stp",
+   "licence": "CERN-OHL-P-2.0",
+   "sha256": "48f8a569e9a23f126c3820594fc1f716cc6db7b94cd4a943c5fd4153afc241b3",
+   "bytes": 14870503,
+   "units": "mm",
+   "realSizeMm": [
+    154.9,
+    67.1,
+    49.3
+   ],
+   "kind": "consumer product exterior",
+   "publicOk": true,
+   "note": "not watertight as one body; load_part closes it"
+  },
+  {
+   "id": "voron-stealthburner",
+   "name": "Voron Stealthburner CW2.5 assembly",
+   "url": "https://raw.githubusercontent.com/VoronDesign/Voron-Stealthburner/main/CAD/Stealthburner_CW2.5_Assembly.step",
+   "licence": "GPL-3.0",
+   "sha256": "afced4dad35ddf30f4a67d28e2ee8d9bef81b9459e6edcd806acb602ad2688fb",
+   "bytes": 39503810,
+   "units": "mm",
+   "realSizeMm": [
+    330.0,
+    112.2,
+    158.3
+   ],
+   "kind": "machine part assembly",
+   "publicOk": true,
+   "note": "1.4M triangles, many solids: grade per solid (fan duct) once split; no case yet"
+  },
+  {
+   "id": "framework-16",
+   "name": "Framework Laptop 16 CAD",
+   "licence": "CC-BY-4.0",
+   "url": "https://github.com/FrameworkComputer/Framework-Laptop-16",
+   "status": "pending",
+   "note": "two CAD zips in the repo root; format and sizes not yet opened"
+  },
+  {
+   "id": "openarm",
+   "name": "OpenArm 7-DoF arm",
+   "licence": "CERN-OHL-S-2.0",
+   "url": "https://github.com/enactic/openarm_hardware",
+   "status": "pending",
+   "note": "STEP is on Google Drive (not fetchable here); strongly reciprocal licence: check before any public use"
+  }
+ ],
+ "cases": [
+  {
+   "id": "so101-under-arm",
+   "source": "so101-under-arm",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "fast",
+    "full"
+   ]
+  },
+  {
+   "id": "so101-upper-arm",
+   "source": "so101-upper-arm",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "so101-base",
+   "source": "so101-base",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "so101-wrist-roll-pitch",
+   "source": "so101-wrist-roll-pitch",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "so101-rotation-pitch",
+   "source": "so101-rotation-pitch",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "rough",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "flipper-one",
+   "source": "flipper-one",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "synthetic-mouse",
+   "synthetic": "mouse",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "fast",
+    "full"
+   ]
+  },
+  {
+   "id": "synthetic-remote",
+   "synthetic": "remote",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "arm-link",
+   "eval": "arm-link",
+   "kinds": [
+    "strength",
+    "fit",
+    "printability"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "note": "existing loadpath/evals/cases/arm-link.json"
+  }
+ ]
+}
