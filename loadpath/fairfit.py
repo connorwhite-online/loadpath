@@ -1090,14 +1090,24 @@ SAME_PLANE = 0.9998     # normals parallel to a degree (1 - cos 1 deg = 1.5e-4):
 
 
 def _plane_basis(cage, H, P, data, Z, c0, symmetry):
-    """Planes held hard. A control point all of whose faces lie in one
-    "plane" region of the families (a cage face lies in a region when
-    most of its limit samples, `H.G` labelled by the mesh face nearest,
-    carry its label and none carries another region's: with a face that
-    only mostly lies in the plane taken too, the fillet beside a base
-    went rounder and the bench mouse, seed 1, 0.38 -> 0.46 mm off) is
-    free only within that plane, so the bicubic faces whose sixteen control points
-    are such points are flat exactly, and the fit's ripple on a flat (a
+    """Planes held hard. A control point every face of whose support lies
+    in one "plane" region of the families (a cage face lies in a region
+    when most of its limit samples, `H.G` labelled by the mesh face
+    nearest, carry its label and none carries another region's: with a
+    face that only mostly lies in the plane taken too, the fillet beside
+    a base went rounder and the bench mouse, seed 1, 0.38 -> 0.46 mm off)
+    is free only within that plane, so the bicubic faces whose sixteen control points
+    are such points are flat exactly. The support is every face whose
+    limit samples the point weighs in (`H.M`): a regular point's sixteen,
+    an extraordinary one's ring beyond, and only its own side of a
+    crease (a remote's top, creased round its rim, held to its rim's
+    first row), not only its own four. Held on
+    its own four alone, a wall's points flattened a feature the cage
+    spans in a face or two, those faces' other control points all held:
+    a pod-like box's 100 mm neck on a 192-quad cage was erased into the
+    wall beside it, 12 of its 4 faces' 16 points held (2026-12-14: the
+    source's p99 77.6 mm off the result, 39.4 with no planes held). The
+    fit's ripple on a flat (a
     soft target leaves the lumps' share the weight passes, and the
     fillet's overshoot beside it) is gone rather than damped. The plane is
     the region's, averaged with its images under the cage's own group
@@ -1117,10 +1127,18 @@ def _plane_basis(cage, H, P, data, Z, c0, symmetry):
     first = np.where(lab >= 0, lab, lab.max(axis=1, keepdims=True)).min(axis=1)
     one = ((lab == first[:, None]) | (lab < 0)).all(axis=1) & ((lab == first[:, None]).sum(axis=1) > lab.shape[1] // 2)
     face_reg = np.where(one, first, -1)
-    vert_reg = np.full(n, -2)
-    for q, r in zip(cage.Q, face_reg):
-        for v in q:
-            vert_reg[v] = r if vert_reg[v] in (-2, r) else -1
+    # the faces each control point moves: those whose limit samples it weighs in (H.M), so a crease, which
+    # parts the two sides, and an extraordinary point's wider ring are read as the subdivision has them
+    G = np.asarray(H.G).reshape(len(cage.Q), -1)
+    per = sp.csr_matrix((np.ones(G.size), (np.repeat(np.arange(len(cage.Q)), G.shape[1]), np.arange(G.size))),
+                        shape=(len(cage.Q), G.size))
+    moves = (per @ abs(sp.csr_matrix(H.M)[G.ravel()])).tocsc()
+    vert_reg = np.full(n, -1)
+    for v in range(n):
+        lo, hi = moves.indptr[v], moves.indptr[v + 1]
+        regs = face_reg[moves.indices[lo:hi][moves.data[lo:hi] > 1e-9]]
+        if len(regs) and regs[0] >= 0 and (regs == regs[0]).all():
+            vert_reg[v] = regs[0]
     plane_of = {}
     for v in np.flatnonzero(vert_reg >= 0):
         r = planes.get(int(vert_reg[v]))

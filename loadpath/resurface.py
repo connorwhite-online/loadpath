@@ -371,7 +371,7 @@ def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0, walls=None):
     return X[reach], float(1.0 - reach.mean()), d[reach]
 
 
-def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
+def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE, features=False):
     """Does the result still carry the source's shape? The distance from
     samples `X` of the source's surface (`source_samples`) to `surface`
     (the result), against what the noise model allows.
@@ -391,6 +391,12 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     bound), noise (tau, mm), sigma, tolerance, ratio (lostP99 / tau),
     limit (the bound / tau), pass, samples, buried (`source_samples`)}.
 
+    With `features`, also a feature lost in one place, which the p99
+    over the whole surface lets through when it is under `share` of it
+    (a leg drawn to a cone, a neck's end face rounded off):
+    `lost_features`, in "features" (each one's area, centre and largest
+    miss) with "wavelength" the lumps' it read; the gate fails on any.
+
     Checked against (2026-12-12, resurface at a517d84, tau from the run's
     sigma and tolerance): bench mouse, bottle, remote at typical lumps,
     seed 0: 2.3, 2.7, 2.7 tau, nothing past the bound; at rough lumps
@@ -399,7 +405,132 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     the greenhouse and arches 14.2 (15% of the source past the bound); a
     generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
     (54%)."""
-    return _distance_gate(_nearest(surface, X)[1], sigma, tolerance, buried, share)
+    q, d, tri = _nearest(surface, X)
+    g = _distance_gate(d, sigma, tolerance, buried, share)
+    if features:
+        bound = shape_limit(share) * float(np.hypot(float(sigma or 0.0), float(tolerance)))
+        side = np.sign(np.einsum("ij,ij->i", np.asarray(X, float) - q, np.asarray(surface.face_normals)[tri]))
+        lost, w = lost_features(X, side * d, bound)
+        g.update(features=lost, wavelength=None if w is None else round(w, 2))
+        g["pass"] = bool(g["pass"] and not lost)
+    return g
+
+
+def whole_symmetries(mesh, syms, floor, n=SHAPE_SAMPLES):
+    """The symmetries of `syms` (symmetry.find_symmetries) that `mesh` carries over its whole surface, and
+    the others with their gate: (held, [(symmetry, gate)]). find_symmetries reads a plane robustly, so a
+    detail on one side only does not drag it, and a plane that matches all but a neck on one end, legs
+    underneath or bosses on one wall passes its test; held exactly by the cage and the fit, such a plane
+    averages the detail with empty space (a pod-like box: a mirror at x = 0 read past its neck and one
+    at z = 140 past its legs, 2026-12-14: the neck faired to a blob, p99 36 mm for a 24 mm bound, and on
+    a generated pod its legs drawn to cones). The test is the shape gate on the image: the mesh's samples
+    mirrored (an axis: turned by pi) and their distance to the mesh, the difference of two lump fields,
+    second moment 2 sigma^2 (sigma the symmetry's own `noise`) plus the facets' `floor`, past the bound
+    on no more than its share and no feature lost (`lost_features`). Its sigma stays the lumps' reading
+    either way: the matching part measures them."""
+    X = source_samples(mesh, n=n)[0]
+    held, unheld = [], []
+    normals = np.asarray(mesh.face_normals)
+    for sym in syms:
+        Y = sym.image(X)
+        q, d, tri = _nearest(mesh, Y)
+        g = _distance_gate(d, np.sqrt(2.0) * float(sym.noise), floor, 0.0)
+        bound = shape_limit() * float(np.hypot(np.sqrt(2.0) * float(sym.noise), floor))
+        lost, w = lost_features(Y, np.sign(np.einsum("ij,ij->i", Y - q, normals[tri])) * d, bound)
+        g.update(features=lost, wavelength=w)
+        g["pass"] = bool(g["pass"] and not lost)
+        (held.append(sym) if g["pass"] else unheld.append((sym, g)))
+    return held, unheld
+
+
+def lump_wavelength(X, z):
+    """The lumps' wavelength (their spectrum's knee, mm) from `z`, the
+    source's signed distance off a result that carries its form at its
+    samples `X`: the robust semivariogram of z (fairfit._variogram)
+    matched to the lumps' model, sigma^2 (1 - exp(-(pi r / wavelength)^2))
+    for the covariance exp(-r^2 / (4 sigma_g^2)), sigma_g = wavelength /
+    (2 pi) (generated._degrade, fairfit._lump_fields), over wavelengths
+    from two sample spacings to a third of the size. The residual, not
+    fair_fit's reading: a lean of the whole form (the warp) pulls the
+    mirror images' mismatch toward the longest lags, and fair_fit read
+    317 mm for a pod-like part's 59 mm lumps. Checked against
+    (2026-12-14): the pods of `lost_features`, 59.8 and 58.6 mm lumps,
+    off their in-place grown results: 62 and 68 mm; off the clean form:
+    57 mm."""
+    from scipy.spatial import cKDTree
+    from .fairfit import _best_wavelength, _match, _variogram
+
+    X, z = np.asarray(X, float), np.asarray(z, float)
+    s = float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) * 2.0
+    size = float(np.linalg.norm(np.ptp(X, axis=0)))
+    lags = np.geomspace(s, size / 4.0, 16)
+    mid = np.sqrt(lags[1:] * lags[:-1])
+    g = _variogram(X, z[:, None], lags, np.random.default_rng(0), m=3000)[:, 0]
+    ws = np.geomspace(2.0 * s, size / 3.0, 24)
+    fits = [_match(g, 1.0 - np.exp(-(mid * np.pi / w) ** 2)) for w in ws]
+    return _best_wavelength(ws, np.array([f[1] for f in fits]), np.array([f[0] for f in fits]))[1]
+
+
+def lost_features(X, z, bound):
+    """The places where the source lies past the shape gate's `bound` off
+    the result (`z`: each sample's signed distance, `X`: the samples)
+    over more of it than a lump reaches: ([{area (mm^2), centre, max
+    (mm)}], largest first; the lumps' wavelength read, `lump_wavelength`,
+    or None where nothing was past the bound over enough area to need
+    it). One lump's crest lies within half its period, a disc wavelength
+    / 2 across, pi wavelength^2 / 16 of the surface, and above u RMS a
+    smooth Gaussian field's crests average 4 pi sigma_g^2 / u^2 =
+    wavelength^2 / (pi u^2) (Adler 1981, from its second spectral moment
+    1 / (2 sigma_g^2)): under a hundredth of wavelength^2 at the bound's
+    6.7. The samples past the bound, joined where two lie within two
+    sample spacings (area per sample 4 x the mean nearest-neighbour
+    distance squared, a uniform draw's), make one place each; a place
+    over wavelength^2, a whole period square and five crests' discs, is
+    form the result does not have. Assumes the samples finer than the
+    lumps (spacing under a quarter wavelength: 30,000 samples on the
+    bench's forms and a 560 mm pod give 1 and 6 mm for 12 and 60 mm
+    lumps).
+
+    Checked against (2026-12-14): a pod-like box with a neck, two legs
+    and four bosses at 3.6 mm lumps (wavelength 60 mm), its in-place
+    grown result passing the p99 (20.4 mm for a 23.9 mm bound, 0.77%
+    past it): the neck's end face, 8,000 mm^2 past the bound and 52.6 mm
+    off at most, the next places 400 and 110 mm^2."""
+    from scipy.spatial import cKDTree
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    X, z = np.asarray(X, float), np.asarray(z, float)
+    d = np.abs(z)
+    past = np.flatnonzero(d > float(bound))
+    if len(past) <= 4:                  # the least wavelength read is two spacings: four samples' area
+        return [], None
+    each = 4.0 * float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) ** 2
+    within = np.flatnonzero(d <= float(bound))      # the lumps, read where the result carries the form
+    wavelength = lump_wavelength(X[within], z[within])
+    least = float(wavelength) ** 2
+    if len(past) * each <= least:
+        return [], wavelength
+    pairs = cKDTree(X[past]).query_pairs(2.0 * np.sqrt(each), output_type="ndarray")
+    n = len(past)
+    A = (sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs)
+         else sp.coo_matrix((n, n)))
+    _, lab = connected_components(A, directed=False)
+    out = []
+    for c in np.flatnonzero(np.bincount(lab) * each > least):
+        own = past[lab == c]
+        out.append(dict(area=round(len(own) * each, 1), centre=[round(float(v), 2) for v in X[own].mean(0)],
+                        max=round(float(d[own].max()), 3)))
+    return sorted(out, key=lambda f: -f["area"]), wavelength
+
+
+def _lost_said(g):
+    """", a feature lost (...)" for a progress line, or nothing."""
+    f = g.get("features") or []
+    if not f:
+        return ""
+    return (f", {len(f)} feature{'s' if len(f) > 1 else ''} lost (the largest {f[0]['area']:.0f} mm^2 about "
+            f"{tuple(round(v) for v in f[0]['centre'])}, {f[0]['max']:.1f} mm off)")
 
 
 def _distance_gate(d, sigma, tolerance, buried, share=SHAPE_SHARE):
@@ -427,8 +558,11 @@ def _with_shape(quality, gate):
         fail["shape"] = int(not gate["pass"])
     if not gate["pass"]:
         quality["pass"] = False
-        quality["failures"] = [dict(metric="shape", value=gate["ratio"], limit=gate["limit"], unit="x noise",
-                                    lostP99=gate["lostP99"], lostShare=gate["lostShare"])] + list(quality.get("failures") or [])
+        row = dict(metric="shape", value=gate["ratio"], limit=gate["limit"], unit="x noise",
+                   lostP99=gate["lostP99"], lostShare=gate["lostShare"])
+        if gate.get("features"):
+            row["features"] = gate["features"]
+        quality["failures"] = [row] + list(quality.get("failures") or [])
     return quality
 
 
@@ -796,6 +930,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
         # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
         floor = subd.pick_tolerance(noise=subd.noise(m))[0]
+        symmetry_unheld = []
+        if syms and symmetry == "auto":
+            syms, unheld = whole_symmetries(m, syms, floor)
+            for s_, g_s in unheld:
+                if progress:
+                    progress(f"symmetry {s_.kind} {np.round(s_.normal, 3).tolist()} not held: the mesh's image misses it "
+                             f"(p99 {g_s['lostP99']:.2f} mm, limit {g_s['limit'] * g_s['noise']:.2f}){_lost_said(g_s)}")
+            symmetry_unheld = [dict(kind=s_.kind, point=np.asarray(s_.point, float).tolist(),
+                                    normal=np.asarray(s_.normal, float).tolist(), lostP99=g_s["lostP99"],
+                                    features=g_s.get("features") or []) for s_, g_s in unheld]
         samples, g0 = {}, None
         if sealed is not None:
             # the seal against the source before anything is fitted to it: a skin that has already lost the
@@ -863,7 +1007,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 return None
             if not samples:
                 samples["X"], samples["buried"] = source_samples(source)
-            g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"])
+            g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"], features=True)
             if not g["pass"]:
                 return None
             if baseline is not None and (g["lostP99"] > baseline["lostP99"] + tol
@@ -959,12 +1103,13 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if not samples:
             # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
             samples["X"], samples["buried"] = source_samples(source)
-        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"])
+        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"],
+                       features=True)
         stage("gates", t)
         if progress:
             progress(f"shape gate ({rep.get('route')} cage, {len(c.Q)} quads): the source's p99 {g['lostP99']:.3f} mm "
-                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f}): "
-                     f"{'pass' if g['pass'] else 'FAIL'}")
+                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f})"
+                     f"{_lost_said(g)}: {'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
 
     skin = {}
@@ -974,7 +1119,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         noise: whether the cage carries what it was given."""
         if "X" not in skin:
             skin["X"] = source_samples(mesh)[0]
-        return shape_gate(surf, skin["X"], g["sigma"], g["tolerance"])
+        return shape_gate(surf, skin["X"], g["sigma"], g["tolerance"], features=True)
 
     def inset(prev, H, d1, d2, X, aim):
         """`prev`'s cage grown in place (`_inset_cage`) and finished; None where no clean edit comes out."""
@@ -1086,9 +1231,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if len(np.unique(face_ids)) != faces:
             raise RuntimeError("resurface: could not tessellate every face of the written STEP")
         inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
-        gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"])
+        gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"],
+                          features=True)
         if progress:
-            progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm, shape {'pass' if gate['pass'] else 'FAIL'}")
+            progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm{_lost_said(gate)}, shape "
+                     f"{'pass' if gate['pass'] else 'FAIL'}")
     if quality is not None:
         _with_shape(quality, gate)
     dev = deviation(surface, mesh)
@@ -1114,6 +1261,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "symmetry": [dict(kind=s.kind, point=np.asarray(s.point, float).tolist(), normal=np.asarray(s.normal, float).tolist(),
                           rms=round(float(s.rms), 4), noise=round(float(s.noise), 4),
                           coverage=round(float(s.coverage), 3)) for s in syms],
+        "symmetryUnheld": symmetry_unheld,
         "sigma": sigma, "tolerance": tol,
         "lines": [dict(kind=ln.kind, closed=bool(ln.closed), points=int(len(ln.points)),
                        marked=i < len(given)) for i, ln in enumerate(all_lines)],
