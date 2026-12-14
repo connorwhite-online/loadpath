@@ -67,7 +67,7 @@ Not more tools. In order of weight:
   with assumed lump sizes. This is the gap that makes the others measurable.
 - **Editability.** An output that survives change: move a hole 3 mm, change a material, stretch 10%, and get the
   same features and faces back, with stable references for assemblies and drawings. Built so far: `loadpath rebuild`
-  with noop, keep and step tiers ([REBUILD.md](REBUILD.md)). Planned: the verb becomes `loadpath_edit` (a change set
+  with noop, keep and step tiers ([REBUILD.md](REBUILD.md)). Planned: the verb is renamed to "edit" (a change set
   against the previous result; `rebuild` stays an alias), with stable IDs, and the same verb for surfaces (re-fit a
   few faces, not the whole run). The tool decides how much to recompute, gates run every time, and an edit reports
   what changed so it cannot drift silently from a cold run. Not built.
