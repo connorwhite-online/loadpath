@@ -18,7 +18,8 @@ the form `resurface(mesh, lines=...)` takes ({"points", "kind", "radius",
    background markers are pixels within 6 sigma of the border colour, the
    floor's bright halo, and large smooth cool-grey cores that touch the
    background; object markers are saturated pixels (> 0.3) and pixels darker
-   than half of the shadow's own darkest percentile. The boundary falls on
+   than half of the shadow's own darkest percentile. Holes are filled unless
+   most of the hole is background (a gap under the body). The boundary falls on
    the strongest edge between a shadow and a tyre. Not solved: a highlight as
    bright as the background that touches the outline is taken for background.
 2. `detect_lines`: edges inside the mask. The colour gradient (structure
@@ -69,7 +70,7 @@ import math
 
 import numpy as np
 
-__all__ = ["foreground_mask", "detect_lines", "edge_profile", "image_lines", "write_lines", "THETA"]
+__all__ = ["foreground_mask", "detect_lines", "edge_profile", "image_lines", "write_lines", "overlay", "render_lines", "main", "THETA"]
 
 THETA = math.pi / 2.0      # ASSUMED turning angle of a fillet, see the docstring
 RISE = 0.59                # 10-90 % rise / whole ramp of a cosine ramp: (1 - cos(pi t)) / 2 crosses 0.1 and 0.9 at t = 0.205, 0.795
@@ -148,7 +149,13 @@ def foreground_mask(image):
     lab, n = ndi.label(m)
     if n > 1:
         m = lab == (1 + int(np.argmax(ndi.sum(m, lab, range(1, n + 1)))))
-    m = ndi.binary_fill_holes(m)
+    # holes are filled (windows, glass) unless they are the background seen through the part (a gap under the body)
+    holes = ndi.binary_fill_holes(m) & ~m
+    hl, hn = ndi.label(holes)
+    m = m | holes
+    if hn:
+        share = ndi.mean(bgm, hl, range(1, hn + 1))
+        m &= ~np.isin(hl, [i + 1 for i in range(hn) if share[i] > 0.5])
     info = {"background": bg.tolist(), "noise_sigma": sig, "shadow_px": int(sh.sum()),
             "shadow_L_p05": float(np.percentile(L[sh], 0.5)) if sh.any() else None,
             "mask_share": float(m.mean())}
@@ -439,12 +446,15 @@ def image_lines(mesh, images, symmetry=None, hint=None, include_trim=True, snap=
         views[name] = view
         marks = []
         meta = []
+        shown = []
         for s in strokes:
             kind, r = _read(s, dinfo, view.mm_per_px)
             if s["trim"] and not include_trim:
                 continue
             marks.append({"points_px": s["points_px"], "kind": kind})
             meta.append((s, kind, r))
+            shown.append({"points_px": np.round(s["points_px"], 1).tolist(), "kind": kind, "radius": round(r, 2),
+                          "trim": s["trim"], "width_px": round(s["width_px"], 2), "contrast": round(s["contrast"], 1)})
         lifted = vl.lines_from_view(castm, view, marks, symmetry=symmetry) if marks else []
         n_hit = 0
         for ln in lifted:
@@ -460,7 +470,7 @@ def image_lines(mesh, images, symmetry=None, hint=None, include_trim=True, snap=
             pieces.append(ln)
             n_hit += 1
         rep_views[name] = {"camera": view.to_dict(), "strokes": len(strokes), "marks": len(marks), "lifted": n_hit,
-                           "mask": minfo, "detect": dinfo, "ok": view.ok}
+                           "mask": minfo, "detect": dinfo, "ok": view.ok, "marks": shown}
         log(name, rep_views[name]["camera"]["residual_px"], len(strokes), n_hit)
     lines = _consensus(castm, pieces, views, min_support)
     report = {"views": rep_views, "lines": len(lines),
@@ -517,6 +527,92 @@ def _consensus(mesh, pieces, views, min_support):
     return out
 
 
+def overlay(image, marks, mask=None):
+    """The picture with its strokes drawn: cyan = crease, yellow = soft (ridge with a radius), magenta = trim;
+    the foreground outline in blue."""
+    from PIL import Image, ImageDraw
+    from scipy import ndimage as ndi
+    a = _rgb(image).astype(np.uint8)
+    if mask is not None:
+        a[mask & ~ndi.binary_erosion(mask)] = (0, 0, 255)
+    im = Image.fromarray(a)
+    d = ImageDraw.Draw(im)
+    for mk in marks:
+        col = (255, 0, 255) if mk["trim"] else ((0, 220, 220) if mk["kind"] == "crease" else (255, 210, 0))
+        d.line([tuple(p) for p in mk["points_px"]], fill=col, width=2)
+    return im
+
+
+def render_lines(mesh, lines, path, direction=(0.8, 0.9, -0.55), size=(1400, 900)):
+    """The mesh in clay with the 3D lines on it: green = seen in two or more views, orange = one view,
+    magenta = trim; hidden parts of a line are not drawn."""
+    from PIL import ImageDraw, Image
+    from .raster import Camera, render, shade_image
+    cam = Camera(direction=direction, up=(0, 0, 1), width=size[0], height=size[1])
+    r = render(mesh, cam)
+    im = Image.fromarray(shade_image(r))
+    d = ImageDraw.Draw(im)
+    depth = r["depth"]
+    for ln in lines:
+        P = np.asarray(ln["points"], float)
+        S = cam.project(P)
+        col = (255, 0, 255) if ln["trim"] else ((20, 160, 40) if len(ln["views"]) >= 2 else (230, 110, 0))
+        run = []
+        for u, v, z in S:
+            ui, vi = int(u), int(v)
+            ok = 0 <= ui < cam.width and 0 <= vi < cam.height and z <= depth[vi, ui] + 3.0
+            if ok:
+                run.append((u, v))
+            else:
+                if len(run) > 1:
+                    d.line(run, fill=col, width=3)
+                run = []
+        if len(run) > 1:
+            d.line(run, fill=col, width=3)
+    im.save(path)
+
+
+def main(argv=None):
+    """python -m loadpath.imagelines MESH IMAGE... [--size MM] [--out DIR] [--sym]"""
+    import argparse
+    import os
+
+    ap = argparse.ArgumentParser(prog="loadpath.imagelines")
+    ap.add_argument("mesh")
+    ap.add_argument("images", nargs="+")
+    ap.add_argument("--size", type=float, default=None, help="scale the mesh so its largest extent is this (mm)")
+    ap.add_argument("--out", default="imagelines")
+    ap.add_argument("--sym", action="store_true", help="mirror lines through the mesh's symmetries")
+    a = ap.parse_args(argv)
+    from .resurface import _raw_mesh
+    from .symmetry import find_symmetries
+    mesh = _raw_mesh(a.mesh, a.size, None, None)
+    syms = find_symmetries(mesh) if a.sym else None
+    names = {os.path.splitext(os.path.basename(p))[0]: p for p in a.images}
+    lines, rep = image_lines(mesh, names, symmetry=syms, progress=print)
+    os.makedirs(a.out, exist_ok=True)
+    write_lines(lines, os.path.join(a.out, "lines.json"))
+    slim = json.loads(json.dumps(rep, default=float))
+    for v in slim["views"].values():
+        v.pop("marks", None)
+    with open(os.path.join(a.out, "report.json"), "w") as f:
+        json.dump(slim, f, indent=1)
+    for n, p in names.items():
+        im = _rgb(p)
+        overlay(im, rep["views"][n]["marks"], foreground_mask(im)[0]).save(os.path.join(a.out, f"overlay-{n}.png"))
+    import trimesh
+
+    from . import viewlines as vl
+    Vr, Fr = vl._decimate(mesh, 150000)
+    render_lines(trimesh.Trimesh(Vr, Fr, process=False), lines, os.path.join(a.out, "lines-3d.png"))
+    print({k: v for k, v in rep.items() if k != "views"})
+    return 0
+
+
 def write_lines(lines, path):
     with open(path, "w") as f:
         json.dump(lines, f, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
