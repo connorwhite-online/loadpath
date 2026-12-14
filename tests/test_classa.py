@@ -421,6 +421,8 @@ def test_zebra_spline_evaluator_wraps_rational_poles():
         for (a, b), value in d.items():
             ref = s.derivative(*uv.T, du=a, dv=b, grid=False)
             np.testing.assert_allclose(value, ref, atol=1e-11)
+        normals = Q._visible_normals([(s, 2)], np.zeros(len(uv), dtype=int), uv)
+        np.testing.assert_allclose(normals, Q._zebra_normals(d[1, 0], d[0, 1]), atol=1e-12)
         np.testing.assert_array_equal(s.poles, poles)
         np.testing.assert_array_equal(s.weights, weights)
 

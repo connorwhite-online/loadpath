@@ -25,7 +25,8 @@ catch a phantom ridge or a lump before anyone looks:
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
-  crease and overlapping panels.
+  crease and overlapping panels. Local spline normals checked against full
+  derivatives at repeated knots and periodic seams.
 """
 from __future__ import annotations
 
@@ -719,11 +720,71 @@ def _zebra_normals(a, b):
     return n / lengths
 
 
+@lru_cache(maxsize=1)
+def _spline_normal_kernel():
+    """Local polynomial tangents for paired UVs. Checked against the full
+    spline derivatives at repeated knots, on periodic seams and inside spans."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def basis(t, knots, p, b, d):
+        # Right limit except at the end of the last span. Every denominator
+        # contains this nonempty span, even at a full-multiplicity crease.
+        span = np.searchsorted(knots, t, side="right") - 1
+        span = min(max(span, p), len(knots) - p - 2)
+        b[0] = 1.
+        for k in range(1, p + 1):
+            carry = 0.
+            for j in range(k):
+                lo, hi = knots[span + 1 - k + j], knots[span + 1 + j]
+                part = b[j] / (hi - lo)
+                if k == p:
+                    # Degree p-1 basis times p / span width. Apply these
+                    # coefficients to adjacent pole differences below.
+                    d[j] = p * part
+                b[j] = carry + (hi - t) * part
+                carry = (t - lo) * part
+            b[k] = carry
+        return span - p
+
+    @njit(cache=True)
+    def tangent(bu, bv, net, i, j):
+        x = y = z = 0.
+        for a in range(len(bu)):
+            for b in range(len(bv)):
+                w = bu[a] * bv[b]
+                x += w * net[i+a, j+b, 0]
+                y += w * net[i+a, j+b, 1]
+                z += w * net[i+a, j+b, 2]
+        return x, y, z
+
+    @njit(cache=True)
+    def evaluate(params, live, out, tu, tv, p, q, up, vp, du, dv):
+        bu, bv = np.empty(p + 1), np.empty(q + 1)
+        dbu, dbv = np.empty(p), np.empty(q)
+        for k in live:
+            u, v = params[k]
+            i = basis(u % 1. if up else u, tu, p, bu, dbu)
+            j = basis(v % 1. if vp else v, tv, q, bv, dbv)
+            a, b, c = tangent(dbu, bv, du, i, j)
+            d, e, f = tangent(bu, dbv, dv, i, j)
+            x, y, z = b*f - c*e, c*d - a*f, a*e - b*d
+            length = np.sqrt(x*x + y*y + z*z)
+            if not np.isfinite(length) or length == 0.:
+                raise ValueError("undefined surface normal on the zebra grid")
+            out[k, 0], out[k, 1], out[k, 2] = x / length, y / length, z / length
+
+    # raster.njit can return an ordinary function when compilation is
+    # unavailable or disabled. Use the vectorized evaluator in that case.
+    return evaluate if hasattr(evaluate, "py_func") else None
+
+
 def _visible_normals(patches, visible, params):
     """Evaluate only the front patch at each visible sample, grouped by patch."""
     from .classa import _BSplineFace
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
+    kernel = _spline_normal_kernel()
     ends = np.cumsum([count for _, count in patches])
     ids = np.searchsorted(ends, visible, side="right")
     order = np.argsort(ids, kind="stable")
@@ -732,8 +793,17 @@ def _visible_normals(patches, visible, params):
     for (surface, _), start, end in zip(patches, starts, starts[1:]):
         if start == end:
             continue
+        if kernel is not None and surface.weights is None:
+            # Take adjacent pole differences before blending so a large
+            # world offset cannot drown out a small slope.
+            poles, _ = surface._expanded_net()
+            kernel(params, order[start:end], normals, surface.uknots, surface.vknots,
+                   surface.udeg, surface.vdeg, surface.uperiodic, surface.vperiodic,
+                   np.diff(poles, axis=0), np.diff(poles, axis=1))
+            continue
+        # Keep the homogeneous quotient rule for rational patches and bound
+        # the largest basis contraction for high-resolution views.
         ev = _BSplineFace.from_surface(surface)
-        # Bound the largest basis contraction for high-resolution views.
         block = max(1, _BASIS_CACHE_MAX_ENTRY // max(ev.A[0].nbytes, ev.A[:, 0].nbytes))
         for offset in range(start, end, block):
             live = order[offset:min(offset + block, end)]

@@ -725,6 +725,15 @@ class Surface:
             raise ValueError("OpenCascade could not resolve all requested knots")
         return self._copy_ranges(out)
 
+    def _expanded_net(self):
+        """One pole and optional weight per basis function of the full
+        knots. Periodic bases past the last span wrap onto the first poles."""
+        if not (self.uperiodic or self.vperiodic):
+            return self.poles, self.weights
+        pad = [(0, self.udeg if self.uperiodic else 0), (0, self.vdeg if self.vperiodic else 0)]
+        w = None if self.weights is None else np.pad(self.weights, pad, mode="wrap")
+        return np.pad(self.poles, [*pad, (0, 0)], mode="wrap"), w
+
     def _axis(self, axis):
         if axis == "u":
             return self.uknots, self.udeg, self.uperiodic
