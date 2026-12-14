@@ -595,6 +595,85 @@ def test_snap_rejects_a_pinch_and_an_overbudget_neighbour():
     assert not result["ok"] and result["surface"] is plane and result["neighbours"][0] is shifted
 
 
+def test_snap_crown_to_plane_reblends_both_neighbours_without_moving_far_jets():
+    from loadpath.primitive_snap import snap
+
+    u, v = np.mgrid[-1:1:33j, -1:1:17j]
+    points = np.stack((80*u, 10*v, .2*(1 - u*u) + .1*v*v), axis=2)
+    _, rows = S.fit_panel_grid(points, .05, u_seams=[8, 24])
+    a, b, c = [row[0] for row in rows]
+    neighbours = [("u0", a, "u1"), ("u1", c, "u0")]
+    r = snap(b, .2, neighbours=neighbours)
+    assert r["ok"] and r["kind"] == "plane"
+    assert r["boundMm"] > .01 and r["boundMm"] <= .2
+    plane = r["surface"]
+    assert np.ptp(plane.poles[:, :, 2]) < 1e-10
+    assert max(r["neighbourBoundsMm"]) <= .2
+    for before, after in zip(neighbours, r["neighbours"]):
+        assert _occt(plane, after)["worstG2"] < 1e-7
+        poles = E._fwd(after.poles, before[2])
+        assert np.ptp(poles[:4, :, 2]) < 1e-9  # third-order contact with the plane
+        np.testing.assert_array_equal(poles[-3:], E._fwd(before[1].poles, before[2])[-3:])
+
+
+def test_snap_round_sections_and_tapered_rulings_are_exact():
+    from loadpath.primitive_snap import snap
+
+    for kind, meridian in (("cylinder", S.Curve([(12, 0, 0), (12, 0, 9)], 1)),
+                           ("cone", S.Curve([(12, 0, 0), (9, 0, 9)], 1)),
+                           ("sphere", S.arc([0, 0, 0], 12, y=[0, 0, 1], angle=.65)),
+                           ("torus", S.arc([20, 0, 0], 12, y=[0, 0, 1], angle=.65))):
+        exact = S.revolve(meridian, angle=1.9)
+        noisy = exact.poles.copy()
+        noisy[1, 0, 0] += .002
+        r = snap(exact.with_poles(noisy), .01)
+        assert r["kind"] == kind and 0 < r["boundMm"] <= .01, r
+        # A circular section has constant curvature even on a rational span.
+        s = r["surface"]
+        t = np.linspace(0, 1, 101)
+        a, b = s.derivative(t, .23, 1, 0), s.derivative(t, .23, 2, 0)
+        assert np.ptp(np.linalg.norm(np.cross(a, b), axis=2) / np.linalg.norm(a, axis=2)**3) < 1e-12
+
+    # Distinct angular and axial knot intervals on an exact half cylinder.
+    original = _half_cylinder(0, 12)
+    r = snap(original, 1e-8, kinds="cylinder")
+    assert r["ok"] and r["boundMm"] <= 1e-8, r
+
+    profile = np.array([[0., 0., 0.], [1., 0., 4.], [3., 0., -2.], [5., 0., 1.]])
+    for kind, scale in (("extrusion", 1.), ("generalizedCone", 1.5)):
+        poles = np.stack((profile, scale*profile + [0., 12., 0.]))
+        poles[0, 1, 0] += .002
+        r = snap(S.Surface(poles, 1, 3), .01)
+        assert r["kind"] == kind and r["boundMm"] <= .01, r
+        s = r["surface"]
+        n = np.cross(s.derivative(t, t, 1, 0), s.derivative(t, t, 0, 1))
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        np.testing.assert_allclose(n[0], n[-1], atol=1e-12)
+
+
+def test_snap_rejects_failed_neighbour_or_off_grid_displacement():
+    from loadpath.primitive_snap import snap, _bound
+
+    a, b, c = _plane(-10., 0.), _plane(0., 10.), _plane(10., 20.)
+    c = c.with_poles(c.poles + [0., 0., .5])
+    neighbours = [("u0", a, "u1"), ("u1", c, "u0")]
+    r = snap(b, .1, neighbours=neighbours, kinds=["plane"])
+    assert not r["ok"] and r["surface"] is b and r["neighbours"] == [a, c]
+    partial = a.with_poles(a.poles * [1., .5, 1.])
+    r = snap(b, .1, neighbours=[("u0", partial, "u1")], kinds="plane")
+    assert not r["ok"] and "full G2 join" in r["trials"][0]["reason"]
+    wall = c.with_poles(c.poles[:, :, [2, 1, 0]])
+    with np.testing.assert_raises_regex(ValueError, "crease"):
+        snap(b, .1, neighbours=[("u0", wall, "u1")])
+    # All corners agree. The internal tensor product displacement peaks
+    # between the nodes, where a vertex-only or coarse test could pass.
+    P = b.poles.copy()
+    P[1:3, 1:3, 2] = 1.
+    raised = b.with_poles(P)
+    assert _bound(b, raised, .55) > .55
+    assert .5625 <= _bound(b, raised, .57) <= .57
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

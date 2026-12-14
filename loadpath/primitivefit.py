@@ -15,7 +15,19 @@ def _normal(face, u, v):
     return np.cross(face.derivative(u, v, 1, 0), face.derivative(u, v, 0, 1))
 
 
-def _turns(points):
+def _section(face, axis, t):
+    """Basis for a fitted profile. Preserve separable rational weights."""
+    knots, degree, _ = face._axis(axis)
+    B = S._axis_basis(knots, degree, False, t)
+    w = None
+    if face.weights is not None:
+        w = face.weights.mean(1 if axis == "u" else 0)
+        B *= w
+        B /= B.sum(1, keepdims=True)
+    return knots, degree, B, w
+
+
+def _turns(points, source=None, v=None):
     """Fit parallel orbits, then a line or a circular arc in the meridian."""
     # U curves of a revolution lie in planes with one normal. Their
     # projections perpendicular to that normal share a centre, even
@@ -36,6 +48,10 @@ def _turns(points):
     radial = planar - centre
     angle = np.unwrap(np.arctan2(radial[:, :, 1], radial[:, :, 0]), axis=0)
     sweep = (angle[-1] - angle[0]).mean()
+    # Roundoff just above a quadrant can change the number of arc spans.
+    quadrant = np.rint(sweep / (np.pi/2)) * (np.pi/2)
+    if abs(sweep - quadrant) <= 16*np.finfo(float).eps*abs(sweep):
+        sweep = quadrant
     if not 0 < abs(sweep) <= 2*np.pi:
         return
     start = radial[0].mean(axis=0)
@@ -48,14 +64,27 @@ def _turns(points):
     ends = h[[0, -1]]
 
     def turn(profile):
-        return S.revolve(profile, origin, axis, sweep)
+        out = S.revolve(profile, origin, axis, sweep)
+        # Existing quadratic arcs can occupy unequal knot intervals.
+        if (source is not None and source.weights is not None and source.udeg == out.udeg
+                and np.array_equal(np.diff(source.uknots) == 0, np.diff(out.uknots) == 0)):
+            return S.Surface(out.poles, out.udeg, out.vdeg, uknots=source.uknots,
+                             vknots=out.vknots, weights=out.weights)
+        return out
 
     from OCP.Precision import Precision
     if np.ptp(ends) > Precision.Confusion_s():
         for kind, radius in [('cylinder', np.full(2, r.mean())),
                              ('cone', np.polyval(np.polyfit(h, r, 1), ends))]:
             if np.min(radius) > 0:
-                profile = S.Curve(origin + ends[:, None]*axis + radius[:, None]*d, 1)
+                line = origin + ends[:, None]*axis + radius[:, None]*d
+                if source is not None and source.weights is not None and source.vdeg > 1:
+                    # A straight ruling need not run at constant speed.
+                    k, degree, B, w = _section(source, 'v', v)
+                    g = np.linalg.lstsq(B, (h - ends[0])/(ends[1] - ends[0]), rcond=None)[0]
+                    profile = S.Curve(line[0] + g[:, None]*(line[1] - line[0]), degree, knots=k, weights=w)
+                else:
+                    profile = S.Curve(line, 1)
                 yield kind, turn(profile)
 
     # The meridian of a sphere has its centre on the rotation axis.
@@ -73,11 +102,11 @@ def _turns(points):
 
 def _developable(points, u, face, swapped):
     """An arbitrary B-spline section swept along one fixed direction."""
-    k, degree, _ = face._axis('v' if swapped else 'u')
-    B = S._axis_basis(k, degree, False, u)
+    k, degree, B, w = _section(face, 'v' if swapped else 'u', u)
+    weights = None if w is None else np.repeat(w[:, None], 2, axis=1)
     profile = np.linalg.lstsq(B, points.mean(axis=1), rcond=None)[0]
     offsets = points.mean(axis=0)[[0, -1]] - points.mean(axis=(0, 1))
-    yield 'extrusion', S.Surface(profile[:, None] + offsets, degree, 1, uknots=k)
+    yield 'extrusion', S.Surface(profile[:, None] + offsets, degree, 1, uknots=k, weights=weights)
 
     # A generalized cone has homothetic end sections. Require the same
     # sign of scale so that the apex cannot lie inside the panel.
@@ -89,7 +118,7 @@ def _developable(points, u, face, swapped):
         section = (first + scale*last)/(1 + scale**2)
         poles = np.linalg.lstsq(B, section, rcond=None)[0]
         ends = poles[:, None] * np.array([1., scale])[:, None] + points[:, [0, -1]].mean(axis=0)
-        yield 'generalizedCone', S.Surface(ends, degree, 1, uknots=k)
+        yield 'generalizedCone', S.Surface(ends, degree, 1, uknots=k, weights=weights)
 
     # A tangent developable C(u) + (a+b*v) C'(u). With end difference
     # D=b*C', the starting derivative is (D+a*D')/b. Solve those two
@@ -112,23 +141,33 @@ def _developable(points, u, face, swapped):
         yield 'tangentDevelopable', S.Surface(ends, degree, 1)
 
 
-def _candidates(face, points, u, v):
+def _plane(face, points, midrange=False):
     plane = families.fit_plane(points.reshape(-1, 3))
+    if midrange:
+        # Place the plane midway between extremes to minimise the
+        # largest sampled displacement at this least-squares attitude.
+        h = (points - plane.p["c"]) @ plane.p["n"]
+        plane.p["c"] += (h.min() + h.max())/2 * plane.p["n"]
     poles = plane.closest(face.poles.reshape(-1, 3)).reshape(face.poles.shape)
-    yield 'plane', face.with_poles(poles)
-    def orient(s, swapped):
-        if not swapped:
-            return s
-        return S.Surface(s.poles.swapaxes(0, 1), s.vdeg, s.udeg, uknots=s.vknots, vknots=s.uknots,
-                         weights=None if s.weights is None else s.weights.T)
+    return face.with_poles(poles)
 
+
+def _orient(s, swapped):
+    if not swapped:
+        return s
+    return S.Surface(s.poles.swapaxes(0, 1), s.vdeg, s.udeg, uknots=s.vknots, vknots=s.uknots,
+                     weights=None if s.weights is None else s.weights.T)
+
+
+def _candidates(face, points, u, v):
+    yield 'plane', _plane(face, points)
     directions = [(False, points, u), (True, points.swapaxes(0, 1), v)]
     for swapped, p, _ in directions:
-        for kind, candidate in _turns(p):
-            yield kind, orient(candidate, swapped)
+        for kind, candidate in _turns(p, _orient(face, swapped), u if swapped else v):
+            yield kind, _orient(candidate, swapped)
     for swapped, p, t in directions:
         for kind, candidate in _developable(p, t, face, swapped):
-            yield kind, orient(candidate, swapped)
+            yield kind, _orient(candidate, swapped)
 
 
 def snap_panel(surface, tolerance=.5, *, samples=33):

@@ -10,7 +10,7 @@ Checked on a crowned remote, Porsche door and roof windows and exact arcs.
 """
 import numpy as np
 
-from . import primitivefit, surfaceedit as E, surfacing as S
+from . import primitiveblend, primitivefit, surfaceedit as E, surfacing as S
 
 
 def _beziers(s, cuts, origin):
@@ -39,7 +39,7 @@ def _beziers(s, cuts, origin):
     return v.transpose(2, 0, 3, 1, 4)                  # spans, poles, xyz+w
 
 
-def _bound(old, new):
+def _bound(old, new, tolerance=np.inf):
     """Convex hull bound for A/a - B/b = (Ab - Ba)/(ab), weights positive.
     The degree-sum binomial coefficients cancel in each Cartesian pole."""
     cuts = [np.union1d(old.breaks(k), new.breaks(k)) for k in "uv"]
@@ -51,12 +51,34 @@ def _bound(old, new):
         part = total[:, :, i:i+m, j:j+n]
         part += p * b[..., 3:]
         part[..., :3] -= b[..., :3] * p[..., 3:]
-    return float(np.max(np.linalg.norm(total[..., :3], axis=-1) / total[..., 3]))
+    # Displacements are rational with positive weights. If one hull
+    # straddles the requested limit, subdivide only the unresolved cells.
+    # Restore binomial factors before applying de Casteljau in both axes.
+    from scipy.special import comb
+    from .classa import _halves
 
-
-def _swap(s):
-    return S.Surface(s.poles.transpose(1, 0, 2), s.vdeg, s.udeg, uknots=s.vknots, vknots=s.uknots,
-                     weights=None if s.weights is None else s.weights.T)
+    peak = float(np.max(np.linalg.norm(total[..., :3], axis=-1) / total[..., 3]))
+    if peak <= tolerance:
+        return peak
+    m, n = total.shape[2:4]
+    factors = np.outer(comb(m-1, np.arange(m)), comb(n-1, np.arange(n)))
+    net = total.reshape(-1, m, n, 4) / factors[..., None]
+    U, V = _halves(m-1), _halves(n-1)
+    upper = 0.
+    for _ in range(np.finfo(float).nmant):
+        d = np.linalg.norm(net[..., :3], axis=3) / net[..., 3]
+        if not np.isfinite(d).all() or d[:, ::m-1, ::n-1].max() > tolerance:
+            return peak
+        hull = d.max(axis=(1, 2))
+        upper = max(upper, float(hull[hull <= tolerance].max(initial=0.)))
+        net = net[hull > tolerance]
+        if not len(net):
+            return upper
+        if 4 * net.nbytes > S._BASIS_CACHE_MAX_ENTRY:
+            break
+        kids = (U @ net.transpose(0, 3, 1, 2) @ V.T).reshape(-1, 4, 2, m, 2, n)
+        net = kids.transpose(0, 2, 4, 3, 5, 1).reshape(-1, m, n, 4)
+    return peak
 
 
 def _sections(s, u, v):
@@ -93,18 +115,22 @@ def _sections(s, u, v):
     if np.min(radius) <= 0:
         return
     centres = x.mean(0) - radius[:, None] * unit.mean(0)
-    B = s._basis("v", v, 0)
+    _, _, B, w = primitivefit._section(s, "v", v)
     path = np.linalg.lstsq(B, centres, rcond=None)[0]
     net = path + arc.poles[:, None] * radius.mean()
-    yield "circular_sweep", S.Surface(net, 2, s.vdeg, uknots=arc.knots, vknots=s.vknots,
-                                      weights=np.broadcast_to(arc.weights[:, None], net.shape[:2]))
+    weights = np.broadcast_to(arc.weights[:, None], net.shape[:2])
+    if w is not None:
+        weights = weights * w
+    yield "circular_sweep", S.Surface(net, 2, s.vdeg, uknots=arc.knots, vknots=s.vknots, weights=weights)
 
 
 def _candidates(s, u, v):
-    yield from primitivefit._candidates(s, s(u, v), u, v)
+    points = s(u, v)
+    yield "plane", primitivefit._plane(s, points, midrange=True)
+    yield from primitivefit._candidates(s, points, u, v)
     yield from _sections(s, u, v)
-    for kind, candidate in _sections(_swap(s), v, u):
-        yield kind, _swap(candidate)
+    for kind, candidate in _sections(primitivefit._orient(s, True), v, u):
+        yield kind, primitivefit._orient(candidate, True)
 
 
 def _seed(patch, join, candidate, side):
@@ -135,7 +161,35 @@ def _oriented(a, b, u, v):
     return np.all((primitivefit._normal(a, u, v) * primitivefit._normal(b, u, v)).sum(2) > 0)
 
 
-def snap(surface, tolerance, neighbours=()):
+def _plane_contact(work, other, snapped, side, tolerance):
+    """On a previously joined strip the same plane projection maps both
+    rims identically. Put four rows on the plane for third-order contact
+    when three fixed rows remain. Exact projection avoids amplifying small
+    solver residuals in the curvature comb at zero curvature."""
+    if work._axis(other[0])[1] < 3:
+        return None
+    while E._fwd(work.poles, other).shape[0] < 6:
+        work = E.refine(work, other[0])
+    P = snapped.poles.reshape(-1, 3)
+    normal = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][-1]
+    ref = E._SurfRef(snapped, side)
+    tol = E.default_tolerances()
+    for count in (4, 3):
+        if E._fwd(work.poles, other).shape[0] < count + 3:
+            continue
+        Q = work.poles.copy()
+        rows = E._fwd(Q, other)[:count]
+        rows -= ((rows - P.mean(0)) @ normal)[..., None] * normal
+        trial = work.with_poles(Q)
+        after = E._measure_ref(trial, other, ref)
+        if not E._within(after, 2, tol) or after["alpha_min"] <= 0:
+            continue
+        if _bound(work, trial, tolerance) <= tolerance and _oriented(work, trial, *_sites(work)):
+            return trial
+    return None
+
+
+def snap(surface, tolerance, neighbours=(), *, samples=None, kinds=None):
     """Return a replacement and G2-matched neighbours or the original inputs.
 
     Each neighbour is (panel side, neighbour Surface, neighbour side).
@@ -143,6 +197,8 @@ def snap(surface, tolerance, neighbours=()):
     The displacement budget in mm applies to each surface independently.
     'trials' records sampled errors and the bound for candidate fits within
     budget. Missing bounds indicate rejection on the samples alone.
+    Set samples to fit on a uniform grid and still inspect every span.
+    Optional kinds restricts the candidate families.
     """
     from . import classa
 
@@ -157,17 +213,29 @@ def snap(surface, tolerance, neighbours=()):
     for side, patch, join in neighbours:
         E._check_side(surface, side)
         E._check_side(patch, join)
-    u, v = _sites(surface)
+        primitiveblend._check_crease(surface, side, patch, join)
+    u, v = fit_u, fit_v = _sites(surface)
+    if samples is not None:
+        if not isinstance(samples, (int, np.integer)) or samples < 3:
+            raise ValueError("need at least three samples")
+        fit_u = fit_v = np.linspace(0, 1, samples)
+        u, v = np.union1d(u, fit_u), np.union1d(v, fit_v)
     source = surface(u, v)
     trials, fits = [], []
     order = ("plane", "cylinder", "cone", "sphere", "torus", "extrusion", "generalizedCone",
              "circular_sweep", "tangentDevelopable")
-    for kind, candidate in _candidates(surface, u, v):
+    if kinds is not None:
+        kinds = {kinds} if isinstance(kinds, str) else set(kinds)
+        if not kinds or not kinds.issubset(order):
+            raise ValueError(f"expected kinds from {order}")
+    for kind, candidate in _candidates(surface, fit_u, fit_v):
+        if kinds is not None and kind not in kinds:
+            continue
         distance = np.linalg.norm(candidate(u, v) - source, axis=2)
         row = dict(kind=kind, maxMm=float(distance.max()), rmsMm=float(np.sqrt(np.mean(distance**2))))
         trials.append(row)
         if row["maxMm"] <= tolerance:
-            row["boundMm"] = _bound(surface, candidate)
+            row["boundMm"] = _bound(surface, candidate, tolerance)
             if row["boundMm"] <= tolerance:
                 fits.append((row, candidate))
 
@@ -176,12 +244,19 @@ def snap(surface, tolerance, neighbours=()):
             continue
         edited, moves = [], []
         for side, patch, join in neighbours:
-            seed = _seed(patch, join, candidate, side)
-            result = E.match(seed, join, candidate, side, continuity="G2", verify=False)
-            new = result["surface"]
-            if not result["ok"] or S._opened_seams(patch, new):
+            try:
+                new = _plane_contact(patch, join, candidate, side, tolerance) if row["kind"] == "plane" else None
+                if new is None:
+                    seed = _seed(patch, join, candidate, side)
+                    new = primitiveblend.reblend(candidate, seed, side, join, tolerance=tolerance)
+                else:
+                    primitiveblend._verify(candidate, side, new, join)
+            except (ValueError, RuntimeError, np.linalg.LinAlgError) as exc:
+                row["reason"] = str(exc)
                 break
-            moves.append(_bound(patch, new))
+            if S._opened_seams(patch, new):
+                break
+            moves.append(_bound(patch, new, tolerance))
             if not moves[-1] <= tolerance or not _oriented(patch, new, *_sites(new)):
                 break
             edited.append(new)

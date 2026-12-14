@@ -33,6 +33,25 @@ def _extend(source, matched, axis):
     return source.with_poles(source.poles + delta)
 
 
+def _check_crease(snapped, edge, neighbour, other_edge):
+    before = edit._measure_pair(snapped, edge, neighbour, other_edge)
+    if before["G1"] > inspect.signature(classa.check).parameters["crease_deg"].default:
+        raise ValueError("cannot reblend a design crease")
+
+
+def _verify(snapped, edge, result, other_edge):
+    # An incidental second sewn edge cannot certify the requested one.
+    # Project both ways to catch partial overlaps and unmatched endpoints.
+    for a, sa, b, sb in ((result, other_edge, snapped, edge), (snapped, edge, result, other_edge)):
+        gap = edit._measure_ref(a, sa, edit._SurfRef(b, sb))
+        if not edit._within(gap, 2, edit.default_tolerances()) or gap["alpha_min"] <= 0:
+            raise ValueError("requested edges do not form a full G2 join")
+    join = edit._occt(snapped, result)
+    if not join or not edit._within(join, 2, edit.default_tolerances()):
+        raise ValueError("sewn surfaces did not pass G2")
+    return join
+
+
 def reblend(snapped, neighbour, edge="u1", other_edge="u0", *, tolerance=.5):
     """Return a G2 neighbour, leaving the primitive and opposite jet fixed.
 
@@ -45,9 +64,7 @@ def reblend(snapped, neighbour, edge="u1", other_edge="u0", *, tolerance=.5):
         raise ValueError("expected a positive finite movement tolerance")
     edit._check_side(snapped, edge)
     edit._check_side(neighbour, other_edge)
-    before = edit._measure_pair(snapped, edge, neighbour, other_edge)
-    if before["G1"] > inspect.signature(classa.check).parameters["crease_deg"].default:
-        raise ValueError("cannot reblend a design crease")
+    _check_crease(snapped, edge, neighbour, other_edge)
     axis, end = other_edge
     opposite = axis + str(1 - int(end))
     original = neighbour
@@ -74,14 +91,6 @@ def reblend(snapped, neighbour, edge="u1", other_edge="u0", *, tolerance=.5):
 
     if not np.all((normal(original) * normal(result)).sum(axis=2) > 0) or S._opened_seams(original, result):
         raise ValueError("reblend folds or opens the neighbour")
-    # An incidental second sewn edge cannot certify the requested one.
-    # Project both ways to catch partial overlaps and unmatched endpoints.
-    for a, sa, b, sb in ((result, other_edge, snapped, edge), (snapped, edge, result, other_edge)):
-        gap = edit._measure_ref(a, sa, edit._SurfRef(b, sb))
-        if not edit._within(gap, 2, match["tol"]) or gap["alpha_min"] <= 0:
-            raise ValueError("requested edges do not form a full G2 join")
-    join = edit._occt(snapped, result)
-    if not join or not edit._within(join, 2, edit.default_tolerances()):
-        raise ValueError("sewn surfaces did not pass G2")
+    join = _verify(snapped, edge, result, other_edge)
     result.fit = dict(edge=other_edge, held=opposite, movementBound=bound, join=join)
     return result
