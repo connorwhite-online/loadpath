@@ -300,6 +300,17 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, 
     valid = bool(BRepCheck_Analyzer(shape).IsValid())
     if free or not valid:
         return None, None, None, None, f"sews with {free} free edges, valid {valid}", None
+    # what is delivered is the file: a solid valid in memory read back from STEP with one face invalid (a
+    # generated pod, 2026-12-14: 6 faces, 11,400 poles, face 3 of 0.33 m^2), so the file is what is checked
+    import os
+    import tempfile
+    from .step import write_step
+    with tempfile.TemporaryDirectory() as tmp:
+        wrote = write_step(shape, os.path.join(tmp, "layout.step"), verify=True, decimals=None, keep_readback=True)
+    if not wrote.get("readBackValid"):
+        bad = _brep_faults(wrote["readBackShape"]) if "readBackShape" in wrote else []
+        said = "; ".join(f"face {f['face']} ({f['area']:.3g} mm^2): {', '.join(f['why']) or 'BRepCheck'}" for f in bad[:3])
+        return None, None, None, None, f"its STEP reads back invalid{': ' + said if said else ''}", None
     side = max(max(r["edges"]) for r in rep["rectangles"])
     per_edge = np.sqrt(len(cage.Q) / len(box.Q))            # fine cage edges along one layout edge
     n = int(np.ceil(16 * side * per_edge)) + 1
@@ -315,6 +326,78 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, 
     q = dict(layout="coarse", coarseLayout={k: rep[k] for k in ("faces", "layoutQuads", "layoutStars", "lines", "poles",
                                                                 "toFine", "seconds")}, sourceP99=g["lostP99"], grid=grid)
     return shape, len(surfaces), 0, True, q, (surfaces, n)
+
+
+def _brep_faults(shape):
+    """The faces BRepCheck finds invalid, and what of each it finds: [{face (index, classa's order), area
+    (mm^2), why: the wire checks that fail (IntersectWires, ClassifyWires, OrientationOfWires), "unorientable",
+    "edge k invalid" for its edges that fail, "tolerance" where the face's exceeds its least edge's (BRepCheck
+    asks it no larger), "self-intersecting" (BRepAlgoAPI_Check on the face alone)}]."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
+    from OCP.BRepCheck import BRepCheck_Analyzer, BRepCheck_Face, BRepCheck_NoError
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from .classa import _topology
+    an = BRepCheck_Analyzer(shape)
+    out = []
+    for i, f in enumerate(_topology(shape)[0]):
+        if an.IsValid(f):
+            continue
+        why = []
+        c = BRepCheck_Face(f)
+        for name, st in (("IntersectWires", c.IntersectWires()), ("ClassifyWires", c.ClassifyWires()),
+                         ("OrientationOfWires", c.OrientationOfWires())):
+            if st != BRepCheck_NoError:
+                why.append(f"{name} {str(st).split('.')[-1]}")
+        if c.IsUnorientable():
+            why.append("unorientable")
+        ex, k, tols = TopExp_Explorer(f, TopAbs_EDGE), 0, []
+        while ex.More():
+            e = TopoDS.Edge(ex.Current())
+            tols.append(BRep_Tool.Tolerance_s(e))
+            if not an.IsValid(e):
+                why.append(f"edge {k} invalid")
+            ex.Next()
+            k += 1
+        if tols and BRep_Tool.Tolerance_s(f) > min(tols):
+            why.append(f"tolerance {BRep_Tool.Tolerance_s(f):.3g} over its edges' {min(tols):.3g}")
+        try:
+            if not BRepAlgoAPI_Check(f, False, True).IsValid():
+                why.append("self-intersecting")
+        except Exception:                        # the check is a diagnosis, not the verdict
+            pass
+        g = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f, g)
+        out.append(dict(face=i, area=float(g.Mass()), why=why))
+    return out
+
+
+def _failing_share(shape, quality):
+    """The share of `shape`'s area on faces that fail the Class-A check `quality` (classa.check with
+    detail): a face that wiggles, or one beside an edge that breaks G0, G1 or a stripe."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    from .classa import _edge_failures, _topology
+    faces = _topology(shape)[0]
+    area = []
+    for f in faces:
+        g = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f, g)
+        area.append(float(g.Mass()))
+    area = np.asarray(area)
+    bad = {m["face"] for m in quality.get("faceMetrics", []) if m.get("wiggle")}
+    crease = set(quality.get("creases") or [])
+    live = [r for r in quality.get("edges", []) if r["edge"] not in crease]
+    for rows in _edge_failures(live, quality["thresholds"]).values():
+        for r in rows:
+            bad.update(int(x) for x in r["faces"])
+    return float(area[sorted(bad)].sum() / area.sum()) if len(bad) else 0.0
 
 
 def _nearest(mesh, points):
@@ -379,9 +462,12 @@ def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     return _sample_distances(source, skin, probe, n, seed)[:2]
 
 
-def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
+def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0, walls=None):
     """Keep the distances measured to select exposed samples. The first
-    seal gate uses exactly those triangles and points, in the same order."""
+    seal gate uses exactly those triangles and points, in the same order.
+    `walls`: the seal's report's, when it filled a room: a sample inside
+    the skin that bounds the room (`envelope.room_walls`) is buried at
+    any depth."""
     import trimesh
 
     # Same area-weighted draw as trimesh.sample_surface, but a dense upload
@@ -406,11 +492,16 @@ def _sample_distances(source, skin, probe, n=SHAPE_SAMPLES, seed=0):
         out = np.asarray(igl.fast_winding_number(np.asarray(skin.vertices, float), np.asarray(skin.faces, np.int64), X)) < 0.5
     except ImportError:
         out = np.einsum("ij,ij->i", X - q, skin.face_normals[tri]) > 0
-    reach = (d <= float(probe)) | out
+    reach = d <= float(probe)
+    if walls:
+        from .envelope import room_walls
+        inside = np.flatnonzero(reach & ~out)
+        reach[inside[room_walls(source, X[inside], walls)]] = False
+    reach |= out
     return X[reach], float(1.0 - reach.mean()), d[reach]
 
 
-def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
+def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE, features=False):
     """Does the result still carry the source's shape? The distance from
     samples `X` of the source's surface (`source_samples`) to `surface`
     (the result), against what the noise model allows.
@@ -430,6 +521,12 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     bound), noise (tau, mm), sigma, tolerance, ratio (lostP99 / tau),
     limit (the bound / tau), pass, samples, buried (`source_samples`)}.
 
+    With `features`, also a feature lost in one place, which the p99
+    over the whole surface lets through when it is under `share` of it
+    (a leg drawn to a cone, a neck's end face rounded off):
+    `lost_features`, in "features" (each one's area, centre and largest
+    miss) with "wavelength" the lumps' it read; the gate fails on any.
+
     Checked against (2026-12-12, resurface at a517d84, tau from the run's
     sigma and tolerance): bench mouse, bottle, remote at typical lumps,
     seed 0: 2.3, 2.7, 2.7 tau, nothing past the bound; at rough lumps
@@ -438,7 +535,152 @@ def shape_gate(surface, X, sigma, tolerance, buried=0.0, share=SHAPE_SHARE):
     the greenhouse and arches 14.2 (15% of the source past the bound); a
     generated figure (welded GLB, an 8 mm seal probe, a spindle out) 118
     (54%)."""
-    return _distance_gate(_nearest(surface, X)[1], sigma, tolerance, buried, share)
+    q, d, tri = _nearest(surface, X)
+    g = _distance_gate(d, sigma, tolerance, buried, share)
+    if features:
+        bound = shape_limit(share) * float(np.hypot(float(sigma or 0.0), float(tolerance)))
+        side = np.sign(np.einsum("ij,ij->i", np.asarray(X, float) - q, np.asarray(surface.face_normals)[tri]))
+        lost, w = lost_features(X, side * d, bound)
+        g.update(features=lost, wavelength=None if w is None else round(w, 2))
+        g["pass"] = bool(g["pass"] and not lost)
+    return g
+
+
+def whole_symmetries(mesh, syms, floor, n=SHAPE_SAMPLES):
+    """The symmetries of `syms` (symmetry.find_symmetries) that `mesh` carries over its whole surface, and
+    the others with their gate: (held, [(symmetry, gate)]). find_symmetries reads a plane robustly, so a
+    detail on one side only does not drag it, and a plane that matches all but a neck on one end, legs
+    underneath or bosses on one wall passes its test; held exactly by the cage and the fit, such a plane
+    averages the detail with empty space (a pod-like box: a mirror at x = 0 read past its neck and one
+    at z = 140 past its legs, 2026-12-14: the neck faired to a blob, p99 36 mm for a 24 mm bound, and on
+    a generated pod its legs drawn to cones). The test is the shape gate on the image: the mesh's samples
+    mirrored (an axis: turned by pi) and their distance to the mesh, the difference of two lump fields,
+    second moment 2 sigma^2 (sigma the symmetry's own `noise`) plus the facets' `floor`, past the bound
+    on no more than its share and no feature lost (`lost_features`). Its sigma stays the lumps' reading
+    either way: the matching part measures them."""
+    X = source_samples(mesh, n=n)[0]
+    held, unheld = [], []
+    normals = np.asarray(mesh.face_normals)
+    for sym in syms:
+        Y = sym.image(X)
+        q, d, tri = _nearest(mesh, Y)
+        g = _distance_gate(d, np.sqrt(2.0) * float(sym.noise), floor, 0.0)
+        bound = shape_limit() * float(np.hypot(np.sqrt(2.0) * float(sym.noise), floor))
+        lost, w = lost_features(Y, np.sign(np.einsum("ij,ij->i", Y - q, normals[tri])) * d, bound)
+        g.update(features=lost, wavelength=w)
+        g["pass"] = bool(g["pass"] and not lost)
+        (held.append(sym) if g["pass"] else unheld.append((sym, g)))
+    return held, unheld
+
+
+def lump_wavelength(X, z):
+    """The lumps' wavelength (their spectrum's knee, mm) from `z`, the
+    source's signed distance off a result that carries its form at its
+    samples `X`: the robust semivariogram of z (fairfit._variogram)
+    matched to the lumps' model, sigma^2 (1 - exp(-(pi r / wavelength)^2))
+    for the covariance exp(-r^2 / (4 sigma_g^2)), sigma_g = wavelength /
+    (2 pi) (generated._degrade, fairfit._lump_fields), over wavelengths
+    from two sample spacings to a third of the size. The residual, not
+    fair_fit's reading: a lean of the whole form (the warp) pulls the
+    mirror images' mismatch toward the longest lags, and fair_fit read
+    317 mm for a pod-like part's 59 mm lumps. Checked against
+    (2026-12-14): the pods of `lost_features`, 59.8 and 58.6 mm lumps,
+    off their in-place grown results: 62 and 68 mm; off the clean form:
+    57 mm."""
+    from scipy.spatial import cKDTree
+    from .fairfit import _best_wavelength, _match, _variogram
+
+    X, z = np.asarray(X, float), np.asarray(z, float)
+    s = float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) * 2.0
+    size = float(np.linalg.norm(np.ptp(X, axis=0)))
+    lags = np.geomspace(s, size / 4.0, 16)
+    mid = np.sqrt(lags[1:] * lags[:-1])
+    g = _variogram(X, z[:, None], lags, np.random.default_rng(0), m=3000)[:, 0]
+    ws = np.geomspace(2.0 * s, size / 3.0, 24)
+    fits = [_match(g, 1.0 - np.exp(-(mid * np.pi / w) ** 2)) for w in ws]
+    return _best_wavelength(ws, np.array([f[1] for f in fits]), np.array([f[0] for f in fits]))[1]
+
+
+def lost_features(X, z, bound):
+    """The places where the source lies past the shape gate's `bound` off
+    the result (`z`: each sample's signed distance, `X`: the samples)
+    over more of it than a lump reaches: ([{area (mm^2), centre, max
+    (mm)}], largest first; the lumps' wavelength read, `lump_wavelength`,
+    or None where too little was past the bound to need it, or most of
+    the source was, which the p99 fails and which leaves no lumps to read
+    it from). One lump's crest lies within half its period, a disc wavelength
+    / 2 across, pi wavelength^2 / 16 of the surface, and above u RMS a
+    smooth Gaussian field's crests average 4 pi sigma_g^2 / u^2 =
+    wavelength^2 / (pi u^2) (Adler 1981, from its second spectral moment
+    1 / (2 sigma_g^2)): under a hundredth of wavelength^2 at the bound's
+    6.7. The samples past the bound, joined where two lie within two
+    sample spacings (area per sample 4 x the mean nearest-neighbour
+    distance squared, a uniform draw's), make one place each; a place
+    over wavelength^2, a whole period square and five crests' discs, is
+    form the result does not have. Assumes the samples finer than the
+    lumps (spacing under a quarter wavelength: 30,000 samples on the
+    bench's forms and a 560 mm pod give 1 and 6 mm for 12 and 60 mm
+    lumps).
+
+    Checked against (2026-12-14): a pod-like box with a neck, two legs
+    and four bosses at 3.6 mm lumps (wavelength 60 mm), its in-place
+    grown result passing the p99 (20.4 mm for a 23.9 mm bound, 0.77%
+    past it): the neck's end face, 8,000 mm^2 past the bound and 52.6 mm
+    off at most, the next places 400 and 110 mm^2."""
+    from scipy.spatial import cKDTree
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    X, z = np.asarray(X, float), np.asarray(z, float)
+    d = np.abs(z)
+    past = np.flatnonzero(d > float(bound))
+    if len(past) <= 4:                  # the least wavelength read is two spacings: four samples' area
+        return [], None
+    within = np.flatnonzero(d <= float(bound))      # the lumps, read where the result carries the form
+    if len(within) < len(past):         # most of the source missed: the p99 fails it, and no lumps are carried to read
+        return [], None
+    each = 4.0 * float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) ** 2
+    wavelength = lump_wavelength(X[within], z[within])
+    least = float(wavelength) ** 2
+    if len(past) * each <= least:
+        return [], wavelength
+    pairs = cKDTree(X[past]).query_pairs(2.0 * np.sqrt(each), output_type="ndarray")
+    n = len(past)
+    A = (sp.coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)) if len(pairs)
+         else sp.coo_matrix((n, n)))
+    _, lab = connected_components(A, directed=False)
+    out = []
+    for c in np.flatnonzero(np.bincount(lab) * each > least):
+        own = past[lab == c]
+        out.append(dict(area=round(len(own) * each, 1), centre=[round(float(v), 2) for v in X[own].mean(0)],
+                        max=round(float(d[own].max()), 3)))
+    return sorted(out, key=lambda f: -f["area"]), wavelength
+
+
+def _with_folds(gate, fit):
+    """The shape gate failed where the fit left its limit surface folded over (fair_fit's "folds",
+    subd._folds: a fine quad turned past 60 degrees from its neighbours across a smooth edge): a surface
+    that covers some of space twice is no solid's boundary, whatever its distance to the source. A box
+    cage of 304 quads on a pod-like box with 130 mm legs, 2026-12-14: 2 folds left, its legs drawn to
+    spikes with a fin of doubled surface between them (23 cm^3 inside it twice), while the source lay
+    within 13.6 mm of it for a 26 mm bound."""
+    n = int((fit or {}).get("folds") or 0)
+    if not n:
+        return gate
+    return dict(gate, folds=n, **{"pass": False})
+
+
+def _folds_said(g):
+    return f", its fit folds over at {g['folds']} faces" if g.get("folds") else ""
+
+
+def _lost_said(g):
+    """", a feature lost (...)" for a progress line, or nothing."""
+    f = g.get("features") or []
+    if not f:
+        return ""
+    return (f", {len(f)} feature{'s' if len(f) > 1 else ''} lost (the largest {f[0]['area']:.0f} mm^2 about "
+            f"{tuple(round(v) for v in f[0]['centre'])}, {f[0]['max']:.1f} mm off)")
 
 
 def _distance_gate(d, sigma, tolerance, buried, share=SHAPE_SHARE):
@@ -466,8 +708,11 @@ def _with_shape(quality, gate):
         fail["shape"] = int(not gate["pass"])
     if not gate["pass"]:
         quality["pass"] = False
-        quality["failures"] = [dict(metric="shape", value=gate["ratio"], limit=gate["limit"], unit="x noise",
-                                    lostP99=gate["lostP99"], lostShare=gate["lostShare"])] + list(quality.get("failures") or [])
+        row = dict(metric="shape", value=gate["ratio"], limit=gate["limit"], unit="x noise",
+                   lostP99=gate["lostP99"], lostShare=gate["lostShare"])
+        if gate.get("features"):
+            row["features"] = gate["features"]
+        quality["failures"] = [row] + list(quality.get("failures") or [])
     return quality
 
 
@@ -485,6 +730,136 @@ def _quad_route_due(crep, gate, tol):
     gives back."""
     return bool(crep.get("route") == "box" and not crep.get("converged", True)
                 and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
+
+
+def _grown(first, laid, skin_gate, mesh, why, progress, cap=None, inset=None):
+    """The quad_cage route's cage laid again, finer where its result misses the skin (`mesh`) by more than
+    the shape gate's bound: each cage laid, as (cage, report, fit report, surface, gate). It stops, and says
+    which (`progress`), when a cage that keeps the mesh's handles passes the gate, the cage reaches `cap`
+    quads (sparsecage.QUADS_DENSE), the field asks no more quads than the round before, no layout is found,
+    or two rounds running miss the skin by no less than the best before them (one may not: Instant Meshes'
+    rows fall differently at each count, sparsecage._quad_route). No count of rounds is set: the field
+    grows every round and the cap ends it. `first`: the route's own result (`laid`'s tuple).
+
+    Where the result misses (subd.deviation, both ways: the skin's samples off the limit surface and the
+    limit points off the skin) the edge is cut by subdsize.finer_where_missed, aimed at nine tenths of the
+    gate's bound, at most halved a round. The rate is the one subd.surface_mesh uses for a feature
+    narrower than a face, 2, until two rounds measure it (clipped to 2-4). The cage's quad count then
+    follows the field. With `inset` (resurface's: `_inset_cage`, then fitted and gated as `laid` does) a
+    round first grows the cage in place, a ring of quads inset where it misses, and lays it afresh only
+    where no clean edit comes out: everything that does not miss keeps its faces, so the mesh's handles
+    are kept and flat walls are not laid finer (a pod-like box with a neck, legs and bosses, 3.6 mm
+    lumps, on 4 cores: 474 -> 564 quads in one round, p99 20.4 mm for a 23.9 mm bound, 331 s in all,
+    G1 breaks 6, kinks 3, wiggle faces 63; laid afresh, 474 -> 479 -> 579 quads, p99 16.0 mm, 682 s,
+    25, 18 and 58, but 12 Class-A creases to the inset cage's 1: the found lines laid as creases on the
+    inset cage, as the fresh lay lays them, put G1 back to 25 and kinks to 21, so they are not). A cage that loses one of the mesh's handles (sparsecage._layout_rank) is drawn
+    again at that size with the next seeds, up to sparsecage.DRAWS draws as the route's own growing step
+    lays; it is not a result, so it neither passes nor counts toward the stall, and where every draw
+    loses one the growth goes on from the closest. The search that laid `first` stops on its RMS estimate
+    of the form error, which a loss over a small share of the surface does not move: a lost leg or neck,
+    or flat walls rounded off (a generated pod, 2026-12-13: 66 quads at 2.1 mm estimated for a 2.1 mm
+    tolerance, p99 89.6 mm; grown, 33.0 mm at 385 quads, 28.3 at 532, 25.5 at 924 for a 24.3 mm bound,
+    then 24.0 at 1375 with a handle lost)."""
+    from . import sparsecage, subd, subdsize
+
+    cap = sparsecage.QUADS_DENSE if cap is None else int(cap)
+    area = float(mesh.area)
+    prev, size, hist, asked = first, None, [], 0
+
+    def stop(reason):
+        if progress:
+            progress(f"growth stopped: {reason}")
+
+    def whole(r):
+        return r[1].get("handles") is not False
+
+    while True:
+        c, g = prev[0], prev[4]
+        if whole(prev):
+            if g["pass"]:
+                return stop(f"the shape gate passes at {len(c.Q)} quads")
+            hist.append((len(c.Q), skin_gate(prev[3], g)["lostP99"]))
+            if len(hist) >= 3 and min(hist[-1][1], hist[-2][1]) >= min(h_[1] for h_ in hist[:-2]):
+                return stop(f"two rounds running miss the skin by no less than {min(h_[1] for h_ in hist[:-2]):.2f} "
+                            "mm (p99) before them")
+        if len(c.Q) >= cap:
+            return stop(f"{len(c.Q)} quads reach the cap of {cap}")
+        rate = 2.0
+        if len(hist) >= 2 and hist[-2][1] > hist[-1][1] > 0 and hist[-1][0] > hist[-2][0]:
+            rate = float(np.clip(2.0 * np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]), 2.0, 4.0))
+        H = subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), subd.LEVEL)
+        _, (d1, d2, Xc) = subd.deviation(H, c.V, mesh)
+        bound = float(g["limit"]) * float(g["noise"])
+        if inset is not None and whole(prev):
+            got = inset(prev, H, d1, d2, Xc, 0.9 * bound)
+            if got is not None:
+                if progress:
+                    progress(f"grew the quad_cage cage in place where it misses the skin by over {0.9 * bound:.2f} mm: "
+                             f"{len(c.Q)} -> {len(got[0].Q)} quads")
+                yield got
+                prev = got
+                continue
+        h = (np.full(len(mesh.vertices), np.sqrt(area / len(c.Q))) if size is None
+             else size["h"] * np.sqrt(size["faces"] / len(c.Q)))
+        h = subdsize.finer_where_missed(mesh, h, np.concatenate([Xc, H.M @ c.V]), np.concatenate([d2, d1]),
+                                        0.9 * bound, rate)
+        size = subdsize.for_field(mesh, h, budget=cap)
+        if size["faces"] <= max(len(c.Q), asked):
+            return stop(f"the field asks ~{size['faces']} quads, no more than the {max(len(c.Q), asked)} before")
+        asked = size["faces"]
+        if progress:
+            progress(f"growing the quad_cage cage where it misses the skin by over {bound:.2f} mm: {len(c.Q)} -> "
+                     f"~{size['faces']} quads (rate {rate:.1f})")
+        draws = []
+        for seed in range(sparsecage.DRAWS):
+            try:
+                got = laid("quad_cage", why, size=dict(size, seed=seed))
+            except (sparsecage.LayoutRejected, subd.CageTopologyError, ValueError) as e:
+                if not draws:
+                    return stop(f"no layout at ~{size['faces']} quads ({type(e).__name__}: {e})")
+                break
+            yield got
+            draws.append(got)
+            if whole(got):
+                break
+            if progress and seed + 1 < sparsecage.DRAWS:
+                progress(f"the grown cage of {len(got[0].Q)} quads lost one of the mesh's handles: drawn again "
+                         f"(seed {seed + 1})")
+        prev = next((d for d in draws if whole(d)), None)
+        if prev is None:
+            prev = min(draws, key=lambda d: skin_gate(d[3], d[4])["lostP99"])
+            if progress:
+                progress(f"every draw at ~{size['faces']} quads lost a handle; grown on from the closest "
+                         f"({len(prev[0].Q)} quads)")
+
+
+def _inset_cage(c, H, d1, d2, X, aim, mesh, data, tol):
+    """The fitted cage `c` grown in place where its limit surface misses `mesh` by more than `aim` (`H`: its
+    hierarchy, d1, d2, X: subd.deviation's), as the printed-part path repairs a fitted cage (subdedit): a
+    ring of quads inset in those faces, the control points within subdedit.RINGS faces of it fitted again
+    (`data`: mesh samples) and every other face, control point and star point kept, so the mesh's handles
+    are kept too. Returns (cage, faces inset), or None where no clean outline comes out, a vertex is left
+    on two faces, or the edit folds the surface."""
+    from . import subd, subdedit
+
+    faces, _ = subdedit.coarse_faces(H, c.V, d1, d2, X, np.zeros(len(d1), bool), aim)
+    if not len(faces):
+        return None
+    got = subdedit.inset(c.V, c.Q, faces)
+    if got is None:
+        return None
+    V, Q, touched = got
+    c2 = subd.Cage(V, Q, sharp=subd.carry(c.V, c.sharp, V))
+    if (np.bincount(c2.Q.ravel(), minlength=c2.n) < 3).any():
+        return None
+    H2 = subd.Hierarchy(c2, H.level)
+    try:
+        subdedit.refit(c2, H2, mesh, touched, data, settle=float(tol) / 50)
+    except (ValueError, RuntimeError):
+        return None
+    if subdedit._new_folds(H2, c2.V, H, c.V):
+        return None
+    return c2, int(len(faces))
 
 
 def _closer(new, old):
@@ -514,7 +889,10 @@ class SealLost(ValueError):
         g = report["gate"]
         ball = (f"the ball that loses least of it is {report['probe']:g} mm" if report["probe"]
                 else "its closed parts were united with no ball")
-        tried = "; ".join(f"{c['probe']:g} mm: " + ("nothing enclosed" if c["euler"] is None else
+        if report.get("rooms"):
+            ball += f" with {report['rooms']} room(s) filled"
+        tried = "; ".join(f"{c['probe']:g} mm" + (" with rooms filled" if c.get("rooms") else "") + ": " +
+                          ("nothing enclosed" if c["euler"] is None else
                           f"genus {(2 - c['euler']) // 2}, p99 {c['lostP99']} mm") for c in report["tried"])
         super().__init__(
             f"seal: closing this mesh loses its shape, so nothing was fitted. {report['parts']} parts, {report['closedParts']} of them "
@@ -582,7 +960,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     True: always seal, and fit that skin whatever the gate says of it (the result then fails the shape
     gate at the end). False: never. "seal" in the result: {probe (mm; 0: no ball), closed, kept (the
     seal's own verdict at the tolerance floor), genus, parts, closedParts, seconds, pitch, faces, buried,
-    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), tried,
+    reach, limit (mm: what the seal was allowed to lose, the gate's bound at the tolerance floor), rooms
+    (hollows filled behind a door: envelope.seal), tried,
     gate: the shape gate on the skin alone {lostP99, lostRms, ratio, limit, pass}, toSource:
     the output's distance to the input's own triangles, rms / p99 / max in mm: the gaps the skin bridged
     count in it}. `seal_pitch`: the seal's grid pitch, mm (default: 1/300 of the longest extent).
@@ -605,6 +984,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t0 = time.time()
     stages = {}
+    symmetry_unheld = []           # found planes the whole mesh does not carry (`whole_symmetries`)
 
     def stage(name, t):
         stages[name] = round(stages.get(name, 0.0) + time.time() - t, 2)
@@ -654,7 +1034,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     def intake(lim):
         """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
         what is read off it before any fitting: (mesh, sealed, syms, sigma, floor, samples, gate of the skin)."""
-        m, sealed, bparts = mesh, None, None
+        m, sealed, bparts, walls = mesh, None, None, None
         if body:
             from . import bodyparts
             t = time.time()
@@ -662,14 +1042,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             stage("body", t)
             m, brep, bparts = b["mesh"], b["report"], b
             srep = brep.get("seal") or {}
+            walls = srep.get("walls")
             ball = max(float(brep["closing"] or 0.0), float(srep.get("probe") or 0.0))
             sealed = dict(probe=round(ball, 3), closed=True, kept=bool(brep["kept"]), genus=brep["genus"],
                           parts=int(srep.get("parts", 1)), closedParts=int(srep.get("closedParts", 0)), seconds=stages["body"],
                           pitch=round(b["pitch"], 4), faces=int(len(m.faces)), buried=round(float(srep.get("buried", 0.0)), 3),
                           reach=round(max(ball, b["pitch"]), 4), dropped=round(float(srep.get("dropped", 0.0)), 4),
-                          limit=round(float(lim), 4), solid=brep["solid"],
+                          limit=round(float(lim), 4), solid=brep["solid"], rooms=int(srep.get("rooms", 0)),
                           tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
-                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3),
+                                      **({"rooms": c["rooms"]} if c.get("rooms") else {}))
                                  for c in srep.get("tried", [])])
             bfound["body"] = dict(solid=brep["solid"], parts=brep["parts"], partsVolume=round(brep["partsVolume"], 4),
                                  partsArea=round(brep["partsArea"], 4), closing=brep["closing"], genus=brep["genus"],
@@ -682,13 +1064,15 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             from .envelope import seal_mesh
             t = time.time()
             m, srep = seal_mesh(mesh.vertices, mesh.faces, pitch=seal_pitch, limit=lim, progress=progress)
+            walls = srep.get("walls")
             stage("seal", t)
             sealed = dict(probe=round(srep["probe"], 3), closed=bool(srep["closed"]), kept=bool(srep["kept"]), genus=srep["genus"],
                           parts=srep["parts"], closedParts=srep["closedParts"], seconds=stages["seal"], pitch=round(srep["pitch"], 4),
                           faces=srep["faces"], buried=round(srep["buried"], 3), reach=round(srep["reach"], 4),
-                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4),
+                          dropped=round(srep["dropped"], 4), limit=round(float(lim), 4), rooms=int(srep.get("rooms", 0)),
                           tried=[dict(probe=round(c["probe"], 3), euler=c["euler"], kept=bool(c["kept"]),
-                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3))
+                                      lostP99=None if c["lostP99"] is None or not np.isfinite(c["lostP99"]) else round(c["lostP99"], 3),
+                                      **({"rooms": c["rooms"]} if c.get("rooms") else {}))
                                  for c in srep["tried"]])
         t = time.time()
         if symmetry == "auto":
@@ -702,12 +1086,21 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
         # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
         floor = subd.pick_tolerance(noise=subd.noise(m))[0]
+        if syms and symmetry == "auto":
+            syms, unheld = whole_symmetries(m, syms, floor)
+            for s_, g_s in unheld:
+                if progress:
+                    progress(f"symmetry {s_.kind} {np.round(s_.normal, 3).tolist()} not held: the mesh's image misses it "
+                             f"(p99 {g_s['lostP99']:.2f} mm, limit {g_s['limit'] * g_s['noise']:.2f}){_lost_said(g_s)}")
+            symmetry_unheld = [dict(kind=s_.kind, point=np.asarray(s_.point, float).tolist(),
+                                    normal=np.asarray(s_.normal, float).tolist(), lostP99=g_s["lostP99"],
+                                    features=g_s.get("features") or []) for s_, g_s in unheld]
         samples, g0 = {}, None
         if sealed is not None:
             # the seal against the source before anything is fitted to it: a skin that has already lost the
             # shape (arms webbed, a handle filled) is not worth a cage, and no cage gives the shape back
             t = time.time()
-            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"])
+            samples["X"], samples["buried"], distances = _sample_distances(source, m, sealed["reach"], walls=walls)
             if bparts is not None:
                 # the body's share of the source: a wheel's samples are not the body's to carry
                 own = bodyparts.assign(samples["X"], bparts["labels"], bparts["lo"], bparts["pitch"]) < 0
@@ -769,7 +1162,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 return None
             if not samples:
                 samples["X"], samples["buried"] = source_samples(source)
-            g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"])
+            g = shape_gate(skin, samples["X"], sigma, tol, samples["buried"], features=True)
             if not g["pass"]:
                 return None
             if baseline is not None and (g["lostP99"] > baseline["lostP99"] + tol
@@ -842,14 +1235,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     tol = laid_to()
     stage("cage", t)
 
-    def laid(route="auto", why=None):
+    def laid(route="auto", why=None, size=None):
         """A cage by `route`, fair-fitted, its limit surface and the shape gate on it: (cage, report, fit
-        report, surface, gate)."""
+        report, surface, gate). `size`: the quad_cage route's cage laid to that edge field (`_grown`)."""
         t = time.time()
         c = sparsecage.sparse_cage(mesh, tol, symmetry=syms or None, lines=all_lines or None, families=fam, sigma=sigma,
-                                   route=route, fallback=why)
+                                   route=route, fallback=why, size=size)
         rep = dict(getattr(c, "report", {}) or {})
         stage("cage", t)
+        return finish(c, rep)
+
+    def finish(c, rep):
+        """`c` fair-fitted, its limit surface and the shape gate on it: laid's tuple."""
         t = time.time()
         c, _, fr = fairfit.fair_fit(c, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
         # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
@@ -861,23 +1258,66 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if not samples:
             # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
             samples["X"], samples["buried"] = source_samples(source)
-        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"])
+        g = _with_folds(shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"],
+                                   features=True), fr)
         stage("gates", t)
         if progress:
             progress(f"shape gate ({rep.get('route')} cage, {len(c.Q)} quads): the source's p99 {g['lostP99']:.3f} mm "
-                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f}): "
-                     f"{'pass' if g['pass'] else 'FAIL'}")
+                     f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f})"
+                     f"{_lost_said(g)}{_folds_said(g)}: {'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
+
+    skin = {}
+
+    def skin_gate(surf, g):
+        """The shape gate of the skin the cage was laid on (`mesh`, sealed or not) against `surf`, with `g`'s
+        noise: whether the cage carries what it was given."""
+        if "X" not in skin:
+            skin["X"] = source_samples(mesh)[0]
+        return shape_gate(surf, skin["X"], g["sigma"], g["tolerance"], features=True)
+
+    def inset(prev, H, d1, d2, X, aim):
+        """`prev`'s cage grown in place (`_inset_cage`) and finished; None where no clean edit comes out."""
+        t = time.time()
+        if "data" not in skin:
+            skin["data"] = subd._samples(mesh, 300_000)
+        got = _inset_cage(prev[0], H, d1, d2, X, aim, mesh, skin["data"], tol)
+        stage("cage", t)
+        if got is None:
+            return None
+        return finish(got[0], dict(prev[1], sized=None, seed=None, inset=got[1]))
+
+    def grow(base, best, routes, why):
+        """`best` (laid's tuple) or the closer of the quad_cage cages `_grown` lays from `base`, each entered in
+        `routes`."""
+        for g_ in _grown(base, laid, skin_gate, mesh, why, progress, inset=inset):
+            keep = g_[1].get("handles") is not False and _closer(g_[4], best[4])
+            routes.append(dict(_route_entry(g_[1], g_[4], len(g_[0].Q)), grown=True, kept=keep))
+            if keep:
+                for r_ in routes[:-1]:
+                    r_["kept"] = False
+                best = g_
+        return best
 
     box = None
     if turned:
         cage, crep, frep = None, dict(route="axis", converged=True), dict(sigma=sigma)
     else:
         cage, crep, frep, surface, gate = laid()
-        if _quad_route_due(crep, gate, tol):
+        lost = None
+        if crep.get("route") == "box" and not gate["pass"] and not _quad_route_due(crep, gate, tol):
+            gs = skin_gate(surface, gate)
+            if not gs["pass"] or gate.get("folds"):
+                lost = gs
+        if _quad_route_due(crep, gate, tol) or lost is not None:
             why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
                    f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
-                   f"limit {gate['limit']:.1f})")
+                   f"limit {gate['limit']:.1f})") if lost is None else (
+                   f"the box cage's fit folds over at {gate['folds']} faces, though its estimate read "
+                   f"{crep['formError']:.2f} mm RMS for {tol:.2f} ({crep.get('stopped')})") if gate.get("folds") else (
+                   f"the box cage's result misses the skin it was laid on (p99 {lost['lostP99']:.2f} mm, {lost['ratio']:.1f} x "
+                   f"the noise, limit {lost['limit']:.1f}), though its estimate read {crep['formError']:.2f} mm RMS for "
+                   f"{tol:.2f} ({crep.get('stopped')})")
             if progress:
                 progress(f"{why}: trying the quad_cage route")
             routes = [_route_entry(crep, gate, len(cage.Q))]
@@ -893,7 +1333,18 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             if swap:
                 box = cage
                 cage, crep, frep, surface, gate = alt
+            if not gate["pass"] and alt is not None and alt[1].get("handles") is not False:
+                # neither passes: the quad_cage route's cage laid finer where its result misses the skin
+                cage, crep, frep, surface, gate = grow(alt, (cage, crep, frep, surface, gate), routes, why)
             crep["routes"] = routes
+        elif not gate["pass"] and crep.get("route") == "quad_cage" and crep.get("handles") is not False:
+            # the box did not apply and the quad_cage route's result fails: laid finer where it misses the skin
+            why = crep.get("fallback") or "the box route did not apply"
+            routes = [dict(_route_entry(crep, gate, len(cage.Q)), kept=True)]
+            got = grow((cage, crep, frep, surface, gate), (cage, crep, frep, surface, gate), routes, why)
+            if got[0] is not cage:
+                cage, crep, frep, surface, gate = got
+                crep["routes"] = routes
 
     t = time.time()
     if not turned and can_turn and gate["pass"] and not np.any(cage.crease):
@@ -904,11 +1355,38 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
-        coarse, read_on = None, None
+        coarse, read_on, graded = None, None, None
         if layout and box is not None:
             coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress,
                                   mesh=mesh)
-        if coarse is not None and coarse[0] is not None:
+        if coarse is not None and coarse[0] is not None and check:
+            # the coarse layout only where it fails no more of its area on the Class-A check than the lines
+            # layout (a generated pod, 2026-12-14: 6 faces each wiggling, the legs gone and a needle at the
+            # pipe end, against 69 of the lines layout's 809 faces)
+            from . import classa
+            lines_b = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+            try:
+                gc = classa.check(coarse[0], target=target, grid=coarse[4]["grid"], detail=True,
+                                  form=classa.MeshForm(surface.vertices, surface.faces, surface.vertex_normals))
+                gl = classa.check(lines_b[0], target=target, detail=True)
+                share = (_failing_share(coarse[0], gc), _failing_share(lines_b[0], gl))
+            except Exception as e:
+                share, gc, gl = None, None, None
+                why_not = f"not graded ({type(e).__name__}: {e})"
+            if share is not None and share[0] <= share[1]:
+                shape, faces, free, valid, q, read_on = coarse
+                graded = gc
+            else:
+                why_not = (why_not if share is None else f"fails the Class-A check on {share[0]:.0%} of its area, the "
+                           f"lines layout on {share[1]:.0%}")
+                shape, faces, free, valid, q = lines_b
+                graded = gl
+                q = dict(q, coarseLayout=dict(coarse[4]["coarseLayout"], refused=why_not))
+            if progress:
+                progress(f"coarse layout {'kept' if q.get('layout') == 'coarse' else 'refused'}: "
+                         + (f"fails {share[0]:.0%} of its area on the Class-A check, the lines layout {share[1]:.0%}"
+                            if share is not None else why_not))
+        elif coarse is not None and coarse[0] is not None:
             shape, faces, free, valid, q, read_on = coarse
         else:
             shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam,
@@ -930,7 +1408,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t = time.time()
     quality = None
-    if check:
+    if check and not turned and graded is not None:
+        # graded once before the choice, on the faces now written (decimals None: the file's geometry)
+        quality = {k: v for k, v in graded.items() if k not in ("edges", "faceMetrics")}
+    elif check:
         from . import classa
         try:
             if turned:
@@ -960,9 +1441,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             if len(np.unique(face_ids)) != faces:
                 raise RuntimeError("resurface: could not tessellate every face of the written STEP")
             inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
-        gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"])
+        gate = _with_folds(shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol,
+                                      samples["buried"], features=True), frep)
         if progress:
-            progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm, shape {'pass' if gate['pass'] else 'FAIL'}")
+            progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm{_lost_said(gate)}, shape "
+                     f"{'pass' if gate['pass'] else 'FAIL'}")
     if quality is not None:
         _with_shape(quality, gate)
     dev = deviation(surface, mesh)
@@ -988,6 +1471,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "symmetry": [dict(kind=s.kind, point=np.asarray(s.point, float).tolist(), normal=np.asarray(s.normal, float).tolist(),
                           rms=round(float(s.rms), 4), noise=round(float(s.noise), 4),
                           coverage=round(float(s.coverage), 3)) for s in syms],
+        "symmetryUnheld": symmetry_unheld,
         "sigma": sigma, "tolerance": tol,
         "lines": [dict(kind=ln.kind, closed=bool(ln.closed), points=int(len(ln.points)),
                        marked=i < len(given)) for i, ln in enumerate(all_lines)],

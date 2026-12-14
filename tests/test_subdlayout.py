@@ -161,6 +161,15 @@ def test_resurface_keeps_the_coarse_layout_only_when_it_holds_the_shape():
     shrunk = subd.Cage(layout.V * 1e-3, layout.Q)              # every layout vertex onto one surface vertex
     out = R._layout_brep(fine, shrunk, tol, samples, tol, base)
     assert out[0] is None and isinstance(out[-2], str), out
+    # what is delivered is the file: a layout valid in memory whose STEP reads back invalid is refused
+    from loadpath import step
+    real = step.write_step
+    step.write_step = lambda shape, path, **kw: dict(real(shape, path, **kw), readBackValid=False)
+    try:
+        out = R._layout_brep(fine, layout, tol, samples, tol, base)
+    finally:
+        step.write_step = real
+    assert out[0] is None and "reads back invalid" in out[-2], out
 
 
 def test_faces_fitted_to_the_source_follow_it_closer_than_the_fine_surface():
