@@ -44,4 +44,7 @@ def edit_surface_output(prev: str, edits: list, out: str) -> dict:
         from .surfedit import edit_surface
     except ImportError as exc:
         raise ValueError(f"surface edits need loadpath.surfedit, which is not installed in this build ({exc})") from exc
-    return edit_surface(prev, edits, out)
+    try:
+        return edit_surface(prev, edits, out)
+    except RuntimeError as exc:                  # a missing OpenCascade or an unreadable STEP: a clear error, not a crash
+        raise ValueError(f"the surface edit could not run: {exc}") from exc
