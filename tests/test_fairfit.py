@@ -570,6 +570,35 @@ def test_height_graph_variation_and_jacobian_match_fairfit():
                                highlight._linearise(full, jet, basis), rtol=1e-11, atol=1e-12)
 
 
+def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
+    from loadpath import highlight, stripefield
+
+    rng = np.random.default_rng(873)
+    jet = rng.normal(size=(17, 9))
+    jet[0] = 0.
+    jet[1, :2] = [0., 0.]
+    jet[2, :2] = [-12., 8.]
+    basis = rng.normal(size=(len(jet), 9, 5))
+    weights = rng.random(len(jet))
+    field = stripefield.Field(.7, angles=[13., 49., 155.], view=[1., -2., 3.], right=[2., 1., 1.])
+
+    def graph(z):
+        return ff.graph_variation(z, weights, highlights=field)
+
+    # Perturb each control in all nine derivatives at once, independently
+    # of the solver's chain rule through the local graph.
+    def reference(z):
+        D = np.zeros((*z.shape, 3), dtype=z.dtype)
+        D[:, 0, 0] = D[:, 1, 1] = 1.
+        D[:, :, 2] = z
+        return ff.variation_residual(D, weights=weights, highlights=field)
+
+    np.testing.assert_allclose(graph(jet), reference(jet), rtol=1e-12, atol=1e-13)
+    columns = [reference(jet + 1e-30j * v).imag.ravel() * 1e30 for v in basis.transpose(2, 0, 1)]
+    np.testing.assert_allclose(highlight._linearise(graph, jet, basis), np.column_stack(columns),
+                               rtol=1e-11, atol=1e-12)
+
+
 def test_reflection_phase_derivatives_match_the_mirror_law():
     from loadpath.highlight import field
     # z=x^3/6+x*y^2/2+y^2/2. Independent ray reflection on z's unit normals.
@@ -660,6 +689,25 @@ def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
         return np.sum(d**2 + np.maximum(d - .5, 0.)**2)
 
     assert cost(measured) - cost(ls) <= S._peak_allowance(len(z), .5)
+
+
+def test_scan_projection_avoids_a_dense_sample_by_pole_matrix():
+    from unittest.mock import patch
+    from loadpath import highlight
+
+    # Different lengths in both the scan and the net catch swapped axes.
+    x, y = np.mgrid[0:54:67j, 0:160:131j]
+    points = np.stack((x, y, .02*x - .1*y + 7.), axis=-1)
+    poles = (7, 9)
+    kron = np.kron
+
+    def product(a, b):
+        assert a.size*b.size < x.size*np.prod(poles)
+        return kron(a, b)
+
+    with patch.object(np, "kron", product):
+        fit = highlight.fit(points, 2, poles=poles, energy="fairfit")
+    np.testing.assert_allclose(fit.grid(*x.shape)[2], points, atol=1e-9, rtol=0)
 
 
 def test_reflection_field_matches_a_cylinder_and_its_oblique_stripes():
@@ -848,9 +896,11 @@ if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
               test_height_graph_variation_and_jacobian_match_fairfit,
+              test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
+              test_scan_projection_avoids_a_dense_sample_by_pole_matrix,
               test_cage_highlight_gradient_and_skew_frame,
               test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,

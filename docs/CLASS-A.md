@@ -1486,3 +1486,29 @@ On an internal split both neighbouring surfaces stay within 0.165 mm
 and both joins meet G2. All three cases reopen at A+. The original
 sharp rim lies outside these edits. Both complete door windows and the
 network roof window exceed the same 0.5 mm movement budget.
+
+## Cost of dense height scans
+
+`highlight.fit` applies the two thin QR factors separately for the
+scan projection and its adjoint. The last accepted derivative samples
+and residual carry over to the next round. Angular fitting uses the
+height graph's unit normal, tangent frame and second form directly.
+The stripe objective, sampling, weights and optional peak checks stay
+the same.
+
+For the guarded six-window command above, alternate the old and new
+solvers on each input after warmup, with a single BLAS thread. The
+sums of the six median CPU times over eight repeats were 573 and
+474 ms for angular fitting and 190 and 182 ms for curvature alone
+against `b007949`. Reopened angular fits kept A+ at both grids, 0.14272 mm
+centre RMS and a 0.46993 mm maximum. Both zebra sheets were pixel-identical.
+This measures fitting separately from STEP and grading.
+
+For a denser test use the windshield from
+`loadpath.benchmarks.porsche.panels(path, n=513)`, train on even rows
+and columns and score on odd rows and columns. With 12 × 12 poles,
+`axis=2`, `energy="angular"` and no probes, median CPU time fell from
+213 to 82 ms. Peak traced allocations in one separate warm fit fell
+from 89.6 to 16.5 MiB. A dense scan projection alone would occupy
+257² × 144 doubles. The soft band allowed the same 352 misses above
+0.5 mm among 65,536 withheld points, with a 0.674 mm maximum.
