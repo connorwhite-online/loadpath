@@ -587,6 +587,36 @@ def test_triangle_edge_selection_matches_bernstein_coefficients():
             _split_edges(cells, offset, owners, curvature, curvature[:0], best, .001, best)
 
 
+def test_triangle_peak_rational_interior_across_knots_and_after_elevation():
+    from loadpath.panelerror import triangle_peak
+
+    # S = (u, v, 1 - ((u-.37)^2 + (v-.31)^2)/(1+uv)). The mixed
+    # weight derivative is nonzero and the peak misses every vertex.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    w = 1 + u*v
+    z = w - .37**2 - .31**2 + .74*u + .62*v - (u == 1) - (v == 1)
+    net = np.stack((u + (u == 1)*v, v + (v == 1)*u, z), axis=-1)
+    s = S.Surface(net/w[..., None], 2, 2, weights=w)
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    split = s.insert_knots(u=[.36], v=[.32])
+    raised = split.geom.Copy()
+    raised.IncreaseDegree(15, 7)
+    for g in (split.geom, raised):
+        row = triangle_peak(S.face(g), xyz, [[0, 1, 2]], uv, 1e-6)
+        assert row["lower"] <= 1 <= row["upper"] <= row["lower"] + 1e-6
+        point = np.array(g.Value(*row["uv"]).Coord())
+        np.testing.assert_allclose(np.linalg.norm(point-row["point"]), row["lower"], atol=1e-12, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "continuous first derivatives"):
+        triangle_peak(split.insert_knots(u=[.36]).face(), xyz, [[0, 1, 2]], uv, 1e-6)
+
+    # Here only quarter-unit increments can be returned for u.
+    offset = 2.**50
+    s.geom.SetUKnots(S._arr1([offset, offset+1]))
+    with np.testing.assert_raises_regex(ValueError, "parameter resolution"):
+        triangle_peak(s.face(), xyz, [[0, 1, 2]], uv+[offset, 0.], 1e-6)
+
+
 def test_triangle_peak_pruning_preserves_the_violating_witness():
     from scipy.interpolate import BSpline
     from scipy.optimize import brentq

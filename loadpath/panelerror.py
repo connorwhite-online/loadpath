@@ -1,11 +1,11 @@
-"""Bound the peak deviation of a polynomial B-spline over source triangles.
+"""Bound the peak deviation of a B-spline or NURBS over source triangles.
 
 The source position and its matching UV are both affine in barycentric
 coordinates. The error vector therefore has the same second derivatives
-as the spline. Bound their norms by their B-spline control hulls. This
+as the spline. Bound their norms using control hulls on each span. This
 works across knots provided first derivatives are continuous. Checked on
-a quadratic with an interior peak, the Carrera's folded paint panels
-and the six bounded Carrera height scans.
+interior peaks, the Carrera's folded paint panels, six bounded height scans
+and rational C3 repairs.
 """
 import numpy as np
 from numba import njit
@@ -24,7 +24,7 @@ def _indices(triangles, size):
     return f
 
 
-def _spans(basis, finer=False):
+def _spans(basis, finer=False, rational=False):
     """Extract Bezier spans, then halve to localize off-trim curvature."""
     from .classa import _bezier_spans, _halves
     from .surfacing import _BASIS_CACHE, _BASIS_CACHE_MAX_ENTRY
@@ -32,22 +32,28 @@ def _spans(basis, finer=False):
     # The callers pass identity bases. The mapping is independent of
     # the control points and reused across the panel's constrained solves.
     p = basis.k
-    key = ("panel_spans", p, basis.t.tobytes(), finer)
+    key = ("panel_spans", p, basis.t.tobytes(), finer, rational)
     if key in _BASIS_CACHE:
         return _BASIS_CACHE[key]
-    t = np.unique(basis.t)
-    if p == 2 and len(t) == 2 and len(basis.t) == 6:
-        B = np.eye(3)
-    elif 3 <= p <= 5:
-        B = _bezier_spans(basis)
-    else:
-        B = None
+    t, counts = np.unique(basis.t, return_counts=True)
+    B = _bezier_spans(basis) if not rational and 3 <= p <= 5 else None
     if B is None:
-        raise ValueError("expected cubic to quintic panel spans with continuous endpoint jets")
+        # Endpoint jets alone do not recover higher degrees. Insert up to
+        # multiplicity p so adjoining spans share a single control point.
+        # Use convex combinations for weights to avoid cancellation.
+        from scipy.interpolate import insert
+        if counts[0] != p+1 or counts[-1] != p+1 or (counts[1:-1] >= p).any():
+            raise ValueError("expected clamped spans with continuous first derivatives")
+        for x, m in zip(t[1:-1], counts[1:-1]):
+            basis = insert(x, basis, p-m)
+        rows = p*np.arange(len(t)-1)[:, None] + np.arange(p+1)
+        B = basis.c[rows.ravel()]
     halve = _halves(p)
     for _ in range(2 if finer else 1):
         B = halve @ B.reshape(-1, p+1, B.shape[-1])
         t = np.sort(np.r_[t, (t[1:] + t[:-1])/2])
+        if not np.all(np.diff(t) > 0):
+            raise ValueError("knot spans too small to halve")
     spans = t, B.reshape(-1, B.shape[-1])
     if t.nbytes + B.nbytes <= _BASIS_CACHE_MAX_ENTRY:
         if len(_BASIS_CACHE) > 256:
@@ -56,10 +62,43 @@ def _spans(basis, finer=False):
     return spans
 
 
+def _rational_second(cells, p, q):
+    """Bound the three second partials on each unit Bezier rectangle."""
+    w = cells[3]
+    if not np.isfinite(w).all() or (w <= 0).any():
+        raise ValueError("expected finite positive Bezier weights")
+    # Translate to the first pole of each cell before bounding S = N/W.
+    # Positive weights keep S in the hull of the Cartesian poles.
+    cells[:3] -= (cells[:3, ..., :1, :1] / w[..., :1, :1]) * w
+    radius = np.linalg.norm(cells[:3] / w, axis=0).max(axis=(-2, -1))
+
+    def bound(d):
+        # Match the derivative degree with a lower bound for W. Elevating
+        # these local minima back to (p,q) gives convex combinations of
+        # minima whose windows all include the corresponding weight.
+        size = (p+2-d.shape[-2], q+2-d.shape[-1])
+        windows = np.lib.stride_tricks.sliding_window_view(w, size, axis=(-2, -1))
+        scaled = d / windows.min(axis=(-2, -1))
+        dw = np.abs(scaled[3])
+        # Bound (dN - S dW)/W and |dW|/W using the two control hulls.
+        magnitude = np.linalg.norm(scaled[:3], axis=0) + radius[..., None, None]*dw
+        return magnitude.max(axis=(-2, -1)), dw.max(axis=(-2, -1))
+
+    u, v = p*np.diff(cells, axis=-2), q*np.diff(cells, axis=-1)
+    su, wu = bound(u)
+    sv, wv = bound(v)
+    # Differentiate W*S = N twice, including both product terms for Suv.
+    uu = bound((p-1)*np.diff(u, axis=-2))[0] + 2*wu*su
+    vv = bound((q-1)*np.diff(v, axis=-1))[0] + 2*wv*sv
+    uv = bound(q*np.diff(u, axis=-1))[0] + wu*sv + wv*su
+    return uu, vv, uv
+
+
 def _curvature(U, V, net, vertices, finer=False):
-    """Bound directional second derivatives over each triangle's knot spans."""
-    u, Bu = _spans(U, finer)
-    v, Bv = _spans(V, finer)
+    """Bound directional second derivatives on each Bezier rectangle."""
+    rational = net.shape[-1] == 4
+    u, Bu = _spans(U, finer, rational)
+    v, Bv = _spans(V, finer, rational)
     p, q = U.k, V.k
     controls = Bu @ net.transpose(2, 0, 1) @ Bv.T
     cells = controls.reshape(len(controls), len(u)-1, p+1, len(v)-1, q+1).transpose(0, 1, 3, 2, 4)
@@ -68,11 +107,16 @@ def _curvature(U, V, net, vertices, finer=False):
         return np.linalg.norm(c, axis=0).max(axis=(-2, -1))
 
     du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
-    uu = p*(p-1)*maximum(np.diff(cells, 2, axis=-2))/du**2
-    vv = q*(q-1)*maximum(np.diff(cells, 2, axis=-1))/dv**2
-    uv = p*q*maximum(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
-    # 2 |du dv| <= du² + dv². Use all cells touched by the UV box.
-    bounds = np.stack((uu+uv, vv+uv), axis=-1)
+    # 2 |a b| <= a² + b². For a quotient, apply this in the local
+    # unit square before transforming back to unequal parameter scales.
+    if rational:
+        uu, vv, uv = _rational_second(cells, p, q)
+        bounds = np.stack(((uu+uv)/du**2, (vv+uv)/dv**2), axis=-1)
+    else:
+        uu = p*(p-1)*maximum(np.diff(cells, 2, axis=-2))/du**2
+        vv = q*(q-1)*maximum(np.diff(cells, 2, axis=-1))/dv**2
+        uv = p*q*maximum(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
+        bounds = np.stack((uu+uv, vv+uv), axis=-1)
     i = u[1:-1].searchsorted(vertices[:, :, 0])
     j = v[1:-1].searchsorted(vertices[:, :, 1])
     x, y = i.min(axis=1), j.min(axis=1)
@@ -140,6 +184,7 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
     """Enclose the largest corresponding-point distance and return a witness."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
+    rational = net.shape[-1] == 4
     curvature = _curvature(U, V, net, uv[triangles])
     finer = curvature[:0]
     samples = 0
@@ -148,8 +193,10 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
         nonlocal samples
         samples += len(x)
         positions = (U(x[:, 0]) @ net.transpose(2, 0, 1))
-        delta = np.einsum('cij,ij->ic', positions, V(x[:, 1])) - x[:, 2:]
-        return np.column_stack((x, delta))
+        value = np.einsum('cij,ij->ic', positions, V(x[:, 1]))
+        if rational:
+            value = value[:, :3] / value[:, 3:]
+        return np.column_stack((x, value - x[:, 2:]))
 
     corners = evaluate(np.column_stack((uv, points)))
     offset = 2 + points.shape[1]
@@ -194,20 +241,22 @@ def triangle_peak(face, points, triangles, uv, precision):
     """Bound the error over complete projected triangles in source units.
 
     The caller supplies the planar correspondence used in trim_panel.
-    Check trim topology separately. This evaluates the underlying polynomial
+    Check trim topology separately. This evaluates the clamped C1 or smoother
     support at the supplied UV coordinates, including points on the rim.
+    Rational panels require positive weights.
     """
     from . import classa
 
     ev = classa._face_eval(face)
-    if (not isinstance(ev, classa._BSplineFace) or ev.rational or ev.wrap is not None
-            or min(ev.p, ev.q) < 2):
-        raise ValueError("expected a nonperiodic polynomial panel of degree at least two")
+    if not isinstance(ev, classa._BSplineFace) or ev.wrap is not None or min(ev.p, ev.q) < 2:
+        raise ValueError("expected a nonperiodic spline panel of degree at least two")
+    if ev.rational and not (ev.A[..., 3] > 0).all():
+        raise ValueError("expected positive panel weights")
     return _triangle_peak(ev, points, triangles, uv, precision)
 
 
 def _triangle_peak(ev, points, triangles, uv, precision):
-    """Evaluate a nonperiodic polynomial net in its local frame."""
+    """Evaluate a nonperiodic spline net in its local frame."""
     xyz, uv = np.asarray(points, float), np.asarray(uv, float)
     if (uv.ndim != 2 or xyz.shape != (len(uv), 3) or uv.shape != (len(xyz), 2) or not np.isfinite(xyz).all()
             or not np.isfinite(uv).all() or not np.isfinite(precision) or precision <= 0):
@@ -215,7 +264,22 @@ def _triangle_peak(ev, points, triangles, uv, precision):
     faces = _indices(triangles, len(uv))
     if (uv.min(0) < [ev.umin, ev.vmin]).any() or (uv.max(0) > [ev.umax, ev.vmax]).any():
         raise ValueError("sample outside spline parameter domain")
-    lo, hi, index, sample, n = _bound(ev._Bu, ev._Bv, ev.A, uv, xyz - ev.origin, faces, precision)
+    # Large parameter offsets can round a half span onto the wrong part
+    # of its control net. Move each axis toward zero before subdivision.
+    shift = np.clip([0., 0.], [ev.umin, ev.vmin], [ev.umax, ev.vmax])
+    U, V = ev._Bu, ev._Bv
+    if shift.any():
+        from scipy.interpolate import BSpline
+        U, V = (BSpline(b.t-d, b.c, b.k) for b, d in zip((U, V), shift))
+        uv = uv - shift
+    lo, hi, index, sample, n = _bound(U, V, ev.A, uv, xyz - ev.origin, faces, precision)
+    if shift.any():
+        sample[:2] += shift
+        # The witness must still be representable in the caller's chart.
+        point = ev.derivs(sample[None, :2], order=0)[0, 0][0]
+        n += 1
+        if not abs(np.linalg.norm((point-ev.origin) - sample[2:5]) - lo) <= precision:
+            raise ValueError("parameter resolution cannot represent the peak witness")
     return dict(lower=float(lo), upper=float(hi), triangle=index, samples=n,
                 uv=sample[:2].tolist(), point=(sample[2:5] + ev.origin).tolist())
 
