@@ -1655,7 +1655,10 @@ def _fit(uv, X, own, tol, box, span0, span_min, rate=None, until=None, weight=No
             nu, nv = len(knots[0]) - 4, len(knots[1]) - 4
             R, _, solve = setup(nu, nv, knots, t, X, own, weight, cap, capped, lam0)
             C, rms, over = solve(-6.0)
-            if over >= state[14]:   # halving brought its misses in no further: they are not its knots' to meet
+            tp, Xp, cp = state[8][state[9]], state[4][state[9]], state[7][state[9]]   # judged on the rows it was halved for:
+            was = float(np.percentile(np.linalg.norm(_rows(nu, nv, knots, tp) @ C - Xp, axis=1) - cp,  # the new cells'
+                                      100.0 * (1.0 - SHAPE_SHARE)))                 # rows are more to meet, not a stall
+            if was >= state[14]:    # halving brought its misses in no further: they are not its knots' to meet
                 (knots, nu, nv, uv, X, own, weight, cap, t, capped, R, solve, C, rms, over, inserted) = state
                 stop = "still"
                 break
