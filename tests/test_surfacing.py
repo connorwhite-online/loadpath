@@ -1661,6 +1661,25 @@ def test_freeform_grid_reports_measured_tolerance_before_export():
         assert r["ok"] and r["fits"]["ridge"]["maxDeviation"] <= grid["tolerance"], r
 
 
+def test_netprior_cage_prediction_uses_only_mesh_frame():
+    import trimesh
+    from loadpath.benchmarks.netprior import Probe, train
+
+    probe = Probe()
+    ball = trimesh.creation.icosphere(subdivisions=2)
+    obs = probe.observe(ball)
+    target = probe.cage(obs)
+    target.V *= 0.95
+    other = probe.observe(ball.copy().apply_scale([1, 1, 1.01]))
+    model = train([([obs, other], target)])
+    predicted = probe.cage(obs, model)
+    assert np.linalg.norm(predicted.V - target.V) < np.linalg.norm(probe.cage(obs).V - target.V)
+    moved = ball.copy().apply_scale(3).apply_translation([3, 5, -4])
+    result = probe.cage(probe.observe(moved), model)
+    np.testing.assert_array_equal(result.Q, predicted.Q)
+    np.testing.assert_allclose(result.V, 3*predicted.V + [3, 5, -4], atol=1e-5)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

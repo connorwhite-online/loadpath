@@ -491,6 +491,270 @@ def test_fair_resolves_a_short_stiff_span_and_reports_nonnegative_energy():
     assert abs(f["surface"].poles[1, 3, 2]) < 1e-8
 
 
+def test_reblend_after_plane_snap_preserves_opposite_jet():
+    from loadpath.primitiveblend import reblend
+    from loadpath.primitivefit import snap_panel
+    # Straight seam along y. A shallow crown becomes a plane, but the
+    # other end of the adjoining skin curves up to a 3 mm shoulder.
+    u = S._greville(9, 5)
+    v = S._greville(6, 5)
+    x, y = np.meshgrid(u, v, indexing="ij")
+    left = S.Surface(np.stack((60*(x - 1), 20*y, .18*x*x), axis=-1), 5, 5)
+    right = S.Surface(np.stack((60*x, 20*y, .18*(1 + x)**2 + 3*x**3), axis=-1), 5, 5)
+    snapped, report = snap_panel(left)
+    assert report["kind"] == "plane"
+    q = reblend(snapped, right)
+    assert q.fit["join"]["edges"] == 1 and q.fit["join"]["G2"] < 1e-8
+    assert 0 < q.fit["movementBound"] <= .5
+    np.testing.assert_array_equal(q.poles[-3:], right.poles[-3:])
+    with np.testing.assert_raises_regex(ValueError, "movement bound"):
+        reblend(snapped, right, tolerance=.001)
+
+    # A perpendicular wall is a design crease.
+    wall = S.Surface(np.stack((0*x, 20*y, 10*x), axis=-1), 5, 5)
+    with np.testing.assert_raises_regex(ValueError, "crease"):
+        reblend(snapped, wall)
+
+
+def test_reblend_to_circular_primitive_keeps_curved_shoulder():
+    from loadpath.primitiveblend import reblend
+
+    # The cylinder and the adjoining freeform both start at u=0.
+    arc = S.revolve(S.Curve([[0, 0, 0], [0, 20, 0]], 1), [0, 0, -100], [0, -1, 0], .5)
+    u, v = np.mgrid[0:1:19j, 0:1:9j]
+    pts = np.stack((60*u, 20*v, -.1 - 18*u**2 + 3*u**3), axis=-1)
+    shoulder = S.fit_panel(pts, 1e-5, (9, 6), degree=5)
+    fixed = reblend(arc, shoulder, "u0", "u0")
+    assert fixed.fit["movementBound"] <= .5
+    delta = _occt(arc, fixed)
+    assert delta["edges"] == 1 and delta["worstG0"] < 1e-8 and delta["worstG2"] < 1e-8
+    np.testing.assert_array_equal(fixed.poles[-3:], shoulder.poles[-3:])
+
+
+def test_snap_plane_and_reblend_both_neighbours_on_step():
+    import tempfile
+    from loadpath import classa, primitive_snap
+    net = _plane(-5, 5, n=6).poles.copy()
+    net[1:-1, :, 2] = .04
+    panel = S.Surface(net)
+    left, right = _plane(-10, -5, n=6), _plane(5, 10, n=6)
+    result = primitive_snap.snap(panel, .1, [("u0", left, "u1"), ("u1", right, "u0")])
+    assert result["kind"] == "plane" and max(result["neighbourBoundsMm"]) <= .1
+    assert np.ptp(result["surface"].poles[..., 2]) < 1.e-12
+    assert np.array_equal(panel.poles, net)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "deck.step")
+        S.write_step(S.sew([result["surface"], *result["neighbours"]]), path, full_precision=True)
+        report = classa.check_file(path, samples=36, detail=True)
+        assert report["pass"] and report["counts"]["graded"] == 2, report
+        assert max(edge["G2"] for edge in report["edges"]) < 1e-9
+
+
+def test_snap_exact_sections_and_rational_movement_bound():
+    from loadpath import primitive_snap as snap
+    a = S.arc([0, 0, 0], 5., angle=1.3)
+    path = np.array([[0., 0., 0.], [0., 1., 5.], [0., 0., 10.]])
+    sweep = S.Surface(a.poles[:, None]+path, 2, 2, weights=np.tile(a.weights[:, None], (1, 3)))
+    cyl = S.revolve(S.Curve([(5, 0, 0), (5, 0, 10)], 1), angle=1.3)
+    cone = S.revolve(S.Curve([(5, 0, 0), (6, 0, 10)], 1), angle=1.3)
+    P = cyl.poles.copy()
+    P[1, :, 0] += 1.
+    for kind, patch in (("cylinder", cyl), ("cone", cone), ("extrusion", cyl.with_poles(P)),
+                        ("circular_sweep", sweep)):
+        result = snap.snap(patch, 1e-6)
+        assert result["kind"] == kind and result["boundMm"] < 1e-10, result
+    # Distinct bases, knots and rational weights. Check an interior peak.
+    altered = S.Surface(sweep.poles, 2, 2).insert_knots(u=[.22, .73], v=[.15])
+    t = np.linspace(0., 1., 81)
+    actual = np.linalg.norm(sweep(t, t) - altered(t, t), axis=2).max()
+    assert 0 < actual <= snap._bound(sweep, altered)
+
+
+def test_snap_tangent_developable_skips_the_singular_curve():
+    from loadpath import primitive_snap
+    # Twisted cubic C=(u,u²,u³) and C' in the same cubic Bernstein basis.
+    C = np.array([[0, 0, 0], [1/3, 0, 0], [2/3, 1/3, 0], [1, 1, 1]])
+    D = np.array([[1, 0, 0], [1, 2/3, 0], [1, 4/3, 1], [1, 2, 3]])
+    for a in (.5, -1.5, -.5):
+        net = C[:, None] + D[:, None] * (a + np.arange(2))[:, None]
+        result = primitive_snap.snap(S.Surface(net, 3, 1), 1e-6)
+        if a == -.5:
+            assert not result["ok"]
+        else:
+            assert result["kind"] == "tangentDevelopable" and result["boundMm"] < 1e-10
+
+
+def test_snap_rejects_a_pinch_and_an_overbudget_neighbour():
+    from loadpath import primitive_snap
+    net = _plane(0, 1).poles.copy()
+    net[0] = net[0, 0]
+    assert not primitive_snap.snap(S.Surface(net), .1)["ok"]
+    plane = _plane(0, 1)
+    shifted = _plane(-1, 0).with_poles(_plane(-1, 0).poles + [0., 0., 1.])
+    result = primitive_snap.snap(plane, .1, [("u0", shifted, "u1")])
+    assert not result["ok"] and result["surface"] is plane and result["neighbours"][0] is shifted
+
+
+def test_snap_crown_to_plane_reblends_both_neighbours_without_moving_far_jets():
+    from loadpath.primitive_snap import snap
+
+    u, v = np.mgrid[-1:1:33j, -1:1:17j]
+    points = np.stack((80*u, 10*v, .2*(1 - u*u) + .1*v*v), axis=2)
+    _, rows = S.fit_panel_grid(points, .05, u_seams=[8, 24])
+    a, b, c = [row[0] for row in rows]
+    neighbours = [("u0", a, "u1"), ("u1", c, "u0")]
+    r = snap(b, .2, neighbours=neighbours)
+    assert r["ok"] and r["kind"] == "plane"
+    assert r["boundMm"] > .01 and r["boundMm"] <= .2
+    plane = r["surface"]
+    assert np.ptp(plane.poles[:, :, 2]) < 1e-10
+    assert max(r["neighbourBoundsMm"]) <= .2
+    for before, after in zip(neighbours, r["neighbours"]):
+        assert _occt(plane, after)["worstG2"] < 1e-7
+        poles = E._fwd(after.poles, before[2])
+        assert np.ptp(poles[:4, :, 2]) < 1e-9  # third-order contact with the plane
+        np.testing.assert_array_equal(poles[-3:], E._fwd(before[1].poles, before[2])[-3:])
+
+
+def test_snap_round_sections_and_tapered_rulings_are_exact():
+    from loadpath.primitive_snap import snap
+
+    for kind, meridian in (("cylinder", S.Curve([(12, 0, 0), (12, 0, 9)], 1)),
+                           ("cone", S.Curve([(12, 0, 0), (9, 0, 9)], 1)),
+                           ("sphere", S.arc([0, 0, 0], 12, y=[0, 0, 1], angle=.65)),
+                           ("torus", S.arc([20, 0, 0], 12, y=[0, 0, 1], angle=.65))):
+        exact = S.revolve(meridian, angle=1.9)
+        noisy = exact.poles.copy()
+        noisy[1, 0, 0] += .002
+        r = snap(exact.with_poles(noisy), .01)
+        assert r["kind"] == kind and 0 < r["boundMm"] <= .01, r
+        # A circular section has constant curvature even on a rational span.
+        s = r["surface"]
+        t = np.linspace(0, 1, 101)
+        a, b = s.derivative(t, .23, 1, 0), s.derivative(t, .23, 2, 0)
+        assert np.ptp(np.linalg.norm(np.cross(a, b), axis=2) / np.linalg.norm(a, axis=2)**3) < 1e-12
+
+    # Distinct angular and axial knot intervals on an exact half cylinder.
+    original = _half_cylinder(0, 12)
+    r = snap(original, 1e-8, kinds="cylinder")
+    assert r["ok"] and r["boundMm"] <= 1e-8, r
+
+    profile = np.array([[0., 0., 0.], [1., 0., 4.], [3., 0., -2.], [5., 0., 1.]])
+    for kind, scale in (("extrusion", 1.), ("generalizedCone", 1.5)):
+        poles = np.stack((profile, scale*profile + [0., 12., 0.]))
+        poles[0, 1, 0] += .002
+        r = snap(S.Surface(poles, 1, 3), .01)
+        assert r["kind"] == kind and r["boundMm"] <= .01, r
+        s = r["surface"]
+        n = np.cross(s.derivative(t, t, 1, 0), s.derivative(t, t, 0, 1))
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        np.testing.assert_allclose(n[0], n[-1], atol=1e-12)
+
+
+def test_snap_rejects_failed_neighbour_or_off_grid_displacement():
+    from loadpath.primitive_snap import snap, _bound
+
+    a, b, c = _plane(-10., 0.), _plane(0., 10.), _plane(10., 20.)
+    c = c.with_poles(c.poles + [0., 0., .5])
+    neighbours = [("u0", a, "u1"), ("u1", c, "u0")]
+    r = snap(b, .1, neighbours=neighbours, kinds=["plane"])
+    assert not r["ok"] and r["surface"] is b and r["neighbours"] == [a, c]
+    partial = a.with_poles(a.poles * [1., .5, 1.])
+    r = snap(b, .1, neighbours=[("u0", partial, "u1")], kinds="plane")
+    assert not r["ok"] and "full G2 join" in r["trials"][0]["reason"]
+    wall = c.with_poles(c.poles[:, :, [2, 1, 0]])
+    with np.testing.assert_raises_regex(ValueError, "crease"):
+        snap(b, .1, neighbours=[("u0", wall, "u1")])
+    # All corners agree. The internal tensor product displacement peaks
+    # between the nodes, where a vertex-only or coarse test could pass.
+    P = b.poles.copy()
+    P[1:3, 1:3, 2] = 1.
+    raised = b.with_poles(P)
+    assert _bound(b, raised, .55) > .55
+    assert .5625 <= _bound(b, raised, .57) <= .57
+
+
+def test_shared_plane_support_checks_creases_and_the_other_side_of_a_thin_wall():
+    from loadpath import subd
+    from loadpath.primitiveblend import plane_support
+
+    V = np.array([[x, y, z] for x in (0, 4) for y in (0, 4) for z in (0, 1)], float)
+    Q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    V[7, 2] += .1
+    cage = subd.Cage(V.copy(), Q)
+    moved, plane = plane_support(cage, [1, 3, 5], .2)
+    np.testing.assert_allclose(moved.V[1::2], plane.closest(moved.V[1::2]), atol=1e-12)
+    np.testing.assert_array_equal(moved.V[::2], V[::2])
+    np.testing.assert_array_equal(cage.V, V)
+    # The refit must share the height error with the lower controls.
+    assert 1 < moved.V[7, 2] < 1.1
+    assert plane_support(cage, [1, 3, 5, 7], .001) is None
+    assert plane_support(subd.Cage(V, Q, sharp=[[1, 3]]), [1, 3, 5], .2) is None
+    # The whole box fits in this band. Flattening it would collapse the sides.
+    assert plane_support(cage, [1, 3, 5], 2.) is None
+    with np.testing.assert_raises(ValueError):
+        plane_support(cage, [1, 3], .2)
+
+
+def test_reblend_keeps_a_fixed_plane_and_the_far_jet_or_returns_no_geometry():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pln
+    from loadpath.primitiveblend import reblend_fixed
+
+    plane = BRepBuilderAPI_MakeFace(gp_Pln(), -10., 0., 0., 10.).Face()
+    s = _plane(.05, 10, tilt_deg=2, n=7)
+    # Make the seam affine, like the plane's own straight edge.
+    poles = s.poles.copy()
+    poles[:, :, 1] = 10*s.greville("v")
+    s = s.with_poles(poles)
+    edge = E._ref(plane, None, s, "u0").edge
+    request = [(edge, s, "u0")]
+    result = reblend_fixed(plane, request, max_move=.5)
+    assert result["ok"], result["report"]
+    patch, = result["surfaces"]
+    assert np.array_equal(patch.poles[-3:], s.poles[-3:])
+    assert np.abs(patch.poles[:3, :, 2]).max() < 1e-12
+    join, = result["report"]["sewn"]
+    assert max(join[k] for k in ("G0", "G1", "G2")) < 1e-9
+    failed = reblend_fixed(plane, request, max_move=.01)
+    assert not failed["ok"] and failed["shape"] is None and "budget" in failed["report"]["reason"]
+    with np.testing.assert_raises_regex(ValueError, "own open edge"):
+        reblend_fixed(plane, request * 2, max_move=.5)
+    # A strip on the same side as the plane would double back over the face.
+    overlap = _plane(-.05, -10, n=7)
+    assert not reblend_fixed(plane, [(edge, overlap, "u0")], max_move=.5)["ok"]
+
+
+def test_reblend_curved_primitives_keeps_the_analytic_face_and_rational_weights():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import (Geom_CylindricalSurface, Geom_ConicalSurface, Geom_SphericalSurface,
+                          Geom_SurfaceOfLinearExtrusion, Geom_ToroidalSurface)
+    from OCP.gp import gp_Ax3, gp_Dir
+    from loadpath.primitiveblend import reblend_fixed
+
+    t = np.linspace(0, 10, 6)
+    for g, v0, r in [(Geom_CylindricalSurface(gp_Ax3(), 10.), -10., 10 + .01*t*t),
+                     (Geom_ConicalSurface(gp_Ax3(), np.arctan(.3), 10.), -10., 10 + .3*t + .01*t*t),
+                     (Geom_ToroidalSurface(gp_Ax3(), 20., 10.), -np.pi/4, 30 - .04*t*t),
+                     (Geom_SphericalSurface(gp_Ax3(), 10.), -np.pi/4, 10 - .04*t*t)]:
+        face = BRepBuilderAPI_MakeFace(g, 0., np.pi/2, v0, 0., 1e-7).Face()
+        s = S.revolve(S.Curve(np.c_[r + .1, 0*t, t], degree=5), angle=np.pi/2)
+        edge = E._ref(face, None, s, "v0").edge
+        result = reblend_fixed(face, [(edge, s, "v0")], max_move=.5)
+        assert result["ok"], result["report"]
+        assert np.array_equal(result["surfaces"][0].weights, s.weights)
+        assert result["report"]["strips"][0]["before"]["G2"] > 0.01
+        assert result["report"]["sewn"][0]["G2"] < 1e-9
+
+    profile = S.Curve([[0, 0, 0], [3, 1, 0], [7, 1, 0], [10, 0, 0]])
+    g = Geom_SurfaceOfLinearExtrusion(profile.geom, gp_Dir(0, 0, 1))
+    face = BRepBuilderAPI_MakeFace(g, 0., 1., -10., 0., 1e-7).Face()
+    s = S.Surface(profile.poles[:, None] + np.c_[t*0, t*t*.01+.1, t][None], 3, 5)
+    edge = E._ref(face, None, s, "v0").edge
+    result = reblend_fixed(face, [(edge, s, "v0")], max_move=.5)
+    assert result["ok"] and result["report"]["sewn"][0]["G2"] < 1e-9
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

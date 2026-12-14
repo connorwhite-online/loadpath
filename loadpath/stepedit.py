@@ -710,12 +710,10 @@ def edit(path, op, out=None, face=None, edge=None, side=None, to_face=None, to_s
 
 
 def _replaced(m, new):
-    from OCP.TopAbs import TopAbs_REVERSED
-    from OCP.TopoDS import TopoDS
     faces = list(m.faces)
     for i, sf in new.items():
-        nf = sf.face()
-        faces[i] = TopoDS.Face_s(nf.Reversed()) if m.faces[i].Orientation() == TopAbs_REVERSED else nf
+        faces[i] = sf.face()
+        faces[i].Orientation(m.faces[i].Orientation())
     return faces
 
 

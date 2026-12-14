@@ -404,7 +404,8 @@ def main():
     parser.add_argument("--fill", action="store_true", help="fit whole remaining sheets after --wraps")
     polish = parser.add_mutually_exclusive_group()
     polish.add_argument("--refine", action="store_true", help="reduce vertex peaks on selected --wraps trims")
-    polish.add_argument("--fair", action="store_true", help="reduce curvature variation on single-span --wraps trims")
+    polish.add_argument("--fair", action="store_true",
+                        help="reduce curvature variation on fixed --wraps trims within 100 poles per face")
     parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
     search.add_argument("--recover", action="store_true", help="fit local crowns on unused wraparound regions")
     search.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")

@@ -519,6 +519,40 @@ def test_panel_gap_round_hole_uses_trim_intersections():
         assert abs(row["lengthMm"] - 20 * np.pi) < 1e-8
 
 
+def test_snap_a_crowned_cap_keeps_g2_both_ends_of_the_rational_shoulders():
+    from OCP.Geom import Geom_Plane
+    from loadpath.primitivecap import snap_planar_cap
+
+    # Four quarter turns around a crowned top, mirrored below the equator.
+    faces = []
+    for sign in (1, -1):
+        for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            for r, z in (([0, 3, 6, 10], [1.15, 1.15, 1.05, 1.10]), ([10, 12, 14, 14], [1.10, 1.24, 1., 0])):
+                profile = S.Curve(np.array([np.multiply(r, x), np.multiply(r, y), np.multiply(z, sign)]).T)
+                faces.append(S.revolve(profile, angle=np.pi/2).face())
+    src, out = (os.path.join(TMP, name) for name in ("crown.step", "flat.step"))
+    with X._quiet():
+        S.write_step(S.sew_solid(faces), src, full_precision=True)
+    m = X.Model.read(src)
+    seed = next(i for i, f in enumerate(m.faces) if X._signature(f)[2] > 0 and np.linalg.norm(X._signature(f)) < 10)
+    points = [[0, 0, 1], [10, 0, 1], [0, 10, 1], [-10, 0, 1]]
+    # The cap fits a 0.16 mm band, but G2 would move shoulder poles further.
+    with np.testing.assert_raises_regex(X.NotEditable, "rim rows"):
+        snap_planar_cap(src, out, seed=seed, samples=points, tolerance=.16)
+    assert not os.path.exists(out)
+    r = snap_planar_cap(src, out, seed=seed, samples=points, tolerance=.5)
+    back = X.Model.read(out)
+    assert back.solids == 1 and not back.open and len(back.faces) == 13
+    assert isinstance(X._bspline_of(back.face(r["planeFace"]))[0], Geom_Plane)
+    assert len(r["removedFaces"]) == len(r["shoulders"]) == 4
+    assert .16 < r["shoulderPoleMove"] <= .5 and r["readbackError"] < 1e-9
+    assert all(b["after"]["cvEnergy"] < b["before"]["cvEnergy"] for b in r["shoulders"])
+    touched = {s["newFace"] for s in r["shoulders"]}
+    joins = [e for e in classa.edge_metrics(back.shape, samples=47)[0] if touched.intersection(e["faces"])]
+    assert len(joins) == 12
+    assert all(e["G0"] < 1e-9 and e["G1"] < 1e-7 and e["G2"] < 1e-9 for e in joins)
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":

@@ -1,0 +1,191 @@
+"""Exact primitives and their joins to an unchanged spline rim."""
+from pathlib import Path
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loadpath import classa, snapblend, step, stepedit, surfacing as S
+
+
+def _crown():
+    x, y = np.meshgrid(np.linspace(-1., 1., 4), np.linspace(-2., 2., 4), indexing="ij")
+    z = np.full_like(x, 5.)
+    z[1:3, 1:3] += .1
+    return S.Surface(np.stack((x, y, z), axis=-1))
+
+
+def test_exact_centre_and_unchanged_outer_jets():
+    original = _crown()
+    plane = snapblend.plane_target(original, (0, 0, 5), (0, 0, 2))
+    u, v = (.2, .65), (.15, .83)
+    new, patches, bound = snapblend.reblend(original, plane, u=u, v=v, tolerance=.1)
+    t = np.linspace(0, 1, 31)
+    np.testing.assert_allclose(patches[1][1](t, t)[..., 2], 5., atol=1e-11)
+    assert np.linalg.norm(new(t, t)-original(t, t), axis=2).max() <= bound <= .1
+    for a, b in (([0., 1.], t), (t, [0., 1.])):
+        for i, j in ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)):
+            np.testing.assert_allclose(new.derivative(a, b, i, j), original.derivative(a, b, i, j), atol=1e-10)
+    edges, _ = classa.edge_metrics(S.sew(sum(patches, [])))
+    assert len(edges) == 12 and max(e["G2"] for e in edges) < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(original, plane, u=u, v=v, tolerance=1e-5)
+    with np.testing.assert_raises_regex(ValueError, "increasing"):
+        snapblend.reblend(original, plane, u=u[::-1], v=v, tolerance=.1)
+
+
+def test_rational_cylinder_and_polynomial_source():
+    arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    old = S.Surface(net, 2, 1).insert_knots(v=[.4])
+    new, patches, bound = snapblend.reblend(old, target, u=(.25, .75), v=(.1, .85), tolerance=.5)
+    t = np.linspace(0., 1., 47)
+    cylinder = patches[1][1](t, t)
+    np.testing.assert_allclose(np.linalg.norm(cylinder[..., :2], axis=2), 10., atol=1e-10)
+    assert 0 < np.linalg.norm(new(t, t)-old(t, t), axis=2).max() <= bound
+
+
+def test_c3_splice_keeps_rim_jets_and_matches_curvature_rates_after_step():
+    arc = S.arc((0, 0, 0), 100., angle=.5)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 24.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    t = np.linspace(0, 1, 17)
+    source = S.fit_surface(target(t, t) + [0., 0., .08], poles=(6, 6), degree=5, fair=0)
+    u, v = (.25, .65), (.2, .75)
+    new, patches, bound = snapblend.reblend(source, target, u=u, v=v, tolerance=.1, continuity=3)
+    assert np.linalg.norm(new(t, t)-source(t, t), axis=2).max() <= bound <= .1
+    x, y = (np.linspace(*limits, len(t)) for limits in (u, v))
+    np.testing.assert_allclose(patches[1][1](t, t), target(x, y), atol=1e-10, rtol=0)
+    for a, b in (([0., 1.], t), (t, [0., 1.])):
+        for order in range(4):
+            for i in range(order+1):
+                np.testing.assert_allclose(new.derivative(a, b, i, order-i),
+                                           source.derivative(a, b, i, order-i), atol=1e-8, rtol=0)
+    with tempfile.TemporaryDirectory() as root:
+        path = str(Path(root)/"cylinder.step")
+        S.write_step(S.sew(sum(patches, [])), path, full_precision=True)
+        r = classa.check_file(path, samples=36, grid=36, detail=True)
+    assert r["counts"]["graded"] == r["counts"]["openEdges"] == 12
+    for metric in ("G0", "G1", "G2", "G3"):
+        assert max(e[metric] for e in r["edges"]) < 1e-8
+
+
+def test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit():
+    old = _crown()
+    plane = snapblend.plane_target(old, (0, 0, 5), (0, 0, 1))
+    kw = dict(u=(.25, .75), v=(.3, .7), continuity=3)
+    with np.testing.assert_raises_regex(ValueError, "less than C3"):
+        snapblend.reblend(old.insert_knots(u=[.25]), plane, tolerance=.1, **kw)
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(old, plane, tolerance=.001, **kw)
+    with np.testing.assert_raises_regex(ValueError, "continuity"):
+        snapblend.reblend(old, plane, tolerance=.1, u=kw["u"], v=kw["v"], continuity=4)
+
+
+def test_c3_translation_spreads_across_the_band_independent_of_degree_and_knots():
+    from scipy.special import betainc
+
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    offset = flat.with_poles(flat.poles + [0., 0., .08])
+    u, v = (.25, .65), (.2, .75)
+    t = np.linspace(0., 1., 81)
+
+    def ramp(lo, hi):
+        # The integral of x^3 (1-x)^3, normalized to reach one at the core.
+        return betainc(4, 4, np.minimum(1., np.minimum(t/lo, (1-t)/(1-hi))))
+
+    expected = flat(t, t)
+    expected[..., 2] += .08 * np.outer(ramp(*u), ramp(*v))
+    g = offset.geom.Copy()
+    g.IncreaseDegree(15, 9)
+    raised = S.Surface.from_geom(g).insert_knots(u=[.08, .08, .5, .9], v=[.12, .85, .85])
+    for target in (offset, raised):
+        new, _, bound = snapblend.reblend(flat, target, u=u, v=v, tolerance=.1, continuity=3)
+        assert bound <= .1
+        np.testing.assert_allclose(new(t, t), expected, atol=1.e-11, rtol=0)
+
+
+def test_c3_blend_is_invariant_to_rational_weight_scale():
+    arc = S.arc((0, 0, 0), 100., angle=.5)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 24.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    t = np.linspace(0., 1., 19)
+    g = target.geom.Copy()
+    g.IncreaseDegree(9, 8)
+    raised = S.Surface.from_geom(g)
+    shift = np.array([0., 0., .08])
+    source = raised.with_poles(raised.poles + shift)
+    kw = dict(u=(.25, .75), v=(.2, .7), continuity=3)
+    answers = []
+    for scale in (1., 128.):
+        scaled = S.Surface(net, 2, 1, weights=target.weights*scale)
+        whole, _, bound = snapblend.reblend(source, scaled, tolerance=.1, **kw)
+        np.testing.assert_allclose(bound, .08, atol=1.e-10, rtol=0)
+        answers.append(whole(t, t))
+    np.testing.assert_allclose(*answers, atol=1.e-10, rtol=0)
+    # Rigid placement must account for the fixed source contribution
+    # on partially blended rows as well as the moving target contribution.
+    placed = snapblend.place_target(source, scaled, **kw)
+    np.testing.assert_allclose(placed.poles, net + shift, atol=1.e-10, rtol=0)
+
+
+def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
+    arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    shifted = target.with_poles(net[..., [2, 0, 1]] + [-1., 2., 3.])
+    placed = snapblend.place_target(target, shifted, u=(.25, .75), v=(.2, .7))
+    np.testing.assert_allclose(placed.poles, net, atol=1e-10)
+    np.testing.assert_allclose(placed.weights, target.weights)
+    c3 = snapblend.place_target(target, shifted, u=(.25, .75), v=(.2, .7), continuity=3)
+    np.testing.assert_allclose(c3.poles, net, atol=1e-10)
+    np.testing.assert_allclose(c3.weights, target.weights)
+
+
+def test_projecting_a_complete_deck_retains_one_closed_step_solid():
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom import Geom_Plane
+
+    corners = np.array([[-1, -2], [1, -2], [1, 2], [-1, 2]], float)
+    wall = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        rows = [[[*xy, z] for xy in (a*r, b*r)] for r, z in ((2, 0), (2, 5), (1.5, 5), (1, 5))]
+        wall.append(S.Surface(rows, 3, 1))
+    base = np.column_stack((2*corners, np.zeros(4)))[[0, 1, 3, 2]].reshape(2, 2, 3)
+    body = S.sew_solid([_crown(), S.Surface(base, 1, 1), *wall])
+    with np.testing.assert_raises(ValueError):
+        snapblend.snap_deck(body, (0, 0, 1), tolerance=.01)
+    # A flat-ended vertical wall has an intentional 90 degree rim.
+    sharp = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        sharp.append(S.Surface([[[*a, z], [*b, z]] for z in (0, 5)], 1, 1))
+    cap = S.sew_solid([_crown(), S.Surface(base / 2, 1, 1), *sharp])
+    with np.testing.assert_raises_regex(ValueError, "design crease"):
+        snapblend.snap_deck(cap, (0, 0, 1), tolerance=.2)
+    new, stats = snapblend.snap_deck(body, (0, 0, 1), tolerance=.2)
+    assert len(stats["deck"]) == 1 and len(stats["neighbours"]) == 4
+    with tempfile.TemporaryDirectory() as root:
+        out = str(Path(root)/"deck.step")
+        step.write_step(new, out, verify=True, decimals=None)
+        model = stepedit.Model.read(out)
+    assert model.solids == 1 and not model.open and step.shape_valid(model.shape)
+    plane, = [i for i, f in enumerate(model.faces) if isinstance(BRep_Tool.Surface_s(f), Geom_Plane)]
+    edges = [e for e in classa.edge_metrics(model.shape)[0] if plane in e["faces"]]
+    assert len(edges) == 4
+    for metric in ("G0", "G1", "G2"):
+        assert max(e[metric] for e in edges) < 1e-8
+
+
+if __name__ == "__main__":
+    test_exact_centre_and_unchanged_outer_jets()
+    test_rational_cylinder_and_polynomial_source()
+    test_c3_splice_keeps_rim_jets_and_matches_curvature_rates_after_step()
+    test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit()
+    test_c3_translation_spreads_across_the_band_independent_of_degree_and_knots()
+    test_c3_blend_is_invariant_to_rational_weight_scale()
+    test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
+    test_projecting_a_complete_deck_retains_one_closed_step_solid()
+    print("snap reblend tests passed")

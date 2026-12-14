@@ -12,6 +12,50 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_multisample_registers_different_tessellations():
+    import trimesh
+    from loadpath.benchmarks.multisample import register
+
+    box = trimesh.creation.box([50, 30, 10])
+    pose = trimesh.transformations.rotation_matrix(np.deg2rad(2), [1, 2, 3])
+    pose[:3, 3] = [1, -2, 3]
+    moved = box.subdivide().subdivide().apply_transform(pose)
+    original = moved.vertices.copy()
+    ref, aligned = register([box, moved])
+    np.testing.assert_array_equal(original, moved.vertices)
+    np.testing.assert_array_equal(ref.vertices, box.vertices)
+    np.testing.assert_allclose(aligned.volume, box.volume)
+    np.testing.assert_allclose(aligned.vertices, box.subdivide().subdivide().vertices, atol=.03)
+
+
+def test_multisample_opposite_ripples_cancel_but_duplicates_remain():
+    import trimesh
+    from loadpath.benchmarks.multisample import fields, _band
+
+    box = trimesh.creation.box([24, 12, 6])
+    for _ in range(4):
+        box = box.subdivide()
+    wave = .25 * np.sin(2 * np.pi * box.vertices[:, 0] / 12.)
+    a, b = box.copy(), box.copy()
+    a.vertices[:, 2] += wave
+    b.vertices[:, 2] -= wave
+    data, lo = fields([a, b, a], pitch=1.)
+    # Read the central strip of the top face, away from the side walls.
+    x, y = np.mgrid[-9:10, -3:4]
+    p = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 3.)))
+    ripple = _band(p, wavelength=12.)
+
+    def measure(d):
+        mesh = g._march(d, lo, 1.)
+        q = R._nearest(mesh, p)[0]
+        return ripple(q[:, 2] - p[:, 2])
+
+    single = measure(data[0])
+    assert single > 0
+    np.testing.assert_allclose(measure(data[[0, 2]].mean(axis=0)), single)
+    assert measure(data[:2].mean(axis=0)) < .1 * single
+
+
 def test_porsche_edge_probes_clip_outside_endpoints_and_parallel_edges():
     from types import SimpleNamespace
     from loadpath.benchmarks.porsche import _edge_probes
@@ -863,6 +907,15 @@ def test_fairing_across_a_long_sheet_survives_step_readback():
     _, trial, after = paneltrim._fair_region(*original, 3., .0001)
     assert trial.fit["poles"] == [6, 10]
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    # Trial steps use the pole net directly, before OCCT constructs the trim.
+    uv = trial.sample_uv
+    ev = classa._BSplineFace.from_surface(trial)
+    support = trial.face()
+    np.testing.assert_array_equal(ev.derivs(uv, order=0)[0, 0],
+                                  classa._face_eval(support).derivs(uv, order=0)[0, 0])
+    centres = ev.derivs(uv[sheet.faces].mean(axis=1), order=1)
+    np.testing.assert_array_equal(paneltrim._normal_error(sheet, uv, centres),
+                                  paneltrim._centre_angles(sheet, trial, support))
     with TemporaryDirectory() as folder:
         saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
                                 decimals=None, verify=True, keep_readback=True)
@@ -893,6 +946,64 @@ def test_fairing_a_radial_crown_can_require_both_directions():
     size = classa.part_size(original[2])
     a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (original[2], face)]
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_section_variation_sees_mixed_derivatives():
+    from loadpath import paneltrim, surfacing
+
+    # z = u²v at the origin. Both axis rates vanish, but the normal
+    # section at angle t has rate 6 cos²(t) sin(t), mean square 9/4.
+    i, j = np.mgrid[:4, :4]
+    poles = np.stack([i/3, j/3, i*(i-1)*j/18], axis=2)
+    face = surfacing.Surface(poles, 3, 3).face()
+    np.testing.assert_allclose(paneltrim._section_variation(face, np.zeros((1, 2))), [9/4])
+
+
+def test_fairing_bisects_existing_spans_within_the_pole_budget():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from loadpath import classa, panelerror, paneltrim, step
+
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.5*np.pi*x/20), 11)
+    original = paneltrim._fit_region(sheet, .1, (8,), .12, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert trial.fit["poles"] == [11, 8]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.breaks("u")[::2], base.breaks("u"))
+    np.testing.assert_array_equal(trial.breaks("v"), base.breaks("v"))
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    with TemporaryDirectory() as folder:
+        saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
+                                decimals=None, verify=True, keep_readback=True)
+    reopened, = classa._topology(saved["readBackShape"])[0]
+    assert paneltrim._regular_trim(reopened, nested_comb=True)
+    assert paneltrim._centre_angles(sheet, trial, reopened).max() <= 3.
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(reopened, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [paneltrim._section_variation(f, base.sample_uv) for f in (before, reopened)]
+    assert b.mean() < a.mean() and b.max() < a.max()
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, reopened)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+    # Bisecting even one direction of a 10 × 10 net would need 150 poles.
+    full = paneltrim._fit_region(sheet, .1, (10,), .12, "backoff", .0001, True)
+    assert paneltrim._fair_region(*full, 3., .0001)[1] is full[1]
+
+
+def test_fairing_rejects_a_sharper_oblique_section():
+    from loadpath import paneltrim
+
+    # Taper the cosine crown across its width. Bisecting U improves
+    # both combs and the direction-averaged energy, but increases the
+    # peak of the vertex section measurement by about 1.6%.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(np.pi*x/20), 11)
+    sheet.vertices[:, 2] *= .5 + sheet.vertices[:, 1]/10
+    original = paneltrim._fit_region(sheet, .1, (8,), None, "backoff", None, True)
+    assert paneltrim._fair_region(*original, None, None)[1] is original[1]
 
 
 def test_fairing_preserves_the_own_size_energy_check():
@@ -1492,16 +1603,13 @@ def test_resurface_cli_keeps_native_output_out_of_json():
 
     script = """
 import os
-from types import SimpleNamespace
 from loadpath import __main__, resurface
 def fit(*args, **kw):
     os.write(1, b'Native transfer statistics')
     print('Python progress')
     return dict(valid=True, freeEdges=0)
 resurface.resurface_file = fit
-args = SimpleNamespace(source='mesh.stl', out=None, lines=None, size=None, scale=None,
-                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False)
-raise SystemExit(__main__._resurface(args))
+raise SystemExit(__main__.main(["resurface", "mesh.stl"]))
 """
     output = subprocess.check_output([sys.executable, "-c", script])
     assert json.loads(output)["ok"] is True
