@@ -292,6 +292,14 @@ def _gram(n, degree, periodic, a, b, knots=None):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
+@lru_cache(maxsize=16)
+def _uniform_energy_term(nu, nv, udeg, vdeg, up, vp, a, b):
+    """Unit-domain Gram product shared across panels of different lengths.
+    The caller applies physical weights to a fresh sum before balancing."""
+    U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
+    return np.kron(U.toarray(), V.toarray())
+
+
 def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, knots=(None, None)):
     """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
@@ -309,6 +317,9 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
     from scipy import sparse
 
     def gram(a, b):
+        if (dense and knots[0] is None and knots[1] is None
+                and (nu * nv)**2 * np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY):
+            return _uniform_energy_term(nu, nv, udeg, vdeg, up, vp, a, b)
         U, V = _gram(nu, udeg, up, a, a, knots[0]), _gram(nv, vdeg, vp, b, b, knots[1])
         return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
@@ -607,11 +618,17 @@ def spline(points, closed=False, degree=3):
 
 @lru_cache(maxsize=64)
 def _surface_knots(n, degree, periodic, knots):
-    """Validate one axis layout once. The OCCT constructor copies both arrays."""
+    """Validate one axis layout, including for renderers without OCCT."""
     t = _validated_knots(knots, n, degree, periodic)
     uniform = knots is None or np.array_equal(t, _flat_knots(n, degree, periodic))
-    k, m = _knots(n, degree, True) if periodic else np.unique(t, return_counts=True)
-    return t, uniform, _arr1(k), _arr1(m, "int")
+    return t, uniform
+
+
+@lru_cache(maxsize=64)
+def _surface_occ_knots(n, degree, periodic, knots):
+    """Build kernel arrays only when building geometry. OCCT copies them."""
+    k, m = _knots(n, degree, periodic) if knots is None or periodic else np.unique(knots, return_counts=True)
+    return _arr1(k), _arr1(m, "int")
 
 
 class Surface:
@@ -640,12 +657,12 @@ class Surface:
                 knots = tuple(t)
             return _surface_knots(n, degree, periodic, knots)
 
-        tu, uu, ku, mu = axis(nu, self.udeg, self.uperiodic, uknots)
-        tv, uv, kv, mv = axis(nv, self.vdeg, self.vperiodic, vknots)
+        tu, uu = axis(nu, self.udeg, self.uperiodic, uknots)
+        tv, uv = axis(nv, self.vdeg, self.vperiodic, vknots)
         self.uknots, self.vknots = tu.copy(), tv.copy()
         self.uniform = uu and uv
         self.weights = _validated_weights(weights, (nu, nv))
-        self.geom = self._build(ku, kv, mu, mv)
+        self.geom = self._build()
         self.fit = {}
 
     @classmethod
@@ -669,11 +686,13 @@ class Surface:
         return cls(P, g.UDegree(), g.VDegree(), uknots=normalized(g.UKnotSequence()),
                    vknots=normalized(g.VKnotSequence()), weights=w)
 
-    def _build(self, ku, kv, mu, mv):
+    def _build(self):
         from OCP.Geom import Geom_BSplineSurface
         from OCP.gp import gp_Pnt
         from OCP.OCP.collections import Array2_gp_Pnt, Array2_double
         nu, nv, _ = self.poles.shape
+        ku, mu = _surface_occ_knots(nu, self.udeg, self.uperiodic, None if self.uniform else tuple(self.uknots))
+        kv, mv = _surface_occ_knots(nv, self.vdeg, self.vperiodic, None if self.uniform else tuple(self.vknots))
         a = Array2_gp_Pnt(1, nu, 1, nv)
         w = Array2_double(1, nu, 1, nv) if self.weights is not None else None
         for i, row in enumerate(self.poles):
@@ -716,6 +735,15 @@ class Surface:
                 len(out.vknots) != len(self.vknots) + np.size(v)):
             raise ValueError("OpenCascade could not resolve all requested knots")
         return self._copy_ranges(out)
+
+    def _expanded_net(self):
+        """One pole and optional weight per basis function of the full
+        knots. Periodic bases past the last span wrap onto the first poles."""
+        if not (self.uperiodic or self.vperiodic):
+            return self.poles, self.weights
+        pad = [(0, self.udeg if self.uperiodic else 0), (0, self.vdeg if self.vperiodic else 0)]
+        w = None if self.weights is None else np.pad(self.weights, pad, mode="wrap")
+        return np.pad(self.poles, [*pad, (0, 0)], mode="wrap"), w
 
     def _axis(self, axis):
         if axis == "u":

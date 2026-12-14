@@ -1,5 +1,10 @@
 """Generated mesh in, faired patches out: the whole run against the truth."""
+import os
+import sys
+
 import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))   # bench/ at the repo root
 
 from loadpath.benchmarks import generated as g
 from loadpath import resurface as R
@@ -537,6 +542,66 @@ def test_detail_passes_preserve_the_primary_fit_and_welded_vertex_exclusion():
         paneltrim.fit_panel_regions(mesh, 30., .01, peak_method="unknown")
 
 
+def test_disjoint_vertices_refits_the_cheaper_corner_across_sheets():
+    """The larger sheet has a finer pitch and loses less area at the contact."""
+    import trimesh
+    from loadpath import paneltrim, step
+
+    a = _panel_sheet(np.linspace(0., 6., 13), np.zeros(13), 5)
+    b = _panel_sheet(np.arange(5.), np.zeros(5), 5).apply_translation([6., 4., 0.])
+    for pair in ((a, b), (b, a)):
+        # Split every corner as in an unindexed file and offset all source IDs.
+        triangles = np.vstack([p.triangles for p in pair])
+        indices = np.arange(3*len(triangles)).reshape(-1, 3)
+        mesh = trimesh.Trimesh(triangles.reshape(-1, 3), np.vstack(([[0, 0, 0]], indices)), process=False)
+        fits, _ = paneltrim.fit_panel_regions(mesh, 14., .01, disjoint_vertices=True, nested_comb=True,
+                                              max_deviation=.02, triangle_precision=.0001, max_normal_deg=1.)
+        assert sorted(p.area for p, _, _ in fits) == [16., 23.75]
+        used = set()
+        for patch, support, face in fits:
+            ids = patch.face_attributes["source"]
+            assert 0 not in ids and step.shape_valid(face)
+            np.testing.assert_array_equal(patch.triangles, mesh.triangles[ids])
+            assert len(support.sample_uv) == len(patch.vertices)
+            assert used.isdisjoint(map(tuple, patch.vertices))
+            used.update(map(tuple, patch.vertices))
+
+
+def test_disjoint_vertices_can_split_contacts_along_a_chain():
+    """A cannot lose a corner, B can lose only one and C can afford the other."""
+    import trimesh
+    from loadpath import paneltrim
+
+    a = _panel_sheet(np.arange(5.), np.zeros(5), 5)
+    b = _panel_sheet([4., 5., 6.125, 7.125, 8.125], np.zeros(5), 5).apply_translation([0., 4., 0.])
+    c = _panel_sheet(np.arange(6.) + 8.125, np.zeros(6), 6).apply_translation([0., 8., 0.])
+    mesh = trimesh.util.concatenate([a, b, c])
+    fits, _ = paneltrim.fit_panel_regions(mesh, 16., .01, disjoint_vertices=True)
+    # B starts at 16.5. Clearing both contacts would put it below 16.
+    assert sorted(p.area for p, _, _ in fits) == [16., 16., 24.5]
+    used = set()
+    for panel, _, _ in fits:
+        triangles = mesh.triangles[panel.face_attributes["source"]]
+        np.testing.assert_array_equal(panel.triangles, triangles)
+        assert used.isdisjoint(map(tuple, panel.vertices))
+        used.update(map(tuple, panel.vertices))
+
+
+def test_disjoint_vertices_keeps_the_larger_crease_fit_when_neither_cut_qualifies():
+    from loadpath import paneltrim
+
+    # A 6 by 5 flat meets a 5 by 5 return. Clearing the crease leaves
+    # only 4 by 5 on either side, below this pass's minimum area.
+    x = np.r_[np.arange(5.), np.full(6, 6.)]
+    mesh = _panel_sheet(x, np.r_[np.zeros(6), np.arange(1., 6.)], 6)
+    original, _ = paneltrim.fit_panel_regions(mesh, 25., .01)
+    assert sorted(p.area for p, _, _ in original) == [25., 30.]
+    (kept,), _ = paneltrim.fit_panel_regions(mesh, 25., .01, disjoint_vertices=True, fill=True)
+    assert kept[0].area == 30.
+    larger = max(original, key=lambda fit: fit[0].area)
+    np.testing.assert_array_equal(kept[1].poles, larger[1].poles)
+
+
 def test_normal_limit_refits_a_shallow_lip_and_keeps_its_source_indices():
     from loadpath import paneltrim, step
 
@@ -556,6 +621,72 @@ def test_normal_limit_refits_a_shallow_lip_and_keeps_its_source_indices():
     for limit in (0., 90., -1., np.inf, np.nan):
         with np.testing.assert_raises_regex(ValueError, "max_normal_deg"):
             paneltrim.fit_panel_regions(sheet, 30., max_normal_deg=limit, **options)
+
+
+def test_reselect_reconsiders_verified_trims_after_a_normal_cut():
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import paneltrim as P
+
+    # The end views together beat the middle proposal. Once one fails,
+    # the middle wins on paper, but loses a strip to the 3° cap.
+    x = np.arange(19.)
+    # Give the left sheet a gentle quadratic bend and the right one
+    # a planar slope so their curvature-variation order is unambiguous.
+    z = .002*np.minimum(0, x-9)**2 + np.maximum(0, x-9)*np.tan(np.radians(6))
+    mesh = _panel_sheet(x, z, 6)
+    ids = np.arange(len(mesh.faces)).reshape(5, 18, 2)
+    # Split every vertex as at a texture seam and interleave degenerate faces.
+    faces = np.zeros((2*len(mesh.faces), 3), int)
+    faces[1::2] = np.arange(mesh.faces.size).reshape(-1, 3)
+    split = trimesh.Trimesh(mesh.triangles.reshape(-1, 3), faces, process=False)
+    source = np.arange(1, len(faces), 2)
+    original = P._fit_cut
+    tried = []
+
+    def fit(panel, poles, **kwargs):
+        tried.append(len(panel.faces))
+        if panel.bounds[1, 0] == 6:
+            raise ValueError("unusable left view")
+        return original(panel, poles, **kwargs)
+
+    with np.testing.assert_raises_regex(ValueError, "disjoint_vertices"):
+        P.fit_panel_regions(mesh, 30., .3, reselect=True)
+    for start in (9, 10):
+        groups = [ids[:, :6].ravel(), ids[:, :10].ravel(), ids[:, start:].ravel()]
+        with patch.object(P, "_panels", return_value=[(mesh, groups, source)]), patch.object(P, "_fit_cut", fit):
+            for reselect in (False, True):
+                tried.clear()
+                fits, failed = P.fit_panel_regions(split, 30., .3, angles=(), max_deviation=.2,
+                                                   max_normal_deg=3., disjoint_vertices=True, reselect=reselect)
+                assert len(failed) == 1 and sorted(tried) == [60, (18-start)*10, 100]
+                # At x=9 the slope wins. At x=10 the cut has also cleared
+                # the shared vertices, so the two trims can coexist.
+                expected = [ids[:, :9]] if not reselect or start == 10 else []
+                if reselect:
+                    expected.append(ids[:, start:])
+                for (panel, _, _), group in zip(fits, expected, strict=True):
+                    np.testing.assert_array_equal(panel.face_attributes["source"], source[group.ravel()])
+
+
+def test_reselect_protects_a_smoother_trim_against_a_larger_fit():
+    from loadpath import paneltrim as P, classa
+
+    x = np.arange(15.)
+    mesh = _panel_sheet(x, .01*np.maximum(x-8, 0)**2, 7)
+    ids = np.arange(len(mesh.faces)).reshape(6, 14, 2)
+
+    def fit(columns):
+        group = ids[:, :columns].ravel()
+        panel = mesh.submesh([group], append=True, repair=False)
+        panel.face_attributes["source"] = group
+        return (panel, *P.fit_trimmed_panel(panel, .1, poles=(6, 6)))
+
+    flat, extended = fit(8), fit(14)
+    assert classa.face_metrics(extended[2], grid=72)[0]["cvEnergy"] > 0.
+    pool = {ids.tobytes(): (extended, 30.)}
+    kept = P._reselect_fits(mesh, [flat], pool, 30., False, None)
+    assert len(kept) == 1 and kept[0] is flat
 
 
 def test_normal_error_tracks_winding_and_detects_opposing_slopes():
@@ -595,6 +726,7 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
             expected = classa._inside(face, uv)
             actual = classa._panel_inside(face, uv, us, vs, loops)
             np.testing.assert_array_equal(actual, expected)
+            np.testing.assert_array_equal(classa._spline_inside(face, uv, us, vs), expected)
         with patch.object(classa, "_inside", wraps=classa._inside) as classify:
             screened = classa._comb_metrics(face, 72, [face], panel_loops=loops)
         assert len(classify.call_args.args[1]) < 72**2
@@ -691,6 +823,173 @@ def test_refining_a_crown_reduces_peak_without_changing_the_cut():
     np.testing.assert_array_equal(base.sample_uv, closer.sample_uv)
     assert closer.fit["maxDeviation"] < base.fit["maxDeviation"]
     assert closer.fit["rmsDeviation"] <= base.fit["rmsDeviation"]
+
+
+def test_fairing_a_single_span_reduces_curvature_variation_on_the_same_trim():
+    from loadpath import classa, panelerror, paneltrim, step
+
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 7)
+    original = paneltrim._fit_region(sheet, .1, (6,), .12, "backoff", .0001, True)
+    _, base, before = original
+    patch, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert patch is sheet and step.shape_valid(after)
+    np.testing.assert_array_equal(base.sample_uv, trial.sample_uv)
+    assert trial.fit["poles"] == [10, 6]
+    assert 0 < trial.fit["fairFraction"] < 1
+    assert paneltrim._centre_angles(patch, trial, after).max() <= 3.
+    assert paneltrim._regular_trim(after, nested_comb=True)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    for grid in (72, 143, 216):
+        a, b = [classa.face_metrics(f, grid, size=classa.part_size(before))[0] for f in (before, after)]
+        assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+        assert b["extrema"] <= a["extrema"] and b["inflections"] <= a["inflections"]
+    assert not paneltrim._fairer_trim(after, before)
+
+
+def test_fairing_across_a_long_sheet_survives_step_readback():
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from loadpath import classa, panelerror, paneltrim, step
+
+    # The crown runs across the shorter principal direction, V.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 13).apply_scale([1., 5., 1.])
+    original = paneltrim._fit_region(sheet, .1, (6,), .12, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert trial.fit["poles"] == [6, 10]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    # Trial steps use the pole net directly, before OCCT constructs the trim.
+    uv = trial.sample_uv
+    ev = classa._BSplineFace.from_surface(trial)
+    support = trial.face()
+    np.testing.assert_array_equal(ev.derivs(uv, order=0)[0, 0],
+                                  classa._face_eval(support).derivs(uv, order=0)[0, 0])
+    centres = ev.derivs(uv[sheet.faces].mean(axis=1), order=1)
+    np.testing.assert_array_equal(paneltrim._normal_error(sheet, uv, centres),
+                                  paneltrim._centre_angles(sheet, trial, support))
+    with TemporaryDirectory() as folder:
+        saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
+                                decimals=None, verify=True, keep_readback=True)
+    reopened, = classa._topology(saved["readBackShape"])[0]
+    assert paneltrim._regular_trim(reopened, nested_comb=True)
+    assert paneltrim._centre_angles(sheet, trial, reopened).max() <= 3.
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(reopened, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, reopened)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_a_radial_crown_can_require_both_directions():
+    from loadpath import classa, paneltrim
+
+    # This shallow crown needs both directions to pass all checks.
+    x = np.linspace(-20., 20., 17)
+    sheet = _panel_sheet(x, np.zeros_like(x), 17)
+    sheet.vertices[:, 1] = (sheet.vertices[:, 1] - 8) * 19/8
+    a, b = sheet.vertices[:, :2].T
+    sheet.vertices[:, 2] = .5*np.cos(1.4*np.pi*np.hypot(a/20, b/19))
+    original = paneltrim._fit_region(sheet, .1, (6,), .2, "backoff", .0001, True)
+    _, trial, face = paneltrim._fair_region(*original, 5., .0001)
+    assert trial.fit["poles"] == [10, 10]
+    np.testing.assert_array_equal(trial.sample_uv, original[1].sample_uv)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= original[1].fit[key]
+    size = classa.part_size(original[2])
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (original[2], face)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_section_variation_sees_mixed_derivatives():
+    from loadpath import paneltrim, surfacing
+
+    # z = u²v at the origin. Both axis rates vanish, but the normal
+    # section at angle t has rate 6 cos²(t) sin(t), mean square 9/4.
+    i, j = np.mgrid[:4, :4]
+    poles = np.stack([i/3, j/3, i*(i-1)*j/18], axis=2)
+    face = surfacing.Surface(poles, 3, 3).face()
+    np.testing.assert_allclose(paneltrim._section_variation(face, np.zeros((1, 2))), [9/4])
+
+
+def test_fairing_bisects_existing_spans_within_the_pole_budget():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from loadpath import classa, panelerror, paneltrim, step
+
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.5*np.pi*x/20), 11)
+    original = paneltrim._fit_region(sheet, .1, (8,), .12, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert trial.fit["poles"] == [11, 8]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.breaks("u")[::2], base.breaks("u"))
+    np.testing.assert_array_equal(trial.breaks("v"), base.breaks("v"))
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    with TemporaryDirectory() as folder:
+        saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
+                                decimals=None, verify=True, keep_readback=True)
+    reopened, = classa._topology(saved["readBackShape"])[0]
+    assert paneltrim._regular_trim(reopened, nested_comb=True)
+    assert paneltrim._centre_angles(sheet, trial, reopened).max() <= 3.
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(reopened, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [paneltrim._section_variation(f, base.sample_uv) for f in (before, reopened)]
+    assert b.mean() < a.mean() and b.max() < a.max()
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, reopened)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+    # Bisecting even one direction of a 10 × 10 net would need 150 poles.
+    full = paneltrim._fit_region(sheet, .1, (10,), .12, "backoff", .0001, True)
+    assert paneltrim._fair_region(*full, 3., .0001)[1] is full[1]
+
+
+def test_fairing_rejects_a_sharper_oblique_section():
+    from loadpath import paneltrim
+
+    # Taper the cosine crown across its width. Bisecting U improves
+    # both combs and the direction-averaged energy, but increases the
+    # peak of the vertex section measurement by about 1.6%.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(np.pi*x/20), 11)
+    sheet.vertices[:, 2] *= .5 + sheet.vertices[:, 1]/10
+    original = paneltrim._fit_region(sheet, .1, (8,), None, "backoff", None, True)
+    assert paneltrim._fair_region(*original, None, None)[1] is original[1]
+
+
+def test_fairing_preserves_the_own_size_energy_check():
+    from loadpath import classa, paneltrim, surfacing
+
+    # A scaled version can appear fairer at the original size even
+    # though the relative curvature variation grew on the new trim.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 7)
+
+    def fit(scale):
+        support = surfacing.fit_scattered_panel(sheet.vertices * scale, .1*scale[2], (6, 6))
+        return surfacing.trim_panel(support, sheet.faces)
+
+    before, after = fit([1., 1., 1.]), fit([2., 2., 2.2])
+    a = classa.face_metrics(before, grid=72)[0]
+    b = classa.face_metrics(after, grid=72, size=classa.part_size(before))[0]
+    assert b["cvEnergy"] < a["cvEnergy"] < classa.face_metrics(after, grid=72)[0]["cvEnergy"]
+    assert not paneltrim._fairer_trim(before, after)
+
+
+def test_fairing_keeps_quadratics_and_rejects_conflicting_objectives():
+    from loadpath import paneltrim
+
+    x = np.linspace(-5., 5., 11)
+    sheet = _panel_sheet(x, .02*x*x, 7)
+    original = paneltrim._fit_region(sheet, .01, (6,), None, "backoff", None, False)
+    assert paneltrim._fair_region(*original, None, None)[1] is original[1]
+    with np.testing.assert_raises(ValueError):
+        paneltrim.fit_panel_regions(sheet, 1., .01, refine=True, fair=True)
 
 
 def test_panel_selection_chooses_area_across_conflicts():

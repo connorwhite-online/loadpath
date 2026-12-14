@@ -304,6 +304,25 @@ def test_extra_peak_samples_on_a_quadratic_and_unequal_grid():
             S.fit_panel(X, .1, degree=5, **dict(opts, peak_samples=bad))
 
 
+def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
+    from unittest.mock import patch
+    S._uniform_energy_term.cache_clear()
+    net = (7, 8, 5, 5, False, False, "jerk")
+    first = S._energy(*net, 10., 20., dense=True)
+    first *= 0  # Fitters rescale the energy in place.
+    other = S._energy(*net, 30., 10., dense=True)
+    np.testing.assert_allclose(other, S._energy(*net, 30., 10.).toarray())
+    info = S._uniform_energy_term.cache_info()
+    assert info.hits == info.misses == 4
+    custom = S._flat_knots(7, 5, False)
+    custom[6] = .25
+    skew = dict(knots=(custom, None))
+    np.testing.assert_allclose(S._energy(*net, dense=True, **skew), S._energy(*net, **skew).toarray())
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", other.nbytes - 1):
+        np.testing.assert_array_equal(S._energy(*net, 30., 10., dense=True), other)
+    assert S._uniform_energy_term.cache_info() == info
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
@@ -497,6 +516,35 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv+1, 1e-6)
     with np.testing.assert_raises_regex(ValueError, "positive precision"):
         triangle_peak(face, xyz, triangles, uv, 0)
+
+
+def test_triangle_peak_pruning_preserves_the_violating_witness():
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+    from loadpath import panelerror
+
+    # The quintic falls steeply outside the retained triangle. Its
+    # strongly concave height has one interior maximum on this trim.
+    basis = BSpline(np.r_[np.zeros(6), np.ones(6)], np.eye(6), 5)
+    uv = np.array([[0., 0.], [.2, 0.], [0., .2]])
+    t = np.arange(6)/5
+
+    def profile(a):
+        # Bernstein coefficients of -(u-a)^2 - 10 u^5.
+        return -(t-a)**2 + t*(1-t)/4 - 10*(t == 1)
+
+    net = 1 + profile(.07)[:, None] + profile(.09)[None, :]
+    roots = np.array([brentq(lambda x: x + 25*x**4 - a, 0, a) for a in (.07, .09)])
+    peak = 1 - np.sum((roots - [.07, .09])**2 + 10*roots**5)
+    args = basis, basis, net[:, :, None], uv, np.zeros((3, 1)), np.array([[0, 1, 2]]), .00005
+    full = panelerror._bound(*args)
+    pruned = panelerror._bound(*args, limit=.8)
+    assert pruned[0] == full[0] and pruned[2] == full[2] and pruned[4] < full[4]
+    np.testing.assert_array_equal(pruned[3], full[3])
+    assert pruned[0] <= peak <= pruned[1] <= pruned[0] + args[-1]
+    # A still-feasible fit keeps its original upper bound and stopping rule.
+    feasible = panelerror._bound(*args, limit=1.)
+    assert feasible[:3] == full[:3] and feasible[4] == full[4]
 
 
 def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
@@ -1273,6 +1321,10 @@ def test_perspective_zebra():
     angle = np.arctan((np.arange(41) - 20) / cam.focal)
     expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
     assert np.allclose(img[:, :, 0], expected, atol=1)
+
+    shifted = Q.zebra_image(mirror, cam, axis=axis, stripes=8, phase=np.pi/2)
+    expected = 140 + 100 * np.tanh(6 * np.cos(8 * angle))
+    assert np.allclose(shifted[:, :, 0], expected, atol=1)
 
     # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
     # triangle at depth 2.5. The actual intersection is at depth 2,

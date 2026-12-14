@@ -607,6 +607,46 @@ def test_housing_rechecks_a_local_refit_and_never_publishes_crossed_walls():
         assert len(reads) == 2 and out.read_bytes() == previous
 
 
+
+_WORKQUEUE_DRAWS = """
+import numpy as np, numba as nb, trimesh
+from loadpath import pools, sparsecage as sc
+
+@nb.njit(parallel=True)
+def _warm(x):
+    out = np.empty(len(x))
+    for i in nb.prange(len(x)):
+        out[i] = x[i]
+    return out
+
+_warm(np.ones(8))
+assert pools.threading_layer() == "workqueue", pools.threading_layer()
+sphere = trimesh.creation.icosphere(subdivisions=4, radius=20.0)
+cage = sc.sparse_cage(sphere, 0.5, route="quad_cage", fallback="the box cage's result lost the shape")
+assert cage.report["route"] == "quad_cage"
+print("ok")
+"""
+
+
+def test_quad_route_draws_under_workqueue_do_not_abort():
+    """The quad_cage route's seeded draws run on Python threads, and under
+    numba's workqueue layer (pip numba on macOS without libomp) two draws in
+    parallel kernels at once aborted the process: an Edit-ready pod died
+    there with no traceback. The draws take pools.pool, serial under it."""
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("numba") is None:
+        return
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    env = dict(os.environ, NUMBA_THREADING_LAYER="workqueue", PYTHONPATH=root)
+    env.pop("LOADPATH_THREADS", None)
+    r = subprocess.run([sys.executable, "-c", _WORKQUEUE_DRAWS], env=env, capture_output=True, text=True,
+                       timeout=600, check=False)
+    assert r.returncode == 0, (r.returncode, r.stdout[-2000:], r.stderr[-4000:])
+    assert "ok" in r.stdout
+
+
 if __name__ == "__main__":
     import time
 
