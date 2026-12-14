@@ -581,7 +581,7 @@ def test_snap_tangent_developable_skips_the_singular_curve():
         if a == -.5:
             assert not result["ok"]
         else:
-            assert result["kind"] == "tangent_developable" and result["boundMm"] < 1e-10
+            assert result["kind"] == "tangentDevelopable" and result["boundMm"] < 1e-10
 
 
 def test_snap_rejects_a_pinch_and_an_overbudget_neighbour():

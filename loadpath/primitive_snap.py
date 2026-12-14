@@ -10,7 +10,7 @@ Checked on a crowned remote, Porsche door and roof windows and exact arcs.
 """
 import numpy as np
 
-from . import surfaceedit as E, surfacing as S
+from . import primitivefit, surfaceedit as E, surfacing as S
 
 
 def _beziers(s, cuts, origin):
@@ -59,36 +59,8 @@ def _swap(s):
                      weights=None if s.weights is None else s.weights.T)
 
 
-def _tangent_strip(s, u, v, x):
-    """X = C(u) + (alpha+v) C'(u)/beta. With P = X(u,0) and R = X(u,1)-P
-    we have P' = alpha R' + beta R. The singular curve v=-alpha must
-    stay strictly outside the strip."""
-    p = s.udeg
-    if p < 3:
-        return
-    R = x[:, -1] - x[:, 0]
-    du = s.derivative(u, [0., 1.], du=1)
-    A = np.column_stack(((du[:, 1] - du[:, 0]).ravel(), R.ravel()))
-    (alpha, beta), _, rank, _ = np.linalg.lstsq(A, du[:, 0].ravel(), rcond=None)
-    if rank < 2 or beta == 0 or -1 <= alpha <= 0:
-        return
-    # Fit a single Bezier directrix. Elevate its derivative to degree p
-    # so both edge curves use exactly the same basis.
-    B = S.basis(p+1, p, False, u)
-    D = S.basis(p+1, p, False, u, 1)
-    rows = B[:, None] + D[:, None] * ((alpha+v)/beta)[None, :, None]
-    controls, _, rank, _ = np.linalg.lstsq(rows.reshape(-1, p+1), (x-x[0, 0]).reshape(-1, 3), rcond=None)
-    if rank < p+1:
-        return
-    d = p * np.diff(controls, axis=0)
-    t = np.arange(1, p)[:, None]/p
-    elevated = np.vstack((d[0], t*d[:-1] + (1-t)*d[1:], d[-1]))
-    net = x[0, 0] + controls[:, None] + elevated[:, None] * ((alpha + np.arange(2))/beta)[:, None]
-    yield "tangent_developable", S.Surface(net, p, 1)
-
-
 def _sections(s, u, v):
-    """Try u sections translated along v or scaled about a common axis."""
+    """Keep nonuniform translation speeds and fit swept circular sections."""
     x = s(u, v)
     # Project each pole column to the best common ruling direction.
     P = s.poles
@@ -97,8 +69,6 @@ def _sections(s, u, v):
     ruled = mid + ((P - mid) @ direction)[..., None] * direction
     w = None if s.weights is None else np.broadcast_to(s.weights[:, :1], P.shape[:2])
     yield "extrusion", S.Surface(ruled, s.udeg, s.vdeg, uknots=s.uknots, vknots=s.vknots, weights=w)
-
-    yield from _tangent_strip(s, u, v, x)
 
     # Circle in the mean section's least-squares plane. Use its angular
     # extent and orientation to build the rational arc once.
@@ -125,25 +95,13 @@ def _sections(s, u, v):
     centres = x.mean(0) - radius[:, None] * unit.mean(0)
     B = s._basis("v", v, 0)
     path = np.linalg.lstsq(B, centres, rcond=None)[0]
-    axis = frame[2]
-    base = path.mean(0)
-    height = (path - base) @ axis
-    line = base + height[:, None]*axis
-    slope, intercept = np.linalg.lstsq(np.c_[B @ height, np.ones(len(v))], radius, rcond=None)[0]
-    for name, spine, r in (("cylinder", line, radius.mean()), ("cone", line, slope*height + intercept),
-                           ("circular_sweep", path, radius.mean())):
-        if np.min(r) > 0:
-            net = spine + arc.poles[:, None] * np.asarray(r)[..., None]
-            yield name, S.Surface(net, 2, s.vdeg, uknots=arc.knots, vknots=s.vknots,
-                                  weights=np.broadcast_to(arc.weights[:, None], net.shape[:2]))
+    net = path + arc.poles[:, None] * radius.mean()
+    yield "circular_sweep", S.Surface(net, 2, s.vdeg, uknots=arc.knots, vknots=s.vknots,
+                                      weights=np.broadcast_to(arc.weights[:, None], net.shape[:2]))
 
 
 def _candidates(s, u, v):
-    x = s(u, v).reshape(-1, 3)
-    mean = x.mean(0)
-    normal = np.linalg.svd(x - mean, full_matrices=False)[2][-1]
-    delta = (s.poles - mean) @ normal
-    yield "plane", s.with_poles(s.poles - delta[..., None]*normal)
+    yield from primitivefit._candidates(s, s(u, v), u, v)
     yield from _sections(s, u, v)
     for kind, candidate in _sections(_swap(s), v, u):
         yield kind, _swap(candidate)
@@ -174,9 +132,7 @@ def _oriented(a, b, u, v):
 
     u, v = mids(u), mids(v)
 
-    def normals(s):
-        return np.cross(s.derivative(u, v, du=1), s.derivative(u, v, dv=1))
-    return np.all((normals(a) * normals(b)).sum(2) > 0)
+    return np.all((primitivefit._normal(a, u, v) * primitivefit._normal(b, u, v)).sum(2) > 0)
 
 
 def snap(surface, tolerance, neighbours=()):
@@ -204,7 +160,8 @@ def snap(surface, tolerance, neighbours=()):
     u, v = _sites(surface)
     source = surface(u, v)
     trials, fits = [], []
-    order = ("plane", "cylinder", "cone", "extrusion", "circular_sweep", "tangent_developable")
+    order = ("plane", "cylinder", "cone", "sphere", "torus", "extrusion", "generalizedCone",
+             "circular_sweep", "tangentDevelopable")
     for kind, candidate in _candidates(surface, u, v):
         distance = np.linalg.norm(candidate(u, v) - source, axis=2)
         row = dict(kind=kind, maxMm=float(distance.max()), rmsMm=float(np.sqrt(np.mean(distance**2))))
