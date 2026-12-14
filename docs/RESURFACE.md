@@ -518,29 +518,28 @@ body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a s
 ## Coarse layout on the fine surface: `--layout` (2026-12-13)
 
 Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
-(8 star points) on the dense cage's limit surface as one B-spline each (`subdlayout.lay_on`, wired as
-`_layout_brep`; `--no-layout` turns it off). It is kept when the faces sew into a valid solid whose
-source p99 is no worse than the limit surface's own plus the tolerance; else today's export runs and
-`patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less the limit surface's
-comb (`classa.check(form=MeshForm(...))`), so a face that stands for a whole car side is not failed for
-the body's own shoulders and arches.
+(8 star points) on the dense cage's limit surface S (`subdlayout.lay_on`, wired as `_layout_brep`;
+`--no-layout` turns it off). Each rectangle is one B-spline fitted to the SOURCE mesh's own points, carried
+into the rectangle's parameters through S's closest triangle, with knots halved where it misses most until
+it reads the points as well as S does (p99): the fewest poles that keep S's accuracy. It is kept when the
+faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
+runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
+(`classa.check(form=MeshForm(...))`).
 
-| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (limit surface) | Class-A fails | s |
-|---|---|---|---|---|---|
-| CarConcept body | 6, valid | 69k | 1.270 (1.328) | G1 4, wiggle 6/6, 8 creases | 202 |
-| Tripo truck body | 6, valid | 237k | 2.926 (2.934) | G1 1, wiggle 6/6, 11 creases | 298 |
-| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | wiggle 135 | 268 |
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 29k | 0.525 (1.328) | pass | wiggle 6/6, 12 creases, G1 0 | 192 |
+| Tripo truck body | 6, valid | 82k | 1.159 (2.934) | fail | wiggle 6/6, 12 creases, G1 0 | 335 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | fail | wiggle 135 | 303 |
 
-What limits it (measured on the car):
-- The nets are heavy. Knots halved where the worst 1% miss (car 138k -> 57k poles, same accuracy) is the
-  best rule found. Uniform nets converge at first order in the spacing (28 faces: 2.4k poles 5.5 mm p99 off
-  the fine surface, 4.9k poles 3.1 mm): crisp edges of the fine surface lie across the knot lines.
-  Splitting each rectangle at its own layout lines gives the same poles (28 faces, 61k), and a 10-100x
-  stronger smoothing term does not cut them either. Light nets need the crisp lines as face boundaries or
-  knot lines (creases), not more faces.
-- The wiggle count stays 6/6 with the form: the faces copy the limit surface's comb (bicubic span ripple
-  of the 1900-quad cage included) but read narrow crisp-edge peaks sharper than the form's 0.9 mm facets,
-  and those differences exceed the 1 degree turn.
+Poles against accuracy on the car (6 faces, same cages; input p99 / shape gate p99, mm): fitted to S, 57k
+poles 0.99 / 1.39 (138k with every sample held to the tolerance); fitted to the source, uniform 4.3k
+1.66 / 2.12, 11.7k 0.83 / 0.95, the rule above 27k 0.49 / 0.57, refined on 128k 0.28 / 0.25.
+
+What does not help (car): splitting each rectangle at its own layout lines (`piece=`: 28 faces, same poles);
+a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map (`align=`: 2 of the car's 40
+found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
+of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
 
 ## Exit codes of `loadpath resurface`
 
