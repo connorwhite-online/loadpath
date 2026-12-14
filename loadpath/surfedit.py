@@ -42,7 +42,13 @@ How a face is re-fitted (nothing here is a tuned number; each rule is a continui
   interior iso-lines, not along a side of the parameter rectangle, where rows of a rectangle side (the held outer
   sides, the old rows at the side) are the wrong edge. Where an edge to a face that stays is not a side of the
   rectangle, zero derivatives are asked of the edge. A face that cannot follow within what the class allows
-  (SHARE x 2, or MAX_POLES, or spans narrower than EDGE_STEP) makes the collar grow before anything is graded.
+  (SHARE x 2, or MAX_POLES, or spans narrower than EDGE_STEP) is still kept at its best fit: the seam grade below
+  decides (a row bounds one face, a seam is two faces together; measured on L017 at 5 mm, faces reading 1.1 to 1.8
+  of what is allowed alone held every seam from ring 2 on). Only a face more than the whole G0 limit off the field
+  makes the collar grow ungraded. Rings are not fitted when they cannot hold (`_span_needed`: a cubic's second
+  derivative misses by at most 3/8 h^2 max|f''''|, Hall and Meyer 1976; the field's f'''' is move W4 / width^4; the
+  span the refinement can make is EDGE_STEP), nor when they are NEAR of the part (the whole part is taken: the
+  cost per face is the same and the field widest).
   Seams inside the region are then graded by the repo's own `classa` edge check at its own limits; if any limit is
   crossed that the part did not cross before, the collar grows a ring (vertex adjacency) and the edit is tried
   again, up to the whole part, which is then said to be a full refit (`fullRefit`). Refinement is local (only
@@ -88,6 +94,7 @@ ROWS_G3 = 4                            # rows that also fix the third derivative
 SHARE = 0.3                            # share of what the class allows that a face's derivative may miss at a seam: under a half, as the two faces meeting add theirs, and a normal's turn adds to a curvature miss
 EDGE_STEP = 0.4                        # mm between the rows that hold an edge's derivatives (a knot span the refinement may reach)
 SINGULAR = 0.3                         # classa's collapsed-corner share: a side whose speed is under it has no tangent plane
+NEAR = 0.9                             # a collar of this share of the part's faces is taken as the whole part (the fit costs per face)
 ROWS = 3                               # pole rows that fix position, tangent plane and curvature at a side (jets to order 2)
 _STEP = (".step", ".stp")
 
@@ -765,7 +772,7 @@ def _fit_displacement(s, disp, frozen, tol, rounds=10, span=None, jets=None):
             if not did:
                 break
             if max(s2.poles.shape[:2]) > MAX_POLES:
-                return None
+                break
             s = s2
         if rnd > 0:
             U, V = _axes(s)
@@ -811,8 +818,8 @@ def _fit_displacement(s, disp, frozen, tol, rounds=10, span=None, jets=None):
         s2, did = _bisect(s, spans)
         if not did:                                          # nothing more can be asked of this face's spans
             return s.with_poles(s.poles + dP.reshape(s.poles.shape)), miss, s, jmiss
-        if max(s2.poles.shape[:2]) > MAX_POLES:
-            return None
+        if max(s2.poles.shape[:2]) > MAX_POLES:             # the cap: what this face can follow is what it is, the seams grade it
+            return s.with_poles(s.poles + dP.reshape(s.poles.shape)), miss, s, jmiss
         s = s2
     raise AssertionError
 
@@ -967,7 +974,7 @@ def _fit_all(order):
         if r is None:                                       # more than MAX_POLES poles an axis
             return False
         o, miss, b, jm = _unpack(r[0]), r[1], _unpack(r[2]), r[3]
-        if jm > 1.0:                                        # this face alone misses what the class allows at a seam: a wider collar
+        if miss > 2.0 * _JOB["tol"]:                        # a face off the field by more than the whole G0 limit cannot meet a neighbour that follows it: a wider collar
             return False
         out[i] = (o, miss, b, jm)
         return True
@@ -987,16 +994,10 @@ def _fit_all(order):
     return out
 
 
-def _phi(model, cur, E, poly, vec, rings, tol, level=0, sc=None):
-    """The faces of E and `rings` collars moved by the field vec * w(x): w the smoothstep of a smooth distance to the
-    handle, 1 on it and 0 at the nearest approach to an edge the region shares with a face that stays (see the module
-    docstring). Each face follows the field by least squares in its own basis, its values and, along every edge it
-    shares with another moved face, its first and second derivatives (`_jet_rows`), the rows at its outer sides held.
-    The smoothing length sigma is a quarter of the true distance to the nearest outer edge, and a face is refined
-    until its widest span is a quarter of sigma and then wherever it misses (`_fit_displacement`). Returns
-    ({face: Surface} of the faces that moved, the same faces refined and not moved (the control), region, reach,
-    plateau, worst value miss mm), or None when the handle lies on an outer edge, a face would need more than
-    MAX_POLES poles an axis to follow the field, or a face alone misses what the class allows at a seam."""
+def _extent(model, cur, E, poly, rings):
+    """The geometry of a collar of `rings` rings round E: (region, {face: Surface}, edge info, the handle's dense
+    points C, sigma, offset, reach R, plateau r0), or None when the handle lies on an outer edge. R and r0 are
+    what the field's width R - r0 is made of (see `_phi`); no face is fitted here, so it is cheap."""
     from scipy.spatial import cKDTree
     region = _grow(model, E, rings)
     surfs = {i: cur.get(i) or model.surface(i) for i in region}
@@ -1022,7 +1023,23 @@ def _phi(model, cur, E, poly, vec, rings, tol, level=0, sc=None):
     R = float(_soft_distance(edge, C, sigma).min()) - offset if edge is not None else R0 + sigma
     if R <= r0:
         return None
+    return region, surfs, info, C, sigma, offset, R, r0
 
+
+def _phi(model, cur, E, poly, vec, rings, tol, level=0, sc=None, ext=None):
+    """The faces of E and `rings` collars moved by the field vec * w(x): w the smoothstep of a smooth distance to the
+    handle, 1 on it and 0 at the nearest approach to an edge the region shares with a face that stays (see the module
+    docstring). Each face follows the field by least squares in its own basis, its values and, along every edge it
+    shares with another moved face, its first and second derivatives (`_jet_rows`), the rows at its outer sides held.
+    The smoothing length sigma is a quarter of the true distance to the nearest outer edge, and a face is refined
+    until its widest span is a quarter of sigma and then wherever it misses (`_fit_displacement`). Returns
+    ({face: Surface} of the faces that moved, the same faces refined and not moved (the control), region, reach,
+    plateau, worst value miss mm), or None when the handle lies on an outer edge, a face would need more than
+    MAX_POLES poles an axis to follow the field, or a face alone misses what the class allows at a seam."""
+    ext = ext or _extent(model, cur, E, poly, rings)
+    if ext is None:
+        return None
+    region, surfs, info, C, sigma, offset, R, r0 = ext
     fld = _Field(C, sigma, offset, R, r0)
     field = fld.value
 
@@ -1429,11 +1446,18 @@ def _collar(model, cur, E, poly, vec, th, tol, h):
     in. Returns (held, surfaces, controls, region, rings, whole part, reach, fit miss, worst reading / limit)."""
     rings, full, held, got, ratio = 1, False, False, None, 1.0
     last = None
+    sc = _scales(th)
     for rings in range(1, model.n + 1):
         region = _grow(model, E, rings)
         full = region >= {i for i in range(model.n) if model.spline[i]}
+        spl = {i for i in range(model.n) if model.spline[i]}
+        if not full and len(region & spl) >= NEAR * len(spl):
+            continue                    # a ring that is nearly the whole part costs what the whole part does, and its field is the narrower
+        ext = _extent(model, cur, E, poly, rings)
+        if ext is not None and not full and _span_needed(ext[6] - ext[7], float(np.linalg.norm(vec)), sc) < EDGE_STEP / 2.0:
+            continue                    # a field this narrow needs spans the refinement cannot reach: no fit is tried
         for level in range(LEVELS):
-            got = _phi(model, cur, E, vec=vec, poly=poly, rings=rings, tol=tol / 2.0, level=level, sc=_scales(th))
+            got = _phi(model, cur, E, vec=vec, poly=poly, rings=rings, tol=tol / 2.0, level=level, sc=sc, ext=ext)
             if got is None:
                 break
             surfs, base, region, R, r0, miss = got
@@ -1451,6 +1475,17 @@ def _collar(model, cur, E, poly, vec, th, tol, h):
     if last is None:                    # no collar of faces follows this move within MAX_POLES: nothing moves, and the move is cut
         return (False, {}, {}, set(E), rings, full, 0.0, 0.0, 1.0)
     return last
+
+
+_W4 = 622.5327                         # max |w''''| of `_smooth` on [0, 1] (the polynomial's, exact)
+
+
+def _span_needed(width, move, sc):
+    """The knot span a cubic must have to follow a field of the given width and amplitude to a curvature the class
+    allows: a cubic spline's second derivative misses a function's by at most 3/8 h^2 max|f''''| (Hall and Meyer
+    1976), the field's f'''' is move * W4 / width^4, and the curvature two faces may differ by is sc["curv"].
+    Optimistic (the soft distance's own bends only add to f''''), so a collar it rules out is hopeless."""
+    return float(width * width * np.sqrt(8.0 * sc["curv"] / (3.0 * max(move, 1e-12) * _W4)))
 
 
 def _ratio(control, after, th, factor):

@@ -427,14 +427,22 @@ freeform document's `edit` list.
 moves a line, pulls a crown or changes a section radius and refits only the faces that share the handle plus a G2
 collar, keeping every other face bit-identical. The result carries handles changed, faces refit/untouched, seconds,
 classa before/after (with p99 over edge rows) and the seam G2 residual, and says `fullRefit` when the collar had to
-be the whole part. Measured on the concept car (126 faces, full resurface about 73 s on 4 cores): a crown pull of 1 mm refits one
-face in 1.9 s. Line moves on the 126-face car are applied whole with G0, G1 and kink failures at 0: L011 and L001
-at 0.5, 1, 2 and 5 mm in 17 to 38 s, L017 at 1 mm in 20 s. Two limits remain. L017 at 5 mm and the whole-part line
-L010 (about 1 m, every face is a collar face) at 5 mm are applied as 2.5 mm, reported `partial`, and L010 takes
-longer than a resurface (139 s). Face-level wiggle counts are not part of the held check and stay within 2 of the
-untouched part (20 to 22 against 22).
+be the whole part. Measured on the concept car (126 faces, full resurface about 73 s on 4 cores): a crown pull of 1 mm
+refits one face in 1.9 s. Line moves of 5 and 8 mm on L001, L010 (the whole-part line, about 1 m), L011 and L017 are
+applied whole, with G0, G1 and kink failures at 0 and no `partial`:
 
-Why large moves used to fail. Two causes, both fixed in `surfedit.py`.
+| line | move | rings | faces refit | edit seconds | p99 kink (limit 1) | p99 G1 deg (limit 0.1) | wiggle faces (as delivered 22) |
+|---|---|---|---|---|---|---|---|
+| L001 | 5 / 8 mm | 3 / 3 | 57 / 57 | 14 / 18 | 0.21 / 0.33 | 0.0004 / 0.0006 | 23 / 24 |
+| L010 | 5 / 8 mm | 3 / 3 (whole part) | 126 / 126 | 34 / 38 | 0.14 / 0.20 | 0.0005 / 0.0006 | 21 / 21 |
+| L011 | 5 / 8 mm | 3 / 4 | 59 / 73 | 27 / 28 | 0.17 / 0.20 | 0.0003 / 0.0025 | 21 / 22 |
+| L017 | 5 / 8 mm | 2 / 3 | 31 / 54 | 32 / 63 | 0.24 / 0.21 | 0.0009 / 0.0003 | 25 / 20 |
+
+(Seconds are edit to written file on a shared 4-core machine at load 5 to 10, so they carry about a factor two of noise;
+L010 at 5 mm was 139 s and L017 at 5 mm stopped at 2.5 mm before.) Face-level wiggle counts are not part of the held
+check; they stay within 3 of the untouched part (20 to 25 against 22).
+
+Why large moves used to fail. Three causes, all fixed in `surfedit.py`.
 
 - Each collar face was fitted to field values alone, so two faces that miss the field by e differ in curvature
   across their seam by about e/h^2 (h is the knot span), as large as the kink limit and linear in the move. The fit
@@ -445,6 +453,20 @@ Why large moves used to fail. Two causes, both fixed in `surfedit.py`.
   runs along an interior iso-line, not a side. Edges were assigned to sides by 3D distance, which froze the wrong
   pole rows and left the notch edges unconstrained. Edges are now classified from their curve in the face's own
   parameters, and a notch edge gets the same seam rows as a side.
+- A face whose own derivative rows missed more than what the class allows (or that hit MAX_POLES) made the collar
+  fail before any seam was graded, at every ring, so a 5 mm move on L017 was halved to 2.5 mm. Measured: at ring 1
+  (field width 20 mm, spans down to 0.8 mm) faces missed what the class allows by 10 to 49 times, and at ring 3 one
+  still read 1.8 times alone, yet the seam grade passes from ring 2 on: a row is a bound on one face, the seam is what
+  two faces do together. A face now returns its best fit (at the pole cap too) and the seam grade decides; only a
+  face off the field by more than the whole G0
+  limit still stops a ring early. The cost was the failing rings (a ring of 88 faces took 96 s on L010 at 5 mm),
+  so a ring is no longer fitted when `_span_needed` says it cannot hold: a cubic spline misses a second derivative
+  by at most 3/8 h^2 max|f''''| (Hall and Meyer 1976), the field's f'''' is the move times 622.5 over the width to the
+  4th, and the seam may differ by the stripe-kink curvature, so the span needed is
+  width^2 sqrt(8 curv / (3 move 622.5)); under half the finest span the refinement makes (EDGE_STEP) the ring is
+  skipped (5 mm on a field 20 mm wide asks 0.04 mm). It is optimistic, so it only drops rings that cannot hold: L017 at
+  5 mm 52 s to 32 s, L010 at 5 mm 139 s to 34 s. A ring of 90 % or more of the faces (`NEAR`) goes to the whole part,
+  which costs about the same per face and has the widest field.
 
 Assumed: the seam rows use the class limits (`classa` kink 1 deg, G1 0.1 deg, half the G0 limit) as the allowed
 residual. Per-face fits run in forked workers when the process has no other threads.

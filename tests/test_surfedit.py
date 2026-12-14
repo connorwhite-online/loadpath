@@ -152,6 +152,70 @@ def test_big_line_move_is_applied_whole():
         assert r["classa"]["after"]["fail"]["G0"] == 0 and r["classa"]["after"]["fail"]["kink"] == 0
 
 
+def test_span_needed_follows_the_hall_meyer_bound():
+    """`_W4` is the smoothstep polynomial's own max fourth derivative, and the span a cubic needs grows with the
+    square of the field's width and falls with the root of the move (a cubic's second derivative misses by at
+    most 3/8 h^2 max|f4|)."""
+    from numpy.polynomial import Polynomial as P
+    w = P([0, 0, 0, 0, 0, 126, -420, 540, -315, 70])
+    x = np.linspace(0, 1, 200001)
+    assert abs(float(np.abs(w.deriv(4)(x)).max()) - SE._W4) < 1e-3
+    assert np.allclose(w(x), SE._smooth(x))
+    sc = {"curv": 1.4e-5}
+    h = SE._span_needed(50.0, 5.0, sc)
+    assert abs(SE._span_needed(100.0, 5.0, sc) / h - 4.0) < 1e-9
+    assert abs(SE._span_needed(50.0, 20.0, sc) / h - 0.5) < 1e-9
+    assert abs(h - 50.0 ** 2 * np.sqrt(8 * 1.4e-5 / (3 * 5.0 * SE._W4))) < 1e-12
+
+
+def test_collar_skips_rings_no_span_can_follow_and_nearly_whole_ones():
+    """A ring whose field is narrower than the refinement can follow is not fitted, and a ring that is nearly the
+    whole part is taken as the whole part: only rings that can hold are fitted."""
+    from loadpath import classa
+    from loadpath.step import read_step
+    with tempfile.TemporaryDirectory() as d:
+        path = _fixture(d)
+        shape = read_step(path)
+        model = SE._Model(shape)
+        ids = SE._face_ids(model, json.load(open(SE.handles_path(path))))
+        _, E, poly, _ = SE._resolve(model, ids, None, "L000")
+        th = dict(classa.thresholds("A", classa.part_size(shape)), size=classa.part_size(shape))
+        seen, orig = [], SE._phi
+
+        def spy(*a, **k):
+            seen.append(k["rings"])
+            return orig(*a, **k)
+        SE._phi = spy
+        try:
+            SE._collar(model, {}, E, poly, np.array([0, 0, 6.0]), th, th["G0"], "L000")
+        finally:
+            SE._phi = orig
+        sc = SE._scales(th)
+        spl = {i for i in range(model.n) if model.spline[i]}
+        assert seen
+        for r in seen:
+            reg = SE._grow(model, E, r)
+            ext = SE._extent(model, {}, E, poly, r)
+            assert reg >= spl or (len(reg) < SE.NEAR * len(spl)
+                                  and SE._span_needed(ext[6] - ext[7], 6.0, sc) >= SE.EDGE_STEP / 2.0)
+
+
+def test_a_face_at_the_pole_cap_returns_its_best_fit():
+    """A face that would need more poles than MAX_POLES to follow the field returns what it can follow (the seams
+    are graded afterwards), not None: whether the collar holds is the grader's decision."""
+    from loadpath.step import read_step
+    with tempfile.TemporaryDirectory() as d:
+        model = SE._Model(read_step(_fixture(d)))
+        s = model.surface(4)
+        old, SE.MAX_POLES = SE.MAX_POLES, 10
+        try:
+            got = SE._fit_displacement(s, lambda x: np.stack([0 * x[:, 0], 0 * x[:, 0],
+                                                              np.exp(-((x[:, 0] - 60) / 2.0) ** 2)], 1), [], 1e-6, span=1.0)
+        finally:
+            SE.MAX_POLES = old
+        assert got is not None and got[1] > 1e-6
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
