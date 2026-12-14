@@ -137,6 +137,27 @@ def test_cli_writes_open_shells_continuous_across_the_gaps():
         assert BRepCheck_Analyzer(shape).IsValid()
 
 
+def test_a_ground_and_a_backdrop_are_the_scene_not_the_car():
+    """A real car's export carried its ground as one sheet: seen from above all over, it was the largest panel (11 m2;
+    skin share 0.90 on another car). A sheet with the rest on one side of its plane that reaches past their bounds is
+    the scene, a ground sunk 2 mm into the tyres included; none of the car's own pieces is."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    car = [pn.Piece(n, np.asarray(V, float), np.asarray(F, np.int64)) for n, (V, F, _) in pc.pieces(PITCH).items()]
+    for p in car:
+        p.closed = bool(p.mesh().is_watertight)
+    lo, hi = np.vstack([p.V for p in car]).min(0), np.vstack([p.V for p in car]).max(0)
+    quad = np.array([[0, 1, 2], [0, 2, 3]], np.int64)
+    ground = pn.Piece("ground", np.array([[lo[0] - 900, lo[1] - 900, lo[2] + 2], [hi[0] + 900, lo[1] - 900, lo[2] + 2],
+                                          [hi[0] + 900, hi[1] + 900, lo[2] + 2], [lo[0] - 900, hi[1] + 900, lo[2] + 2]]), quad)
+    back = pn.Piece("backdrop", np.array([[lo[0] - 500, hi[1] + 300, lo[2]], [hi[0] + 500, hi[1] + 300, lo[2]],
+                                          [hi[0] + 500, hi[1] + 300, hi[2] + 500], [lo[0] - 500, hi[1] + 300, hi[2] + 500]]), quad)
+    assert pn.scenery(car) == {}
+    found = pn.scenery(car + [ground, back])
+    assert sorted((car + [ground, back])[i].name for i in found) == ["backdrop", "ground"], found
+
+
 def test_the_old_split_joined_the_vent_into_one_piece_lscm_cannot_chart():
     """The crash on a real car, reproduced: joined through shared vertices the vent is one piece with edges on
     three faces, and LSCM fails on it; joined through edges it is three sheets, one of them not a sheet."""
@@ -631,6 +652,20 @@ def test_a_face_that_does_not_mesh_is_given_up_and_the_rest_are_meshed():
     assert time.time() - t < 30.0
 
 
+def test_a_face_given_up_by_the_mesher_says_what_surface_it_was_given():
+    """A real car's panel was given up as "meshing it took over 60 s" and nothing more; the mesher's time follows the
+    surface's knots and the chord, so the reason says them."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    p = _lip(np.random.default_rng(0).normal(0.0, 1.0, (27 * 17, 3)))
+    _, _, _, info = pn._alone_span(p, 0.01)
+    why = pn._mesh_why("meshing it took over 60 s", info, 0.01)
+    assert why.startswith("meshing it took over 60 s (its surface: ") and "chord 0.01 mm" in why, why
+    assert f"{info['poles'][0]} by {info['poles'][1]} poles" in why and f"finest interval {info['finest']} mm" in why
+    assert pn._mesh_why("x", {}, 0.2) == "x (chord 0.2 mm, the gate's tolerance)"
+
+
 def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out():
     import numpy as np
 
@@ -799,6 +834,118 @@ def test_a_fit_that_cannot_hold_its_caps_says_so():
     _, info = pn._fit(U, X, np.ones(len(U), bool), 0.1, (U.min(0) - 10.0, U.max(0) + 10.0), 20.0, 20.0,
                       cap=np.where(rim, 0.1, np.inf))
     assert info["capMiss"] > 0.1 and "past their cap" in info["why"] and "finest span, 20.000" in info["why"], info
+
+
+def _lip(noise=None):
+    """An 800 x 600 mm sheet, crowned (R 2000), whose last 25 mm across one long edge turns under through 90 deg; its
+    vertices 30 mm along and 60 mm across (5 across the lip), `noise` added (27 * 17, 3): the piece, charted."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    Rl = 25.0 / (np.pi / 2)
+    S, T = np.arange(0.0, 801.0, 30.0), np.r_[np.arange(0.0, 541.0, 60.0), 560.0, np.arange(575.0, 601.0, 5.0)]
+    s, t = np.meshgrid(S, T, indexing="ij")
+    phi = np.clip(t - 575.0, 0, None) / Rl
+    V = np.column_stack([s.ravel(), np.where(t > 575.0, 575.0 + Rl * np.sin(phi), t).ravel(),
+                         (-(s - 400.0) ** 2 / 4000.0 - np.where(t > 575.0, Rl * (1 - np.cos(phi)), 0.0)).ravel()])
+    if noise is not None:
+        V = V + noise
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    p = pn.Piece("lip", V, F, kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    return p
+
+
+def test_a_lip_turned_under_is_held_by_knots_where_it_bends():
+    """The lip (`_lip`): its uniform span stops at the floor its vertices set, 58 mm, where the lip's edge misses its
+    cap; knots halved where it misses, on the axis it bends along there, hold it."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    tol = 0.05
+    p = _lip()
+    _, _, fit, info = pn._alone_span(p, tol)
+    miss = _edge_miss(p, fit, p.extra["uv"], pn.shut_lines([p], seam=tol)[0][0])
+    assert sum(info.get("knots", [0])) > 0 and info.get("finest", info["span"]) < info["span"] / 2 and info["capMiss"] == 0 and "why" not in info, info
+    assert np.percentile(miss, 99) <= shape_limit() * tol, np.percentile(miss, 99)
+
+
+def test_knots_added_where_caps_miss_leave_the_fairness_where_it_was():
+    """The lip turned under (above) with 1 mm of noise against a 0.01 mm tolerance: its caps are out of reach, knots
+    are added to the floor its vertices set and the fairness stays at its floor. Read again over the refined knots,
+    the energy's scale fell with its trace and the surface ran 450-520 mm off a sheet 56 mm deep (a real car's
+    panel, 20 m); kept, it lies within the sheet's depth over its chart."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    p = _lip(np.random.default_rng(0).normal(0.0, 1.0, (27 * 17, 3)))
+    _, _, fit, info = pn._alone_span(p, 0.01)
+    uv = p.extra["uv"]
+    lo, hi = uv.min(0), uv.max(0)
+    G = np.stack(np.meshgrid(np.linspace(lo[0], hi[0], 120), np.linspace(lo[1], hi[1], 120), indexing="ij"), -1)
+    z = fit.eval(fit.t(G.reshape(-1, 2)))[:, 2]
+    depth = float(np.ptp(p.V[:, 2]))
+    assert sum(info.get("knots", [0])) > 0 and "why" in info, info
+    assert z.max() - p.V[:, 2].max() < depth and p.V[:, 2].min() - z.min() < depth, (z.min(), z.max(), depth)
+
+
+def test_a_hole_whose_edge_touches_itself_is_one_loop_round_it():
+    """A 250 x 300 mm opening cut from a 30 x 60 mm grid by its triangles' centres leaves two triangles' corners on
+    its edge (four boundary edges at a vertex): each loop steps along the mesh's own boundary edges, every one of them
+    once, where igl's walk closed the opening's loop 361 mm across it."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    S, T = np.arange(0.0, 801.0, 30.0), np.arange(0.0, 601.0, 60.0)
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    P = np.stack(np.meshgrid(S, T, indexing="ij"), -1).reshape(-1, 2)
+    c = P[F].mean(1)
+    F = F[~((c[:, 0] > 100.0) & (c[:, 0] < 350.0) & (c[:, 1] > 150.0) & (c[:, 1] < 450.0))]
+    E, n = np.unique(np.sort(np.vstack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]), axis=1), axis=0, return_counts=True)
+    rim = {tuple(e) for e in E[n == 1].tolist()}
+    assert (np.bincount(E[n == 1].ravel()) == 4).sum() == 2
+    steps = [tuple(sorted((int(u), int(w)))) for L in pn._boundary_loops(F) for u, w in zip(L, np.roll(L, -1))]
+    assert len(steps) == len(rim) and set(steps) == rim
+
+
+def test_a_refined_fit_holds_its_edge_where_its_knots_are_finer_than_its_rows():
+    """A 2.4 x 1.4 m sheet with an L outline and an opening, 90 mm along and 120 across inside, whose last 12 mm turn
+    under at 2 mm rows, with 0.3 mm of noise against 0.03: knots halved for the turn run across the whole sheet, and its side edge, 40 mm between
+    vertices there, held no row in its 7-15 mm intervals (13.9 mm off). With rows in each refined cell, the edge
+    lies within its vertices' own noise and its cap."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    from loadpath.resurface import shape_limit
+    tol, Rl = 0.03, 12.0 / (np.pi / 2)
+    S, T = np.arange(0.0, 2401.0, 90.0), np.r_[np.arange(0.0, 1321.0, 120.0), 1360.0, 1388.0, np.arange(1390.0, 1401.0, 2.0)]
+    s, t = np.meshgrid(S, T, indexing="ij")
+    phi = np.clip(t - 1388.0, 0, None) / Rl
+    noise = np.random.default_rng(0).normal(0.0, 0.3, (s.size, 3))
+    V = np.column_stack([s.ravel(), np.where(t > 1388.0, 1388.0 + Rl * np.sin(phi), t).ravel(),
+                         (-(s - 1200.0) ** 2 / 16000.0 - (t - 700.0) ** 2 / 5000.0
+                          - np.where(t > 1388.0, Rl * (1 - np.cos(phi)), 0.0)).ravel()]) + noise
+    m = len(T)
+    a = (np.arange(len(S) - 1)[:, None] * m + np.arange(m - 1)[None, :]).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    c = np.column_stack([s.ravel(), t.ravel()])[F].mean(1)            # an L outline and an opening
+    F = F[~(((c[:, 0] > 1700.0) & (c[:, 1] < 500.0)) | ((c[:, 0] > 300.0) & (c[:, 0] < 1200.0) & (c[:, 1] > 250.0)
+                                                        & (c[:, 1] < 900.0)))]
+    used = np.unique(F)
+    V, noise, F = V[used], noise[used], np.searchsorted(used, F)
+    p = pn.Piece("side", V, F, kind="panel")
+    p.area = float(p.mesh().area)
+    p.extra["uv"], _ = pn.chart_or_why(p)
+    _, _, fit, info = pn._alone_span(p, tol)
+    miss = _edge_miss(p, fit, p.extra["uv"], pn.shut_lines([p], seam=tol)[0][0])
+    assert sum(info.get("knots", [0])) > 0, info
+    assert miss.max() <= np.linalg.norm(noise, axis=1).max() + shape_limit() * tol, (miss.max(), info)
 
 
 def test_a_lifted_point_lies_on_its_circle_to_its_own_estimate():
