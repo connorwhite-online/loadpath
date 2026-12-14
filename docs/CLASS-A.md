@@ -1295,3 +1295,32 @@ Against fairfit, median direction and spacing energy fell 17.9% and
 the median score fell 3.2%, but the direction component rose on five and
 the worst light angle got worse on four. All 18 faces graded A+ individually
 at grid 65. The default remains the two-light fit.
+
+## Replace a crowned cap on a solid
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/primitive_panels.py --out remote-cap
+```
+
+`primitivecap.snap_planar_cap` takes a seed face and XYZ samples of the
+intended plane on a single-shell STEP solid. It replaces a connected
+disk of shallow B-spline faces with one trimmed analytic plane. Each rim
+edge must be a whole side of a separate smooth shoulder. It rejects design
+creases, checks the cap control hull against the plane and bounds shoulder
+pole moves. Project three rows for G2, fair the fourth with a common
+correction around the rim and retain the far three rows. Check sampled
+normals, adjacency, closure, all edited joins and the shoulder curvature
+combs after export before accepting the edit.
+
+On the typical generated remote (seed 0, 0.5 mm pitch), 17 faces became
+one plane and all four shoulders stayed within 0.326 mm of the originals.
+The solid went from 46 to 30 faces with no open edges. The worst G2 error
+at the new rim was 7.1 × 10⁻¹³/mm or less. Shoulder curvature variation
+fell 12–24% at grid 73. Sampling and editing added 2.35 s to a 31.23 s
+reconstruction in one run.
+
+On 3,072 separate cell centres covering 120 × 34 mm, clean signed-distance
+RMS fell from 0.02972 to 0.02081 mm. Whole-part two-way RMS fell from
+0.1652 to 0.1633 mm. Vertical p99 against the noisy scan rose from 0.998
+to 1.017 mm. Twelve faces still failed the curvature-turn check, so the
+whole solid remains below Class A.
