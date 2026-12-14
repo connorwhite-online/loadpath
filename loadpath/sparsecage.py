@@ -1932,13 +1932,6 @@ def _layout_rank(cage, topology, error):
     return subd._genus(cage.n, cage.Q, euler) != topology, error
 
 
-_DRAW = None        # the draw a forked worker runs (set only while _quad_route's pool is open)
-
-
-def _draw(seed):
-    return _DRAW(seed)
-
-
 def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=None, draws=None):
     """A subd.quad_cage laid coarse, star points cancelled, then grown by
     whichever of a split (every quad in four) and a fresh lay of as many
@@ -1980,14 +1973,17 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     one cage at any density tried the plain cage is laid instead
     (report["mirrored"] False)."""
     import os
-    import sys
-    from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
+    from .pools import pool as threads
     from .subdcoarse import simplify
 
     cap = QUADS_DENSE if max_quads is None else max_quads
     k_draws = max(1, int(DRAWS if draws is None else draws))
     workers = max(1, min(k_draws, os.cpu_count() or 1))
+    try:
+        workers = max(1, min(workers, int(os.getenv("LOADPATH_THREADS", workers))))
+    except ValueError:
+        pass
     plane = next((s for s in (symmetry or []) if _get(s, "kind") == "mirror"), None)
     pp = pn = None
     if plane is not None:
@@ -2061,27 +2057,17 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             c0, e0 = fit(c0, m0, level)
             c0.error = e0
             return c0, m0
-        if k_draws == 1:
-            got = [one(0)]
+        if workers == 1:
+            got = [one(seed) for seed in range(k_draws)]
         else:
-            # Processes forked where fork is the platform's way (Linux: four
-            # draws of the car's 2000-quad lay in 9.8 s, threads 15.7, one
-            # 6.1; the star cancelling is pure Python and holds the GIL),
-            # threads elsewhere (macOS forks unsafely after its frameworks
-            # start threads)
-            global _DRAW
-            if sys.platform.startswith("linux"):
-                import multiprocessing as mp
-
-                _DRAW = one
-                try:
-                    with ProcessPoolExecutor(workers, mp_context=mp.get_context("fork")) as ex:
-                        got = list(ex.map(_draw, range(k_draws)))
-                finally:
-                    _DRAW = None
-            else:
-                with ThreadPoolExecutor(workers) as ex:
-                    got = list(ex.map(one, range(k_draws)))
+            # A fit can follow a parallel mesh check in the same process.
+            # GNU OpenMP aborts on fork after it has started a thread team.
+            # Use the thread-safe Instant Meshes wrapper on all platforms,
+            # preserving seed order and keeping this draw local to its job.
+            # pools.pool runs them one at a time under numba's workqueue
+            # layer, which aborts on two draws in parallel kernels at once.
+            with threads(workers) as ex:
+                got = list(ex.map(one, range(k_draws)))
         ok = [g for g in got if not isinstance(g, Exception)]
         if not ok:
             raise got[0]

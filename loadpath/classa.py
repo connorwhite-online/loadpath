@@ -115,7 +115,10 @@ On B-spline faces we also probe knot spans missed by the uniform samples,
 checked on a localized tangent break with linear and nonlinear pcurves
 through a STEP round trip.
 A narrow diagonal trim checks that a grid of isolated points cannot be
-graded as a smooth set of sections.
+graded as a smooth set of sections. Open comb grids are checked against
+the same rows with a trimmed end, including turns at the angular limit.
+Candidate panel grid masks are checked against pointwise classification
+on notched and perforated sheets.
 """
 from __future__ import annotations
 
@@ -161,7 +164,6 @@ class _BSplineFace:
     per derivative."""
 
     def __init__(self, surf, bounds=None):
-        from scipy.interpolate import BSpline
         self.bounds = bounds
         self.wrap = None
         if surf.IsUPeriodic() or surf.IsVPeriodic():
@@ -178,22 +180,38 @@ class _BSplineFace:
             for j in range(nv):
                 p = surf.Pole(i + 1, j + 1)
                 P[i, j] = (p.X(), p.Y(), p.Z())
+        w = None
+        if surf.IsURational() or surf.IsVRational():
+            w = np.empty((nu, nv))
+            for i in range(nu):
+                for j in range(nv):
+                    w[i, j] = surf.Weight(i + 1, j + 1)
+        self.tu, self.tv = _arr(surf.UKnotSequence()), _arr(surf.VKnotSequence())
+        self._set_net(P, w)
+
+    @classmethod
+    def from_surface(cls, surface):
+        """Read a surfacing.Surface directly, including without an OCCT copy."""
+        obj = cls.__new__(cls)
+        obj.bounds = obj.wrap = None
+        obj.p, obj.q = surface.udeg, surface.vdeg
+        obj.tu, obj.tv = surface.uknots, surface.vknots
+        if surface.uperiodic or surface.vperiodic:
+            obj.wrap = tuple((0., 1.) if flag else None for flag in (surface.uperiodic, surface.vperiodic))
+        obj._set_net(*surface._expanded_net())
+        return obj
+
+    def _set_net(self, P, w):
+        from scipy.interpolate import BSpline
+        nu, nv = P.shape[:2]
         # Differentiate in a local frame. A world offset times roundoff in
         # the basis derivatives can dominate the comb on an almost flat seam.
         # For rational patches translate before weighting and restore the
         # origin only after the entire quotient recurrence.
         self.origin = P[0, 0].copy()
-        P -= self.origin
-        self.rational = bool(surf.IsURational() or surf.IsVRational())
-        if self.rational:
-            w = np.empty((nu, nv))
-            for i in range(nu):
-                for j in range(nv):
-                    w[i, j] = surf.Weight(i + 1, j + 1)
-            self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1)
-        else:
-            self.A = P
-        self.tu, self.tv = _arr(surf.UKnotSequence()), _arr(surf.VKnotSequence())
+        P = P - self.origin
+        self.rational = w is not None
+        self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1) if self.rational else P
         self.umin, self.umax = self.tu[self.p], self.tu[nu]
         self.vmin, self.vmax = self.tv[self.q], self.tv[nv]
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
@@ -288,11 +306,51 @@ class _AdaptorFace:
         return out
 
 
+class _ElementaryFace:
+    """Evaluate a native plane or cylinder in its actual STEP frame.
+
+    Both have constant iso-curve curvatures. Do not infer these types
+    from samples: the comb of an almost planar spline can still ripple.
+    """
+
+    def __init__(self, surface, radius):
+        p = surface.Position()
+        self.origin = np.array(p.Location().Coord())
+        self.x, self.y, self.z = (np.array(d.Coord())
+                                for d in (p.XDirection(), p.YDirection(), p.Direction()))
+        self.radius = radius
+
+    def derivs(self, uv, *, order=3):
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        u, v = np.asarray(uv, float).T[:, :, None]
+        out = {key: np.zeros((len(u), 3)) for key in _DERIV if sum(key) <= order}
+        if self.radius is None:
+            out[0, 0] = self.origin + u*self.x + v*self.y
+            if order:
+                out[1, 0][:], out[0, 1][:] = self.x, self.y
+        else:
+            c, s = self.radius*np.cos(u), self.radius*np.sin(u)
+            radial = c*self.x + s*self.y
+            out[0, 0] = self.origin + radial + v*self.z
+            if order:
+                out[1, 0], out[0, 1][:] = c*self.y - s*self.x, self.z
+            if order >= 2:
+                out[2, 0] = -radial
+            if order >= 3:
+                out[3, 0] = -out[1, 0]
+        return out
+
+
 def _face_eval(face):
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
-    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Geom import Geom_BSplineSurface, Geom_Plane, Geom_CylindricalSurface
     s = BRep_Tool.Surface_s(face)
+    if isinstance(s, Geom_Plane):
+        return _ElementaryFace(s, None)
+    if isinstance(s, Geom_CylindricalSurface):
+        return _ElementaryFace(s, s.Radius())
     if isinstance(s, Geom_BSplineSurface):
         return _BSplineFace(s, BRepTools.UVBounds_s(face))
     return _AdaptorFace(face)
@@ -442,11 +500,17 @@ def _topology(shape, *, rims=None, seams=False):
     edges, openEdges = [], 0
     for i in range(1, m.Extent() + 1):
         e = TopoDS.Edge(m.FindKey(i))
-        ids = []
-        for f in m.FindFromIndex(i):
-            k = fm.FindIndex(f)
-            if k not in ids:
-                ids.append(k)
+        # OCC's Python list iterator is costly even for the usual
+        # two ancestors. Preserve their order and deduplicate seams;
+        # retain a full walk for repeated and non-manifold uses.
+        uses = m.FindFromIndex(i)
+        if uses.Size() == 2:
+            a, b = fm.FindIndex(uses.First()), fm.FindIndex(uses.Last())
+            ids = [a] if a == b else [a, b]
+        elif uses.Size() == 1:
+            ids = [fm.FindIndex(uses.First())]
+        else:
+            ids = list(dict.fromkeys(fm.FindIndex(f) for f in uses))
         if len(ids) == 1:
             # A closed face can meet itself with only positional
             # continuity. Keep this edge out of the free rims and the
@@ -588,9 +652,13 @@ def _derivs_for(S, ev, side):
     N = len(S["fid"])
     out = {k: np.zeros((N, 3)) for k in _DERIV}
     ids = S["fid"][:, side]
-    for k in np.unique(ids):
-        rows = np.nonzero(ids == k)[0]
-        evaluator = ev[int(k)]
+    # One stable grouping per side instead of searching every sample
+    # again for every face. Keep edge and span probes in input order.
+    order = np.argsort(ids, kind="stable")
+    for rows in np.split(order, np.flatnonzero(np.diff(ids[order])) + 1):
+        if not len(rows):
+            continue
+        evaluator = ev[int(ids[rows[0]])]
         uv = S["UV"][side][rows]
         D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
              else evaluator.derivs(uv))
@@ -892,7 +960,7 @@ def face_metrics(shape, grid=12, size=None, info=None):
     return _comb_metrics(shape, grid, faces, size)
 
 
-def _comb_metrics(shape, grid, faces, size=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -913,7 +981,23 @@ def _comb_metrics(shape, grid, faces, size=None):
         u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
         us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
         uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
-        inside = np.ones(g * g, bool) if _uv_rectangle(f, u0, u1, v0, v1) else _inside(f, uv)
+        if _uv_rectangle(f, u0, u1, v0, v1):
+            inside = np.ones(g * g, bool)
+        elif checks_only and panel_loops is not None and len(faces) == 1:
+            inside = _panel_inside(f, uv, us, vs, panel_loops)
+        elif isinstance(e, _BSplineFace) and e.wrap is None:
+            inside = _spline_inside(f, uv, us, vs)
+        else:
+            inside = _inside(f, uv)
+        if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
+            # A planar rim can be thinner than the pitch of the full
+            # bounding-box grid. Its curvature is constant everywhere,
+            # but still require real, in-trim stretches in both directions.
+            mask = inside.reshape(g, g)
+            if not all((m[:-2] & m[1:-1] & m[2:]).any() for m in (mask, mask.T)):
+                local = _plane_grid(f, e, us, vs)
+                if local is not None:
+                    us, vs, uv, inside = local
         if inside.sum() < 3:
             continue
         # Screening counts curvature turns. Only a dimensional report needs
@@ -961,29 +1045,18 @@ def _comb_metrics(shape, grid, faces, size=None):
                 if r_ > rate:
                     rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
                 cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
-            seg = SP * h
-            for r in range(g):
-                for idx, loop in _stretches(~np.isnan(K[r]), closed[r]):
-                    if len(idx) < 3:
-                        continue
-                    sections[tag] += 1
-                    kr, sr = K[r][idx], seg[r][idx][: None if loop else -1]   # sr[i]: arclength from kr[i] to the next
-                    tn = []
-                    if (kr.max() - kr.min()) * sr.sum() >= eps:
-                        tn = _turns_closed(kr, sr, eps) if loop else _turns(kr, sr, eps)
-                    lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
-                    if not loop and len(tn) > lim:
-                        tn = _turns_between_rests(kr, sr, tn, eps)
-                    count = len(tn)
-                    if (count - lim, count) > rep[:2]:
-                        j = int(idx[tn[len(tn) // 2]]) if tn else None          # the middle turn, as a sample of the grid
-                        rep = (count - lim, count, bool(loop), None if j is None else (r * g + j) if tag == "v" else (j * g + r))
-                    if checks_only:
-                        continue
-                    kc = np.r_[kr, kr[:1]] if loop else kr                       # round a loop, its last sample meets its first
-                    sc = np.sign(kc[1:]) * np.sign(kc[:-1]) < 0
-                    amp = np.maximum(np.abs(kc[1:]), np.abs(kc[:-1])) * sr >= eps
-                    infl_max = max(infl_max, int((sc & amp).sum()))
+            for r, loop, turns, inflections in _comb_sections(K, SP * h, closed, eps, checks_only):
+                sections[tag] += 1
+                infl_max = max(infl_max, inflections)
+                count = len(turns)
+                lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                if (count - lim, count) > rep[:2]:
+                    # The middle turn in the original grid, including wrapped trims.
+                    marker = None
+                    if count:
+                        j = int(turns[count // 2])
+                        marker = r * g + j if tag == "v" else j * g + r
+                    rep = (count - lim, count, bool(loop), marker)
         excess, ext, loop, wig_at = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
@@ -1005,6 +1078,80 @@ def _closed(P, T, gap, bend):
     a, b = T[:, 0], T[:, -1]
     ang = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), _dot(a, b)))
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
+
+
+def _inflection_mask(k, ds, eps):
+    """Mark intervals with a visible change in curvature sign along the last axis."""
+    a, b = k[..., :-1], k[..., 1:]
+    changes = np.sign(a) * np.sign(b) < 0
+    visible = np.maximum(np.abs(a), np.abs(b)) * ds >= eps
+    return changes & visible
+
+
+def _open_turns(k, ds, eps):
+    turns = _turns(k, ds, eps)
+    if len(turns) > EXTREMA_OPEN:
+        return _turns_between_rests(k, ds, turns, eps)
+    return turns
+
+
+def _trimmed_open_sections(K, ds, eps, checks_only):
+    """Walk contiguous slices between trim gaps or singular samples."""
+    # False at both ends pairs each start with its exclusive stop in the
+    # same row. A prefix count gives just the intervals inside each slice.
+    rows, cols = np.nonzero(np.diff(~np.isnan(K), axis=1, prepend=False, append=False))
+    if not checks_only:
+        counts = np.zeros(K.shape, dtype=np.intp)
+        np.cumsum(_inflection_mask(K, ds, eps), axis=1, out=counts[:, 1:])
+    for r, start, stop in zip(rows[::2].tolist(), cols[::2].tolist(), cols[1::2].tolist()):
+        if stop - start < 3:
+            continue
+        k, lengths = K[r, start:stop], ds[r, start:stop - 1]
+        turns = _open_turns(k, lengths, eps)
+        # Only a nonempty result needs the original NumPy range test.
+        # Keep its exact reduction order even at the angular threshold.
+        if turns and not (k.max() - k.min()) * lengths.sum() >= eps:
+            turns = []
+        infl = 0 if checks_only else int(counts[r, stop - 1] - counts[r, start])
+        yield r, False, [start + t for t in turns], infl
+
+
+def _comb_sections(K, seg, closed, eps, checks_only):
+    """Yield row, closure, original turn indices and inflections per usable stretch.
+
+    Complete open grids have one stretch per row. Batch the range test
+    and sign changes, retaining the same arclength walk for each turn.
+    Open trims stay in row order. A loop may wrap across the seam.
+    """
+    if not closed.any():
+        # In either direction reduce along contiguous rows, as when
+        # gathering each stretch by its sample indices.
+        K = np.ascontiguousarray(K)
+        ds = np.ascontiguousarray(seg[:, :-1])
+        if np.isnan(K).any():
+            yield from _trimmed_open_sections(K, ds, eps, checks_only)
+            return
+        active = np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+        if not checks_only:
+            inflections = _inflection_mask(K, ds, eps).sum(axis=1)
+        for r, walk in enumerate(active):
+            turns = _open_turns(K[r], ds[r], eps) if walk else []
+            yield r, False, turns, 0 if checks_only else int(inflections[r])
+        return
+
+    for r, mask in enumerate(~np.isnan(K)):
+        for idx, loop in _stretches(mask, closed[r]):
+            if len(idx) < 3:
+                continue
+            k = K[r, idx]
+            ds = seg[r, idx if loop else idx[:-1]]
+            turns = []
+            if (k.max() - k.min()) * ds.sum() >= eps:
+                turns = _turns_closed(k, ds, eps) if loop else _open_turns(k, ds, eps)
+            infl = 0
+            if not checks_only:
+                infl = int(_inflection_mask(np.r_[k, k[:1]] if loop else k, ds, eps).sum())
+            yield r, loop, idx[turns], infl
 
 
 def _stretches(mask, closed):
@@ -1058,13 +1205,127 @@ def _uv_rectangle(face, u0, u1, v0, v1):
     return not sides and _inside(face, [((u0 + u1) / 2, (v0 + v1) / 2)])[0]
 
 
+def _plane_grid(face, evaluator, us, vs):
+    """Find a measurable patch on a narrow native plane, without
+    accepting isolated hits or sampling the plane beyond the trim."""
+    from OCP.BRepClass3d import BRepClass3d_SolidExplorer
+    from OCP.Precision import Precision
+    from OCP.gp import gp_Pnt
+    point = gp_Pnt()
+    if not BRepClass3d_SolidExplorer.FindAPointInTheFace_s(face, point, .5):
+        return None
+    p = np.array(point.Coord()) - evaluator.origin
+    centre = np.array([p @ evaluator.x, p @ evaluator.y])
+    half = min(np.ptp(us), np.ptp(vs)) * .5
+    g = len(us)
+    offsets = np.array([[x, y] for x in (-1., 0., 1.) for y in (-1., 0., 1.)])
+    while 2*half > (g-1)*Precision.Confusion_s():
+        if _inside(face, centre + half*offsets).all():
+            t = np.linspace(-half, half, g)
+            u, v = centre[0] + t, centre[1] + t
+            uv = np.column_stack([np.repeat(u, g), np.tile(v, g)])
+            mask = _inside(face, uv)
+            if mask.all():
+                return u, v, uv, mask
+        half *= .5
+    return None
+
+
+_UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
+
+
+def _spline_inside(face, uv, us, vs):
+    """Classify a nonperiodic spline grid from the face's own UV trims.
+
+    A line lies in its endpoint box and a polynomial B-spline in its
+    control hull. Use the whole hull even on a subinterval. Check the
+    wire order and UV closure independently of any source mesh. A shared
+    3D vertex can bridge a UV gap larger than the classifier tolerance.
+    Checked against pointwise OCCT on reimported Carrera panels.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools_WireExplorer
+    from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
+    from OCP.TopAbs import TopAbs_WIRE, TopAbs_REVERSED, TopAbs_FORWARD
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    wires = []
+    it = TopExp_Explorer(face, TopAbs_WIRE)
+    while it.More():
+        wires.append(TopoDS.Wire(it.Current()))
+        it.Next()
+    # Avoid extracting two endpoints per edge on a smaller grid.
+    if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= len(uv):
+        return _inside(face, uv)
+    segments, hulls = [], []
+    for wire in wires:
+        path = []
+        walk = BRepTools_WireExplorer(wire)
+        while walk.More():
+            edge = walk.Current()
+            curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+            if not isinstance(curve, (Geom2d_Line, Geom2d_BSplineCurve)):
+                return _inside(face, uv)
+            a, b = BRep_Tool.Range_s(edge, face)
+            if isinstance(curve, Geom2d_BSplineCurve):
+                if (curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= len(uv)
+                        or a < curve.FirstParameter() or b > curve.LastParameter()):
+                    return _inside(face, uv)
+                poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
+                hulls.append((poles.min(axis=0), poles.max(axis=0)))
+            if edge.Orientation() == TopAbs_REVERSED:
+                a, b = b, a
+            elif edge.Orientation() != TopAbs_FORWARD:
+                return _inside(face, uv)
+            path.append((curve.Value(a).Coord(), curve.Value(b).Coord()))
+            walk.Next()
+        # WireExplorer can stop before covering every edge.
+        if not path or len(path) != wire.NbChildren():
+            return _inside(face, uv)
+        ends = np.asarray(path)
+        if np.any(np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0)) > _UV_TOL):
+            return _inside(face, uv)
+        segments.extend(path)
+    segments.extend(hulls)
+    bounds = np.asarray(segments)
+    if not np.isfinite(bounds).all():
+        return _inside(face, uv)
+    return _inside_runs(face, uv, us, vs, bounds[:, 0], bounds[:, 1])
+
+
+def _panel_inside(face, uv, us, vs, loops):
+    """Use the exact straight UV segments just supplied to trim_panel."""
+    return _inside_runs(face, uv, us, vs, np.concatenate(loops),
+                        np.concatenate([np.roll(loop, -1, axis=0) for loop in loops]))
+
+
+def _inside_runs(face, uv, us, vs, start, end):
+    """Query OCCT at all stations in or bracketing each trim box and
+    once per intervening run, including around sub-grid holes."""
+    near = np.zeros((len(us), len(vs)), bool)
+    lo = np.minimum(start, end) - _UV_TOL
+    hi = np.maximum(start, end) + _UV_TOL
+    left = np.maximum(0, np.searchsorted(us, lo[:, 0]) - 1)
+    right = np.searchsorted(us, hi[:, 0], side="right") + 1
+    bottom = np.maximum(0, np.searchsorted(vs, lo[:, 1]) - 1)
+    top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+    for a, b, c, d in zip(left, right, bottom, top):
+        near[a:b, c:d] = True
+    query = near.copy()
+    query[:, 0] = True
+    query[:, 1:] |= near[:, :-1]
+    samples = _inside(face, uv[query.ravel()])
+    return samples[np.cumsum(query) - 1]
+
+
 def _inside(face, uv):
     """Which (u, v) lie on the face (inside its outline or on it), by
     OpenCascade's 2D classifier."""
     from OCP.IntTools import IntTools_FClass2d
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = IntTools_FClass2d(face, 1e-9)
+    c = IntTools_FClass2d(face, _UV_TOL)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)

@@ -304,6 +304,25 @@ def test_extra_peak_samples_on_a_quadratic_and_unequal_grid():
             S.fit_panel(X, .1, degree=5, **dict(opts, peak_samples=bad))
 
 
+def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
+    from unittest.mock import patch
+    S._uniform_energy_term.cache_clear()
+    net = (7, 8, 5, 5, False, False, "jerk")
+    first = S._energy(*net, 10., 20., dense=True)
+    first *= 0  # Fitters rescale the energy in place.
+    other = S._energy(*net, 30., 10., dense=True)
+    np.testing.assert_allclose(other, S._energy(*net, 30., 10.).toarray())
+    info = S._uniform_energy_term.cache_info()
+    assert info.hits == info.misses == 4
+    custom = S._flat_knots(7, 5, False)
+    custom[6] = .25
+    skew = dict(knots=(custom, None))
+    np.testing.assert_allclose(S._energy(*net, dense=True, **skew), S._energy(*net, **skew).toarray())
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", other.nbytes - 1):
+        np.testing.assert_array_equal(S._energy(*net, 30., 10., dense=True), other)
+    assert S._uniform_energy_term.cache_info() == info
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
@@ -477,6 +496,118 @@ def test_scattered_projection_handles_roundoff_in_an_unsampled_mode():
     with patch("scipy.linalg.eigh", rounded), np.errstate(invalid="raise", divide="raise"):
         s = S.fit_scattered_panel(P, .01, max_deviation=.05, peak_method="project")
     assert s.fit["maxDeviation"] <= .05 and s.fit["rmsDeviation"] <= .01
+
+
+def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
+    from loadpath.panelerror import triangle_peak
+
+    # z = 1 - (u-.37)^2 - (v-.31)^2 on the unit square.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    z = 1 - .37**2 - .31**2 + .74*u + .62*v - (u == 1) - (v == 1)
+    face = S.Surface(np.stack((u, v, z), axis=-1), udeg=2, vdeg=2).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.], [.2, .4]])
+    xyz = np.column_stack((uv, [0., 0., 0., 0., 100.]))
+    triangles = [[3, 2, 1], [0, 1, 2]]
+    result = triangle_peak(face, xyz, triangles, uv, 1e-6)
+    assert result["triangle"] == 1
+    assert result["lower"] <= 1 <= result["upper"] <= result["lower"] + 1e-6
+    np.testing.assert_allclose(result["point"], [.37, .31, 0], atol=.001)
+    with np.testing.assert_raises_regex(ValueError, "outside"):
+        triangle_peak(face, xyz, triangles, uv+1, 1e-6)
+    with np.testing.assert_raises_regex(ValueError, "positive precision"):
+        triangle_peak(face, xyz, triangles, uv, 0)
+
+
+def test_triangle_peak_pruning_preserves_the_violating_witness():
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+    from loadpath import panelerror
+
+    # The quintic falls steeply outside the retained triangle. Its
+    # strongly concave height has one interior maximum on this trim.
+    basis = BSpline(np.r_[np.zeros(6), np.ones(6)], np.eye(6), 5)
+    uv = np.array([[0., 0.], [.2, 0.], [0., .2]])
+    t = np.arange(6)/5
+
+    def profile(a):
+        # Bernstein coefficients of -(u-a)^2 - 10 u^5.
+        return -(t-a)**2 + t*(1-t)/4 - 10*(t == 1)
+
+    net = 1 + profile(.07)[:, None] + profile(.09)[None, :]
+    roots = np.array([brentq(lambda x: x + 25*x**4 - a, 0, a) for a in (.07, .09)])
+    peak = 1 - np.sum((roots - [.07, .09])**2 + 10*roots**5)
+    args = basis, basis, net[:, :, None], uv, np.zeros((3, 1)), np.array([[0, 1, 2]]), .00005
+    full = panelerror._bound(*args)
+    pruned = panelerror._bound(*args, limit=.8)
+    assert pruned[0] == full[0] and pruned[2] == full[2] and pruned[4] < full[4]
+    np.testing.assert_array_equal(pruned[3], full[3])
+    assert pruned[0] <= peak <= pruned[1] <= pruned[0] + args[-1]
+    # A still-feasible fit keeps its original upper bound and stopping rule.
+    feasible = panelerror._bound(*args, limit=1.)
+    assert feasible[:3] == full[:3] and feasible[4] == full[4]
+
+
+def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
+    # Greville coordinates on a flat panel lose precision on translation.
+    x, y = np.meshgrid([-10., 0, 10], [-5., 0, 5])
+    points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
+    i = np.array([0, 1, 3, 4])
+    triangles = (i[:, None, None] + [[0, 1, 3], [3, 1, 4]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.001, max_deviation=.0001, triangles=triangles, triangle_precision=.00001)
+    S.fit_scattered_panel(points, **settings)
+    with np.testing.assert_raises_regex(ValueError, "world-space"):
+        S.fit_scattered_panel(points + 1e13, **settings)
+
+
+def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
+    from loadpath import classa
+    from loadpath.panelerror import triangle_peak
+
+    # The quadratic meets both vertex limits. Its crest runs between
+    # samples and projecting it onto the peak limit consumes extra RMS.
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.17, poles=(7, 7), max_deviation=.25, peak_method="project")
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] < .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert triangle_peak(fit.face(), points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    np.testing.assert_array_equal(fit.sample_uv, vertex.sample_uv)
+    xyz = classa._face_eval(fit.face()).derivs(fit.sample_uv, order=0)[0, 0]
+    rms = np.sqrt(np.mean(np.sum((xyz - points)**2, axis=1)))
+    np.testing.assert_allclose(fit.fit["rmsDeviation"], rms, atol=1e-10)
+    assert fit.fit["rmsDeviation"] <= .17
+
+
+def test_panel_limit_between_samples_survives_step():
+    from loadpath import classa, step
+    from loadpath.panelerror import triangle_peak
+
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    z = .8*np.cos(x*.3) + y*y/20
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.25, poles=(7, 7), max_deviation=.25)
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] <= .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert fit.fit["rmsDeviation"] <= .25
+    refined = next(S.scattered_refinements(points, fit))
+    assert triangle_peak(refined.face(), points, triangles, refined.sample_uv, .00005)["upper"] <= .25
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "bounded.step")
+        S.write_step(S.trim_panel(fit, triangles), path)
+        face, = classa._topology(step.read_step(path))[0]
+        assert triangle_peak(face, points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles)
+    with np.testing.assert_raises_regex(ValueError, "indexing"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles-1, triangle_precision=.001)
 
 
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
@@ -1190,6 +1321,10 @@ def test_perspective_zebra():
     angle = np.arctan((np.arange(41) - 20) / cam.focal)
     expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
     assert np.allclose(img[:, :, 0], expected, atol=1)
+
+    shifted = Q.zebra_image(mirror, cam, axis=axis, stripes=8, phase=np.pi/2)
+    expected = 140 + 100 * np.tanh(6 * np.cos(8 * angle))
+    assert np.allclose(shifted[:, :, 0], expected, atol=1)
 
     # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
     # triangle at depth 2.5. The actual intersection is at depth 2,

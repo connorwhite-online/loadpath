@@ -134,6 +134,94 @@ def test_body_of_a_mesh_reports_its_parts():
     assert b["mesh"].vertices[:, 2].max() < 70.0 + 2.0 * PITCH
 
 
+def _rolled_cover():
+    # Sample a quarter-cubic plan and a quartic section, independent of
+    # the solver's angular basis and chord-length parameterisation.
+    rings = []
+    half = np.array([60., 30.])
+    r = 22.
+    s = np.linspace(0., 1., 61)
+    corner = np.column_stack(((1-s)**3, s**3))
+    for t in np.linspace(0., 17., 49):
+        q = half-t - (r-t) * corner[:, ::-1]
+        loop = []
+        for x, y in [(1, 1), (-1, 1), (-1, -1), (1, -1)]:
+            quarter = q[::x*y] * [x, y]
+            loop.extend(quarter)
+            end = quarter[-1] * ([-1, 1] if x*y > 0 else [1, -1])
+            m = round(np.linalg.norm(end-quarter[-1]))
+            loop.extend(np.linspace(quarter[-1], end, 2*m+1)[1:-1])
+        rings.append(np.column_stack((loop, np.full(len(loop), 6.*(1-t/17.)**4))))
+    n, last = len(rings[0]), len(rings)*len(rings[0])
+    V = np.vstack([*rings, [0., 0., 6.], [0., 0., 0.]])
+    run = np.arange(n)
+    prev = np.roll(run, -1)
+    a = np.arange(last-n)
+    b = a - a%n + prev[a%n]
+    F = np.vstack([np.column_stack([a, b+n, b]), np.column_stack([a, a+n, b+n]),
+                   np.column_stack([run, prev, np.full(n, last)]),
+                   np.column_stack([prev+last-n, run+last-n, np.full(n, last+1)])])
+    return trimesh.Trimesh(V, F, process=False)
+
+
+def test_rolled_cover_keeps_the_centre_and_grades_the_written_edges():
+    import tempfile
+    from pathlib import Path
+    from loadpath import classa, resurface, shellfit, step, subd
+
+    mesh = _rolled_cover()
+    shape, info = shellfit.recover(mesh, .1)
+    assert info["tabs"] == info["pocketFloors"] == 0
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = step.write_step(shape, str(Path(tmp)/"cover.step"), verify=True, decimals=None, keep_readback=True)
+    assert saved["readBackValid"]
+    back = saved["readBackShape"]
+    grade = classa.check(back, target="A+", grid=36, samples=36)
+    assert grade["pass"] and grade["counts"]["openEdges"] == grade["counts"]["singularFaces"] == 0
+    skin = subd.tessellate(back, deflection=.01)[0]
+    assert resurface.shape_gate(skin, resurface.source_samples(mesh)[0], 0., .1)["pass"]
+    assert shellfit.recover(trimesh.creation.box([120., 60., 6.]), .1) is None
+
+
+def test_rolled_cover_uses_the_measured_deck_in_all_six_directions():
+    from loadpath import classa, resurface, shellfit, subd
+
+    source = _rolled_cover()
+    for axis in range(3):
+        for sign in (-1, 1):
+            mesh = source.copy()
+            # Cycle the axes and flip two signs together to keep winding.
+            vertices = np.roll(np.asarray(mesh.vertices) * [sign, 1., sign], axis+1, axis=1)
+            mesh.vertices = vertices + [11., -7., 31.]
+            shape, report = shellfit.recover(resurface.canonical(mesh), .1)
+            assert report == dict(layout="rolled-cover", tabs=0, pocketFloors=0)
+            grade = classa.check(shape, target="A+")
+            assert grade["pass"] and grade["counts"]["openEdges"] == 0
+            skin, _ = subd.tessellate(shape, deflection=.01)
+            np.testing.assert_allclose(skin.bounds, mesh.bounds, atol=.01, rtol=0.)
+            # A reversed front and back can have exactly the same bounds.
+            assert resurface.deviation(mesh, skin, n=2000)["p99"] < .1
+
+    # A broad planar surface that is oblique to all three axes cannot
+    # establish one of these signed frames.
+    source.apply_transform(trimesh.transformations.rotation_matrix(.23, [.1, .3, .4]))
+    assert shellfit.recover(source, .1) is None
+
+
+def test_pocket_relief_eases_into_a_straight_rail():
+    from loadpath.shellfit import _blend, _bernstein
+    from loadpath.surfacing import chord_params
+
+    theta = np.linspace(0., np.pi/9, 5)
+    arc = np.column_stack((5*np.sin(theta), 5*(1-np.cos(theta)), np.zeros_like(theta)))
+    c = _blend(arc, np.array([1., 0., 0.]), np.array([0., 1., 0.]), .1)
+    assert np.max(np.abs(c[:4, 1])) == 0.
+    assert np.all(np.diff(c[:, 0]) > 0)
+    s = chord_params(arc)
+    s = (3*s + np.sqrt(s)) / 4
+    assert np.max(np.linalg.norm(_bernstein(len(c)-1, s) @ c - arc, axis=1)) <= .1
+
+
 if __name__ == "__main__":
     import time
     for k, f in list(globals().items()):
