@@ -399,27 +399,32 @@ class _Exact:
             w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
             Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, H.fine.n))
             B.append((Bf @ H.Pm).tocoo())
+        self._compile_stencils(B)
+        self.w = np.full(k * g, 1.0 / g)
+        controls = H.cage.V
+        self.highlight_size = 2 * np.linalg.norm(controls - controls.mean(0), axis=1).max()
+
+    def _compile_stencils(self, B):
+        """Pack the nine COO derivative operators for the local chain rule."""
+        sp = _sp()
         # every point's control points once (a regular face away from a star point has sixteen) and its
         # nine derivative stencils on them, dense: a point's rows of the Jacobian are one small product
         U = sp.csr_matrix((np.ones(sum(len(b.data) for b in B)), (np.concatenate([b.row for b in B]),
                                                                  np.concatenate([b.col for b in B]))),
-                          shape=(k * g, self.n))
+                          shape=(self.n_pts, self.n))
         U.sum_duplicates()
         U.sort_indices()
         count = np.diff(U.indptr)
-        m = int(count.max()) if k else 0
+        m = int(count.max()) if self.n_pts else 0
         slot = np.arange(U.nnz) - np.repeat(U.indptr[:-1], count)
-        row = np.repeat(np.arange(k * g), count)
-        self.cols = np.zeros((k * g, m), np.int64)
+        row = np.repeat(np.arange(self.n_pts), count)
+        self.cols = np.zeros((self.n_pts, m), np.int64)
         self.cols[row, slot] = U.indices
         key = row * self.n + U.indices
-        self.W = np.zeros((k * g, len(_DERIVS), m))
+        self.W = np.zeros((self.n_pts, len(_DERIVS), m))
         for d, b in enumerate(B):
             at = np.searchsorted(key, b.row.astype(np.int64) * self.n + b.col)
             np.add.at(self.W[:, d, :], (row[at], slot[at]), b.data)
-        self.w = np.full(k * g, 1.0 / g)
-        controls = H.cage.V
-        self.highlight_size = 2 * np.linalg.norm(controls - controls.mean(0), axis=1).max()
 
     def derivs(self, C):
         return np.einsum("pdj,pjx->pdx", self.W, C[self.cols])          # (p, 9, 3)
