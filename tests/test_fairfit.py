@@ -607,6 +607,30 @@ def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     assert cost(measured) - cost(ls) <= S._peak_allowance(len(z), .5)
 
 
+def test_averaging_control_keeps_geometry_without_vertex_pairing():
+    import trimesh
+    from loadpath.benchmarks import fusion_trials as ms
+
+    # Unequal tessellations and a plane exactly on an integer grid line.
+    boxes = [trimesh.creation.box([10., 8., h]) for h in (4., 6.)]
+    boxes[1] = boxes[1].subdivide()
+    means = dict(ms.averages(boxes, 1., (1, 2)))
+    for k, h in ((1, 4.), (2, 5.)):
+        assert means[k].is_volume
+        np.testing.assert_allclose(means[k].extents, [10., 8., h], atol=1e-6)
+
+
+def test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter():
+    from loadpath.benchmarks import fusion_trials as ms
+
+    x = np.arange(301.)
+    band = ms._band(np.column_stack((x, x*0, x*0)), 12.)
+    np.testing.assert_allclose(band @ np.ones_like(x), 0., atol=1e-12)
+    wave = band @ np.sin(x * (2*np.pi/12))
+    jitter = band @ np.cos(x * np.pi)
+    assert ms._rms(wave) > ms._rms(jitter)
+
+
 if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
@@ -627,7 +651,9 @@ if __name__ == "__main__":
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
-              test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
+              test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
+              test_averaging_control_keeps_geometry_without_vertex_pairing,
+              test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter):
         t = time.time()
         f()
         print(f.__name__, round(time.time() - t, 1), "s")
