@@ -190,6 +190,73 @@ def test_faces_fitted_to_the_source_follow_it_closer_than_the_fine_surface():
                                                                           np.percentile(on_s, 99))
 
 
+def _cube_network(fine):
+    """The cube's twelve edges as polylines on the fine limit surface, the
+    top face cut in two by a line from the middle of one top edge to the
+    middle of the opposite one: seven regions, two of them (a side face
+    each) with a T-point on their top side, so their opposite sides hold
+    one and two segments."""
+    H = subd.Hierarchy(fine, 4)
+    P = H.M @ fine.V
+    Qf = H.fine.Q
+    surf = sl._Surface(P, np.concatenate([Qf[:, [0, 1, 2]], Qf[:, [0, 2, 3]]]), np.zeros_like(P))
+    pt = {(x, y, z): np.array([10.0 * x, 10.0 * y, 10.0 * z]) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)}
+    pt["m1"], pt["m2"] = np.array([0.0, -10.0, 10.0]), np.array([0.0, 10.0, 10.0])
+    segs = []
+    for a in pt:
+        for b in pt:
+            if isinstance(a, tuple) and isinstance(b, tuple) and a < b and sum(i != j for i, j in zip(a, b)) == 1:
+                if a[2] == b[2] == 1 and a[1] == b[1]:
+                    m = "m1" if a[1] == -1 else "m2"
+                    segs += [(a, m), (m, b)]
+                else:
+                    segs.append((a, b))
+    segs.append(("m1", "m2"))
+    lines = []
+    for a, b in segs:
+        t = np.linspace(0.0, 1.0, 21)[:, None]
+        lines.append(dict(points=surf.project(pt[a] * (1 - t) + pt[b] * t)[0].tolist()))
+    # a polyline's ends are shared exactly: the projected corner
+    ends = {}
+    for (a, b), ln in zip(segs, lines):
+        ends.setdefault(a, ln["points"][0])
+        ends.setdefault(b, ln["points"][-1])
+        ln["points"][0], ln["points"][-1] = ends[a], ends[b]
+
+    def side(*nodes):
+        out = []
+        for a, b in zip(nodes[:-1], nodes[1:]):
+            k = segs.index((a, b)) if (a, b) in segs else segs.index((b, a))
+            out.append([k, (a, b) not in segs])
+        return out
+
+    def region(c, mids=None):
+        mids = mids or {}
+        return dict(sides=[side(c[k], *mids.get(k, ()), c[(k + 1) % 4]) for k in range(4)])
+    regions = [region([(-1, -1, -1), (-1, 1, -1), (1, 1, -1), (1, -1, -1)]),
+               region([(-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)], {2: ("m1",)}),
+               region([(-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)], {1: ("m2",)}),
+               region([(-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)]),
+               region([(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]),
+               region([(-1, -1, 1), "m1", "m2", (-1, 1, 1)]),
+               region(["m1", (1, -1, 1), (1, 1, 1), "m2"])]
+    return dict(lines=lines, regions=regions)
+
+
+def test_a_line_network_with_t_points_lays_as_faces():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    fine = _fine(_cube())
+    tol = 0.02
+    surfaces, rep = sl.lay_network(fine, _cube_network(fine), tol, level=4)
+    assert rep["faces"] == 7 and not rep["leftOut"] and rep["folded"] == 0, rep
+    # the two top edges cut by the middle line are one line each (the T-point's side is one curve)
+    assert rep["lines"] < rep["segments"], rep
+    assert rep["toFine"]["p99"] <= tol, rep["toFine"]
+    shape, free = subd.to_brep(surfaces)
+    assert free == 0 and BRepCheck_Analyzer(shape).IsValid()
+
+
 if __name__ == "__main__":
     import time
 

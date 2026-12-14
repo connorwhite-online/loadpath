@@ -541,6 +541,24 @@ a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map 
 found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
 of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
 
+A closed line network as the layout: `subdlayout.lay_network(fine, network, tol, source=)` lays each region
+of a `linenet.to_json` network on S the same way (each segment routed on S inside a corridor round its
+polyline; segments that follow each other along a region's side fitted as one curve, so the faces on both
+sides share it; opposite sides may hold different segment counts). A side may only run straight through its
+T-points: one that turns there by more than the crease angle (10 degrees) is no one G1 curve, and the region
+is left out. On the 2026-12-14 networks that is most of each body (turn over 10 mm chords; per-region lists
+`/mnt/project-files/resurface/curvenet/side-turns-*.json`):
+
+| network | regions | regions with a side turning > 10 / > 45 degrees | share of their area | laid | s |
+|---|---|---|---|---|---|
+| CarConcept body | 97 | 81 / 59 | 97 % / 85 % | 17 faces, 2 % of S | 15 |
+| Tripo truck body | 79 | 62 / 44 | 90 % / 73 % | 18 faces, 10 % of S | 18 |
+| Porsche Mission X skin | 107 | 83 / 62 | 94 % / 86 % | 22 faces, 5 % of S | 17 |
+
+Four corners chosen as the sharpest-turning junctions leave the other turns on the sides, so most regions
+are five- to eight-sided in shape. A tensor face cannot follow a side that kinks; such regions need the
+turns as corners and the n-sided regions cut into four-sided ones (or one face trimmed by its lines).
+
 ## Curves first: where a face has to end (2026-12-14, `curvenet.py`, `imagelines.py`)
 
 Why the six coarse-layout faces of the car fail the wiggle check (18-26 significant curvature extrema on an
