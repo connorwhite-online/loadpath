@@ -383,6 +383,40 @@ def test_edit_verb_routes_surface_and_study_edits():
     assert "loadpath_edit" in mcp_server.TOOLS and "loadpath_rebuild" in mcp_server.TOOLS
 
 
+def test_failed_confirm_falls_to_the_next_part_that_passed():
+    """Quick mode has no confirm runs: the lighter pick failed its one confirm and the heavier part that passed
+    its analysis (wall bracket moved 6 mm: 44.6 g) was dropped, so the rebuild paid for a cold run too. It is
+    confirmed next, lightest first; one that fails the confirm is never delivered."""
+    from types import SimpleNamespace as NS
+
+    from loadpath.study import _confirm_next
+
+    def out(vf, mass, passes=True):
+        return NS(volume_fraction=vf, passes=passes, report={"mass": mass})
+
+    outs = [out(0.05, 30.0, False), out(0.07, 40.0), out(0.08, 44.6), out(0.2, 90.0)]
+    asked = []
+
+    def confirm(margins):
+        def f(o):
+            asked.append(o.volume_fraction)
+            return margins[o.volume_fraction]
+        return f
+
+    # the 0.07 part fails its confirm, the 0.08 holds: it is delivered and the 0.2 one is never confirmed
+    assert _confirm_next(outs, outs[0], set(), confirm({0.07: 0.8, 0.08: 1.8}), None) == 2
+    assert asked == [0.07, 0.08] and not outs[1].passes and outs[2].passes
+    # nothing holds: nothing is delivered
+    outs = [out(0.05, 30.0, False), out(0.07, 40.0)]
+    assert _confirm_next(outs, outs[0], set(), confirm({0.07: 0.5}), None) is None
+    # a confirmed lighter part ends the walk without another confirm
+    outs = [out(0.05, 30.0, False), out(0.07, 40.0), out(0.08, 44.6)]
+    asked.clear()
+    assert _confirm_next(outs, outs[0], {1}, confirm({}), None) == 1 and not asked
+    # out of time: no confirm is started
+    assert _confirm_next(outs, outs[0], set(), confirm({}), lambda: True) is None
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

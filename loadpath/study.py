@@ -1289,6 +1289,29 @@ def _save_partial(o, pitch: float | None = None) -> None:
         pass
 
 
+def _confirm_next(outcomes: list, failed, confirmed: set, confirm, should_stop=None):
+    """Index of the part to deliver after the pick `failed` its finer-grid confirm with no confirm run left.
+    Every heavier part that passed its analysis is still a candidate, lightest first, each confirmed once
+    (`confirm(outcome)` -> margin); the lightest that holds is delivered, a confirmed one lighter than the
+    candidate ends the walk, and None when nothing holds. Without this a warm rebuild whose lighter pick failed
+    discarded a heavier part that passed (wall bracket top screw moved 6 mm: 44.6 g, margin 1.81) and paid for
+    a second, cold run. A part the validator did not confirm is never returned."""
+    ok = [i for i in confirmed if outcomes[i].passes]
+    rest = sorted((i for i, q in enumerate(outcomes) if q.passes and i not in confirmed and q is not failed
+                   and q.volume_fraction > failed.volume_fraction), key=lambda i: _weigh(outcomes[i].report))
+    for i in rest:
+        if should_stop is not None and should_stop():
+            break
+        if ok and min(_weigh(outcomes[j].report) for j in ok) <= _weigh(outcomes[i].report):
+            break
+        if confirm(outcomes[i]) >= 1.0:
+            confirmed.add(i)
+            ok.append(i)
+            break
+        outcomes[i].passes = False
+    return min(ok, key=lambda i: _weigh(outcomes[i].report)) if ok else None
+
+
 def _confirm_cells(st: Study | None = None) -> int:
     """Cells for the confirming re-analysis: LOADPATH_CONFIRM_CELLS, else
     150k, but no more than fit in the machine's memory (_plan_bytes). A brief-eval
@@ -4387,10 +4410,13 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             # analysis grid: confirm it now, or fall back to the lightest
             # confirmed part; never deliver it as passing unconfirmed
             o = outcomes[best]
+            def _confirm_one(q):
+                emit({"stage": "confirm", "volumeFraction": q.volume_fraction})
+                m = _confirm(q)
+                emit({"stage": "confirmed", "volumeFraction": q.volume_fraction, "margin": m})
+                return m
             if not (should_stop is not None and should_stop()):
-                emit({"stage": "confirm", "volumeFraction": o.volume_fraction})
-                mc = _confirm(o)
-                emit({"stage": "confirmed", "volumeFraction": o.volume_fraction, "margin": mc})
+                mc = _confirm_one(o)
                 if mc >= 1.0:
                     confirmed.add(best)
                 else:
@@ -4401,8 +4427,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         "the run stopped before this outcome's finer-grid confirm: it is verified on the "
                         "analysis grid only; `loadpath verify` it, or give the run more time")
                 else:
-                    ok = [i for i in confirmed if outcomes[i].passes]
-                    best = min(ok, key=lambda i: _weigh(outcomes[i].report)) if ok else None
+                    # The pick failed its confirm and no confirm run was left (quick mode has none, so
+                    # the loop above never ran): see _confirm_next.
+                    best = _confirm_next(outcomes, o, confirmed, _confirm_one, should_stop)
         if voxel_confirm and best is None and conf_failed:
             top = max(outcomes, key=lambda q: q.volume_fraction)
             mcs = [q.report["confirm"]["margin"] for q in outcomes if (q.report.get("confirm") or {}).get("margin")

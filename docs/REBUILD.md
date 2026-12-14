@@ -60,11 +60,15 @@ scratch; IoU against the previous part):
 |---|---|---|---|---|---|---|---|---|---|
 | bell-crank a-pin and boss moved -8 mm (its radius) | warm | 84 | 23.8 | 1.53 | 0.64 | 209 | 24.1 | 1.77 | 0.50 |
 | bell-crank a-pin and boss moved -16 mm (2x) | warm | 119 | 24.3 | 1.36 | 0.53 | 253 | 26.7 | 3.00 | 0.37 |
-| wall-bracket top screw, boss and head moved -6 mm | warm refused after its run, cold | 334 | 44.3 | 1.72 | 0.85 | 179 | 44.3 | 1.72 | |
+| wall-bracket top screw, boss and head moved -6 mm (before the confirm fix: warm refused after its run, cold) | cold | 334 | 44.3 | 1.72 | 0.85 | 179 | 44.3 | 1.72 | |
+| the same, after the fix (a slower machine: bell-crank base 375 s, cold 344 s) | warm | 87 | 44.6 | 1.30 | | 344 | 44.3 | 1.72 | 0.85 |
+| bell-crank -8 / -16 mm, same slower machine | warm | 130 / 193 | 23.8 / 24.3 | 1.53 / 1.36 | 0.64 / 0.53 | | | | |
 
-Where warm does not beat cold: the wall bracket. The warm run's first part (the previous fraction, 44.6 g, margin 1.81)
-passed the analysis read but the run delivered no confirmed pick, as the step's wall-bracket rows above (quick mode
-has no confirm runs for the lighter parts), so rebuild fell back to cold and paid both: 334 s against 179 s. The
+The wall bracket first fell back to cold. The warm run's first part (the previous fraction, 44.6 g, margin 1.81)
+passed the analysis read, a lighter one failed its one finer-grid confirm, and quick mode has no confirm runs, so the
+heavier part that passed was never confirmed and nothing was delivered: rebuild paid both, 334 s against 179 s. The
+search now confirms the next part that passed (study._confirm_next: lightest first, each once; a part the confirm
+does not pass is never delivered), and warm delivers 44.6 g at confirmed margin 1.30 (analysis read 1.81). The
 cold run's part is the same mass. On the bell crank the cold quick search takes three outcomes from 25% and stops at
 6.25% with margin 1.8-3.0, so part of warm's mass edge there is the search ending nearer the band, not the map. An
 earlier version took the longest side of a patch as its size: it reset 100% of the wall bracket (the head keep-out is
