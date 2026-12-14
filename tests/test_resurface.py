@@ -1641,7 +1641,8 @@ def test_preprocessing_cannot_discard_form_before_grading():
         for kind in ("wrap", "decimated"):
             intake = exterior.Exterior(fit, T, {kind: {"from": 100}})
             with patch.object(exterior, "load_exterior", return_value=intake):
-                report = _box_file(tmp, original)
+                # grading only: the do-no-harm refit (its own test) would replace the stubbed fit with the source's
+                report = _box_file(tmp, original, no_harm=False)
                 d = R.source_distances(original, [[0., 0., 10.], [0., 0., 14.]], seal=False)
             np.testing.assert_allclose(d, [4, 0], atol=1e-8)
             assert report["deviation"]["max"] == 0
