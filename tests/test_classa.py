@@ -487,6 +487,35 @@ def test_partial_derivatives_for_deviations_and_reflections():
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
 
 
+def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(258)
+    poles = rng.normal(size=(9, 8, 3)) + [4200., -200., 10.]
+    weights = rng.uniform(.6, 1.4, size=poles.shape[:2])
+    # Include both limits of repeated knots, the ends of a periodic
+    # direction, and parameters beyond each end. Orders above a basis
+    # degree can still contribute through the rational quotient rule.
+    knots = np.r_[[0.]*4, .28, .5, .5, .5, .79, [1.]*4]
+    uv = np.vstack(([[.5, .25], [0., 1.], [1., 0.], [.28, .42], [-.01, 1.02]],
+                    rng.random((17, 2))))
+    uv = np.repeat(uv, 2, axis=0)
+    left = np.zeros_like(uv, dtype=bool)
+    left[::2] = True
+    for surface in (SU.Surface(poles, 3, 5, uknots=knots),
+                    SU.Surface(poles, 3, 2, False, True, uknots=knots, weights=weights),
+                    SU.Surface(poles, 1, 2, True, False, weights=weights)):
+        ev = C._BSplineFace.from_surface(surface)
+        ref = ev.derivs(uv, left)
+        # Force the large-batch path on a small set of edge cases.
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 0):
+            for order in range(4):
+                result = ev.derivs(uv, left, order=order)
+                assert set(result) == {k for k in ref if sum(k) <= order}
+                for k, values in result.items():
+                    np.testing.assert_allclose(values, ref[k], rtol=1e-11, atol=1e-10)
+
+
 def test_zebra_spline_evaluator_wraps_rational_poles():
     rng = np.random.default_rng(731)
     poles = rng.normal(size=(6, 7, 3))
@@ -1072,6 +1101,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
+         test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,

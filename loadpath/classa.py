@@ -120,6 +120,8 @@ the same rows with a trimmed end, including turns at the angular limit.
 Candidate panel grid masks are checked against pointwise classification
 on notched and perforated sheets. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
+Local spline derivatives for paired probes are checked against the dense
+tensor evaluator on repeated knots, periodic seams and reopened STEP faces.
 """
 from __future__ import annotations
 
@@ -158,11 +160,75 @@ def _arr(a, kind=float):
     return np.array([a.Value(i) for i in range(a.Lower(), a.Upper() + 1)], kind)
 
 
+@njit(cache=True)
+def _span_derivatives(t, p, x, W):
+    """Fill the p+1 active basis values and their derivatives at x."""
+    span = min(max(np.searchsorted(t, x, side="right") - 1, p), len(t) - p - 2)
+    W[0, 0] = 1.
+    for k in range(1, p + 1):
+        # Each denominator contains the chosen nonempty span. The k-th
+        # degree basis derivative is a difference of degree k-1 terms.
+        # Descend so the lower derivative row still holds degree k-1.
+        for d in range(min(k, W.shape[0] - 1), 0, -1):
+            carry = 0.
+            for j in range(k):
+                lo, hi = t[span + 1 - k + j], t[span + 1 + j]
+                value = k * W[d-1, j] / (hi - lo)
+                W[d, j] = carry - value
+                carry = value
+            W[d, k] = carry
+        carry = 0.
+        for j in range(k):
+            lo, hi = t[span + 1 - k + j], t[span + 1 + j]
+            value = W[0, j] / (hi - lo)
+            W[0, j] = carry + (hi - x) * value
+            carry = (x - lo) * value
+        W[0, k] = carry
+    return span - p
+
+
+@njit(cache=True, fastmath={"contract"})
+def _contract_u(A, U, i, j, a, X):
+    # Allow fused multiply-add as in the dense U @ A contraction.
+    # Keep the summation order and the v reduction unchanged.
+    for l in range(X.shape[0]):
+        for k in range(A.shape[2]):
+            total = 0.
+            for m in range(U.shape[1]):
+                total += U[a, m] * A[i+m, j+l, k]
+            X[l, k] = total
+
+
+@njit(cache=True)
+def _paired_derivatives(A, tu, tv, u, v, order):
+    """Contract only the active knot cell, with one workspace per batch."""
+    p, q = len(tu) - A.shape[0] - 1, len(tv) - A.shape[1] - 1
+    c = A.shape[2]
+    # Derivatives above the degree stay zero, including for rational
+    # splines whose final Euclidean derivatives may still be nonzero.
+    U = np.zeros((order + 1, p + 1))
+    V = np.zeros((order + 1, q + 1))
+    X = np.empty((q + 1, c))
+    out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
+    for n in range(len(u)):
+        i = _span_derivatives(tu, p, u[n], U)
+        j = _span_derivatives(tv, q, v[n], V)
+        for a in range(order + 1):
+            _contract_u(A, U, i, j, a, X)
+            for b in range(order - a + 1):
+                row = (a+b)*(a+b+1)//2 + b  # _DERIV order
+                for k in range(c):
+                    total = 0.
+                    for l in range(q + 1):
+                        total += V[b, l] * X[l, k]
+                    out[row, n, k] = total
+    return out
+
+
 class _BSplineFace:
     """Derivatives up to order 3 of a (rational, periodic or not) B-spline
-    surface at many (u, v) at once: tensor product of per-direction basis
-    derivative matrices (scipy BSpline of the identity), one contraction
-    per derivative."""
+    surface at many (u, v) at once. Tensor grids reuse whole basis rows.
+    Large batches of paired parameters use local spline support."""
 
     def __init__(self, surf, bounds=None):
         self.bounds = bounds
@@ -215,6 +281,10 @@ class _BSplineFace:
         self.A = np.concatenate([P * w[..., None], w[..., None]], axis=-1) if self.rational else P
         self.umin, self.umax = self.tu[self.p], self.tu[nu]
         self.vmin, self.vmax = self.tv[self.q], self.tv[nv]
+        # At extrapolated parameters the local recurrence uses the
+        # first or last span. Let SciPy handle degenerate end spans.
+        self._end_spans = (self.umin < self.tu[self.p+1] and self.tu[nu-1] < self.umax
+                           and self.vmin < self.tv[self.q+1] and self.tv[nv-1] < self.vmax)
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
@@ -253,22 +323,30 @@ class _BSplineFace:
             if interior.any():
                 take = interior & np.isin(x, knots)
                 x[take] = np.nextafter(x[take], -np.inf)
-        Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), self.A.shape[0])) for a in range(order + 1)]
-        Bv = [self._Bv(v, b) if b <= self.q else np.zeros((len(v), self.A.shape[1])) for b in range(order + 1)]
-        out = {}
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
         nu, nv, c = self.A.shape
-        A2 = self.A.reshape(nu, nv * c)
-        X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
-        # On a tensor grid each basis row and u contraction is
-        # shared by a whole line. Edge samples still come in pairs.
-        if grid:
-            raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+        # Bu, Bv and the intermediate u contractions grow with every
+        # probe and pole. Stay on the vectorized path for small batches,
+        # grids (which reuse each row), or when compilation is disabled.
+        workspace = u.nbytes * (order + 1) * (nu + nv + nv*c)
+        if (not grid and self._end_spans and workspace > _BASIS_CACHE_MAX_ENTRY
+                and hasattr(_paired_derivatives, "py_func")):
+            raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
-            raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
+            Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), nu)) for a in range(order + 1)]
+            Bv = [self._Bv(v, b) if b <= self.q else np.zeros((len(v), nv)) for b in range(order + 1)]
+            A2 = self.A.reshape(nu, nv * c)
+            X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
+            if grid:
+                raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+            else:
+                raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
         from math import comb
+        out = {}
         w = {k: raw[k][:, 3] for k in raw}
         for a, b in keys:
             num = raw[(a, b)][:, :3].copy()
