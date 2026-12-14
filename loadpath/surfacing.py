@@ -640,6 +640,10 @@ class Surface:
 
     def __init__(self, poles, udeg=3, vdeg=3, uperiodic=False, vperiodic=False, *,
                  uknots=None, vknots=None, weights=None):
+        self._init_net(poles, udeg, vdeg, uperiodic, vperiodic, uknots, vknots, weights)
+        self.geom = self._build()
+
+    def _init_net(self, poles, udeg, vdeg, uperiodic, vperiodic, uknots, vknots, weights):
         # Stable summation order even when a sparse solve returned column-major poles.
         self.poles = np.ascontiguousarray(poles, float)
         if self.poles.ndim != 3 or self.poles.shape[-1] != 3 or not np.isfinite(self.poles).all():
@@ -662,7 +666,6 @@ class Surface:
         self.uknots, self.vknots = tu.copy(), tv.copy()
         self.uniform = uu and uv
         self.weights = _validated_weights(weights, (nu, nv))
-        self.geom = self._build()
         self.fit = {}
 
     @classmethod
@@ -675,16 +678,36 @@ class Surface:
 
         def normalized(seq):
             t = np.array([seq.Value(i) for i in range(seq.Lower(), seq.Upper() + 1)])
-            return (t - t[0]) / (t[-1] - t[0])
+            if t[0] == 0 and t[-1] == 1:
+                return t, None
+            t = (t - t[0]) / (t[-1] - t[0])
+            return t, np.unique(t)
 
-        P = np.empty((g.NbUPoles(), g.NbVPoles(), 3))
-        w = np.empty(P.shape[:2]) if g.IsURational() or g.IsVRational() else None
-        for i, j in np.ndindex(P.shape[:2]):
-            P[i, j] = g.Pole(i + 1, j + 1).Coord()
-            if w is not None:
-                w[i, j] = g.Weight(i + 1, j + 1)
-        return cls(P, g.UDegree(), g.VDegree(), uknots=normalized(g.UKnotSequence()),
-                   vknots=normalized(g.VKnotSequence()), weights=w)
+        nu, nv = g.NbUPoles(), g.NbVPoles()
+        u, v = range(1, nu + 1), range(1, nv + 1)
+        pole = g.Pole
+        poles = np.fromiter((pole(i, j).Coord() for i in u for j in v), (float, 3), nu*nv).reshape(nu, nv, 3)
+        weights = None
+        if g.IsURational() or g.IsVRational():
+            weight = g.Weight
+            weights = np.fromiter((weight(i, j) for i in u for j in v), float, nu*nv).reshape(nu, nv)
+        tu, ku = normalized(g.UKnotSequence())
+        tv, kv = normalized(g.VKnotSequence())
+        # SetUKnots/SetVKnots cannot change multiplicities. Rebuild if
+        # normalization rounded distinct knots together, or for a custom builder.
+        if (cls is not Surface or (ku is not None and len(ku) != g.NbUKnots())
+                or (kv is not None and len(kv) != g.NbVKnots())):
+            return cls(poles, g.UDegree(), g.VDegree(), uknots=tu, vknots=tv, weights=weights)
+        # Validate as usual, then copy the kernel net instead of sending
+        # every pole and weight back through Python.
+        out = cls.__new__(cls)
+        out._init_net(poles, g.UDegree(), g.VDegree(), False, False, tu, tv, weights)
+        out.geom = g.Copy()
+        if ku is not None:
+            out.geom.SetUKnots(_arr1(ku))
+        if kv is not None:
+            out.geom.SetVKnots(_arr1(kv))
+        return out
 
     def _build(self):
         from OCP.Geom import Geom_BSplineSurface

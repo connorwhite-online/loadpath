@@ -115,6 +115,42 @@ def test_nurbs_jets_and_knot_insertion_match_opencascade():
     assert np.isclose(s.gram(0, 0).sum(), 1)
 
 
+def test_from_geom_normalizes_a_private_copy_with_repeated_knots():
+    rng = np.random.default_rng(19)
+    g = S.Surface(rng.normal(size=(7, 4, 3)), 3, 2, weights=rng.uniform(.5, 1.5, (7, 4)),
+                  uknots=[0]*4 + [.25, .25, .5] + [1]*4).geom
+    g.Segment(.125, .625, .25, .875)
+    s = S.Surface.from_geom(g)
+    assert g.Bounds() == (.125, .625, .25, .875)
+    assert s.geom.Bounds() == (0., 1., 0., 1.)
+    np.testing.assert_array_equal(s.uknots, [0]*4 + [.25, .25, .75] + [1]*4)
+
+    def jet(surface, a, b, i, j):
+        p = surface.DN(a, b, i, j) if i+j else surface.Value(a, b)
+        return np.array(p.Coord())
+
+    for u, v in [(0., 0.), (.25, .4), (.65, .8), (1., 1.)]:
+        x, y = .125 + .5*u, .25 + .625*v
+        for i, j in [(0, 0), (1, 0), (0, 1), (1, 1)]:
+            ref = jet(g, x, y, i, j) * .5**i * .625**j
+            np.testing.assert_allclose(jet(s.geom, u, v, i, j), ref, atol=1e-11, rtol=1e-12)
+            np.testing.assert_allclose(s.derivative(u, v, i, j)[0, 0], ref, atol=1e-11, rtol=1e-12)
+    other = S.Surface.from_geom(s.geom)
+    other.geom.SetUKnot(2, .3)
+    assert s.geom.UKnot(2) == .25
+
+
+def test_from_geom_rebuilds_when_normalization_merges_knots():
+    g = S.Surface(np.random.default_rng(7).normal(size=(6, 4, 3))).geom
+    # The distinct interior knots 0 and 1 both round to 0.5 in the unit domain.
+    g.SetUKnots(S._arr1([-2.**54, 0., 1., 2.**54]))
+    s = S.Surface.from_geom(g)
+    assert s.geom.Bounds() == (0., 1., 0., 1.)
+    assert s.geom.NbUKnots() == 3 and s.geom.UMultiplicity(2) == 2
+    np.testing.assert_array_equal(s.uknots, [0]*4 + [.5]*2 + [1]*4)
+    np.testing.assert_allclose(s.geom.Value(.75, .25).Coord(), s(.75, .25)[0, 0], atol=1e-12)
+
+
 def test_nurbs_input_errors_are_caught_before_occ():
     P = np.ones((6, 3, 3))
     for bad in ({"weights": np.zeros((6, 3))}, {"weights": np.ones(6)},
