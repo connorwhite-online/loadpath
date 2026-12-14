@@ -770,18 +770,23 @@ curvature matters more than proximity to the mesh.
 Use `--wraps --fair` (Python `fair=True`) for lower curvature variation
 on the selected cuts. This alternative to `--refine` leaves the input
 triangles and UV trims fixed. It runs after any optional reselection.
-For a single-span quintic, try five spans
-along the first principal direction, keeping one across it. Project the
-new fit under the original face's measured vertex peak and RMS. Insert
-the same knots in the old net and halve the move towards the new net
-until the vertex errors and any normal limit pass. The accepted fraction
-appears in `fit.fairFraction`. Quadratic fits stay unchanged.
+For a single-span quintic, first try five spans along the first
+principal direction (10 × 6 poles). If this fails, try five along the
+second (6 × 10), then five along both (10 × 10). Each trial starts
+from the original 6 × 6 net. Stop at the first passing layout.
+Project the new fit under the original face's measured vertex peak and
+RMS. Insert the same knots in the old net and halve the move towards
+the new net until the vertex errors and any normal limit pass. The
+accepted fraction appears in `fit.fairFraction`. Quadratic fits stay
+unchanged.
 
 At grids 72 and 143, both `cvEnergy` and peak curvature rate must fall
 at the original face size, without increasing significant turns or
-inflections. When bounding triangle interiors, the new upper bound must
-also stay within the old one. Recheck the changed faces on the nested
-grid after STEP import. These checks apply to each open face separately.
+inflections. At grid 72, energy normalized by each face's own size must
+stay at or below the original value. When bounding triangle interiors,
+the new upper bound must stay within the old one. Recheck the changed
+faces on the nested grid after STEP import. These checks apply to each
+open face separately.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
@@ -960,9 +965,10 @@ RMS rose from 0.277 to 0.282 mm and its
 grid-72 curvature variation energy rose 16.8%. All faces passed A+
 individually after STEP readback, covering 88.68% of the paint and glass.
 
-Adding `--fair` to this disjoint run changed 34 of the 163 faces and
-kept all 100,103 source triangles. On the 34 changed faces, the median
-reduction in `cvEnergy` after STEP import was 6.9% at grid 72 and 7.0%
+The initial version of `--fair` tried only the first direction. On this
+disjoint run it changed 34 faces and kept all 100,103 source triangles.
+On the 34 changed faces, the median reduction in `cvEnergy` after STEP
+import was 6.9% at grid 72 and 7.0%
 at 143 and 216. All three grids showed lower peak curvature rates on
 all 34. Across the full selection, triangle-centre RMS fell from 0.4480
 to 0.4467 mm while normal RMS rose from 1.593° to 1.599°. Individual
@@ -980,6 +986,21 @@ The energy check kept the original trim there.
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --detail-areas 25000 10000 4000 --max-normal-deg 10 --nested-comb --disjoint-vertices --reselect --repeats 1
 ```
+
+Add `--fair` to this **reselected** run. Of 79 single-span trims, 35
+passed with the first direction alone, another 16 with the second and
+two with both. The first 35 fits were unchanged from `920e1d0`. On the
+18 additional trims, both energy and peak curvature rate fell after
+STEP import at grids 216, 285 and 427, which took no part in choosing
+the fits. At grid 427 the median energy reduction at the original scale
+was 0.28% and the largest was 75.2%. All 163 faces passed A+ separately.
+
+Compared with first-direction fairing on these same 100,107 triangles,
+centre RMS fell from 0.4467 to 0.4441 mm and normal RMS rose from 1.599°
+to 1.602°. The peak normal error stayed at 9.99944° and the numerical
+triangle bound at 1.999948 mm. Fairing alone cost 9.22 vs 12.10 CPU
+seconds for the 79 fixed cuts (medians of three alternating warm runs
+per version, single-threaded BLAS).
 
 ## Porsche panel comparison
 

@@ -587,13 +587,32 @@ def test_open_comb_batch_matches_trimmed_sections():
 
         batch = rows(k, ds)
         assert batch == rows(k.T.copy().T, ds.T.copy().T)
-        # An invalid column on the right forces the indexed walk on
+        # An invalid column on the right forces the trimmed walk on
         # the exact same stretches, with the same original indices.
         assert batch == rows(np.c_[k, np.full(len(k), np.nan)], np.c_[ds, ds[:, -1]])
         # Only the two unit-length sign changes reach the threshold.
         # The other sign changes have lengths 1/4 and 1/2.
         assert batch[1][3] == (0 if checks_only else 2)
         assert batch[3][2] == [1]
+
+
+def test_trim_gaps_separate_turns_and_inflections():
+    # Two ripples, a flat between teeth, and isolated hits too short to
+    # grade. Markers keep their grid indices even after several gaps.
+    gap = np.nan
+    k = np.array([[-1, 1, -1, gap, -1, 1, -1, 1, gap, -1, 1],
+                  [gap, 1, gap, -1, 1, gap, 0, 1, 0, 1, 0],
+                  [gap] * 11])
+    ds = np.ones_like(k)
+    ds[0, 0] = .5  # enough for a turn but too short for a visible sign change
+    closed = np.zeros(len(k), bool)
+    for values, lengths in ((k, ds), (k.T.copy().T, ds.T.copy().T)):
+        for checks_only in (False, True):
+            sections = [(r, loop, list(turns), count) for r, loop, turns, count in
+                        C._comb_sections(values, lengths, closed, 1., checks_only)]
+            assert sections == [(0, False, [1], 0 if checks_only else 1),
+                                (0, False, [5, 6], 0 if checks_only else 3),
+                                (1, False, [7], 0)]
 
 
 def test_comb_grid_agrees_with_individual_samples():
@@ -926,7 +945,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
-         test_open_comb_batch_matches_trimmed_sections, test_comb_grid_agrees_with_individual_samples,
+         test_open_comb_batch_matches_trimmed_sections, test_trim_gaps_separate_turns_and_inflections,
+         test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,

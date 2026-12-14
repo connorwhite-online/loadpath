@@ -1081,12 +1081,12 @@ def _closed(P, T, gap, bend):
     return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
 
 
-def _inflections(k, ds, eps):
-    """Count visible changes in curvature sign along the last axis."""
+def _inflection_mask(k, ds, eps):
+    """Mark intervals with a visible change in curvature sign along the last axis."""
     a, b = k[..., :-1], k[..., 1:]
     changes = np.sign(a) * np.sign(b) < 0
     visible = np.maximum(np.abs(a), np.abs(b)) * ds >= eps
-    return (changes & visible).sum(axis=-1)
+    return changes & visible
 
 
 def _open_turns(k, ds, eps):
@@ -1096,21 +1096,45 @@ def _open_turns(k, ds, eps):
     return turns
 
 
+def _trimmed_open_sections(K, ds, eps, checks_only):
+    """Walk contiguous slices between trim gaps or singular samples."""
+    # False at both ends pairs each start with its exclusive stop in the
+    # same row. A prefix count gives just the intervals inside each slice.
+    rows, cols = np.nonzero(np.diff(~np.isnan(K), axis=1, prepend=False, append=False))
+    if not checks_only:
+        counts = np.zeros(K.shape, dtype=np.intp)
+        np.cumsum(_inflection_mask(K, ds, eps), axis=1, out=counts[:, 1:])
+    for r, start, stop in zip(rows[::2].tolist(), cols[::2].tolist(), cols[1::2].tolist()):
+        if stop - start < 3:
+            continue
+        k, lengths = K[r, start:stop], ds[r, start:stop - 1]
+        turns = _open_turns(k, lengths, eps)
+        # Only a nonempty result needs the original NumPy range test.
+        # Keep its exact reduction order even at the angular threshold.
+        if turns and not (k.max() - k.min()) * lengths.sum() >= eps:
+            turns = []
+        infl = 0 if checks_only else int(counts[r, stop - 1] - counts[r, start])
+        yield r, False, [start + t for t in turns], infl
+
+
 def _comb_sections(K, seg, closed, eps, checks_only):
     """Yield row, closure, original turn indices and inflections per usable stretch.
 
     Complete open grids have one stretch per row. Batch the range test
     and sign changes, retaining the same arclength walk for each turn.
-    Trim gaps, singular samples and loops still need individual indexing.
+    Open trims stay in row order. A loop may wrap across the seam.
     """
-    if not closed.any() and not np.isnan(K).any():
+    if not closed.any():
         # In either direction reduce along contiguous rows, as when
         # gathering each stretch by its sample indices.
         K = np.ascontiguousarray(K)
         ds = np.ascontiguousarray(seg[:, :-1])
+        if np.isnan(K).any():
+            yield from _trimmed_open_sections(K, ds, eps, checks_only)
+            return
         active = np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
         if not checks_only:
-            inflections = _inflections(K, ds, eps)
+            inflections = _inflection_mask(K, ds, eps).sum(axis=1)
         for r, walk in enumerate(active):
             turns = _open_turns(K[r], ds[r], eps) if walk else []
             yield r, False, turns, 0 if checks_only else int(inflections[r])
@@ -1127,7 +1151,7 @@ def _comb_sections(K, seg, closed, eps, checks_only):
                 turns = _turns_closed(k, ds, eps) if loop else _open_turns(k, ds, eps)
             infl = 0
             if not checks_only:
-                infl = int(_inflections(np.r_[k, k[:1]] if loop else k, ds, eps))
+                infl = int(_inflection_mask(np.r_[k, k[:1]] if loop else k, ds, eps).sum())
             yield r, loop, idx[turns], infl
 
 

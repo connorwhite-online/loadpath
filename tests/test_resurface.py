@@ -845,6 +845,70 @@ def test_fairing_a_single_span_reduces_curvature_variation_on_the_same_trim():
     assert not paneltrim._fairer_trim(after, before)
 
 
+def test_fairing_across_a_long_sheet_survives_step_readback():
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+    from loadpath import classa, panelerror, paneltrim, step
+
+    # The crown runs across the shorter principal direction, V.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 13).apply_scale([1., 5., 1.])
+    original = paneltrim._fit_region(sheet, .1, (6,), .12, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert trial.fit["poles"] == [6, 10]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    with TemporaryDirectory() as folder:
+        saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
+                                decimals=None, verify=True, keep_readback=True)
+    reopened, = classa._topology(saved["readBackShape"])[0]
+    assert paneltrim._regular_trim(reopened, nested_comb=True)
+    assert paneltrim._centre_angles(sheet, trial, reopened).max() <= 3.
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(reopened, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, reopened)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_a_radial_crown_can_require_both_directions():
+    from loadpath import classa, paneltrim
+
+    # This shallow crown needs both directions to pass all checks.
+    x = np.linspace(-20., 20., 17)
+    sheet = _panel_sheet(x, np.zeros_like(x), 17)
+    sheet.vertices[:, 1] = (sheet.vertices[:, 1] - 8) * 19/8
+    a, b = sheet.vertices[:, :2].T
+    sheet.vertices[:, 2] = .5*np.cos(1.4*np.pi*np.hypot(a/20, b/19))
+    original = paneltrim._fit_region(sheet, .1, (6,), .2, "backoff", .0001, True)
+    _, trial, face = paneltrim._fair_region(*original, 5., .0001)
+    assert trial.fit["poles"] == [10, 10]
+    np.testing.assert_array_equal(trial.sample_uv, original[1].sample_uv)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= original[1].fit[key]
+    size = classa.part_size(original[2])
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (original[2], face)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_preserves_the_own_size_energy_check():
+    from loadpath import classa, paneltrim, surfacing
+
+    # A scaled version can appear fairer at the original size even
+    # though the relative curvature variation grew on the new trim.
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 7)
+
+    def fit(scale):
+        support = surfacing.fit_scattered_panel(sheet.vertices * scale, .1*scale[2], (6, 6))
+        return surfacing.trim_panel(support, sheet.faces)
+
+    before, after = fit([1., 1., 1.]), fit([2., 2., 2.2])
+    a = classa.face_metrics(before, grid=72)[0]
+    b = classa.face_metrics(after, grid=72, size=classa.part_size(before))[0]
+    assert b["cvEnergy"] < a["cvEnergy"] < classa.face_metrics(after, grid=72)[0]["cvEnergy"]
+    assert not paneltrim._fairer_trim(before, after)
+
+
 def test_fairing_keeps_quadratics_and_rejects_conflicting_objectives():
     from loadpath import paneltrim
 

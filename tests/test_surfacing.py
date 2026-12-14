@@ -1322,6 +1322,10 @@ def test_perspective_zebra():
     expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
     assert np.allclose(img[:, :, 0], expected, atol=1)
 
+    shifted = Q.zebra_image(mirror, cam, axis=axis, stripes=8, phase=np.pi/2)
+    expected = 140 + 100 * np.tanh(6 * np.cos(8 * angle))
+    assert np.allclose(shifted[:, :, 0], expected, atol=1)
+
     # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
     # triangle at depth 2.5. The actual intersection is at depth 2,
     # in front of the flat triangle at 2.25.

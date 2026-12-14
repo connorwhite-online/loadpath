@@ -23,6 +23,7 @@ catch a phantom ridge or a lump before anyone looks:
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
+  `zebra_sweep` for a moving stripe pattern checked on a tilted mirror,
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -31,6 +32,7 @@ catch a phantom ridge or a lump before anyone looks:
 from __future__ import annotations
 
 from functools import lru_cache
+from numbers import Real
 
 import numpy as np
 
@@ -680,14 +682,16 @@ def _pixel_values(S, F, owner, X, perspective, *, clamp=False):
 
 
 def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                  *, spline_normals=False):
+                  *, spline_normals=False, phase=0.):
     """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
     analytic unit normals on an n=(nu, nv) parameter grid, with no normal
     smoothing. This keeps the edge of a curved panel from looking flat
     where facet normals would have neighbours on only one side. Checked
     against a quadratic panel in tests/test_surfacing.py. With
-    spline_normals=True, evaluate normals at visible UVs instead."""
-    return zebra_surfaces([surface], camera, stripes, axis, n, background, spline_normals=spline_normals)
+    spline_normals=True, evaluate normals at visible UVs instead.
+    The optional phase shifts the pattern in radians."""
+    return zebra_surfaces([surface], camera, stripes, axis, n, background,
+                          spline_normals=spline_normals, phase=phase)
 
 
 def _zebra_axis(surface, axis, count):
@@ -813,7 +817,7 @@ def _visible_normals(patches, visible, params):
 
 
 def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                   *, spline_normals=False):
+                   *, spline_normals=False, phase=0.):
     """Reflect strip lights on a flat iterable of untrimmed Surface patches.
     A shared depth buffer selects the visible patch at each pixel. Each
     side of a seam keeps its analytic normals, including at sharp folds.
@@ -822,7 +826,31 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     knot spans. With spline_normals=True, interpolate UVs with perspective
     correction and evaluate spline tangents at the visible samples. The
     tessellation still determines coverage and depth. Checked on overlapping
-    panels, sharp knots and a cubic with a hidden interior slope."""
+    panels, sharp knots and a cubic with a hidden interior slope.
+    The optional phase shifts the pattern in radians."""
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals)
+    return _stripe_frame(stripes * angles, mask, background, phase)
+
+
+def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
+                background=(255, 255, 255), *, spline_normals=False):
+    """Inspect untrimmed patches under one moving period of the stripe pattern.
+
+    Fix the camera and light axis, then evaluate visibility and reflections
+    once. Return an iterator of independent RGB images at phases 2πi/frames,
+    starting with zebra_surfaces and omitting the duplicate endpoint.
+    Pass [surface] to inspect a single patch.
+    """
+    if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
+        raise ValueError("frames must be a positive integer")
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals)
+    pattern = stripes * angles
+    # Retain only the visible pattern and mask between frames. In particular
+    # the tessellation and per-pixel tangents can be released immediately.
+    return (_stripe_frame(pattern, mask, background, 2 * np.pi * i / frames) for i in range(frames))
+
+
+def _surface_angles(surfaces, camera, axis, n, spline_normals):
     from .raster import _raster
     if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
@@ -854,15 +882,16 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective, clamp=spline_normals)
     if spline_normals:
         values = _visible_normals(patches, owner[mask], values)
-    return _zebra_pixels(values, mask, camera, stripes, axis, background)
+    return _reflection_angles(values, mask, camera, axis), mask
 
 
-def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255)):
+def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
     """Zebra stripes (H, W, 3 uint8): the reflection of a row of parallel
     strip lights, as a car designer's studio shows them. The lights run
     along `axis` (world, default the camera's right), so the stripes cross
     the form; they stay smooth over a G2 surface, bend sharply at a
-    curvature break, kink at a tangent break, and wobble over a lump."""
+    curvature break, kink at a tangent break, and wobble over a lump.
+    The optional phase shifts the pattern in radians."""
     from .raster import render
     r = render(mesh, camera)
     N = np.asarray(mesh.vertex_normals, float)
@@ -870,10 +899,14 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
         A, _ = _adjacency(mesh)
         N = _smooth(A, N, smooth)
     m = r["mask"]
-    return _zebra_pixels(_pixel_interp(mesh, r, N)[m], m, camera, stripes, axis, background)
+    return _zebra_pixels(_pixel_interp(mesh, r, N)[m], m, camera, stripes, axis, background, phase)
 
 
-def _zebra_pixels(n, m, camera, stripes, axis, background):
+def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
+    return _stripe_frame(stripes * _reflection_angles(n, m, camera, axis), m, background, phase)
+
+
+def _reflection_angles(n, m, camera, axis):
     n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
     if camera.perspective:
@@ -896,13 +929,17 @@ def _zebra_pixels(n, m, camera, stripes, axis, background):
         up = camera.right - (camera.right @ ax) * ax
     up /= np.linalg.norm(up)
     side = np.cross(ax, up)
-    ang = np.arctan2(refl @ up, refl @ side)
-    val = 0.5 + 0.5 * np.tanh(6.0 * np.sin(stripes * ang))
-    img = np.empty(m.shape + (3,), float)
-    img[:] = background
-    shade = 40 + 200 * val
-    img[m] = shade[:, None]
-    return np.clip(img, 0, 255).astype(np.uint8)
+    return np.arctan2(refl @ up, refl @ side)
+
+
+def _stripe_frame(pattern, mask, background, phase):
+    if not isinstance(phase, Real) or not np.isfinite(phase):
+        raise ValueError("stripe phase must be a finite angle in radians")
+    val = 0.5 + 0.5 * np.tanh(6.0 * np.sin(pattern + (phase % (2 * np.pi))))
+    img = np.empty(mask.shape + (3,), np.uint8)
+    img[:] = np.clip(np.asarray(background, float), 0, 255)
+    img[mask] = (40 + 200 * val)[:, None]
+    return img
 
 
 def curvature_image(mesh, camera, values, limit=None, background=(255, 255, 255)):
