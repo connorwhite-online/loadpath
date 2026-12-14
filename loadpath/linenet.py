@@ -21,10 +21,20 @@ way a surfacer closes a sketch:
    one boundary loop (an annulus round an arch, the body round a closed
    line) is cut along the shortest path between its loops until it is a
    disk;
-4. corners: of the junctions on a region's boundary the four where the
-   boundary turns most (the rest stay on the sides as T-junctions, which
-   the layout takes); a region with fewer junctions takes its sharpest
-   boundary turns, then arclength quarters;
+4. corners: every point where the region's boundary kinks past the
+   crease angle within the skin's tangent plane (the turn over a 10 mm
+   chord less half the turn over 20 mm, so a curved side is no kink),
+   read on the network smoothed along its lines (the edge paths zigzag by
+   an edge); at least four (sharpest turns, then arclength quarters);
+5. a region with n != 4 corners is cut into n quads from its centre to
+   its sides' midpoints (Catmull-Clark), the cuts laid by a Tutte map onto
+   the regular n-gon and faired along themselves as far as they stay
+   inside the region.
+
+Measured 2026-12-14 (the layout thread laid v1, corners at junctions only:
+sides kinked at T-points in regions holding 85-97 % of the area): v2 car
+474 quads, 19 % with a side kinking past 10 degrees (all on the cuts of
+split regions, where the map bends), truck 514 / 40 %, Porsche 677 / 23 %.
 
 Output (`to_json`): {"lines": [{"points": [[x,y,z], ...]}] (one per
 boundary segment between nodes), "regions": [{"sides": [[[line,
@@ -303,88 +313,286 @@ def _merge_small(net, lab):
     return lab
 
 
-def _turn(V, loop, i, k):
-    n = len(loop)
-    a, b, c = V[loop[(i - k) % n]], V[loop[i]], V[loop[(i + k) % n]]
-    u, w = b - a, c - b
-    nu, nw = np.linalg.norm(u), np.linalg.norm(w)
-    if nu < 1e-12 or nw < 1e-12:
-        return 0.0
-    return float(np.arccos(np.clip(u @ w / (nu * nw), -1.0, 1.0)))
+def smooth_positions(net, rounds=40):
+    """Positions of the cut graph's vertices with the edge-path zigzag taken out: each vertex on a line
+    (two cut neighbours) moved toward their mean, junctions and line ends held, then back onto the skin.
+    The edge paths zigzag by about an edge (4 mm on a 40k-face car skin), so a side's direction is only
+    steady over chords of a few edges until this is done."""
+    nb = {}
+    for a, b in net.cut:
+        nb.setdefault(a, []).append(b)
+        nb.setdefault(b, []).append(a)
+    vs = np.array(sorted(nb))
+    if not len(vs):
+        return {}
+    loc = {v: i for i, v in enumerate(vs)}
+    X = net.V[vs].copy()
+    two = np.array([len(nb[v]) == 2 for v in vs])
+    A = np.array([loc[nb[v][0]] if len(nb[v]) == 2 else i for i, v in enumerate(vs)])
+    B = np.array([loc[nb[v][1]] if len(nb[v]) == 2 else i for i, v in enumerate(vs)])
+    for _ in range(rounds):
+        X[two] = 0.5 * X[two] + 0.25 * (X[A[two]] + X[B[two]])
+    X = net.mesh.nearest.on_surface(X)[0]
+    return {int(v): X[i] for i, v in enumerate(vs)}
 
 
-def corners(net, lab):
-    """Four corners per disk region: {region: (loop, [4 loop indices])}."""
+def _smooth_loop(V, loop, fixed, rounds=10):
+    """Loop positions with the edge-path zigzag taken out (umbrella steps along the loop, fixed points held);
+    the turns are read on these, the faces are laid on the skin again by the layout."""
+    P = V[loop].copy()
+    hold = np.array([v in fixed for v in loop])
+    for _ in range(rounds):
+        Q = 0.5 * (np.roll(P, 1, 0) + np.roll(P, -1, 0))
+        P = np.where(hold[:, None], P, 0.5 * (P + Q))
+    return P
+
+
+def _chord_turn(P, chord, N=None):
+    """Turn of a closed polyline at each point between the chords `chord` back and ahead (radians);
+    with the skin's normals N, the turn within the tangent plane (geodesic: a side running over a round
+    of the skin bends with it, which a face's side may; it may not kink across it)."""
+    n = len(P)
+    s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(np.vstack([P, P[:1]]), axis=0), axis=1))]
+    L = s[-1]
+    out = np.zeros(n)
+    ss = np.r_[s[:-1] - L, s[:-1], s[:-1] + L]
+    PP = np.vstack([P, P, P])
+    for i in range(n):
+        a = PP[np.searchsorted(ss, s[i] - chord) ]
+        b = PP[min(np.searchsorted(ss, s[i] + chord), 3 * n - 1)]
+        u, w = P[i] - a, b - P[i]
+        if N is not None:
+            u, w = u - N[i] * (u @ N[i]), w - N[i] * (w @ N[i])
+        nu, nw = np.linalg.norm(u), np.linalg.norm(w)
+        if nu > 1e-12 and nw > 1e-12:
+            out[i] = np.arccos(np.clip(u @ w / (nu * nw), -1.0, 1.0))
+    return out, s[:-1], L
+
+
+def corners(net, lab, chord=None, pos=None):
+    """Corners per disk region: every point where its boundary kinks more than the crease angle at the
+    scale of `chord` (default two plane spacings, ~10 mm on a car at 1:10), one per `chord`;
+    at least 4 (sharpest turns, then arclength quarters). {region: (loop, [indices], P smoothed)}."""
+    from .curvenet import CREASE_DEG
+    chord = chord or 2.0 * net.spacing
     deg = {}
     for a, b in net.cut:
         deg[a] = deg.get(a, 0) + 1
         deg[b] = deg.get(b, 0) + 1
-    k = max(2, int(round(net.spacing / net.h)))
+    junction = {v for v, d in deg.items() if d >= 3}
     out = {}
     for r in np.unique(lab):
         loops = net.boundary_loops(lab, r)
         if len(loops) != 1 or len(loops[0]) < 8:
             continue
         loop = loops[0]
+        P = np.array([pos[v] for v in loop]) if pos is not None else _smooth_loop(net.V, loop, junction)
+        L0 = float(np.linalg.norm(np.diff(np.vstack([P, P[:1]]), axis=0), axis=1).sum())
+        c = min(chord, L0 / 8.0)
+        # a kink, not a bend: the turn over the chord less half the turn over twice it (a circle's
+        # boundary turns c/R and 2c/R, no kink; a corner of theta turns theta both times)
+        # the region's own normal at each boundary vertex (its faces round it): on a line along a crisp
+        # edge the skin's nearest face flips between the two sides, and the flips read as turns
+        fr = np.flatnonzero(lab == r)
+        acc = np.zeros((len(net.V), 3))
+        for j in range(3):
+            np.add.at(acc, net.F[fr, j], net.mesh.face_normals[fr] * net.mesh.area_faces[fr, None])
+        N = acc[loop]
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+        t1, s, L = _chord_turn(P, c, N)
+        t2 = _chord_turn(P, min(2 * c, L0 / 4.0), N)[0]
+        turn = 2.0 * np.maximum(t1 - 0.5 * t2, 0.0)
         n = len(loop)
-        kk = min(k, max(1, n // 8))
-        turn = np.array([_turn(net.V, loop, i, kk) for i in range(n)])
-        gap = n // 8
+        lim = np.radians(CREASE_DEG)
+        gap = min(chord, L / 8.0)
+
+        def apart(i, chosen, g):
+            return all(min(abs(s[i] - s[j]), L - abs(s[i] - s[j])) >= g for j in chosen)
         chosen = []
-        for pool in ([i for i in range(n) if deg.get(loop[i], 0) >= 3], list(range(n))):
-            for i in sorted(pool, key=lambda i: -turn[i]):
-                if len(chosen) == 4:
-                    break
-                if all(min(abs(i - j), n - abs(i - j)) > gap for j in chosen):
-                    chosen.append(i)
+        for i in np.argsort(-turn):
+            if turn[i] <= lim:
+                break
+            if apart(i, chosen, gap):
+                chosen.append(int(i))
+        for i in np.argsort(-turn):
+            if len(chosen) >= 4:
+                break
+            if apart(i, chosen, L / 8.0):
+                chosen.append(int(i))
         q = 0
-        while len(chosen) < 4:           # a round region: arclength quarters
-            i = (q * n) // 4
-            if all(min(abs(i - j), n - abs(i - j)) > gap // 2 for j in chosen):
+        while len(chosen) < 4 and q < 64:
+            i = int(np.searchsorted(s, (q / 4.0) * L) % n)
+            if apart(i, chosen, L / 16.0):
                 chosen.append(i)
             q += 1
-        out[int(r)] = (loop, sorted(chosen))
+        out[int(r)] = (loop, sorted(chosen), P)
     return out
 
 
-def to_json(net, lab, path=None, V=None):
+def _tutte(net, lab, r, loop, ch):
+    """Region r mapped onto the regular n-gon (n = len(ch) corners), boundary by arclength per side:
+    (vertex ids, uv, faces in local ids)."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    faces = net.F[lab == r]
+    verts = np.unique(faces)
+    loc = -np.ones(len(net.V), np.int64)
+    loc[verts] = np.arange(len(verts))
+    Fl = loc[faces]
+    n = len(ch)
+    poly = np.c_[np.cos(2 * np.pi * np.arange(n) / n), np.sin(2 * np.pi * np.arange(n) / n)]
+    m = len(loop)
+    uvb = np.zeros((m, 2))
+    for k in range(n):
+        a, b = ch[k], ch[(k + 1) % n]
+        idx = [(a + j) % m for j in range(((b - a) % m) + 1)]
+        X = net.V[[loop[i] for i in idx]]
+        t = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
+        t = t / max(t[-1], 1e-12)
+        for i, tt in zip(idx, t):
+            uvb[i] = (1 - tt) * poly[k] + tt * poly[(k + 1) % n]
+    # cotangent weights, floored positive (a Tutte map then, no fold: Floater 2003), as subdlayout._harmonic:
+    # uniform weights bunch the skin's small triangles and bend the n-gon's straight spokes on the skin
+    N = len(verts)
+    X = net.V[verts]
+    rows, cols, vals = [], [], []
+    for a, b, c in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+        u, w = X[Fl[:, a]] - X[Fl[:, c]], X[Fl[:, b]] - X[Fl[:, c]]
+        cot = (u * w).sum(1) / np.maximum(np.linalg.norm(np.cross(u, w), axis=1), 1e-12)
+        cot = np.maximum(0.5 * cot, 1e-3)
+        rows += [Fl[:, a], Fl[:, b]]
+        cols += [Fl[:, b], Fl[:, a]]
+        vals += [cot, cot]
+    W = sp.coo_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(N, N)).tocsr()
+    Lp = sp.diags(np.asarray(W.sum(1)).ravel()) - W
+    b = loc[np.array(loop)]
+    free = np.setdiff1d(np.arange(N), b)
+    uv = np.zeros((N, 2))
+    uv[b] = uvb
+    if len(free):
+        A = Lp[free][:, free].tocsc()
+        rhs = -Lp[free][:, b] @ uvb
+        uv[free] = np.c_[spsolve(A, rhs[:, 0]), spsolve(A, rhs[:, 1])]
+    return verts, uv, Fl, poly
+
+
+def _map_back(net, verts, uv, Fl, Q):
+    """Points of the parameter plane back on the skin: the triangle holding each (barycentric, all >= -tol)."""
+    A, B, C = uv[Fl[:, 0]], uv[Fl[:, 1]], uv[Fl[:, 2]]
+    T00, T01, T10, T11 = B[:, 0] - A[:, 0], C[:, 0] - A[:, 0], B[:, 1] - A[:, 1], C[:, 1] - A[:, 1]
+    det = T00 * T11 - T01 * T10
+    ok = np.abs(det) > 1e-15
+    out = []
+    for q in Q:
+        dx, dy = q[0] - A[:, 0], q[1] - A[:, 1]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            l1 = (T11 * dx - T01 * dy) / det
+            l2 = (-T10 * dx + T00 * dy) / det
+        worst = np.where(ok, np.minimum(np.minimum(l1, l2), 1 - l1 - l2), -np.inf)
+        fi = int(np.argmax(worst))
+        if worst[fi] < -1e-6:
+            out.append(None)
+            continue
+        X = net.V[verts[Fl[fi]]]
+        out.append((1 - l1[fi] - l2[fi]) * X[0] + l1[fi] * X[1] + l2[fi] * X[2])
+    return out
+
+
+def to_json(net, lab, path=None, samples=48):
     """The network as {"lines": [{"points"}], "regions": [{"sides", "corners"}]}
-    (module docstring). Segments run between nodes: junctions of the cut
-    graph and every region's corners."""
+    (module docstring): every region four-sided. A region with n != 4
+    corners is cut into n quads at its centre (the n-gon's centre under a
+    Tutte map, so no cut folds) and its sides' arclength midpoints, the
+    Catmull-Clark split. Segments run between nodes (junctions, corners,
+    side midpoints) and are written smoothed (`_smooth_loop`)."""
     import json
-    V = net.V if V is None else V
     deg = {}
     for a, b in net.cut:
         deg[a] = deg.get(a, 0) + 1
         deg[b] = deg.get(b, 0) + 1
-    cs = corners(net, lab)
+    pos = smooth_positions(net)
+    cs = corners(net, lab, pos=pos)
+    mids = {}
+    for r, (loop, ch, P) in cs.items():
+        if len(ch) == 4:
+            continue
+        m = len(loop)
+        mm = []
+        for k in range(len(ch)):
+            a, b = ch[k], ch[(k + 1) % len(ch)]
+            idx = [(a + j) % m for j in range((b - a) % m + 1)]
+            X = P[idx]
+            t = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(X, axis=0), axis=1))]
+            mm.append(idx[int(np.argmin(np.abs(t - 0.5 * t[-1])))])
+        mids[r] = mm
     nodes = {v for v, d in deg.items() if d >= 3}
-    for loop, ch in cs.values():
-        nodes |= {loop[i] for i in ch}
-    seg_id, lines, regions = {}, [], []
-    for r, (loop, ch) in cs.items():
-        n = len(loop)
-        start = ch[0]
-        order = [(start + j) % n for j in range(n + 1)]
-        sides, cur, side = [], [], []
-        cut_at = set(ch)
-        for j, i in enumerate(order):
+    for r, (loop, ch, P) in cs.items():
+        nodes |= {loop[i] for i in ch} | {loop[i] for i in mids.get(r, [])}
+    seg_id, lines = {}, []
+
+    def boundary(loop, a, b):
+        """[[line, reversed], ...] from loop index a to b (forward)."""
+        m = len(loop)
+        idx = [(a + j) % m for j in range((b - a) % m + 1)]
+        out, cur = [], [loop[idx[0]]]
+        for i in idx[1:]:
             v = loop[i]
             cur.append(v)
-            if j > 0 and (v in nodes or i in cut_at):
-                key = (min(cur[0], cur[-1]), max(cur[0], cur[-1]), min(cur[1:-1] or [-1]))
+            if v in nodes or i == b:
+                key = ("b", min(cur[0], cur[-1]), max(cur[0], cur[-1]), min(cur[1:-1] or [-1]), len(cur))
                 if key not in seg_id:
                     seg_id[key] = (len(lines), cur[0])
-                    lines.append({"points": np.round(V[cur], 4).tolist()})
+                    lines.append({"points": np.round([pos[u] for u in cur], 4).tolist()})
                 li, first = seg_id[key]
-                side.append([li, bool(first != cur[0])])
+                out.append([li, bool(first != cur[0])])
                 cur = [v]
-                if i in cut_at:
-                    sides.append(side)
-                    side = []
-        if len(sides) == 4:
-            regions.append({"sides": sides, "corners": np.round(V[[loop[i] for i in ch]], 4).tolist(),
-                            "area": round(float(net.mesh.area_faces[lab == r].sum()), 2)})
+        return out
+    regions = []
+    for r, (loop, ch, P) in cs.items():
+        area = round(float(net.mesh.area_faces[lab == r].sum()), 2)
+        if len(ch) == 4:
+            sides = [boundary(loop, ch[k], ch[(k + 1) % 4]) for k in range(4)]
+            regions.append({"sides": sides, "corners": np.round([pos[loop[i]] for i in ch], 4).tolist(),
+                            "area": area, "region": r})
+            continue
+        n = len(ch)
+        verts, uv, Fl, poly = _tutte(net, lab, r, loop, ch)
+        mid_uv = 0.5 * (poly + np.roll(poly, -1, 0))
+        spokes = []
+        for k in range(n):                       # centre -> midpoint of side k, mapped back to the skin
+            Q = np.outer(np.linspace(0, 1, samples), mid_uv[k])
+            X = _map_back(net, verts, uv, Fl, Q[:-1])
+            if any(x is None for x in X):
+                spokes = None
+                break
+            X = np.vstack(X + [pos[loop[mids[r][k]]]])
+            # the map is piecewise linear on the skin's triangles: its straight lines bend at every edge
+            # they cross, so the spoke is faired along itself (ends held) and put back on the skin
+            # (as far as it stays inside its region: faired straight across a concave stretch of the
+            # boundary it would leave it)
+            Y = X.copy()
+            for _ in range(10):
+                Z = Y.copy()
+                for _ in range(40):
+                    Z[1:-1] = 0.5 * Z[1:-1] + 0.25 * (Z[:-2] + Z[2:])
+                Z[1:-1], _, f = net.mesh.nearest.on_surface(Z[1:-1])
+                if (lab[f] != r).any():
+                    break
+                Y = Z
+            X = Y
+            spokes.append(len(lines))
+            lines.append({"points": np.round(X, 4).tolist()})
+        if spokes is None:
+            continue
+        centre = lines[spokes[0]]["points"][0]
+        for k in range(n):                       # quad k: corner k, mid k, centre, mid k-1
+            km = (k - 1) % n
+            sides = [boundary(loop, mids[r][km], ch[k]), boundary(loop, ch[k], mids[r][k]),
+                     [[spokes[k], True]], [[spokes[km], False]]]
+            sides = [sides[1], sides[2], sides[3], sides[0]]
+            regions.append({"sides": sides, "corners": np.round([pos[loop[ch[k]]], pos[loop[mids[r][k]]], centre,
+                                                                  pos[loop[mids[r][km]]]], 4).tolist(),
+                            "area": None, "region": r, "split": [k, n]})
     out = {"lines": lines, "regions": regions}
     if path:
         with open(path, "w") as f:

@@ -663,6 +663,18 @@ seen from two views are kept with a higher confidence. On the Tripo truck's four
 The rest are mostly reflections on the photoreal paint, the wheels and the roof rack: a render's highlight
 edge reads as a line, so a picture line needs the mesh's confirmation before it is held.
 
+### Hard-band face fit, and where the wiggle really comes from (2026-12-14, `bandfit.py`)
+
+`bandfit.fair_face(surface, samples, band)`: the fairest face (third-difference energy on the poles) whose every sample stays within +-band along the face normal, the two outer pole rows held, solved as a convex QP by ADMM (OSQP splitting, adaptive rho). Band = noise p99 (2.576 x resurface's sigma; car 0.39 mm). 1-10 s a face (200 s for a 9k-pole whole side). Not wired into `resurface`: it does not pass the wiggle check yet, for a reason outside the interior.
+
+| CarConcept, band 0.39 mm | faces | extrema per face (median) before -> after | source p99 |
+|---|---|---|---|
+| six-face box layout | 6 | 20-27 -> 20-25 (same at a 5 mm band) | 0.49 -> about equal |
+| laid on the linenet network | 189 | 15 -> 14 (13 with the interior entirely free) | 0.86 -> 0.66 (offset) |
+| same, lines band-faired first | 181 | 14 -> 14 | |
+
+What the check reads: the face edges as space curves are fair (median 2 extrema, 55% pass), but the normal curvature along the same edges has a median of 8 (14 of 756 sides pass), because the held G1 ribbon row is built from S's normal field, which carries S's span ripple. Band-fairing the network lines in 1D works (segments with at most 2 extrema: car 79 -> 349 of 454, truck 121 -> 368 of 577, Porsche 66 -> 262 of 481), but the layout re-fits each line to S's paths and its ribbon to S's normals, so it does not reach the faces. Next lever: a band-faired normal field (ribbon) along each line, then this fit inside.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
