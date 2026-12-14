@@ -143,6 +143,21 @@
    "pitches"
   ]
  },
+ "loadpath_edit": {
+  "effect": "job",
+  "required": [
+   "job_id"
+  ],
+  "optional": [
+   "base_dir",
+   "dry_run",
+   "edits",
+   "handles",
+   "policy",
+   "study",
+   "time_limit"
+  ]
+ },
  "loadpath_edit_surface": {
   "effect": "write",
   "required": [

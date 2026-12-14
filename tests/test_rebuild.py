@@ -319,6 +319,29 @@ def test_spawn_hands_its_job_the_given_environment():
     assert seen[rb.SEED_ENV] == "/s.npz" and seen["PYTHONUNBUFFERED"] == "1"
 
 
+def test_edit_verb_routes_surface_and_study_edits():
+    from loadpath import editverb, mcp_server
+    with tempfile.TemporaryDirectory() as d:
+        step = Path(d) / "car.step"
+        step.write_text("ISO-10303-21;")
+        assert editverb.is_surface_output(str(step)) and editverb.is_surface_output(d)
+        prev = _prev(Path(d))
+        assert not editverb.is_surface_output(str(prev))
+        try:
+            editverb.edit(str(step), None, str(Path(d) / "o"), edits=None)
+            raise AssertionError("a surface output with no handles must be refused")
+        except ValueError as exc:
+            assert "handles" in str(exc)
+        try:
+            editverb.edit(str(prev), None, str(Path(d) / "o"), edits=[{"path": "a", "value": 1}], handles=[{}])
+            raise AssertionError("handles and study edits together must be refused")
+        except ValueError:
+            pass
+        got = mcp_server.edit_job(str(step), handles=[{"handle": "h", "delta": [0, 0, 1]}], base_dir=d)
+        assert got["ok"] is False and got["error"]  # surfedit missing or the output unreadable: a clear error, not a crash
+    assert "loadpath_edit" in mcp_server.TOOLS and "loadpath_rebuild" in mcp_server.TOOLS
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

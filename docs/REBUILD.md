@@ -1,6 +1,7 @@
 # Rebuild: change one input, keep the rest (design, partly built)
 
-Status: partly built. On main: `loadpath rebuild` / MCP `loadpath_rebuild` with the noop and keep tiers and a cold
+Status: partly built. The verb is now `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` are
+deprecated aliases; `edit` also takes surface `--handles`, docs/SURFACE-EDIT.md). On main: with the noop and keep tiers and a cold
 fallback (rebuild.py), the step tier from the CLI and the MCP tool (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
 named region (geomdiff.py). Not built: the mapped warm start (3.3), the design-code check
 of 3.4, stage records and the read trace (2), the bench script.

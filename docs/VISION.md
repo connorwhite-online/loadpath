@@ -66,11 +66,13 @@ Not more tools. In order of weight:
   and printability, run on every commit. Today each area has its own small set, and the surfacing bench is synthetic
   with assumed lump sizes. This is the gap that makes the others measurable.
 - **Editability.** An output that survives change: move a hole 3 mm, change a material, stretch 10%, and get the
-  same features and faces back, with stable references for assemblies and drawings. Built so far: `loadpath rebuild`
-  with noop, keep and step tiers ([REBUILD.md](REBUILD.md)). Planned: the verb is renamed to "edit" (a change set
-  against the previous result; `rebuild` stays an alias), with stable IDs, and the same verb for surfaces (re-fit a
-  few faces, not the whole run). The tool decides how much to recompute, gates run every time, and an edit reports
-  what changed so it cannot drift silently from a cold run. Not built.
+  same features and faces back, with stable references for assemblies and drawings. Built: `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` stay as
+  deprecated aliases): a change to a load, material or study field returns the part with noop, keep or step, a
+  diff of what changed ([REBUILD.md](REBUILD.md)), and STEP faces named from the study's region ids that survive
+  an edit. In progress: a warm start for moved features, and local surface refit (re-fit the few faces a handle
+  touches, not the whole run; `edit` routes `handles` to it). The tool decides how much to recompute, gates run
+  every time, and an edit reports what changed so it cannot drift silently from a cold run. Not built: stable
+  IDs beyond named faces, for assemblies and drawings.
 - **Drawings and tolerances.** Fits, GD&T and dimensions a shop can build from. Not built.
 - **Speed.** Most runs take minutes; agents iterate in seconds. See [SPEED-LOG.md](SPEED-LOG.md).
 
