@@ -531,6 +531,70 @@ def test_reblend_to_circular_primitive_keeps_curved_shoulder():
     np.testing.assert_array_equal(fixed.poles[-3:], shoulder.poles[-3:])
 
 
+def test_snap_plane_and_reblend_both_neighbours_on_step():
+    import tempfile
+    from loadpath import classa, primitive_snap
+    net = _plane(-5, 5, n=6).poles.copy()
+    net[1:-1, :, 2] = .04
+    panel = S.Surface(net)
+    left, right = _plane(-10, -5, n=6), _plane(5, 10, n=6)
+    result = primitive_snap.snap(panel, .1, [("u0", left, "u1"), ("u1", right, "u0")])
+    assert result["kind"] == "plane" and max(result["neighbourBoundsMm"]) <= .1
+    assert np.ptp(result["surface"].poles[..., 2]) < 1.e-12
+    assert np.array_equal(panel.poles, net)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "deck.step")
+        S.write_step(S.sew([result["surface"], *result["neighbours"]]), path, full_precision=True)
+        report = classa.check_file(path, samples=36, detail=True)
+        assert report["pass"] and report["counts"]["graded"] == 2, report
+        assert max(edge["G2"] for edge in report["edges"]) < 1e-9
+
+
+def test_snap_exact_sections_and_rational_movement_bound():
+    from loadpath import primitive_snap as snap
+    a = S.arc([0, 0, 0], 5., angle=1.3)
+    path = np.array([[0., 0., 0.], [0., 1., 5.], [0., 0., 10.]])
+    sweep = S.Surface(a.poles[:, None]+path, 2, 2, weights=np.tile(a.weights[:, None], (1, 3)))
+    cyl = S.revolve(S.Curve([(5, 0, 0), (5, 0, 10)], 1), angle=1.3)
+    cone = S.revolve(S.Curve([(5, 0, 0), (6, 0, 10)], 1), angle=1.3)
+    P = cyl.poles.copy()
+    P[1, :, 0] += 1.
+    for kind, patch in (("cylinder", cyl), ("cone", cone), ("extrusion", cyl.with_poles(P)),
+                        ("circular_sweep", sweep)):
+        result = snap.snap(patch, 1e-6)
+        assert result["kind"] == kind and result["boundMm"] < 1e-10, result
+    # Distinct bases, knots and rational weights. Check an interior peak.
+    altered = S.Surface(sweep.poles, 2, 2).insert_knots(u=[.22, .73], v=[.15])
+    t = np.linspace(0., 1., 81)
+    actual = np.linalg.norm(sweep(t, t) - altered(t, t), axis=2).max()
+    assert 0 < actual <= snap._bound(sweep, altered)
+
+
+def test_snap_tangent_developable_skips_the_singular_curve():
+    from loadpath import primitive_snap
+    # Twisted cubic C=(u,u²,u³) and C' in the same cubic Bernstein basis.
+    C = np.array([[0, 0, 0], [1/3, 0, 0], [2/3, 1/3, 0], [1, 1, 1]])
+    D = np.array([[1, 0, 0], [1, 2/3, 0], [1, 4/3, 1], [1, 2, 3]])
+    for a in (.5, -1.5, -.5):
+        net = C[:, None] + D[:, None] * (a + np.arange(2))[:, None]
+        result = primitive_snap.snap(S.Surface(net, 3, 1), 1e-6)
+        if a == -.5:
+            assert not result["ok"]
+        else:
+            assert result["kind"] == "tangent_developable" and result["boundMm"] < 1e-10
+
+
+def test_snap_rejects_a_pinch_and_an_overbudget_neighbour():
+    from loadpath import primitive_snap
+    net = _plane(0, 1).poles.copy()
+    net[0] = net[0, 0]
+    assert not primitive_snap.snap(S.Surface(net), .1)["ok"]
+    plane = _plane(0, 1)
+    shifted = _plane(-1, 0).with_poles(_plane(-1, 0).poles + [0., 0., 1.])
+    result = primitive_snap.snap(plane, .1, [("u0", shifted, "u1")])
+    assert not result["ok"] and result["surface"] is plane and result["neighbours"][0] is shifted
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
