@@ -213,12 +213,12 @@ def carry_back(mesh, copy, v, f):
     return np.einsum("ij,ijk->ik", bc, np.asarray(mesh.vertices)[np.asarray(mesh.faces)[fi]])
 
 
-def lay(mesh, size, faces, crease=None):
+def lay(mesh, size, faces, crease=None, seed=0):
     """A quad cage of about `faces` faces over `mesh`, sized by `size`
     (from `sized`): Instant Meshes over the immersed copy, carried back.
-    `crease` (degrees): subd.quad_cage's."""
+    `crease` (degrees) and `seed`: subd.quad_cage's."""
     from .subd import _cage_from_quads, _quads
 
-    v, f = _quads(size["copy"], faces, crease)
+    v, f = _quads(size["copy"], faces, crease, seed)
     f = f[np.array([len(set(x)) == 4 for x in f.tolist()], bool)]
     return _cage_from_quads(mesh, carry_back(mesh, size["copy"], v, f), f)

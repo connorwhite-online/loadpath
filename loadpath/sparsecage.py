@@ -2012,6 +2012,7 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     and fitted, no search: resurface's growth where a result missed
     (`resurface._grown`) sets the field from the misses it measured, and
     measures the result itself. Not mirrored: the field is the misses'.
+    `size["seed"]` (default 0) seeds the lay, for a draw again at a size.
     The `lines` a span of the field cannot carry smooth (`_crease_lines`)
     are laid on the cage's edges as creases (subdcrease.lay_creases)."""
     import os
@@ -2118,7 +2119,8 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             try:
                 # with lines to carry, the quads' field turned along the skin's edges sharper than a face of
                 # the mean width rounds within the tolerance (subd.surface_mesh's rule)
-                c1 = subdsize.lay(mesh, size, nf, crease=np.degrees(8.0 * tol / hf) if edges else None)
+                c1 = subdsize.lay(mesh, size, nf, crease=np.degrees(8.0 * tol / hf) if edges else None,
+                                  seed=int(size.get("seed", 0)))
             except (ValueError, subd.CageTopologyError) as exc:
                 if progress:
                     progress(f"sized quad layout at {nf} faces: {exc}; retrying")
@@ -2150,7 +2152,7 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
         same = not _layout_rank(c0, topology, e)[0] if topology is not None else None
         c0.mirror, c0.mirrors = None, []
         report.update(route="quad_cage", formError=e, converged=e <= tol and same is not False, mirrored=False,
-                      splits=0, draws=1, handles=same, sized=int(size["faces"]),
+                      splits=0, draws=1, handles=same, sized=int(size["faces"]), seed=int(size.get("seed", 0)),
                       creases=None if crep is None else dict(lines=crep["lines"], taken=crep["taken"],
                                                              length=round(crep["length"], 1),
                                                              laid=round(crep["takenLength"], 1)))

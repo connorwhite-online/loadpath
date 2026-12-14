@@ -448,33 +448,51 @@ def _quad_route_due(crep, gate, tol):
                 and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
 
 
-def _grown(first, laid, skin_gate, mesh, why, progress, cap=None, rounds=6):
+def _grown(first, laid, skin_gate, mesh, why, progress, cap=None):
     """The quad_cage route's cage laid again, finer where its result misses the skin (`mesh`) by more than
-    the shape gate's bound: each round's (cage, report, fit report, surface, gate), until one passes the
-    gate, the cage reaches `cap` quads (sparsecage.QUADS_DENSE), or two rounds running miss the skin by
-    no less than the best before them (one may not: Instant Meshes' rows fall differently at each count,
-    sparsecage._quad_route). `first`: the route's own result (`laid`'s tuple).
+    the shape gate's bound: each cage laid, as (cage, report, fit report, surface, gate). It stops, and says
+    which (`progress`), when a cage that keeps the mesh's handles passes the gate, the cage reaches `cap`
+    quads (sparsecage.QUADS_DENSE), the field asks no more quads than the round before, no layout is found,
+    or two rounds running miss the skin by no less than the best before them (one may not: Instant Meshes'
+    rows fall differently at each count, sparsecage._quad_route). No count of rounds is set: the field
+    grows every round and the cap ends it. `first`: the route's own result (`laid`'s tuple).
 
     Where the result misses (subd.deviation, both ways: the skin's samples off the limit surface and the
     limit points off the skin) the edge is cut by subdsize.finer_where_missed, aimed at nine tenths of the
     gate's bound, at most halved a round. The rate is the one subd.surface_mesh uses for a feature
     narrower than a face, 2, until two rounds measure it (clipped to 2-4). The cage's quad count then
-    follows the field. The search that laid `first` stops on its RMS estimate of the form error, which a
-    loss over a small share of the surface does not move: a lost leg or neck, or flat walls rounded off
-    (a generated pod, 2026-12-13: 66 quads at 2.1 mm estimated for a 2.1 mm tolerance, p99 89.6 mm)."""
+    follows the field. A cage that loses one of the mesh's handles (sparsecage._layout_rank) is drawn
+    again at that size with the next seeds, up to sparsecage.DRAWS draws as the route's own growing step
+    lays; it is not a result, so it neither passes nor counts toward the stall, and where every draw
+    loses one the growth goes on from the closest. The search that laid `first` stops on its RMS estimate
+    of the form error, which a loss over a small share of the surface does not move: a lost leg or neck,
+    or flat walls rounded off (a generated pod, 2026-12-13: 66 quads at 2.1 mm estimated for a 2.1 mm
+    tolerance, p99 89.6 mm; grown, 33.0 mm at 385 quads, 28.3 at 532, 25.5 at 924 for a 24.3 mm bound,
+    then 24.0 at 1375 with a handle lost)."""
     from . import sparsecage, subd, subdsize
 
     cap = sparsecage.QUADS_DENSE if cap is None else int(cap)
     area = float(mesh.area)
-    prev, size, hist = first, None, []
-    for _ in range(int(rounds)):
+    prev, size, hist, asked = first, None, [], 0
+
+    def stop(reason):
+        if progress:
+            progress(f"growth stopped: {reason}")
+
+    def whole(r):
+        return r[1].get("handles") is not False
+
+    while True:
         c, g = prev[0], prev[4]
-        if g["pass"] or len(c.Q) >= cap:
-            return
-        gs = skin_gate(prev[3], g)
-        hist.append((len(c.Q), gs["lostP99"]))
-        if len(hist) >= 3 and min(hist[-1][1], hist[-2][1]) >= min(h_[1] for h_ in hist[:-2]):
-            return
+        if whole(prev):
+            if g["pass"]:
+                return stop(f"the shape gate passes at {len(c.Q)} quads")
+            hist.append((len(c.Q), skin_gate(prev[3], g)["lostP99"]))
+            if len(hist) >= 3 and min(hist[-1][1], hist[-2][1]) >= min(h_[1] for h_ in hist[:-2]):
+                return stop(f"two rounds running miss the skin by no less than {min(h_[1] for h_ in hist[:-2]):.2f} "
+                            "mm (p99) before them")
+        if len(c.Q) >= cap:
+            return stop(f"{len(c.Q)} quads reach the cap of {cap}")
         rate = 2.0
         if len(hist) >= 2 and hist[-2][1] > hist[-1][1] > 0 and hist[-1][0] > hist[-2][0]:
             rate = float(np.clip(2.0 * np.log(hist[-2][1] / hist[-1][1]) / np.log(hist[-1][0] / hist[-2][0]), 2.0, 4.0))
@@ -486,18 +504,33 @@ def _grown(first, laid, skin_gate, mesh, why, progress, cap=None, rounds=6):
         h = subdsize.finer_where_missed(mesh, h, np.concatenate([Xc, H.M @ c.V]), np.concatenate([d2, d1]),
                                         0.9 * bound, rate)
         size = subdsize.for_field(mesh, h, budget=cap)
-        if size["faces"] <= len(c.Q):
-            return
+        if size["faces"] <= max(len(c.Q), asked):
+            return stop(f"the field asks ~{size['faces']} quads, no more than the {max(len(c.Q), asked)} before")
+        asked = size["faces"]
         if progress:
             progress(f"growing the quad_cage cage where it misses the skin by over {bound:.2f} mm: {len(c.Q)} -> "
                      f"~{size['faces']} quads (rate {rate:.1f})")
-        try:
-            prev = laid("quad_cage", why, size=size)
-        except (sparsecage.LayoutRejected, subd.CageTopologyError, ValueError) as e:
+        draws = []
+        for seed in range(sparsecage.DRAWS):
+            try:
+                got = laid("quad_cage", why, size=dict(size, seed=seed))
+            except (sparsecage.LayoutRejected, subd.CageTopologyError, ValueError) as e:
+                if not draws:
+                    return stop(f"no layout at ~{size['faces']} quads ({type(e).__name__}: {e})")
+                break
+            yield got
+            draws.append(got)
+            if whole(got):
+                break
+            if progress and seed + 1 < sparsecage.DRAWS:
+                progress(f"the grown cage of {len(got[0].Q)} quads lost one of the mesh's handles: drawn again "
+                         f"(seed {seed + 1})")
+        prev = next((d for d in draws if whole(d)), None)
+        if prev is None:
+            prev = min(draws, key=lambda d: skin_gate(d[3], d[4])["lostP99"])
             if progress:
-                progress(f"growth stopped: {type(e).__name__}: {e}")
-            return
-        yield prev
+                progress(f"every draw at ~{size['faces']} quads lost a handle; grown on from the closest "
+                         f"({len(prev[0].Q)} quads)")
 
 
 def _closer(new, old):

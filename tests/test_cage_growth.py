@@ -77,6 +77,35 @@ def test_a_coarse_quad_cage_grows_until_it_carries_the_leg_and_creases_the_box()
             assert run(E, axis, s) > 0.8 * found, (axis, s, run(E, axis, s), found)
 
 
+def test_a_grown_cage_that_loses_a_handle_is_drawn_again_and_its_pass_does_not_end_the_growth():
+    """The layout and gates stubbed over a sphere: the first draw of round one passes the gate but loses a
+    handle, so it is drawn again with the next seed; round two's cage passes whole and ends it, and the
+    stop says why."""
+    import trimesh
+
+    mesh = trimesh.creation.icosphere(subdivisions=3, radius=50.0)
+    said, drawn = [], []
+    script = {(1, 0): (False, True), (1, 1): (True, False), (2, 0): (True, True)}   # (handles kept, pass)
+
+    def gate(ok):
+        return {"pass": ok, "limit": 1.0, "noise": 0.1, "sigma": 0.1, "tolerance": 0.1}
+
+    def laid(route, why, size):
+        rnd = len({f for f, _ in drawn} | {size["faces"]})
+        drawn.append((size["faces"], size["seed"]))
+        whole, ok = script[(rnd, size["seed"])]
+        c = subd.quad_cage(mesh, size["faces"], seed=size["seed"])
+        return c, {"handles": None if whole else False}, {}, None, gate(ok)
+
+    first = (subd.quad_cage(mesh, 24), {"handles": None}, {}, None, gate(False))
+    p99 = iter(np.linspace(5.0, 1.0, 9))
+    got = list(R._grown(first, laid, lambda s, g: {"lostP99": float(next(p99))}, mesh, "test", said.append))
+    assert [s for _, s in drawn] == [0, 1, 0], drawn
+    assert len(got) == 3 and drawn[0][0] == drawn[1][0] < drawn[2][0], drawn
+    assert any("lost one of the mesh's handles" in m for m in said), said
+    assert said[-1].startswith("growth stopped: the shape gate passes"), said
+
+
 if __name__ == "__main__":
     import time
 
