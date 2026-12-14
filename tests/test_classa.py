@@ -487,6 +487,26 @@ def test_partial_derivatives_for_deviations_and_reflections():
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
 
 
+def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
+    from scipy.interpolate import BSpline
+
+    # One span has no interior knots. The longer nonuniform vector
+    # includes a full-multiplicity crease near the upper end.
+    for p, inner in ((2, []), (5, [-2., -.75, -.75, 1., 1., 1., 1., 1., 1.25])):
+        knots = np.r_[[-3.]*(p+1), inner, [2.]*(p+1)]
+        count = len(knots) - p - 1
+        dense = BSpline(knots, np.eye(count), p, extrapolate=True)
+        edges = np.unique(knots)
+        probes = np.r_[-3.25, np.nextafter(edges, -np.inf), edges,
+                       np.nextafter(edges, np.inf), 2.25]
+        rows = np.zeros((4, p+1))
+        for x in probes:
+            start = C._span_derivatives(knots, p, x, rows)
+            assert start == np.searchsorted(inner, x, side="right")
+            for d in range(min(p, 3) + 1):
+                np.testing.assert_allclose(rows[d], dense(x, d)[start:start+p+1], rtol=1e-13, atol=1e-13)
+
+
 def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
     from unittest.mock import patch
 
@@ -1101,6 +1121,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
+         test_local_span_search_includes_both_outer_spans_and_repeated_knots,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,

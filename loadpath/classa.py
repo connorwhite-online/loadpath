@@ -121,7 +121,8 @@ Candidate panel grid masks are checked against pointwise classification
 on notched and perforated sheets. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
 Local spline derivatives for paired probes are checked against the dense
-tensor evaluator on repeated knots, periodic seams and reopened STEP faces.
+tensor evaluator on repeated knots, extrapolated points, periodic seams
+and reopened STEP faces.
 """
 from __future__ import annotations
 
@@ -163,7 +164,15 @@ def _arr(a, kind=float):
 @njit(cache=True)
 def _span_derivatives(t, p, x, W):
     """Fill the p+1 active basis values and their derivatives at x."""
-    span = min(max(np.searchsorted(t, x, side="right") - 1, p), len(t) - p - 2)
+    # Search just the interior knots. Equality selects the right span
+    # even at a repeated knot. The outer spans extend to extrapolated x.
+    span, stop = p, len(t) - p - 1
+    while stop - span > 1:
+        mid = (span + stop) // 2
+        if x < t[mid]:
+            stop = mid
+        else:
+            span = mid
     W[0, 0] = 1.
     for k in range(1, p + 1):
         # Each denominator contains the chosen nonempty span. The k-th
@@ -190,26 +199,43 @@ def _span_derivatives(t, p, x, W):
 @njit(cache=True, fastmath={"contract"})
 def _contract_u(A, U, i, j, a, X):
     # Allow fused multiply-add as in the dense U @ A contraction.
-    # Keep the summation order and the v reduction unchanged.
+    # Read each coefficient once for XYZ and the optional homogeneous
+    # weight. Keep each summation order and the v reduction unchanged.
+    rational = A.shape[2] == 4
     for l in range(X.shape[0]):
-        for k in range(A.shape[2]):
-            total = 0.
-            for m in range(U.shape[1]):
-                total += U[a, m] * A[i+m, j+l, k]
-            X[l, k] = total
+        x = y = z = w = 0.
+        for m in range(U.shape[1]):
+            t = U[a, m]
+            x += t * A[i+m, j+l, 0]
+            y += t * A[i+m, j+l, 1]
+            z += t * A[i+m, j+l, 2]
+            if rational:
+                w += t * A[i+m, j+l, 3]
+        X[l, 0], X[l, 1], X[l, 2] = x, y, z
+        if rational:
+            X[l, 3] = w
 
 
-@njit(cache=True)
 def _paired_derivatives(A, tu, tv, u, v, order):
     """Contract only the active knot cell, with one workspace per batch."""
     p, q = len(tu) - A.shape[0] - 1, len(tv) - A.shape[1] - 1
     c = A.shape[2]
+    # Allocate once in NumPy so the first probe batch need only compile
+    # the numerical loops and not the array constructors.
     # Derivatives above the degree stay zero, including for rational
     # splines whose final Euclidean derivatives may still be nonzero.
     U = np.zeros((order + 1, p + 1))
     V = np.zeros((order + 1, q + 1))
     X = np.empty((q + 1, c))
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
+    _fill_paired(A, tu, tv, u, v, U, V, X, out)
+    return out
+
+
+@njit(cache=True)
+def _fill_paired(A, tu, tv, u, v, U, V, X, out):
+    p, q = U.shape[1] - 1, V.shape[1] - 1
+    order, c = U.shape[0] - 1, A.shape[2]
     for n in range(len(u)):
         i = _span_derivatives(tu, p, u[n], U)
         j = _span_derivatives(tv, q, v[n], V)
@@ -222,7 +248,6 @@ def _paired_derivatives(A, tu, tv, u, v, order):
                     for l in range(q + 1):
                         total += V[b, l] * X[l, k]
                     out[row, n, k] = total
-    return out
 
 
 class _BSplineFace:
@@ -331,7 +356,7 @@ class _BSplineFace:
         # grids (which reuse each row), or when compilation is disabled.
         workspace = u.nbytes * (order + 1) * (nu + nv + nv*c)
         if (not grid and self._end_spans and workspace > _BASIS_CACHE_MAX_ENTRY
-                and hasattr(_paired_derivatives, "py_func")):
+                and hasattr(_fill_paired, "py_func")):
             raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
             Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), nu)) for a in range(order + 1)]
