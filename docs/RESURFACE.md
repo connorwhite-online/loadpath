@@ -549,6 +549,32 @@ cores shared with other runs. Before is a517d84, after is the four changes toget
 The character still fails, correctly: the seal (see below) swallows the petals and webs the arms to the
 body, and its outline overlaps the source's by 0.79 at worst (it was 0.53 as a spindle).
 
+## Coarse layout on the fine surface: `--layout` (2026-12-13)
+
+Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
+(8 star points) on the dense cage's limit surface S (`subdlayout.lay_on`, wired as `_layout_brep`;
+`--no-layout` turns it off). Each rectangle is one B-spline fitted to the SOURCE mesh's own points, carried
+into the rectangle's parameters through S's closest triangle, with knots halved where it misses most until
+it reads the points as well as S does (p99): the fewest poles that keep S's accuracy. It is kept when the
+faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
+runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
+(`classa.check(form=MeshForm(...))`).
+
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 29k | 0.525 (1.328) | pass | wiggle 6/6, 12 creases, G1 0 | 192 |
+| Tripo truck body | 6, valid | 82k | 1.159 (2.934) | fail | wiggle 6/6, 12 creases, G1 0 | 335 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | fail | wiggle 135 | 303 |
+
+Poles against accuracy on the car (6 faces, same cages; input p99 / shape gate p99, mm): fitted to S, 57k
+poles 0.99 / 1.39 (138k with every sample held to the tolerance); fitted to the source, uniform 4.3k
+1.66 / 2.12, 11.7k 0.83 / 0.95, the rule above 27k 0.49 / 0.57, refined on 128k 0.28 / 0.25.
+
+What does not help (car): splitting each rectangle at its own layout lines (`piece=`: 28 faces, same poles);
+a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map (`align=`: 2 of the car's 40
+found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
+of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result

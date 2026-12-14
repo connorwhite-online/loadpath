@@ -11,6 +11,8 @@ All distances are in source units.
 import numpy as np
 from numba import njit
 
+_REGION_POLES = range(6, 11)  # square nets in the initial search
+
 
 def _region_ids(mesh, links, min_area, mask=None):
     """Large edge-connected regions, plus any small islands enclosed by one.
@@ -307,7 +309,7 @@ def _fill_remainders(sheets, fits, rejected, min_area, fit_cut):
             continue
         panel.face_attributes["source"] = source[ids]
         try:
-            fit = fit_cut(panel, range(6, 11))
+            fit = fit_cut(panel, _REGION_POLES)
         except ValueError as exc:
             rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
             continue
@@ -635,10 +637,27 @@ def _fairer_trim(face, candidate, reference=None):
     return bool(measured) and measured[0]["cvEnergy"] <= reference[72][0]["cvEnergy"]
 
 
-def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
-    """Extend the original quintic along U, then V, then both if needed.
+def _section_variation(face, uv):
+    """Mean squared normal-section curvature rate over directions at each site.
 
-    Knot insertion preserves the single span exactly. Every trial starts
+    The rate at a fixed point is cubic in the unit tangent, so its square
+    has only harmonics 0, 2, 4 and 6. Four equally spaced directions over
+    a half turn integrate it exactly, including the mixed derivatives
+    missed by inspecting the U and V combs alone.
+    """
+    from . import classa
+
+    d = classa._face_eval(face).derivs(uv, order=3)
+    n = classa._unit(np.cross(d[1, 0], d[0, 1]))
+    u = classa._unit(d[1, 0])
+    v = np.cross(n, u)
+    return np.mean([classa.local(d, n, t)["k3"]**2 for t in (u, u + v, v, v - u)], axis=0)
+
+
+def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
+    """Extend a square quintic along U, then V, then both if needed.
+
+    Knot insertion preserves the original spans exactly. Every trial starts
     on the original trim in the same UV frame, so blending the nets only
     changes heights. Keep the first passing layout, preferring a smaller
     net and the original long-axis fit.
@@ -648,9 +667,16 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     original = panel, surface, face
     fit = surface.fit
     # A quadratic already has zero third-derivative penalty.
-    if fit["poles"] != [6, 6] or surface._scattered[-1] is None:
+    n, m = fit["poles"]
+    if n != m or "fairFraction" in fit or surface._scattered[-1] is None:
         return original
+    # Bisect each existing span of a multi-span fit. Keep the same
+    # total pole budget as the largest square in the initial search.
+    limit = _REGION_POLES[-1]
+    single = n == surface.udeg + 1
+    extended = limit if single else n + (n - surface.udeg)
     uv, points = surface.sample_uv, panel.vertices
+    centres = uv[panel.faces].mean(axis=1) if max_normal_deg is not None else None
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
@@ -661,17 +687,20 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                                max_deviation=peak, peak_method="project")
         if not np.array_equal(uv, target.sample_uv):
             return None
-        start = surface.insert_knots(u=target.breaks("u")[1:-1], v=target.breaks("v")[1:-1])
+        start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
+                                     v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
         fraction = 1.
         while fraction > tol:
             poles = start.poles + fraction * (target.poles - start.poles)
             trial = surfacing.Surface(poles, 5, 5)
             trial.sample_uv = uv
-            support = trial.face()
-            d = np.linalg.norm(classa._face_eval(support).derivs(uv, order=0)[0, 0] - points, axis=1)
+            # Check the polynomial net directly. Only the surviving step
+            # needs an OCCT face for trimming and curvature checks.
+            ev = classa._BSplineFace.from_surface(trial)
+            d = np.linalg.norm(ev.derivs(uv, order=0)[0, 0] - points, axis=1)
             error = float(np.sqrt(np.mean(d*d)))
             if (error <= rms and d.max() <= peak and
-                    (max_normal_deg is None or _centre_angles(panel, trial, support).max() <= max_normal_deg)):
+                    (centres is None or _normal_error(panel, uv, ev.derivs(centres, order=1)).max() <= max_normal_deg)):
                 break
             fraction *= .5
         else:
@@ -680,6 +709,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
             return None
+        if not single:
+            # Bisection can improve the two combs while sharpening an
+            # oblique section near the rim. Leave triangle centres out.
+            if "variation" not in reference:
+                reference["variation"] = _section_variation(face, uv)
+            old, new = reference["variation"], _section_variation(trim, uv)
+            if not (new.mean() <= old.mean() and new.max() <= old.max()):
+                return None
         if triangle_precision is not None:
             def upper(f):
                 return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
@@ -691,7 +728,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                          maxDeviation=float(d.max()), fairFraction=fraction)
         return panel, trial, trim
 
-    for layout in ((10, 6), (6, 10), (10, 10)):
+    for layout in ((extended, n), (n, extended), (extended, extended)):
+        if layout[0] * layout[1] > limit**2:
+            break
         try:
             result = attempt(layout)
         except ValueError:
@@ -752,7 +791,7 @@ def _cut_sheet(panel, keep, min_area, trim_spurs, constraint):
 
 def _refit_poles(surface):
     n = surface.fit["poles"][0]
-    return [n] + [i for i in range(6, 11) if i != n]
+    return [n] + [i for i in _REGION_POLES if i != n]
 
 
 def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_area, trim_spurs,
@@ -918,7 +957,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     cuts. This can increase curvature variation. Keep the original
     support if no closer fit passes all the trim and curvature checks.
     Alternatively, fair=True tries extra spans along the first principal
-    direction, then the second, then both on each single-span quintic.
+    direction, then the second, then both within 100 total poles.
+    For multi-span fits, bisect the spans and require the vertex mean
+    and peak of direction-averaged squared curvature rate to stay level
+    or fall.
     Keep the first layout that lowers both mean squared and peak
     curvature variation at grids 72 and 143, with
     no extra turns or inflections, no increase in vertex RMS or peak
@@ -1013,7 +1055,7 @@ def _fit_regions(parts, min_area, trim_spurs, angles, fit_cut):
                 return None
 
         if len(base) == 1:
-            fit = attempt(base[0], (10,))
+            fit = attempt(base[0], (_REGION_POLES[-1],))
             if fit is not None:
                 result.append(fit)
                 continue
@@ -1034,7 +1076,7 @@ def _fit_regions(parts, min_area, trim_spurs, angles, fit_cut):
             selected = choose(active)
             for i in selected:
                 if i not in valid:
-                    fit = attempt(candidates[i], (10,) if i < len(base) else range(6, 11))
+                    fit = attempt(candidates[i], (_REGION_POLES[-1],) if i < len(base) else _REGION_POLES)
                     if fit is None:
                         active[i] = False
                     else:

@@ -270,6 +270,53 @@ def _brep(cage, tolerance, g2=True, progress=None, mesh=None, families=None, lin
     return shape, int(len(b)), int(free), bool(BRepCheck_Analyzer(shape).IsValid()), q
 
 
+def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, mesh=None):
+    """The box cage's rectangles on the fine cage's limit surface
+    (subdlayout.lay_on), as (shape, faces, free, valid, quality) when it
+    sews into a valid solid whose shape gate reads no worse than the limit
+    surface's own (`baseline`) plus the tolerance, else (None, ..., why, None).
+    The last item is (surfaces, n): the faces and the grid each is read on
+    for the gates (16 points per fine cage edge, the level they were fitted
+    at: OpenCascade's mesher at a tenth of the tolerance ran a 9 GB machine
+    out of memory on the truck's six faces of 237k poles)."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    from . import subd
+    from .subdlayout import LayoutError, lay_on, tessellate
+    src = None
+    if mesh is not None:
+        # fitted to the mesh's own points (one per facet of S at the level the layout reads it), not to
+        # S: S's comb (its span ripple) is not copied, and the crisp edges S rounds are read off the mesh
+        # (car: input p99 0.99 -> 0.28 mm at 57k -> 128k poles; 11.7k poles unrefined already 0.83). A
+        # point counts as missed only past S's own miss of it plus the tolerance. Drawn apart from the
+        # gate's samples (seed 1), so the gate reads points the fit did not see
+        import trimesh
+        src = trimesh.sample.sample_surface(mesh, 256 * len(cage.Q), seed=1)[0]
+    try:
+        surfaces, rep = lay_on(cage, box, tolerance, source=src)
+    except LayoutError as e:
+        return None, None, None, None, f"refused: {e}", None
+    shape, free = subd.to_brep(surfaces)
+    valid = bool(BRepCheck_Analyzer(shape).IsValid())
+    if free or not valid:
+        return None, None, None, None, f"sews with {free} free edges, valid {valid}", None
+    side = max(max(r["edges"]) for r in rep["rectangles"])
+    per_edge = np.sqrt(len(cage.Q) / len(box.Q))            # fine cage edges along one layout edge
+    n = int(np.ceil(16 * side * per_edge)) + 1
+    g = shape_gate(tessellate(surfaces, n), samples["X"], sigma, tolerance, samples["buried"])
+    if progress:
+        progress(f"coarse layout: {len(surfaces)} faces, {rep['poles']} poles, the source's p99 {g['lostP99']:.3f} mm "
+                 f"off it (limit surface {baseline['lostP99']:.3f})")
+    if g["lostP99"] > baseline["lostP99"] + tolerance:
+        return (None, None, None, None,
+                f"source p99 {g['lostP99']:.3f} mm against {baseline['lostP99']:.3f} on the limit surface", None)
+    # the comb read at least once per fine cage edge across the largest face: the detail the form has
+    grid = int(np.clip(np.ceil(side * per_edge), 12, 64))
+    q = dict(layout="coarse", coarseLayout={k: rep[k] for k in ("faces", "layoutQuads", "layoutStars", "lines", "poles",
+                                                                "toFine", "seconds")}, sourceP99=g["lostP99"], grid=grid)
+    return shape, len(surfaces), 0, True, q, (surfaces, n)
+
+
 def _nearest(mesh, points):
     """Closest triangle points, distances and face numbers. libigl's AABB
     search avoids enumerating every triangle touched by a query box."""
@@ -778,7 +825,7 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False, source=None):
+              body=False, source=None, layout=True):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. An STL path uses native mm and its own frame.
     `lines`: marked character lines (`marked_lines`
@@ -824,7 +871,12 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     "parts": [{kind ("revolution": a wheel, a knob; else "part"), lo, hi (bounding box, mm), centre, axis,
     radius (mm, the ball), share (of the solid's volume), area (of the source's surface)}], and "body":
     {solid ("winding" | "seal"), parts, partsVolume, partsArea, closing (mm), genus, seconds}. Off by
-    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake)."""
+    default: on a mesh with no parts it only costs the time (the Tripo SUV: 30 s of intake).
+    `layout`: where the quad route's cage is kept over the box cage, the box cage's rectangles are laid
+    on the quad cage's limit surface as one B-spline each (`_layout_brep`, subdlayout.lay_on: a handful
+    of faces with only the box's star points); kept when it sews into a valid solid that misses the
+    source by no more than the limit surface does plus the tolerance (the rule a revolution passes),
+    else today's export (patches["coarseLayout"] says why)."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -1144,6 +1196,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 best = g_
         return best
 
+    box = None
     if turned:
         cage, crep, frep = None, dict(route="axis", converged=True), dict(sigma=sigma)
     else:
@@ -1173,6 +1226,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 routes.append(dict(_route_entry(alt[1], alt[4], len(alt[0].Q)), kept=swap))
             routes[0]["kept"] = not swap
             if swap:
+                box = cage
                 cage, crep, frep, surface, gate = alt
             if not gate["pass"] and alt is not None and alt[1].get("handles") is not False:
                 # neither passes: the quad_cage route's cage laid finer where its result misses the skin
@@ -1196,7 +1250,17 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
-        shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+        coarse, read_on = None, None
+        if layout and box is not None:
+            coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress,
+                                  mesh=mesh)
+        if coarse is not None and coarse[0] is not None:
+            shape, faces, free, valid, q, read_on = coarse
+        else:
+            shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam,
+                                                 lines=all_lines)
+            if coarse is not None:
+                q = dict(q, coarseLayout=coarse[-2])
     step = None
     if out:
         from .step import write_step
@@ -1218,6 +1282,11 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             if turned:
                 from .turned import grade
                 quality = grade(shape, target)
+            elif q.get("layout") == "coarse":
+                # a face of the coarse layout stands for a large piece of the body: its iso-curves may turn as
+                # often as the limit surface it was fitted to turns along them (classa: judged against a form)
+                quality = classa.check(shape, target=target, grid=q["grid"],
+                                       form=classa.MeshForm(surface.vertices, surface.faces, surface.vertex_normals))
             else:
                 quality = classa.check(shape, target=target)
         except Exception as e:
@@ -1227,10 +1296,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         # Budget a tenth of the fit tolerance for chord error. Reuse
         # the same source samples and limits used to choose the cage.
         chord = float(tol) / 10.0
-        surface, face_ids = subd.tessellate(shape, deflection=chord)
-        if len(np.unique(face_ids)) != faces:
-            raise RuntimeError("resurface: could not tessellate every face of the written STEP")
-        inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
+        if read_on is not None:
+            # the coarse layout's faces as written, read on their own parameter grids (`_layout_brep`)
+            from .subdlayout import tessellate as grid_tessellate
+            surface = grid_tessellate(*read_on)
+            inspection = dict(basis="step-grid", grid=read_on[1], triangles=len(surface.faces))
+        else:
+            surface, face_ids = subd.tessellate(shape, deflection=chord)
+            if len(np.unique(face_ids)) != faces:
+                raise RuntimeError("resurface: could not tessellate every face of the written STEP")
+            inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
         gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"],
                           features=True)
         if progress:

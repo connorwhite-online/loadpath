@@ -57,12 +57,19 @@ W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
 edge draws. Each edge uses 12 uniform interior samples by default. On a
-B-spline face, OpenCascade finds the continuity intervals of the edge
-on that face, including crossings of knot lines along curved parameter
-traces. The check probes the midpoint and interior endpoints of each
-interval missed by the uniform samples. These probes contribute to the
-worst values and preserve the original comb scale. The maxima are
-sampled estimates.
+nonperiodic B-spline face with a straight UV trace, the check solves for
+each crossing of a knot line in the edge parameter. This includes C4
+knots that OpenCascade can group into a single continuity interval.
+Curved traces and periodic faces use OpenCascade's continuity intervals.
+
+An interval containing at most `d` uniform samples, where `d` is the
+larger of the two surface degrees, gets extra probes. They cover the
+interval ends inside the edge and at least `d + 1` equally spaced
+interior points, rounded up to an odd count to include the midpoint.
+A sample near a knot can miss a peak, and opposite lobes can cancel at
+the midpoint. Extra probes contribute to worst values. Only the uniform
+samples set the join centre and reference curvature for the comb.
+Maxima remain sampled estimates.
 
 | number | meaning |
 |---|---|
@@ -773,7 +780,15 @@ triangles and UV trims fixed. It runs after any optional reselection.
 For a single-span quintic, first try five spans along the first
 principal direction (10 × 6 poles). If this fails, try five along the
 second (6 × 10), then five along both (10 × 10). Each trial starts
-from the original 6 × 6 net. Stop at the first passing layout.
+from the original 6 × 6 net.
+
+For a multi-span fit, bisect the existing spans in the same order of
+directions. Keep the total pole count within the initial search budget
+of 100 per face. A 7 × 7 net can grow to 9 × 7, 7 × 9 or 9 × 9. An
+8 × 8 net can grow to 11 × 8 or 8 × 11. Larger nets stay unchanged.
+Only insert the missing knots so the original interior knots stay simple.
+Stop at the first passing layout.
+
 Project the new fit under the original face's measured vertex peak and
 RMS. Insert the same knots in the old net and halve the move towards
 the new net until the vertex errors and any normal limit pass. The
@@ -787,6 +802,14 @@ stay at or below the original value. When bounding triangle interiors,
 the new upper bound must stay within the old one. Recheck the changed
 faces on the nested grid after STEP import. These checks apply to each
 open face separately.
+
+On a bisected trim, also check oblique normal sections at the source
+vertices. At each vertex the arclength derivative of normal curvature
+is cubic in the unit tangent. Its square has only angular harmonics
+0, 2, 4 and 6, so four equally spaced directions over a half turn give
+the exact angular mean square. Reject a move if either the average or
+the maximum of that quantity over the vertices rises. This leaves the
+triangle centres available for independent curvature measurements.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
@@ -995,12 +1018,37 @@ STEP import at grids 216, 285 and 427, which took no part in choosing
 the fits. At grid 427 the median energy reduction at the original scale
 was 0.28% and the largest was 75.2%. All 163 faces passed A+ separately.
 
-Compared with first-direction fairing on these same 100,107 triangles,
-centre RMS fell from 0.4467 to 0.4441 mm and normal RMS rose from 1.599°
+The extra single-span trials lowered triangle-centre RMS from 0.4467
+to 0.4441 mm on the same 100,107 triangles. Normal RMS rose from 1.599°
 to 1.602°. The peak normal error stayed at 9.99944° and the numerical
 triangle bound at 1.999948 mm. Fairing alone cost 9.22 vs 12.10 CPU
 seconds for the 79 fixed cuts (medians of three alternating warm runs
 per version, single-threaded BLAS).
+
+Bisecting multi-span fits changed eight more trims (1.072 m²), keeping
+the other 155 faces and all 100,107 triangles. Across those eight faces
+the median reductions after STEP import were 14.2% in `cvEnergy` and
+11.8% in peak curvature rate on grid 427 at the original face sizes.
+Both fell on every changed face at grids 216, 285 and 427. An independent
+check at each source triangle centre measured the RMS curvature rate
+over tangent directions. Its area-weighted RMS and its sampled maximum
+both fell on all eight.
+Across the full selection centre RMS fell from 0.4441 to 0.4426 mm and
+normal RMS rose from 1.602° to 1.606°. The maximum normal error and
+triangle bound were unchanged. All 163 open faces passed A+ separately.
+
+The two comb directions share the surface normal at regular samples.
+At a collapsed pole, only the meridian uses its limiting normal.
+Computing each XYZ dot product in component order preserves the
+rounding of the original row sum. During fairing, check each trial
+directly on its polynomial control net before building the trimmed face.
+
+Compared with `87ad4c7`, time for grid-143 curvature metrics on all 163
+reopened faces fell from 4.21 to 3.26 CPU seconds (four alternating warm
+runs per version, median, single-threaded BLAS, sizes precomputed). Every
+metric matched. Both searches kept the same 61 improvements on 91
+eligible cuts. The STEP data sections and all three fitted zebra views
+were identical.
 
 ## Porsche panel comparison
 

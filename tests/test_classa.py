@@ -196,6 +196,56 @@ def test_tangent_break_between_regular_samples():
         C.edge_metrics(sh)
 
 
+def _slope_join(degree, interior, slopes):
+    # x = u via Greville sites. The two rows at y=0 and y=1 make
+    # dz/dy along the join a spline with the specified coefficients.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    knots = np.r_[np.zeros(degree + 1), interior, np.ones(degree + 1)]
+    x = np.convolve(knots[1:-1], np.ones(degree)/degree, mode="valid")
+    poles = np.array([[[u, y, 0.] for y in (0., 1.)] for u in x])
+    for index, slope in slopes.items():
+        poles[index, 1, 2] = slope
+    return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
+
+
+def test_smooth_quintic_spans_hidden_in_one_continuity_interval():
+    # A single quintic basis function supported inside (.47, .53).
+    # Its peak is 11/20 at .5. OCCT can group all the C4 knots into
+    # one interval, with the uniform samples on either side of the bump.
+    shell = _slope_join(5, np.linspace(.47, .53, 7), {6: .01})
+    row, = C.edge_metrics(shell)[0]
+    assert abs(row["G1"] - np.degrees(np.arctan(.01 * 11/20))) < 1e-10
+    assert row["point"] == [.5, 0., 0.]
+
+
+def test_single_sample_near_a_knot_misses_the_tangent_peak():
+    import tempfile
+    from loadpath import step
+
+    # Only 6/13 lies in (.46, .52), just inside the left knot. On this
+    # span dz/dy = tan(.35°) * 16 s²(1-s)² for local coordinate s.
+    shape = _slope_join(4, np.repeat([.46, .52], 4), {6: np.tan(np.deg2rad(.35)) * 16/6})
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "peak.step")
+        SU.write_step(shape, path)
+        shell = step.read_step(path)
+    rep = C.check(shell, target="A+")
+    assert rep["class"] == "none" and rep["counts"]["fail"]["G1"] == 1
+    assert abs(rep["worst"]["G1"]["value"] - .35) < 1e-9
+    assert rep["worst"]["G1"]["point"] == [.49, 0., 0.]
+    row, = C.edge_metrics(shell)[0]
+    np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+    np.testing.assert_allclose(row["centre"], [.5, 0., 0.], atol=1e-12)
+
+
+def test_tangent_peaks_either_side_of_an_unsampled_span_midpoint():
+    # Opposite quintic Bernstein coefficients cancel exactly at the
+    # endpoints and midpoint. At one quarter, B2 - B3 = 45/256.
+    shell = _slope_join(5, np.repeat([.48, .52], 5), {7: .02, 8: -.02})
+    row, = C.edge_metrics(shell)[0]
+    assert row["G1"] >= np.degrees(np.arctan(.02 * 45/256)) - 1e-10
+
+
 def test_nonlinear_pcurve_crosses_short_spans_after_step():
     # Both panels meet along a straight segment. Only the first uses
     # x = u. On the second, x = u + .04 u(1-u), so the peak at u = .5
@@ -370,6 +420,25 @@ def test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle():
     assert fm[0]["cvEnergy"] < 1e-12                     # a circle's comb is flat
 
 
+def test_shared_comb_normals_match_each_direction_on_a_rational_patch():
+    panel = _graph(lambda x, y: x*x*y - y**3, -1, 2, -2, 1)
+    panel.geom.SetWeight(2, 3, .75)
+    t = np.linspace(0, 1, 17)
+    D = C._face_eval(panel.face()).grid_derivs(t, t)
+    shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+    for tag, a, b, aa, sign in (("u", (1, 0), (0, 1), (2, 0), 1),
+                                ("v", (0, 1), (1, 0), (0, 2), -1)):
+        # Build each oriented frame independently using row reductions.
+        area = sign * np.cross(D[a], D[b])
+        length = np.linalg.norm(area, axis=1, keepdims=True)
+        n = area / length
+        change = sign * (np.cross(D[aa], D[b]) + np.cross(D[a], D[1, 1]))
+        dn = (change - n * (n * change).sum(axis=1, keepdims=True)) / length
+        actual, derivative = C._comb_frame(D, tag, len(t), 1., shared)
+        np.testing.assert_array_equal(actual, n)
+        np.testing.assert_array_equal(derivative, dn)
+
+
 def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
     """Tensor product of two exact rational arcs. The meridians keep
     curvature 1/R and zero curvature derivative right up to the pole."""
@@ -393,6 +462,14 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         face = surface.face()
         check, = C._comb_metrics(face, 16, [face])
         assert check == {k: m[k] for k in check}
+        # A meridian limit cannot replace the parallel's zero normal.
+        t = np.linspace(0, 1, 16)
+        D = C._face_eval(face).grid_derivs(t, t, order=2)
+        shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+        original = tuple(x.copy() for x in shared)
+        C._comb_frame(D, meridian, len(t), 1., shared, derivative=False)
+        for actual, expected in zip(shared, original):
+            np.testing.assert_array_equal(actual, expected)
 
 
 def test_partial_derivatives_for_deviations_and_reflections():
@@ -525,6 +602,56 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
         np.testing.assert_allclose(scaled[key], ripple_metrics[key])
     bowl = _graph(lambda x, y: 0.2 * (x * x + y * y), 0, 1, 0, 1)
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
+
+
+def _graph_mesh(f, n=120):
+    """A fine triangle mesh of z = f(x) over the unit square, with exact normals."""
+    x, y = np.meshgrid(np.linspace(-0.1, 1.1, n), np.linspace(-0.1, 1.1, n), indexing="ij")
+    h = 1e-6
+    V = np.c_[x.ravel(), y.ravel(), f(x.ravel())]
+    N = np.c_[-(f(x.ravel() + h) - f(x.ravel() - h)) / (2 * h), np.zeros(n * n), np.ones(n * n)]
+    i = np.arange(n * n).reshape(n, n)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
+
+
+def test_mesh_form_reads_a_sphere_and_a_cylinder():
+    # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
+    u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
+    S = np.c_[(np.sin(u) * np.cos(v)).ravel(), (np.sin(u) * np.sin(v)).ravel(), np.cos(u).ravel()]
+    i = np.arange(90 * 180).reshape(90, 180)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    F = np.r_[np.c_[a, b, c], np.c_[a, c, d]]
+    sphere = C.MeshForm(10 * S, F, S)
+    p = 10 * S[i[45, ::20]]
+    t = np.cross(p, [0.3, 0.2, 1.0])
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    np.testing.assert_allclose(sphere(p, t), 0.1, rtol=2e-3)
+    Cy = np.c_[np.cos(v).ravel(), np.sin(v).ravel(), 4 * u.ravel()]
+    N = Cy * [1, 1, 0]
+    cyl = C.MeshForm(5 * Cy * [1, 1, 0.2] + [0, 0, 0], F, N)
+    for deg in (0, 30, 60, 90):
+        w = np.radians(deg)
+        q = np.array([[5.0, 0, 3.0]])
+        k = cyl(q, [[0, np.cos(w), np.sin(w)]])
+        assert abs(k[0] - np.cos(w) ** 2 / 5) < 2e-3, (deg, k)
+
+
+def test_a_face_may_turn_as_often_as_the_form_it_follows():
+    # the sine panel fails on its own (a ripple over a flat), but not judged against a sine body it
+    # follows; judged against a flat body, or a body with one bump, the ripple is still a wiggle
+    xs = np.linspace(0, 1, 40)
+    sine = lambda x: 0.03 * np.sin(3 * np.pi * x)          # noqa: E731
+    rip = SU.Surface(np.array([[[x, y, sine(x)] for y in np.linspace(0, 1, 6)] for x in xs])).face()
+    own = C.face_metrics(rip, 24, size=1.5)[0]
+    assert own["wiggle"], own
+    m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(sine)))[0]
+    assert not m["wiggle"] and m["addedExtrema"] <= C.EXTREMA_OPEN, m
+    for other in (lambda x: 0.0 * x, lambda x: 0.03 * np.sin(np.pi * x)):
+        m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(other)))[0]
+        assert m["wiggle"] and m["addedExtrema"] > C.EXTREMA_OPEN, m
+    rep = C.check(rip, grid=24, form=C.MeshForm(*_graph_mesh(sine)))
+    assert rep["counts"]["wiggleFaces"] == 0 and rep["worst"]["wiggle"]["value"] <= rep["worst"]["wiggle"]["limit"], rep
 
 
 def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
@@ -934,12 +1061,16 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
-         test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
+         test_tangent_break_between_regular_samples, test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_smooth_quintic_spans_hidden_in_one_continuity_interval,
+         test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
+         test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
