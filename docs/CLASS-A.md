@@ -1375,3 +1375,53 @@ RMS fell from 0.02972 to 0.02081 mm. Whole-part two-way RMS fell from
 0.1652 to 0.1633 mm. Vertical p99 against the noisy scan rose from 0.998
 to 1.017 mm. Twelve faces still failed the curvature-turn check, so the
 whole solid remains below Class A.
+
+## Fixed-view angular stripes and extra source probes
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb angular
+python bench/porsche_reflection.py porsche.glb guarded --guard
+python bench/primitive_bounds.py porsche.glb strips
+```
+
+`highlight.fit(points, axis, energy="angular")` adds an orthographic
+reflection field to fairfit's curvature variation. The Hessian of stripe
+phase measures both the change of stripe frequency and the turn of
+the lines weighted by frequency. This uses the surface metric. The fit
+suppresses singular views along the strips. `stripefield.metrics` reports
+unweighted area RMS at independent cell centres. For a cage use
+`fairfit.fair_fit(cage, mesh, highlights=stripefield.Field())` to add the
+same term in a fixed view. The existing local normal-view objective remains
+available as `energy="highlight"` on the cage.
+
+The six rectangular windows above use 33 × 33 fitting stations each.
+The second run adds 43,630 mesh probes, disjoint from the 6,144 test
+centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project
+heights into the band at the stations and probes in the last local
+fairing metric. This optional step can increase RMS and ripple. Reopen
+each STEP face and check at both 65 × 65 and 129 × 129. Timings sum
+six warm per-face CPU medians over four repeats on a shared host.
+
+| Fit | A+ at both grids | Test RMS mm | Peak mm | Above 0.5 mm | Six fits, ms |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | 6 | 0.14049 | 0.64804 | 12 | 321 |
+| Angular | 6 | 0.14043 | 0.65896 | 11 | 868 |
+| Fairfit with probes | 6 | 0.14211 | 0.46549 | 0 | 345 |
+| Angular with probes | 6 | 0.14272 | 0.46993 | 0 | 895 |
+
+With probes, the equal-face RMS on the fitted 35° and 125° lights
+fell from 8.1325 to 8.0080 µrad/mm². On unseen 80° lights it rose
+from 9.9036 to 9.9230. The two-direction and isotropic screen fits
+also had zero misses with probes, but their windshields lost A+.
+Choose guarded curvature variation for this case. These checks cover
+the sampled windows. Separate trims, seams and angles need their own tests.
+
+The last command measures the actual packed bicubic top of a generated
+remote and two open strip cases. Its 0.866 mm crown becomes planar with
+a 0.433 mm displacement bound. Clean peak error drops from 0.570 to
+0.137 mm while RMS to noisy probes rises from 0.292 to 0.339 mm.
+On an internal split both neighbouring surfaces stay within 0.165 mm
+and both joins meet G2. All three cases reopen at A+. The original
+sharp rim lies outside these edits. Both complete door windows and the
+network roof window exceed the same 0.5 mm movement budget.
