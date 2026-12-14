@@ -574,6 +574,15 @@ two), against 18-26 on the layout faces. The network does not close yet: 52 regi
 the body, because lines end short of each other. Next: a closed network (lines ending on lines) as the
 patch layout, so each face is skinned between faired curves.
 
+`linenet.build(mesh, lines)` closes them (lines laid as paths on the skin, an end that meets no line carried
+on along its tangent for at most the line's own length, dangling ends pruned, regions with several boundary
+loops cut between them) and `linenet.to_json` gives four corners per region (the sharpest-turning
+junctions; the rest stay T-junctions on the sides): car 97 regions, truck 79, Porsche 107, ~15 s
+(/mnt/project-files/resurface/curvenet/network-*.json). Fitting each closed region of the car as one
+band-faired height field: median ~10 extrema at a 0.4 mm band, ~5 at 1 mm (18-26 on the layout faces):
+better, not a pass. The fits sit on the band over most of their samples, so the sealed skin's lumps,
+not the lines, now set the count; the strips between paired lines (the rounds) are their own thin regions.
+
 `imagelines.image_lines(mesh, images)` reads lines from concept pictures with no marks: a foreground mask
 that keeps a soft cast shadow out, colour-gradient edges above the picture's own gradient noise, the
 sharpness of each edge against the silhouette's blur (a crease is as sharp as the blur, a round is wider:
