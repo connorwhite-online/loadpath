@@ -76,7 +76,7 @@ step = ["cadquery-ocp>=7.7", "embreex>=4.3"]   # embreex: fast ray casts for sur
 # gpytoolbox (MIT) remeshes a CAD-like part evenly along its sharp edges first
 # trimesh 5.1 decodes Draco-compressed GLB primitives through DracoPy before applying scene transforms
 surface = ["cadquery-ocp>=8.0", "embreex>=4.3", "pyinstantmeshes>=1.0", "libigl>=2.5", "gpytoolbox>=0.3.8",
-           "trimesh>=5.1", "DracoPy>=2.0"]
+           "trimesh>=5.1", "DracoPy>=2.0", "shapely>=2.0"]
 # the exterior intake's wrap (exterior.py): libigl's generalized winding number
 # reads open, self-intersecting, double-walled meshes (AI-generated, scanned)
 # right; without it a flood fill seals holes up to a few grid cells

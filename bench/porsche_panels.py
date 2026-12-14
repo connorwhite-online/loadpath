@@ -48,7 +48,8 @@ def zebra(mesh, path, window, panel):
         ids = mesh.ray.intersects_first(origin, np.broadcast_to([0., -1., 0.], origin.shape))
         if (ids < 0).any():
             raise ValueError("missing source rays")
-        _, n = panel.evaluate(origin @ panel.frame[:2].T)
+        _, normals = panel.evaluate_grid(origin[::w, 2], origin[:w, 0])
+        n = normals.reshape(-1, 3)
         rows.append(np.hstack([stripes(a).reshape(-1, w) for a in (mesh.face_normals[ids], n)]))
     Image.fromarray(np.vstack(rows)).save(path.with_suffix(".png"))
 
@@ -101,6 +102,7 @@ def main():
     p.add_argument("source", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--joined", action="store_true", help="wider panels and glass, each with four graded joins")
+    p.add_argument("--polish", action="store_true", help="try reducing fit peaks on each panel")
     p.add_argument("--paint", action="store_true", help="also audit the paint layer under the joined hood")
     args = p.parse_args()
     if args.paint and not args.joined:
@@ -115,7 +117,7 @@ def main():
         seams = [("x", (a+b)/2), ("z", (c+d)/2)] if args.joined else []
         with _surface_stdout():
             return panel_step(source, args.out / ((output or name) + ".step"), view="+y", scale=1000,
-                              window=windows[name], tolerance=.5, seams=seams)
+                              window=windows[name], tolerance=.5, seams=seams, polish=args.polish)
 
     run("roof", args.source)  # warm imports, kernel and file cache
     results = {name: [] for name in windows}

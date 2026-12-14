@@ -7,6 +7,11 @@ on:
         type: choice
         options: [all, hardware, bottles]
         default: all
+      baseline:
+        description: "Compare against a pinned run or require a qualifying candidate"
+        type: choice
+        options: [original, previous, qualify]
+        default: original
 permissions:
   contents: read
 jobs:
@@ -25,13 +30,15 @@ jobs:
       OMP_NUM_THREADS: "1"
       NUMBA_NUM_THREADS: "1"
       CASE: ${{ matrix.case }}
+      MODE: ${{ inputs.baseline }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/checkout@v4
+        if: inputs.baseline != 'qualify'
         with:
-          ref: d96bd62aed1f6a4673e10f47862b9821dbd412f6
+          ref: ${{ inputs.baseline == 'previous' && '395269a71eafd76f5fe59e9e2ec31703e3ce0145' || 'd96bd62aed1f6a4673e10f47862b9821dbd412f6' }}
           path: baseline
           sparse-checkout: loadpath
           persist-credentials: false
@@ -41,7 +48,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[render,surface]'
-      - name: Run both revisions on the same runner
+      - name: Run the selected revisions on the same runner
         shell: bash
         run: |
           fetch_part() {
@@ -56,7 +63,10 @@ jobs:
               folder=ploopyco/adept-trackball/2ec4576a19aecee365bd91e4b1fba142079a8d20/hardware/mechanicals-btu-mod
               fetch_part adept-btu-top-v1.stl input.stl 0f4af4cecfdd3722ead51fe87993f792efbba37a
               fetch_part adept-btu-top-v1.step reference.step 6e7efbbf55d945ce527d0aabbbf157b0ba0e4e8c
-              options=(--reference reference.step)
+              # The STEP is a four-part assembly. The STL is only the
+              # largest solid. A tiny trim in the CAD loses all triangles
+              # in OCCT, so count its openings on the exact B-rep.
+              options=(--reference reference.step --largest-solid-topology)
               ;;
             dream)
               folder=modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets
@@ -66,7 +76,8 @@ jobs:
               folder=ploopyco/knob/ecfe3936857fd7d0a135246dfd3b1dbcca83795a/hardware/mechanicals
               fetch_part knob.STL input.stl dc42ef9e5c0202783f42c265a80dd5d6979f0ef1
               fetch_part knob.STEP reference.step 4b2d87e2f122d05f4e4ce12c6ac4dc5c2543d689
-              options=(--reference reference.step)
+              # The STL's axis is at (28, y, 28), the CAD's at (0, y, 0).
+              options=(--reference reference.step --reference-translation 28 0 28)
               ;;
           esac
           source_args=(input.stl)
@@ -74,7 +85,9 @@ jobs:
             source_args=(--bottle-seed "${CASE#bottle-}")
           fi
           failed=0
-          for revision in baseline candidate; do
+          revisions=(baseline candidate)
+          if [[ "$MODE" == qualify ]]; then revisions=(candidate); fi
+          for revision in "${revisions[@]}"; do
             root="$PWD"
             if [[ "$revision" == baseline ]]; then root="$PWD/baseline"; fi
             export PYTHONPATH="$root"
@@ -101,8 +114,11 @@ jobs:
                               for k in ("components", "genus")))
 
           print("###", os.environ["CASE"])
-          a, b = (json.loads(Path(f"results/{v}/summary.json").read_text()) for v in ("baseline", "candidate"))
+          b = json.loads(Path("results/candidate/summary.json").read_text())
+          a = None if os.environ["MODE"] == "qualify" else json.loads(Path("results/baseline/summary.json").read_text())
           for label, r in [("Baseline", a), ("Candidate", b)]:
+              if r is None:
+                  continue
               print(label, r["status"], round(r["seconds"], 3), "s", "pass" if passed(r) else "unqualified",
                     r.get("error") or "", r["stages"], r.get("patches"))
               if r.get("accuracy"):
@@ -111,9 +127,12 @@ jobs:
                   print("Topology", {k: (v["components"], v["genus"]) for k, v in r["features"].items()
                                      if k != "silhouette"})
               print()
-          if passed(a) and passed(b):
+          if a is None:
+              if not passed(b):
+                  raise SystemExit("Candidate failed product inspection")
+          elif passed(a) and passed(b):
               print("End-to-end speedup", round(a["seconds"] / b["seconds"], 2))
-          if passed(a) and not passed(b):
+          elif passed(a):
               raise SystemExit("Lost a previously passing product")
           PY
       - uses: actions/upload-artifact@v4

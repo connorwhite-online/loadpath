@@ -57,12 +57,19 @@ W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
 edge draws. Each edge uses 12 uniform interior samples by default. On a
-B-spline face, OpenCascade finds the continuity intervals of the edge
-on that face, including crossings of knot lines along curved parameter
-traces. The check probes the midpoint and interior endpoints of each
-interval missed by the uniform samples. These probes contribute to the
-worst values and preserve the original comb scale. The maxima are
-sampled estimates.
+nonperiodic B-spline face with a straight UV trace, the check solves for
+each crossing of a knot line in the edge parameter. This includes C4
+knots that OpenCascade can group into a single continuity interval.
+Curved traces and periodic faces use OpenCascade's continuity intervals.
+
+An interval containing at most `d` uniform samples, where `d` is the
+larger of the two surface degrees, gets extra probes. They cover the
+interval ends inside the edge and at least `d + 1` equally spaced
+interior points, rounded up to an odd count to include the midpoint.
+A sample near a knot can miss a peak, and opposite lobes can cancel at
+the midpoint. Extra probes contribute to worst values. Only the uniform
+samples set the join centre and reference curvature for the comb.
+Maxima remain sampled estimates.
 
 | number | meaning |
 |---|---|
@@ -133,6 +140,11 @@ labelled in pitches.
 Edges that turn more than `--crease-deg` (default 10 degrees, a design-intent
 switch and not a standard) or are named in `--creases` are design creases:
 counted and listed, not graded. Open edges are counted (`openEdges`).
+When a closed face uses an edge twice, the checker compares the two
+parameter curves along the seam. A tangent break can occur there even
+on a single face. Such a join lists the same face index twice. For
+example, `[0, 0]` means both sides belong to face zero. The two-face
+editing graph stays unchanged.
 
 ## Benchmarks
 
@@ -412,6 +424,87 @@ at the nearest point on the four shallow faces. Distances above 0.5 mm
 fell from 752 to 22 out of 40,000 for the nearest-point check. Neither
 sampling scheme certifies a continuous maximum over the panel.
 
+### Solve for smoothness under both limits
+
+For a quintic, `peak_method="fair"` solves for the RMS and individual
+point weights together. For example, on a uniform grid in mm,
+
+```python
+panel = surfacing.fit_panel(points, 0.25, (16, 16), degree=5,
+                            max_deviation=0.5, peak_method="fair")
+```
+
+The same options work on `fit_panel_grid` before splitting the net.
+The objective is integrated squared third derivatives. In the
+sample-orthonormal basis the jerk matrix is diagonal. The solver
+updates the RMS multiplier and the multipliers for individual 3D
+error balls by Newton steps, checking the full grid for new violations
+after every step. A small positive RMS weight stabilizes the six
+zero-cost quadratic modes. The returned fit is checked in Cartesian
+coordinates against the original bounds.
+
+Use this option for well-conditioned dense nets (at most 512 independent
+poles across the whole network at the current memory limit). The solver
+raises `ValueError` if it cannot resolve the limits. This can also happen
+near the precision of the coordinates. For larger networks use
+`"project"`. For a fast fit that reduces smoothing globally use the
+default `"backoff"`. Joint optimization may spend more of the RMS budget
+and increase error between samples. Inspect both the zebra reflections
+and independent distances before choosing a fit.
+
+An extra set of measurements can constrain the worst error without
+reweighting the grid RMS. Supply `peak_samples` to either panel function
+with `peak_method="fair"` and `max_deviation`. Each row is
+`[u, v, x, y, z]` with parameters in [0, 1] on the unsplit surface and
+XYZ in the grid's units. Supply measured points between stations, for
+example the intersections of a scanner with mesh edges. Keep validation
+points separate. The returned `.fit` includes `peakSampleCount`,
+`peakSampleMax` and `gridMaxDeviation`. The larger of the two maxima
+is `maxDeviation`. RMS and mean error still describe the grid alone.
+
+### Constraining the mesh between grid samples
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche porsche.glb --network --peak .5 --edge-peak .48 --out edges
+python bench/porsche_network_check.py porsche.glb --bounded edges > edges/random.json
+python bench/porsche_network_check.py porsche.glb --bounded edges --samples 25000 --seed 8675309 > edges/independent.json
+python bench/porsche_network_bound.py porsche.glb edges > edges/bound.json
+```
+
+In this comparison the `joint` files are the previous grid fit capped at
+0.50 mm. The `bounded` files use a 0.48 mm working limit to leave 0.02 mm
+for excursions between samples. The inspection limit stays at 0.50 mm.
+Both fits use 33 × 33 training grids, 8 × 8 poles per patch, C3 joins
+and a 0.25 mm grid RMS budget. For these single-sheet windows, clip
+every source edge to the window, include its endpoints and divide it
+into intervals no longer than one training interval in normalized XY.
+Pass those 8,129 extra UV and XYZ rows across the four windows to
+`fit_panel_grid` as `peak_samples` with `peak_method="project"`.
+The probes constrain deviations without adding extra RMS weight near
+denser tessellation. This option requires a regular rectangular XY scan
+and a modest, well-conditioned net.
+
+| Panel | Nearest above 0.50 mm | Nearest peak, mm | Nearest RMS, mm |
+|---|---:|---:|---:|
+| Roof | 1 → 0 | 0.502 → 0.447 | 0.124 → 0.125 |
+| Hood | 4 → 0 | 0.534 → 0.457 | 0.116 → 0.113 |
+| Windshield | 17 → 0 | 0.575 → 0.421 | 0.164 → 0.190 |
+| Rear glass | 0 → 0 | 0.429 → 0.437 | 0.121 → 0.125 |
+
+On the original 40,000 rays, corresponding XY misses also fell from
+74 to zero. The nearest RMS rose from 0.133 to 0.141 mm. Inspect the
+windshield corners in the zebra images for the change in reflection
+shape. All four constrained panels graded A+ as whole surfaces and as
+reopened STEP networks at both 36 and 72 samples, with all 16 joins
+graded. A second seed produced zero misses in 100,000 rays.
+
+The last command independently checks every clipped triangle against
+the exported polynomial faces. It bounds interpolation error from
+second derivative poles and subdivides uncertain triangles. All 16
+patches passed. This is a floating-point upper bound on distance from
+the GLB to the STEP inside these windows. It does not bound the reverse
+direction or establish the shape of the original vehicle's CAD skin.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
@@ -557,6 +650,8 @@ triangle centres, weighted by triangle area.
 | Same cuts with a 2.5 mm vertex limit | 22 | 7.43 m² | 0.462 | 1.194 | 2.244 |
 | Recover local panels | 24 | 7.33 m² | 0.470 | 1.201 | 2.159 |
 | Search folded regions | 30 | 9.02 m² | 0.485 | 1.265 | 2.517 |
+| Fill remaining sheets | 32 | 9.28 m² | 0.489 | 1.285 | 2.517 |
+| Fill and refine the same sheets | 32 | 9.28 m² | 0.440 | 1.136 | 2.410 |
 | Search folded regions with a 2.5 mm vertex limit | 30 | 9.02 m² | 0.478 | 1.245 | 2.329 |
 | Search folded regions with a 2.0 mm vertex limit | 34 | 9.00 m² | 0.475 | 1.240 | 2.024 |
 
@@ -627,6 +722,95 @@ plus the rejection records. Each patch stores the input triangle indices
 in `face_attributes["source"]`. The benchmark saves these in
 `triangles.npz` for the renderer to replay without fitting again.
 
+Use `--wraps --disjoint-vertices` (Python `disjoint_vertices=True`) when
+separate smooth components of one input mesh must also have distinct
+source vertices. By default they may meet at a point or a sharp edge.
+For each touching fit the search removes the triangles incident to
+vertices shared with one neighbour at a time and with all neighbours
+together. It refits the largest connected piece of each distinct cut
+under the same error and curvature checks. This lets a sheet between
+two others give up one corner while retaining the other. At each area
+level the selector maximises retained area among the original fits
+and successful alternatives. Earlier levels keep their vertices.
+This checks source ownership only. It gives no clearance or continuity
+guarantee between the fitted surfaces.
+
+Add `--reselect` (Python `reselect=True`) to `--disjoint-vertices` to
+compare successful fits across all area levels after the final pass.
+A view can lose to a larger proposal that later shrinks to satisfy the
+normal limit. Reselection scores the actual retained triangles and
+checks vertex conflicts on the original welded mesh. Each alternative
+must have grid-72 `cvEnergy` no higher than any staged trim whose
+vertices it would take. This is each face's own dimensionless energy
+over its own trim. The outlines and principal frames can differ.
+The search keeps the staged choice on equal area. It stores alternative
+fits in memory and solves one more area selection when alternatives
+qualify. This can replace earlier patches and change their indices.
+The staged search still determines which views get tried.
+
+Add `--fill` to `--wraps` (Python `fill=True`) to fit whole sheets left
+between the selected patches. Exclude every triangle touching an occupied
+vertex after welding. Process the remaining connected regions in descending
+area, cutting at the same crease angle. Each must still meet the area,
+vertex error and curvature requirements. The benchmark appends successful
+fits to preserve the original face numbers. The Carrera gains two patches
+above the rear wheels, covering 1,550 more triangles. All 32 reopened
+faces grade A+ individually, including at grid 72.
+
+Use `--wraps --fill --refine` for a closer fit on the same cuts.
+`fit_panel_regions(..., refine=True)` tries `surfacing.scattered_refinements`
+only on selected faces. It pulls harder on high residuals and halves the
+jerk penalty. It then halves the proposed change until the vertex peak
+falls, the actual vertex RMS stays within its original value and the
+trim passes the curvature checks. If no step qualifies, the face stays
+unchanged. Triangle centres remain independent of the fit.
+
+The refined face must have at most as many significant curvature turns
+at grids 72 and 143 as the original at 72. The second grid retains the
+original lines and adds their midpoints. A door trim showed a third
+turn on this grid that grids 72 and 216 both missed. After backing off,
+all 32 reopened trims passed the comb checks at all three densities.
+Refinement improved the peak centre error on every face but raised
+median `cvEnergy` at grid 72 from 202 to 272. Leave it off when smoother
+curvature matters more than proximity to the mesh.
+
+Use `--wraps --fair` (Python `fair=True`) for lower curvature variation
+on the selected cuts. This alternative to `--refine` leaves the input
+triangles and UV trims fixed. It runs after any optional reselection.
+For a single-span quintic, first try five spans along the first
+principal direction (10 × 6 poles). If this fails, try five along the
+second (6 × 10), then five along both (10 × 10). Each trial starts
+from the original 6 × 6 net.
+
+For a multi-span fit, bisect the existing spans in the same order of
+directions. Keep the total pole count within the initial search budget
+of 100 per face. A 7 × 7 net can grow to 9 × 7, 7 × 9 or 9 × 9. An
+8 × 8 net can grow to 11 × 8 or 8 × 11. Larger nets stay unchanged.
+Only insert the missing knots so the original interior knots stay simple.
+Stop at the first passing layout.
+
+Project the new fit under the original face's measured vertex peak and
+RMS. Insert the same knots in the old net and halve the move towards
+the new net until the vertex errors and any normal limit pass. The
+accepted fraction appears in `fit.fairFraction`. Quadratic fits stay
+unchanged.
+
+At grids 72 and 143, both `cvEnergy` and peak curvature rate must fall
+at the original face size, without increasing significant turns or
+inflections. At grid 72, energy normalized by each face's own size must
+stay at or below the original value. When bounding triangle interiors,
+the new upper bound must stay within the old one. Recheck the changed
+faces on the nested grid after STEP import. These checks apply to each
+open face separately.
+
+On a bisected trim, also check oblique normal sections at the source
+vertices. At each vertex the arclength derivative of normal curvature
+is cubic in the unit tangent. Its square has only angular harmonics
+0, 2, 4 and 6, so four equally spaced directions over a half turn give
+the exact angular mean square. Reject a move if either the average or
+the maximum of that quantity over the vertices rises. This leaves the
+triangle centres available for independent curvature measurements.
+
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
 This writes `front-bands.png`, `rear-bands.png` and `side-bands.png`.
@@ -650,6 +834,221 @@ on STEP readback. There are gaps
 at the wheel arches and lower bumpers, and the polygonal cuts remain
 visible in places. The area fraction refers to the selected paint and
 glass. The STEP contains open faces.
+
+### Smaller trims and source normal agreement
+
+A short return can meet the height budget while its normal turns sharply
+away from the fitted surface. To measure this on the same GLB, use the
+following settings. Omit `--max-normal-deg 10` to prioritise area.
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --detail-areas 25000 10000 4000 --max-normal-deg 10 --repeats 3
+python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --spline-normals
+python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --normal-error
+```
+
+Each entry in `detail_areas` sets a smaller minimum area in squared input
+units. After the 100,000 mm² pass, exclude every triangle touching a
+previously used vertex, including welded texture copies. Refit the
+remaining sheets at each level. Without the angle limit, this preserved
+all 34 original trims, their triangle IDs and error measurements.
+
+`max_normal_deg` compares the actual facet normal with the analytical
+spline normal at the projected triangle centre. Cut away samples beyond
+the limit and point contacts in the new rim. Refit the largest remaining
+connected sheet until every centre passes or the candidate fails. Check
+the limit again after refinement and STEP readback. The normal samples
+guide selection and therefore depend on the chosen trims. A coarse
+source tessellation can disagree with an accurate curved surface.
+
+| 2 mm vertex cap | Paint and glass | Centres | Position RMS / peak (mm) | Normal RMS / peak (°) | Passed comb at grid 143 |
+|---|---:|---:|---:|---:|---:|
+| Wraps | 70.12% | 52,372 | 0.475 / 2.024 | 1.709 / 62.944 | 33 / 34 |
+| With details | 90.08% | 118,083 | 0.459 / 2.024 | 2.336 / 62.944 | 170 / 173 |
+| Details and 10° limit | 88.78% | 100,723 | 0.447 / 1.964 | 1.590 / 9.999 | 163 / 163 |
+
+Each open face passed the standard A+ check individually. The last
+column repeats the curvature check on each reopened face at twice the
+interval density of grid 72. Both directions must have measurable
+sections, without a singularity or excess turns. The three detail faces
+that failed this additional check were 6, 66 and 87 (zero-based).
+The original mesh still separates some panels. Neither angle nor
+distance at the centres establishes a continuous bound or grades a join.
+
+On just the 93,967 triangles common to the two detail runs, area-weighted
+normal RMS fell from 1.708° to 1.556° and position RMS from 0.458 to
+0.447 mm. The position peak on that subset rose from 1.956 to 1.964 mm.
+`normal-error.json` includes the area in each fixed angular band,
+including hidden triangles. The images use thresholds of 0.5°, 1°, 2°
+and 5°. The separate `normals.json` from `--spline-normals` measures
+normal interpolation error on the fitted surface.
+
+The examples above use the default peak backoff. With
+`--peak-method project`, the scattered fit enforces individual height
+constraints in the fairing metric. Holding the original 34 cuts and
+pole counts fixed, the 12 fits limited by the 2 mm cap had a median
+32% reduction in squared third-derivative energy and 23% lower
+`cvEnergy` at grid 72. The other 22 nets stayed identical. Summed median
+fit time across the 34 cuts increased from 166 to 179 ms over seven
+warm trials, excluding selection, trimming and STEP. A fresh search can select
+different cuts.
+
+### Limiting error between vertices
+
+To enforce the same peak limit on the interiors and edges of the source
+triangles, add `--triangle-precision` in mm. It must be positive and below
+`--max-deviation`. The search also supports `--fill` with these limits.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --repeats 3
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_zebra porsche-911-carrera-4s.glb out --regions --spline-normals
+```
+
+On the Carrera, the 2 mm vertex fit reached 2.142 mm on an edge of
+triangle 48535 in `boot.008_0`. With the extra check, the largest upper
+bound on STEP readback was 1.999946 mm. The same 34 faces passed A+
+individually and covered the same 52,372 triangles. Their area-weighted
+centre RMS fell from 0.475 to 0.473 mm.
+
+In Python, pass `triangle_precision` and `max_deviation` to
+`paneltrim.fit_panel_regions`. For `surfacing.fit_scattered_panel` also
+pass `triangles=mesh.faces`. The fit adds peak constraints at the worst
+points while keeping the original vertex RMS objective. The precision
+is reserved inside the peak limit. A fit whose bound cannot be resolved
+is rejected.
+
+`panelerror.triangle_peak(face, points, triangles, uv, precision)` compares
+each point on a source triangle with the spline at its linearly interpolated
+UV. It bounds the distance using second derivatives on the intersected
+knot spans and subdivides until the peak is bracketed to the requested
+precision. The calculation uses double precision. It assumes the trim
+matches the projection and measures corresponding points. Check trim
+topology and panel joins separately.
+
+The default `backoff` reduces smoothing across the panel. With
+`--peak-method project`, each worst point supplies a linear constraint
+on the pole heights. Project from the original fit every time the
+constraint set grows. Only the original vertex residuals enter the RMS.
+
+On the same 34 Carrera trims and pole counts with both methods enforcing
+the 2 mm triangle limit, 12 fits changed. Projection reduced curvature
+variation energy at grid 72 on all 12. The median reduction was 29.7%
+and median centre RMS increased by 9.4% on those faces. The other 22
+fits were unchanged. A fresh search with projection selected 30 trims
+and covered 70.26% of the paint and glazing. All 30 passed the comb
+check at grids 72 and 143 on STEP readback.
+
+For broader coverage, add `--detail-areas 25000 10000 4000 --max-normal-deg 10`
+to the triangle-limited command above, keeping the default backoff.
+The Carrera yielded 162 trims covering 88.80% of the selected paint and
+glass. All passed A+ individually and passed the comb at grid 143.
+Across 100,479 triangles the largest position bound was 1.999948 mm.
+At the centres, position RMS was 0.447 mm and the largest normal
+difference was 9.999°. The angle limit applies at centres only.
+
+In `trimmed.json`, each `trianglePeak` gives a measured `lower`, an
+`upper` bound and the source point and UV attaining the lower value.
+`triangle` indexes the patch and `sourceTriangle` indexes the original
+node, both from zero. The `validation` fields and colour maps still
+measure triangle centres.
+
+### Catching ripples between curvature samples
+
+Add `--nested-comb` to a `--wraps` run to check grid 143 during selection
+and again after STEP readback. In Python use
+`paneltrim.fit_panel_regions(..., nested_comb=True)`. Each direction
+retains the 72 original stations and inserts a midpoint in each of the
+71 gaps. A failed candidate leaves the other pole counts and trim
+proposals available. A failed readback stops the benchmark.
+
+In the 34-face triangle-limited run, one trim on `boot.008_0` had three
+significant curvature extrema at grid 143. Grids 72 and 216 both saw
+only two. The extra check kept 33 trims, replaced the remaining trim
+and reduced coverage from 70.12% to 70.04%. All 34 reopened faces
+passed at both 72 and 143. Sampling can still miss
+features between the finer stations.
+
+On STEP readback the grader gets the trim curves from the reopened
+face. For a nonperiodic spline with closed UV wires, it bounds straight
+segments by their endpoints and polynomial spline segments by their
+control hulls. It asks OpenCascade about all grid stations in and around
+these boxes, plus one station per uninterrupted run between them. A gap
+between UV endpoints, an incomplete wire walk or an unsupported curve
+falls back to pointwise classification. This keeps every derivative
+sample and the same curvature thresholds.
+
+With the smaller detail areas and 10° limit above, the nested search
+returned 163 faces. Two shared one source vertex. Adding
+`--disjoint-vertices` kept all 163 by refitting one sill trim without a
+6.16 mm² triangle. Removing that long, thin tip increased the minimum
+distance between the two open STEP faces from 0.83 to 17.95 mm.
+The refit's peak bound fell from 1.051 to 1.037 mm, while its centre
+RMS rose from 0.277 to 0.282 mm and its
+grid-72 curvature variation energy rose 16.8%. All faces passed A+
+individually after STEP readback, covering 88.68% of the paint and glass.
+
+The initial version of `--fair` tried only the first direction. On this
+disjoint run it changed 34 faces and kept all 100,103 source triangles.
+On the 34 changed faces, the median reduction in `cvEnergy` after STEP
+import was 6.9% at grid 72 and 7.0%
+at 143 and 216. All three grids showed lower peak curvature rates on
+all 34. Across the full selection, triangle-centre RMS fell from 0.4480
+to 0.4467 mm while normal RMS rose from 1.593° to 1.599°. Individual
+centres can move farther from the mesh even when the bound improves.
+
+With the same limits, adding `--reselect` changed two of those 163
+trims and retained an extra 122.8 mm² across 100,107 triangles. On STEP
+readback their grid-72 curvature variation energies fell by 9.9% and
+21.5%. One trim's centre normal RMS rose from 2.884° to 2.997°.
+The largest numerical triangle bound remained 1.999948 mm. All faces
+passed A+ individually. An area-only trial also replaced a third trim
+on which the stripes bunched and `cvEnergy` rose from 0.46 to 6,346.
+The energy check kept the original trim there.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --detail-areas 25000 10000 4000 --max-normal-deg 10 --nested-comb --disjoint-vertices --reselect --repeats 1
+```
+
+Add `--fair` to this **reselected** run. Of 79 single-span trims, 35
+passed with the first direction alone, another 16 with the second and
+two with both. The first 35 fits were unchanged from `920e1d0`. On the
+18 additional trims, both energy and peak curvature rate fell after
+STEP import at grids 216, 285 and 427, which took no part in choosing
+the fits. At grid 427 the median energy reduction at the original scale
+was 0.28% and the largest was 75.2%. All 163 faces passed A+ separately.
+
+The extra single-span trials lowered triangle-centre RMS from 0.4467
+to 0.4441 mm on the same 100,107 triangles. Normal RMS rose from 1.599°
+to 1.602°. The peak normal error stayed at 9.99944° and the numerical
+triangle bound at 1.999948 mm. Fairing alone cost 9.22 vs 12.10 CPU
+seconds for the 79 fixed cuts (medians of three alternating warm runs
+per version, single-threaded BLAS).
+
+Bisecting multi-span fits changed eight more trims (1.072 m²), keeping
+the other 155 faces and all 100,107 triangles. Across those eight faces
+the median reductions after STEP import were 14.2% in `cvEnergy` and
+11.8% in peak curvature rate on grid 427 at the original face sizes.
+Both fell on every changed face at grids 216, 285 and 427. An independent
+check at each source triangle centre measured the RMS curvature rate
+over tangent directions. Its area-weighted RMS and its sampled maximum
+both fell on all eight.
+Across the full selection centre RMS fell from 0.4441 to 0.4426 mm and
+normal RMS rose from 1.602° to 1.606°. The maximum normal error and
+triangle bound were unchanged. All 163 open faces passed A+ separately.
+
+The two comb directions share the surface normal at regular samples.
+At a collapsed pole, only the meridian uses its limiting normal.
+Computing each XYZ dot product in component order preserves the
+rounding of the original row sum. During fairing, check each trial
+directly on its polynomial control net before building the trimmed face.
+
+Compared with `87ad4c7`, time for grid-143 curvature metrics on all 163
+reopened faces fell from 4.21 to 3.26 CPU seconds (four alternating warm
+runs per version, median, single-threaded BLAS, sizes precomputed). Every
+metric matched. Both searches kept the same 61 improvements on 91
+eligible cuts. The STEP data sections and all three fitted zebra views
+were identical.
 
 ## Porsche panel comparison
 
@@ -698,3 +1097,42 @@ limit, seams at row and column 16 and 10 × 10 poles per patch.
 All 16 internal joins across the four reopened shells passed A+ at 36
 samples per edge. The four windows do not meet, so this test does
 not grade the car's physical panel gaps.
+
+### Extra measurements between fitting stations
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche.py porsche.glb peaks.png --max-deviation 0.5 --compare-peaks
+```
+
+![Porsche zebra comparison of global backoff, joint fairing and joint fairing with additional mesh samples](images/benchmarks/porsche-peaks.png)
+
+All three quintics use the same 16 × 16 poles, original grid, RMS budget
+and 0.5 mm limit. The last fit also limits distances at 41,144 additional
+locations across the four windows. Six subdivisions of each projected
+triangle edge put both midpoints and centroids on a barycentric lattice.
+The benchmark also includes crossings of mesh edges with window boundaries.
+At each location a ray picks the first visible sheet of that panel.
+
+The two independent checks use the original 4,096 cell centres and 40,000
+uniform random rays (seed 17329). Both measure 3D distances at corresponding
+parameters in mm. The door columns give curvature variation energy on
+the two windows. All 12 faces graded A+ after STEP readback.
+
+| Fit | Centre max | Random max | Random above 0.5 mm | Door −X | Door +X | Warm fit range (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| Global backoff | 0.51764 | 0.56256 | 3 | 56.87 | 42.36 | 1.68–3.01 |
+| Joint, grid | 0.61934 | 0.63031 | 260 | 17.77 | 14.81 | 1.71–8.81 |
+| Joint, grid and mesh | 0.49998 | 0.50134 | 3 | 19.76 | 16.74 | 12.64–37.29 |
+
+The additional measurements keep most of the improvement in curvature
+variation and reduce large misses. Global backoff still fits more closely
+on average. On the −X door, centre RMS rose from 0.091 to 0.243 mm with
+joint fairing and mesh samples. Three random rays on the +X door exceeded
+the sample limit. None of the fits guarantees a continuous maximum.
+Warm timings include assembling the constraints and exclude ray casting,
+inspection and rendering. Each is the median of seven repeats on one
+BLAS thread.
+
+The same extra measurements on four 2 × 2 patch networks gave a 0.49971 mm
+centre maximum and a 0.50138 mm random maximum after STEP export and
+readback. All 16 internal joins passed A+.

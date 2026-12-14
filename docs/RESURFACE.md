@@ -136,6 +136,31 @@ uncovered area. Isolating `paint` fits a different surface about 3 mm deeper.
 It grades A+ on all four joins with 0.331 mm p99 and 0.534 mm maximum
 on the same 50,000 rays. The original hood result stays in the report.
 
+### Optional peak reduction
+
+Add `--polish` to `panel-step` or to the joined benchmark. When the first
+fit fails or its peak exceeds the p99 tolerance, this mode tries up to six
+steps per quintic layout from the least-squares net toward the smooth
+band fit. The first trial is halfway. Each step halves the remaining
+least-squares contribution, reported as `fit.leastSquaresFraction`.
+A blend must lower both training p99 and maximum relative to the band
+fit and any passing initial fit. It must pass whole-face A+ comb checks
+at 12, 36 and 72 samples per axis. The original fitting path remains
+available if the extra trials fail. Withheld rays stay out of this search.
+
+These are the same 50,000 random rays per window after STEP export.
+The extra checks cost time and can raise RMS or p99 on unseen rays.
+The roof uses 7 × 7 poles instead of 6 × 6 and its random RMS rises from
+0.163 to 0.223 mm. The hood retains the original fit. The wiper control
+still fails the distance check.
+
+| Window | Default → polished p99 (mm) | Default → polished peak (mm) | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| Roof | 0.424 → 0.440 | 1.244 → 0.499 | 90 → 0 |
+| Hood | 0.357 → 0.357 | 2.973 → 2.973 | 5 → 5 |
+| Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
+| Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
+
 ## From a concept silhouette
 
 ```sh
@@ -184,7 +209,7 @@ and the chord deflection of the surface used for distances (one tenth of fit tol
 decimated, `toSource` measures against the original triangles. `shapeGate` checks the other direction.
 A grade needs `valid`, zero `freeEdges` and `quality.pass`. For a preview, `source_distances(path, vertices)`
 returns one distance in mm per STEP-space vertex. Pass the same scale, size, up and seal options.
-With no output file the measurement basis is `limit` for the cage or `brep` for a revolution.
+With no output file the measurement basis is `limit` for the cage or `brep` for direct fits.
 
 Use `--image concept.png` alone for a silhouette comparison, or add `--marks` to guide the fit.
 The `view` report compares the mesh and the STEP in the same fitted camera. Overlap and outline
@@ -223,6 +248,32 @@ lumps, seeds 0 and 1, three runs side by side on the 4 cores:
 Marks on a concept image (`--image concept.png --marks marks.json`, viewlines.py): the camera is fitted from the
 silhouette (remote, orthographic: 3.5 degrees, 1.7 px) and a marked top edge lands 0.9 mm RMS from the true
 loop, which is the melted mesh's own floor.
+
+## Closed product meshes
+
+Before sealing, the automatic route can fit closed, consistently oriented CAD exports
+directly from their original triangles. This requires the default symmetry and feature
+settings. Explicit seal settings, body extraction or marked edges use the cage workflow.
+The report records the layout in `patches.layout`.
+
+| Layout | Evidence in the input | Limits |
+|---|---|---|
+| `rolled-cover` | Axis-aligned parting plane, a flat centre and a measurable roll around it | Supports straight-draw pockets and raised obround tabs. Oblique decks fall back. |
+| `axial_sections` | Separate closed components with parallel seats | Prismatic between sections. Draft, bevels and small fillets are approximate. Both parts need room to move within tolerance. |
+| `housing` | Flat support around an opening and a second, opposed support | Uses common trims for straight extrusions. A complex web layout shares edge positions and can fail tangent or curvature checks. |
+
+The candidate must retain the number of solids and openings, tessellate every face,
+have no detected wall crossings and meet both RMS and p99 limits in both directions.
+Check `quality.pass` separately. A housing can preserve the bores and still have
+visible breaks. A saved STEP alone does not certify a grade.
+
+In the **Compare product surfacing** workflow, select `qualify` to fail a job on
+a rejected or unqualified part. The two comparison modes run paired timings
+and report a speedup only when both outputs qualify. The independent audit checks
+the knob against the CAD translated into its STL frame. For Adept the STL is the
+largest part of a four-solid assembly. Its CAD has an incompletely tessellated
+trim, so the audit counts openings directly on the B-rep and reports distances
+to the original STL only. The fit never sees reference CAD.
 
 ## Real meshes: sealing the outer skin
 
@@ -698,6 +749,32 @@ Not there:
   its width at a large ball reads as a groove.
 - Where channels meet, crumbs smaller than the widest crossing go to the nearest panel; three panels meeting at a point
   can leave a seam a few edges long between two that were not designed to touch (hood | front door, above).
+
+## Coarse layout on the fine surface: `--layout` (2026-12-13)
+
+Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
+(8 star points) on the dense cage's limit surface S (`subdlayout.lay_on`, wired as `_layout_brep`;
+`--no-layout` turns it off). Each rectangle is one B-spline fitted to the SOURCE mesh's own points, carried
+into the rectangle's parameters through S's closest triangle, with knots halved where it misses most until
+it reads the points as well as S does (p99): the fewest poles that keep S's accuracy. It is kept when the
+faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
+runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
+(`classa.check(form=MeshForm(...))`).
+
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 29k | 0.525 (1.328) | pass | wiggle 6/6, 12 creases, G1 0 | 192 |
+| Tripo truck body | 6, valid | 82k | 1.159 (2.934) | fail | wiggle 6/6, 12 creases, G1 0 | 335 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | fail | wiggle 135 | 303 |
+
+Poles against accuracy on the car (6 faces, same cages; input p99 / shape gate p99, mm): fitted to S, 57k
+poles 0.99 / 1.39 (138k with every sample held to the tolerance); fitted to the source, uniform 4.3k
+1.66 / 2.12, 11.7k 0.83 / 0.95, the rule above 27k 0.49 / 0.57, refined on 128k 0.28 / 0.25.
+
+What does not help (car): splitting each rectangle at its own layout lines (`piece=`: 28 faces, same poles);
+a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map (`align=`: 2 of the car's 40
+found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
+of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
 
 ## Exit codes of `loadpath resurface`
 

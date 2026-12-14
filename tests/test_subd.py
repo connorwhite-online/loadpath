@@ -358,9 +358,9 @@ def test_long_triangles_laid_out_on_even_resampling():
     seen = []
     orig = subd._instant_quads
 
-    def spy(mesh, kw):
+    def spy(mesh, kw, seed=0):
         seen.append(float(mesh.edges_unique_length.max()))
-        return orig(mesh, kw)
+        return orig(mesh, kw, seed)
     subd._instant_quads = spy
     try:
         m = trimesh.creation.box([40.0, 30.0, 4.0])
@@ -603,6 +603,31 @@ def test_turned_meridian_requires_a_single_closed_section():
         assert "one closed section" in str(e)
     else:
         raise AssertionError("a second section must be rejected")
+
+
+def test_a_quad_lay_is_set_by_the_geometry_and_seed_not_the_mesh_order():
+    """Instant Meshes follows the order of its input: the same mesh
+    shuffled used to give another cage. Now the order is the geometry's,
+    the seed draws another lay, and lays in parallel threads leave stdout
+    where it was (it is sent to /dev/null while Instant Meshes logs)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    m = trimesh.creation.icosphere(subdivisions=4, radius=1.0)
+    m.apply_scale([40.0, 22.0, 14.0])
+    rng = np.random.default_rng(3)
+    pv = rng.permutation(len(m.vertices))
+    inv = np.argsort(pv)
+    shuffled = trimesh.Trimesh(m.vertices[pv], np.roll(inv[m.faces], 1, axis=1)[rng.permutation(len(m.faces))],
+                               process=False)
+    a, b = subd.quad_cage(m, 300), subd.quad_cage(shuffled, 300)
+    assert a.n == b.n and (a.Q == b.Q).all() and np.abs(a.V - b.V).max() < 1e-9
+    fd = os.fstat(1)
+    with ThreadPoolExecutor(3) as ex:
+        cages = list(ex.map(lambda s: subd.quad_cage(m, 300, seed=s), range(3)))
+    after = os.fstat(1)
+    assert (after.st_dev, after.st_ino) == (fd.st_dev, fd.st_ino)
+    assert cages[0].n == a.n and (cages[0].Q == a.Q).all()
+    assert any(c.n != a.n or (c.Q.shape == a.Q.shape and (c.Q != a.Q).any()) for c in cages[1:])
 
 
 if __name__ == "__main__":

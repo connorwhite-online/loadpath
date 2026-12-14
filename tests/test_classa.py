@@ -196,6 +196,56 @@ def test_tangent_break_between_regular_samples():
         C.edge_metrics(sh)
 
 
+def _slope_join(degree, interior, slopes):
+    # x = u via Greville sites. The two rows at y=0 and y=1 make
+    # dz/dy along the join a spline with the specified coefficients.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    knots = np.r_[np.zeros(degree + 1), interior, np.ones(degree + 1)]
+    x = np.convolve(knots[1:-1], np.ones(degree)/degree, mode="valid")
+    poles = np.array([[[u, y, 0.] for y in (0., 1.)] for u in x])
+    for index, slope in slopes.items():
+        poles[index, 1, 2] = slope
+    return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
+
+
+def test_smooth_quintic_spans_hidden_in_one_continuity_interval():
+    # A single quintic basis function supported inside (.47, .53).
+    # Its peak is 11/20 at .5. OCCT can group all the C4 knots into
+    # one interval, with the uniform samples on either side of the bump.
+    shell = _slope_join(5, np.linspace(.47, .53, 7), {6: .01})
+    row, = C.edge_metrics(shell)[0]
+    assert abs(row["G1"] - np.degrees(np.arctan(.01 * 11/20))) < 1e-10
+    assert row["point"] == [.5, 0., 0.]
+
+
+def test_single_sample_near_a_knot_misses_the_tangent_peak():
+    import tempfile
+    from loadpath import step
+
+    # Only 6/13 lies in (.46, .52), just inside the left knot. On this
+    # span dz/dy = tan(.35°) * 16 s²(1-s)² for local coordinate s.
+    shape = _slope_join(4, np.repeat([.46, .52], 4), {6: np.tan(np.deg2rad(.35)) * 16/6})
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "peak.step")
+        SU.write_step(shape, path)
+        shell = step.read_step(path)
+    rep = C.check(shell, target="A+")
+    assert rep["class"] == "none" and rep["counts"]["fail"]["G1"] == 1
+    assert abs(rep["worst"]["G1"]["value"] - .35) < 1e-9
+    assert rep["worst"]["G1"]["point"] == [.49, 0., 0.]
+    row, = C.edge_metrics(shell)[0]
+    np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+    np.testing.assert_allclose(row["centre"], [.5, 0., 0.], atol=1e-12)
+
+
+def test_tangent_peaks_either_side_of_an_unsampled_span_midpoint():
+    # Opposite quintic Bernstein coefficients cancel exactly at the
+    # endpoints and midpoint. At one quarter, B2 - B3 = 45/256.
+    shell = _slope_join(5, np.repeat([.48, .52], 5), {7: .02, 8: -.02})
+    row, = C.edge_metrics(shell)[0]
+    assert row["G1"] >= np.degrees(np.arctan(.02 * 45/256)) - 1e-10
+
+
 def test_nonlinear_pcurve_crosses_short_spans_after_step():
     # Both panels meet along a straight segment. Only the first uses
     # x = u. On the second, x = u + .04 u(1-u), so the peak at u = .5
@@ -370,6 +420,25 @@ def test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle():
     assert fm[0]["cvEnergy"] < 1e-12                     # a circle's comb is flat
 
 
+def test_shared_comb_normals_match_each_direction_on_a_rational_patch():
+    panel = _graph(lambda x, y: x*x*y - y**3, -1, 2, -2, 1)
+    panel.geom.SetWeight(2, 3, .75)
+    t = np.linspace(0, 1, 17)
+    D = C._face_eval(panel.face()).grid_derivs(t, t)
+    shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+    for tag, a, b, aa, sign in (("u", (1, 0), (0, 1), (2, 0), 1),
+                                ("v", (0, 1), (1, 0), (0, 2), -1)):
+        # Build each oriented frame independently using row reductions.
+        area = sign * np.cross(D[a], D[b])
+        length = np.linalg.norm(area, axis=1, keepdims=True)
+        n = area / length
+        change = sign * (np.cross(D[aa], D[b]) + np.cross(D[a], D[1, 1]))
+        dn = (change - n * (n * change).sum(axis=1, keepdims=True)) / length
+        actual, derivative = C._comb_frame(D, tag, len(t), 1., shared)
+        np.testing.assert_array_equal(actual, n)
+        np.testing.assert_array_equal(derivative, dn)
+
+
 def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
     """Tensor product of two exact rational arcs. The meridians keep
     curvature 1/R and zero curvature derivative right up to the pole."""
@@ -389,6 +458,18 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         assert m["maskedSamples"][parallel] >= 16 and m["maskedSamples"][meridian] == 0, m
         assert abs(m["kmax"] - 1 / radius) < 1e-9, m
         assert m["rate"] < 1e-7 and m["cvEnergy"] < 1e-12, m
+        # The screening path has only second partials at the collapsed end.
+        face = surface.face()
+        check, = C._comb_metrics(face, 16, [face])
+        assert check == {k: m[k] for k in check}
+        # A meridian limit cannot replace the parallel's zero normal.
+        t = np.linspace(0, 1, 16)
+        D = C._face_eval(face).grid_derivs(t, t, order=2)
+        shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+        original = tuple(x.copy() for x in shared)
+        C._comb_frame(D, meridian, len(t), 1., shared, derivative=False)
+        for actual, expected in zip(shared, original):
+            np.testing.assert_array_equal(actual, expected)
 
 
 def test_partial_derivatives_for_deviations_and_reflections():
@@ -404,6 +485,54 @@ def test_partial_derivatives_for_deviations_and_reflections():
             assert set(part) == {k for k in full if sum(k) <= order}
             for k in part:
                 np.testing.assert_allclose(part[k], full[k], atol=1e-12)
+
+
+def test_zebra_spline_evaluator_wraps_rational_poles():
+    rng = np.random.default_rng(731)
+    poles = rng.normal(size=(6, 7, 3))
+    weights = rng.uniform(.5, 1.5, size=poles.shape[:2])
+    uv = np.vstack((rng.random((10, 2)), [[0., 0.], [1., 1.], [.25, 1.]]))
+    for periodic in [(True, False), (False, True), (True, True), (False, False)]:
+        s = SU.Surface(poles.copy(), 2, 3, *periodic, weights=weights)
+        d = C._BSplineFace.from_surface(s).derivs(uv, order=1)
+        for (a, b), value in d.items():
+            ref = s.derivative(*uv.T, du=a, dv=b, grid=False)
+            np.testing.assert_allclose(value, ref, atol=1e-11)
+        normals = Q._visible_normals([(s, 2)], np.zeros(len(uv), dtype=int), uv)
+        np.testing.assert_allclose(normals, Q._zebra_normals(d[1, 0], d[0, 1]), atol=1e-12)
+        np.testing.assert_array_equal(s.poles, poles)
+        np.testing.assert_array_equal(s.weights, weights)
+
+
+def test_closed_face_grades_both_sides_of_its_step_seam():
+    import tempfile
+    from OCP.BRep import BRep_Tool
+    from OCP.gp import gp_Pnt
+
+    # Unroll the periodic representation and clamp both ends, keeping
+    # the same smooth geometry. Then tilt just the first tangent.
+    g = BRep_Tool.Surface_s(_tube(_ellipse(10., 10.), n=24))
+    g.SetUNotPeriodic()
+    g.Segment(*g.Bounds())
+    smooth = C.check(SU.face(g))
+    assert smooth["pass"] and smooth["counts"]["graded"] == 1, smooth
+    for j in range(1, g.NbVPoles() + 1):
+        x, y, z = g.Pole(2, j).Coord()
+        g.SetPole(2, j, gp_Pnt(x - .03, y, z))
+
+    def tangent(i, j):
+        return np.subtract(g.Pole(i, 1).Coord(), g.Pole(j, 1).Coord())
+
+    a, b = tangent(2, 1), tangent(g.NbUPoles(), g.NbUPoles() - 1)
+    angle = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b)), a @ b))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tube.step")
+        SU.write_step(SU.face(g), path)
+        report = C.check_file(path)
+    assert not report["pass"] and report["counts"]["fail"]["G1"] == 1, report
+    assert report["counts"]["openEdges"] == 2
+    assert report["worst"]["G1"]["faces"] == [0, 0]
+    assert abs(report["worst"]["G1"]["value"] - angle) < 1e-8
 
 
 def test_a_periodic_seam_is_not_an_open_edge():
@@ -475,6 +604,56 @@ def test_a_ripple_is_a_wiggle_and_a_bowl_is_not():
     assert not C.face_metrics(bowl.face(), 24, size=1.5)[0]["wiggle"]
 
 
+def _graph_mesh(f, n=120):
+    """A fine triangle mesh of z = f(x) over the unit square, with exact normals."""
+    x, y = np.meshgrid(np.linspace(-0.1, 1.1, n), np.linspace(-0.1, 1.1, n), indexing="ij")
+    h = 1e-6
+    V = np.c_[x.ravel(), y.ravel(), f(x.ravel())]
+    N = np.c_[-(f(x.ravel() + h) - f(x.ravel() - h)) / (2 * h), np.zeros(n * n), np.ones(n * n)]
+    i = np.arange(n * n).reshape(n, n)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
+
+
+def test_mesh_form_reads_a_sphere_and_a_cylinder():
+    # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
+    u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
+    S = np.c_[(np.sin(u) * np.cos(v)).ravel(), (np.sin(u) * np.sin(v)).ravel(), np.cos(u).ravel()]
+    i = np.arange(90 * 180).reshape(90, 180)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    F = np.r_[np.c_[a, b, c], np.c_[a, c, d]]
+    sphere = C.MeshForm(10 * S, F, S)
+    p = 10 * S[i[45, ::20]]
+    t = np.cross(p, [0.3, 0.2, 1.0])
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    np.testing.assert_allclose(sphere(p, t), 0.1, rtol=2e-3)
+    Cy = np.c_[np.cos(v).ravel(), np.sin(v).ravel(), 4 * u.ravel()]
+    N = Cy * [1, 1, 0]
+    cyl = C.MeshForm(5 * Cy * [1, 1, 0.2] + [0, 0, 0], F, N)
+    for deg in (0, 30, 60, 90):
+        w = np.radians(deg)
+        q = np.array([[5.0, 0, 3.0]])
+        k = cyl(q, [[0, np.cos(w), np.sin(w)]])
+        assert abs(k[0] - np.cos(w) ** 2 / 5) < 2e-3, (deg, k)
+
+
+def test_a_face_may_turn_as_often_as_the_form_it_follows():
+    # the sine panel fails on its own (a ripple over a flat), but not judged against a sine body it
+    # follows; judged against a flat body, or a body with one bump, the ripple is still a wiggle
+    xs = np.linspace(0, 1, 40)
+    sine = lambda x: 0.03 * np.sin(3 * np.pi * x)          # noqa: E731
+    rip = SU.Surface(np.array([[[x, y, sine(x)] for y in np.linspace(0, 1, 6)] for x in xs])).face()
+    own = C.face_metrics(rip, 24, size=1.5)[0]
+    assert own["wiggle"], own
+    m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(sine)))[0]
+    assert not m["wiggle"] and m["addedExtrema"] <= C.EXTREMA_OPEN, m
+    for other in (lambda x: 0.0 * x, lambda x: 0.03 * np.sin(np.pi * x)):
+        m = C.face_metrics(rip, 24, size=1.5, form=C.MeshForm(*_graph_mesh(other)))[0]
+        assert m["wiggle"] and m["addedExtrema"] > C.EXTREMA_OPEN, m
+    rep = C.check(rip, grid=24, form=C.MeshForm(*_graph_mesh(sine)))
+    assert rep["counts"]["wiggleFaces"] == 0 and rep["worst"]["wiggle"]["value"] <= rep["worst"]["wiggle"]["limit"], rep
+
+
 def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
     # Stretch the ripple along its straight generators. A narrow strip still
     # has the same transverse curvature, even if its long axis uses [0, 1].
@@ -518,6 +697,51 @@ def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
     assert C._most_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == 3      # rests at 2 and 4; bump, dip, bump after
 
 
+def test_open_comb_batch_matches_trimmed_sections():
+    # A rest between two teeth, a ripple, a constant and a turn right
+    # at the angular threshold. Exercise both array strides of the grid.
+    k = np.array([[0, 1, 0, 1, 0, 0, 0],
+                  [0, 1, -1, 1, -1, 1, 0],
+                  [1, 1, 1, 1, 1, 1, 1],
+                  [0, 1, 0, 0, 0, 0, 0]], float)
+    ds = np.ones_like(k)
+    ds[1] = [.5, 1, .25, 1, .5, .25, .5]
+    closed = np.zeros(len(k), bool)
+    for checks_only in (False, True):
+        def rows(values, lengths):
+            return [(r, loop, list(turns), count) for r, loop, turns, count in
+                    C._comb_sections(values, lengths, closed, 1., checks_only)]
+
+        batch = rows(k, ds)
+        assert batch == rows(k.T.copy().T, ds.T.copy().T)
+        # An invalid column on the right forces the trimmed walk on
+        # the exact same stretches, with the same original indices.
+        assert batch == rows(np.c_[k, np.full(len(k), np.nan)], np.c_[ds, ds[:, -1]])
+        # Only the two unit-length sign changes reach the threshold.
+        # The other sign changes have lengths 1/4 and 1/2.
+        assert batch[1][3] == (0 if checks_only else 2)
+        assert batch[3][2] == [1]
+
+
+def test_trim_gaps_separate_turns_and_inflections():
+    # Two ripples, a flat between teeth, and isolated hits too short to
+    # grade. Markers keep their grid indices even after several gaps.
+    gap = np.nan
+    k = np.array([[-1, 1, -1, gap, -1, 1, -1, 1, gap, -1, 1],
+                  [gap, 1, gap, -1, 1, gap, 0, 1, 0, 1, 0],
+                  [gap] * 11])
+    ds = np.ones_like(k)
+    ds[0, 0] = .5  # enough for a turn but too short for a visible sign change
+    closed = np.zeros(len(k), bool)
+    for values, lengths in ((k, ds), (k.T.copy().T, ds.T.copy().T)):
+        for checks_only in (False, True):
+            sections = [(r, loop, list(turns), count) for r, loop, turns, count in
+                        C._comb_sections(values, lengths, closed, 1., checks_only)]
+            assert sections == [(0, False, [1], 0 if checks_only else 1),
+                                (0, False, [5, 6], 0 if checks_only else 3),
+                                (1, False, [7], 0)]
+
+
 def test_comb_grid_agrees_with_individual_samples():
     from OCP.BRepTools import BRepTools
     panel = _graph(lambda x, y: x * x * y + y ** 3, 0, 1, 0, 1)
@@ -531,6 +755,69 @@ def test_comb_grid_agrees_with_individual_samples():
         pairs = e.derivs([(x, y) for x in u for y in v])
         for key in pairs:
             np.testing.assert_allclose(grid[key], pairs[key], atol=1e-10)
+        # A rectangular image tile can include both ends of a periodic axis.
+        tile = e.grid_derivs(u[::2], v, order=1)
+        for key, values in tile.items():
+            np.testing.assert_allclose(values, pairs[key].reshape(len(u), len(v), 3)[::2].reshape(-1, 3),
+                                       atol=1e-10)
+
+
+def test_imported_spline_grid_uses_whole_trim_hulls():
+    from unittest.mock import patch
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.BRepTools import BRepTools
+
+    # An inward bowed cubic excludes stations far from its endpoint box.
+    g = _graph(lambda u, v: u*u*v, 0, 1, 0, 1).geom
+    path = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]
+    curves = [np.linspace(a, b, 4) for a, b in zip(path, path[1:])]
+    curves[2][1:3, 1] = .75
+    wire = SU.wire_of(SU._edge_on(g, points, False) for points in curves)
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+    us, vs = np.linspace(u0, u1, 73), np.linspace(v0, v1, 73)
+    uv = np.column_stack([np.repeat(us, len(vs)), np.tile(vs, len(us))])
+    expected = C._inside(face, uv)
+    assert not expected.reshape(73, 73)[36, 60]
+    with patch.object(C, "_inside", wraps=C._inside) as query:
+        actual = C._spline_inside(face, uv, us, vs)
+    assert len(query.call_args.args[1]) < len(uv)
+    np.testing.assert_array_equal(actual, expected)
+    with patch.object(C, "_spline_inside", side_effect=lambda f, x, u, v: C._inside(f, x)):
+        slow = C.face_metrics(face, 73, size=1.5)
+    assert C.face_metrics(face, 73, size=1.5) == slow
+
+
+def test_spline_grid_defers_a_wire_with_a_uv_gap():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepLib import BRepLib
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.TopExp import TopExp
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+
+    # The wire closes in 3D within the vertex tolerance. In UV its
+    # upper right corner spans a gap across multiple grid stations.
+    g = _graph(lambda x, y: .001*x*y, 0, 1, 0, 1).geom
+    segments = np.array([[[0, 0], [1, 0]], [[1, 0], [1, .96]],
+                         [[.96, 1], [0, 1]], [[0, 1], [0, 0]]])
+    edges = []
+    for a, b in segments:
+        line = Geom2d_Line(gp_Pnt2d(*a), gp_Dir2d(*(b-a)))
+        edges.append(BRepBuilderAPI_MakeEdge(line, g, 0., np.linalg.norm(b-a)).Edge())
+    BRep_Builder().UpdateVertex(TopExp.LastVertex_s(edges[1]), .06)
+    BRep_Builder().UpdateVertex(TopExp.FirstVertex_s(edges[2]), .06)
+    face = BRepBuilderAPI_MakeFace(g, SU.wire_of(edges), True).Face()
+    BRepLib.BuildCurves3d_s(face)
+    assert BRepCheck_Analyzer(face).IsValid()
+    stations = np.linspace(0, 1, 143)
+    uv = np.column_stack([np.repeat(stations, 143), np.tile(stations, 143)])
+    with patch.object(C, "_inside", wraps=C._inside) as query:
+        actual = C._spline_inside(face, uv, stations, stations)
+    assert len(query.call_args.args[1]) == len(uv)
+    np.testing.assert_array_equal(actual, C._inside(face, uv))
 
 
 def test_a_trimmed_face_is_graded_on_what_it_keeps():
@@ -678,6 +965,44 @@ def test_g3_matches_a_numeric_plane_section():
     assert abs(dk - L["k3"][0]) < 1e-3 * abs(dk), (dk, L["k3"][0])
 
 
+def test_native_plane_and_cylinder_derivatives_match_occ():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+    tr = gp_Trsf()
+    tr.SetRotation(gp_Ax1(gp_Pnt(10, -2, 5), gp_Dir(2, 3, 7)), 1.2)
+    shape = BRepBuilderAPI_Transform(BRepPrimAPI_MakeCylinder(3, 7).Shape(), tr, False).Shape()
+    faces = C._topology(shape)[0]
+    assert len(faces) == 3
+    for f in faces:
+        fast, original = C._face_eval(f), C._AdaptorFace(f)
+        assert isinstance(fast, C._ElementaryFace)
+        uv = np.random.default_rng(0).uniform([original.umin, original.vmin],
+                                              [original.umax, original.vmax], (71, 2))
+        for order in range(4):
+            a, b = fast.derivs(uv, order=order), original.derivs(uv, order=order)
+            assert a.keys() == b.keys()
+            for key in a:
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-12, atol=1e-12)
+
+
+def test_native_narrow_annulus_gets_real_interior_comb_sections():
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
+    outside = BRepPrimAPI_MakeCylinder(10., 2.).Shape()
+    axis = gp_Ax2(gp_Pnt(0, 0, -1), gp_Dir(0, 0, 1))
+    inside = BRepPrimAPI_MakeCylinder(axis, 9.95, 4.).Shape()
+    tube = BRepAlgoAPI_Cut(outside, inside).Shape()
+    for grid in (12, 36):
+        report = C.check(tube, grid=grid, detail=True)
+        assert report["pass"] and len(report["faceMetrics"]) == 4
+        flat = [m for m in report["faceMetrics"] if not m["kmax"]]
+        assert len(flat) == 2
+        for m in flat:
+            assert min(m["combSections"].values()) > 0 and not m["singular"]
+
+
 def test_fast_path_equals_the_slow_path_and_is_faster():
     f = lambda x, y: 0.4 * x ** 3 + 0.5 * np.sin(2 * y)
     ps = [_graph(f, i / 3, (i + 1) / 3, j / 3, (j + 1) / 3) for i in range(3) for j in range(3)]
@@ -736,21 +1061,29 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
-         test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
+         test_tangent_break_between_regular_samples, test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_smooth_quintic_spans_hidden_in_one_continuity_interval,
+         test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
-         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge,
+         test_shared_comb_normals_match_each_direction_on_a_rational_patch,
+         test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
+         test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
+         test_open_comb_batch_matches_trimmed_sections, test_trim_gaps_separate_turns_and_inflections,
          test_comb_grid_agrees_with_individual_samples,
+         test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_candidate_comb_checks_use_the_full_closure_decision,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
+         test_native_plane_and_cylinder_derivatives_match_occ, test_native_narrow_annulus_gets_real_interior_comb_sections,
          test_fast_path_equals_the_slow_path_and_is_faster, test_grade_names_the_place_and_excludes_creases,
          test_failure_sheet_shows_comb_turns_and_disappearing_stripes]
 

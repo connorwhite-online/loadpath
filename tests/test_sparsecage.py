@@ -236,6 +236,21 @@ def test_span_ripple_is_the_splines_own_and_sets_ten_spans_round_a_circle():
     assert 2 * np.pi / 10 < lim < 2 * np.pi / 9
 
 
+def test_empty_draw_after_quad_cleanup_retries_instead_of_aborting_the_fit():
+    source = trimesh.creation.box()
+    valid = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1],
+                      [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+
+    def lay(n):
+        f = np.array([[0, 1, 1, 2]]) if n < 6 else valid
+        return subd._cage_from_quads(source, source.vertices, f), None
+
+    report = {}
+    cage, _, asked = sc._recover_layout(source, lay, 2, 6, report, None)
+    assert asked == len(cage.Q) == 6
+    assert [r["requested"] for r in report["layoutRetries"]] == [2]
+
+
 def test_torn_layout_retry_preserves_handles_and_respects_face_budget():
     from unittest.mock import patch
 
@@ -507,6 +522,129 @@ def test_an_edge_that_ends_on_the_form_is_a_crease_that_ends_at_a_lattice_vertex
     # the same search with the lines taken smooth misses the form by more
     assert got["ridge"].report.get("charts") is None and not got["ridge"].crease.any()
     assert rep["formError"] < got["ridge"].report["formError"], (rep["formError"], got["ridge"].report["formError"])
+
+
+def test_housing_perforated_plate_recovers_the_same_bore_in_a_rotated_frame():
+    import tempfile
+    from loadpath import classa, housingfit, step
+    from loadpath.stepedit import Model
+
+    m = trimesh.creation.annulus(2., 6., 1., sections=64)
+    m.apply_transform(trimesh.transformations.rotation_matrix(.3, [.8, .3, .2]))
+    m.apply_translation([32., 21., 6.])
+    shape, report = housingfit.recover(m, .1)
+    assert report["seats"] == 2 and report["walls"] == 8 and report["openings"] == 1
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ring.step")
+        step.write_step(shape, path, decimals=None, verify=True)
+        back = Model.read(path)
+    assert back.solids == 1 and not back.open and len(back.faces) == 10
+    assert classa.check(back.shape, samples=36, grid=36)["pass"]
+
+
+def test_housing_declines_a_faceted_torus_without_a_flat_seat():
+    from loadpath import housingfit
+
+    m = trimesh.creation.torus(major_radius=15., minor_radius=4., major_sections=20, minor_sections=12)
+    assert m.is_volume and m.euler_number == 0
+    assert housingfit.recover(m, .1) is None
+
+
+def test_housing_layout_respects_an_opening_through_tapered_walls():
+    from unittest.mock import patch
+    from loadpath import housingfit, productfit, resurface, selfx
+    from loadpath.stepedit import Model
+
+    m = trimesh.creation.annulus(2., 6., 2., sections=64)
+    m.vertices[:, :2] *= 1. + m.vertices[:, 2:] * .08
+    assert m.is_volume and m.euler_number == 0
+    with patch.object(sc, "QUADS_DENSE", 96):
+        shape, report = housingfit.recover(m, .1)
+    assert report["paired"] and report["corners"] and report["openings"] == 1
+    model = Model(shape)
+    assert model.solids == 1 and not model.open and len(model.faces) < len(m.faces)
+    result = productfit._skin(model, .01)
+    assert result.is_volume and result.euler_number == m.euler_number
+    assert not len(selfx.crossing_faces(result.vertices, result.faces, np.arange(len(result.faces))))
+    for a, b in ((m, result), (result, m)):
+        assert resurface.deviation(a, b)["rms"] < .1
+
+
+def test_housing_rechecks_a_local_refit_and_never_publishes_crossed_walls():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from loadpath import productfit, selfx
+
+    m = trimesh.creation.annulus(2., 6., 2., sections=64)
+    m.vertices[:, :2] *= 1. + m.vertices[:, 2:] * .08
+    skin, crossings = productfit._skin, selfx.crossing_faces
+    reads = []
+
+    def read(*args):
+        surface = skin(*args)
+        reads.append(surface)
+        return surface
+
+    def check(v, f, ids):
+        # Simulate an alternate diagonal on STEP readback only. The
+        # panel layout and the second readback still use the real test.
+        if reads and v is reads[-1].vertices and (persistent or len(reads) == 1):
+            return np.array([0, 1])
+        return crossings(v, f, ids)
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(sc, "QUADS_DENSE", 96), \
+            patch.object(productfit, "_skin", read), patch.object(selfx, "crossing_faces", check):
+        out = Path(tmp) / "part.step"
+        persistent = False
+        result = productfit.recover(m, out, .1, "A", True, None)
+        assert len(reads) == 2 and result["patches"]["crossingTrianglesRefitted"] == 2
+        assert result["shapeGate"]["pass"] and result["inspection"]["basis"] == "step"
+        previous = out.read_bytes()
+        reads.clear()
+        persistent = True
+        assert productfit.recover(m, out, .1, "A", True, None) is None
+        assert len(reads) == 2 and out.read_bytes() == previous
+
+
+
+_WORKQUEUE_DRAWS = """
+import numpy as np, numba as nb, trimesh
+from loadpath import pools, sparsecage as sc
+
+@nb.njit(parallel=True)
+def _warm(x):
+    out = np.empty(len(x))
+    for i in nb.prange(len(x)):
+        out[i] = x[i]
+    return out
+
+_warm(np.ones(8))
+assert pools.threading_layer() == "workqueue", pools.threading_layer()
+sphere = trimesh.creation.icosphere(subdivisions=4, radius=20.0)
+cage = sc.sparse_cage(sphere, 0.5, route="quad_cage", fallback="the box cage's result lost the shape")
+assert cage.report["route"] == "quad_cage"
+print("ok")
+"""
+
+
+def test_quad_route_draws_under_workqueue_do_not_abort():
+    """The quad_cage route's seeded draws run on Python threads, and under
+    numba's workqueue layer (pip numba on macOS without libomp) two draws in
+    parallel kernels at once aborted the process: an Edit-ready pod died
+    there with no traceback. The draws take pools.pool, serial under it."""
+    import importlib.util
+    import subprocess
+
+    if importlib.util.find_spec("numba") is None:
+        return
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    env = dict(os.environ, NUMBA_THREADING_LAYER="workqueue", PYTHONPATH=root)
+    env.pop("LOADPATH_THREADS", None)
+    r = subprocess.run([sys.executable, "-c", _WORKQUEUE_DRAWS], env=env, capture_output=True, text=True,
+                       timeout=600, check=False)
+    assert r.returncode == 0, (r.returncode, r.stdout[-2000:], r.stderr[-4000:])
+    assert "ok" in r.stdout
 
 
 if __name__ == "__main__":

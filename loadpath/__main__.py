@@ -1016,6 +1016,7 @@ def main(argv=None):
     pn.add_argument("--window", type=float, nargs=4, required=True, metavar=("MIN1", "MAX1", "MIN2", "MAX2"),
                     help="mm bounds on remaining axes in XYZ order, e.g. X and Z for +y")
     pn.add_argument("--grid", type=int, default=49, help="fitting rays per axis (default 49)")
+    pn.add_argument("--polish", action="store_true", help="try reducing fit peaks with extra A+ comb checks")
     pn.add_argument("--material", help="isolate a material by exact name, requiring full window coverage")
     pn.add_argument("--seam", action="append", default=[], nargs=2, metavar=("AXIS", "MM"),
                     help="join patches along a fixed coordinate, e.g. --seam x 0 (repeatable)")
@@ -1066,6 +1067,9 @@ def main(argv=None):
     rs.add_argument("--deadline", type=float, default=None, metavar="SECONDS",
                     help="with --panels: stop the run (exit 2) once this many seconds have passed; meshing is watched "
                          "face by face either way, and a face that does not mesh is passed through as a part")
+    rs.add_argument("--layout", action=argparse.BooleanOptionalAction, default=True,
+                    help="where the dense quad cage is kept, lay the box cage's few rectangles on its surface as one "
+                         "B-spline each, kept when the source's p99 holds (default on; --no-layout: today's export)")
     ff = sub.add_parser("freeform", help="curve-driven surfaces from a document (`loadpath schema freeform`): lofts, "
                                          "adaptive patches, NURBS, revolutions and flats. Refine, edit, cut, fillet, "
                                          "blend and cap. Joins default to G2. Writes STEP, STL, a report and a "
@@ -2720,7 +2724,7 @@ def _panel_step(args):
         with _surface_stdout():
             report = panel_step(args.source, args.out, view=args.view, window=args.window,
                                 tolerance=args.tolerance, scale=args.scale, seams=args.seam, grid=args.grid,
-                                material=args.material)
+                                material=args.material, polish=args.polish)
     except (ValueError, RuntimeError, OSError) as e:
         print(json.dumps(dict(ok=False, error=str(e))))
         return 2
@@ -2759,7 +2763,8 @@ def _resurface(args):
         with _surface_stdout():
             rep = resurface_file(args.source, out, lines=args.lines, size=args.size, scale=args.scale, up=args.up,
                                  heatmap=args.heatmap, sharpen=args.sharpen,
-                                 view_lines=args.marks, image=args.image, seal=args.seal, body=args.body)
+                                 view_lines=args.marks, image=args.image, seal=args.seal, body=args.body,
+                                 layout=args.layout)
     except (ValueError, RuntimeError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

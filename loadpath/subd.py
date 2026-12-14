@@ -35,6 +35,9 @@ modeller can move and re-export.
 """
 from __future__ import annotations
 
+import contextlib
+import sys
+import threading
 import time
 
 import numpy as np
@@ -63,10 +66,14 @@ class Cage:
         self.V = np.asarray(V, float)
         self.Q = np.asarray(Q, np.int64)
         Q = self.Q
+        # Cleanup may remove the last doublet or repeated corner. Hand
+        # that draw back to the layout search before building edge keys.
+        if not Q.size:
+            raise CageTopologyError("no quads remain in the cage")
         m = len(Q)
         a = Q.ravel()
         b = np.roll(Q, -1, axis=1).ravel()
-        nv = max(len(self.V), int(Q.max()) + 1 if Q.size else 0)
+        nv = max(len(self.V), int(Q.max()) + 1)
         # an edge as one integer (lo n + hi): the same order as unique rows, a fraction of the time
         key = np.minimum(a, b) * nv + np.maximum(a, b)
         # sorted once (np.unique hashes int keys: seconds on a subdivided cage)
@@ -330,12 +337,12 @@ def quad_cage(mesh, faces, crease=None, seed=0, finer=None):
         import trimesh
 
         big = trimesh.Trimesh(_warp(mesh.vertices, finer), np.asarray(mesh.faces), process=False)
-        v, f = _quads(big, int(faces * big.area / mesh.area), crease)
+        v, f = _quads(big, int(faces * big.area / mesh.area), crease, seed)
         return _cage_from_quads(mesh, _warp(v, finer, inverse=True), f)
-    return _cage_from_quads(mesh, *_quads(mesh, faces, crease))
+    return _cage_from_quads(mesh, *_quads(mesh, faces, crease, seed))
 
 
-def mirrored_quad_cage(mesh, faces, point, normal, cancel=False):
+def mirrored_quad_cage(mesh, faces, point, normal, cancel=False, seed=0):
     """An all-quad cage of about `faces` quads that is exactly symmetric
     in the plane through `point` with `normal`: returns (cage, mirror),
     mirror[i] the vertex that is vertex i's image (itself on the plane).
@@ -368,7 +375,7 @@ def mirrored_quad_cage(mesh, faces, point, normal, cancel=False):
     half.merge_vertices()
     kw = dict(target_face_count=max(8, int(faces) // 8), pure_quad=True, deterministic=True, smooth_iterations=2,
               crease_angle=-1.0, extrinsic=False, align_to_boundaries=True)
-    v, f = _instant_quads(half, kw)
+    v, f = _instant_quads(half, kw, seed)
     f = f[np.array([len(set(x)) == 4 for x in f.tolist()], bool)]
     if not len(f):
         raise ValueError("Instant Meshes extracted no faces")
@@ -445,7 +452,7 @@ def mirrored_quad_cage(mesh, faces, point, normal, cancel=False):
     return cage, mirror
 
 
-def _quads(mesh, faces, crease):
+def _quads(mesh, faces, crease, seed=0):
     # Instant Meshes' pure-quad mode subdivides its quad-dominant mesh once,
     # so ask for a quarter of the faces; the in-memory call hands back
     # triangles, so the quads come through an OBJ
@@ -464,14 +471,14 @@ def _quads(mesh, faces, crease):
         # (its size on a quarter-octave ladder: the nudged densities of one
         # lay share one remesh)
         rs = 2.0 ** (np.floor(4.0 * np.log2(step * REMESH_STEP)) / 4.0)
-        v, f = _instant_quads(feature_remesh(mesh, rs, np.radians(float(crease))), kw)
+        v, f = _instant_quads(feature_remesh(mesh, rs, np.radians(float(crease))), kw, seed)
         if len(f):
             return v, f
     # Instant Meshes lays its field over the input's own vertex graph: an
     # edge longer than the quads it is to lay (a flat face exported as a few
     # long triangles, 48 mm on a 1.6 mm-walled box cover) leaves its field
     # unresolved there and the extraction full of holes at every density
-    v, f = _instant_quads(mesh if float(mesh.edges_unique_length.max()) <= step else _even(mesh, 0.25 * step), kw)
+    v, f = _instant_quads(mesh if float(mesh.edges_unique_length.max()) <= step else _even(mesh, 0.25 * step), kw, seed)
     if not len(f):
         # Instant Meshes lays its field over the input's own vertex graph:
         # slivers (an optimized part's exact bores and mount faces are long
@@ -479,7 +486,7 @@ def _quads(mesh, faces, crease):
         # of singularities and nothing to extract (the arm link: 0 faces at
         # every density). The cage only needs the shape, so the layout runs on
         # an even resampling of it; the fit is to `mesh` itself.
-        v, f = _instant_quads(_even(mesh, 0.25 * float(np.sqrt(mesh.area / max(int(faces), 1)))), kw)
+        v, f = _instant_quads(_even(mesh, 0.25 * float(np.sqrt(mesh.area / max(int(faces), 1)))), kw, seed)
     if not len(f):
         raise CageTopologyError("Instant Meshes extracted no faces")
     return v, f
@@ -537,9 +544,66 @@ def _signed_distance(mesh, P):
         return -trimesh.proximity.signed_distance(mesh, P)
 
 
-def _instant_quads(mesh, kw):
+_QUIET = {"lock": threading.Lock(), "depth": 0, "saved": None}
+
+
+@contextlib.contextmanager
+def _quiet_stdout():
+    """File descriptor 1 sent to /dev/null while any thread is inside: the
+    descriptor is the process's, so lays in parallel threads share one
+    redirection (the first in makes it, the last out undoes it; each
+    undoing its own would leave stdout at /dev/null for good)."""
+    import os
+
+    q = _QUIET
+    with q["lock"]:
+        if q["depth"] == 0:
+            sys.stdout.flush()
+            q["saved"] = os.dup(1)
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, 1)
+            os.close(null)
+        q["depth"] += 1
+    try:
+        yield
+    finally:
+        with q["lock"]:
+            q["depth"] -= 1
+            if q["depth"] == 0:
+                os.dup2(q["saved"], 1)
+                os.close(q["saved"])
+
+
+def _canonical(V, F, seed=0):
+    """(V, F) in an order set by the geometry alone: vertices sorted by
+    their coordinates, each face turned to start at its lowest vertex
+    (orientation kept), faces sorted. `seed` > 0: then shuffled by that
+    seed, vertices and faces, a reproducible other order.
+
+    Instant Meshes in its deterministic mode lays the same quads for the
+    same file, but its field and extraction follow the order of the
+    input: the same concept-car half with its faces shuffled gave 2044
+    quads where the file as cut gave an open cage, and a mirror plane
+    moved 1e-6 mm gave another cage again. So a lay is a function of the
+    geometry only in this order, and `seed` is the one knob that draws
+    another lay of the same geometry."""
+    V, F = np.asarray(V, float), np.asarray(F, np.int64)
+    o = np.lexsort(V.T[::-1])
+    if seed:
+        o = np.random.default_rng(int(seed)).permutation(len(V))
+    rank = np.empty(len(V), np.int64)
+    rank[o] = np.arange(len(V))
+    F = rank[F]
+    k = F.argmin(axis=1)
+    F = F[np.arange(len(F))[:, None], (k[:, None] + np.arange(3)) % 3]
+    fo = np.lexsort(F.T[::-1]) if not seed else np.random.default_rng(int(seed) + 1).permutation(len(F))
+    return V[o], F[fo]
+
+
+def _instant_quads(mesh, kw, seed=0):
     """Instant Meshes' pure-quad remesh of `mesh`: (vertices, quads), quads
-    possibly empty."""
+    possibly empty. The lay depends on the geometry and `seed` only, not
+    on the order of the mesh's vertices and faces (`_canonical`)."""
     import os
     import tempfile
 
@@ -549,18 +613,12 @@ def _instant_quads(mesh, kw):
         src, dst = os.path.join(td, "in.obj"), os.path.join(td, "out.obj")
         with open(src, "w") as fh:
             # one format call a block: the text np.savetxt writes, in a third of its time
-            V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64) + 1
+            V, F = _canonical(mesh.vertices, mesh.faces, seed)
+            F = F + 1
             fh.write(("v %.6f %.6f %.6f\n" * len(V)) % tuple(V.ravel().tolist()))
             fh.write(("f %d %d %d\n" * len(F)) % tuple(F.ravel().tolist()))
-        out = os.dup(1)
-        null = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(null, 1)                      # Instant Meshes logs to stdout
-        try:
+        with _quiet_stdout():                # Instant Meshes logs to stdout
             im.remesh_file(src, dst, **kw)
-        finally:
-            os.dup2(out, 1)
-            os.close(null)
-            os.close(out)
         v, f = [], []
         with open(dst) as fh:
             for line in fh:
@@ -1106,7 +1164,14 @@ def misses(H, C, mesh, d1, d2, X, bound, min_hole, through=True):
     out = []
     for g in range(k):
         s = lab == g
-        hole = bool(air[s].mean() > 0.5)
+        # spans air or not, read from the surface's own missing points: a
+        # missed wall sample stands for its nearest limit point, which by a
+        # drilled hole is the rim's, on material (a 1.2 mm hole through a 4
+        # mm plate read as a 1.2 mm "gap" on three lays of five, its wall
+        # samples outvoting the points over it); only a place the surface
+        # does not miss itself is read from its wall samples
+        own = s[:len(i1)]
+        hole = bool(air[:len(i1)][own].mean() > 0.5) if own.any() else bool(air[s].mean() > 0.5)
         # a crevice: the mesh samples the surface misses sit in a slot of
         # air narrower than the process prints open (across, along their
         # own normals, to the facing wall; a boss run into the corner of
@@ -1123,7 +1188,6 @@ def misses(H, C, mesh, d1, d2, X, bound, min_hole, through=True):
         if gap:
             pl["width"] = round(float(np.median(w)), 3)
         if hole:
-            own = s[:len(i1)]
             w = across[s][np.isfinite(across[s])]
             dia = 2.0 * d[:len(i1)][own].max() if own.any() else (float(np.median(w)) if len(w) else 2.0 * m)
             pl["diameter"] = round(float(dia), 2)

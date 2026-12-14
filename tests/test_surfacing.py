@@ -131,6 +131,15 @@ def test_nurbs_input_errors_are_caught_before_occ():
         s.insert_knots(u=0)
 
 
+def test_surface_layout_cache_does_not_share_mutable_knots():
+    poles = np.zeros((7, 6, 3))
+    a = S.Surface(poles, 5, 5)
+    a.geom.SetUKnot(2, .4)
+    a.uknots[6] = .3
+    b = S.Surface(poles, 5, 5)
+    assert b.uknots[6] == b.geom.UKnot(2) == .5
+
+
 def test_panel_rms_and_fairness():
     # A quadratic crown costs no third derivative. A measured ripple does.
     u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")
@@ -183,6 +192,135 @@ def test_quintic_panel_modes_match_regularized_normal_equations():
         s = S.fit_panel(X, rms, (9, 8), degree=5)
         np.testing.assert_allclose(s.poles.reshape(-1, 3), P, atol=1e-7, rtol=0)
         assert s.fit["rmsDeviation"] <= rms
+
+
+def test_fair_panel_recovers_joint_rms_and_peak_optimum():
+    """Construct the solution independently by prescribing its multipliers."""
+    from loadpath import freeform
+    from loadpath.schema import lint
+
+    u, v = np.mgrid[-1:1:15j, -1:1:13j]
+    X = np.stack((80*u + .4*v**4, 50*v + .3*u*v**3, 5*u**4 + 3*v**3 + u*v + u*v**2), axis=-1)
+    lengths = [np.linalg.norm(np.diff(X, axis=i), axis=-1).sum(axis=i).mean() for i in (0, 1)]
+    R = np.kron(S.basis(8, 5, False, np.linspace(0, 1, 15)), S.basis(7, 5, False, np.linspace(0, 1, 13)))
+    E = S._energy(8, 7, 5, 5, False, False, "jerk", *lengths).toarray()
+    # Positive RMS weight and an extra multiplier only at the last point.
+    # Choosing the limits at equality makes this the unique optimum.
+    M = R.T.copy()
+    M[:, -1] *= 1.2
+    P = np.linalg.solve(M @ R + 1e6 * E, M @ X.reshape(-1, 3))
+    d = np.linalg.norm(R @ P - X.reshape(-1, 3), axis=1)
+    assert d.argmax() == len(d) - 1
+    rms, peak = float(np.sqrt(np.mean(d**2))), float(d[-1])
+    spec = dict(points=X.tolist(), poles=[8, 7], degree=5, rmsTolerance=rms, maxDeviation=peak, peakMethod="fair")
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    fit = freeform._surface(spec)
+    assert fit.fit["peakMethod"] == "fair"
+    measured = np.linalg.norm(fit.grid(15, 13)[2] - X, axis=2)
+    assert measured.max() <= peak and np.mean(measured**2) <= rms**2
+    np.testing.assert_allclose(fit.poles.reshape(-1, 3), P, atol=1e-7, rtol=0)
+
+    with np.testing.assert_raises_regex(ValueError, "degree=5"):
+        freeform._surface(dict(spec, degree=3))
+    with np.testing.assert_raises_regex(ValueError, "peakMethod"):
+        freeform._surface(dict(points=X.tolist(), peakMethod="fair"))
+
+
+def test_fair_panel_with_only_point_constraints_active():
+    # The jerk gradient of Z on quintics is proportional to the third
+    # difference at u = 0, 1/3, 2/3, 1 integrated along v. All six closed
+    # Newton-Cotes weights are positive, so the signed offsets below
+    # supply exactly the opposing gradient with nonnegative multipliers.
+    u, v = np.mgrid[0:1:13j, 0:1:6j]
+    Z = u * (u - 1) * (2*u - 1) * (3*u**2 - 3*u - 4)
+    X = np.stack([100*u, 60*v, Z], axis=-1)
+    X[::4, :, 2] += .1 * np.array([1, -1, 1, -1])[:, None]
+    f = S.fit_panel(X, 1., (6, 6), degree=5, max_deviation=.1, peak_method="fair")
+    assert f.fit["maxDeviation"] <= .1 and f.fit["rmsDeviation"] < .1
+    np.testing.assert_allclose(f.grid(13, 6)[2][:, :, 2], Z, atol=1e-8, rtol=0)
+
+
+def test_fair_network_keeps_join_and_rotates_with_samples():
+    from scipy.spatial.transform import Rotation
+    from unittest.mock import patch
+
+    u, v = np.mgrid[-1:1:25j, -1:1:21j]
+    X = np.stack((80*u + .4*v**4, 50*v + .3*u*v**3, 5*u**4 + 3*v**3 + u*v + u*v**2), axis=-1)
+    opts = dict(poles=(8, 8), u_seams=[12], v_seams=[11], max_deviation=.5, peak_method="fair")
+    whole, faces = S.fit_panel_grid(X, .25, **opts)
+    d = np.linalg.norm(whole.grid(25, 21)[2] - X, axis=2)
+    assert d.max() <= .5 and np.sqrt(np.mean(d**2)) <= .25
+    np.testing.assert_array_equal(faces[0][0].poles[:, -1], faces[0][1].poles[:, 0])
+    R = Rotation.from_rotvec([.3, -.2, .1]).as_matrix()
+    moved, _ = S.fit_panel_grid(X @ R + 700, .25, **opts)
+    np.testing.assert_allclose(moved.poles, whole.poles @ R + 700, atol=1e-7, rtol=0)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        with np.testing.assert_raises_regex(ValueError, "dense panel basis"):
+            S.fit_panel_grid(X, .25, **opts)
+    # The quartic itself fits exactly. Add a spike outside the spline
+    # space so the minimum RMS alone proves the peak bound impossible.
+    X[6, 7, 2] += 1.
+    with np.testing.assert_raises_regex(ValueError, "maximum error"):
+        S.fit_panel_grid(X, .25, **dict(opts, max_deviation=1e-12))
+
+
+def test_extra_peak_samples_on_a_quadratic_and_unequal_grid():
+    # The grid alone is a perfect quadratic. A measurement between
+    # stations needs a correction even when the RMS multiplier is zero.
+    u, v = np.mgrid[0:1:21j, 0:1:23j]
+
+    def crown(a, b):
+        return np.stack((60*a, 120*b, 4*a*a - 2*a*b + 5*b), axis=-1)
+
+    X = crown(u, v)
+    a, b = .333, .678
+    observation = np.r_[a, b, crown(a, b) + [0., 0., .16]]
+    samples = np.stack([observation, observation, [1., 0., *X[-1, 0]]])
+    opts = dict(max_deviation=.1, peak_method="fair", peak_samples=samples)
+    for rms in (.1, .01):
+        whole, parts = S.fit_panel_grid(X, rms, poles=(7, 7), u_seams=[10], v_seams=[9], **opts)
+        err = np.linalg.norm(whole.grid(21, 23)[2] - X, axis=-1)
+        point = parts[0][1](2*a, (22*b - 9)/13)[0, 0]
+        miss = np.linalg.norm(point - observation[2:])
+        assert .09999 < miss <= .1 and err.max() < miss
+        assert np.sqrt(np.mean(err**2)) <= rms
+        assert whole.fit["peakSampleCount"] == len(samples)
+        assert whole.fit["peakSampleMax"] == whole.fit["maxDeviation"]
+        np.testing.assert_allclose([whole.fit["peakSampleMax"], whole.fit["gridMaxDeviation"],
+                                    whole.fit["meanDeviation"]], [miss, err.max(), err.mean()], atol=1e-10)
+    from loadpath import freeform
+    from loadpath.schema import lint
+    spec = dict(points=X.tolist(), degree=5, rmsTolerance=.1, maxDeviation=.1, peakMethod="fair",
+                peakSamples=samples.tolist())
+    assert not lint({"surfaces": {"panel": spec}}, "freeform")
+    p = freeform._surface(spec)
+    assert np.linalg.norm(p(a, b)[0, 0] - observation[2:]) <= .1
+    with np.testing.assert_raises_regex(ValueError, "peakSamples"):
+        freeform._surface(dict(spec, peakMethod="backoff"))
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_panel(X, .1, degree=5, max_deviation=.1, peak_samples=samples)
+    for bad in ([], [[0., 0., 0.]], [[1., 2., 0., 0., 0.]], [[.3, .3, 0., np.inf, 0.]]):
+        with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+            S.fit_panel(X, .1, degree=5, **dict(opts, peak_samples=bad))
+
+
+def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
+    from unittest.mock import patch
+    S._uniform_energy_term.cache_clear()
+    net = (7, 8, 5, 5, False, False, "jerk")
+    first = S._energy(*net, 10., 20., dense=True)
+    first *= 0  # Fitters rescale the energy in place.
+    other = S._energy(*net, 30., 10., dense=True)
+    np.testing.assert_allclose(other, S._energy(*net, 30., 10.).toarray())
+    info = S._uniform_energy_term.cache_info()
+    assert info.hits == info.misses == 4
+    custom = S._flat_knots(7, 5, False)
+    custom[6] = .25
+    skew = dict(knots=(custom, None))
+    np.testing.assert_allclose(S._energy(*net, dense=True, **skew), S._energy(*net, **skew).toarray())
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", other.nbytes - 1):
+        np.testing.assert_array_equal(S._energy(*net, 30., 10., dense=True), other)
+    assert S._uniform_energy_term.cache_info() == info
 
 
 def test_scattered_panel_fairing_spends_only_the_requested_error():
@@ -245,6 +383,231 @@ def test_scattered_panel_peak_cap_checks_every_sample():
     for invalid in (0, np.inf, np.nan):
         with np.testing.assert_raises_regex(ValueError, "max_deviation"):
             S.fit_scattered_panel(P, .05, max_deviation=invalid)
+
+
+def test_scattered_refinements_hold_actual_error_and_preserve_the_parameter_plane():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    P = np.column_stack((x.ravel(), y.ravel(), .3*np.cos(x.ravel()/4)))
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    P = P @ frame + [100, -20, 300]
+    # Loose RMS accepts the minimum-jerk quadratic. A peak cap forces
+    # a finite weight even though the RMS constraint stays inactive.
+    assert not list(S.scattered_refinements(P, S.fit_scattered_panel(P, 1.)))
+    base = S.fit_scattered_panel(P, 1., max_deviation=.05)
+    poles = base.poles.copy()
+    trials = S.scattered_refinements(P, base)
+    first, second = next(trials), next(trials)
+    np.testing.assert_allclose(second.poles, (poles + first.poles)/2)
+    np.testing.assert_array_equal(base.poles, poles)
+    for s in (first, second):
+        np.testing.assert_array_equal(s.sample_uv, base.sample_uv)
+        xyz = classa._face_eval(S.face(s)).derivs(s.sample_uv, order=0)[0, 0]
+        delta = (xyz - P) @ frame.T
+        np.testing.assert_allclose(delta[:, :2], 0, atol=1e-10)
+        err = np.abs(delta[:, 2])
+        assert s.fit["maxDeviationLimit"] == .05 and s.fit["rmsTolerance"] == 1.
+        assert s.fit["rmsDeviation"] <= base.fit["rmsDeviation"]
+        assert s.fit["maxDeviation"] < base.fit["maxDeviation"]
+        np.testing.assert_allclose([err.max(), np.sqrt(np.mean(err**2))],
+                                   [s.fit["maxDeviation"], s.fit["rmsDeviation"]], atol=1e-10)
+    # Force multiple design matrix blocks and change length units.
+    scaled = S.fit_scattered_panel(1000*P, 1000., max_deviation=50.)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 30 * 100 * P.itemsize):
+        other = next(S.scattered_refinements(1000*P, scaled))
+    np.testing.assert_allclose(other.poles/1000, first.poles, atol=1e-7, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "order"):
+        next(S.scattered_refinements(P[::-1], base))
+
+
+def test_scattered_projection_limits_a_local_bump_without_global_ripple():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = .3*np.cos(x/4) + .1*np.exp(-((x-5)**2 + 2*y**2) / 8)
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+
+    def projected(p, peak):
+        return S.fit_scattered_panel(p, .05, max_deviation=peak, peak_method="project")
+
+    free = S.fit_scattered_panel(P, .05)
+    np.testing.assert_array_equal(projected(P, 1.).poles, free.poles)
+    # For the same peak limit compare the integrated third derivatives
+    # over the same physical rectangle in principal coordinates.
+    span = np.ptp(P @ np.linalg.svd(P - P.mean(axis=0), full_matrices=False)[2].T, axis=0)
+    E = S._energy(10, 10, 5, 5, False, False, "jerk", *span[:2])
+
+    def jerk(s):
+        p = s.poles.reshape(-1, 3)
+        return np.sum(p * (E @ p))
+
+    backoff = S.fit_scattered_panel(P, .05, max_deviation=.05)
+    assert jerk(projected(P, .05)) < jerk(backoff)
+    # A tighter peak defeats the global path even at least squares.
+    with np.testing.assert_raises_regex(ValueError, "least-squares peak"):
+        S.fit_scattered_panel(P, .05, max_deviation=.04)
+    s = projected(P, .04)
+    assert s.fit["peakMethod"] == "project"
+    xyz = classa._face_eval(s.face()).derivs(s.sample_uv, order=0)[0, 0]
+    errors = np.linalg.norm(xyz - P, axis=1)
+    assert errors.max() <= .04 and np.sqrt(np.mean(errors**2)) <= .05
+    np.testing.assert_allclose(errors.max(), s.fit["maxDeviation"], atol=1e-10)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        np.testing.assert_allclose(projected(P, .04).poles, s.poles, atol=1e-8)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 400 * 100 * P.itemsize):
+        np.testing.assert_allclose(projected(np.tile(P, (3, 1)), .04).poles, s.poles, atol=1e-8)
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_scattered_panel(P, .05, peak_method="other")
+
+
+def test_scattered_projection_rechecks_rms_after_correcting_a_quadratic():
+    # An isolated high point. The unconstrained quadratic is within RMS,
+    # but constraining its peak exceeds RMS unless smoothing is reduced.
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    z = x*x/200 + y*y/100 + .08*((x == 0) & (y == 0))
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    opts = dict(max_deviation=.05, peak_method="project")
+    assert S.fit_scattered_panel(P, .01).fit["maxDeviation"] > .05
+    assert S.fit_scattered_panel(P, .05, **opts).fit["rmsDeviation"] > .01
+    constrained = S.fit_scattered_panel(P, .01, **opts)
+    assert constrained.fit["maxDeviation"] <= .05 and constrained.fit["rmsDeviation"] <= .01
+    with np.testing.assert_raises_regex(ValueError, "both max_deviation and RMS"):
+        S.fit_scattered_panel(P, .005, **opts)
+
+
+def test_scattered_projection_handles_roundoff_in_an_unsampled_mode():
+    from scipy.linalg import eigh
+    from unittest.mock import patch
+
+    def rounded(*args):
+        e, Q = eigh(*args)
+        # A 63-point trim on a 100-pole net leaves null modes in R.T @ R.
+        # Reproduce the cancellation observed on thin trim proposals.
+        assert np.isclose(e[-1], 1.)
+        e[-1] = 1. + 1e-12
+        return e, Q
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 9), np.linspace(-10, 10, 7))
+    z = x*x/200 + y*y/100 + .08*((x == 0) & (y == 0))
+    P = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    with patch("scipy.linalg.eigh", rounded), np.errstate(invalid="raise", divide="raise"):
+        s = S.fit_scattered_panel(P, .01, max_deviation=.05, peak_method="project")
+    assert s.fit["maxDeviation"] <= .05 and s.fit["rmsDeviation"] <= .01
+
+
+def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
+    from loadpath.panelerror import triangle_peak
+
+    # z = 1 - (u-.37)^2 - (v-.31)^2 on the unit square.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    z = 1 - .37**2 - .31**2 + .74*u + .62*v - (u == 1) - (v == 1)
+    face = S.Surface(np.stack((u, v, z), axis=-1), udeg=2, vdeg=2).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.], [.2, .4]])
+    xyz = np.column_stack((uv, [0., 0., 0., 0., 100.]))
+    triangles = [[3, 2, 1], [0, 1, 2]]
+    result = triangle_peak(face, xyz, triangles, uv, 1e-6)
+    assert result["triangle"] == 1
+    assert result["lower"] <= 1 <= result["upper"] <= result["lower"] + 1e-6
+    np.testing.assert_allclose(result["point"], [.37, .31, 0], atol=.001)
+    with np.testing.assert_raises_regex(ValueError, "outside"):
+        triangle_peak(face, xyz, triangles, uv+1, 1e-6)
+    with np.testing.assert_raises_regex(ValueError, "positive precision"):
+        triangle_peak(face, xyz, triangles, uv, 0)
+
+
+def test_triangle_peak_pruning_preserves_the_violating_witness():
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+    from loadpath import panelerror
+
+    # The quintic falls steeply outside the retained triangle. Its
+    # strongly concave height has one interior maximum on this trim.
+    basis = BSpline(np.r_[np.zeros(6), np.ones(6)], np.eye(6), 5)
+    uv = np.array([[0., 0.], [.2, 0.], [0., .2]])
+    t = np.arange(6)/5
+
+    def profile(a):
+        # Bernstein coefficients of -(u-a)^2 - 10 u^5.
+        return -(t-a)**2 + t*(1-t)/4 - 10*(t == 1)
+
+    net = 1 + profile(.07)[:, None] + profile(.09)[None, :]
+    roots = np.array([brentq(lambda x: x + 25*x**4 - a, 0, a) for a in (.07, .09)])
+    peak = 1 - np.sum((roots - [.07, .09])**2 + 10*roots**5)
+    args = basis, basis, net[:, :, None], uv, np.zeros((3, 1)), np.array([[0, 1, 2]]), .00005
+    full = panelerror._bound(*args)
+    pruned = panelerror._bound(*args, limit=.8)
+    assert pruned[0] == full[0] and pruned[2] == full[2] and pruned[4] < full[4]
+    np.testing.assert_array_equal(pruned[3], full[3])
+    assert pruned[0] <= peak <= pruned[1] <= pruned[0] + args[-1]
+    # A still-feasible fit keeps its original upper bound and stopping rule.
+    feasible = panelerror._bound(*args, limit=1.)
+    assert feasible[:3] == full[:3] and feasible[4] == full[4]
+
+
+def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
+    # Greville coordinates on a flat panel lose precision on translation.
+    x, y = np.meshgrid([-10., 0, 10], [-5., 0, 5])
+    points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
+    i = np.array([0, 1, 3, 4])
+    triangles = (i[:, None, None] + [[0, 1, 3], [3, 1, 4]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.001, max_deviation=.0001, triangles=triangles, triangle_precision=.00001)
+    S.fit_scattered_panel(points, **settings)
+    with np.testing.assert_raises_regex(ValueError, "world-space"):
+        S.fit_scattered_panel(points + 1e13, **settings)
+
+
+def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
+    from loadpath import classa
+    from loadpath.panelerror import triangle_peak
+
+    # The quadratic meets both vertex limits. Its crest runs between
+    # samples and projecting it onto the peak limit consumes extra RMS.
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.17, poles=(7, 7), max_deviation=.25, peak_method="project")
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] < .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert triangle_peak(fit.face(), points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    np.testing.assert_array_equal(fit.sample_uv, vertex.sample_uv)
+    xyz = classa._face_eval(fit.face()).derivs(fit.sample_uv, order=0)[0, 0]
+    rms = np.sqrt(np.mean(np.sum((xyz - points)**2, axis=1)))
+    np.testing.assert_allclose(fit.fit["rmsDeviation"], rms, atol=1e-10)
+    assert fit.fit["rmsDeviation"] <= .17
+
+
+def test_panel_limit_between_samples_survives_step():
+    from loadpath import classa, step
+    from loadpath.panelerror import triangle_peak
+
+    x, y = np.meshgrid(np.linspace(-10, 10, 7), np.linspace(-5, 5, 7))
+    z = .8*np.cos(x*.3) + y*y/20
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 7], [7, 1, 8]]).reshape(-1, 3)
+    settings = dict(rms_tolerance=.25, poles=(7, 7), max_deviation=.25)
+    vertex = S.fit_scattered_panel(points, **settings)
+    assert vertex.fit["maxDeviation"] <= .25
+    assert triangle_peak(vertex.face(), points, triangles, vertex.sample_uv, .0001)["lower"] > .26
+    fit = S.fit_scattered_panel(points, **settings, triangles=triangles, triangle_precision=.0001)
+    assert fit.fit["rmsDeviation"] <= .25
+    refined = next(S.scattered_refinements(points, fit))
+    assert triangle_peak(refined.face(), points, triangles, refined.sample_uv, .00005)["upper"] <= .25
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "bounded.step")
+        S.write_step(S.trim_panel(fit, triangles), path)
+        face, = classa._topology(step.read_step(path))[0]
+        assert triangle_peak(face, points, triangles, fit.sample_uv, .00005)["upper"] <= .25
+    with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles)
+    with np.testing.assert_raises_regex(ValueError, "indexing"):
+        S.fit_scattered_panel(points, **settings, triangles=triangles-1, triangle_precision=.001)
 
 
 def test_mesh_trim_keeps_a_notch_and_a_hole_after_step():
@@ -434,6 +797,43 @@ def test_sparse_peak_projection_when_quadratic_already_meets_rms():
         fitted, _ = S.fit_panel_grid(X, 1., max_deviation=.15, peak_method="project", **opts)
     d = np.linalg.norm(fitted.grid(33, 25)[2] - X, axis=2)
     assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
+
+
+def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
+    x, y = np.mgrid[-8:8:17j, 6:-6:13j]
+    X = np.stack((x, y, x + 2*y), axis=-1)
+    # Even a perfectly quadratic grid fit has to check the extra samples.
+    probes = np.array([[.5, -.5, -.2], [-2.25, 1.5, .45], [.5, -.5, -.2]])
+    uv = (probes[:, :2] - [-8., 6.]) / [16., -12.]
+    opts = dict(u_seams=[8], poles=(7, 6), max_deviation=.2, peak_method="project")
+    s, rows = S.fit_panel_grid(X, .1, peak_samples=np.column_stack((uv, probes)), **opts)
+    grid = s.grid(17, 13)[2]
+    np.testing.assert_allclose(grid[:, :, :2], X[:, :, :2], atol=1e-12)
+    d = np.linalg.norm(grid - X, axis=-1)
+    assert d.max() <= .2 and np.isclose(np.mean(d**2), s.fit["rmsDeviation"]**2)
+    assert s.fit["rmsDeviation"] <= .1
+    observed = [s((a+8)/16, (6-b)/12)[0, 0] for a, b, _ in probes]
+    peak = np.max(np.linalg.norm(observed - probes, axis=1))
+    assert .19999 < peak <= .2 and np.isclose(peak, s.fit["peakSampleMax"])
+    np.testing.assert_array_equal(rows[0][0].poles[-1], rows[1][0].poles[0])
+    # Reuse exactly the same layout with the opposite measured deviations.
+    probes[:, 2] = 2*(probes[:, 0] + 2*probes[:, 1]) - probes[:, 2]
+    other, _ = S.fit_panel_grid(X, .1, peak_samples=np.column_stack((uv, probes)), **opts)
+    np.testing.assert_allclose(grid + other.grid(17, 13)[2], 2*X, atol=1e-10)
+
+
+def test_panel_grid_rejects_invalid_or_impossible_height_probes():
+    x, y = np.mgrid[:9., :9.]
+    X = np.stack((x, y, 0*x), axis=-1)
+    opts = dict(max_deviation=.1, peak_method="project")
+    for probes in ([], [[0., 0.]], [[.5, .5, 3., 4., 0.]], [[.5, .5, 4., 4., .5]]):
+        with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+            S.fit_panel_grid(X, .1, peak_samples=probes, **opts)
+    with np.testing.assert_raises_regex(ValueError, "peak_method"):
+        S.fit_panel_grid(X, .1, peak_samples=[[.125, .125, 1., 1., 0.]])
+    X[1, 0, 0] += .01
+    with np.testing.assert_raises_regex(ValueError, "rectangular XY"):
+        S.fit_panel_grid(X, .1, peak_samples=[[.125, .125, 1., 1., 0.]], **opts)
 
 
 def test_panel_grid_impossible_sample_limit():
@@ -921,6 +1321,10 @@ def test_perspective_zebra():
     angle = np.arctan((np.arange(41) - 20) / cam.focal)
     expected = 140 - 100 * np.tanh(6 * np.sin(8 * angle))
     assert np.allclose(img[:, :, 0], expected, atol=1)
+
+    shifted = Q.zebra_image(mirror, cam, axis=axis, stripes=8, phase=np.pi/2)
+    expected = 140 + 100 * np.tanh(6 * np.cos(8 * angle))
+    assert np.allclose(shifted[:, :, 0], expected, atol=1)
 
     # At the centre, screen weights (1/4, 1/4, 1/2) place this slanted
     # triangle at depth 2.5. The actual intersection is at depth 2,
