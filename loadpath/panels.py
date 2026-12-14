@@ -3022,17 +3022,43 @@ def _watch(todo, path, tol, out, face_seconds, clock, stall, failed):
             return
 
 
-def _mesh_why(why, info, tol):
+def _loop_shape(loops):
+    """What a face's trim loops give the mesher: each loop's points (one
+    periodic cubic through them, `trim_face`), the narrowest a loop folds
+    back on itself (two of its points four times farther apart along it
+    than across, among each point's 64 nearest: a neck the mesher must
+    fill; a convex loop's farthest is pi/2) and the nearest two loops come,
+    in mm."""
+    from scipy.spatial import cKDTree
+    neck, near = np.inf, np.inf
+    for a, L in enumerate(loops):
+        X = np.asarray(L[0], float)
+        seg = np.linalg.norm(np.roll(X, -1, 0) - X, axis=1)
+        s, tot = np.r_[0.0, np.cumsum(seg)[:-1]], float(seg.sum())
+        d, j = cKDTree(X).query(X, k=min(64, len(X)))
+        arc = np.abs(s[j] - s[:, None])
+        fold = np.minimum(arc, tot - arc) > 4.0 * d
+        neck = min(neck, float(d[fold].min())) if fold.any() else neck
+        for b in range(a + 1, len(loops)):
+            near = min(near, float(cKDTree(np.asarray(loops[b][0], float)).query(X)[0].min()))
+    n = [str(len(L[0])) for L in loops]
+    out = "its loops " + (", ".join(n[:-1]) + " and " + n[-1] if len(n) > 1 else n[0]) + " points, one cubic each"
+    out += f"; one folds back on itself to {neck:.2f} mm" if np.isfinite(neck) else "; none folds back on itself"
+    return out + (f"; two come within {near:.2f} mm" if np.isfinite(near) else "")
+
+
+def _mesh_why(why, info, tol, loops=None):
     """A face the mesher gave up (`why`), with what it was given: its
     surface's poles, the knots added where it bends and the finest
-    interval (`_fit`'s `info`), and the chord. The mesher's time follows
-    those: on a 2 x 1.5 m sheet at a 0.01 mm chord, 47 s on uniform knots
-    and 103 s with 16 and 93 knots added (0.7 mm off its edge, from 1.6)."""
-    if "poles" not in info:
-        return f"{why} (chord {tol:.4g} mm, the gate's tolerance)"
+    interval (`_fit`'s `info`), the chord, and its loops (`_loop_shape`).
+    On a 2 x 1.5 m sheet at a 0.01 mm chord the mesher's time followed the
+    surface's knots (47 s on uniform knots, 103 s with 16 and 93 added),
+    not its loops' points (as built, 3509 on the outline, 68 s; every 16th,
+    59 s); a real car's 40 by 34 pole surface still took over 60 s."""
     knots = (f", {info['knots'][0]} and {info['knots'][1]} knots added where it bends, the finest interval "
              f"{info['finest']} mm" if info.get("knots") else "")
-    return f"{why} (its surface: {info['poles'][0]} by {info['poles'][1]} poles{knots}; chord {tol:.4g} mm, the gate's tolerance)"
+    surface = f"its surface: {info['poles'][0]} by {info['poles'][1]} poles{knots}; " if "poles" in info else ""
+    return f"{why} ({surface}chord {tol:.4g} mm, the gate's tolerance" + (f"; {loops})" if loops else ")")
 
 
 def _tessellate(faces, tol, face_seconds=FACE_SECONDS, clock=None, _stall=-1, workers=None):
@@ -3206,12 +3232,12 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     # the trim loops are drawn at the car's gap (the median shut-line width; the tolerance where there is none)
     gaps = [w for w in widths.values() if w > tol]
     step = max(tol, float(np.median(gaps))) if gaps else tol
-    faces, rows, bad = [], [], {}
+    faces, rows, bad, shapes = [], [], {}, []
     for i, p in enumerate(panels):
         clock.check("trimming")
         loops = trim_loops(p, B[i], fits[i], charts[i], step)
         face, valid, why = _trimmed(fits[i], loops, tol, p)
-        held = None
+        held, used = None, loops
         if why or not valid:            # a surface of its own that holds the loops, before giving the panel up
             fw = groups[of[i]]["info"].get("why")       # its surface missed its caps at the finest span
             why = f"{why} (its surface: {fw})" if why and fw else why
@@ -3226,7 +3252,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                 if why:                 # an invalid face that builds stays, reported not valid
                     bad[i] = f"{why}; held to its loops: {why2 or 'the face is not valid'}"
             else:
-                held, face, valid = why or "the face is not valid", face2, valid2
+                held, face, valid, used = why or "the face is not valid", face2, valid2, loops2
                 g = groups[of[i]]
                 if g["members"] == [i]:
                     groups[of[i]] = dict(g, fit=f, chart={i: chart}, info=dict(info, held=why))
@@ -3237,6 +3263,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
                     of[i] = len(groups) - 1
                 fits[i], charts[i] = f, chart
         faces.append(face)
+        shapes.append(_loop_shape(used) if used else "")
         rows.append(dict(name=p.name, area=round(p.area, 1), valid=valid, exposure=p.exposure, surface=of[i],
                          **({"held": held} if held else {}),
                          **({"fitWhy": groups[of[i]]["info"]["why"]} if "why" in groups[of[i]]["info"] else {}),
@@ -3250,7 +3277,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     t = time.time()
     good = [i for i in range(len(panels)) if i not in bad]
     surface, face_ids, failed = _tessellate([faces[i] for i in good], tol, face_seconds=face_seconds, clock=clock)
-    bad.update({good[k]: _mesh_why(why, groups[of[good[k]]]["info"], tol) for k, why in failed.items()})
+    bad.update({good[k]: _mesh_why(why, groups[of[good[k]]]["info"], tol, shapes[good[k]]) for k, why in failed.items()})
     stage("mesh", t)
     if bad:
         for i, why in bad.items():

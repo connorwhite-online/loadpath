@@ -666,6 +666,28 @@ def test_a_face_given_up_by_the_mesher_says_what_surface_it_was_given():
     assert pn._mesh_why("x", {}, 0.2) == "x (chord 0.2 mm, the gate's tolerance)"
 
 
+def test_a_loop_that_folds_back_on_itself_says_how_narrow():
+    """The mesher must fill a neck where a loop comes back near itself: a 600 x 400 mm sheet with a 20 mm slot cut
+    300 mm in from one edge, and an 80 mm hole, its loops as `trim_face` is given them."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    x, y = np.meshgrid(np.arange(0.0, 601.0, 20.0), np.arange(0.0, 401.0, 20.0), indexing="ij")
+    n, m = x.shape
+    V = np.column_stack([x.ravel(), y.ravel(), np.zeros(x.size)])
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(m - 1), indexing="ij")
+    a = (i * m + j).ravel()
+    F = np.vstack([np.column_stack([a, a + m, a + 1]), np.column_stack([a + 1, a + m, a + m + 1])])
+    c = V[F].mean(1)
+    F = F[~(((np.abs(c[:, 0] - 290.0) < 10.0) & (c[:, 1] > 100.0))
+            | ((np.abs(c[:, 0] - 120.0) < 40.0) & (np.abs(c[:, 1] - 200.0) < 40.0)))]
+    loops = [(V[L],) for L in pn._boundary_loops(F)]
+    why = pn._loop_shape(loops)
+    assert why.startswith("its loops ") and " and " in why and "one cubic each" in why, why
+    assert "one folds back on itself to 20.00 mm" in why and "two come within 80.00 mm" in why, why
+    assert "none folds back" in pn._loop_shape(loops[1:2] if len(loops[1][0]) < len(loops[0][0]) else loops[:1]), why
+
+
 def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out():
     import numpy as np
 
