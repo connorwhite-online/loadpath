@@ -192,14 +192,14 @@ def check(study, base_dir: str | None = None) -> dict:
 
 
 def _spawn(kind: str, name: str, inputs: dict, argv: list, cells=None, warnings=None, parent=None,
-           base_dir=None) -> dict:
+           base_dir=None, env: dict | None = None) -> dict:
     job_id = uuid.uuid4().hex
     d = os.path.join(_home(), job_id)
     os.makedirs(os.path.join(d, "out"))
     for fname, doc in inputs.items():
         with open(os.path.join(d, fname), "w") as fh:
             json.dump(doc, fh, indent=1)
-    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    env = dict(os.environ, PYTHONUNBUFFERED="1", **(env or {}))
     env["PYTHONPATH"] = os.path.dirname(_HERE) + os.pathsep + env.get("PYTHONPATH", "")
     argv = [a.replace("{dir}", d) for a in argv]
     with open(os.path.join(d, "progress.jsonl"), "wb") as err, open(os.path.join(d, "stdout.json"), "wb") as out:
@@ -221,7 +221,8 @@ def _spawn(kind: str, name: str, inputs: dict, argv: list, cells=None, warnings=
     return out
 
 
-def start(study, base_dir: str | None = None, lattice: dict | None = None, time_limit: float | None = None) -> dict:
+def start(study, base_dir: str | None = None, lattice: dict | None = None, time_limit: float | None = None,
+          env: dict | None = None) -> dict:
     """Validate and run a study in the background. `lattice` (options, or
     {} for the defaults) also fills the best outcome with a lattice.
     `time_limit` (minutes): stop searching then and deliver the best
@@ -237,7 +238,7 @@ def start(study, base_dir: str | None = None, lattice: dict | None = None, time_
     return _spawn("study", v.get("name") or "study", {"study.json": study},
                   ["run", "{dir}/study.json", "--out", "{dir}/out", "--base-dir", base_dir or os.getcwd(),
                    *(["--time-limit", str(float(time_limit))] if time_limit else [])],
-                  cells=v["cells"], warnings=v["warnings"], base_dir=base_dir or os.getcwd())
+                  cells=v["cells"], warnings=v["warnings"], base_dir=base_dir or os.getcwd(), env=env)
 
 
 def explore(study, base_dir: str | None = None, methods: list | None = None, materials: list | None = None,
@@ -1351,10 +1352,31 @@ def rebuild_job(job_id: str, study=None, edits=None, base_dir: str | None = None
     except (ValueError, KeyError) as exc:
         return {"ok": False, "error": str(exc)}
     if rec.pop("needsRun", False):
+        from .rebuild import SEED_ENV, _best_part, _json, step_seed
+
         edited = rec.pop("editedStudy")
-        started = start(edited, rec.pop("baseDir", None) or meta.get("base_dir"), None, time_limit)
+        bdir = rec.pop("baseDir", None) or meta.get("base_dir")
+        step = {"tried": False, "why": f"policy {policy}"}
+        if policy in ("auto", "step"):
+            try:
+                step = step_seed(prev, _json(rec["previous"]["study"]), edited, bdir or os.getcwd(), out)
+            except Exception as exc:  # noqa: BLE001 - the step is an optimisation: cold still runs
+                step = {"why": f"{type(exc).__name__}: {exc}"}
+        seed = step.pop("seed", None)
+        started = start(edited, bdir, None, time_limit, env={SEED_ENV: seed} if seed else None)
         rec["job"] = started
-        rec["next"] = "The previous part did not suit the edited study: it runs as a new job. " + _POLL_HINT
+        if seed:
+            rec["policy"] = {"tier": "step", "why": rec["policy"]["why"] + "; " + step["what"]}
+            rec["step"] = {"tried": True, "seed": step["what"], "keepMargin": step["margin"],
+                           "previousPart": _best_part(prev)[0]}
+            rec["next"] = ("The previous part did not suit the edited study: it runs as a new job from the previous "
+                           "design (step). The job's part is the one to deliver if it passes and is lighter; if its "
+                           "report says the search did not start from the previous design, or no lighter part passed, "
+                           "the previous part (step.previousPart) is the answer when keepMargin >= 1. " + _POLL_HINT)
+        else:
+            if policy in ("auto", "step"):
+                rec["step"] = {"tried": False, "why": step.get("why")}
+            rec["next"] = "The previous part did not suit the edited study: it runs as a new job. " + _POLL_HINT
     else:
         rec["next"] = ("Show the user inputsChanged, the policy tier and why, and the before/after safety factors; "
                        "the kept part is at `" + os.path.join(out, "best.stl") + "`." if not dry_run else
@@ -2074,7 +2096,8 @@ def build_server():
         still passes with a margin inside the band a search accepts, it is returned unchanged (seconds, not
         minutes) with the new safety factors; if it fails or could be lighter, the edited study starts as a
         new job (poll loadpath_status). The answer lists inputsChanged, the pipeline stages they reach, the
-        tier chosen and why. policy: auto, keep (never search) or cold. dry_run: only report what changed."""
+        tier chosen and why. policy: auto, step, keep (never search) or cold; when a search is needed and the
+        edit scales every load (or leaves the domain alone) it starts from the previous design, not from scratch. dry_run: only report what changed."""
         return rebuild_job(job_id, study, edits, base_dir, policy, dry_run, time_limit)
 
     @tool

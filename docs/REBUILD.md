@@ -1,8 +1,8 @@
 # Rebuild: change one input, keep the rest (design, partly built)
 
 Status: partly built. On main: `loadpath rebuild` / MCP `loadpath_rebuild` with the noop and keep tiers and a cold
-fallback (rebuild.py), the step tier from the CLI (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
-named region (geomdiff.py). Not built: the mapped warm start (3.3), the step from the MCP tool, the design-code check
+fallback (rebuild.py), the step tier from the CLI and the MCP tool (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
+named region (geomdiff.py). Not built: the mapped warm start (3.3), the design-code check
 of 3.4, stage records and the read trace (2), the bench script.
 
 Step as built: `loadpath run` of the edited study with `LOADPATH_REBUILD_SEED` naming a seed file (rebuild.Seed), on
@@ -28,8 +28,14 @@ What the table does not show: the step stops by the search's rules, which is not
 1.16 above: the bracket closed to 10%, and a next step under 0.005). On the wall bracket the step found lighter parts
 that passed the analysis grid (41.7 g, 42.1 g) and did not deliver them: quick mode has no confirm runs, the lighter
 pick below each failed its one confirm, and an unconfirmed part is not delivered, so the previous part was kept. The
-keep check (verify_under) reads the wall bracket's previous part 25% stronger than the search's grid read it (1.21
-against 0.97 at x2.2); which reading is right there is open. Without the build direction and method carried over the
+keep check (verify_under) read the wall bracket's previous part 25% stronger than the run did (1.21 against 0.97 at
+x2.2). Cause, measured: it read the part as `loadpath verify` does, with no build direction (so no layer-bond limit,
+which governs this part) and one read at the design grid's analysis cell (1.96 mm; the run's confirm reads at 1.20 mm).
+It now reads as the run does: the previous run's grid and build direction (rebuild.carried_study, shared with
+run_study's step), the search's read, then the finer confirm read. Quick, x1: 2.1338 against the run's own 2.1341; x2.2:
+0.970, a fail, so it steps (from the MCP tool: 17 s to 46.4 g at margin 1.19; cold 268 s). The MCP step is a job of its
+own, so when nothing lighter passes it does not fall back to the previous part by itself (the tool's answer `step.previousPart`
+and `keepMargin` say which to deliver). Without the build direction and method carried over the
 bell-crank step took 181 s: 27 s choosing a direction, 27 s on the constrained probe, 92 s settling supports.
 Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 

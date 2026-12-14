@@ -143,6 +143,46 @@ def _carried(prev_report: dict) -> dict:
     return out
 
 
+def carried_study(study, carry: dict):
+    """`study` the way the previous run settled it (seed_carry): on its grid, in its build direction with its
+    word on supports, and by the search that made the pick. run_study's step run and verify_under both read
+    the study through this, so the keep check and the run read a part alike."""
+    import dataclasses
+
+    sp = carry["pitch"]
+    if study.pitch is None or abs(float(study.pitch) - sp) > 1e-9 * sp:
+        study = dataclasses.replace(study, pitch=sp)
+    proc = study.process
+    if carry.get("build") and proc is not None and (
+            proc.build == "auto" or (proc.overhangs and not proc.overhangs_declared and proc.build is not None)):
+        from .am import parse_build_direction
+        c = parse_build_direction(carry["build"])
+        oh = bool(carry.get("overhangs"))
+        study = dataclasses.replace(
+            study, process=dataclasses.replace(proc, build=c, overhangs=oh, overhangs_declared=True),
+            print_direction=c if oh else study.print_direction,
+            raw=dict(study.raw or {}, **{k: carry[k] for k in ("orientation", "supportDecision") if carry.get(k)}))
+    if carry.get("method") == "search" and study.goal.method == "auto":
+        study = dataclasses.replace(study, goal=dataclasses.replace(study.goal, method="search"))
+    return study
+
+
+def previous_carry(prev_out: str) -> dict | None:
+    """seed_carry's content read from a finished run's folder (report.json and the pick's field), None when
+    it left no grid for its pick."""
+    try:
+        report = _json(os.path.join(prev_out, "report.json"))
+        o = report["outcomes"][report["best"]]
+        pitch = (report.get("domain") or {}).get("pitch")
+        import numpy as np
+
+        with np.load(os.path.join(prev_out, os.path.splitext(os.path.basename(o["stl"]))[0] + ".field.npz")) as z:
+            pitch = float(z["pitch"]) if "pitch" in z.files else pitch
+    except (OSError, KeyError, ValueError, TypeError, IndexError):
+        return None
+    return {**_carried(report), "pitch": float(pitch)} if pitch else None
+
+
 class Seed:
     """What a step rebuild hands the search (study._search), read from the
     file LOADPATH_REBUILD_SEED names: the previous design on its grid, its
@@ -323,22 +363,55 @@ def _best_part(prev_out: str) -> tuple[str, dict]:
 
 
 def verify_under(study_raw: dict, mesh_path: str, base_dir: str) -> dict:
-    """The check `loadpath verify` gives a finished part, against an edited
-    study: margin (study._margin) and the report."""
+    """The reading `loadpath run` gives a part against an edited study, so the keep check and the search
+    agree: the design grid (build_domain, as the run builds it), the search's own analysis (study._attempt), then
+    the finer confirm read of the pick (study._confirm), whose margin is the one a delivered part carries; the
+    study is read the way the previous run settled it (carried_study: grid, build direction). `loadpath
+    verify` read the wall bracket's previous part at 1.21 at x2.2 where the run read it 0.97: no build
+    direction (so no layer-bond limit, which governs there) and one read at a coarser cell."""
     import trimesh
 
-    from .domain import choose_pitch
+    from . import quick
+    from .domain import build_domain
     from .spec import study_from_dict
-    from .study import _margin
-    from .verify import verify_part
+    from .study import _confirm_cells, _margin, contact_band
+    from .verify import SEARCH_SHELL_CELLS, verify_part
 
-    study = study_from_dict(study_raw, base_dir=base_dir)
+    study = study_from_dict(quick.study(study_raw), base_dir=base_dir)
+    carry = previous_carry(os.path.dirname(os.path.abspath(mesh_path)))
+    if carry is not None:
+        study = carried_study(study, carry)
     mesh = trimesh.load(mesh_path, force="mesh")
-    pitch = choose_pitch(study)
-    rep = verify_part(study, mesh, max_cells=60_000, min_pitch=0.5 * pitch, contact_band=pitch, max_pitch=pitch)
+    domain = build_domain(study, cut_walls=True)
+    band = contact_band(study, domain)
+    rep = verify_part(study, mesh, min_pitch=0.5 * domain.pitch, contact_band=band, max_pitch=domain.pitch,
+                      shell_cells=SEARCH_SHELL_CELLS)
+    if rep.get("cases"):
+        ac, ap = rep.get("analysisCells") or 0, rep.get("analysisPitch")
+        rep = verify_part(study, mesh, max_cells=max(_confirm_cells(study), int(1.5 * ac)),
+                          min_pitch=0.3 * domain.pitch, contact_band=band,
+                          max_pitch=min(domain.pitch, 0.9 * ap) if ap else domain.pitch)
     m = _margin(study, rep)
     return {"margin": m, "passes": None if m is None else bool(m >= ACCEPT_LO and rep.get("bodies", 1) <= 1),
             "report": rep, "study": study, "mesh": mesh}
+
+
+def step_seed(prev_out: str, old: dict, new: dict, base_dir: str, out: str) -> dict:
+    """What a caller that starts the edited study as a job of its own (the MCP tool) needs for the step tier:
+    {"seed": path, "what": words, "margin": the previous part's keep-check margin} when it applies, else {"why": ...}.
+    The same tests as `rebuild`'s step: step_applies, a previous part that reads above 0 under the edit, a seed."""
+    changes = diff_studies(old, new)
+    no = step_applies(changes, sorted(impact_of(changes, None)), uniform_load_scale(old, new), new)
+    if no:
+        return {"why": no}
+    part, prev_report = _best_part(prev_out)
+    keep = verify_under(new, part, base_dir)
+    if keep["margin"] is None or keep["margin"] <= 0:
+        return {"why": "the previous part reads no margin under the edited study", "margin": keep["margin"]}
+    seed, what = write_seed(prev_out, prev_report, keep["margin"], out)
+    if seed is None:
+        return {"why": what, "margin": keep["margin"]}
+    return {"seed": seed, "what": what, "margin": keep["margin"]}
 
 
 def _cases(rep: dict) -> dict:

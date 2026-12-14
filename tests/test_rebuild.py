@@ -268,6 +268,57 @@ def test_search_starts_from_the_seed():
     assert q.report.get("margin") is not None          # read by the search's own check, as any part
 
 
+def test_keep_check_reads_the_study_as_the_run_settled_it():
+    """verify_under reads a part through the grid and build direction the previous run settled (carried_study),
+    as the step's run does: without them the wall bracket's part read 1.21 at x2.2 where the run read 0.97
+    (no layer-bond limit). The carry is read from the previous folder (previous_carry)."""
+    from loadpath.spec import study_from_dict
+
+    wall = json.loads((ROOT / "loadpath" / "evals" / "cases" / "wall-bracket.json").read_text())
+    st = study_from_dict(wall, base_dir=str(ROOT / "loadpath" / "evals" / "cases"))
+    assert st.process.build == "auto" and st.pitch is None
+    with tempfile.TemporaryDirectory() as t:
+        prev = _prev_with_field(Path(t))
+        rep = json.loads((prev / "report.json").read_text())
+        rep["orientation"] = [{"direction": "+y"}]
+        (prev / "report.json").write_text(json.dumps(rep))
+        carry = rb.previous_carry(str(prev))
+    assert carry["pitch"] == 2.0 and carry["build"] == "+y" and carry["overhangs"] is False
+    got = rb.carried_study(st, carry)
+    assert got.pitch == 2.0 and got.process.build != "auto" and got.process.overhangs_declared
+    assert rb.previous_carry("/nonexistent") is None
+
+
+def test_spawn_hands_its_job_the_given_environment():
+    import os
+    import subprocess
+
+    from loadpath import mcp_server
+
+    seen = {}
+
+    class P:
+        pid = 1
+
+    def popen(cmd, **kw):
+        seen.update(kw["env"])
+        return P()
+
+    orig, home = subprocess.Popen, os.environ.get("LOADPATH_HOME")
+    with tempfile.TemporaryDirectory() as t:
+        os.environ["LOADPATH_HOME"] = t
+        subprocess.Popen = popen
+        try:
+            mcp_server._spawn("study", "n", {}, ["version"], env={rb.SEED_ENV: "/s.npz"})
+        finally:
+            subprocess.Popen = orig
+            if home is None:
+                del os.environ["LOADPATH_HOME"]
+            else:
+                os.environ["LOADPATH_HOME"] = home
+    assert seen[rb.SEED_ENV] == "/s.npz" and seen["PYTHONUNBUFFERED"] == "1"
+
+
 if __name__ == "__main__":
     bad = 0
     for name, fn in sorted(globals().items()):

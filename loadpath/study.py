@@ -1437,27 +1437,12 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
     if wp is not None:
         # a pinned wall sets the cell (domain.wall_pitch)
         study = dataclasses.replace(study, pitch=wp)
-    from .rebuild import seed_carry
+    from .rebuild import carried_study, seed_carry
     carry = seed_carry()
     if carry is not None:
-        # `loadpath rebuild`'s step tier: on the grid the previous design is
-        # on and no other, built the way the previous run settled (its
-        # direction and its word on supports) and by the search that made it
-        sp = carry["pitch"]
-        if study.pitch is None or abs(float(study.pitch) - sp) > 1e-9 * sp:
-            study = dataclasses.replace(study, pitch=sp)
-        proc = study.process
-        if carry.get("build") and proc is not None and (
-                proc.build == "auto" or (proc.overhangs and not proc.overhangs_declared and proc.build is not None)):
-            from .am import parse_build_direction
-            c = parse_build_direction(carry["build"])
-            oh = bool(carry.get("overhangs"))
-            study = dataclasses.replace(
-                study, process=dataclasses.replace(proc, build=c, overhangs=oh, overhangs_declared=True),
-                print_direction=c if oh else study.print_direction,
-                raw=dict(study.raw or {}, **{k: carry[k] for k in ("orientation", "supportDecision") if carry.get(k)}))
-        if carry.get("method") == "search" and study.goal.method == "auto":
-            study = dataclasses.replace(study, goal=dataclasses.replace(study.goal, method="search"))
+        # `loadpath rebuild`'s step tier: on the grid the previous design is on and no other, built the way the
+        # previous run settled (its direction and its word on supports) and by the search that made it
+        study = carried_study(study, carry)
 
     if study.process is not None and study.process.build == "auto":
         # compare build directions for the free design on supports, search
