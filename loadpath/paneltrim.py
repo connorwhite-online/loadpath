@@ -602,33 +602,46 @@ def _refine_region(panel, surface, face, max_normal_deg=None):
     return panel, surface, face
 
 
-def _fairer_trim(face, candidate):
-    """Compare the same trimmed graph at the same physical scale."""
+def _fairer_trim(face, candidate, reference=None):
+    """Compare the same trimmed graph at the same physical scale.
+
+    Reuse the original face's size and combs across trials on this cut.
+    """
     from . import classa
 
-    size = classa.part_size(face)
+    if reference is None:
+        reference = {}
+    if not reference:
+        reference["size"] = classa.part_size(face)
+    size = reference["size"]
     for grid in (72, 143):
-        old = classa._comb_metrics(face, grid, [face], size)
+        if grid not in reference:
+            reference[grid] = classa._comb_metrics(face, grid, [face], size)
+        old = reference[grid]
         new = classa._comb_metrics(candidate, grid, [candidate], size)
         if not old or not new:
             return False
         a, b = old[0], new[0]
-        # Reselection also compares grid-72 energy at each trim's own size.
-        if grid == 72 and classa.face_metrics(candidate, grid)[0]["cvEnergy"] > a["cvEnergy"]:
-            return False
         if not (b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
                 and b["extrema"] <= a["extrema"] and b["inflections"] <= a["inflections"]):
             return False
-    return True
+    # Reselection compares grid-72 energy at each trim's own size.
+    # The mean squared rate gets multiplied by size**4, so a smaller
+    # candidate already passed. For a larger one repeat at its own scale.
+    own = classa.part_size(candidate)
+    if own <= size:
+        return True
+    measured = classa._comb_metrics(candidate, 72, [candidate], own)
+    return bool(measured) and measured[0]["cvEnergy"] <= reference[72][0]["cvEnergy"]
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
-    """Spend the remaining pole budget along the first principal axis.
+    """Extend the original quintic along U, then V, then both if needed.
 
-    Knot insertion preserves a single span exactly. The new solve has
-    the same UV frame, so blending nets changes only the heights. Stop
-    at the first move that respects the vertex and normal limits, then
-    compare curvature on the retained trim, including the midpoints.
+    Knot insertion preserves the single span exactly. Every trial starts
+    on the original trim in the same UV frame, so blending the nets only
+    changes heights. Keep the first passing layout, preferring a smaller
+    net and the original long-axis fit.
     """
     from . import classa, panelerror, surfacing
 
@@ -640,13 +653,15 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     uv, points = surface.sample_uv, panel.vertices
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
-    try:
+    reference = {}
+
+    def attempt(layout):
         # Leave room for roundoff when evaluating world-space poles.
-        target = surfacing.fit_scattered_panel(points, rms * (1 - tol), (10, 6),
+        target = surfacing.fit_scattered_panel(points, rms * (1 - tol), layout,
                                                max_deviation=peak, peak_method="project")
         if not np.array_equal(uv, target.sample_uv):
-            return original
-        start = surface.insert_knots(u=target.breaks("u")[1:-1])
+            return None
+        start = surface.insert_knots(u=target.breaks("u")[1:-1], v=target.breaks("v")[1:-1])
         fraction = 1.
         while fraction > tol:
             poles = start.poles + fraction * (target.poles - start.poles)
@@ -660,23 +675,31 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 break
             fraction *= .5
         else:
-            return original
+            return None
 
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
-        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim):
-            return original
+        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
+            return None
         if triangle_precision is not None:
             def upper(f):
                 return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
 
             if upper(trim) > min(upper(face), fit["maxDeviationLimit"] - triangle_precision/2):
-                return original
-    except ValueError:
-        # An infeasible projection or unresolved bound loses only this trial.
-        return original
-    trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
-                     maxDeviation=float(d.max()), fairFraction=fraction)
-    return panel, trial, trim
+                return None
+
+        trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
+                         maxDeviation=float(d.max()), fairFraction=fraction)
+        return panel, trial, trim
+
+    for layout in ((10, 6), (6, 10), (10, 10)):
+        try:
+            result = attempt(layout)
+        except ValueError:
+            # A failed projection or unresolved bound loses only this trial.
+            continue
+        if result is not None:
+            return result
+    return original
 
 
 def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision, nested_comb):
@@ -895,8 +918,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     cuts. This can increase curvature variation. Keep the original
     support if no closer fit passes all the trim and curvature checks.
     Alternatively, fair=True tries extra spans along the first principal
-    axis of each single-span quintic. Keep a change only if both mean
-    squared and peak curvature variation fall at grids 72 and 143, with
+    direction, then the second, then both on each single-span quintic.
+    Keep the first layout that lowers both mean squared and peak
+    curvature variation at grids 72 and 143, with
     no extra turns or inflections, no increase in vertex RMS or peak
     and no increase in the triangle upper bound when requested.
     peak_method selects the peak treatment in fit_scattered_panel.
