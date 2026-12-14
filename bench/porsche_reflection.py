@@ -12,6 +12,8 @@ Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
 With --guard --refine N, also fit N constrained angular refinement
 rounds and render the angular pair before and after refinement.
+--triangle-precision also bounds the interiors of clipped GLB triangles
+and repeats the bound after STEP import.
 
 OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out
 """
@@ -69,7 +71,7 @@ def six_faces(path, *, network=False, guard=False):
     return grids
 
 
-def timed(points, band, methods, repeats, probes):
+def timed(points, band, methods, repeats, probes, triangles=None, precision=None):
     """Alternate the order of warm fits. Exclude STEP I/O and grading."""
     from loadpath.highlight import fit
     from loadpath.stripefield import Field
@@ -84,7 +86,7 @@ def timed(points, band, methods, repeats, probes):
             refine = options.pop("refine", 0)
             field = Field(**options) if energy == "angular" else None
             surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
-                                peak_samples=probes)
+                                peak_samples=probes, peak_triangles=triangles, triangle_precision=precision)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
     for key in methods:
@@ -96,6 +98,8 @@ def readback(path):
     from OCP.BRep import BRep_Tool
 
     shape = step.read_step(str(path))
+    if not step.shape_valid(shape):
+        raise ValueError(f"invalid STEP for {path}")
     face, = classa._topology(shape)[0]
     geom = BRep_Tool.Surface_s(face)
     if not classa._uv_rectangle(face, *geom.Bounds()):
@@ -103,7 +107,7 @@ def readback(path):
     return shape, surfacing.Surface.from_geom(geom)
 
 
-def measure(s, path, grid, band):
+def measure(s, path, grid, band, *, mesh=None, precision=None):
     from loadpath.stripefield import metrics
 
     with stepedit._quiet():
@@ -123,6 +127,14 @@ def measure(s, path, grid, band):
                  testRmsMm=float(np.mean(test**2)**.5), testMaxMm=float(test.max()),
                  testAboveBand=int((test > band).sum()), field35=metrics(back, n=65, angle=35.),
                  field125=metrics(back, n=65, angle=125.), field80=metrics(back, n=65, angle=80.))
+    if mesh is not None:
+        from loadpath import panelerror
+        xyz, triangles, uv = mesh
+        face, = classa._topology(shape)[0]
+        check = panelerror.triangle_peak(face, xyz, triangles, uv, precision/4)
+        if check["upper"] > band:
+            raise ValueError(f"{path} exceeds the triangle limit after STEP import")
+        stats.update(trianglePeak=check, triangles=len(triangles), triangleWitnessUV=s.fit["triangleWitnessUV"])
     return back, stats
 
 
@@ -139,7 +151,7 @@ def pattern(s, width, height, angle):
     return 90 * phase.reshape(width, height).T[::-1]  # 360° / 4°
 
 
-def sheet(rows, path, band, angle, guard, refine=0):
+def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
     """Matched scale within each row. Rotate tall panels together after rendering."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -155,7 +167,7 @@ def sheet(rows, path, band, angle, guard, refine=0):
     label(60, 52, "LOADPATH     /     REFLECTION STUDY", 25, accent, True)
     label(60, 116, "Porsche 911 Carrera 4S", 56, bold=True)
     axis = "fit axis" if angle == 35 else "unseen axis"
-    limit = "probe limit" if guard else "soft band"
+    limit = "triangle limit" if bounded else "probe limit" if guard else "soft band"
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
     label(846, 222, "Guarded angular" if refine else "Fairfit curvature energy", 33, bold=True, anchor="mt")
@@ -189,9 +201,11 @@ def sheet(rows, path, band, angle, guard, refine=0):
     image.crop((0, 0, image.width, y + 140)).save(path)
 
 
-def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0):
+def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    if meshes is not None and (probes is None or precision is None):
+        raise ValueError("triangle checks need probes and a precision")
     rows, panels = [], {}
     methods = {"fairfit": {}, "angular": dict(strength=strength, angles=[35., 125.]), "highlight": {}, "isotropic": {}}
     render = ("fairfit", "angular")
@@ -202,8 +216,20 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         render = ("angular", "refined")
     for name, grid in grids.items():
         pair, panels[name] = [], {}
-        for key, s, stats in timed(grid[::2, ::2], band, methods, repeats, None if probes is None else probes[name]):
-            back, quality = measure(s, out / f"{name}-{key}.step", grid, band)
+        samples = None if probes is None else probes[name]
+        mesh = triangles = None
+        if meshes is not None:
+            xyz, triangles = meshes[name]
+            lo, hi = grid[0, 0, :2], grid[-1, -1, :2]
+            uv = (xyz[:, :2] - lo) / (hi - lo)
+            mesh = xyz, triangles, uv
+            samples = np.vstack((np.column_stack((uv, xyz)), samples))
+        for key, s, stats in timed(grid[::2, ::2], band, methods, repeats, samples, triangles, precision):
+            if mesh is not None:
+                used = np.vstack((uv, np.asarray(s.fit["triangleWitnessUV"]).reshape(-1, 2)))
+                if np.any(np.all(np.isclose(used*32 % 1, .5, rtol=0, atol=1e-12), axis=1)):
+                    raise ValueError(f"{name} triangle constraint overlaps a test centre")
+            back, quality = measure(s, out / f"{name}-{key}.step", grid, band, mesh=mesh, precision=precision)
             if probes is not None:
                 extra = probes[name]
                 U, W = surfacing._height_rows(grid, back.uknots, back.vknots, extra)
@@ -219,9 +245,11 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), pair))
     results = dict(softBandMm=band, guarded=probes is not None, strength=strength, warmRepeats=repeats, trainGrid=33,
                    testCentresPerFace=1024, methods=methods, panels=panels)
+    if meshes is not None:
+        results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     for angle in (35, 80):
-        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None, refine)
+        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None, refine, bounded=meshes is not None)
     return results
 
 
@@ -234,10 +262,20 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
     parser.add_argument("--refine", type=int, default=0, help="additional constrained angular rounds with --guard")
+    parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     args = parser.parse_args()
-    if args.refine < 0 or (args.refine and not args.guard):
+    guard = args.guard or args.triangle_precision is not None
+    if args.refine < 0 or (args.refine and not guard):
         parser.error("--refine needs a nonnegative count and --guard when positive")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
-    grids, probes = six_faces(args.glb, guard=True) if args.guard else (six_faces(args.glb), None)
-    benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats, probes=probes, refine=args.refine)
+    grids, probes = six_faces(args.glb, guard=True) if guard else (six_faces(args.glb), None)
+    source = None
+    if args.triangle_precision is not None:
+        if __package__:
+            from .porsche_window_mesh import meshes
+        else:
+            from porsche_window_mesh import meshes
+        source = meshes(args.glb, grids)
+    benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats,
+              probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision)

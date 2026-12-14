@@ -68,6 +68,27 @@ def test_porsche_edge_probes_clip_outside_endpoints_and_parallel_edges():
                                         [.5, .5, 1.5], [.5, 1., 2.], [1., 0., 1.]], atol=1e-12)
 
 
+def test_porsche_window_clipping_preserves_heights_and_rejects_gaps_and_overlap():
+    import trimesh
+    from bench.porsche_window_mesh import _window
+
+    v = np.array([[0., 0., 0.], [2., 0., 2.], [2., 2., 6.], [0., 2., 4.]])
+    faces = [[0, 1, 2], [0, 2, 3]]
+
+    def window(f):
+        return _window(trimesh.Trimesh(v, f, process=False), np.array([.2, .4]), np.array([1.9, 1.3]))
+
+    points, cells = window(faces)
+    np.testing.assert_allclose(points[:, 2], points[:, 0] + 2*points[:, 1])
+    np.testing.assert_allclose(points[:, :2].min(axis=0), [.2, .4])
+    np.testing.assert_allclose(points[:, :2].max(axis=0), [1.9, 1.3])
+    assert len(cells) == 4
+    with np.testing.assert_raises_regex(ValueError, "cover"):
+        window(faces[:1])
+    with np.testing.assert_raises_regex(ValueError, "overlapping"):
+        window(faces + faces[:1])
+
+
 def test_porsche_triangle_bound_refines_a_bowed_interior():
     from bench.porsche_network_bound import certify
     from loadpath.surfacing import Surface

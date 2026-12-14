@@ -1538,6 +1538,38 @@ from 89.6 to 16.5 MiB. A dense scan projection alone would occupy
 257² × 144 doubles. The soft band allowed the same 352 misses above
 0.5 mm among 65,536 withheld points, with a 0.674 mm maximum.
 
+## Bounding the six scan windows between probes
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb probes --guard
+python bench/porsche_reflection.py porsche.glb bounded --triangle-precision .0001
+```
+
+For a single sheet, `highlight.fit` accepts `peak_triangles` indexing
+`peak_samples` and a `triangle_precision` in model units. Each triangle
+maps affinely from source XYZ to the scan UV. Bound the 3D deviation
+at corresponding points using `panelerror.triangle_peak`. Add the worst
+miss as a height constraint and project again from the soft fit. Reserve
+one precision interval inside the band for subdivision and STEP checks.
+With `refine`, keep the first bounded fit if the refined one loses the
+bound. The default soft fit and probe-only option remain available.
+
+The second command includes the probes, checks that 3,396 clipped source
+triangles tile the six rectangles, then checks each reopened STEP face
+at a quarter of the requested precision. The first command already
+passed all 6,144 cell centres. A tighter audit at 0.00001 mm located
+a 0.51464 mm angular miss along a windshield triangle edge. Eight
+added constraints brought the peak below 0.49993 mm across the windows.
+Fairfit went from 0.51267 mm to below 0.49993 mm. Both methods kept
+A+ on all six faces at both grids. Angular centre RMS fell from 0.14272
+to 0.14264 mm, but the centre maximum rose from 0.46993 to 0.47166 mm.
+The 80° field RMS rose from 9.9230 to 9.9255 µrad/mm².
+
+These numerical bounds use the supplied triangles at fixed UV.
+The check locations are separate samples of the same mesh. Grades
+apply to individual rectangular faces, with no trims or joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

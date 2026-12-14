@@ -104,7 +104,7 @@ def _linearise(residual, jet, basis):
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
-        peak_samples=None, refine=0):
+        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -127,7 +127,13 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     ripple and between-sample error independently. With peak_samples,
     refine sets the maximum number of further Gauss-Newton steps. These
     must reduce the combined energy within the projected training RMS
-    and point limits. Neither held-out distances nor grades are bounded.
+    and point limits. The point limits alone leave gaps between probes.
+
+    To bound error over source triangles (OpenCascade), pass triples of
+    zero-based indices into peak_samples as peak_triangles, and a positive
+    triangle_precision below band in model units. UV and XYZ are affine
+    across each triangle. The caller is responsible for domain coverage.
+    Keep the bounded net if refinement would lose the triangle bound.
     """
     from scipy.optimize import brentq
     X = np.asarray(points, float)
@@ -138,6 +144,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
+    if peak_triangles is not None or triangle_precision is not None:
+        from . import panelerror
+        if peak_triangles is None or peak_samples is None:
+            raise ValueError("expected peak_triangles indexing peak_samples")
+        panelerror._check_precision(triangle_precision, band)
     from .stripefield import Field
     if energy == "angular":
         if highlights is None:
@@ -268,22 +279,62 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         keep = np.ones_like(w) if multiplier is None else multiplier / (w + multiplier)
         Bu, Bv = (q @ t for q, t in zip(Qs, Ts))
 
-        def project(trial, directions, weights):
-            return S._limit_heights(z, Bu, Bv, probes[:, 4], U, W, trial, directions, weights, band)
+        values = probes[:, 4]
+        limit = band
+        if peak_triangles is not None:
+            faces = panelerror._indices(peak_triangles, len(samples))
+            used, inverse = np.unique(faces.ravel(), return_inverse=True)
+            mesh = samples[used, 2:], inverse.reshape(faces.shape), samples[used, :2]
+            witnesses = []
+            limit -= triangle_precision
 
-        heights = project(net[:, :, axis], modes, keep)
-        if heights is None:
-            raise ValueError("cannot satisfy peak_samples on this control net")
+            def bound(heights):
+                poles3d = net.copy()
+                poles3d[:, :, axis] = heights
+                candidate = surface.with_poles(poles3d)
+                return panelerror.triangle_peak(candidate.face(), *mesh, triangle_precision/2)
+
+        def project(trial, directions, weights):
+            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit)
+
+        for _ in range(modes.shape[0] + 1):
+            # Project from the soft net each time. A new constraint can
+            # release earlier ones, especially along nearly flat edges.
+            heights = project(net[:, :, axis], modes, keep)
+            if heights is None:
+                raise ValueError("cannot satisfy peak_samples on this control net")
+            if peak_triangles is None:
+                break
+            check = bound(heights)
+            # Leave half the interval for a separate STEP readback check.
+            if check["upper"] <= band - triangle_precision/2:
+                break
+            witnesses.append(check["uv"])
+            u, v = check["uv"]
+            U = np.vstack((U, S.basis(poles[0], 5, False, [u])))
+            W = np.vstack((W, S.basis(poles[1], 5, False, [v])))
+            values = np.append(values, check["point"][axis])
+        else:
+            raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
-            heights = _refine(heights, project, basis, residual, origin, Ts, transform, refine, multiplier)
+            trial = _refine(heights, project, basis, residual, origin, Ts, transform, refine, multiplier)
+            if peak_triangles is None:
+                heights = trial
+            else:
+                # The witnesses alone need not catch a moving maximum.
+                refined = bound(trial)
+                if refined["upper"] <= band - triangle_precision/2:
+                    heights, check = trial, refined
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
     surface.fit = dict(energy=energy, band=band, rmsDeviation=float(np.mean(distance**2)**.5),
                        maxDeviation=float(distance.max()), outsideBand=int((distance > band).sum()))
     if peak_samples is not None:
-        delta = np.einsum("ij,ij->i", U @ heights, W) - probes[:, 4]
+        delta = np.einsum("ij,ij->i", U[:len(probes)] @ heights, W[:len(probes)]) - probes[:, 4]
         surface.fit.update(peakSamples=len(probes), maxProbeDeviation=float(np.max(abs(delta))))
+        if peak_triangles is not None:
+            surface.fit.update(trianglePeak=check, triangleWitnessUV=witnesses)
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
     return surface

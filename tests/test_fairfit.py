@@ -932,6 +932,40 @@ def test_highlight_refine_preserves_point_and_rms_limits():
     assert loss(refined) < loss(initial)
 
 
+def test_triangle_guard_catches_a_bow_between_side_panel_probes():
+    from loadpath.highlight import fit
+
+    x, y = np.mgrid[-40.:40.:19j, -30.:30.:15j]
+    scan = np.stack((x, .4*(2 - (x/40)**2 - (y/30)**2), y), axis=-1)
+    # The four plane corners agree with the scan. The middle of the
+    # diagonal is well outside the band without an interior constraint.
+    samples = np.array([[0., 0., -40., 0., -30.], [1., 0., 40., 0., -30.],
+                        [0., 1., -40., 0., 30.], [1., 1., 40., 0., 30.]])
+    options = dict(axis=1, energy="fairfit", poles=(7, 8), peak_samples=samples)
+    corners = fit(scan, **options)
+    assert corners.fit["maxProbeDeviation"] < .5 < corners(.5, .5)[0, 0, 1]
+    triangles = [[0, 1, 2], [1, 2, 3]]
+    bounded = fit(scan, **options, peak_triangles=triangles, triangle_precision=.0001)
+    assert bounded.fit["triangleWitnessUV"] and bounded.fit["maxDeviation"] <= .5
+    peak = bounded.fit["trianglePeak"]
+    assert peak["lower"] <= peak["upper"] <= .5
+    t = (np.arange(96) + .5)/96
+    assert np.abs(bounded(t, t)[:, :, 1]).max() <= peak["upper"]
+    from loadpath.panelerror import triangle_peak
+    refined = fit(scan, **options, peak_triangles=triangles, triangle_precision=.0001, refine=1)
+    check = triangle_peak(refined.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+    assert check["upper"] == refined.fit["trianglePeak"]["upper"] <= .5
+    assert refined.fit["rmsDeviation"] <= bounded.fit["rmsDeviation"]
+    assert refined.fit["maxDeviation"] <= .5 and refined.fit["maxProbeDeviation"] <= .5
+    with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+        fit(scan, **options, peak_triangles=triangles)
+    with np.testing.assert_raises_regex(ValueError, "indexing"):
+        fit(scan, **options, peak_triangles=[[0, 1, 4]], triangle_precision=.0001)
+    samples[0, 3] = -2.  # incompatible with the training station
+    with np.testing.assert_raises_regex(ValueError, "cannot satisfy"):
+        fit(scan, **options, peak_triangles=triangles, triangle_precision=.0001)
+
+
 def test_control_prior_interpolates_taper_and_tracks_mesh_scale():
     from types import SimpleNamespace
     from loadpath.benchmarks.control_prior import _features, _ridge, predict
@@ -1072,6 +1106,7 @@ if __name__ == "__main__":
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
+              test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_control_prior_interpolates_taper_and_tracks_mesh_scale,
               test_averaging_control_keeps_geometry_without_vertex_pairing,
               test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter):
