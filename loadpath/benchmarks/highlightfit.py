@@ -57,7 +57,7 @@ def _fit(panel, method, band):
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=method)
 
 
-def benchmark(source, out, band=.5, repeats=0):
+def benchmark(source, out, band=.5, repeats=0, *, balanced=False):
     import trimesh
 
     out = Path(out)
@@ -69,6 +69,8 @@ def benchmark(source, out, band=.5, repeats=0):
     if len(panels) != 6:
         raise ValueError(f"expected six primary Porsche paint faces, got {len(panels)}")
     methods = ("jerk", "variation", "highlight")
+    if balanced:
+        methods += ("balanced",)
     if repeats:
         # Warm all methods, rotate execution order and exclude STEP I/O.
         times = {m: [] for m in methods}
@@ -108,7 +110,8 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--band", type=float, default=.5)
     parser.add_argument("--repeats", type=int, default=0, help="warm CPU timings per method")
+    parser.add_argument("--balanced", action="store_true", help="include the peak-preserving angular pass")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
-    print(json.dumps(benchmark(args.glb, args.out, args.band, args.repeats)["summary"], indent=2))
+    print(json.dumps(benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced)["summary"], indent=2))

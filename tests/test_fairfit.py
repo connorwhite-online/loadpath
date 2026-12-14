@@ -511,6 +511,14 @@ def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
         error = surface(*surface.sample_uv.T, grid=False) - points
         np.testing.assert_allclose(np.sqrt(np.mean(np.sum(error**2, axis=1))), surface.fit["rmsDeviation"])
 
+    # An angular update starts at the curvature fit. Its data budget
+    # includes the worst vertex, with the same input triangles.
+    base = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="variation")
+    edited = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="balanced")
+    for metric in ("rmsDeviation", "maxDeviation"):
+        assert edited.fit[metric] <= base.fit[metric] + 1e-12
+    assert edited.fit["trail"] and edited.fit["trail"][-1] < 2.
+
 
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
@@ -783,6 +791,59 @@ def test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter():
     assert ms._rms(wave) > ms._rms(jitter)
 
 
+def _layout_panel():
+    from loadpath import surfacing as S
+    u, v = np.meshgrid(np.linspace(0, 1, 8), np.linspace(0, 1, 7), indexing="ij")
+    z = 1.5*(u*u + v*v) + .6*np.cos(5*np.pi*u)*np.sin(4*np.pi*v)
+    return S.Surface(np.stack([80*u, 60*v, z], axis=-1), 3, 5,
+                     uknots=np.repeat([0., .12, .3, .5, .81, 1.], [4, 1, 1, 1, 1, 4]),
+                     weights=1 + .1*u*v)
+
+
+def test_highlight_layout_on_plane_and_rational_cylinder():
+    from loadpath import layoutfair as L, surfacing as S
+    p = np.array([[[1, 0, j] for j in range(2)], [[1, 1, j] for j in range(2)],
+                  [[0, 1, j] for j in range(2)]], float)
+    flat = p.copy()
+    flat[..., 1] = np.arange(3)[:, None]
+    flat[..., 0] = 0.
+    assert L.measure(S.Surface(flat, 2, 1))['combined'] == 0.
+    # On the unit cylinder the turn rate is zero. A horizontal view and
+    # lights along x,y give (cos 2s, sin 2s), with s the circular arc length.
+    s = S.Surface(p, 2, 1, weights=np.repeat([[1.], [np.sqrt(.5)], [1.]], 2, axis=1))
+    field = L._Field(s, 48, 0.)
+    field.views = np.eye(3)[:, [0, 0]]
+    field.lights = np.eye(3)[:, :2]
+    m = field.evaluate(s.poles.reshape(-1, 3))
+    assert m['direction'] < 1e-8
+    np.testing.assert_allclose(m['spacing'], np.sqrt(8.), rtol=.002)
+
+
+def test_highlight_layout_adjoint_and_preserved_jets():
+    from loadpath import layoutfair as L
+    s = _layout_panel()
+    field = L._Field(s, 3, .35)
+    p = s.poles.reshape(-1, 3)
+    d = np.random.default_rng(20).normal(size=p.shape)
+    delta = field.evaluate(p)['mean']
+    loss, grad = field.evaluate(p, delta)
+    h = 1.e-6
+    diff = (field.evaluate(p+h*d, delta)[0]-field.evaluate(p-h*d, delta)[0])/(2*h)
+    np.testing.assert_allclose(diff, (grad*d).sum(), rtol=2.e-6)
+    uv = np.stack(np.meshgrid(*([np.linspace(0., 1., 15)]*2)), axis=-1).reshape(-1, 2)
+    pts = s(*uv.T, grid=False)
+    after, r = L.fair(s, pts, uv, density=3)
+    assert r['maxPoleMove'] > 0
+    inverted = s.with_poles(s.poles[::-1].copy())
+    restored, pinned = L._preserve_frames(s, inverted)
+    assert pinned
+    np.testing.assert_array_equal(restored.poles, s.poles)
+    edge = np.ones(p.shape[0], bool).reshape(s.poles.shape[:2])
+    edge[3:-3, 3:-3] = False
+    np.testing.assert_array_equal(after.poles[edge], s.poles[edge])
+    assert L.measure(after, reference=s, rotation=.35)['mean'] < field.evaluate(p)['mean']
+
+
 if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
@@ -804,6 +865,8 @@ if __name__ == "__main__":
               test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
+              test_highlight_layout_on_plane_and_rational_cylinder,
+              test_highlight_layout_adjoint_and_preserved_jets,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
