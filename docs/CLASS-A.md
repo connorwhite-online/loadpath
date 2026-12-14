@@ -767,6 +767,22 @@ Refinement improved the peak centre error on every face but raised
 median `cvEnergy` at grid 72 from 202 to 272. Leave it off when smoother
 curvature matters more than proximity to the mesh.
 
+Use `--wraps --fair` (Python `fair=True`) for lower curvature variation
+on the selected cuts. This alternative to `--refine` leaves the input
+triangles and UV trims fixed. It runs after any optional reselection.
+For a single-span quintic, try five spans
+along the first principal direction, keeping one across it. Project the
+new fit under the original face's measured vertex peak and RMS. Insert
+the same knots in the old net and halve the move towards the new net
+until the vertex errors and any normal limit pass. The accepted fraction
+appears in `fit.fairFraction`. Quadratic fits stay unchanged.
+
+At grids 72 and 143, both `cvEnergy` and peak curvature rate must fall
+at the original face size, without increasing significant turns or
+inflections. When bounding triangle interiors, the new upper bound must
+also stay within the old one. Recheck the changed faces on the nested
+grid after STEP import. These checks apply to each open face separately.
+
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
 This writes `front-bands.png`, `rear-bands.png` and `side-bands.png`.
@@ -943,6 +959,14 @@ The refit's peak bound fell from 1.051 to 1.037 mm, while its centre
 RMS rose from 0.277 to 0.282 mm and its
 grid-72 curvature variation energy rose 16.8%. All faces passed A+
 individually after STEP readback, covering 88.68% of the paint and glass.
+
+Adding `--fair` to this disjoint run changed 34 of the 163 faces and
+kept all 100,103 source triangles. On the 34 changed faces, the median
+reduction in `cvEnergy` after STEP import was 6.9% at grid 72 and 7.0%
+at 143 and 216. All three grids showed lower peak curvature rates on
+all 34. Across the full selection, triangle-centre RMS fell from 0.4480
+to 0.4467 mm while normal RMS rose from 1.593° to 1.599°. Individual
+centres can move farther from the mesh even when the bound improves.
 
 With the same limits, adding `--reselect` changed two of those 163
 trims and retained an extra 122.8 mm² across 100,107 triangles. On STEP

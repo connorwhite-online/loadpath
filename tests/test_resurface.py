@@ -820,6 +820,42 @@ def test_refining_a_crown_reduces_peak_without_changing_the_cut():
     assert closer.fit["rmsDeviation"] <= base.fit["rmsDeviation"]
 
 
+def test_fairing_a_single_span_reduces_curvature_variation_on_the_same_trim():
+    from loadpath import classa, panelerror, paneltrim, step
+
+    x = np.linspace(-20., 20., 21)
+    sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 7)
+    original = paneltrim._fit_region(sheet, .1, (6,), .12, "backoff", .0001, True)
+    _, base, before = original
+    patch, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert patch is sheet and step.shape_valid(after)
+    np.testing.assert_array_equal(base.sample_uv, trial.sample_uv)
+    assert trial.fit["poles"] == [10, 6]
+    assert 0 < trial.fit["fairFraction"] < 1
+    assert paneltrim._centre_angles(patch, trial, after).max() <= 3.
+    assert paneltrim._regular_trim(after, nested_comb=True)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    args = sheet.vertices, sheet.faces, trial.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    for grid in (72, 143, 216):
+        a, b = [classa.face_metrics(f, grid, size=classa.part_size(before))[0] for f in (before, after)]
+        assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+        assert b["extrema"] <= a["extrema"] and b["inflections"] <= a["inflections"]
+    assert not paneltrim._fairer_trim(after, before)
+
+
+def test_fairing_keeps_quadratics_and_rejects_conflicting_objectives():
+    from loadpath import paneltrim
+
+    x = np.linspace(-5., 5., 11)
+    sheet = _panel_sheet(x, .02*x*x, 7)
+    original = paneltrim._fit_region(sheet, .01, (6,), None, "backoff", None, False)
+    assert paneltrim._fair_region(*original, None, None)[1] is original[1]
+    with np.testing.assert_raises(ValueError):
+        paneltrim.fit_panel_regions(sheet, 1., .01, refine=True, fair=True)
+
+
 def test_panel_selection_chooses_area_across_conflicts():
     """Two smaller patches together can cover more area than the largest."""
     from loadpath.paneltrim import _selection

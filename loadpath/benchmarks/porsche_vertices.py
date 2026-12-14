@@ -206,7 +206,7 @@ def _deviation(distance, area, unit="Mm"):
 def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=False, split_returns=False,
                  recover=False, trim_pinches=False, max_deviation=None, peak_method="backoff", fill=False,
                  detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None, nested_comb=False,
-                 disjoint_vertices=False, reselect=False):
+                 disjoint_vertices=False, reselect=False, fair=False):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -218,6 +218,8 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     detail_areas = tuple(detail_areas)
     if reselect and not disjoint_vertices:
         raise ValueError("reselect requires disjoint_vertices")
+    if fair and not wraps:
+        raise ValueError("fair requires a wrapped panel search")
     if disjoint_vertices and not wraps:
         raise ValueError("disjoint_vertices requires a wrapped panel search")
     if nested_comb and not wraps:
@@ -252,8 +254,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
                                                         max_normal_deg=max_normal_deg,
                                                         triangle_precision=triangle_precision,
                                                         nested_comb=nested_comb, disjoint_vertices=disjoint_vertices,
-                                                        reselect=reselect,
-                                                        **limits)
+                                                        reselect=reselect, fair=fair, **limits)
             for p, s, f in chosen:
                 destination = extra if p.metadata.get("remainder") or "detail_area" in p.metadata else regions
                 destination.append((name, p, s, f))
@@ -333,7 +334,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     rows, errors, areas, angles = [], [], [], []
     for face, (panel, params, row) in zip(faces, fitted):
         grade = turned.grade(face, "A")
-        if nested_comb and not paneltrim._regular_trim(face, nested_comb=True):
+        if (nested_comb or "fairFraction" in row["fit"]) and not paneltrim._regular_trim(face, nested_comb=True):
             raise RuntimeError("reopened STEP failed the nested curvature check")
         if grade["counts"]["openEdges"] != row["fit"]["edges"] or "wiggle" not in grade["worst"]:
             raise RuntimeError("lost trim edges or insufficient grading samples")
@@ -375,7 +376,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     stages.update(step=written-built, validate=end-written)
     return dict(trimSpurs=trim_spurs, wraps=wraps, fill=fill, refine=refine, splitReturns=split_returns, recover=recover,
                 detailAreasMm2=list(detail_areas), peakMethod=peak_method, nestedComb=nested_comb,
-                disjointVertices=disjoint_vertices, reselect=reselect,
+                disjointVertices=disjoint_vertices, reselect=reselect, fair=fair,
                 trimPinches=trim_pinches, sourceMm2=float(source_area), maxDeviationMm=max_deviation,
                 trianglePrecisionMm=triangle_precision, nodes={k: float(v.area) for k, v in meshes.items()},
                 fittedMm2=float(sum(r["areaMm2"] for r in rows)), minAreaMm2=min_area, budgetMm=rms,
@@ -401,7 +402,9 @@ def main():
     parser.add_argument("--reselect", action="store_true",
                         help="compare all verified trims after the final --disjoint-vertices pass")
     parser.add_argument("--fill", action="store_true", help="fit whole remaining sheets after --wraps")
-    parser.add_argument("--refine", action="store_true", help="reduce vertex peaks on selected --wraps trims")
+    polish = parser.add_mutually_exclusive_group()
+    polish.add_argument("--refine", action="store_true", help="reduce vertex peaks on selected --wraps trims")
+    polish.add_argument("--fair", action="store_true", help="reduce curvature variation on single-span --wraps trims")
     parser.add_argument("--keep-spurs", action="store_true", help="retain sawteeth along the segmented rims")
     search.add_argument("--recover", action="store_true", help="fit local crowns on unused wraparound regions")
     search.add_argument("--split-returns", action="store_true", help="split unused returns and refit rippled trims")
@@ -427,6 +430,8 @@ def main():
         parser.error("--reselect requires --disjoint-vertices")
     if args.disjoint_vertices and not args.wraps:
         parser.error("--disjoint-vertices requires --wraps")
+    if args.fair and not args.wraps:
+        parser.error("--fair requires --wraps")
     if args.fill and not args.wraps:
         parser.error("--fill requires --wraps")
     if args.refine and not args.wraps:
@@ -462,7 +467,7 @@ def main():
                               trim_pinches=args.trim_pinches, max_deviation=args.max_deviation, fill=args.fill,
                               refine=args.refine, max_normal_deg=args.max_normal_deg,
                               triangle_precision=args.triangle_precision, nested_comb=args.nested_comb,
-                              disjoint_vertices=args.disjoint_vertices, reselect=args.reselect)
+                              disjoint_vertices=args.disjoint_vertices, reselect=args.reselect, fair=args.fair)
         report = body_regions(*params, images=images, **search_options)
         runs = [body_regions(*params, **search_options) for _ in range(args.repeats)]
         ms = float(np.median([r["seconds"] for r in runs])) * 1000

@@ -5,6 +5,7 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
+Fixed-cut fairing is checked on a cosine crown and the Carrera trims.
 All distances are in source units.
 """
 import numpy as np
@@ -601,6 +602,83 @@ def _refine_region(panel, surface, face, max_normal_deg=None):
     return panel, surface, face
 
 
+def _fairer_trim(face, candidate):
+    """Compare the same trimmed graph at the same physical scale."""
+    from . import classa
+
+    size = classa.part_size(face)
+    for grid in (72, 143):
+        old = classa._comb_metrics(face, grid, [face], size)
+        new = classa._comb_metrics(candidate, grid, [candidate], size)
+        if not old or not new:
+            return False
+        a, b = old[0], new[0]
+        # Reselection also compares grid-72 energy at each trim's own size.
+        if grid == 72 and classa.face_metrics(candidate, grid)[0]["cvEnergy"] > a["cvEnergy"]:
+            return False
+        if not (b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+                and b["extrema"] <= a["extrema"] and b["inflections"] <= a["inflections"]):
+            return False
+    return True
+
+
+def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
+    """Spend the remaining pole budget along the first principal axis.
+
+    Knot insertion preserves a single span exactly. The new solve has
+    the same UV frame, so blending nets changes only the heights. Stop
+    at the first move that respects the vertex and normal limits, then
+    compare curvature on the retained trim, including the midpoints.
+    """
+    from . import classa, panelerror, surfacing
+
+    original = panel, surface, face
+    fit = surface.fit
+    # A quadratic already has zero third-derivative penalty.
+    if fit["poles"] != [6, 6] or surface._scattered[-1] is None:
+        return original
+    uv, points = surface.sample_uv, panel.vertices
+    rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
+    tol = np.sqrt(np.finfo(float).eps)
+    try:
+        # Leave room for roundoff when evaluating world-space poles.
+        target = surfacing.fit_scattered_panel(points, rms * (1 - tol), (10, 6),
+                                               max_deviation=peak, peak_method="project")
+        if not np.array_equal(uv, target.sample_uv):
+            return original
+        start = surface.insert_knots(u=target.breaks("u")[1:-1])
+        fraction = 1.
+        while fraction > tol:
+            poles = start.poles + fraction * (target.poles - start.poles)
+            trial = surfacing.Surface(poles, 5, 5)
+            trial.sample_uv = uv
+            support = trial.face()
+            d = np.linalg.norm(classa._face_eval(support).derivs(uv, order=0)[0, 0] - points, axis=1)
+            error = float(np.sqrt(np.mean(d*d)))
+            if (error <= rms and d.max() <= peak and
+                    (max_normal_deg is None or _centre_angles(panel, trial, support).max() <= max_normal_deg)):
+                break
+            fraction *= .5
+        else:
+            return original
+
+        trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
+        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim):
+            return original
+        if triangle_precision is not None:
+            def upper(f):
+                return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
+
+            if upper(trim) > min(upper(face), fit["maxDeviationLimit"] - triangle_precision/2):
+                return original
+    except ValueError:
+        # An infeasible projection or unresolved bound loses only this trial.
+        return original
+    trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
+                     maxDeviation=float(d.max()), fairFraction=fraction)
+    return panel, trial, trim
+
+
 def _fit_region(panel, rms_tolerance, poles, max_deviation, peak_method, triangle_precision, nested_comb):
     from . import surfacing
 
@@ -790,7 +868,7 @@ def _reselect_fits(mesh, fits, pool, min_area, refine, max_normal_deg):
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
                       detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None,
-                      nested_comb=False, disjoint_vertices=False, reselect=False):
+                      nested_comb=False, disjoint_vertices=False, reselect=False, fair=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -816,6 +894,11 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     With refine=True, try to reduce peak vertex errors on the final
     cuts. This can increase curvature variation. Keep the original
     support if no closer fit passes all the trim and curvature checks.
+    Alternatively, fair=True tries extra spans along the first principal
+    axis of each single-span quintic. Keep a change only if both mean
+    squared and peak curvature variation fall at grids 72 and 143, with
+    no extra turns or inflections, no increase in vertex RMS or peak
+    and no increase in the triangle upper bound when requested.
     peak_method selects the peak treatment in fit_scattered_panel.
     max_normal_deg optionally limits the angle from each triangle normal
     at its projected centre. Cut and refit the largest remaining sheet
@@ -839,6 +922,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     _check_peak(max_deviation)
     if reselect and not disjoint_vertices:
         raise ValueError("reselect requires disjoint_vertices")
+    if fair and refine:
+        raise ValueError("choose either curvature fairing or peak refinement")
     if max_normal_deg is not None and not 0 < max_normal_deg < 90:
         raise ValueError("max_normal_deg must be between 0 and 90 degrees")
     if peak_method not in ("backoff", "project"):
@@ -886,6 +971,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         rejected.extend(failed)
     if reselect:
         result = _reselect_fits(mesh, result, pool, min_area, refine, max_normal_deg)
+    if fair:
+        result = [_fair_region(*fit, max_normal_deg, triangle_precision) for fit in result]
     return result, rejected
 
 
