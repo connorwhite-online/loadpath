@@ -45,11 +45,20 @@ def two_way(a, b, n=30000, seed=0):
     return dict(rms=float(np.sqrt((d ** 2).mean())), p99=float(np.percentile(d, 99)), max=float(d.max()))
 
 def sealed(m, seal):
-    """m closed by the rule resurface used on its input: envelope.seal_mesh at the seal's pitch and limit
-    (`result["seal"]`). Returns (mesh, report)."""
+    """m closed by the rule resurface closes its input by (`result["seal"]`: envelope.seal_mesh at its
+    pitch and limit, the same search, rooms included) and reduced to its outer skin, the boundary piece
+    of largest area (a void left closed inside is no part of an exterior). Each mesh gets its own search
+    at that limit, so the truth's skin is the truth's exterior at the tolerance the result was held to;
+    a fixed ball instead leaves out the rooms the search fills (the measured case's hollow housing:
+    0.84 mm rms where the search's skin gives 0.21). Returns (mesh, report)."""
     from ...envelope import seal_mesh
 
-    return seal_mesh(m.vertices, m.faces, pitch=seal["pitch"], limit=seal["limit"])
+    sk, rep = seal_mesh(m.vertices, m.faces, pitch=seal["pitch"], limit=seal["limit"])
+    parts = sk.split(only_watertight=False)
+    if len(parts) > 1:
+        sk = max(parts, key=lambda p: p.area)
+    rep["pieces"] = len(parts)
+    return sk, rep
 
 
 def _chk(name, value, op, limit, ok, target=False):
