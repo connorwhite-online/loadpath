@@ -126,6 +126,75 @@ def test_noise_argument_and_labels():
         assert np.allclose(fam2.project(pts, i), pts)
 
 
+def test_snap_rotational_primitives_and_plane():
+    from loadpath import primitivefit, surfacing as S
+
+    profiles = {
+        "cylinder": S.Curve([[8, 0, 0], [8, 0, 5]], 1),
+        "cone": S.Curve([[7, 0, 0], [9, 0, 5]], 1),
+        "sphere": S.arc([0, 0, 0], 8, y=[0, 0, 1], start=-.4, angle=.9),
+        "torus": S.arc([9, 0, 0], 2, y=[0, 0, 1], start=-.4, angle=.9),
+    }
+    for kind, profile in profiles.items():
+        exact = S.revolve(profile, [0, 0, 0], angle=1.35)
+        for patch in [exact, S.Surface(exact.poles.swapaxes(0, 1), exact.vdeg, exact.udeg,
+                                       weights=exact.weights.T)]:
+            snapped, info = primitivefit.snap_panel(patch, tolerance=1e-7)
+            assert info["kind"] == kind and info["maxMove"] < 1e-8, info
+            np.testing.assert_allclose(snapped.grid(57, 71)[2], patch.grid(57, 71)[2], atol=1e-8)
+
+    u, v = np.mgrid[-1:1:10j, -1:1:9j]
+    face = S.Surface(np.stack([60*u, 15*v, 16 + .15*(u*u + v*v)], axis=-1))
+    flat, info = primitivefit.snap_panel(face)
+    assert info["kind"] == "plane" and 0 < info["maxMove"] <= .5
+    assert np.ptp(flat.poles[..., 2]) < 1e-10
+    same, info = primitivefit.snap_panel(face, tolerance=1e-6)
+    assert same is face and info["kind"] == "freeform"
+
+
+def test_snap_ruled_developables():
+    from loadpath import primitivefit, surfacing as S
+
+    # A twisted cubic and its elevated exact derivative. Each ruled
+    # surface has a constant tangent plane along each generator.
+    c = np.array([[0., 0., 0.], [2., 0., 0.], [4., 3., 0.], [6., 9., 9.]])
+    a, b, d = 3*np.diff(c, axis=0)
+    tangent = np.stack([a, (a+2*b)/3, (2*b+d)/3, d])
+    for kind, low, high in [("extrusion", c, c + [0., 0., 6.]),
+                            ("generalizedCone", c, 1.4*c + [0., 0., 6.]),
+                            ("tangentDevelopable", c + .2*tangent, c + .6*tangent)]:
+        source = S.Surface(np.stack((low, high), axis=1), 3, 1)
+        target, report = primitivefit.snap_panel(source, tolerance=1e-7)
+        assert report["kind"] == kind, report
+        s = np.linspace(0, 1, 17)
+        n = np.cross(target.derivative(s, s, 1, 0), target.derivative(s, s, 0, 1))
+        n /= np.linalg.norm(n, axis=2, keepdims=True)
+        assert np.max(np.abs(n - n[:, :1])) < 1e-9
+
+
+def test_snap_strip_preserves_opposite_edges():
+    from loadpath import primitivefit, surfacing as S, surfaceedit as edit
+
+    # A continuous shallow quadratic crown with cubic shoulders.
+    def patch(index):
+        u, v = np.mgrid[0:1:15j, 0:1:13j]
+        x = u + index
+        z = .1*(x-.5)**2 + np.maximum(0, abs(x-.5)-.5)**3
+        return S.fit_panel(np.stack((60*x, 30*v, z), axis=2), 1e-7, (7, 7), degree=5)
+
+    left, centre, right = map(patch, [-1, 0, 1])
+    (a, b, c), report = primitivefit.snap_strip(left, centre, right)
+    assert report["kind"] == "plane" and report["joins"]["edges"] == 2
+    for pair in [(a, b), (b, c)]:
+        assert edit._within(edit._measure_pair(pair[0], "u1", pair[1], "u0"), 2, edit.default_tolerances())
+    for original, new, edge in [(left, a, 0.), (right, c, 1.)]:
+        for order in range(3):
+            args = ([edge], np.linspace(0, 1, 11), order, 0)
+            np.testing.assert_allclose(new.derivative(*args), original.derivative(*args), atol=1e-7)
+    with np.testing.assert_raises_regex(ValueError, "connected"):
+        primitivefit.snap_strip(left, centre, left)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

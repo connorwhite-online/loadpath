@@ -623,3 +623,228 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   against an axis, so the test cannot tell a 10% worse symmetry from a true one.
 - The bench's lump sizes are assumed, not measured on real generated meshes (none with a free licence and a
   known truth was at hand).
+
+## Independent generations and a small learned prior
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.averaging
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.tiny_prior --out tiny
+```
+
+The averaging test uses `generated.degrade` with typical noise at 1 mm
+pitch. It registers rigidly with point-to-plane ICP, then averages depths
+on matched rays through visible interior windows. Every member serves
+as the anchor in turn. Each group contains five seeds, with three
+disjoint groups per form. Mean ripple-band RMS in mm decreased in
+all nine groups. The three columns average the subsets of each size.
+
+| Form | One mesh | Three | Five |
+|---|---:|---:|---:|
+| Mouse | 0.269 | 0.159 | 0.125 |
+| Bottle | 0.363 | 0.211 | 0.164 |
+| Remote | 0.322 | 0.186 | 0.144 |
+
+Runtime was 56 seconds including generation. Shared errors, changed
+proportions or inconsistent features can survive averaging. The next
+check needs 3–5 independent Tripo exports of one design at common scale
+using the same views and settings. These numbers do not measure Tripo.
+
+The local prior is ridge regression from 11 × 11 detrended mesh heights
+to 4 × 4 bicubic control nets on known 16 mm windows. It preserves affine
+trends. Seeds 0–5 gave 444 overlapping training patches from 18 meshes.
+Seeds 6–8 gave 222 test patches. Measure RMS height error in mm against
+clean surfaces between stations. The last column excludes the entire
+test form from training.
+
+| Form | Least squares | Quadratic | Learned | Form excluded |
+|---|---:|---:|---:|---:|
+| Mouse | 0.343 | 0.274 | 0.258 | 0.268 |
+| Bottle | 0.308 | 0.250 | 0.233 | 0.489 |
+| Remote | 0.300 | 0.236 | 0.210 | 0.214 |
+
+The unseen bottle error argues against scaling this model yet. The 1,936
+coefficients took 4.7 ms to fit after 7.55 seconds of synthetic preparation.
+A possible pilot with 100 distinct forms, six noise draws and 25 windows
+each gives 15,000 pairs. Float64 inputs and height labels take 16.4 MB.
+At this synthetic rate allow about three CPU minutes, plus CAD intake,
+surface selection and meshing. No GPU or paid data is needed for that
+linear baseline. Split by parent design before extracting patches.
+
+Only synthetic data was used. Two free STEP sources for a later review:
+
+* [KiCad 3D packages](https://gitlab.com/kicad/libraries/kicad-packages3D/-/tree/master/Button_Switch_SMD.3dshapes)
+  contain switches and other components. Keep file credits and
+  [CC BY-SA 4.0](https://gitlab.com/kicad/libraries/kicad-packages3D/-/blob/master/LICENSE.md)
+  terms. The electronic-design exception should not be assumed to cover training.
+* [Voron 2.4](https://github.com/VoronDesign/Voron-2/tree/7b32e405f0719881cca782500c822e01e3b16bf2/CAD)
+  includes an assembly STEP archive and the repository includes build-plate
+  STEP files. Track the [GPLv3 license](https://github.com/VoronDesign/Voron-2/blob/7b32e405f0719881cca782500c822e01e3b16bf2/LICENSE)
+  and separate third-party parts. These are mostly mechanical geometry.
+
+Keep sources separate, record provenance and review each model's terms
+before training or distributing derivatives. Neither collection alone
+supplies diverse consumer skins. [ABC](https://deep-geometry.github.io/abc-dataset/#license)
+leaves model copyright with individual creators, so exclude unverified files.
+
+## Whole-object experiments
+
+These checks extend the visible-window studies to closed meshes. The two
+sets of numbers measure different regions and should be compared separately.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LOADPATH_THREADS=1
+for seed in 0 5 10
+do
+    python -m loadpath.benchmarks.multisample --seed "$seed"
+done
+python -m loadpath.benchmarks.netprior
+```
+
+### Register and average
+
+Each group contains five independent typical degradations of one clean
+mesh at 1 mm pitch. Introduce rigid pose changes, register to the first
+mesh with point-to-plane ICP and average signed distances before extracting
+the zero set. The single control uses the same grid and extraction. Use
+clean truth only for scoring. Pool squared errors equally across three
+seed groups each for mouse, bottle and remote (45 meshes).
+
+| RMS in mm | Raw | Taubin | Single | Mean of 3 | Mean of 5 |
+|---|---:|---:|---:|---:|---:|
+| Ripple band | 0.285 | 0.286 | 0.282 | 0.173 | 0.140 |
+| Two-way surface distance | 0.391 | 0.390 | 0.385 | 0.240 | 0.201 |
+
+Five-run ripple reduction ranged from 45% to 54% relative to single.
+The method assumes comparable poses and closed oriented meshes. Check
+design drift and shared bias on real generations before relying on it.
+
+### Predict a sparse control cage
+
+A CPU ridge model corrects an initial projection from 1,538 radial mesh
+samples to 98 control points on 96 quads. Targets are fitted clean cages.
+This assumes consistent axes and one radial sheet. Use typical and rough
+noise on all three designs. Train on seeds 0–3 (24 meshes), evaluate on
+4–5 (12 meshes) and repeat excluding each test design entirely.
+
+| Mean two-way RMS against clean mesh | mm | Folded cases |
+|---|---:|---:|
+| Direct projection | 0.627 | 0 |
+| Iterative fitting | 0.490 | 0 |
+| Predicted, familiar shape | 0.514 | 0 |
+| Predicted, excluded shape | 1.549 | 1 |
+
+Preparation took 8.31 s, ridge fitting 0.52 ms and median mesh-to-cage
+prediction 66 ms. The model used 112,896 bytes plus the shared projection.
+Stop here. A folded cage on an unseen design makes scaling premature.
+
+If revisited, a feasibility study with 200 independent designs × four
+degradations would take about five CPU minutes at this preparation rate
+plus STEP intake, selection, meshing and label generation. Reserve 20%
+by design family. Float32 inputs and targets take 1.9 MB for 800 pairs.
+At 10,000 designs × four the same arithmetic gives 3.85 CPU hours and
+94 MB. The dense float64 dual Gram matrix would take 12.8 GB, so switch
+to streamed 294 × 294 normal equations. These estimates cover a linear
+baseline only. No GPU, external training data or purchases were used.
+
+### Repeatability of registered fusion
+
+`python -m loadpath.benchmarks.fusion_trials out` registers three disjoint
+batches per form (seeds 0–4, 5–9 and 10–14). Each batch has one fixed
+anchor and four randomly oriented 5° pose errors with up to 5 mm translation
+per axis. Assume common scale, a single closed skin and similar proportions.
+Stream pseudonormal signed distances into one 1 mm grid and keep the largest
+component. The one-input control uses the same remeshing as the averages.
+
+The following sensitivity check uses a different filter from the two-octave
+score above. Subtract Gaussian averages at widths λ/(2π) and λ/π on 6,000
+clean surface points, where λ is the generator's ripple wavelength.
+Take RMS within each batch, then the arithmetic mean across batches.
+
+| Form | One input mm | Three mm | Five mm | Two-way distance RMS, one → five mm |
+|---|---:|---:|---:|---:|
+| Mouse | 0.110 | 0.067 | 0.053 | 0.305 → 0.145 |
+| Bottle | 0.165 | 0.097 | 0.076 | 0.525 → 0.225 |
+| Remote | 0.151 | 0.093 | 0.077 | 0.422 → 0.223 |
+
+Ripple RMS, two-way RMS and p99 all decreased at each step in all nine
+batches. Registration plus fusion averaged 15, 36 and 3 seconds per
+five-input batch respectively on a shared CPU. The same generator makes
+all inputs. Real exports may share bias or disagree on feature layout.
+
+### Predict individual nets at sites chosen on the noisy mesh
+
+`python -m loadpath.benchmarks.local_prior out` samples 64 sites per mesh.
+It keeps visible low-slope 24 mm squares, predicts the non-affine part of a
+4 × 4 bicubic net from 13 × 13 measurements and scores between the stations.
+Train on seeds 0–3 of two products. Test on seeds 4–5 of the excluded product.
+
+| Product | Accepted test sites / 128 | Quadratic RMS mm | Prior RMS mm |
+|---|---:|---:|---:|
+| Mouse | 47 | 0.197 | 0.193 |
+| Bottle | 69 | 0.230 | 0.230 |
+| Remote | 27 | 0.173 | 0.164 |
+
+The 208 weights took 8–12 ms per fold after 36 s of CPU preparation in
+one run. A plane still beat the prior on the remote at 0.137 mm. With only
+three parent designs, overlapping samples and 143/384 accepted test sites,
+the small improvements give little evidence for scaling. No external data
+entered the fit.
+
+For scope, 500 usable parts × four seeds × 24 accepted patches would
+produce 48,000 pairs. Allow 93 MB for two 13 × 13 grids and one 12 × 12
+test grid per pair at float32. At 0.5–2 s per degraded mesh plus an assumed
+2–20 s per part for STEP import and checks, allow 0.6–3.9 serial CPU hours
+before manual review. This is a planning estimate for the linear model.
+
+### STEP sources for screening
+
+The following deposits declare [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+in their published metadata. Keep author credits, DOI, licence and changes
+with each example. Verify archive-level exceptions before ingest. No files
+from these collections entered the experiment.
+
+| Deposit | Scope |
+|---|---|
+| [FilletRec](https://doi.org/10.21227/zat5-6d83), Gao | 4,486 STEP parts with labelled fillets. Check archive access before planning a pilot. |
+| [ParaturboCAD](https://doi.org/10.5281/zenodo.11352178), Massoudi et al. | Related STEP and STL compressor assemblies for a curved-part test. Group repeated components together. |
+| [HybridCAD](https://doi.org/10.5281/zenodo.14039055), Chen and Khan | 8,938 synthetic machining models. Check overlap with MFCAD++ before splitting by family. |
+| [MFCAD++](https://doi.org/10.17034/d1fec5a0-8c10-4630-b02e-b92dc81df823), Colligan et al. | 59,665 synthetic machining parts with labelled faces |
+| [CADSynth](https://doi.org/10.57760/sciencedb.17011), Zhang et al. | 100,000 synthetic labelled solids |
+| [A Synthetic CAD Models Dataset for Deep Learning](https://doi.org/10.57760/sciencedb.13446), Zhang et al. | One million STEP models with modelling history. Check overlap with CADSynth. |
+| [Automotive feature lines](https://doi.org/10.5281/zenodo.25150721), Montalvá-Colomer | 260 STEP entries in 65 groups of four variants. Extruded feature profiles for testing reflections. |
+| [U-Channel](https://doi.org/10.5281/zenodo.15327950), Lehrer et al. | 2,533 geometries from four parametric models. Hold out entire templates. |
+| [Multi-feature parts](https://doi.org/10.5281/zenodo.17035762), Schmitz et al. | 10 STEP files. Parts 7, 9 and 10 reopened as valid, with six ruled degree 5 × 1 splines among 82 faces. |
+| [Aerospace sheet metal](https://doi.org/10.5281/zenodo.6970030), Ghaffarishahri et al. | 26 models for testing bends and ruled patches |
+
+These are stronger sources of analytic patches than sculpted consumer
+skins. Screen for usable topology, smooth spans and duplicate families
+before assigning a training budget. Exclude [Fusion 360 Gallery](https://github.com/AutodeskAILab/Fusion360GalleryDataset/blob/master/LICENSE.md)
+from commercial use under its research-only terms.
+
+### Predict a cage within a known product family
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.control_prior --out prior
+```
+
+`control_prior` predicts a complete fixed-topology subdivision cage
+from 32 mesh quantiles. It assumes known axes and family. Each family
+uses 12 training shapes and four new test shapes at 1.25 mm pitch,
+including one canonical test. Clean labels and the direct baseline use
+six iterations of `subd.fit_cage`. The regression improved on the direct
+fit on all 12 tests, reducing pooled two-way RMS from 0.288 to 0.222 mm.
+The mouse, bottle and remote nets
+have 210, 258 and 162 control points respectively. Predicting a cage took
+6.5 ms median CPU time. A separate 41 × 17 check on the seed 12 remote
+found 0.410 mm peak-to-valley departure from a plane on the top. This test establishes
+neither generalization to other families nor a Class A result.
+
+Two further STEP sources have explicit synthetic data grants.
+[Autodesk Zero-to-CAD 100K](https://huggingface.co/datasets/ADSKAILab/Zero-To-CAD-100k/blob/48bcf0a8c6fbfb47a27f5662007c24dff8d754ae/README.md)
+uses Apache 2.0. [Ayt1da's 22,800 tube solids](https://huggingface.co/datasets/Ayt1da/tube-cad-synthetic/blob/b05962f1bcbdb1551a31c864bab67482c737fe59/docs/DATASET_DETAILS.md)
+use CC0. Both need an audit for suitable smooth faces. At an assumed
+0.1–0.5 accepted faces per solid, 10,000 faces would need 20,000–100,000
+solids. At 0.5–5 CPU seconds per solid that is 3–139 CPU hours of preparation.
+At four degradations per face and 30 epochs, 200–2,000 examples per second
+would take 10–100 GPU minutes. These are planning estimates. The pilot
+used only the local synthetic generator on CPU.

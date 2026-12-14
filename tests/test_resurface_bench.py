@@ -55,7 +55,24 @@ def test_signed_deviation_and_heatmap(tmp_path=None):
     assert os.path.getsize(p) > 5000 and abs(st["rms"] - 1.0) < 0.1, st
 
 
+def test_tiny_prior_preserves_affine_and_world_axes():
+    from loadpath.benchmarks import tiny_prior as prior
+
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(3, 4, 121))
+    model = prior._train(X, X.mean(axis=0))
+    u, v = np.mgrid[0:1:11j, 0:1:11j]
+    poles = (2 + 3*u - v).reshape(1, -1) @ model
+    net = prior._nets("bottle", np.array([[-8., 60.]]), poles)[0]
+    a, b = np.mgrid[0:1:4j, 0:1:4j]
+    expected = np.stack((-8 + 16*a, 2 + 3*a - b, 60 + 16*b), axis=-1)
+    np.testing.assert_allclose(net, expected, atol=1.e-10, rtol=0.)
+    xy = np.array([[0., 60.], [0., 140.]])
+    np.testing.assert_allclose(prior._truth("bottle", xy), [30., 12.], atol=1.e-9, rtol=0.)
+
+
 if __name__ == "__main__":
+    test_tiny_prior_preserves_affine_and_world_axes()
     test_signed_deviation_and_heatmap()
     test_curvature_variation_is_zero_for_a_sphere_and_sees_a_bump()
     test_symmetry_error_reads_a_shift_and_a_perfect_mirror()

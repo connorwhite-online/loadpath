@@ -1,0 +1,335 @@
+"""Blend a snapped primitive back into an existing spline without moving its rim.
+
+Both supports use the same UV chart. Preserve the three boundary rows
+needed for C2, or four for C3 to match curvature rates. Checked on a
+false crown, rational arcs, generated remote and Carrera interiors. Distances
+are in source units. Explicitly check the STEP joins after sewing.
+"""
+import numpy as np
+
+from . import surfacing as S
+
+
+def plane_target(source, centre, normal):
+    """Orthogonal projection in the original spline's parameterisation."""
+    n = np.asarray(normal, float)
+    c = np.asarray(centre, float)
+    if n.shape != (3,) or c.shape != (3,) or not np.isfinite([n, c]).all() or not np.linalg.norm(n):
+        raise ValueError("expected a point on the plane and a nonzero plane normal")
+    n = n / np.linalg.norm(n)
+    return source.with_poles(source.poles - ((source.poles - c) @ n)[..., None] * n)
+
+
+def _aligned(source, target, u, v, continuity=2):
+    """Give the two aligned charts a common basis with the requested continuity at the cuts."""
+    if continuity not in (2, 3):
+        raise ValueError("expected continuity 2 or 3")
+    # A transition span needs independent jets at both ends, including
+    # between a core cut and the unchanged outer edge on a single span.
+    order = int(continuity)
+    degree = 2 * order + 1
+    charts = []
+    for surface in (source, target):
+        if surface.uperiodic or surface.vperiodic:
+            raise ValueError("expected open clamped charts")
+        g = surface.geom.Copy()
+        g.IncreaseDegree(max(degree, source.udeg, target.udeg), max(degree, source.vdeg, target.vdeg))
+        charts.append(S.Surface.from_geom(g))
+
+    insertions = [dict(), dict()]
+    for axis, (a, b) in zip(("u", "v"), (u, v)):
+        if not 0 < a < b < 1:
+            raise ValueError("expected two increasing interior cuts per direction")
+        common = {}
+        counts = []
+        for chart in charts:
+            knots, p, _ = chart._axis(axis)
+            count = dict(zip(*np.unique(knots[p+1:-p-1], return_counts=True)))
+            for t, m in count.items():
+                common[t] = max(m, common.get(t, 0))
+            counts.append(count)
+        multiplicity = p - order
+        for t in (a, b):
+            if common.get(t, 0) > multiplicity:
+                raise ValueError(f"a cut crosses a knot with less than C{order} continuity")
+            common[t] = multiplicity
+        for i, count in enumerate(counts):
+            insertions[i][axis] = [t for t in sorted(common) for _ in range(common[t]-count.get(t, 0))]
+    pair = [s.insert_knots(**k) for s, k in zip(charts, insertions)]
+    if not all(np.array_equal(pair[0]._axis(a)[0], pair[1]._axis(a)[0]) for a in ("u", "v")):
+        raise ValueError("incompatible knot spacing")
+    return pair
+
+
+def _weights(s):
+    return np.ones(s.poles.shape[:2]) if s.weights is None else s.weights
+
+
+def _bound(a, b):
+    """Control hull of the difference at corresponding UV, including rational poles.
+
+    For different weights, symmetrise the double sum in the numerator
+    (A Wb - B Wa) over pairs of overlapping basis functions. Divide each
+    coefficient by the corresponding positive product-weight coefficient.
+    The actual displacement is a convex combination of these vectors.
+    """
+    p, q = a.poles, b.poles
+    x, y = _weights(a), _weights(b)
+    bound = np.linalg.norm(q-p, axis=2).max()
+    if np.array_equal(x, y):
+        return float(bound)
+    m, n = x.shape
+    for i in range(a.udeg+1):
+        for j in range(-a.vdeg if i else 1, a.vdeg+1):
+            k = np.s_[:m-i, max(-j, 0):n-max(j, 0)]
+            l = np.s_[i:, max(j, 0):n-max(-j, 0)]
+            w = (x[k] * y[l])[..., None]
+            v = (x[l] * y[k])[..., None]
+            d = ((q[l]-p[k])*w + (q[k]-p[l])*v) / (w+v)
+            bound = max(bound, np.linalg.norm(d, axis=2).max())
+    return float(bound)
+
+
+def _segment(surface, a, b, c, d):
+    g = surface.geom.Copy()
+    g.Segment(a, b, c, d)
+    return S.Surface.from_geom(g)
+
+
+def place_target(source, target, *, u, v, continuity=2):
+    """Rigidly align the primitive to minimise third derivatives of the edit.
+
+    Optional before reblend. Useful when the primitive has some latitude
+    within the tolerance. Preserve analytic radii and angles. Compare
+    derivatives at common parameters with approximate physical scales
+    from the two mean chord lengths. This minimises a quadratic smoothness
+    surrogate, so recheck the distance and the actual reflections. Use
+    the same continuity as the subsequent reblend.
+    """
+    old, new = _aligned(source, target, u, v, continuity)
+    whole, moving = _splice(old, new, u, v)
+    # Each derivative of the splice is linear in the moving poles. Their
+    # common rigid motion therefore maps a row to A R + w t + fixed.
+    # Eliminate t orthogonally before solving the rotation by Procrustes.
+    centre = new.poles.mean(axis=(0, 1))
+    inner = moving.ravel().astype(float)
+    outer = (whole.poles.reshape(-1, 3) - centre) * (1-inner[:, None])
+    inside = (new.poles.reshape(-1, 3) - centre) * inner[:, None]
+    x, wx = whole.quadrature("u")
+    y, wy = whole.quadrature("v")
+    uv = np.repeat(x, len(y)), np.tile(y, len(x))
+    lengths = [np.linalg.norm(p[-1] - p[0], axis=1).mean()
+               for p in (old.poles, old.poles.swapaxes(0, 1))]
+    if min(lengths) <= 0:
+        raise ValueError("primitive placement needs two nonzero chord lengths")
+    rows = []
+    for du, multiplicity in enumerate((1, 3, 3, 1)):
+        dv = 3-du
+        op = whole.rows(*uv, du, dv)
+        weight = np.sqrt(multiplicity*np.outer(wx, wy)).ravel() / (lengths[0]**du * lengths[1]**dv)
+        goal = old.derivative(*uv, du, dv, grid=False) - op @ outer
+        rows.append(weight[:, None] * np.column_stack((op @ inner, op @ inside, goal)))
+    system = np.vstack(rows)
+    w, a, b = system[:, 0], system[:, 1:4], system[:, 4:]
+    if not w @ w:
+        raise ValueError("no movable interior basis")
+    wa, wb = (w @ a)/(w @ w), (w @ b)/(w @ w)
+    left, _, right = np.linalg.svd((a - w[:, None]*wa).T @ (b - w[:, None]*wb))
+    if np.linalg.det(left @ right) < 0:
+        left[:, -1] *= -1
+    return target.with_poles((target.poles - centre - wa) @ (left @ right) + wb + centre)
+
+
+def _splice(a, b, u, v):
+    active = []
+    for axis, (lo, hi) in zip(("u", "v"), (u, v)):
+        k, p, _ = a._axis(axis)
+        active.append((k[:-p-1] < hi) & (k[p+1:] > lo))
+    # Copy every basis function active inside the central rectangle.
+    # The multiplicities and degree in _aligned leave the outer jets fixed.
+    change = active[0][:, None] & active[1][None, :]
+    net = np.where(change[..., None], b.poles, a.poles)
+    weights = None
+    if a.weights is not None or b.weights is not None:
+        weights = np.where(change, _weights(b), _weights(a))
+    whole = S.Surface(net, a.udeg, a.vdeg, uknots=a.uknots, vknots=a.vknots, weights=weights)
+    return whole, change
+
+
+def reblend(source, target, *, u, v, tolerance, continuity=2):
+    """Insert an exact inner rectangle from another aligned Surface.
+
+    Return (whole, patches, movement_bound), with patches[i][j] over
+    consecutive u and v intervals, each rescaled to the unit square.
+    The cuts are pairs of interior parameters in the original chart.
+    Supply an aligned target over *all* of [0,1]². Position and the first
+    two derivatives of the outer rim are unchanged. With continuity=3,
+    also match third derivatives across the cuts and preserve them at
+    the rim. This may raise the degree to seven. The movement limit
+    applies to the old support, not to the original mesh. Check for folds,
+    clearance and desired comb quality separately.
+    """
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("expected a finite positive movement tolerance")
+    a, b = _aligned(source, target, u, v, continuity)
+    whole, _ = _splice(a, b, u, v)
+    if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
+        # A pole-by-pole comparison can charge for a change of rational
+        # basis even when the two arcs nearly coincide. Bound the actual
+        # difference on each knot rectangle, using the original degree.
+        from .primitive_snap import _bound as rational_bound
+        bound = rational_bound(source, whole, tolerance)
+    else:
+        bound = _bound(a, whole)
+    if not bound <= tolerance:
+        raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
+    x, y = (0., *u, 1.), (0., *v, 1.)
+    patches = [[_segment(whole, i, j, k, l) for k, l in zip(y, y[1:])] for i, j in zip(x, x[1:])]
+    return whole, patches, bound
+
+
+def _landing(source, side, centre, normal, fade):
+    """Fade normal height into a plane over a one-span transverse chart.
+
+    W(t) is a Bernstein polynomial with four ones on the plane side
+    and all other control values zero. Its derivatives through order three vanish at
+    both ends. The product W(t) * signed height is exact in the elevated
+    basis. Neighbouring strips must share a transverse parameter on
+    their common edge. Check corner continuity after assembly.
+    """
+    from scipy.special import comb
+
+    axis, high = int(side[0] == "v"), int(side[1])
+    knots, degree, periodic = source._axis(side[0])
+    if periodic or len(knots) != 2*(degree+1) or source.weights is not None:
+        raise ValueError("a landing needs one polynomial span across the strip")
+    g = source.geom.Copy()
+    g.IncreaseDegree(source.udeg + (0 if axis else fade), source.vdeg + (fade if axis else 0))
+    elevated = S.Surface.from_geom(g)
+    i, j = np.arange(degree+fade+1)[:, None], np.arange(degree+1)[None, :]
+    product = comb(degree, j)*comb(fade, i-j)/comb(degree+fade, i)
+    product *= (i-j > fade-4) if high else (i-j <= 3)
+    shift = product @ ((source.poles.swapaxes(0, axis)-centre) @ normal)
+    new = elevated.with_poles(elevated.poles - shift.swapaxes(0, axis)[..., None]*normal)
+    return new, float(np.max(np.abs(shift)))
+
+
+def snap_deck(shape, direction, *, tolerance):
+    """Replace a nearly flat end of a closed spline body by a native plane.
+
+    Direction selects the outside of the deck. The region must be a disc
+    with one ring of full adjacent splines, one across each boundary edge.
+    The tolerance bounds normal movement of the original deck and each
+    edited neighbour by its control hull. The part's own perimeter lies
+    beyond the new plane. Do not use across a marked sharp edge. Returns
+    the solid and measurements. The caller must inspect the resulting
+    solid and measure continuity on its STEP readback.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pln, gp_Pnt, gp_Dir
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.Geom import Geom_BSplineSurface
+    from . import classa, meshprimitive, step, stepedit
+
+    axis = np.asarray(direction, float)
+    if axis.shape != (3,) or not np.isfinite(axis).all() or not np.linalg.norm(axis):
+        raise ValueError("expected a nonzero deck direction")
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("expected a finite positive movement tolerance")
+    axis = axis / np.linalg.norm(axis)
+    model = stepedit.Model(shape)
+    if model.open or model.solids != 1 or stepedit._count(shape, "SHELL") != 1 or not step.shape_valid(shape):
+        raise ValueError("expected one closed spline solid")
+    poles = [S.Surface.from_geom(BRep_Tool.Surface_s(f)).poles.reshape(-1, 3) for f in model.faces]
+    height = max((p @ axis).min() for p in poles)
+    deck = {i for i, p in enumerate(poles) if np.abs(p @ axis - height).max() <= tolerance}
+    if not deck:
+        raise ValueError("no near-planar deck within tolerance")
+    check = classa.check(shape, faces=False, samples=36)
+    if any(deck.intersection(model.by_edge[e][4]) for e in check["creases"] if e in model.by_edge):
+        raise ValueError("refusing to remove a design crease on the deck")
+    points = np.concatenate([poles[i] for i in sorted(deck)])
+    plane = meshprimitive.fit_primitive(points, tolerance, kinds=("plane",))
+    if plane is None:
+        raise ValueError("deck outside plane tolerance")
+    c, n = plane.params["c"], plane.params["n"]
+    if n @ axis < 0:
+        n = -n
+
+    # With the normal fixed, the orthogonal least squares plane passes
+    # through the area centroid. Constrain its offset by every control
+    # point, even when a tiny corner patch has as many poles as the deck.
+    props = GProp_GProps()
+    for i in sorted(deck):
+        area = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(model.faces[i], area)
+        props.Add(area)
+    centre = np.array(props.CentreOfMass().Coord())
+    h = (points-c) @ n
+    c = c + n * np.clip((centre-c) @ n, h.max()-tolerance, h.min()+tolerance)
+    deck_bound = float(np.abs((points-c) @ n).max())
+
+    # Traverse the band by topological adjacency. A second loop, a hole,
+    # or an edge split across several neighbours must not be filled over.
+    adjacent = [set() for _ in poles]
+    sides = {}
+    for _, edge, _, _, (i, j) in model.edges:
+        adjacent[i].add(j)
+        adjacent[j].add(i)
+        if (i in deck) == (j in deck):
+            continue
+        k = j if i in deck else i
+        f = model.faces[k]
+        side = stepedit._edge_side(f, edge, BRep_Tool.Surface_s(f).Bounds())
+        if not side or k in sides:
+            raise ValueError("expected one full side per neighbouring patch")
+        sides[k] = side
+    seen, todo = set(), {min(deck)}
+    while todo:
+        i = todo.pop()
+        seen.add(i)
+        todo.update((adjacent[i] & deck) - seen)
+    if seen != deck or not sides or any(len(adjacent[i] & sides.keys()) != 2 for i in sides):
+        raise ValueError("deck must have one connected ring of neighbours")
+
+    ring = []
+    unused = set(sides)
+    i = min(unused)
+    while unused:
+        source, reason = stepedit.to_surface(model.faces[i], nurbs=True)
+        if reason:
+            raise ValueError(f"not a rectangular landing: {reason}")
+        side = sides[i]
+        ring.append((source, side))
+        unused.remove(i)
+        if unused:
+            choices = unused & adjacent[i]
+            if not choices:
+                raise ValueError("deck contains more than one boundary")
+            i = min(choices)
+    # The lowest degree giving three vanishing derivatives at both
+    # ends is seven. On deep walls move the landing towards the deck
+    # by adding zeros to the fade, keeping its law common to the ring.
+    max_degree = max(s._axis(side[0])[1] for s, side in ring)
+    for fade in range(7, Geom_BSplineSurface.MaxDegree_s() - max_degree + 1):
+        edits = [_landing(s, side, c, n, fade) for s, side in ring]
+        bound = max(d for _, d in edits)
+        if bound <= tolerance:
+            break
+    else:
+        raise ValueError("landing exceeds movement tolerance")
+    patches, boundary = [], []
+    for (_, side), (patch, _) in zip(ring, edits):
+        edge = patch.geom.UIso if side[0] == "u" else patch.geom.VIso
+        boundary.append(BRepBuilderAPI_MakeEdge(edge(float(side[1]))).Edge())
+        patches.append(patch.face())
+    wire = S.wire_of(boundary)
+    if not wire.Closed():
+        raise ValueError("projected deck boundary is open")
+    patches.append(BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(*c), gp_Dir(*n)), wire, True).Face())
+    others = [f for i, f in enumerate(model.faces) if i not in deck and i not in sides]
+    solid = S.sew_solid(others + patches)
+    return solid, dict(deck=sorted(deck), neighbours=sorted(sides), point=c.tolist(), normal=n.tolist(),
+                       deckBound=deck_bound, neighbourBound=bound, fadeDegree=fade)
