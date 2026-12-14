@@ -292,6 +292,14 @@ def _gram(n, degree, periodic, a, b, knots=None):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
+@lru_cache(maxsize=16)
+def _uniform_energy_term(nu, nv, udeg, vdeg, up, vp, a, b):
+    """Unit-domain Gram product shared across panels of different lengths.
+    The caller applies physical weights to a fresh sum before balancing."""
+    U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
+    return np.kron(U.toarray(), V.toarray())
+
+
 def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, knots=(None, None)):
     """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
@@ -309,6 +317,9 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
     from scipy import sparse
 
     def gram(a, b):
+        if (dense and knots[0] is None and knots[1] is None
+                and (nu * nv)**2 * np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY):
+            return _uniform_energy_term(nu, nv, udeg, vdeg, up, vp, a, b)
         U, V = _gram(nu, udeg, up, a, a, knots[0]), _gram(nv, vdeg, vp, b, b, knots[1])
         return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
