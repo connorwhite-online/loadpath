@@ -54,10 +54,11 @@ def _measure(panel, surface, path):
 def _fit(panel, method, band):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
-    return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=method)
+    energy, _, loss = method.partition("-")
+    return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy, loss=loss or "quadratic")
 
 
-def benchmark(source, out, band=.5, repeats=0, *, balanced=False):
+def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False):
     import trimesh
 
     out = Path(out)
@@ -71,6 +72,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False):
     methods = ("jerk", "variation", "highlight")
     if balanced:
         methods += ("balanced",)
+    if cubic:
+        methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
         # Warm all methods, rotate execution order and exclude STEP I/O.
         times = {m: [] for m in methods}
@@ -111,7 +114,9 @@ if __name__ == "__main__":
     parser.add_argument("--band", type=float, default=.5)
     parser.add_argument("--repeats", type=int, default=0, help="warm CPU timings per method")
     parser.add_argument("--balanced", action="store_true", help="include the peak-preserving angular pass")
+    parser.add_argument("--cubic", action="store_true", help="also compare cubic out-of-band penalties")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
-    print(json.dumps(benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced)["summary"], indent=2))
+    report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced, cubic=args.cubic)
+    print(json.dumps(report["summary"], indent=2))

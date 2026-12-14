@@ -5,15 +5,16 @@ strip lights run in four directions. The image derivatives below are checked
 against finite differences of the mirror law and an analytic parabolic
 cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
-Local normal equations are checked against the dense spline Jacobian,
-including at knot lines and clamped ends.
 """
 import numpy as np
 
 from . import classa, fairfit, surfacing as S
 
 
-def zebra_field(jets, size, angles=np.arange(4)*np.pi/4):
+_ANGLES = np.arange(4)*np.pi/4
+
+
+def zebra_field(jets, size, angles=_ANGLES):
     """Spatial rates of stripe direction (rad/mm) and log spacing (1/mm).
 
     Each row is the height derivatives x, y, xx, xy, yy, xxx, xxy, xyy,
@@ -31,10 +32,14 @@ def zebra_field(jets, size, angles=np.arange(4)*np.pi/4):
         raise ValueError("expected finite strip orientations")
     p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T[:, :, None]
     c, s = np.cos(angles), np.sin(angles)
+    ax, ay = -2*(xx*c + xy*s), -2*(xy*c + yy*s)
+    # In fairfit's tangent frames both slopes vanish identically. At
+    # normal incidence the phase through second order is just a.
+    if not (p.any() or q.any()):
+        return _stripe_rates(size, ax, ay, -2*(xxx*c + xxy*s), -2*(xxy*c + xyy*s), -2*(xyy*c + yyy*s))
     # A reflected ray is (-2p, -2q, 1-p²-q²) up to scale. The light's
     # angular phase is atan2(a, b), its projected gradient g = N/L.
     a, b = -2*(p*c + q*s), 1 - p*p - q*q
-    ax, ay = -2*(xx*c + xy*s), -2*(xy*c + yy*s)
     bx, by = -2*(p*xx + q*xy), -2*(p*xy + q*yy)
     L = a*a + b*b
     # When the ray points along the strip, both coordinates of atan2
@@ -51,11 +56,71 @@ def zebra_field(jets, size, angles=np.arange(4)*np.pi/4):
     hxx = (second(xxx, xxy, xx*xx + xy*xy) - gx*lx)/L
     hxy = (second(xxy, xyy, xx*xy + xy*yy) + by*ax - ay*bx - gx*ly)/L
     hyy = (second(xyy, yyy, xy*xy + yy*yy) - gy*ly)/L
+    return _stripe_rates(size, gx, gy, hxx, hxy, hyy)
+
+
+def _stripe_rates(size, gx, gy, hxx, hxy, hyy):
     # The stripe tangent is perpendicular to g. Its angle changes at
     # det(g, dg)/|g|² and its spacing is pitch/|g|.
     d = gx*gx + gy*gy + (classa.STRIPE_PITCH/size)**2
     return np.stack([gx*hxy - gy*hxx, gx*hyy - gy*hxy,
                      -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+
+
+def _zebra_jacobian(jets, size, angles=_ANGLES):
+    """d(zebra_field)/d(jets) for the real panel solver.
+
+    Write the angular phase as Im log Z, with Z=b+i a. Its first
+    three derivatives in the two slope variables follow from Zpp=Zqq=-2,
+    Zpq=0. Reuse them for all nine columns of the chain rule. The caller
+    has already checked for singular phases while computing the residual.
+    """
+    p, q, u, v, w, xxx, xxy, xyy, yyy = jets.T[:, :, None]
+    c, s = np.cos(angles), np.sin(angles)
+    inv = 1 / (1-p*p-q*q - 2j*(p*c+q*s))
+    P, Q = -2*(p+1j*c)*inv, -2*(q+1j*s)*inv
+    fp, fq = P.imag, Q.imag
+    fpp, fpq, fqq = (-2*inv-P*P).imag, (-P*Q).imag, (-2*inv-Q*Q).imag
+    fppp, fppq = (2*P*(3*inv+P*P)).imag, (2*Q*(inv+P*P)).imag
+    fpqq, fqqq = (2*P*(inv+Q*Q)).imag, (2*Q*(3*inv+Q*Q)).imag
+
+    # u, v, w are the surface's xx, xy, yy derivatives. px and qx
+    # differentiate the phase gradient gx with respect to p and q.
+    gx, gy = fp*u+fq*v, fp*v+fq*w
+    px, py = fpp*u+fpq*v, fpp*v+fpq*w
+    qx, qy = fpq*u+fqq*v, fpq*v+fqq*w
+    hxx = fp*xxx + fq*xxy + px*u + qx*v
+    hxy = fp*xxy + fq*xyy + px*v + qx*w
+    hyy = fp*xyy + fq*yyy + py*v + qy*w
+    den = 1/(gx*gx+gy*gy+(classa.STRIPE_PITCH/size)**2)
+    x, y = gx*den, gy*den
+    dx, dy = x*hxy-y*hxx, x*hyy-y*hxy
+    sx, sy = -x*hxx-y*hxy, -x*hxy-y*hyy
+
+    J = np.zeros((9, 4, *gx.shape))
+
+    def column(i, a, b, xx, xy, yy):
+        # A change in g affects both numerators and the visibility weight.
+        drift = 2*(x*a+y*b)
+        J[i, 0] = x*xy-y*xx + (a*hxy-b*hxx)*den - dx*drift
+        J[i, 1] = x*yy-y*xy + (a*hyy-b*hxy)*den - dy*drift
+        J[i, 2] = -x*xx-y*xy - (a*hxx+b*hxy)*den - sx*drift
+        J[i, 3] = -x*xy-y*yy - (a*hxy+b*hyy)*den - sy*drift
+
+    for i, (a, b, A, B, C) in enumerate(((fpp, fpq, fppp, fppq, fpqq),
+                                         (fpq, fqq, fppq, fpqq, fqqq))):
+        ax, bx, ay, by = A*u+B*v, B*u+C*v, A*v+B*w, B*v+C*w
+        column(i, a*u+b*v, a*v+b*w,
+               a*xxx+b*xxy+ax*u+bx*v, a*xxy+b*xyy+ax*v+bx*w, a*xyy+b*yyy+ay*v+by*w)
+    column(2, fp, 0, 2*px, py, 0)
+    column(3, fq, fp, 2*qx, qy+px, 2*py)
+    column(4, 0, fq, 0, qx, 2*qy)
+    # Third derivatives enter just the phase Hessian, linearly.
+    J[5, 0], J[5, 2] = -y*fp, -x*fp
+    J[6] = x*fp-y*fq, -y*fp, -x*fq-y*fp, -x*fp
+    J[7] = x*fq, x*fp-y*fq, -y*fq, -x*fq-y*fp
+    J[8, 1], J[8, 3] = x*fq, -y*fq
+    return J.transpose(2, 3, 1, 0).reshape(len(jets), -1, 9)
 
 
 def _axes(uv, poles, span):
@@ -112,13 +177,21 @@ class _JetBasis:
         return H, g
 
 
-def _normal_step(H, g, R, delta, band):
+def _normal_step(H, g, R, delta, band, loss="quadratic"):
     """Gauss-Newton model plus a quadratic data term. Choose the data
     weight by discrepancy, matching the RMS budget for both energies."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
 
-    A = R.T @ R
+    # IRLS for a continuous-slope loss: d² inside the band, then
+    # (2 |d|³ / band + band²) / 3. Keep the discrepancy test in real mm.
+    if loss == "cubic":
+        weights = np.maximum(1., np.abs(delta) / band)
+        A = R.T @ (weights[:, None] * R)
+        gradient = R.T @ (weights * delta)
+    else:
+        A = R.T @ R
+        gradient = R.T @ delta
     if not np.trace(H):
         return np.zeros_like(g)
     scale = np.trace(A) / np.trace(H)
@@ -128,7 +201,7 @@ def _normal_step(H, g, R, delta, band):
     H.flat[::len(g)+1] += np.finfo(float).eps * np.trace(H)
     e, Q = eigh(H, A + H)
     e = np.clip(e, 0, 1)
-    d, f = Q.T @ (R.T @ delta), scale * (Q.T @ g)
+    d, f = Q.T @ gradient, scale * (Q.T @ g)
 
     def move(t):
         return -Q @ (((1-t)*d + t*f) / ((1-t)*(1-e) + t*e))
@@ -213,7 +286,7 @@ def _balanced_step(h, J, r, R, delta, rms, peak):
     return step
 
 
-def _iterate(h, W, R, z, band, residual, rounds, peak=None):
+def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, loss="quadratic"):
     """Gauss-Newton and backtracking for each of the panel energies."""
     trail = []
     for _ in range(rounds):
@@ -221,10 +294,20 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None):
         r = residual(jets)
         # All points are independent. Differentiate with respect to
         # nine jet entries, then apply the exact spline chain rule.
-        dr = np.stack([residual(jets + 1j*1e-30*d).imag / 1e-30 for d in np.eye(9)], -1)
+        if jacobian is not None:
+            dr = jacobian(jets)
+        else:
+            dr = np.stack([residual(jets + 1j*1e-30*d).imag / 1e-30 for d in np.eye(9)], -1)
         delta = R @ h - z
         if isinstance(W, _JetBasis):
-            step = _normal_step(*W.normal_equations(dr, r), R, delta, band)
+            H, g = W.normal_equations(dr, r)
+            step = _normal_step(H, g, R, delta, band, loss)
+            if loss == "cubic" and g @ step >= 0:
+                # Reweighting can give an uphill direction or infeasible
+                # discrepancy. Try ordinary RMS if no step succeeded yet.
+                if trail:
+                    break
+                step = _normal_step(H, g, R, delta, band)
         else:
             J = (dr @ W).reshape(r.size, -1)
             if peak is None:
@@ -259,18 +342,23 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None):
     return h, trail
 
 
-def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5):
+def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic"):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
     targeting 'band' mm RMS over the source vertices. Integrate the
     smoothness term on projected triangle centroids, excluding holes and
     unsupported corners. 'variation' uses fairfit's curvature residual.
+    With loss='cubic', increase the squared-error weight in proportion
+    to distance beyond the band. This targets peaks without imposing
+    a pointwise limit. Checked on the six trimmed Carrera paint faces.
     'balanced' follows that fit with up to 'rounds' angular updates,
     normalizing the two stripe energies separately. It holds both RMS
     and peak vertex errors to the variation fit's values. These bounds
     are sampled, so check the interiors and the exported trim as well.
     """
+    if loss not in ("quadratic", "cubic"):
+        raise ValueError("expected quadratic or cubic loss")
     if energy not in ("highlight", "variation", "balanced"):
         raise ValueError("expected highlight, variation or balanced")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
@@ -294,9 +382,9 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     area = np.abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
     area /= area.sum()
     # The balanced pass uses the variation fit as a hard reference.
-    # Preserve the dense summation order for both: last-bit differences
-    # can activate a different contact and change the subsequent steps.
-    basis = _JetBasis if energy == "highlight" else _jets
+    # Match the variation reference's summation order for each loss.
+    # Last-bit differences can activate a different peak contact.
+    basis = _JetBasis if energy == "highlight" or loss == "cubic" else _jets
     W = basis(corners.mean(1), poles, span)
 
     def residual(jets):
@@ -305,7 +393,11 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         field = zebra_field(jets, np.linalg.norm(span))
         return field.reshape(len(area), -1) * np.sqrt(area[:, None] / field.shape[1])
 
-    h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds)
+    def jacobian(jets):
+        return _zebra_jacobian(jets, np.linalg.norm(span)) * np.sqrt(area[:, None, None] / len(_ANGLES))
+
+    h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
+                        jacobian=jacobian if energy == "highlight" else None, loss=loss)
     if energy == "balanced":
         # Set relative weights from training samples alone. A spacing
         # field with a high absolute rate must not drown out direction.
@@ -323,11 +415,13 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
 
         trail = []
         if rms and scale.min() > 0:
+            if loss == "cubic":
+                W = _jets(corners.mean(1), poles, span)
             h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak)
 
     result = start.with_poles(start.poles + (h-h0).reshape(*poles, 1)*normal)
     result.sample_uv = uv
     error = np.abs(R @ h - z)
-    result.fit = dict(start.fit, energy=energy, trail=trail, maxDeviation=float(error.max()),
+    result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail, maxDeviation=float(error.max()),
                       rmsDeviation=float(np.sqrt(np.mean(error**2))), meanDeviation=float(error.mean()))
     return result

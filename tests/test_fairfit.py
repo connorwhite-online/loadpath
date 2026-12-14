@@ -518,6 +518,23 @@ def test_trimmed_highlight_cell_assembly_matches_dense_spline():
         np.testing.assert_allclose(g, J.T @ r.ravel(), rtol=1e-12, atol=1e-12)
 
 
+def test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives():
+    from loadpath import highlightfit as hf
+
+    jets = np.random.default_rng(8).normal(0., .2, (19, 9))
+    jets[0, 2:5] = 0.  # Stationary phase even with nonzero third derivatives.
+    jets[1, :2] = 0.   # Normal incidence.
+    angles = np.array([0., .3, 1.7])
+    # The normal-incidence shortcut must agree with the general path
+    # taken when the same point is evaluated among tilted neighbours.
+    np.testing.assert_allclose(hf.zebra_field(jets[1:2], 1., angles),
+                               hf.zebra_field(jets, 1., angles)[1:2])
+    for size in (1., 1000.):
+        ref = np.stack([hf.zebra_field(jets + 1e-30j*d, size, angles).imag.reshape(len(jets), -1)
+                        for d in np.eye(9)], axis=-1) * 1e30
+        np.testing.assert_allclose(hf._zebra_jacobian(jets, size, angles), ref, rtol=1e-11, atol=1e-11)
+
+
 def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
     from loadpath import highlightfit
 
@@ -539,13 +556,23 @@ def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
         error = surface(*surface.sample_uv.T, grid=False) - points
         np.testing.assert_allclose(np.sqrt(np.mean(np.sum(error**2, axis=1))), surface.fit["rmsDeviation"])
 
+    with np.testing.assert_raises_regex(ValueError, "loss"):
+        highlightfit.fit_panel(points, faces, loss="unknown")
+    cubic = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), loss="cubic")
+    distances = np.linalg.norm(cubic(*cubic.sample_uv.T, grid=False) - points, axis=1)
+    np.testing.assert_allclose(np.sqrt(np.mean(distances**2)), .08)
+    np.testing.assert_allclose(distances.max(), cubic.fit["maxDeviation"])
+    assert distances.max() < surface.fit["maxDeviation"]
+    assert cubic.fit["trail"] and np.all(np.diff(cubic.fit["trail"]) < 0)
+
     # An angular update starts at the curvature fit. Its data budget
     # includes the worst vertex, with the same input triangles.
-    base = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="variation")
-    edited = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="balanced")
-    for metric in ("rmsDeviation", "maxDeviation"):
-        assert edited.fit[metric] <= base.fit[metric] + 1e-12
-    assert edited.fit["trail"] and edited.fit["trail"][-1] < 2.
+    for loss in ("quadratic", "cubic"):
+        base = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="variation", loss=loss)
+        edited = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy="balanced", loss=loss)
+        for metric in ("rmsDeviation", "maxDeviation"):
+            assert edited.fit[metric] <= base.fit[metric] + 1e-12
+        assert edited.fit["trail"] and edited.fit["trail"][-1] < 2.
 
 
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
@@ -945,6 +972,7 @@ if __name__ == "__main__":
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
+              test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
