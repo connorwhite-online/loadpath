@@ -21,7 +21,10 @@ Open holes, double shells and debris are exterior.load_exterior's job and
 its tutorial's stand-in; they are left out here so the surfacing error is
 measured alone.
 
-Assumed, not measured: the default sizes (`LEVELS`) are read off a handful
+`measured` is the one level read off a real generated mesh (Tripo, a truck with no CAD truth): a mirror
+mismatch sees only lumps that differ side to side, so symmetric lumps are not in it, and the melt is read
+off a ball-sealed skin. It is 24 times milder than `typical` in lumps.
+Assumed, not measured: the other sizes (`LEVELS`) are read off a handful
 of published generated meshes by eye (lumps about 0.3-1% of the object's
 size, edges melted over 1-2%). A real generated mesh's spectrum against
 its picture's CAD truth would set them; none with a free licence and a
@@ -39,6 +42,11 @@ LEVELS = {
     "mild": dict(lumps=0.15, wavelength=14.0, melt=0.4, warp=0.2, jitter=0.02),
     "typical": dict(lumps=0.4, wavelength=12.0, melt=0.8, warp=0.5, jitter=0.03),
     "rough": dict(lumps=0.9, wavelength=10.0, melt=1.5, warp=1.0, jitter=0.05),
+    # measured on a real Tripo mesh (the truck, resurface/tripo/truck, scaled to 500 mm long, body skin):
+    # lumps = per-side mirror mismatch RMS (symmetry.lump_spectrum "total" / sqrt 2), wavelength = its
+    # strongest octave band, warp = the band beyond a quarter of the size, jitter = the band under four
+    # sample spacings, melt = featurelines.melt_scale; all scaled by REF_SIZE / 500
+    "measured": dict(lumps=0.018, wavelength=5.5, melt=0.21, warp=0.0044, jitter=0.012),
 }
 
 

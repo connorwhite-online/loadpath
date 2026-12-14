@@ -961,7 +961,7 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False, source=None, layout=True, fill_handles=False):
+              body=False, source=None, layout=True, fill_handles=False, no_harm=True):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. An STL path uses native mm and its own frame.
     `lines`: marked character lines (`marked_lines`
@@ -1488,6 +1488,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         except Exception as e:
             quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
     inspection = dict(basis="brep" if turned else "limit")
+    noharm = None
     if step:
         # Budget a tenth of the fit tolerance for chord error. Reuse
         # the same source samples and limits used to choose the cage.
@@ -1507,6 +1508,23 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm{_lost_said(gate)}, shape "
                      f"{'pass' if gate['pass'] else 'FAIL'}")
+        if no_harm and not gate["pass"] and not turned:
+            # do no harm: a result farther from the source than its lumps allow is farther from the form
+            # than the source itself, so the source fitted within that noise (`_no_harm`) is kept instead
+            harm = _no_harm(mesh, str(out), gate, lambda S: _with_folds(shape_gate(
+                S, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"], features=True), frep),
+                chord, progress)
+            if harm["kept"]:
+                shape, faces, free, valid, surface, gate = (harm.pop(k) for k in
+                                                            ("shape", "faces", "free", "valid", "surface", "gate"))
+                inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
+                if check:
+                    from . import classa
+                    try:
+                        quality = classa.check(shape, target=target)
+                    except Exception as e:
+                        quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
+            noharm = {k: v for k, v in harm.items() if k in ("kept", "tolerance", "seconds", "lostP99", "why")}
     if quality is not None:
         _with_shape(quality, gate)
     dev = deviation(surface, mesh)
@@ -1539,7 +1557,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "regions": [dict(kind=r.kind, area=round(float(r.area), 1), rms=round(float(r.rms), 4))
                     for r in (fam.regions if fam is not None else [])],
         "deviation": {k: round(v, 4) for k, v in dev.items()}, "shapeGate": gate, "quality": quality,
-        "inspection": inspection, "toSource": to_source,
+        "inspection": inspection, "toSource": to_source, "noHarm": noharm,
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
         "body": bfound.get("body"), "parts": bfound.get("parts"),
@@ -1547,6 +1565,43 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             carried=round(gaps["width"], 3), pitch=round(gaps["pitch"], 4), cut=gaps.get("cut", 0),
             filled=[dict(width=round(h["width"], 3), centre=np.round(h["centre"], 2).tolist()) for h in gaps["handles"]]),
     }
+
+
+def _no_harm(mesh, out, gate, regate, chord, progress=None):
+    """The source fitted within the noise the shape gate allows (`subd.export_surface` at tau =
+    hypot(sigma, tolerance): its smooth cage dense enough that the result stays inside the lumps), for a
+    result that failed the gate. Written beside `out` and moved over it only if its own gate is the
+    nearer: {kept, tolerance, seconds, lostP99, why, and when kept shape, faces, free, valid, surface,
+    gate}. Checked on the Flipper One truth case (typical lumps): resurface 1.50 mm RMS to the STEP
+    against the input's 0.94, this fit 0.97."""
+    import os
+
+    from . import subd
+    from .stepedit import Model
+
+    t = time.time()
+    tau = float(gate["noise"])
+    tmp = out + ".noharm.step"
+    try:
+        subd.export_surface(mesh, tmp, tolerance=tau, progress=progress)
+        back = Model.read(tmp)
+        surface, face_ids = subd.tessellate(back.shape, deflection=chord)
+    except Exception as e:
+        return dict(kept=False, tolerance=round(tau, 4), seconds=round(time.time() - t, 1),
+                    why=f"{type(e).__name__}: {e}")
+    g = regate(surface)
+    kept = bool(g["lostP99"] < gate["lostP99"])
+    if progress:
+        progress(f"do no harm: the source fitted within {tau:.3f} mm, source p99 {g['lostP99']:.3f} mm against "
+                 f"{gate['lostP99']:.3f}: {'kept' if kept else 'not kept'}")
+    out_ = dict(kept=kept, tolerance=round(tau, 4), seconds=round(time.time() - t, 1), lostP99=g["lostP99"])
+    if kept:
+        os.replace(tmp, out)
+        valid = bool(back.solids and not back.open)
+        out_.update(shape=back.shape, faces=len(back.faces), free=back.open, valid=valid, surface=surface, gate=g)
+    else:
+        os.remove(tmp)
+    return out_
 
 
 def _raw_mesh(source, size, scale, up):
