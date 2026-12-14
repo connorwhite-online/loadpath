@@ -36,7 +36,9 @@ def _beziers(s, cuts, origin):
 
     u = extract(net, "u", cuts[0])                       # span, pole, v, xyz+w
     v = extract(u.transpose(2, 0, 1, 3), "v", cuts[1])
-    return v.transpose(2, 0, 3, 1, 4)                  # spans, poles, xyz+w
+    # Keep each component's pole rows contiguous for the shifted products
+    # below. In particular, every Cartesian component uses the same weights.
+    return np.ascontiguousarray(v.transpose(4, 2, 0, 3, 1))  # xyz+w, spans, poles
 
 
 def _bound(old, new, tolerance=np.inf):
@@ -44,13 +46,14 @@ def _bound(old, new, tolerance=np.inf):
     The degree-sum binomial coefficients cancel in each Cartesian pole."""
     cuts = [np.union1d(old.breaks(k), new.breaks(k)) for k in "uv"]
     a, b = [_beziers(s, cuts, old.poles[0, 0]) for s in (old, new)]
-    u, v, m, n, _ = b.shape
-    total = np.zeros((u, v, m+a.shape[2]-1, n+a.shape[3]-1, 4))
-    for i, j in np.ndindex(a.shape[2:4]):
-        p = a[:, :, i:i+1, j:j+1]
-        part = total[:, :, i:i+m, j:j+n]
-        part += p * b[..., 3:]
-        part[..., :3] -= b[..., :3] * p[..., 3:]
+    _, u, v, m, n = b.shape
+    total = np.zeros((4, u, v, m+a.shape[-2]-1, n+a.shape[-1]-1))
+    for i, j in np.ndindex(a.shape[-2:]):
+        p = a[..., i:i+1, j:j+1]
+        part = total[..., i:i+m, j:j+n]
+        part += p * b[3:]
+        part[:3] -= b[:3] * p[3:]
+    total = np.ascontiguousarray(np.moveaxis(total, 0, -1))
     # Displacements are rational with positive weights. If one hull
     # straddles the requested limit, subdivide only the unresolved cells.
     # Restore binomial factors before applying de Casteljau in both axes.

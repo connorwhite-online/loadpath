@@ -570,6 +570,24 @@ def test_snap_exact_sections_and_rational_movement_bound():
     assert 0 < actual <= snap._bound(sweep, altered)
 
 
+def test_rational_movement_bound_resolves_a_half_unit_peak_across_spans():
+    from loadpath.primitive_snap import _bound
+
+    x, y = np.meshgrid(np.arange(3.), np.arange(3.), indexing="ij")
+    weights = np.ones_like(x)
+    weights[1, 1] = 3
+    flat = S.Surface(np.stack((x, y, np.zeros_like(x)), axis=-1), 2, 2, weights=weights)
+    poles = flat.poles.copy()
+    poles[1, 1, 2] = 1
+    # For B = 4u(1-u)v(1-v), displacement is 3B/(1+2B), peaking at
+    # exactly 1/2. Split only one input, away from the peak.
+    a, b = flat.insert_knots(u=[.25]), flat.with_poles(poles)
+    for source, target in ((a, b), (b, a)):
+        assert _bound(source, target) > .5
+        assert _bound(source, target, .5) == .5
+        assert _bound(source, target, np.nextafter(.5, 0.)) >= .5
+
+
 def test_snap_tangent_developable_skips_the_singular_curve():
     from loadpath import primitive_snap
     # Twisted cubic C=(u,u²,u³) and C' in the same cubic Bernstein basis.
