@@ -208,6 +208,30 @@
    ]
   },
   {
+   "id": "flipper-one-measured",
+   "source": "flipper-one",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "measured",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "flipper-one-mild",
+   "source": "flipper-one",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "mild",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
    "id": "synthetic-mouse",
    "synthetic": "mouse",
    "kinds": [

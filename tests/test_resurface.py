@@ -1641,7 +1641,8 @@ def test_preprocessing_cannot_discard_form_before_grading():
         for kind in ("wrap", "decimated"):
             intake = exterior.Exterior(fit, T, {kind: {"from": 100}})
             with patch.object(exterior, "load_exterior", return_value=intake):
-                report = _box_file(tmp, original)
+                # grading only: the do-no-harm refit (its own test) would replace the stubbed fit with the source's
+                report = _box_file(tmp, original, no_harm=False)
                 d = R.source_distances(original, [[0., 0., 10.], [0., 0., 14.]], seal=False)
             np.testing.assert_allclose(d, [4, 0], atol=1e-8)
             assert report["deviation"]["max"] == 0
@@ -1775,6 +1776,36 @@ def test_vertex_and_face_order_do_not_reach_the_pipeline():
     ma, ra = envelope_mesh(ca.vertices, ca.faces, pitch=1.0)
     mb, rb = envelope_mesh(cb.vertices, cb.faces, pitch=1.0)
     assert ra["probe"] == rb["probe"] and np.array_equal(ma.vertices, mb.vertices)
+
+
+
+def test_a_result_that_lost_the_form_is_replaced_by_the_source_fitted_in_its_noise():
+    # do no harm: a written result whose shape gate failed is swapped for the source fitted within the
+    # gate's noise, kept only when that fit's own gate is nearer; a worse fallback leaves the file alone
+    import os
+    import tempfile
+
+    import trimesh
+
+    from loadpath.resurface import _no_harm
+    from loadpath.stepedit import Model
+
+    mesh = trimesh.creation.icosphere(subdivisions=3, radius=20.0)
+    X = trimesh.sample.sample_surface(mesh, 4000, seed=0)[0]
+
+    def regate(surface):
+        d = np.abs(np.linalg.norm(trimesh.proximity.closest_point(surface, X)[0] - X, axis=1))
+        return dict(lostP99=float(np.percentile(d, 99)), pass_=True)
+
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "r.step")
+        open(out, "w").write("the failed result")
+        got = _no_harm(mesh, out, dict(noise=0.5, lostP99=5.0), regate, 0.05)
+        assert got["kept"] and got["valid"] and got["lostP99"] < 0.5, {k: got[k] for k in ("kept", "lostP99")}
+        assert Model.read(out).solids and not os.path.exists(out + ".noharm.step")
+        open(out, "w").write("a result nearer than any fallback")
+        got = _no_harm(mesh, out, dict(noise=0.5, lostP99=0.0), regate, 0.05)
+        assert not got["kept"] and open(out).read() == "a result nearer than any fallback"
 
 
 if __name__ == "__main__":

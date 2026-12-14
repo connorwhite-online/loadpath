@@ -73,9 +73,26 @@ def test_grade_gates_a_result_worse_than_its_input_and_regressions_are_listed():
     assert run.regressions([b], [a]) and not run.regressions([a], [a])
 
 
+def test_a_sealed_result_is_graded_against_the_truth_sealed_the_same_way():
+    # The answer key carries a part inside its shell (a board behind the housing); the result is the
+    # one skin resurface seals. Open, the inner part's surface counts against the skin; sealed alike, not.
+    outer = trimesh.creation.icosphere(subdivisions=3, radius=15.0)
+    inner = trimesh.creation.icosphere(subdivisions=2, radius=6.0)
+    truth = trimesh.util.concatenate([outer, inner])
+    noisy = truth.copy()
+    noisy.vertices = truth.vertices * (1 + 0.01 * np.sin(truth.vertices[:, 0] / 3.0))[:, None]
+    res = dict(surface=outer, valid=True, freeEdges=0, faces=10, quality={"pass": True, "counts": {}},
+               seal=dict(pitch=0.5, limit=1.0))
+    row = grade.grade_surfacing("t", res, noisy, truth, 5.0, n=3000)
+    m = row["metrics"]
+    assert m["toTruthRmsOpen"] > 2.0                     # the inner sphere: 16% of the area, 9 mm under the skin
+    assert m["toTruthRms"] < 0.5 and row["pass"]
+
+
 if __name__ == "__main__":
     test_manifest_is_complete_and_licence_clean()
     test_fetch_refuses_a_changed_file_and_caches_a_good_one()
     test_signed_field_and_degrade_of_a_known_solid()
     test_grade_gates_a_result_worse_than_its_input_and_regressions_are_listed()
+    test_a_sealed_result_is_graded_against_the_truth_sealed_the_same_way()
     print("ok")

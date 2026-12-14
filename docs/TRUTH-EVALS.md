@@ -37,7 +37,9 @@ has no case until its fan duct is split from the 1.4M-triangle assembly. Licence
 4. `grade.py` measures the result against the STEP and against the input.
 
 Gates (fail a case): the STEP is one closed valid solid; the result is no farther from the truth (RMS, both ways)
-than the input was. Targets (tracked, never fail a case): Class-A (`classa.check`), 60 s end to end, faces, wiggle
+than the input was. When resurface sealed its input, the truth and the input are sealed by the same rule (the
+result's seal pitch and limit) and the distances are skin to skin: an exterior skin is not graded on the ports,
+boards and inner walls of an open answer key ("...Open" in the row keeps the unsealed numbers). Targets (tracked, never fail a case): Class-A (`classa.check`), 60 s end to end, faces, wiggle
 faces, p99 to truth, deviation to the input (what a user sees).
 
 Assumed, and the reason the numbers are not a claim about real Tripo meshes: the degrade's sizes are
