@@ -196,17 +196,9 @@ class _BSplineFace:
         obj.bounds = obj.wrap = None
         obj.p, obj.q = surface.udeg, surface.vdeg
         obj.tu, obj.tv = surface.uknots, surface.vknots
-        P, w = surface.poles, surface.weights
         if surface.uperiodic or surface.vperiodic:
-            # The extra basis functions beyond the last span wrap onto
-            # the first poles, just as in surfacing.basis.
-            periodic = surface.uperiodic, surface.vperiodic
-            obj.wrap = tuple((0., 1.) if flag else None for flag in periodic)
-            pad = [(0, d if flag else 0) for d, flag in zip((obj.p, obj.q), periodic)]
-            P = np.pad(P, [*pad, (0, 0)], mode="wrap")
-            if w is not None:
-                w = np.pad(w, pad, mode="wrap")
-        obj._set_net(P, w)
+            obj.wrap = tuple((0., 1.) if flag else None for flag in (surface.uperiodic, surface.vperiodic))
+        obj._set_net(*surface._expanded_net())
         return obj
 
     def _set_net(self, P, w):

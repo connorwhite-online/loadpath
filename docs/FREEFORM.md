@@ -159,6 +159,9 @@ image = surfacequality.zebra_surfaces(
 This mode interpolates the visible triangle's parameters with perspective
 correction, then evaluates both spline tangents at each pixel. It costs
 more per visible pixel and can show slope changes between vertex samples.
+For unweighted splines, the renderer uses only the local control points
+that influence each pixel. The first call can take longer while Numba
+compiles this calculation. Weighted NURBS retain the batched evaluator.
 Each side of a sharp knot keeps its own limiting normal. The triangle
 grid still determines visibility, depth and the mapping from screen
 coordinates to surface parameters. Increase `n` to check silhouettes and

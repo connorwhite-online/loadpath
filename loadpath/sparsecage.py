@@ -2016,8 +2016,8 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
     The `lines` a span of the field cannot carry smooth (`_crease_lines`)
     are laid on the cage's edges as creases (subdcrease.lay_creases)."""
     import os
-    from concurrent.futures import ThreadPoolExecutor
 
+    from .pools import pool as threads
     from .subdcoarse import simplify
 
     cap = QUADS_DENSE if max_quads is None else max_quads
@@ -2097,7 +2097,9 @@ def _quad_route(mesh, tol, sigma, report, progress, symmetry=None, max_quads=Non
             # GNU OpenMP aborts on fork after it has started a thread team.
             # Use the thread-safe Instant Meshes wrapper on all platforms,
             # preserving seed order and keeping this draw local to its job.
-            with ThreadPoolExecutor(workers) as ex:
+            # pools.pool runs them one at a time under numba's workqueue
+            # layer, which aborts on two draws in parallel kernels at once.
+            with threads(workers) as ex:
                 got = list(ex.map(one, range(k_draws)))
         ok = [g for g in got if not isinstance(g, Exception)]
         if not ok:

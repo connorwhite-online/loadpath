@@ -304,6 +304,25 @@ def test_extra_peak_samples_on_a_quadratic_and_unequal_grid():
             S.fit_panel(X, .1, degree=5, **dict(opts, peak_samples=bad))
 
 
+def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
+    from unittest.mock import patch
+    S._uniform_energy_term.cache_clear()
+    net = (7, 8, 5, 5, False, False, "jerk")
+    first = S._energy(*net, 10., 20., dense=True)
+    first *= 0  # Fitters rescale the energy in place.
+    other = S._energy(*net, 30., 10., dense=True)
+    np.testing.assert_allclose(other, S._energy(*net, 30., 10.).toarray())
+    info = S._uniform_energy_term.cache_info()
+    assert info.hits == info.misses == 4
+    custom = S._flat_knots(7, 5, False)
+    custom[6] = .25
+    skew = dict(knots=(custom, None))
+    np.testing.assert_allclose(S._energy(*net, dense=True, **skew), S._energy(*net, **skew).toarray())
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", other.nbytes - 1):
+        np.testing.assert_array_equal(S._energy(*net, 30., 10., dense=True), other)
+    assert S._uniform_energy_term.cache_info() == info
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))

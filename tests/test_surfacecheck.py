@@ -65,6 +65,29 @@ def test_zebra_visible_spline_normals_follow_hidden_slope():
         assert np.any((preview[:, :, 0] >= 140) != (ref[:, None] >= 140))
 
 
+def test_zebra_visible_normals_at_knots_and_periodic_seams():
+    # Interleave two visible patches with different local supports. Compare
+    # to full basis derivatives in a local frame, including both limits
+    # of a C0 knot and a linear periodic seam.
+    rng = np.random.default_rng(101)
+    poles = rng.normal(size=(8, 6, 3)) + [2.**34, -2.**33, 2.**32]
+    fold = dict(udeg=3, vdeg=5, uknots=[0.]*4 + [.16, .63, .63, .63] + [1.]*4)
+    loop = dict(udeg=1, vdeg=2, uperiodic=True, vperiodic=True)
+    hidden = _Panel(np.zeros((2, 2, 3)), 1, 1)
+    patches = [(_Panel(poles, **fold), 2), (hidden, 2), (_Panel(poles, **loop), 2)]
+    uv = np.vstack((rng.random((17, 2)), [[0., 0.], [1., 1.], [np.nextafter(1., 0.), 1.],
+                                         [np.nextafter(.63, 0.), .5], [.63, .5]]))
+    visible = np.tile([5, 0], len(uv))
+    normals = Q._visible_normals(patches, visible, np.repeat(uv, 2, axis=0))
+    for index, settings in enumerate((loop, fold)):
+        local = _Panel(poles - poles[0, 0], **settings)
+        a = local.derivative(*uv.T, du=1, grid=False)
+        b = local.derivative(*uv.T, dv=1, grid=False)
+        np.testing.assert_allclose(normals[index::2], Q._zebra_normals(a, b), atol=1e-12, rtol=1e-11)
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q._visible_normals(patches, np.array([2]), uv[:1])
+
+
 def test_zebra_catches_a_ripple_between_uniform_samples():
     # One quadratic basis function is nonzero only between .46 and .54.
     knots = np.array([0, 0, 0, .46, .49, .51, .54, 1, 1, 1])
