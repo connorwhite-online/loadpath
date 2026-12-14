@@ -652,6 +652,20 @@ def test_a_face_that_does_not_mesh_is_given_up_and_the_rest_are_meshed():
     assert time.time() - t < 30.0
 
 
+def test_a_face_given_up_by_the_mesher_says_what_surface_it_was_given():
+    """A real car's panel was given up as "meshing it took over 60 s" and nothing more; the mesher's time follows the
+    surface's knots and the chord, so the reason says them."""
+    import numpy as np
+
+    from loadpath import panels as pn
+    p = _lip(np.random.default_rng(0).normal(0.0, 1.0, (27 * 17, 3)))
+    _, _, _, info = pn._alone_span(p, 0.01)
+    why = pn._mesh_why("meshing it took over 60 s", info, 0.01)
+    assert why.startswith("meshing it took over 60 s (its surface: ") and "chord 0.01 mm" in why, why
+    assert f"{info['poles'][0]} by {info['poles'][1]} poles" in why and f"finest interval {info['finest']} mm" in why
+    assert pn._mesh_why("x", {}, 0.2) == "x (chord 0.2 mm, the gate's tolerance)"
+
+
 def test_a_panel_whose_face_does_not_mesh_becomes_a_part_and_the_rest_come_out():
     import numpy as np
 

@@ -3022,6 +3022,19 @@ def _watch(todo, path, tol, out, face_seconds, clock, stall, failed):
             return
 
 
+def _mesh_why(why, info, tol):
+    """A face the mesher gave up (`why`), with what it was given: its
+    surface's poles, the knots added where it bends and the finest
+    interval (`_fit`'s `info`), and the chord. The mesher's time follows
+    those: on a 2 x 1.5 m sheet at a 0.01 mm chord, 47 s on uniform knots
+    and 103 s with 16 and 93 knots added (0.7 mm off its edge, from 1.6)."""
+    if "poles" not in info:
+        return f"{why} (chord {tol:.4g} mm, the gate's tolerance)"
+    knots = (f", {info['knots'][0]} and {info['knots'][1]} knots added where it bends, the finest interval "
+             f"{info['finest']} mm" if info.get("knots") else "")
+    return f"{why} (its surface: {info['poles'][0]} by {info['poles'][1]} poles{knots}; chord {tol:.4g} mm, the gate's tolerance)"
+
+
 def _tessellate(faces, tol, face_seconds=FACE_SECONDS, clock=None, _stall=-1, workers=None):
     """The trimmed faces triangulated (chord `tol`, the shape gate's own
     unit), each face on its own in child processes watched by this one
@@ -3237,7 +3250,7 @@ def resurface_panels(source, out=None, size=None, scale=None, up=None, tolerance
     t = time.time()
     good = [i for i in range(len(panels)) if i not in bad]
     surface, face_ids, failed = _tessellate([faces[i] for i in good], tol, face_seconds=face_seconds, clock=clock)
-    bad.update({good[k]: why for k, why in failed.items()})
+    bad.update({good[k]: _mesh_why(why, groups[of[good[k]]]["info"], tol) for k, why in failed.items()})
     stage("mesh", t)
     if bad:
         for i, why in bad.items():
