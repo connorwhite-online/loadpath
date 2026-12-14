@@ -35,10 +35,18 @@ def field(jet, pitch=np.sin(np.deg2rad(5.))):
     return phase, grad, hess
 
 
-def _residual(jet, diagonal):
+def _residual(jet, diagonal, crossed=False):
     # Divide by local frequency to read turning and *relative* frequency
     # change. Regularize where a full stripe does not fit on the face.
     _, grad, hess = field(jet)
+    if crossed:
+        # A rotated stripe phase is the same linear combination of the
+        # reflected components. Rotate *before* normalizing by frequency.
+        # Each orientation then has its own local spacing and direction.
+        rotate = np.array([[1., 1.], [-1., 1.]]) / np.sqrt(2)
+        grad = np.concatenate((grad, rotate @ grad), axis=1)
+        extra = rotate @ hess.reshape(len(jet), 2, 4)
+        hess = np.concatenate((hess, extra.reshape(hess.shape)), axis=1)
     scale = np.sqrt(np.sum(grad**2, axis=2) + diagonal**-2)
     return (hess / scale[:, :, None, None]).reshape(len(jet), -1)
 
@@ -109,10 +117,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
     Other coordinates must increase uniformly across rows and columns,
     respectively. 'fairfit' uses its exact curvature variation energy in
-    the identical solver. 'highlight' adds two orthogonal stripe sets.
-    'isotropic' averages the same loss over all stripe angles in closed
-    form. 'angular' adds reflection.Field at two light
-    angles by default. The field uses local screen coordinates with Z
+    the identical solver. 'highlight' adds two screen-axis stripe sets.
+    'highlight4' includes the two diagonals too. 'isotropic' averages the
+    same loss over all stripe angles in closed form. Normalize the stripe
+    term against curvature variation at the least-squares start.
+    'angular' adds a stripefield.Field in local screen coordinates with Z
     along the projection axis. Only this mode accepts a custom field.
     The soft distance band sets a nominal RMS via
     the same Gaussian extreme-value scale as the panel fitter. An RMS
@@ -131,15 +140,15 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("expected a finite (mu, mv, 3) grid")
     if axis not in (0, 1, 2) or not np.isfinite(band) or band <= 0:
         raise ValueError("expected an axis and positive finite band")
-    from .reflection import Field
+    from .stripefield import Field
     if energy == "angular":
         if highlights is None:
             highlights = Field()
         elif not isinstance(highlights, Field):
-            raise ValueError("expected a reflection.Field")
+            raise ValueError("expected a stripefield.Field")
     elif highlights is not None:
-        raise ValueError("a reflection.Field requires angular energy")
-    if energy not in ("fairfit", "highlight", "isotropic", "angular"):
+        raise ValueError("a stripefield.Field requires angular energy")
+    if energy not in ("fairfit", "highlight", "highlight4", "isotropic", "angular"):
         raise ValueError("unknown energy")
     if not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("expected a positive round count")
@@ -186,16 +195,22 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     c = origin.copy()
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
-    if energy in ("highlight", "isotropic"):
-        stripe_loss = _isotropic if energy == "isotropic" else _residual
+    def stripe_loss(jet):
+        if energy == "isotropic":
+            return _isotropic(jet, diagonal)
+        return _residual(jet, diagonal, crossed=energy == "highlight4")
+
+    if energy not in ("fairfit", "angular"):
         initial = basis @ c
-        stripe = np.linalg.norm(stripe_loss(initial, diagonal) * quadrature)
-        weight = np.linalg.norm(_variation(initial) * quadrature) / stripe if stripe else 0.
+        stripe = np.linalg.norm(stripe_loss(initial) * quadrature)
+        weight = np.linalg.norm(fairfit.graph_variation(initial) * quadrature) / stripe if stripe else 0.
 
     def residual(jet):
-        variation = _variation(jet, highlights)
-        if energy in ("highlight", "isotropic"):
-            variation = np.column_stack((variation, weight * stripe_loss(jet, diagonal)))
+        if highlights is not None:
+            return _variation(jet, highlights) * quadrature
+        variation = fairfit.graph_variation(jet)
+        if energy not in ("fairfit", "angular"):
+            variation = np.column_stack((variation, weight * stripe_loss(jet)))
         return variation * quadrature
 
     multiplier = None

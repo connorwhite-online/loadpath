@@ -1,0 +1,201 @@
+"""Reflection-line fitting with analytic checks on a cubic, a bent sheet and a cage."""
+import numpy as np
+
+from loadpath import fairfit as ff, reflection as hf, subd
+from loadpath.surfacing import Surface
+
+
+def test_intrinsic_field_matches_reflected_phase_in_skew_coordinates():
+    # z has zero slope at (0,0), so ordinary x,y derivatives are covariant
+    # there. Feed a skew, non-unit parametrisation into the field evaluator.
+    D = np.array([[3., 0., 0.], [-1., 2., 0.], [0., 0., 0.], [0., 0., 0.],
+                  [0., 0., 0.], [0., 0., 0.], [0., 0., 0.], [0., 0., 0.], [0., 0., 0.]])
+    B = np.array([[.3, .1], [.1, -.2]])
+    T = np.array([.7, -.6, .15, .12])[[0, 1, 1, 2, 1, 2, 2, 3]].reshape(2, 2, 2)
+    u, v = D[:2, :2]
+    D[2:5, 2] = [a @ B @ b for a, b in [(u, u), (u, v), (v, v)]]
+    D[5:, 2] = [np.einsum("ijk,i,j,k", T, a, b, c)
+                for a, b, c in [(u, u, u), (u, u, v), (u, v, v), (v, v, v)]]
+    field = hf._Field.__new__(hf._Field)
+    field.views = hf._views([([.2, -.4, 1.], [.3, .8, -.1])])
+    view, side, up = field.views[0]
+    H, A, area = field.field(D[None])
+    np.testing.assert_allclose(area, 6.)
+
+    def ray(x, y):
+        p = np.array([x, y])
+        d = B @ p + .5*np.einsum("ijk,j,k->i", T, p, p)
+        n = hf._unit(np.r_[-d, 1.])
+        r = view - 2*(n @ view)*n
+        return r @ side, r @ up
+
+    def phase(x, y):
+        a, b = ray(x, y)
+        return np.arctan2(b, a)
+
+    step = 1.e-4
+    q = np.sum(np.square(ray(0., 0.)))
+    z = phase(0, 0)
+    xx = (phase(step, 0) - 2*z + phase(-step, 0)) / step**2
+    yy = (phase(0, step) - 2*z + phase(0, -step)) / step**2
+    xy = (phase(step, step) - phase(-step, step) - phase(step, -step) + phase(-step, -step)) / (4*step**2)
+    np.testing.assert_allclose(H[0, 0], q*q*np.array([[xx, xy], [xy, yy]]), atol=1.e-7)
+    np.testing.assert_allclose(A[0, 0], q*np.array([phase(step, 0)-phase(-step, 0),
+                                                   phase(0, step)-phase(0, -step)])/(2*step), atol=1.e-7)
+    # The phase is undefined at the pole of an angular chart, yet its
+    # weighted variation has a finite zero limit.
+    field.views = hf._views([([0., 0., 1.], [0., 0., 1.])])
+    assert not field.field(D[None])[0].any()
+
+
+def _graph():
+    x, y = np.mgrid[-20:20:6j, -20:20:6j]
+    return Surface(np.stack((x, y, .01*x*x + .02*x*y + .15*np.sin(x/3)), axis=2), 5, 5)
+
+
+def test_panel_chain_rule_and_direction_spacing_split():
+    panel = _graph()
+    views = [([.1, .2, 1.], [1., 0., 0.])]
+    X = hf._PanelField(panel, views)
+    C = panel.poles.reshape(-1, 3)
+    delta = np.random.default_rng(5).normal(size=C.shape)
+    r, J = X.linearise(C, None)
+    h = 1.e-5
+    difference = (X.energy(C+h*delta) - X.energy(C-h*delta)) / (2*h)
+    np.testing.assert_allclose(2*r @ (J @ ff._v(delta)), difference, rtol=1.e-6)
+    stats = hf.measure_panel(panel, views=views)
+    assert stats["directionRms"] > 0 and stats["spacingRms"] > 0
+    np.testing.assert_allclose(stats["fieldRms"]**2, stats["directionRms"]**2 + stats["spacingRms"]**2)
+    np.testing.assert_allclose(stats["energy"], r @ r)
+
+
+def test_measure_face_excludes_a_trimmed_opening():
+    from loadpath.surfacing import trim_panel
+
+    a, b = np.mgrid[:4, :4]
+    panel = Surface(np.stack((a, b, a*0.), axis=2))
+    panel.sample_uv = panel.poles[:, :, :2].reshape(-1, 2)/3.
+    triangles = []
+    for i, j in np.ndindex(3, 3):
+        if (i, j) != (1, 1):
+            k = 4*i + j
+            triangles.extend([(k, k+4, k+1), (k+4, k+5, k+1)])
+    face = trim_panel(panel, np.array(triangles))
+    stats = hf.measure_face(face, views=[([0., 0., 1.], [1., 0., 0.])], grid=6)
+    assert stats["samples"] == 32
+    np.testing.assert_allclose(stats["area"], 8.)
+    assert stats["fieldRms"] < 1.e-12
+
+
+def test_constant_curvature_cylinder_still_depends_on_the_light_axis():
+    # Exact quarter-cylinder. Axial lights give angle=2*arc length + offset.
+    # Tilting those lights leaves straight stripes, but changes the spacing.
+    P = np.array([[[x, y, z] for z in (0., 1.)] for x, y in [(1., 0.), (1., 1.), (0., 1.)]])
+    weights = np.tile([1., np.sqrt(.5), 1.], (2, 1)).T
+    panel = Surface(P, 2, 1, weights=weights)
+    axial = hf.measure_panel(panel, views=[([1, 0, 0], [0, 0, 1])])
+    tilted = hf.measure_panel(panel, views=[([1, 0, 0], [0, 1, 1])])
+    assert axial["fieldRms"] < 1.e-12
+    assert tilted["directionRms"] < 1.e-12 and tilted["spacingRms"] > 0.1
+
+
+def test_panel_polish_retains_grid_and_respects_tighter_soft_band():
+    panel = _graph()
+    u = np.linspace(0, 1, 19)
+    source = panel(u, u)
+    results = []
+    for band in (.5, .05):
+        fitted, report = hf.polish_panel(panel, source, direction=[0, 0, 1], band=band, rounds=2)
+        np.testing.assert_array_equal(fitted.poles[:, :, :2], panel.poles[:, :, :2])
+        assert report["after"]["fieldRms"] < report["before"]["fieldRms"]
+        errors = np.linalg.norm(fitted(u, u)-source, axis=2)
+        np.testing.assert_allclose(errors.max(), report["after"]["max"])
+        assert (np.diff([row["score"] for row in report["trail"]]) < 0.).all()
+        results.append(errors.max())
+    assert results[1] < results[0]
+    np.testing.assert_array_equal(panel(u, u), source)
+    with np.testing.assert_raises_regex(ValueError, "band"):
+        hf.polish_panel(panel, source, band=0)
+    with np.testing.assert_raises_regex(ValueError, "strength"):
+        hf.polish_panel(panel, source, strength=np.nan)
+    with np.testing.assert_raises_regex(ValueError, "nonzero"):
+        hf.polish_panel(panel, source, views=[([1, 0, 0], [0, 0, 0])])
+
+
+def test_a_distant_flat_panel_needs_no_adjustment():
+    a, b = np.mgrid[:5, :5]
+    panel = Surface(25000. + np.stack((a, b, a*0.), axis=2))
+    uv = np.linspace(0., 1., 11)
+    fitted, report = hf.polish_panel(panel, panel(uv, uv))
+    assert report["before"]["fieldRms"] == 0. and not report["trail"]
+    np.testing.assert_array_equal(fitted.poles, panel.poles)
+
+
+def test_repeating_stations_and_changing_units_preserve_the_fit():
+    from scipy import sparse
+
+    panel = _graph()
+    uv = np.linspace(0., 1., 11)
+    source = panel(uv, uv)
+    direction = [0., 0., 1.]
+    a, summary = hf.polish_panel(panel, source, direction=direction, band=.1, rounds=2)
+    assert summary["after"]["max"] > .1    # the band is soft and active
+    larger = panel.with_poles(panel.poles*1000.)
+    b, _ = hf.polish_panel(larger, source*1000., direction=direction, band=100., rounds=2)
+    np.testing.assert_allclose(a.poles, b.poles/1000., atol=1.e-10)
+
+    axis, views = hf._panel_views(panel, None, direction)
+    field = hf._PanelField(panel, views)
+    M = panel.rows(uv[:, None], uv)
+    target = source.reshape(-1, 3)
+    P, _ = hf._solve(field, panel.poles.reshape(-1, 3), sparse.vstack([M, M]), np.vstack([target, target]),
+                     sparse.kron(axis[:, None], sparse.eye(field.n)), .1, 2, lambda _: True)
+    np.testing.assert_allclose(a.poles, P.reshape(a.poles.shape), atol=1.e-10)
+
+
+def test_cage_polish_retains_declared_mirror_and_measures_each_face():
+    P = np.array(list(np.ndindex(2, 2, 2))) * 5.
+    Q = [[0, 1, 3, 2], [6, 7, 5, 4], [0, 4, 5, 1], [3, 7, 6, 2], [0, 2, 6, 4], [1, 5, 7, 3]]
+    cage = subd.Cage(P.copy(), Q)
+    pair = np.arange(8) ^ 4
+    cage.mirrors = [dict(point=[2.5, 0., 0.], normal=[1., 0., 0.], index=pair)]
+    mesh = ff.limit_mesh(subd.Hierarchy(cage, 2))
+    views = [([.1, .2, 1.], [1., 0., 0.])]
+    before = hf.measure(cage, views=views, per_face=True)
+    assert len(before["faces"]) == len(Q)
+    np.testing.assert_allclose(before["energy"], sum(r["energy"] for r in before["faces"]))
+    fitted, report = hf.polish(cage, mesh, views=views, active_faces=[0], rounds=1)
+    np.testing.assert_allclose(report["before"]["energy"], before["faces"][0]["energy"])
+    assert report["after"]["energy"] < report["before"]["energy"] and not report["folds"]
+    np.testing.assert_array_equal(cage.V, P)
+    np.testing.assert_allclose(fitted.V[pair], fitted.V*[-1, 1, 1] + [5, 0, 0], atol=1.e-12)
+
+    fine = subd.Hierarchy(cage, 2).fine
+    H = subd.Hierarchy(fine, 2)
+    footprint = hf._cage_field(H, views, [0])
+    inactive = np.ones(fine.n, bool)
+    inactive[footprint.cols[(footprint.W != 0).any(axis=1)]] = False
+    edited, stats = hf.polish(fine, mesh, views=views, active_faces=[0], strength=.5, rounds=1)
+    assert stats["affectedSamples"] < stats["samples"]
+    assert inactive.any() and stats["trail"]
+    np.testing.assert_array_equal(edited.V[inactive], fine.V[inactive])
+
+    # Two-point Gauss on both axes quadruples the number of field stations.
+    balanced, r = hf.polish(cage, mesh, order=2, balance=True, rounds=1, views=views)
+    assert r["balance"] and r["trail"] and r["order"] == 2
+    assert r["energySamples"] == hf._cage_field(subd.Hierarchy(cage, 2), views).n_pts*4
+    end = hf.measure(balanced, order=2, views=views)
+    for k in ("directionRms", "spacingRms", "fieldRms"):
+        np.testing.assert_allclose(r["after"][k], end[k])
+    terms = ["spacingRms", "directionRms"]
+    ratio = sum((end[k]/r["before"][k])**2 for k in terms)/2
+    np.testing.assert_allclose(r["trail"][-1]["energy"], end["area"]*r["before"]["fieldRms"]**2*ratio)
+    with np.testing.assert_raises_regex(ValueError, "quadrature"):
+        hf.measure(cage, order=0)
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            test()
+            print("ok", name)

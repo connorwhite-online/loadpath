@@ -1,0 +1,93 @@
+"""Exact primitives and their joins to an unchanged spline rim."""
+from pathlib import Path
+import sys
+import tempfile
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loadpath import classa, snapblend, step, stepedit, surfacing as S
+
+
+def _crown():
+    x, y = np.meshgrid(np.linspace(-1., 1., 4), np.linspace(-2., 2., 4), indexing="ij")
+    z = np.full_like(x, 5.)
+    z[1:3, 1:3] += .1
+    return S.Surface(np.stack((x, y, z), axis=-1))
+
+
+def test_exact_centre_and_unchanged_outer_jets():
+    original = _crown()
+    plane = snapblend.plane_target(original, (0, 0, 5), (0, 0, 2))
+    u, v = (.2, .65), (.15, .83)
+    new, patches, bound = snapblend.reblend(original, plane, u=u, v=v, tolerance=.1)
+    t = np.linspace(0, 1, 31)
+    np.testing.assert_allclose(patches[1][1](t, t)[..., 2], 5., atol=1e-11)
+    assert np.linalg.norm(new(t, t)-original(t, t), axis=2).max() <= bound <= .1
+    for a, b in (([0., 1.], t), (t, [0., 1.])):
+        for i, j in ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)):
+            np.testing.assert_allclose(new.derivative(a, b, i, j), original.derivative(a, b, i, j), atol=1e-10)
+    edges, _ = classa.edge_metrics(S.sew(sum(patches, [])))
+    assert len(edges) == 12 and max(e["G2"] for e in edges) < 1e-9
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(original, plane, u=u, v=v, tolerance=1e-5)
+    with np.testing.assert_raises_regex(ValueError, "increasing"):
+        snapblend.reblend(original, plane, u=u[::-1], v=v, tolerance=.1)
+
+
+def test_rational_cylinder_and_polynomial_source():
+    arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    old = S.Surface(net, 2, 1).insert_knots(v=[.4])
+    new, patches, bound = snapblend.reblend(old, target, u=(.25, .75), v=(.1, .85), tolerance=.5)
+    t = np.linspace(0., 1., 47)
+    cylinder = patches[1][1](t, t)
+    np.testing.assert_allclose(np.linalg.norm(cylinder[..., :2], axis=2), 10., atol=1e-10)
+    assert 0 < np.linalg.norm(new(t, t)-old(t, t), axis=2).max() <= bound
+
+
+def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
+    arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    shifted = target.with_poles(net[..., [2, 0, 1]] + [-1., 2., 3.])
+    placed = snapblend.place_target(target, shifted, u=(.25, .75), v=(.2, .7))
+    np.testing.assert_allclose(placed.poles, net, atol=1e-10)
+    np.testing.assert_allclose(placed.weights, target.weights)
+
+
+def test_projecting_a_complete_deck_retains_one_closed_step_solid():
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom import Geom_Plane
+
+    corners = np.array([[-1, -2], [1, -2], [1, 2], [-1, 2]], float)
+    wall = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        rows = [[[*xy, z] for xy in (a*r, b*r)] for r, z in ((2, 0), (2, 5), (1.5, 5), (1, 5))]
+        wall.append(S.Surface(rows, 3, 1))
+    base = np.column_stack((2*corners, np.zeros(4)))[[0, 1, 3, 2]].reshape(2, 2, 3)
+    body = S.sew_solid([_crown(), S.Surface(base, 1, 1), *wall])
+    with np.testing.assert_raises(ValueError):
+        snapblend.snap_deck(body, (0, 0, 1), tolerance=.01)
+    new, stats = snapblend.snap_deck(body, (0, 0, 1), tolerance=.2)
+    assert len(stats["deck"]) == 1 and len(stats["neighbours"]) == 4
+    with tempfile.TemporaryDirectory() as root:
+        out = str(Path(root)/"deck.step")
+        step.write_step(new, out, verify=True, decimals=None)
+        model = stepedit.Model.read(out)
+    assert model.solids == 1 and not model.open and step.shape_valid(model.shape)
+    plane, = [i for i, f in enumerate(model.faces) if isinstance(BRep_Tool.Surface_s(f), Geom_Plane)]
+    edges = [e for e in classa.edge_metrics(model.shape)[0] if plane in e["faces"]]
+    assert len(edges) == 4
+    for metric in ("G0", "G1", "G2"):
+        assert max(e[metric] for e in edges) < 1e-8
+
+
+if __name__ == "__main__":
+    test_exact_centre_and_unchanged_outer_jets()
+    test_rational_cylinder_and_polynomial_source()
+    test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
+    test_projecting_a_complete_deck_retains_one_closed_step_solid()
+    print("snap reblend tests passed")

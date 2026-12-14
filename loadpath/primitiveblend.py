@@ -1,4 +1,4 @@
-"""Rejoin one open, smooth neighbour after snapping an adjoining face.
+"""Rejoin an open neighbour or project shared support on a closed cage.
 
 Checked on adjacent patches of the generated remote's top and a curved
 quintic. The actual sharp perimeter of the remote is not a smooth join.
@@ -94,3 +94,68 @@ def reblend(snapped, neighbour, edge="u1", other_edge="u0", *, tolerance=.5):
     join = _verify(snapped, edge, result, other_edge)
     result.fit = dict(edge=other_edge, held=opposite, movementBound=bound, join=join)
     return result
+
+
+def plane_support(cage, seed, tolerance):
+    """Project near-plane controls of a fitted cage onto a measured plane.
+
+    `seed` selects a planar region of the control cage by vertex indices.
+    Include its connected in-band neighbours, leaving all other controls
+    untouched. Catmull-Clark masks are affine, so a patch supported entirely
+    by projected controls is planar. Mixed masks blend back into the body.
+    Keep marked creases fixed. Return (cage, plane) or None for a rejected
+    proposal. Tested on a closed remote and a box with a raised top.
+    The displacement bound applies to cage controls, hence to their convex
+    combinations. Recheck extraordinary caps and the exported surface.
+    """
+    from . import families, subd
+
+    if not np.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("expected a positive finite tolerance")
+    mask = np.zeros(len(cage.V), bool)
+    mask[seed] = True
+    points = cage.V[mask]
+    if points.ndim != 2 or len(points) < 3 or np.linalg.matrix_rank(points - points.mean(0)) < 2:
+        raise ValueError("expected a noncollinear region")
+    plane = families.fit_plane(points)
+    projected = plane.closest(cage.V)
+    within = np.linalg.norm(projected - cage.V, axis=1) <= tolerance
+    within[cage.sharp.ravel()] = False
+    if not within[mask].all():
+        return None
+    edges = cage.E[~cage.crease]
+    while True:
+        old = mask.sum()
+        reached = edges[mask[edges].any(axis=1)].ravel()
+        mask[reached] = within[reached]
+        if mask.sum() == old:
+            break
+    # Seeding on the upper envelope biases the plane outwards. Refit
+    # symmetrically on the connected support, subject to the same bound.
+    plane = families.fit_plane(cage.V[mask])
+    projected = plane.closest(cage.V)
+    if not np.all(np.linalg.norm(projected[mask] - cage.V[mask], axis=1) <= tolerance):
+        return None
+    vertices = cage.V.copy()
+    vertices[mask] = projected[mask]
+
+    # A nearby return surface can be in band too. Reject a collapsed
+    # or inverted corner anywhere in the edited control quads.
+    edited = cage.Q[mask[cage.Q].any(axis=1)]
+
+    def normals(V):
+        q = V[edited]
+        return np.cross(np.roll(q, -1, axis=1) - q, np.roll(q, 1, axis=1) - q)
+
+    after = normals(vertices)
+    # A tilted plane can preserve every local corner dot product while
+    # projecting both sides of a thin solid onto each other. Fully
+    # projected quads must also agree on the side of the plane they face.
+    # Use the oriented area of the whole control quad for this test.
+    # A concave cage can have opposing corners even before the edit.
+    facing = after[mask[edited].all(axis=1)].mean(axis=1) @ plane.p["n"]
+    if not facing.size or not (np.all(facing > 0) or np.all(facing < 0)):
+        return None
+    if not np.all(np.sum(normals(cage.V) * after, axis=-1) > 0):
+        return None
+    return subd.Cage(vertices, cage.Q, sharp=cage.sharp), plane

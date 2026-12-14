@@ -70,7 +70,7 @@ def six_faces(path, *, network=False, guard=False):
 def timed(points, band, methods, repeats, probes):
     """Alternate the order of warm fits. Exclude STEP I/O and grading."""
     from loadpath.highlight import fit
-    from loadpath.reflection import Field
+    from loadpath.stripefield import Field
 
     times = {key: [] for key in methods}
     surfaces = {}
@@ -100,7 +100,7 @@ def readback(path):
 
 
 def measure(s, path, grid, band):
-    from loadpath.reflection import metrics
+    from loadpath.stripefield import metrics
 
     with stepedit._quiet():
         surfacing.write_step(s, path, full_precision=True)

@@ -1175,6 +1175,38 @@ each, one BLAS thread on a shared CPU) was 170 ms for curvature alone and
 Geometry and image derived from the Porsche 911 Carrera 4S by Karol Miklas
 via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
+### Inspecting rotated lights on STEP
+
+Use `highlight.fit(points, axis, energy="highlight4")` to add the two
+diagonal stripe families to the two screen axes. Each family uses its
+own frequency. Their combined weight at the initial fit stays fixed.
+On a rectangular scan both fit modes factor the two spline bases
+separately. They share the height graph form of fairfit's curvature
+residual with the trimmed-panel fitter.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --inspect lights --output lights/nets.npz
+```
+
+This writes the 24 STEP models, a matched zebra sheet and scores. The
+independent check uses finite differences of reflected ray angles on a
+129 × 129 grid after STEP readback. It resolves direction and relative frequency
+change over one panel diagonal, using a 5° pitch and a one-stripe floor.
+The table shows pooled RMS over the six windows for three pairs of
+perpendicular lights. The 22.5° pair is between the fixed light banks.
+
+| Fit | 0° | 45° | 22.5° | Source RMS mm | Peak mm | Outside 0.5 mm |
+|---|---:|---:|---:|---:|---:|---:|
+| Fairfit variation | 6.203 | 4.704 | 5.255 | 0.1405 | 0.648 | 12 / 6144 |
+| Two lights | 5.113 | 4.836 | 5.226 | 0.1410 | 0.695 | 17 / 6144 |
+| Four lights | 5.396 | 4.585 | 5.164 | 0.1407 | 0.660 | 12 / 6144 |
+| All angles | 5.774 | 4.546 | 5.049 | 0.1409 | 0.649 | 12 / 6144 |
+
+Four lights helped at rotated angles in aggregate. The diagonal score
+still rose by 0.65% and 1.41% on the two doors relative to fairfit.
+All 24 single faces graded A+ at grid 65. Choose the fit after checking
+the viewing conditions and the actual source miss.
+
 ## Primitive replacement and G2 repair
 
 `primitivefit.snap_panel(surface, tolerance=.5)` tries planes, circular
@@ -1202,6 +1234,25 @@ export. In a separate split-top test, snapping half the top opened
 a 0.0686 mm internal gap. Repair moved the neighbour by at most 0.0723 mm
 by its control hull. The reopened STEP join measured below 1e-10 mm,
 1e-9 degrees and 1e-10 per mm in G0, G1 and G2. The split top graded A.
+
+### Shared controls on a closed remote
+
+`primitiveblend.plane_support(cage, seed, tolerance)` proposes a plane
+from a region of fitted controls, grows its support through adjacent
+in-band controls and refits using that support. It holds marked crease
+vertices fixed. The displacement bound covers subdivision controls and
+their convex combinations. Check the final STEP independently, especially
+extraordinary caps and transitions involving mixed support.
+
+`python bench/remote_snap.py out` compares the generated seed-0 remote
+at 1 mm pitch before and after a 0.5 mm edit, using the same fitted cage
+and G2 builder. The central false crown fell from 0.00895 mm to numerical
+zero. Control nets of 13 of 46 patches lay on the shared plane, with
+maximum control movement 0.2832 mm. Both exports had one closed solid,
+116 joins and grade A. After the edit the largest G2 jump was below
+9e-9/mm. Central top RMS to the synthetic form fell from 0.0202 to
+0.0183 mm. Whole-body RMS rose from 0.1365 to 0.1378 mm. The intended
+sharp outer rim still comes out rounded. This edit is opt-in.
 
 ## Trimmed paint faces and bounded edits
 

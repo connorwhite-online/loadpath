@@ -400,27 +400,32 @@ class _Exact:
             w = np.einsum("gi,gj->gij", _cubic(uu, du), _cubic(vv, dv)).reshape(g, 16)
             Bf = sp.csr_matrix((np.tile(w, (k, 1)).ravel(), (rows, cols)), shape=(k * g, H.fine.n))
             B.append((Bf @ H.Pm).tocoo())
+        self._compile_stencils(B)
+        self.w = np.full(k * g, 1.0 / g)
+        controls = H.cage.V
+        self.highlight_size = 2 * np.linalg.norm(controls - controls.mean(0), axis=1).max()
+
+    def _compile_stencils(self, B):
+        """Pack the nine COO derivative operators for the local chain rule."""
+        sp = _sp()
         # every point's control points once (a regular face away from a star point has sixteen) and its
         # nine derivative stencils on them, dense: a point's rows of the Jacobian are one small product
         U = sp.csr_matrix((np.ones(sum(len(b.data) for b in B)), (np.concatenate([b.row for b in B]),
                                                                  np.concatenate([b.col for b in B]))),
-                          shape=(k * g, self.n))
+                          shape=(self.n_pts, self.n))
         U.sum_duplicates()
         U.sort_indices()
         count = np.diff(U.indptr)
-        m = int(count.max()) if k else 0
+        m = int(count.max()) if self.n_pts else 0
         slot = np.arange(U.nnz) - np.repeat(U.indptr[:-1], count)
-        row = np.repeat(np.arange(k * g), count)
-        self.cols = np.zeros((k * g, m), np.int64)
+        row = np.repeat(np.arange(self.n_pts), count)
+        self.cols = np.zeros((self.n_pts, m), np.int64)
         self.cols[row, slot] = U.indices
         key = row * self.n + U.indices
-        self.W = np.zeros((k * g, len(_DERIVS), m))
+        self.W = np.zeros((self.n_pts, len(_DERIVS), m))
         for d, b in enumerate(B):
             at = np.searchsorted(key, b.row.astype(np.int64) * self.n + b.col)
             np.add.at(self.W[:, d, :], (row[at], slot[at]), b.data)
-        self.w = np.full(k * g, 1.0 / g)
-        controls = H.cage.V
-        self.highlight_size = 2 * np.linalg.norm(controls - controls.mean(0), axis=1).max()
 
     def derivs(self, C):
         return np.einsum("pdj,pjx->pdx", self.W, C[self.cols])          # (p, 9, 3)
@@ -562,6 +567,36 @@ class _Exact:
         n = np.cross(D[:, 0], D[:, 1]) / da[:, None]
         h = (dot(n, D[:, 2]) * G - 2.0 * dot(n, D[:, 3]) * F + dot(n, D[:, 4]) * E) / (2.0 * da ** 2)
         return va, vh, w, area, h
+
+
+def graph_variation(jet, weights=1.):
+    """variation_residual specialized to (x,y,z(x,y)).
+
+    The normal has length factor sqrt(G), G = 1 + |grad z|². The second
+    form is z_ij/sqrt(G) and each connection coefficient Gamma^k_ij is
+    z_k z_ij/G. Contract the three symmetric correction terms once.
+    Checked against fairfit's full tensor, including its first variation.
+    """
+    x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
+    E = 1 + x*x
+    G = E + y*y
+    u = (x*xx + y*xy) / G
+    v = (x*xy + y*yy) / G
+    t0 = xxx - 3*u*xx
+    t1 = xxy - 2*u*xy - v*xx
+    t2 = xyy - 2*v*xy - u*yy
+    t3 = yyy - 3*v*yy
+    # Same orthonormal frame (a,0), (b,c) as _Exact.tensor. Include
+    # the square root of the area weight in the normal factor.
+    a = 1 / np.sqrt(E)
+    b = -x*y / np.sqrt(E*G)
+    c = np.sqrt(E/G)
+    p = b*t0 + c*t1
+    q = b*t1 + c*t2
+    r = b*t2 + c*t3
+    m = b*p + c*q
+    return np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m,
+                            b*m + c*(b*q + c*r))) * np.sqrt(weights / np.sqrt(G))[:, None]
 
 
 def variation_residual(D, energy="variation", weights=1., *, highlights=None):
@@ -1353,7 +1388,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 The last minimises the variation of reflection stripe
                 direction and log spacing in local normal views. To target
                 a soft 0.5 mm data residual use sigma=.5, rule="morozov".
-    highlights  optional reflection.Field for "variation" or "mcv".
+    highlights  optional stripefield.Field for "variation" or "mcv".
                 Adds the rate of change of angular reflection direction
                 and spacing in a fixed orthographic view.
     rule        "cv" | "risk" | "discrepancy" | "morozov" (module
@@ -1389,9 +1424,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     if energy not in ENERGIES or rule not in RULES + (None,):
         raise ValueError(f"energy in {ENERGIES}, rule in {RULES}")
     if highlights is not None:
-        from .reflection import Field
+        from .stripefield import Field
         if not isinstance(highlights, Field) or energy not in ("variation", "mcv"):
-            raise ValueError("highlights requires a reflection.Field and variation or mcv energy")
+            raise ValueError("highlights requires a stripefield.Field and variation or mcv energy")
     sp = _sp()
     rng = np.random.default_rng(seed)
     H = subd.Hierarchy(cage, level)
