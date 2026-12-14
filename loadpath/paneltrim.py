@@ -670,47 +670,127 @@ def _fit_cut(panel, poles, *, rms_tolerance, max_deviation, peak_method, min_are
 
 
 def _disjoint_fits(sheets, fits, rejected, min_area, trim_spurs, fit_cut):
-    """Choose between whole fits and verified alternatives clear of all contacts.
+    """Offer cuts clear of one neighbouring sheet or all of them.
 
-    A crease or a single shared vertex can separate smooth components.
-    Compare actual retained areas on their common welded mesh, including
-    any area lost while enforcing the normal limit. Each alternative is
-    a subset of its original, so the two cannot be selected together.
+    At a chain of contacts the middle sheet may have enough area to
+    relinquish either corner but not both. Compare the retained areas
+    on the welded mesh after all fits and normal cuts.
     """
     if len(fits) < 2:
         return fits
     mesh, source, _ = sheets
     groups = [np.searchsorted(source, p.face_attributes["source"]) for p, _, _ in fits]
-    owners = np.zeros(len(mesh.vertices), int)
-    for ids in groups:
-        owners[np.unique(mesh.faces[ids])] += 1
-    if owners.max() == 1:
+    vertices = [np.unique(mesh.faces[ids]) for ids in groups]
+    counts = np.bincount(np.concatenate(vertices))
+    if counts.max() == 1:
         return fits
+    contacts = [v[counts[v] > 1] for v in vertices]
+    owners = {}
+    for i, shared in enumerate(contacts):
+        for v in shared:
+            owners.setdefault(v, []).append(i)
 
     candidates, indices = [], []
-    for fit, ids in zip(fits, groups):
+    for fit, ids, shared in zip(fits, groups, contacts):
         candidates.append(fit)
         indices.append(ids)
-        keep = (owners[mesh.faces[ids]] == 1).all(axis=1)
-        if keep.all():
+        if not len(shared):
             continue
         panel, surface, _ = fit
-        try:
-            cut = _cut_sheet(panel, keep, min_area, trim_spurs, "vertex exclusion")
-            alternative = fit_cut(cut, _refit_poles(surface))
-        except ValueError as exc:
-            rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
-            continue
-        candidates.append(alternative)
-        indices.append(np.searchsorted(source, alternative[0].face_attributes["source"]))
+        faces = mesh.faces[ids]
+        marked = counts[faces] > 1
+        rows = np.nonzero(marked)[0]
+        # A single vertex gives just one cut however many sheets meet
+        # there. Different contacts can also remove the same triangles.
+        cuts = {frozenset(rows): None}
+        if len(shared) > 1:
+            by_owner = {}
+            for row, v in zip(rows, faces[marked]):
+                for j in owners[v]:
+                    by_owner.setdefault(j, set()).add(row)
+            for group in by_owner.values():
+                cuts[frozenset(group)] = None
+        seen = set()
+        for removed in cuts:
+            keep = np.ones(len(ids), bool)
+            keep[list(removed)] = False
+            try:
+                cut = _cut_sheet(panel, keep, min_area, trim_spurs, "vertex exclusion")
+                # Different masks can leave the same largest component.
+                if len(cuts) > 1:
+                    key = cut.face_attributes["source"].tobytes()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                alternative = fit_cut(cut, _refit_poles(surface))
+            except ValueError as exc:
+                rejected.append(dict(area=float(panel.area), centre=panel.centroid.tolist(), reason=str(exc)))
+                continue
+            candidates.append(alternative)
+            indices.append(np.searchsorted(source, alternative[0].face_attributes["source"]))
     selected = _selection(mesh, indices)(np.ones(len(indices), bool))
     return [candidates[i] for i in selected]
+
+
+def _remember_fit(fit_cut, pool, level, panel, poles):
+    fit = fit_cut(panel, poles)
+    pool.setdefault(fit[0].face_attributes["source"].tobytes(), (fit, level))
+    return fit
+
+
+def _reselect_fits(mesh, fits, pool, min_area, refine, max_normal_deg):
+    """Reconsider verified cuts after the last detail pass.
+
+    A view can lose to a larger proposal whose normal cut then leaves
+    less area. Replacing it immediately can crowd out later details.
+    Compare complete sets on the original welded mesh, keeping the
+    staged result on ties. A replacement must also preserve or improve
+    grid-72 curvature variation on every trim it displaces.
+    """
+    from functools import cache
+    from math import fsum
+    from . import classa
+    from .exterior import _weld
+
+    for panel, _, _ in fits:
+        pool.pop(panel.face_attributes["source"].tobytes(), None)
+    if not pool:
+        return fits
+    candidates = list(fits)
+    for fit, level in pool.values():
+        if level != min_area:
+            fit[0].metadata["detail_area"] = level
+        candidates.append(_refine_region(*fit, max_normal_deg) if refine else fit)
+
+    # Score on the final supports. Ownership uses original mesh indices,
+    # even for texture copies and faces excluded by earlier detail passes.
+    welded = _weld(mesh.copy())
+    groups = [p.face_attributes["source"] for p, _, _ in candidates]
+    owner = np.full(len(welded.vertices), -1, int)
+    for i in range(len(fits)):
+        owner[welded.faces[groups[i]]] = i
+
+    @cache
+    def energy(i):
+        return classa.face_metrics(candidates[i][2], grid=72)[0]["cvEnergy"]
+
+    active = np.ones(len(groups), bool)
+    for i in range(len(fits), len(groups)):
+        neighbours = np.unique(owner[welded.faces[groups[i]]])
+        active[i] = all(energy(i) <= energy(j) for j in neighbours if j >= 0)
+    if not active[len(fits):].any():
+        return fits
+    selected = _selection(welded, groups)(active)
+    best = [candidates[i] for i in selected]
+    if fsum(p.area for p, _, _ in best) > fsum(p.area for p, _, _ in fits):
+        return best
+    return fits
 
 
 def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spurs=True,
                       angles=(10, 15, 20, 25, 30), max_deviation=None, peak_method="backoff", fill=False,
                       detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None,
-                      nested_comb=False, disjoint_vertices=False):
+                      nested_comb=False, disjoint_vertices=False, reselect=False):
     """Fit disjoint open quintic faces, including local regions of folded panels.
 
     Return a list of (triangle mesh, Surface, trimmed face) and rejection
@@ -720,9 +800,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     in degrees. Try a single quintic span first there, adding spans up to the
     same 10 × 10 pole budget. Select disjoint vertices within each smooth
     component. With disjoint_vertices=True, enforce this across components
-    of the input mesh too. For each touching fit, try refitting its largest
-    remaining piece without triangles incident to any shared vertex. Choose
-    the maximum-area compatible set of whole fits and successful refits.
+    of the input mesh too. Try refitting the largest piece left after
+    excluding triangles incident to vertices shared with each touching
+    neighbour separately or all of them together. Choose the maximum-area
+    compatible set of whole fits and successful refits.
     Each mesh's face_attributes["source"] holds the input triangle
     indices, including when the input had texture seams or degenerate faces.
     Grades apply to individual faces only. An optional max_deviation
@@ -744,14 +825,20 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     Give decreasing positive detail_areas to fit smaller features after
     the main sheets. Each pass excludes all triangles touching a vertex
     used by earlier passes, even across texture seams. This leaves a
-    strip of original mesh between passes. Existing fits keep their
-    indices, control nets and trims. Each added patch records its
-    area threshold in metadata["detail_area"].
+    strip of original mesh between passes. Each added patch records
+    its area threshold in metadata["detail_area"]. Existing fits keep
+    their indices, control nets and trims by default. With reselect=True
+    and disjoint_vertices=True, reconsider all successful fits after the
+    last pass. Alternatives may replace earlier fits and change their
+    indices to retain more area only if their grid-72 curvature variation
+    energy does not exceed that of any fit they displace.
     """
     from functools import partial
     from .surfacing import _check_peak
 
     _check_peak(max_deviation)
+    if reselect and not disjoint_vertices:
+        raise ValueError("reselect requires disjoint_vertices")
     if max_normal_deg is not None and not 0 < max_normal_deg < 90:
         raise ValueError("max_normal_deg must be between 0 and 90 degrees")
     if peak_method not in ("backoff", "project"):
@@ -768,6 +855,7 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
         raise ValueError("detail_areas must decrease from min_area and stay finite and positive")
     used = None
     result, rejected = [], []
+    pool = {}
     for level in levels:
         sheets = _sheets(mesh, level, crease_deg, used)
         if sheets is None:
@@ -777,6 +865,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
                           peak_method=peak_method, min_area=level, trim_spurs=trim_spurs,
                           max_normal_deg=max_normal_deg, triangle_precision=triangle_precision,
                           nested_comb=nested_comb)
+        if reselect:
+            fit_cut = partial(_remember_fit, fit_cut, pool, level)
         chosen, failed = _fit_regions(parts, level, trim_spurs, angles, fit_cut)
         if disjoint_vertices:
             chosen = _disjoint_fits(sheets, chosen, failed, level, trim_spurs, fit_cut)
@@ -794,6 +884,8 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
                 used[panel.face_attributes["source"]] = True
         result.extend(chosen)
         rejected.extend(failed)
+    if reselect:
+        result = _reselect_fits(mesh, result, pool, min_area, refine, max_normal_deg)
     return result, rejected
 
 

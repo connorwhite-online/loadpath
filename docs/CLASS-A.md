@@ -718,13 +718,28 @@ in `face_attributes["source"]`. The benchmark saves these in
 Use `--wraps --disjoint-vertices` (Python `disjoint_vertices=True`) when
 separate smooth components of one input mesh must also have distinct
 source vertices. By default they may meet at a point or a sharp edge.
-For each touching fit the search tries a second fit on the largest
-connected piece left after excluding triangles incident to shared
-welded vertices. The same error and curvature checks apply. At each
-area level the selector maximises retained area among the original
-fits and successful alternatives. Earlier levels keep their vertices.
+For each touching fit the search removes the triangles incident to
+vertices shared with one neighbour at a time and with all neighbours
+together. It refits the largest connected piece of each distinct cut
+under the same error and curvature checks. This lets a sheet between
+two others give up one corner while retaining the other. At each area
+level the selector maximises retained area among the original fits
+and successful alternatives. Earlier levels keep their vertices.
 This checks source ownership only. It gives no clearance or continuity
 guarantee between the fitted surfaces.
+
+Add `--reselect` (Python `reselect=True`) to `--disjoint-vertices` to
+compare successful fits across all area levels after the final pass.
+A view can lose to a larger proposal that later shrinks to satisfy the
+normal limit. Reselection scores the actual retained triangles and
+checks vertex conflicts on the original welded mesh. Each alternative
+must have grid-72 `cvEnergy` no higher than any staged trim whose
+vertices it would take. This is each face's own dimensionless energy
+over its own trim. The outlines and principal frames can differ.
+The search keeps the staged choice on equal area. It stores alternative
+fits in memory and solves one more area selection when alternatives
+qualify. This can replace earlier patches and change their indices.
+The staged search still determines which views get tried.
 
 Add `--fill` to `--wraps` (Python `fill=True`) to fit whole sheets left
 between the selected patches. Exclude every triangle touching an occupied
@@ -928,6 +943,19 @@ The refit's peak bound fell from 1.051 to 1.037 mm, while its centre
 RMS rose from 0.277 to 0.282 mm and its
 grid-72 curvature variation energy rose 16.8%. All faces passed A+
 individually after STEP readback, covering 88.68% of the paint and glass.
+
+With the same limits, adding `--reselect` changed two of those 163
+trims and retained an extra 122.8 mm² across 100,107 triangles. On STEP
+readback their grid-72 curvature variation energies fell by 9.9% and
+21.5%. One trim's centre normal RMS rose from 2.884° to 2.997°.
+The largest numerical triangle bound remained 1.999948 mm. All faces
+passed A+ individually. An area-only trial also replaced a third trim
+on which the stripes bunched and `cvEnergy` rose from 0.46 to 6,346.
+The energy check kept the original trim there.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --detail-areas 25000 10000 4000 --max-normal-deg 10 --nested-comb --disjoint-vertices --reselect --repeats 1
+```
 
 ## Porsche panel comparison
 
