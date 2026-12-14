@@ -10,6 +10,8 @@ and JSON include all four fits. Render curvature vs angular after STEP.
 
 Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
+With --guard --refine N, also fit N constrained angular refinement
+rounds and render the angular pair before and after refinement.
 
 OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out
 """
@@ -77,9 +79,11 @@ def timed(points, band, methods, repeats, probes):
     for i in range(repeats + 1):
         for key in methods if i % 2 == 0 else reversed(methods):
             wall, cpu = perf_counter(), process_time()
-            options = methods[key]
-            field = Field(**options) if key == "angular" else None
-            surfaces[key] = fit(points, axis=2, band=band, energy=key, highlights=field,
+            options = methods[key].copy()
+            energy = options.pop("energy", key)
+            refine = options.pop("refine", 0)
+            field = Field(**options) if energy == "angular" else None
+            surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
                                 peak_samples=probes)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
@@ -135,7 +139,7 @@ def pattern(s, width, height, angle):
     return 90 * phase.reshape(width, height).T[::-1]  # 360° / 4°
 
 
-def sheet(rows, path, band, angle, guard):
+def sheet(rows, path, band, angle, guard, refine=0):
     """Matched scale within each row. Rotate tall panels together after rendering."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -154,8 +158,8 @@ def sheet(rows, path, band, angle, guard):
     limit = "probe limit" if guard else "soft band"
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
-    label(846, 222, "Fairfit curvature energy", 33, bold=True, anchor="mt")
-    label(1640, 222, "With angular energy", 33, accent, True, "mt")
+    label(846, 222, "Guarded angular" if refine else "Fairfit curvature energy", 33, bold=True, anchor="mt")
+    label(1640, 222, "Refined angular" if refine else "With angular energy", 33, accent, True, "mt")
     y = 300
     for index, (name, extent, pair) in enumerate(rows, 1):
         w, h = np.rint(750 * extent / extent.max()).astype(int)
@@ -185,11 +189,17 @@ def sheet(rows, path, band, angle, guard):
     image.crop((0, 0, image.width, y + 140)).save(path)
 
 
-def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None):
+def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     rows, panels = [], {}
     methods = {"fairfit": {}, "angular": dict(strength=strength, angles=[35., 125.]), "highlight": {}, "isotropic": {}}
+    render = ("fairfit", "angular")
+    if refine:
+        if probes is None:
+            raise ValueError("refinement needs mesh probes")
+        methods["refined"] = dict(methods["angular"], energy="angular", refine=refine)
+        render = ("angular", "refined")
     for name, grid in grids.items():
         pair, panels[name] = [], {}
         for key, s, stats in timed(grid[::2, ::2], band, methods, repeats, None if probes is None else probes[name]):
@@ -203,7 +213,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None):
                                probeAboveBand=int((delta > band).sum()))
             stats.update(quality)
             panels[name][key] = stats
-            if key in ("fairfit", "angular"):
+            if key in render:
                 pair.append((back, stats))
             print(name, key, json.dumps(stats, allow_nan=False), flush=True)
         rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), pair))
@@ -211,7 +221,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None):
                    testCentresPerFace=1024, methods=methods, panels=panels)
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     for angle in (35, 80):
-        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None)
+        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None, refine)
     return results
 
 
@@ -223,8 +233,11 @@ if __name__ == "__main__":
     parser.add_argument("--strength", type=float, default=1.)
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
+    parser.add_argument("--refine", type=int, default=0, help="additional constrained angular rounds with --guard")
     args = parser.parse_args()
+    if args.refine < 0 or (args.refine and not args.guard):
+        parser.error("--refine needs a nonnegative count and --guard when positive")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     grids, probes = six_faces(args.glb, guard=True) if args.guard else (six_faces(args.glb), None)
-    benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats, probes=probes)
+    benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats, probes=probes, refine=args.refine)

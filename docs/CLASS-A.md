@@ -1487,6 +1487,31 @@ and both joins meet G2. All three cases reopen at A+. The original
 sharp rim lies outside these edits. Both complete door windows and the
 network roof window exceed the same 0.5 mm movement budget.
 
+## Refining the guarded angular fit
+
+`OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`
+adds a fifth fit and pairs the guarded angular zebras before and after
+refinement. In `highlight.fit`, positive `refine` requests further local
+solves with the projected training RMS as a ceiling. Each trial projects
+against the grid and probes. Backtracking accepts a step only when the
+nonlinear combined energy falls. The default remains zero.
+
+All three fits below graded A+ on all six reopened faces at both grids.
+None exceeded 0.5 mm at the 43,630 probes or 6,144 withheld centres.
+Field columns are equal-face RMS in µrad/mm². Time is the median across
+six per-face warm wall medians on the same shared host, excluding STEP
+and grading.
+
+| Guarded fit | Centre RMS mm | Peak mm | Field 35° and 125° | Field 80° | ms/face |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | 0.14211 | 0.46549 | 8.1325 | 9.9036 | 41 |
+| Angular | 0.14272 | 0.46993 | 8.0080 | 9.9230 | 103 |
+| Angular, one refinement | 0.14284 | 0.47626 | 8.0029 | 9.9245 | 139 |
+
+The small fitted-angle gain cost 35% more time than guarded angular.
+The unseen light and windshield peak both worsened slightly. Guarded
+fairfit remains the preferred fit for these independent windows.
+
 ## Cost of dense height scans
 
 `highlight.fit` applies the two thin QR factors separately for the
@@ -1512,3 +1537,41 @@ and columns and score on odd rows and columns. With 12 × 12 poles,
 from 89.6 to 16.5 MiB. A dense scan projection alone would occupy
 257² × 144 doubles. The soft band allowed the same 352 misses above
 0.5 mm among 65,536 withheld points, with a 0.674 mm maximum.
+
+## Reducing peak error on the six trimmed faces
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.highlightfit porsche.glb out --balanced --cubic --repeats 3
+```
+
+Use `highlightfit.fit_panel(points, triangles, band=.5, loss="cubic")`
+to penalize large departures from the source. For distance d and band b
+the loss is d² through b and (2d³/b + b²)/3 beyond b. Reweight each
+Gauss–Newton step by max(1, d/b) while targeting the original unweighted
+vertex RMS. This remains a soft penalty. If the first direction cannot
+reduce the fairness objective, try an ordinary quadratic step. For
+`energy="balanced"` the chosen loss sets the reference curvature fit,
+then the angular pass preserves its RMS and peak vertex limits.
+
+The angular fit now differentiates the mirror phase analytically on the
+local quintic supports. Tests compare all nine derivative columns with
+complex steps. The table uses the same four held-out lights as the
+trimmed-face study. Times are median CPU seconds across three warm runs
+for all six faces, excluding STEP. All 42 reopened faces graded A+.
+
+| Fit | Direction rad/m | Log spacing /m | Centre RMS mm | Peak centre mm | Peak vertex mm | CPU s |
+|---|---:|---:|---:|---:|---:|---:|
+| Scattered jerk | 2.448 | 4.083 | 0.455 | 1.956 | 2.542 | 0.022 |
+| Fairfit variation | 2.400 | 4.179 | 0.473 | 1.924 | 2.365 | 0.396 |
+| Angular | 2.345 | 3.887 | 0.476 | 2.088 | 2.578 | 0.415 |
+| Balanced | 2.346 | 3.957 | 0.470 | 1.845 | 2.296 | 2.098 |
+| Variation with cubic loss | 2.400 | 4.195 | 0.468 | 1.924 | 2.082 | 0.222 |
+| Angular with cubic loss | 2.352 | 3.893 | 0.477 | 1.670 | 2.070 | 0.281 |
+| Balanced with cubic loss | 2.335 | 3.952 | 0.470 | 1.843 | 2.082 | 2.544 |
+
+Angular with cubic loss gave the lowest sampled peaks. Against the
+quadratic variation baseline it reduced spacing variation on every face,
+but the roof's direction variation rose 2.6% and the negative-X door's
+peak centre error rose 2.1%. The balanced cubic fit gave the lowest
+aggregate direction variation. These sampled errors leave the maximum
+between samples unbounded. The default loss remains quadratic.
