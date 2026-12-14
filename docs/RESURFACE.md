@@ -541,6 +541,48 @@ a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map 
 found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
 of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
 
+## Curves first: where a face has to end (2026-12-14, `curvenet.py`, `imagelines.py`)
+
+Why the six coarse-layout faces of the car fail the wiggle check (18-26 significant curvature extrema on an
+iso-curve, limit 2-5): the surface itself ripples (its mean curvature turns ~100 times along one long
+iso-curve), and fairing cannot take it out. Fitting every iso-section of those faces with the fairest cubic
+within +-0.15 to 0.3 mm of it (least integrated squared third derivative, squared excess past the band)
+removed about 30 % of the extrema and no face passed: the sections cross crisp lines (arch flares, sill,
+shoulder, fascia edges), and a fair curve forced over a crisp line rings on both sides of it. A face has to
+end at such a line.
+
+`curvenet.character_lines(mesh, band)` finds the lines by that test: the mesh cut by three families of planes
+(its principal axes, one every size/120), each section cut at its creases (a turn of 10 degrees, classa's
+crease angle, within one plane spacing, read on both the samples and the fair curve) and then wherever the
+fairest curve within the band still has more curvature extrema than an open Class-A iso-curve may have;
+cuts that repeat on 4 neighbouring planes are a line, and each line is faired the same way. A box gives its
+12 edges exactly (tests/test_curvenet.py).
+
+| model (sealed skin, band) | sections | lines (creases) | s |
+|---|---|---|---|
+| CarConcept body (0.14 mm) | 316 | 180 (180) | 33 |
+| Tripo truck body (0.17 mm = 2.58 sigma) | 302 | 198 (167) | 32 |
+| Porsche Mission X skin (0.025 mm) | 354 | 205 (203) | 34 |
+
+Pictures: /mnt/project-files/resurface/curvenet/. On the car the lines are the arch flares (in pairs, one at
+each edge of the flare's round), sill, roof and hood edges and fascia edges; on the truck also the belt line,
+window frames and the spare wheel.
+
+Faces between the lines, first measurement (car, lines at a 0.4 mm band, the noise's p99): a region closed
+by lines and fitted as one band-faired height field (0.4 mm) has 1-6 extrema on most small regions (11 on
+two), against 18-26 on the layout faces. The network does not close yet: 52 regions, one of them 65 % of
+the body, because lines end short of each other. Next: a closed network (lines ending on lines) as the
+patch layout, so each face is skinned between faired curves.
+
+`imagelines.image_lines(mesh, images)` reads lines from concept pictures with no marks: a foreground mask
+that keeps a soft cast shadow out, colour-gradient edges above the picture's own gradient noise, the
+sharpness of each edge against the silhouette's blur (a crease is as sharp as the blur, a round is wider:
+its radius from the excess width and the camera scale), then `viewlines` puts them on the mesh and lines
+seen from two views are kept with a higher confidence. On the Tripo truck's four renders: camera fits 9-15 px
+(5-7 mm), 176 lines; 94 of them lie within two plane spacings (11 mm) of a curvenet line of the body skin.
+The rest are mostly reflections on the photoreal paint, the wheels and the roof rack: a render's highlight
+edge reads as a line, so a picture line needs the mesh's confirmation before it is held.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
