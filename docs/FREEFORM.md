@@ -167,6 +167,28 @@ grid still determines visibility, depth and the mapping from screen
 coordinates to surface parameters. Increase `n` to check silhouettes and
 use matching edge knots and sampling to avoid cracks between patches.
 
+A small change of slope can disappear inside a dark or bright stripe.
+Use `zebra_sweep` to slide one full period of the pattern across the
+patches with the camera and light axis fixed. The iterator computes
+visibility, normals and reflection angles once and yields independent
+RGB images. The first frame matches `zebra_surfaces`. The last stops
+one step short of repeating the first so the sequence can loop.
+
+```python
+from PIL import Image
+
+frames = surfacequality.zebra_sweep(
+    patches, camera, frames=36, stripes=64, n=(81, 81), spline_normals=True)
+for i, rgb in enumerate(frames):
+    Image.fromarray(rgb).save(f"zebra-{i:02d}.png")
+```
+
+For a single patch, pass `[surface]`. To reproduce frame `i` in a still,
+set `phase=2 * np.pi * i / 36` on `zebra_surface` or `zebra_surfaces`.
+`zebra_image` accepts the same phase in radians for a mesh comparison.
+Changing the phase moves the stripe edges without changing the geometry
+or its continuity grade.
+
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
 independently using a 9 × 17 training grid, 9 × 12 poles and the specified

@@ -45,6 +45,50 @@ def test_zebra_crease_has_two_one_sided_reflections():
             assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
 
 
+def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
+    from unittest.mock import patch
+
+    # A 0.1° tangent jump on a tilted mirror. Both sides initially
+    # quantize to the same dark level. A quarter period puts the edge
+    # of a strip light on the lower half of the mirror.
+    tilt = np.pi / 64 + np.deg2rad([.1, 0.])
+    a, b = np.tan(tilt)
+    panel = _Panel([[[x, -1, -b], [x, 0, 0], [x, 1, a]] for x in (-1., 1.)], 1, 1)
+    cam = Camera(direction="top", width=48, height=48, ortho=2.4)
+    settings = dict(stripes=16, n=(2, 2), spline_normals=True, background=(1, 3, 5))
+    with patch.object(Q, "_visible_normals", wraps=Q._visible_normals) as normals:
+        frames = list(Q.zebra_sweep(iter([panel]), cam, 36, **settings))
+        assert normals.call_count == 1
+    assert len(frames) == 36 and np.all(frames[0][4:-4, 4:-4] == 40)
+    assert frames[9][32, 24, 0] > frames[9][16, 24, 0] + 30
+    for i, image in enumerate(frames):
+        assert image.dtype == np.uint8 and np.all(image[:, :4] == [1, 3, 5])
+        expected = 140 + 100 * np.tanh(6 * np.sin(-32 * tilt + 2*np.pi*i/36))
+        assert np.allclose(image[4:-4, 4:-4, 0], np.repeat(expected, 20)[:, None], atol=1)
+    np.testing.assert_array_equal(frames[0], Q.zebra_surface(panel, cam, **settings))
+    np.testing.assert_array_equal(frames[9], Q.zebra_surface(panel, cam, phase=np.pi/2, **settings))
+    assert not np.shares_memory(frames[0], frames[1])
+
+
+def test_zebra_sweep_perspective_and_phase_wrap():
+    cam = Camera(position=(0, 0, 3), direction="top", width=41, height=41, fov=40)
+    panels = [_Panel([[[x, y, z] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .9), (1., .3))]
+    options = dict(n=(2, 2), axis=(.5, .2, 0.))
+    frames = Q.zebra_sweep(panels, cam, 4, **options)
+    assert iter(frames) is frames
+    for phase in (2*np.pi, np.pi/2, np.pi, -np.pi/2):
+        ref = Q.zebra_surfaces(panels, cam, phase=phase, **options)
+        np.testing.assert_array_equal(next(frames), ref)
+    assert next(frames, None) is None
+    for bad in (0, -2, 2.5, True):
+        with np.testing.assert_raises_regex(ValueError, "positive integer"):
+            Q.zebra_sweep(panels, cam, bad)
+    for bad in (np.inf, np.nan, [0., 1.]):
+        with np.testing.assert_raises_regex(ValueError, "phase"):
+            Q.zebra_surfaces(panels, cam, phase=bad, **options)
+
+
 def test_zebra_visible_spline_normals_follow_hidden_slope():
     # z = y/2 + .6(y³ - y/4). All three tessellation rows lie on
     # z = y/2, so the visible triangle's UV follows that plane exactly.
