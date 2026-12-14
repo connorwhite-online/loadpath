@@ -456,9 +456,57 @@ def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     assert 0.5 < creased < 0.99
 
 
+def test_reflection_phase_derivatives_match_the_mirror_law():
+    from loadpath.highlight import field
+    # z=x^3/6+x*y^2/2+y^2/2. Independent ray reflection on z's unit normals.
+    def ray(x, y):
+        n = np.array([-(x*x + y*y)/2, -x*y-y, 1.])
+        n /= np.linalg.norm(n)
+        return (2 * n[2] * n - [0, 0, 1])[:2]
+
+    x, y, h = .23, -.31, 1e-4
+    phase, grad, hess = field(np.array([[(x*x+y*y)/2, x*y+y, x, y, x+1, 1, 0, 1, 0]]), pitch=1.)
+    np.testing.assert_allclose(phase[0], ray(x, y))
+    for i, (dx, dy) in enumerate(np.eye(2)*h):
+        a, b = ray(x+dx, y+dy), ray(x-dx, y-dy)
+        np.testing.assert_allclose(grad[0, :, i], (a-b)/(2*h), atol=1e-7)
+        np.testing.assert_allclose(hess[0, :, i, i], (a+b-2*ray(x, y))/h**2, atol=1e-7)
+    mixed = (ray(x+h, y+h) + ray(x-h, y-h) - ray(x+h, y-h) - ray(x-h, y+h))/(4*h*h)
+    np.testing.assert_allclose(hess[0, :, 0, 1], mixed, atol=1e-7)
+    np.testing.assert_allclose(hess[0, :, 1, 0], mixed, atol=1e-7)
+
+
+def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
+    from loadpath import highlight
+    x, y = np.mgrid[0:100:17j, 0:60:15j]
+    points = np.stack([x, 10 + .1*x - .2*y, y], axis=-1)
+    for energy in ("fairfit", "highlight"):
+        f = highlight.fit(points, axis=1, energy=energy, poles=(7, 7))
+        np.testing.assert_allclose(f.grid(*x.shape)[2], points, atol=1e-9)
+    with np.testing.assert_raises_regex(ValueError, "projection"):
+        highlight.fit(points, axis=0)
+    points[:, :, 1] += np.sin(x/7 + y/3)
+    f = highlight.fit(points, axis=1, poles=(7, 7))
+    measured = np.linalg.norm(f.grid(*x.shape)[2] - points, axis=2)
+    np.testing.assert_allclose(f.fit["maxDeviation"], measured.max())
+    assert f.fit["maxDeviation"] > f.fit["band"]
+    # Check the squared out-of-band loss independently in sample space.
+    from loadpath import surfacing as S
+    R = np.kron(*[S.basis(7, 5, False, np.linspace(0, 1, n)) for n in x.shape])
+    z = points[:, :, 1].ravel()
+    ls = np.abs(R @ np.linalg.lstsq(R, z, rcond=None)[0] - z)
+
+    def cost(d):
+        return np.sum(d**2 + np.maximum(d - .5, 0.)**2)
+
+    assert cost(measured) - cost(ls) <= S._peak_allowance(len(z), .5)
+
+
 if __name__ == "__main__":
     import time
-    for f in (test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
+    for f in (test_reflection_phase_derivatives_match_the_mirror_law,
+              test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
+              test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,

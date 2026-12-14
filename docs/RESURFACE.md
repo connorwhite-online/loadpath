@@ -623,3 +623,65 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   against an axis, so the test cannot tell a 10% worse symmetry from a true one.
 - The bench's lump sizes are assumed, not measured on real generated meshes (none with a free licence and a
   known truth was at hand).
+
+## Independent generations and a small learned prior
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.averaging
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.tiny_prior --out tiny
+```
+
+The averaging test uses `generated.degrade` with typical noise at 1 mm
+pitch. It registers rigidly with point-to-plane ICP, then averages depths
+on matched rays through visible interior windows. Every member serves
+as the anchor in turn. Each group contains five seeds, with three
+disjoint groups per form. Mean ripple-band RMS in mm decreased in
+all nine groups. The three columns average the subsets of each size.
+
+| Form | One mesh | Three | Five |
+|---|---:|---:|---:|
+| Mouse | 0.269 | 0.159 | 0.125 |
+| Bottle | 0.363 | 0.211 | 0.164 |
+| Remote | 0.322 | 0.186 | 0.144 |
+
+Runtime was 56 seconds including generation. Shared errors, changed
+proportions or inconsistent features can survive averaging. The next
+check needs 3–5 independent Tripo exports of one design at common scale
+using the same views and settings. These numbers do not measure Tripo.
+
+The local prior is ridge regression from 11 × 11 detrended mesh heights
+to 4 × 4 bicubic control nets on known 16 mm windows. It preserves affine
+trends. Seeds 0–5 gave 444 overlapping training patches from 18 meshes.
+Seeds 6–8 gave 222 test patches. Measure RMS height error in mm against
+clean surfaces between stations. The last column excludes the entire
+test form from training.
+
+| Form | Least squares | Quadratic | Learned | Form excluded |
+|---|---:|---:|---:|---:|
+| Mouse | 0.343 | 0.274 | 0.258 | 0.268 |
+| Bottle | 0.308 | 0.250 | 0.233 | 0.489 |
+| Remote | 0.300 | 0.236 | 0.210 | 0.214 |
+
+The unseen bottle error argues against scaling this model yet. The 1,936
+coefficients took 4.7 ms to fit after 7.55 seconds of synthetic preparation.
+A possible pilot with 100 distinct forms, six noise draws and 25 windows
+each gives 15,000 pairs. Float64 inputs and height labels take 16.4 MB.
+At this synthetic rate allow about three CPU minutes, plus CAD intake,
+surface selection and meshing. No GPU or paid data is needed for that
+linear baseline. Split by parent design before extracting patches.
+
+Only synthetic data was used. Two free STEP sources for a later review:
+
+* [KiCad 3D packages](https://gitlab.com/kicad/libraries/kicad-packages3D/-/tree/master/Button_Switch_SMD.3dshapes)
+  contain switches and other components. Keep file credits and
+  [CC BY-SA 4.0](https://gitlab.com/kicad/libraries/kicad-packages3D/-/blob/master/LICENSE.md)
+  terms. The electronic-design exception should not be assumed to cover training.
+* [Voron 2.4](https://github.com/VoronDesign/Voron-2/tree/7b32e405f0719881cca782500c822e01e3b16bf2/CAD)
+  includes an assembly STEP archive and the repository includes build-plate
+  STEP files. Track the [GPLv3 license](https://github.com/VoronDesign/Voron-2/blob/7b32e405f0719881cca782500c822e01e3b16bf2/LICENSE)
+  and separate third-party parts. These are mostly mechanical geometry.
+
+Keep sources separate, record provenance and review each model's terms
+before training or distributing derivatives. Neither collection alone
+supplies diverse consumer skins. [ABC](https://deep-geometry.github.io/abc-dataset/#license)
+leaves model copyright with individual creators, so exclude unverified files.

@@ -1136,3 +1136,69 @@ BLAS thread.
 The same extra measurements on four 2 × 2 patch networks gave a 0.49971 mm
 centre maximum and a 0.50138 mm random maximum after STEP export and
 readback. All 16 internal joins passed A+.
+
+## Six Porsche windows and reflection lines
+
+```sh
+OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --output nets.npz
+OPENBLAS_NUM_THREADS=1 python bench/primitive_snap.py porsche.glb snaps
+```
+
+Use the [pinned PlayCanvas GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb).
+The first command compares two fits on the hood, roof, doors and glass.
+`highlight.fit(points, axis, band=.5)` assumes a uniformly sampled
+height field in mm viewed along a coordinate axis. It adds reflection
+line variation to fairfit's curvature variation. For a fair comparison,
+`energy="fairfit"` uses the production curvature residual on the same
+12 × 12 quintic control nets. This isolates the objective from the
+closed Catmull–Clark cage and its topology decisions.
+
+For each of two orthogonal stripe families the screen gradient of
+reflection phase gives line direction via its perpendicular, and stripe
+frequency via its magnitude. Penalize its change relative to frequency,
+regularizing near a stationary reflection at one cycle per face diagonal.
+The fit balances the terms by their energies at the initial least-squares
+surface. Both methods penalize squared distance and additional squared
+excess beyond 0.5 mm. Larger errors are possible.
+
+![Six Porsche windows with matched zebra lighting](images/benchmarks/highlight-six.png)
+
+On 1,024 unseen cell centres per face, the combined direction and spacing
+metric fell 18% on the hood, 2% on the roof, 42% and 46% on the doors,
+17% on the windshield and 17% on the rear glass. Pooled distance RMS
+rose from 0.1405 to 0.1410 mm. The maximum rose from 0.648 to 0.695 mm,
+and the number outside the band from 12 to 17 of 6,144. Curvature variation
+energy rose on five windows. All twelve individual STEP faces read back
+at A+ on 65 × 65 samples. The median of six warm fit medians (seven repeats
+each, one BLAS thread on a shared CPU) was 170 ms for curvature alone and
+243 ms with reflection lines. The image uses one oblique stripe family.
+Geometry and image derived from the Porsche 911 Carrera 4S by Karol Miklas
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+## Primitive replacement and G2 repair
+
+`primitivefit.snap_panel(surface, tolerance=.5)` tries planes, circular
+cylinders, cones, spheres, ring tori and ruled developables on open
+untrimmed panels. The latter include extrusions, generalized cones and
+polynomial tangent sweeps. Parameter lines should follow the generators.
+The tolerance is a sampled movement limit from the input surface at
+matching parameters. A rejection keeps the original. In the second
+command above, the least sampled peak movement among the candidates
+was 2.01 mm on the Porsche roof, 8.03 and 8.02 mm on the sides and
+4.34 mm on the hood. All four stayed freeform.
+
+The typical generated remote (seed 0, pitch 0.5 mm) lost its false
+crown on the 120 × 30 mm top window. The plane moved at most 0.083 mm
+on the check grid and reduced RMS against the clean signed distance
+from 0.0566 to 0.0462 mm. It read back at A+. The sharp perimeter
+remains a design crease.
+
+Use `primitiveblend.reblend(snapped, neighbour)` on an adjoining smooth
+edge with open ends. The opposite edge keeps its position and first
+two derivatives. For two neighbours use
+`primitivefit.snap_strip(left, centre, right, axis="u")` on a tangent
+strip with common parameter directions. Check the returned strip after
+export. In a separate split-top test, snapping half the top opened
+a 0.0686 mm internal gap. Repair moved the neighbour by at most 0.0723 mm
+by its control hull. The reopened STEP join measured below 1e-10 mm,
+1e-9 degrees and 1e-10 per mm in G0, G1 and G2. The split top graded A.

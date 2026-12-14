@@ -425,11 +425,12 @@ class _Exact:
     def _dot(a, b):
         return np.einsum("ij,ij->i", a, b)
 
-    def tensor(self, D):
+    @staticmethod
+    def tensor(D):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
         complex step differentiates it to rounding."""
-        dot = self._dot
+        dot = _Exact._dot
         Su, Sv = D[:, 0], D[:, 1]
         S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
         S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
@@ -471,13 +472,8 @@ class _Exact:
     def residual(self, D, energy, qw=None, rows=slice(None)):
         """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA
         (components 111, 112 x 3, 122 x 3, 222), "mcv" |grad H|^2 dA."""
-        t, da = self.tensor(D)
-        if energy == "mcv":
-            r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
-        else:
-            r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
         w = self.w[rows] if qw is None else self.w[rows] * qw
-        return r * np.sqrt(w * da)[:, None]
+        return variation_residual(D, energy, w)
 
     def linearise(self, C, energy, qw=None):
         """(r0, J): the residual at C and its exact Jacobian in the control
@@ -543,6 +539,16 @@ class _Exact:
         n = np.cross(D[:, 0], D[:, 1]) / da[:, None]
         h = (dot(n, D[:, 2]) * G - 2.0 * dot(n, D[:, 3]) * F + dot(n, D[:, 4]) * E) / (2.0 * da ** 2)
         return va, vh, w, area, h
+
+
+def variation_residual(D, energy="variation", weights=1.):
+    """Area-weighted curvature variation on arbitrary third-order surface jets."""
+    t, da = _Exact.tensor(D)
+    if energy == "mcv":
+        r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
+    else:
+        r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
+    return r * np.sqrt(weights * da)[:, None]
 
 
 # ------------------------------------------------------------------ data
