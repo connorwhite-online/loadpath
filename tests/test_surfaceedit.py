@@ -595,6 +595,28 @@ def test_snap_rejects_a_pinch_and_an_overbudget_neighbour():
     assert not result["ok"] and result["surface"] is plane and result["neighbours"][0] is shifted
 
 
+def test_shared_plane_support_checks_creases_and_the_other_side_of_a_thin_wall():
+    from loadpath import subd
+    from loadpath.primitiveblend import plane_support
+
+    V = np.array([[x, y, z] for x in (0, 4) for y in (0, 4) for z in (0, 1)], float)
+    Q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    V[7, 2] += .1
+    cage = subd.Cage(V.copy(), Q)
+    moved, plane = plane_support(cage, [1, 3, 5], .2)
+    np.testing.assert_allclose(moved.V[1::2], plane.closest(moved.V[1::2]), atol=1e-12)
+    np.testing.assert_array_equal(moved.V[::2], V[::2])
+    np.testing.assert_array_equal(cage.V, V)
+    # The refit must share the height error with the lower controls.
+    assert 1 < moved.V[7, 2] < 1.1
+    assert plane_support(cage, [1, 3, 5, 7], .001) is None
+    assert plane_support(subd.Cage(V, Q, sharp=[[1, 3]]), [1, 3, 5], .2) is None
+    # The whole box fits in this band. Flattening it would collapse the sides.
+    assert plane_support(cage, [1, 3, 5], 2.) is None
+    with np.testing.assert_raises(ValueError):
+        plane_support(cage, [1, 3], .2)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

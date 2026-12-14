@@ -575,6 +575,36 @@ class _Exact:
         return va, vh, w, area, h
 
 
+def graph_variation(jet, weights=1.):
+    """variation_residual specialized to (x,y,z(x,y)).
+
+    The normal has length factor sqrt(G), G = 1 + |grad z|². The second
+    form is z_ij/sqrt(G) and each connection coefficient Gamma^k_ij is
+    z_k z_ij/G. Contract the three symmetric correction terms once.
+    Checked against fairfit's full tensor, including its first variation.
+    """
+    x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
+    E = 1 + x*x
+    G = E + y*y
+    u = (x*xx + y*xy) / G
+    v = (x*xy + y*yy) / G
+    t0 = xxx - 3*u*xx
+    t1 = xxy - 2*u*xy - v*xx
+    t2 = xyy - 2*v*xy - u*yy
+    t3 = yyy - 3*v*yy
+    # Same orthonormal frame (a,0), (b,c) as _Exact.tensor. Include
+    # the square root of the area weight in the normal factor.
+    a = 1 / np.sqrt(E)
+    b = -x*y / np.sqrt(E*G)
+    c = np.sqrt(E/G)
+    p = b*t0 + c*t1
+    q = b*t1 + c*t2
+    r = b*t2 + c*t3
+    m = b*p + c*q
+    return np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m,
+                            b*m + c*(b*q + c*r))) * np.sqrt(weights / np.sqrt(G))[:, None]
+
+
 def variation_residual(D, energy="variation", weights=1.):
     """Area-weighted curvature variation on arbitrary third-order surface jets."""
     t, da = _Exact.tensor(D)

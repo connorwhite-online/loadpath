@@ -35,10 +35,18 @@ def field(jet, pitch=np.sin(np.deg2rad(5.))):
     return phase, grad, hess
 
 
-def _residual(jet, diagonal):
+def _residual(jet, diagonal, crossed=False):
     # Divide by local frequency to read turning and *relative* frequency
     # change. Regularize where a full stripe does not fit on the face.
     _, grad, hess = field(jet)
+    if crossed:
+        # A rotated stripe phase is the same linear combination of the
+        # reflected components. Rotate *before* normalizing by frequency.
+        # Each orientation then has its own local spacing and direction.
+        rotate = np.array([[1., 1.], [-1., 1.]]) / np.sqrt(2)
+        grad = np.concatenate((grad, rotate @ grad), axis=1)
+        extra = rotate @ hess.reshape(len(jet), 2, 4)
+        hess = np.concatenate((hess, extra.reshape(hess.shape)), axis=1)
     scale = np.sqrt(np.sum(grad**2, axis=2) + diagonal**-2)
     return (hess / scale[:, :, None, None]).reshape(len(jet), -1)
 
@@ -69,14 +77,6 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _variation(jet):
-    """Use fairfit's production residual on the same graph derivatives."""
-    D = np.zeros((*jet.shape, 3), dtype=jet.dtype)
-    D[:, 0, 0] = D[:, 1, 1] = 1
-    D[:, :, 2] = jet
-    return fairfit.variation_residual(D)
-
-
 def _matrix(poles, lengths, axes):
     def rows(i, j):
         return np.kron(S.basis(poles[0], 5, False, axes[0], i),
@@ -100,9 +100,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
 
     Other coordinates must increase uniformly across rows and columns,
     respectively. 'fairfit' uses its exact curvature variation energy in
-    the identical solver. 'highlight' adds two orthogonal stripe sets.
-    'isotropic' averages the same loss over all stripe angles in closed
-    form. The soft distance band sets a nominal RMS via
+    the identical solver. 'highlight' adds two screen-axis stripe sets.
+    'highlight4' includes the two diagonals too. 'isotropic' averages the
+    same loss over all stripe angles in closed form. Normalize the stripe
+    term against curvature variation at the least-squares start.
+    The soft distance band sets a nominal RMS via
     the same Gaussian extreme-value scale as the panel fitter. An RMS
     penalty plus squared excess beyond the band still allows isolated
     misses. The reported maximum is the actual 3D grid miss.
@@ -113,7 +115,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
         raise ValueError("expected a finite (mu, mv, 3) grid")
     if axis not in (0, 1, 2) or not np.isfinite(band) or band <= 0:
         raise ValueError("expected an axis and positive finite band")
-    if energy not in ("fairfit", "highlight", "isotropic"):
+    if energy not in ("fairfit", "highlight", "highlight4", "isotropic"):
         raise ValueError("unknown energy")
     if not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("expected a positive round count")
@@ -136,9 +138,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
     nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
     quadrature = np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
     basis = _matrix(poles, lengths, nodes)
-    R = np.kron(*[S.basis(n, 5, False, t) for n, t in zip(poles, axes)])
+    # QR separates exactly on the rectangular grid. Only factor the two
+    # short axes, avoiding the full samples-by-poles factorization.
+    factors = [np.linalg.qr(S.basis(n, 5, False, t), mode="reduced") for n, t in zip(poles, axes)]
+    Q, T = (np.kron(u, v) for u, v in zip(*factors))
     z = X[:, :, axis].ravel()
-    Q, T = np.linalg.qr(R, mode='reduced')
     if np.linalg.matrix_rank(T) < len(T):
         raise ValueError("singular sample basis")
     # In these coordinates the distance cost is identity plus the fixed
@@ -157,15 +161,20 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
     c = origin.copy()
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
-    initial = basis @ c
-    stripe_loss = _isotropic if energy == "isotropic" else _residual
-    stripe = np.linalg.norm(stripe_loss(initial, diagonal) * quadrature)
-    weight = np.linalg.norm(_variation(initial) * quadrature) / stripe if stripe else 0.
+    def stripe_loss(jet):
+        if energy == "isotropic":
+            return _isotropic(jet, diagonal)
+        return _residual(jet, diagonal, crossed=energy == "highlight4")
+
+    if energy != "fairfit":
+        initial = basis @ c
+        stripe = np.linalg.norm(stripe_loss(initial) * quadrature)
+        weight = np.linalg.norm(fairfit.graph_variation(initial) * quadrature) / stripe if stripe else 0.
 
     def residual(jet):
-        variation = _variation(jet)
+        variation = fairfit.graph_variation(jet)
         if energy != "fairfit":
-            variation = np.column_stack((variation, weight * stripe_loss(jet, diagonal)))
+            variation = np.column_stack((variation, weight * stripe_loss(jet)))
         return variation * quadrature
 
     for _ in range(rounds):

@@ -755,6 +755,8 @@ from these collections entered the experiment.
 
 | Deposit | Scope |
 |---|---|
+| [FilletRec](https://doi.org/10.21227/zat5-6d83), Gao | 4,486 STEP parts with labelled fillets. Check archive access before planning a pilot. |
+| [ParaturboCAD](https://doi.org/10.5281/zenodo.11352178), Massoudi et al. | Related STEP and STL compressor assemblies for a curved-part test. Group repeated components together. |
 | [MFCAD++](https://doi.org/10.17034/d1fec5a0-8c10-4630-b02e-b92dc81df823), Colligan et al. | 59,665 synthetic machining parts with labelled faces |
 | [CADSynth](https://doi.org/10.57760/sciencedb.17011), Zhang et al. | 100,000 synthetic labelled solids |
 | [A Synthetic CAD Models Dataset for Deep Learning](https://doi.org/10.57760/sciencedb.13446), Zhang et al. | One million STEP models with modelling history. Check overlap with CADSynth. |

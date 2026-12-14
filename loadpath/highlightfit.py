@@ -56,14 +56,6 @@ def zebra_field(jets, size, angles=np.arange(4)*np.pi/4):
                      -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
 
 
-def _variation(jets, area):
-    """Lift the height field to fairfit’s three-dimensional surface jets."""
-    D = np.zeros((*jets.shape, 3), dtype=jets.dtype)
-    D[:, 0, 0] = D[:, 1, 1] = 1
-    D[:, :, 2] = jets
-    return fairfit.variation_residual(D, weights=area)
-
-
 def _jets(uv, poles, span):
     """Differentiate the spline in physical lengths, once for all rounds."""
     u, v = uv.T
@@ -150,7 +142,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
 
     def residual(jets):
         if energy == "variation":
-            return _variation(jets, area)
+            return fairfit.graph_variation(jets, area)
         field = zebra_field(jets, np.linalg.norm(span))
         return field.reshape(len(area), -1) * np.sqrt(area[:, None] / field.shape[1])
 

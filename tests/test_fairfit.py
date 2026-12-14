@@ -540,6 +540,28 @@ def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     assert 0.5 < creased < 0.99
 
 
+def test_height_graph_variation_and_jacobian_match_fairfit():
+    from loadpath import highlight
+
+    rng = np.random.default_rng(7613)
+    jet = rng.normal(size=(32, 9))
+    jet[0, :2] = 0.  # stationary point
+    jet[1, :2] = [8., -5.]
+    basis = rng.normal(size=(32, 9, 11))
+
+    def full(z):
+        D = np.zeros((*z.shape, 3), dtype=z.dtype)
+        D[:, 0, 0] = D[:, 1, 1] = 1.
+        D[:, :, 2] = z
+        return ff.variation_residual(D)
+
+    weights = rng.uniform(size=len(jet))
+    np.testing.assert_allclose(ff.graph_variation(jet, weights), full(jet)*np.sqrt(weights[:, None]),
+                               rtol=1e-12, atol=1e-13)
+    np.testing.assert_allclose(highlight._linearise(ff.graph_variation, jet, basis),
+                               highlight._linearise(full, jet, basis), rtol=1e-11, atol=1e-12)
+
+
 def test_reflection_phase_derivatives_match_the_mirror_law():
     from loadpath.highlight import field
     # z=x^3/6+x*y^2/2+y^2/2. Independent ray reflection on z's unit normals.
@@ -581,11 +603,36 @@ def test_isotropic_light_integral_and_derivative():
     np.testing.assert_allclose(step, diff, rtol=1e-7, atol=1e-5)
 
 
+def test_extra_light_banks_use_their_own_frequencies():
+    from loadpath import highlight
+
+    # z=x³/6+x*y²/2+y²/2, same reflected ray as the axial test above.
+    # Difference its diagonal component directly, before the frequency floor.
+    x, y, h = .23, -.31, 1e-4
+    jet = np.array([[(x*x+y*y)/2, x*y+y, x, y, x+1, 1, 0, 1, 0]])
+    diagonal = 20.
+    banks = highlight._residual(jet, diagonal, crossed=True).reshape(4, 2, 2)
+    np.testing.assert_array_equal(banks[:2].reshape(1, -1), highlight._residual(jet, diagonal))
+    for bank, sign in zip(banks[2:], (1., -1.)):
+        def phase(dx, dy):
+            u, v = x+dx, y+dy
+            p, q = (u*u+v*v)/2, u*v+v
+            return -np.sqrt(2)*(sign*p + q) / ((1+p*p+q*q)*np.sin(np.deg2rad(5.)))
+
+        dx = (phase(h, 0) - phase(-h, 0))/(2*h)
+        dy = (phase(0, h) - phase(0, -h))/(2*h)
+        xx = (phase(h, 0) - 2*phase(0, 0) + phase(-h, 0))/h**2
+        xy = (phase(h, h) - phase(-h, h) - phase(h, -h) + phase(-h, -h))/(4*h**2)
+        yy = (phase(0, h) - 2*phase(0, 0) + phase(0, -h))/h**2
+        expected = np.array([[xx, xy], [xy, yy]]) / np.sqrt(dx*dx + dy*dy + diagonal**-2)
+        np.testing.assert_allclose(bank, expected, atol=1e-7)
+
+
 def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     from loadpath import highlight
     x, y = np.mgrid[0:100:17j, 0:60:15j]
     points = np.stack([x, 10 + .1*x - .2*y, y], axis=-1)
-    for energy in ("fairfit", "highlight", "isotropic"):
+    for energy in ("fairfit", "highlight", "highlight4", "isotropic"):
         f = highlight.fit(points, axis=1, energy=energy, poles=(7, 7))
         np.testing.assert_allclose(f.grid(*x.shape)[2], points, atol=1e-9)
     with np.testing.assert_raises_regex(ValueError, "projection"):
@@ -634,7 +681,9 @@ def test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter():
 if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
+              test_height_graph_variation_and_jacobian_match_fairfit,
               test_reflection_phase_derivatives_match_the_mirror_law,
+              test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_cage_highlight_gradient_and_skew_frame,
               test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
