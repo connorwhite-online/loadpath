@@ -5,6 +5,10 @@ strip lights run in four directions. The image derivatives below are checked
 against finite differences of the mirror law and an analytic parabolic
 cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
+Local normal equations are checked against the dense spline Jacobian,
+including at knot lines and clamped ends. The guarded angular step
+is checked on a nonuniform triangulation with a hole, and the trim
+integration against a piecewise degree-twenty polynomial.
 """
 import numpy as np
 
@@ -286,7 +290,127 @@ def _balanced_step(h, J, r, R, delta, rms, peak):
     return step
 
 
-def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, loss="quadratic"):
+def _edge_rule(a, b, poles):
+    """Integrate squared height error along straight source edges.
+    A biquintic restricted to a line is degree at most ten per knot
+    cell, so eleven Gauss points integrate its squared error exactly.
+    """
+    cuts = [np.zeros((len(a), 1)), np.ones((len(a), 1))]
+    for axis, n in enumerate(poles):
+        knots = S._flat_knots(n, 5, False)[6:-6]
+        offset = knots - a[:, axis, None]
+        span = b[:, axis, None] - a[:, axis, None]
+        t = np.divide(offset, span, out=np.zeros_like(offset), where=span != 0)
+        cuts.append(np.clip(t, 0., 1.))
+    cuts = np.sort(np.hstack(cuts), axis=1)
+    widths = np.diff(cuts, axis=1)
+    edge, cell = np.nonzero(widths)
+    width = widths[edge, cell, None]
+    t, w = S._quadrature(np.array([0., 1.]), 11)
+    return np.repeat(edge, len(t)), (cuts[edge, cell, None] + width*t).ravel(), (width*w).ravel()
+
+
+class _Guard:
+    """Keep the curvature fit's mean square and peak height errors separately
+    for each set of samples. Use source areas and lengths for triangle
+    and trim weights to avoid foreshortening in the projection plane.
+    """
+
+    def __init__(self, h, R, z, P, uv, tri, poles):
+        self.samples = []
+
+        def add(B, y, w):
+            w = w / w.sum()
+            delta = B @ h - y
+            self.samples.append((B, y, w, w @ (delta**2), abs(delta).max(), (B.T*w) @ B))
+
+        add(R, z, np.ones(len(z)))
+        a, b, c = P[tri].transpose(1, 0, 2)
+        C = S._rowbasis(*poles, 5, *uv[tri].mean(1).T).toarray()
+        add(C, z[tri].mean(1), np.linalg.norm(np.cross(b-a, c-a), axis=1))
+
+        # Include hole boundaries. Keep midpoint accuracy separately
+        # from the integral, especially on long edges crossing knots.
+        edges = np.stack([tri.ravel(), np.roll(tri, -1, axis=1).ravel()], axis=1)
+        pairs, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+        i, j = pairs[counts == 1].T
+        E = S._rowbasis(*poles, 5, *((uv[i] + uv[j])/2).T).toarray()
+        lengths = np.linalg.norm(P[i] - P[j], axis=1)
+        add(E, (z[i] + z[j])/2, lengths)
+        edge, t, w = _edge_rule(uv[i], uv[j], poles)
+        i, j = i[edge], j[edge]
+        q = uv[i] + t[:, None]*(uv[j] - uv[i])
+        G = S._rowbasis(*poles, 5, *q.T).toarray()
+        add(G, z[i] + t*(z[j] - z[i]), lengths[edge]*w)
+
+    def accepts(self, h):
+        for B, y, w, limit, peak, _ in self.samples:
+            d = B @ h - y
+            if not (abs(d).max() <= peak and w @ (d*d) <= limit):
+                return False
+        return True
+
+    def step(self, h, W, dr, r):
+        """Minimise the sum of the two stripe models, constraining both
+        individually as well as the exact quadratic data losses.
+        Each loss divided by its reference is xᵀ H x + 2 gᵀ x + cost.
+        """
+        from scipy.optimize import LinearConstraint, minimize
+
+        forms = []
+        for k in range(2):
+            # Keep each light's x and y components for one stripe term.
+            slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])[:, :, k]
+            values = r.reshape(len(r), -1, 2, 2)[:, :, k]
+            H, g = W.normal_equations(slopes.reshape(len(r), -1, dr.shape[-1]), values)
+            forms.append((H, g, np.sum(values**2)))
+        for B, y, w, limit, _, gram in self.samples:
+            if not limit:
+                return np.zeros_like(h)
+            d = B @ h - y
+            forms.append((gram/limit, B.T @ (w*d)/limit, w @ (d*d)/limit))
+        H, g, cost = map(np.asarray, zip(*forms))
+        # Use the joint quadratic metric for scaling. Drop unsupported
+        # control directions at the numerical rank of the joint form.
+        e, Q = np.linalg.eigh(H.sum(axis=0))
+        eps = np.finfo(float).eps
+        keep = e > len(e)*eps*e[-1]
+        Q = Q[:, keep] / np.sqrt(e[keep])
+        H, g = Q.T @ H @ Q, g @ Q
+        A, b = H[:2].sum(axis=0), g[:2].sum(axis=0)
+
+        def objective(x):
+            a = A @ x
+            return (a + 2*b) @ x, 2*(a + b)
+
+        # Leave roundoff room inside each model constraint. Backtracking
+        # still checks the original bounds against the actual trial.
+        cap = 1 - np.sqrt(eps)
+        bounds = [dict(type="ineq", fun=lambda x: cap - cost - (H @ x + 2*g) @ x,
+                       jac=lambda x: -2*(H @ x + g))]
+        active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
+        while True:
+            fit = minimize(objective, np.zeros(Q.shape[1]), method="SLSQP", jac=True,
+                           constraints=bounds, options=dict(ftol=eps**.75))
+            # A stalled model solve can still give a descent direction.
+            # Only the exact checks below and in the line search accept it.
+            step = Q @ fit.x
+            if not np.isfinite(step).all():
+                return np.zeros_like(h)
+            # Add only violated peak rows. The remaining thousands of
+            # samples need no dense constraints in the small solve.
+            count = len(bounds)
+            for mask, (B, y, _, _, peak, _) in zip(active, self.samples):
+                add = (abs(B @ (h + step) - y) > peak) & ~mask
+                if add.any():
+                    mask |= add
+                    d = (B[add] @ h - y[add])/peak
+                    bounds.append(LinearConstraint(B[add] @ Q / peak, -cap-d, cap-d))
+            if len(bounds) == count:
+                return step
+
+
+def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, loss="quadratic", guard=None):
     """Gauss-Newton and backtracking for each of the panel energies."""
     trail = []
     for _ in range(rounds):
@@ -299,7 +423,9 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         else:
             dr = np.stack([residual(jets + 1j*1e-30*d).imag / 1e-30 for d in np.eye(9)], -1)
         delta = R @ h - z
-        if isinstance(W, _JetBasis):
+        if guard is not None:
+            step = guard.step(h, W, dr, r)
+        elif isinstance(W, _JetBasis):
             H, g = W.normal_equations(dr, r)
             step = _normal_step(H, g, R, delta, band, loss)
             if loss == "cubic" and g @ step >= 0:
@@ -330,7 +456,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                 terms = np.sum(field.reshape(len(field), -1, 2, 2)**2, axis=(0, 1, 3))
                 error = R @ trial - z
                 if (terms.max() <= 1 and abs(error).max() <= peak
-                        and np.mean(error**2) <= band**2):
+                        and np.mean(error**2) <= band**2
+                        and (guard is None or guard.accepts(trial))):
                     break
             fraction /= 2
         else:
@@ -354,13 +481,17 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     a pointwise limit. Checked on the six trimmed Carrera paint faces.
     'balanced' follows that fit with up to 'rounds' angular updates,
     normalizing the two stripe energies separately. It holds both RMS
-    and peak vertex errors to the variation fit's values. These bounds
-    are sampled, so check the interiors and the exported trim as well.
+    and peak vertex errors to the variation fit's values. 'guarded'
+    additionally keeps RMS and peak errors at triangle centroids and
+    trim edge midpoints within the corresponding variation errors.
+    RMS uses source area and edge length respectively. It also limits
+    integrated squared height error along the trim, including holes.
+    Peaks are sampled. Check the exported trim independently.
     """
     if loss not in ("quadratic", "cubic"):
         raise ValueError("expected quadratic or cubic loss")
-    if energy not in ("highlight", "variation", "balanced"):
-        raise ValueError("expected highlight, variation or balanced")
+    if energy not in ("highlight", "variation", "balanced", "guarded"):
+        raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
     P = np.asarray(points, float)
@@ -381,14 +512,15 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     a, b, c = corners.transpose(1, 0, 2)
     area = np.abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
     area /= area.sum()
-    # The balanced pass uses the variation fit as a hard reference.
+    # Both constrained passes use the variation fit as a hard reference.
     # Match the variation reference's summation order for each loss.
     # Last-bit differences can activate a different peak contact.
     basis = _JetBasis if energy == "highlight" or loss == "cubic" else _jets
-    W = basis(corners.mean(1), poles, span)
+    centres = corners.mean(1)
+    W = basis(centres, poles, span)
 
     def residual(jets):
-        if energy in ("variation", "balanced"):
+        if energy != "highlight":
             return fairfit.graph_variation(jets, area)
         field = zebra_field(jets, np.linalg.norm(span))
         return field.reshape(len(area), -1) * np.sqrt(area[:, None] / field.shape[1])
@@ -398,7 +530,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
 
     h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
                         jacobian=jacobian if energy == "highlight" else None, loss=loss)
-    if energy == "balanced":
+    if energy in ("balanced", "guarded"):
         # Set relative weights from training samples alone. A spacing
         # field with a high absolute rate must not drown out direction.
         diff = R @ h - z
@@ -415,9 +547,22 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
 
         trail = []
         if rms and scale.min() > 0:
-            if loss == "cubic":
-                W = _jets(corners.mean(1), poles, span)
-            h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak)
+            if energy == "guarded":
+                if not isinstance(W, _JetBasis):
+                    W = _JetBasis(centres, poles, span)
+                guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles)
+
+                def guarded_jacobian(jets):
+                    dr = _zebra_jacobian(jets, size)
+                    factors = (weights / scale[:, None])[..., None]
+                    return (dr.reshape(len(jets), -1, 2, 2, 9) * factors).reshape(dr.shape)
+
+                h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak,
+                                    jacobian=guarded_jacobian, guard=guard)
+            else:
+                if loss == "cubic":
+                    W = _jets(centres, poles, span)
+                h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak)
 
     result = start.with_poles(start.poles + (h-h0).reshape(*poles, 1)*normal)
     result.sample_uv = uv

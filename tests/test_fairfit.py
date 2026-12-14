@@ -575,6 +575,60 @@ def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
         assert edited.fit["trail"] and edited.fit["trail"][-1] < 2.
 
 
+def test_guarded_trim_integrates_across_knots_in_both_directions():
+    from loadpath import highlightfit
+
+    # A diagonal crosses both knot lines at once. The last two
+    # segments are parallel to a knot line, one exactly on it.
+    a = np.array([[0., 0.], [1., 1.], [1., 0.], [.5, 1.]])
+    b = np.array([[1., 1.], [0., 0.], [1., 1.], [.5, 0.]])
+    edge, t, w = highlightfit._edge_rule(a, b, (7, 7))
+    u, v = (a[edge] + t[:, None]*(b[edge] - a[edge])).T
+    height = (np.maximum(2*u-1, 0)*np.maximum(2*v-1, 0))**5
+    np.testing.assert_allclose(np.bincount(edge, w), 1., rtol=1e-13)
+    np.testing.assert_allclose(np.bincount(edge, w*height**2), [1/42, 1/42, 1/22, 0.], rtol=1e-13)
+
+
+def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
+    import trimesh
+    from loadpath import highlightfit
+
+    # Unequal areas and edge lengths. Remove one cell for an inner rim.
+    x, y = np.meshgrid(60*np.linspace(0., 1., 19)**2 - 30, np.linspace(-20., 20., 13))
+    z = x*x/300 + y*y/500 + .2*np.cos(x/6 + y/10)
+    points = np.column_stack([x.ravel(), y.ravel(), z.ravel()])
+    ids = np.arange(x.size).reshape(x.shape)
+    i = ids[:-1, :-1].ravel()
+    i = i[i != ids[5, 11]]
+    j = i + x.shape[1]
+    faces = np.vstack([np.column_stack([i, i+1, j]), np.column_stack([i+1, j+1, j])])
+    panel = trimesh.Trimesh(points, faces, process=False)
+    rim = np.bincount(panel.edges_unique_inverse) == 1
+    edges = panel.edges_unique[rim]
+    lengths = panel.edges_unique_length[rim]
+
+    def errors(surface):
+        def at(indices, weights):
+            uv = surface.sample_uv[indices].mean(axis=1)
+            d = np.linalg.norm(surface(*uv.T, grid=False) - points[indices].mean(axis=1), axis=1)
+            return np.average(d*d, weights=weights), d.max()
+
+        # Independently integrate the short rim segments with a higher order rule.
+        t, w = np.polynomial.legendre.leggauss(24)
+        B = np.column_stack([1-t, 1+t])/2
+        uv = (B @ surface.sample_uv[edges]).reshape(-1, 2)
+        delta = surface(*uv.T, grid=False) - (B @ points[edges]).reshape(-1, 3)
+        integral = lengths @ np.sum(delta**2, axis=1).reshape(len(edges), -1) @ w
+        return np.array([*at(np.arange(len(points))[:, None], None),
+                         *at(faces, panel.area_faces), *at(edges, lengths), integral])
+
+    for loss in ("quadratic", "cubic"):
+        base = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="variation", loss=loss)
+        edit = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="guarded", loss=loss)
+        assert (errors(edit) <= errors(base) + 1e-12).all()
+        assert edit.fit["trail"] and (np.diff([2., *edit.fit["trail"]]) < 0).all()
+
+
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
     remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
@@ -1010,6 +1064,8 @@ if __name__ == "__main__":
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
+              test_guarded_trim_integrates_across_knots_in_both_directions,
+              test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_highlight_cage_linearisation_and_fit,

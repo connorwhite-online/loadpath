@@ -10,6 +10,8 @@ fair_fit itself needs closed cages. These are independent open sheets.
 Evaluate each reopened STEP with four unseen light angles halfway between
 the training angles, at three interior quadrature points per triangle.
 The plane of projection is the same for all fits of a given panel.
+With --guarded, also measure the length-weighted errors at trim edge
+midpoints and integrate the squared error along each trim, including holes.
 """
 import argparse
 import json
@@ -21,7 +23,7 @@ import numpy as np
 from .. import classa, fairfit, highlightfit, paneltrim, step, surfacing as S, turned
 
 
-def _measure(panel, surface, path):
+def _measure(panel, surface, path, rim=None):
     face = S.trim_panel(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
@@ -44,11 +46,26 @@ def _measure(panel, surface, path):
     direction, spacing = np.sqrt(np.average(squared, axis=0, weights=panel.area_faces))
     centres = evaluate.derivs(uv.mean(1), order=0)[0, 0]
     error = np.linalg.norm(centres - panel.triangles_center, axis=1)
-    return dict(grade=grade["class"], vertexRmsMm=surface.fit["rmsDeviation"],
-                vertexMaxMm=surface.fit["maxDeviation"],
-                centreRmsMm=float(np.sqrt(np.average(error**2, weights=panel.area_faces))),
-                centreMaxMm=float(error.max()), directionRadPerM=float(1000*direction),
-                logSpacingPerM=float(1000*spacing))
+    result = dict(grade=grade["class"], vertexRmsMm=surface.fit["rmsDeviation"],
+                  vertexMaxMm=surface.fit["maxDeviation"],
+                  centreRmsMm=float(np.sqrt(np.average(error**2, weights=panel.area_faces))),
+                  centreMaxMm=float(error.max()), directionRadPerM=float(1000*direction),
+                  logSpacingPerM=float(1000*spacing))
+    if rim is not None:
+        edges, lengths = rim
+        mids = evaluate.derivs(surface.sample_uv[edges].mean(1), order=0)[0, 0]
+        distance = np.linalg.norm(mids - P[edges].mean(1), axis=1)
+        i, j = edges.T
+        q = surface.sample_uv
+        edge, t, w = highlightfit._edge_rule(q[i], q[j], surface.poles.shape[:2])
+        i, j = edges[edge].T
+        xyz = evaluate.derivs(q[i] + t[:, None]*(q[j]-q[i]), order=0)[0, 0]
+        delta = xyz - (P[i] + t[:, None]*(P[j]-P[i]))
+        integral = np.average(np.sum(delta**2, axis=1), weights=lengths[edge]*w)
+        result.update(trimRmsMm=float(np.sqrt(np.average(distance**2, weights=lengths))),
+                      trimIntegratedRmsMm=float(np.sqrt(integral)),
+                      trimMaxMm=float(distance.max()))
+    return result
 
 
 def _fit(panel, method, band):
@@ -58,7 +75,7 @@ def _fit(panel, method, band):
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy, loss=loss or "quadratic")
 
 
-def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False):
+def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False):
     import trimesh
 
     out = Path(out)
@@ -72,6 +89,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False):
     methods = ("jerk", "variation", "highlight")
     if balanced:
         methods += ("balanced",)
+    if guarded:
+        methods += ("guarded",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -89,9 +108,14 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False):
     rows = []
     for i, panel in enumerate(panels):
         row = dict(face=i+1, areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
+        rim = None
+        if guarded:
+            boundary = np.bincount(panel.edges_unique_inverse) == 1
+            rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
+            row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
             fit = _fit(panel, method, band)
-            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step")
+            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim)
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
@@ -102,6 +126,11 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False):
         summary[method].update(maxVertexMm=max(v["vertexMaxMm"] for v in values),
                                maxCentreMm=max(v["centreMaxMm"] for v in values),
                                grades=[v["grade"] for v in values])
+        if guarded:
+            lengths = [row["trimLengthMm"] for row in rows]
+            for k in ("trimRmsMm", "trimIntegratedRmsMm"):
+                summary[method][k] = float(np.sqrt(np.average([v[k]**2 for v in values], weights=lengths)))
+            summary[method]["maxTrimMm"] = max(v["trimMaxMm"] for v in values)
     report = dict(bandMm=band, testAnglesDeg=[22.5, 67.5, 112.5, 157.5], faces=rows, summary=summary)
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
@@ -115,8 +144,10 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=0, help="warm CPU timings per method")
     parser.add_argument("--balanced", action="store_true", help="include the peak-preserving angular pass")
     parser.add_argument("--cubic", action="store_true", help="also compare cubic out-of-band penalties")
+    parser.add_argument("--guarded", action="store_true", help="also protect triangle centres and trim midpoints")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
-    report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced, cubic=args.cubic)
+    report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
+                       cubic=args.cubic, guarded=args.guarded)
     print(json.dumps(report["summary"], indent=2))
