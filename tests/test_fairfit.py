@@ -607,6 +607,111 @@ def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     assert cost(measured) - cost(ls) <= S._peak_allowance(len(z), .5)
 
 
+def test_reflection_field_matches_a_cylinder_and_its_oblique_stripes():
+    from loadpath import reflection as h
+
+    # Parameter u is an angle. A cylinder unrolls isometrically to
+    # (R u, v), so its phase Hessian has just one possible nonzero term.
+    u, R = .41, 16.
+    s, c = np.sin(u), np.cos(u)
+    z = [0., 0., 0.]
+    D = np.array([[R*c, 0., -R*s], [0., 1., 0.], [-R*s, 0., -R*c], z, z,
+                  [-R*c, 0., R*s], z, z, z])
+    t, _, frame = ff._Exact.tensor(D[None], frame=True)
+    for deg in (90., 35.):
+        f = h.Field(angles=[deg])
+        _, H, m = h._phase(h._normal_projection(t, frame, f.view),
+                           h._normal_projection(t, frame, f.across[0]))
+        a = np.sin(np.deg2rad(deg))
+        def phase(q):
+            return np.arctan2(-a*np.sin(2*q), np.cos(2*q))
+        du = 1e-4
+        second = (phase(u-du) + phase(u+du) - 2*phase(u)) / (du*R)**2
+        np.testing.assert_allclose(H[0]/m[0]**2, [second, 0., 0.], atol=3e-10)
+
+
+def test_highlight_cage_linearisation_and_fit():
+    import trimesh
+    from loadpath import reflection as h
+
+    sphere = trimesh.creation.icosphere(subdivisions=2, radius=10.)
+    cage, _ = box_cage(sphere, (2, 2, 2))
+    field = h.Field(.75, angles=[17., 83.])
+    X = ff._Exact(subd.Hierarchy(cage, 1), highlights=field)
+    rng = np.random.default_rng(132)
+    P = cage.V + rng.normal(0, .05, cage.V.shape)
+    d = rng.normal(size=P.shape)
+    r, J = X.linearise(P, "variation")
+    step = 1e-5
+    slope = (X.energy(P + step*d) - X.energy(P - step*d))/(2*step)
+    np.testing.assert_allclose(slope, 2*r @ (J @ ff._v(d)), rtol=1e-6)
+    _, _, report = ff.fair_fit(cage, sphere, sigma=.1, wavelength=3., level=1, rounds=1,
+                               highlights=field, weight=0.)
+    assert report["highlightStrength"] == .75 and np.isfinite(report["residual"])
+
+
+def test_highlight_fit_reduces_phase_variation_on_a_rippled_scan():
+    from loadpath import reflection as h
+
+    u, v = np.mgrid[-1.:1.:17j, -1.:1.:17j]
+    P = np.stack([80*u, 50*v, 2*u**2 - v**2 + .12*np.sin(6*u)*np.cos(4*v)], axis=-1)
+    from loadpath.highlight import fit
+    a, b = [fit(P, axis=2, poles=(8, 8), energy=kind) for kind in ("fairfit", "angular")]
+    m = h.metrics(b)
+    assert m["fieldRms"] < h.metrics(a)["fieldRms"]
+    np.testing.assert_allclose(m["fieldRms"], np.hypot(m["directionRms"], m["spacingRms"]))
+    np.testing.assert_allclose(b.grid(17, 17)[2][:, :, :2], P[:, :, :2], atol=1e-10)
+    assert b.fit["maxDeviation"] < b.fit["band"]
+    for kw in (dict(strength=-1), dict(angles=[]), dict(right=[0, 0, 1])):
+        with np.testing.assert_raises(ValueError):
+            h.Field(**kw)
+    with np.testing.assert_raises_regex(ValueError, "angular"):
+        fit(P, axis=2, highlights=h.Field())
+
+
+def test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel():
+    from loadpath.highlight import fit
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    P = np.stack((x, 0.*x, y), -1)
+    probe = [.375, .45, 22.5, .65, 36.]
+    options = dict(axis=1, poles=(7, 8), energy="angular")
+    s = fit(P, peak_samples=[probe], **options)
+    assert s.fit["maxDeviation"] <= .5 and s.fit["maxProbeDeviation"] <= .5
+    assert np.linalg.norm(s(*probe[:2]) - probe[2:]) <= .5
+    with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+        fit(P, peak_samples=[probe, probe[:3] + [-.65, 36.]], **options)
+    with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+        fit(P, peak_samples=[probe[:4] + [37.]], **options)
+
+
+def test_control_prior_interpolates_taper_and_tracks_mesh_scale():
+    from types import SimpleNamespace
+    from loadpath.benchmarks.control_prior import _features, _ridge, predict
+
+    def shape(x, taper):
+        xyz = np.stack(np.meshgrid(x, [-1., 1.], [-1., 1.], indexing="ij"), -1).reshape(-1, 3)
+        xyz[:, 1] *= 1 + taper * xyz[:, 0]
+        return xyz
+
+    quads = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1],
+                      [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    X, Y = [], []
+    x = np.linspace(-1., 1., 41)
+    for taper in (-.3, -.2, -.1, .1, .2, .3):
+        descriptor, lo, span = _features(shape(x, taper), 0)
+        X.append(descriptor)
+        Y.append((shape([-1., 1.], taper) - lo) / span)
+    model = dict(_ridge(np.array(X), np.array(Y)), axis=0, quads=quads)
+    mesh = SimpleNamespace(vertices=shape(x, .15))
+    target = shape([-1., 1.], .15)
+    learned = predict(mesh, model).V
+    mean = predict(mesh, model, mean_only=True).V
+    assert np.linalg.norm(learned - target) < np.linalg.norm(mean - target)
+    mesh.vertices = mesh.vertices * [5., 2., 3.] + 7
+    np.testing.assert_allclose(predict(mesh, model).V, learned * [5., 2., 3.] + 7)
+
+
 if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
@@ -627,7 +732,12 @@ if __name__ == "__main__":
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
-              test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
+              test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
+              test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
+              test_highlight_cage_linearisation_and_fit,
+              test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
+              test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
+              test_control_prior_interpolates_taper_and_tracks_mesh_scale):
         t = time.time()
         f()
         print(f.__name__, round(time.time() - t, 1), "s")

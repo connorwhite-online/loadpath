@@ -1,0 +1,230 @@
+"""Matched reflection-line fitting on six interiors of the PlayCanvas Carrera.
+
+Requires the surface and render extras. Pin the GLB from bench/porsche.py.
+Use the four paint scans in bench/porsche.py and both glass scans from
+loadpath.benchmarks.porsche. All coordinates are millimetres in right-handed
+frames with Z out of the panel. Hold back every cell centre from the fits.
+Compare fairfit curvature variation with the angular and screen-space
+reflection terms in highlight.fit. Grade each face without joins. STEP
+and JSON include all four fits. Render curvature vs angular after STEP.
+
+Add --guard to check a separate final projection at training points
+and mesh probes. Centre samples stay disjoint from all fit points.
+
+OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out
+"""
+import argparse
+import json
+from pathlib import Path
+from time import perf_counter, process_time
+
+import numpy as np
+
+from loadpath import classa, step, stepedit, surfacing
+from loadpath.benchmarks.porsche import panels, guarded_panels
+
+if __package__:
+    from .porsche import panels as paint
+else:
+    from porsche import panels as paint
+
+
+def six_faces(path, *, network=False, guard=False):
+    """Use a local outward Z for each patch. For the primitive audit
+    retain the original network roof and hood alongside the doors."""
+    grids, probes = guarded_panels(path) if guard else (panels(path, n=65), {})
+    for name, points, *extra in paint(path, compare_peaks=guard):
+        if name == "door-X":
+            order, signs = [1, 2, 0], [1., -1., -1.]
+        elif name == "door+X":
+            order, signs = [1, 2, 0], [1., 1., 1.]
+        elif not network:
+            order, signs = [0, 2, 1], [1., -1., 1.]
+        else:
+            continue
+        g = points[:, ::int(signs[1]), order] * signs
+        grids[name] = g
+        if guard:
+            xyz = extra[0][:, 2:][:, order] * signs
+            uv = extra[0][:, :2].copy()
+            if signs[1] < 0:
+                uv[:, 1] = 1 - uv[:, 1]
+            probes[name] = np.column_stack((uv, xyz))
+    if len(grids) != 6:
+        raise ValueError("expected four upward-facing panels and two doors")
+    for name, g in grids.items():
+        xy = np.linspace(g[0, 0, :2], g[-1, -1, :2], 65)
+        if not (np.isfinite(g).all() and (np.diff(xy, axis=0) > 0).all()
+                and np.allclose(g[:, :, 0], xy[:, :1], rtol=0, atol=1e-9)
+                and np.allclose(g[:, :, 1], xy[:, 1], rtol=0, atol=1e-9)):
+            raise ValueError(f"{name} is not a rectangular height scan")
+    if guard:
+        for name, rows in probes.items():
+            station = rows[:, :2]*32
+            if np.any(np.all(np.isclose(station % 1, .5, rtol=0, atol=1e-12), axis=1)):
+                raise ValueError(f"{name} probe overlaps a test centre")
+        return grids, probes
+    return grids
+
+
+def timed(points, band, methods, repeats, probes):
+    """Alternate the order of warm fits. Exclude STEP I/O and grading."""
+    from loadpath.highlight import fit
+    from loadpath.reflection import Field
+
+    times = {key: [] for key in methods}
+    surfaces = {}
+    for i in range(repeats + 1):
+        for key in methods if i % 2 == 0 else reversed(methods):
+            wall, cpu = perf_counter(), process_time()
+            options = methods[key]
+            field = Field(**options) if key == "angular" else None
+            surfaces[key] = fit(points, axis=2, band=band, energy=key, highlights=field,
+                                peak_samples=probes)
+            if i:
+                times[key].append((perf_counter() - wall, process_time() - cpu))
+    for key in methods:
+        wall, cpu = np.median(times[key], axis=0) * 1000
+        yield key, surfaces[key], dict(wallMs=float(wall), cpuMs=float(cpu))
+
+
+def readback(path):
+    from OCP.BRep import BRep_Tool
+
+    shape = step.read_step(str(path))
+    face, = classa._topology(shape)[0]
+    geom = BRep_Tool.Surface_s(face)
+    if not classa._uv_rectangle(face, *geom.Bounds()):
+        raise ValueError(f"{path} is not a complete rectangular patch")
+    return shape, surfacing.Surface.from_geom(geom)
+
+
+def measure(s, path, grid, band):
+    from loadpath.reflection import metrics
+
+    with stepedit._quiet():
+        surfacing.write_step(s, path, full_precision=True)
+    shape, back = readback(path)
+    report = classa.check(shape, target="A+", grid=65, samples=65, detail=True)
+    face, = report["faceMetrics"]
+    xyz = back.grid(*grid.shape[:2])[2]
+    if not np.allclose(xyz[:, :, :2], grid[:, :, :2], atol=1e-7, rtol=0):
+        raise ValueError(f"{path} lost its linear mapping to the source grid")
+    delta = np.linalg.norm(xyz - grid, axis=-1)
+    train, test = delta[::2, ::2], delta[1::2, 1::2]
+    stats = dict(poles=list(back.poles.shape[:2]), degree=[back.udeg, back.vdeg],
+                 grade65=report["class"], extrema65=face["extrema"], cvEnergy65=face["cvEnergy"],
+                 grade129=classa.check(shape, target="A+", grid=129, samples=129)["class"],
+                 trainRmsMm=float(np.mean(train**2)**.5), trainMaxMm=float(train.max()),
+                 testRmsMm=float(np.mean(test**2)**.5), testMaxMm=float(test.max()),
+                 testAboveBand=int((test > band).sum()), field35=metrics(back, n=65, angle=35.),
+                 field125=metrics(back, n=65, angle=125.), field80=metrics(back, n=65, angle=80.))
+    return back, stats
+
+
+def pattern(s, width, height, angle):
+    """Top view of an affine XY scan. Sample spline normals at pixel centres."""
+    from loadpath.raster import Camera
+    from loadpath.surfacequality import _reflection_angles
+
+    u, v = [(np.arange(n) + .5) / n for n in (width, height)]
+    normals = np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1))
+    theta = np.deg2rad(angle)
+    phase = _reflection_angles(normals.reshape(-1, 3), None, Camera(direction="top"),
+                               [np.cos(theta), np.sin(theta), 0])
+    return 90 * phase.reshape(width, height).T[::-1]  # 360° / 4°
+
+
+def sheet(rows, path, band, angle, guard):
+    """Matched scale within each row. Rotate tall panels together after rendering."""
+    from matplotlib.font_manager import FontProperties, findfont
+    from PIL import Image, ImageDraw, ImageFont
+
+    paper, ink, muted, accent = "#101A24", "#F1F5FB", "#A9BDCD", "#65E3C6"
+    image = Image.new("RGB", (2080, 4600), paper)
+    draw = ImageDraw.Draw(image)
+
+    def label(x, y, text, size, color=ink, bold=False, anchor="lt"):
+        font = findfont(FontProperties(family="DejaVu Sans", weight="bold" if bold else "normal"))
+        draw.text((x, y), text, color, ImageFont.truetype(font, size), anchor=anchor)
+
+    label(60, 52, "LOADPATH     /     REFLECTION STUDY", 25, accent, True)
+    label(60, 116, "Porsche 911 Carrera 4S", 56, bold=True)
+    axis = "fit axis" if angle == 35 else "unseen axis"
+    limit = "probe limit" if guard else "soft band"
+    label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
+    label(60, 222, "Six open panels", 33, muted, True)
+    label(846, 222, "Fairfit curvature energy", 33, bold=True, anchor="mt")
+    label(1640, 222, "With angular energy", 33, accent, True, "mt")
+    y = 300
+    for index, (name, extent, pair) in enumerate(rows, 1):
+        w, h = np.rint(750 * extent / extent.max()).astype(int)
+        bottom = y + min(w, h)
+        draw.line((60, y - 26, 2020, y - 26), fill="#385166", width=2)
+        label(60, y + 22, f"{index:02}", 25, accent, True)
+        title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
+        label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
+        label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
+        label(60, y + 238, "Field RMS", 27, muted)
+        a, b = (1e6 * row[f"field{angle}"]["fieldRms"] for _, row in pair)
+        label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
+        label(60, y + 337, "µrad/mm²", 23, muted)
+        for cx, (s, row) in zip((846, 1640), pair):
+            phase = pattern(s, w*2, h*2, angle)
+            light = (140 + 100*np.tanh(6*np.sin(phase))).astype("uint8")
+            tile = Image.fromarray(light).resize((w, h), Image.Resampling.LANCZOS)
+            if h > w:
+                tile = tile.transpose(Image.Transpose.ROTATE_90)
+            image.paste(tile, (cx - tile.width // 2, y))
+            grade = "No A grade" if row["grade129"] == "none" else f"Grade {row['grade129']}"
+            label(cx, bottom + 20, f"RMS {row['testRmsMm']:.3f}    Peak {row['testMaxMm']:.3f} mm    {grade}",
+                  30, anchor="mt")
+        y = bottom + 112
+    label(60, y, "Reopened STEP    /    129 × 129 face check    /    Error at 1,024 withheld cell centres per panel", 29)
+    label(60, y + 56, "Adapted from the Porsche model by Karol Miklas via PlayCanvas    ·    CC BY-SA 4.0", 26, muted)
+    image.crop((0, 0, image.width, y + 140)).save(path)
+
+
+def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    rows, panels = [], {}
+    methods = {"fairfit": {}, "angular": dict(strength=strength, angles=[35., 125.]), "highlight": {}, "isotropic": {}}
+    for name, grid in grids.items():
+        pair, panels[name] = [], {}
+        for key, s, stats in timed(grid[::2, ::2], band, methods, repeats, None if probes is None else probes[name]):
+            back, quality = measure(s, out / f"{name}-{key}.step", grid, band)
+            if probes is not None:
+                extra = probes[name]
+                U, W = surfacing._height_rows(grid, back.uknots, back.vknots, extra)
+                values = np.einsum("ni,ijc,nj->nc", U, back.poles, W, optimize=True)
+                delta = np.linalg.norm(values - extra[:, 2:], axis=1)
+                quality.update(probes=len(extra), probeMaxMm=float(delta.max()),
+                               probeAboveBand=int((delta > band).sum()))
+            stats.update(quality)
+            panels[name][key] = stats
+            if key in ("fairfit", "angular"):
+                pair.append((back, stats))
+            print(name, key, json.dumps(stats, allow_nan=False), flush=True)
+        rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), pair))
+    results = dict(softBandMm=band, guarded=probes is not None, strength=strength, warmRepeats=repeats, trainGrid=33,
+                   testCentresPerFace=1024, methods=methods, panels=panels)
+    (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
+    for angle in (35, 80):
+        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None)
+    return results
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("glb", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--band", type=float, default=.5)
+    parser.add_argument("--strength", type=float, default=1.)
+    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
+    args = parser.parse_args()
+    if args.repeats < 1:
+        parser.error("--repeats must be positive")
+    grids, probes = six_faces(args.glb, guard=True) if args.guard else (six_faces(args.glb), None)
+    benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats, probes=probes)

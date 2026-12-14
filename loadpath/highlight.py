@@ -69,18 +69,26 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _variation(jet):
+def _variation(jet, highlights=None):
     """Use fairfit's production residual on the same graph derivatives."""
     D = np.zeros((*jet.shape, 3), dtype=jet.dtype)
     D[:, 0, 0] = D[:, 1, 1] = 1
     D[:, :, 2] = jet
-    return fairfit.variation_residual(D)
+    return fairfit.variation_residual(D, highlights=highlights)
 
 
-def _matrix(poles, lengths, axes):
+def _matrix(poles, lengths, axes, transforms=None):
+    # Transform each 1D derivative before forming the tensor product.
+    basis = []
+    for axis, (n, length, t) in enumerate(zip(poles, lengths, axes)):
+        values = [S.basis(n, 5, False, t, i) / length**i for i in range(4)]
+        if transforms is not None:
+            values = [B @ transforms[axis] for B in values]
+        basis.append(values)
+
     def rows(i, j):
-        return np.kron(S.basis(poles[0], 5, False, axes[0], i),
-                       S.basis(poles[1], 5, False, axes[1], j)) / (lengths[0]**i * lengths[1]**j)
+        return np.kron(basis[0][i], basis[1][j])
+
     return np.stack([rows(i, j) for i, j in fairfit._DERIVS], axis=1)
 
 
@@ -95,17 +103,27 @@ def _linearise(residual, jet, basis):
     return J.reshape(-1, basis.shape[-1])
 
 
-def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
+def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
+        peak_samples=None):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
     respectively. 'fairfit' uses its exact curvature variation energy in
     the identical solver. 'highlight' adds two orthogonal stripe sets.
     'isotropic' averages the same loss over all stripe angles in closed
-    form. The soft distance band sets a nominal RMS via
+    form. 'angular' adds reflection.Field at two light
+    angles by default. The field uses local screen coordinates with Z
+    along the projection axis. Only this mode accepts a custom field.
+    The soft distance band sets a nominal RMS via
     the same Gaussian extreme-value scale as the panel fitter. An RMS
     penalty plus squared excess beyond the band still allows isolated
     misses. The reported maximum is the actual 3D grid miss.
+
+    Optionally provide extra (u, v, x, y, z) peak_samples on the same
+    uniform projection. After the soft fit, project the net into the
+    distance band on the grid and these probes using the final local
+    fairing metric. This can consume additional RMS. Check the resulting
+    ripple and between-sample error independently.
     """
     from scipy.optimize import brentq
     X = np.asarray(points, float)
@@ -113,7 +131,15 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
         raise ValueError("expected a finite (mu, mv, 3) grid")
     if axis not in (0, 1, 2) or not np.isfinite(band) or band <= 0:
         raise ValueError("expected an axis and positive finite band")
-    if energy not in ("fairfit", "highlight", "isotropic"):
+    from .reflection import Field
+    if energy == "angular":
+        if highlights is None:
+            highlights = Field()
+        elif not isinstance(highlights, Field):
+            raise ValueError("expected a reflection.Field")
+    elif highlights is not None:
+        raise ValueError("a reflection.Field requires angular energy")
+    if energy not in ("fairfit", "highlight", "isotropic", "angular"):
         raise ValueError("unknown energy")
     if not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("expected a positive round count")
@@ -135,11 +161,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
     q, weights = np.polynomial.legendre.leggauss(3)
     nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
     quadrature = np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
-    basis = _matrix(poles, lengths, nodes)
-    R = np.kron(*[S.basis(n, 5, False, t) for n, t in zip(poles, axes)])
+    # QR of a tensor product factors into two small, independent QRs.
+    # Forming the full tall design matrix and factoring it dominates
+    # large scans. Keep the factors separate for rank checks and inversion.
+    Qs, Ts = zip(*(np.linalg.qr(S.basis(n, 5, False, t), mode="reduced")
+                   for n, t in zip(poles, axes)))
+    Q = np.kron(*Qs)
     z = X[:, :, axis].ravel()
-    Q, T = np.linalg.qr(R, mode='reduced')
-    if np.linalg.matrix_rank(T) < len(T):
+    if any(np.linalg.matrix_rank(t) < len(t) for t in Ts):
         raise ValueError("singular sample basis")
     # In these coordinates the distance cost is identity plus the fixed
     # least-squares residual. Find its multiplier for each local model.
@@ -152,22 +181,24 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
     # Measure the penalty increase over the least-squares solution, so
     # unavoidable scatter does not consume the smoothing allowance.
     power = S._peak_allowance(len(z), band) + np.sum(excess(origin)**2)
-    inv = np.linalg.inv(T)
-    basis = basis @ inv
+    inv = [np.linalg.inv(t) for t in Ts]
+    basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
-    initial = basis @ c
-    stripe_loss = _isotropic if energy == "isotropic" else _residual
-    stripe = np.linalg.norm(stripe_loss(initial, diagonal) * quadrature)
-    weight = np.linalg.norm(_variation(initial) * quadrature) / stripe if stripe else 0.
+    if energy in ("highlight", "isotropic"):
+        stripe_loss = _isotropic if energy == "isotropic" else _residual
+        initial = basis @ c
+        stripe = np.linalg.norm(stripe_loss(initial, diagonal) * quadrature)
+        weight = np.linalg.norm(_variation(initial) * quadrature) / stripe if stripe else 0.
 
     def residual(jet):
-        variation = _variation(jet)
-        if energy != "fairfit":
+        variation = _variation(jet, highlights)
+        if energy in ("highlight", "isotropic"):
             variation = np.column_stack((variation, weight * stripe_loss(jet, diagonal)))
         return variation * quadrature
 
+    multiplier = None
     for _ in range(rounds):
         jet = basis @ c
         r = residual(jet).ravel()
@@ -202,11 +233,34 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
         else:
             break
     net = np.empty((*poles, 3))
-    net[:, :, axis] = (inv @ c).reshape(poles)
+    net[:, :, axis] = inv[0] @ c.reshape(poles) @ inv[1].T
     net[:, :, x] = X[0, 0, x] + lengths[0] * S._greville(poles[0], 5)[:, None]
     net[:, :, y] = X[0, 0, y] + lengths[1] * S._greville(poles[1], 5)[None, :]
     surface = S.Surface(net, 5, 5)
+    if peak_samples is not None:
+        samples = np.asarray(peak_samples, float)
+        if (samples.ndim != 2 or samples.shape[1] != 5 or not len(samples)
+                or not np.isfinite(samples).all() or np.any((samples[:, :2] < 0) | (samples[:, :2] > 1))):
+            raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
+        probes = samples[:, [0, 1, x+2, y+2, axis+2]]
+        U, W = S._height_rows(X[:, :, [x, y, axis]], surface.uknots, surface.vknots, probes)
+        # Eigenvectors of the final damped Gauss-Newton system in pole
+        # coordinates. For a stationary fit use the sample metric alone.
+        modes = np.kron(*inv) @ V
+        keep = np.ones_like(w) if multiplier is None else multiplier / (w + multiplier)
+        Bu, Bv = (q @ t for q, t in zip(Qs, Ts))
+        heights = S._limit_heights(X[:, :, axis], Bu, Bv, probes[:, 4], U, W,
+                                   net[:, :, axis], modes, keep, band)
+        if heights is None:
+            raise ValueError("cannot satisfy peak_samples on this control net")
+        net[:, :, axis] = heights
+        surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
     surface.fit = dict(energy=energy, band=band, rmsDeviation=float(np.mean(distance**2)**.5),
                        maxDeviation=float(distance.max()), outsideBand=int((distance > band).sum()))
+    if peak_samples is not None:
+        delta = np.einsum("ij,ij->i", U @ heights, W) - probes[:, 4]
+        surface.fit.update(peakSamples=len(probes), maxProbeDeviation=float(np.max(abs(delta))))
+    if highlights is not None:
+        surface.fit["highlightStrength"] = highlights.strength
     return surface

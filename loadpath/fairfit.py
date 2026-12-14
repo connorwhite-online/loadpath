@@ -374,7 +374,8 @@ class _Exact:
     derivative of the second fundamental form in an orthonormal frame,
     the residual whose square is the curvature-variation energy."""
 
-    def __init__(self, H, order=ORDER):
+    def __init__(self, H, order=ORDER, highlights=None):
+        self.highlights = highlights
         sp = _sp()
         self.faces, S = _stencils(H.fine)
         if not len(S) and H.level < 2:
@@ -429,14 +430,12 @@ class _Exact:
         return np.einsum("ij,ij->i", a, b)
 
     @staticmethod
-    def tensor(D, *, graph=False):
+    def tensor(D, *, graph=False, frame=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
         complex step differentiates it to rounding."""
         dot = _Exact._dot
         Su, Sv = D[:, 0], D[:, 1]
-        S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
-        S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
         E, F = dot(Su, Su), dot(Su, Sv)
         # On a skew span E G - F^2 loses the area to cancellation. Use
         # the cross product and reciprocal tangents directly, including
@@ -446,40 +445,35 @@ class _Exact:
         n = N / da[:, None]
         dual_u = np.cross(Sv, n) / da[:, None]
         dual_v = np.cross(n, Su) / da[:, None]
-        b = {ij: dot(n, S2[ij]) for ij in S2}
-        Gam = {}                                                     # Gam[(l, i, j)]
-        for ij in S2:
-            Gam[(0,) + ij] = dot(S2[ij], dual_u)
-            Gam[(1,) + ij] = dot(S2[ij], dual_v)
-        nab = {}
-        for i in range(2):
-            for j in range(2):
-                for k in range(2):
-                    x = dot(n, S3[i + j + k])
-                    for l in range(2):
-                        x = x - b[(k, l)] * Gam[(l, i, j)] - Gam[(l, k, i)] * b[(l, j)] - Gam[(l, k, j)] * b[(i, l)]
-                    nab[(i, j, k)] = x
-        sE = np.sqrt(E)
-        q = da / sE
-        T = {(0, 0): 1.0 / sE, (1, 0): 0.0 * sE, (0, 1): -(F / E) / q, (1, 1): 1.0 / q}      # T[(i, a)]: e_a = T^i_a S_i
-        out = []
-        for a_, b_, c_ in ((0, 0, 0), (0, 0, 1), (0, 1, 1), (1, 1, 1)):
-            x = 0.0
-            for i in range(2):
-                for j in range(2):
-                    for k in range(2):
-                        x = x + T[(i, a_)] * T[(j, b_)] * T[(k, c_)] * nab[(i, j, k)]
-            out.append(x)
-        if graph:
-            # In the tangent plane the graph gradient vanishes. Its second
-            # derivatives are II and its thirds are the covariant derivative
-            # above (the Christoffel symbols of the graph vanish here).
-            zero = np.zeros_like(E)
-            xx = b[0, 0] / E
-            xy = (b[0, 1] - F * xx) / da
-            yy = (b[1, 1] - (F / E) * (2*b[0, 1] - F*xx)) / (q*q)
-            return np.stack([zero, zero, xx, xy, yy, *out], 1), da
-        return np.stack(out, 1), da
+        # The covariant derivative of the second form is symmetric in
+        # all three slots (Codazzi). Each pair of indices contributes
+        # one connection term. Compute the four distinct entries once.
+        b0, b1, b2 = (dot(n, D[:, j]) for j in (2, 3, 4))
+        u0, u1, u2 = (dot(dual_u, D[:, j]) for j in (2, 3, 4))
+        v0, v1, v2 = (dot(dual_v, D[:, j]) for j in (2, 3, 4))
+        c0 = dot(n, D[:, 5]) - 3*(u0*b0 + v0*b1)
+        c1 = dot(n, D[:, 6]) - (u0*b1 + v0*b2) - 2*(u1*b0 + v1*b1)
+        c2 = dot(n, D[:, 7]) - (u2*b0 + v2*b1) - 2*(u1*b1 + v1*b2)
+        c3 = dot(n, D[:, 8]) - 3*(u2*b1 + v2*b2)
+
+        # e = a Su, f = h Su + k Sv. Contract with f successively,
+        # avoiding the zero terms and repeated mixed partials.
+        a = 1 / np.sqrt(E)
+        k = 1 / (da * a)
+        h = -(F / E) * k
+        d0, d1, d2 = h*c0 + k*c1, h*c1 + k*c2, h*c2 + k*c3
+        g0, g1 = h*d0 + k*d1, h*d1 + k*d2
+        t = np.stack((a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), 1)
+        if frame or graph:
+            l, m = h*b0 + k*b1, h*b1 + k*b2
+            B = np.stack((a*a*b0, a*l, h*l + k*m), 1)
+            if graph:
+                # In the tangent graph the gradient and Christoffel symbols
+                # vanish, so II and its covariant derivative are the jets.
+                return np.column_stack((np.zeros_like(B[:, :2]), B, t)), da
+            e = Su * a[:, None]
+            return t, da, (n, e, np.cross(n, e), B)
+        return t, da
 
     def _highlight(self, D):
         """Four strip orientations centred on normal incidence at each point.
@@ -502,7 +496,7 @@ class _Exact:
         if energy == "highlight":
             r, da = self._highlight(D)
             return r * np.sqrt(w * da)[:, None]
-        return variation_residual(D, energy, w)
+        return variation_residual(D, energy, w, highlights=self.highlights)
 
     def linearise(self, C, energy, qw=None):
         """(r0, J): the residual at C and its exact Jacobian in the control
@@ -570,13 +564,18 @@ class _Exact:
         return va, vh, w, area, h
 
 
-def variation_residual(D, energy="variation", weights=1.):
+def variation_residual(D, energy="variation", weights=1., *, highlights=None):
     """Area-weighted curvature variation on arbitrary third-order surface jets."""
-    t, da = _Exact.tensor(D)
+    if highlights is None:
+        t, da = _Exact.tensor(D)
+    else:
+        t, da, frame = _Exact.tensor(D, frame=True)
     if energy == "mcv":
         r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
     else:
         r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
+    if highlights is not None:
+        r = np.column_stack((r, highlights.residual(t, frame)))
     return r * np.sqrt(weights * da)[:, None]
 
 
@@ -1324,7 +1323,7 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
 
 def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *, wavelength=None,
              energy="variation", rule=None, robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
-             planes=True, seed=0, progress=None):
+             planes=True, seed=0, progress=None, highlights=None):
     """Fit `cage` (a `subd.Cage`, its control points near `mesh`) so its
     limit surface is the fairest the mesh's lumps allow.
 
@@ -1354,6 +1353,9 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 The last minimises the variation of reflection stripe
                 direction and log spacing in local normal views. To target
                 a soft 0.5 mm data residual use sigma=.5, rule="morozov".
+    highlights  optional reflection.Field for "variation" or "mcv".
+                Adds the rate of change of angular reflection direction
+                and spacing in a fixed orthographic view.
     rule        "cv" | "risk" | "discrepancy" | "morozov" (module
                 docstring); None: "cv" with a symmetry, "risk" without
     robust      the energy as an L1 norm of the curvature variation
@@ -1386,6 +1388,10 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
     t0 = time.time()
     if energy not in ENERGIES or rule not in RULES + (None,):
         raise ValueError(f"energy in {ENERGIES}, rule in {RULES}")
+    if highlights is not None:
+        from .reflection import Field
+        if not isinstance(highlights, Field) or energy not in ("variation", "mcv"):
+            raise ValueError("highlights requires a reflection.Field and variation or mcv energy")
     sp = _sp()
     rng = np.random.default_rng(seed)
     H = subd.Hierarchy(cage, level)
@@ -1444,7 +1450,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         Lc, Ls, A, smooth = _fine_operators(H, P0)
         repaired += 1
     area = float(A.sum())
-    X = _Exact(H) if energy in _NONLINEAR else None
+    X = _Exact(H, highlights=highlights) if energy in _NONLINEAR else None
     before = curvature_variation(H, C, X)
     R, coupled, f = fairness_matrix(H, C, energy, X=X)
     qw = None
@@ -1614,6 +1620,11 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             if robust:
                 if energy == "highlight":
                     x = np.linalg.norm(X._highlight(X.derivs(C))[0], axis=1)
+                elif highlights is not None:
+                    D = X.derivs(C)
+                    area = np.linalg.norm(np.cross(D[:, 0], D[:, 1]), axis=1)
+                    rows = variation_residual(D, energy, 1/area, highlights=highlights)
+                    x = np.linalg.norm(rows, axis=1)
                 else:
                     va, vh = X.measures(C)[:2]
                     x = np.sqrt(vh if energy == "mcv" else va)
@@ -1644,6 +1655,8 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
         repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
+    if highlights is not None:
+        report["highlightStrength"] = highlights.strength
     if "cvRaw" in ev:
         report.update(cv=float(ev["J"]), cvRaw=float(ev["cvRaw"]), halfVariance=float(ev["halfVariance"]))
     for e in trail:

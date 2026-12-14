@@ -767,3 +767,31 @@ These are stronger sources of analytic patches than sculpted consumer
 skins. Screen for usable topology, smooth spans and duplicate families
 before assigning a training budget. Exclude [Fusion 360 Gallery](https://github.com/AutodeskAILab/Fusion360GalleryDataset/blob/master/LICENSE.md)
 from commercial use under its research-only terms.
+
+### Predict a cage within a known product family
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.control_prior --out prior
+```
+
+`control_prior` predicts a complete fixed-topology subdivision cage
+from 32 mesh quantiles. It assumes known axes and family. Each family
+uses 12 training shapes and four new test shapes at 1.25 mm pitch,
+including one canonical test. Clean labels and the direct baseline use
+six iterations of `subd.fit_cage`. The regression improved on the direct
+fit on all 12 tests, reducing pooled two-way RMS from 0.288 to 0.222 mm.
+The mouse, bottle and remote nets
+have 210, 258 and 162 control points respectively. Predicting a cage took
+6.5 ms median CPU time. A separate 41 × 17 check on the seed 12 remote
+found 0.410 mm peak-to-valley departure from a plane on the top. This test establishes
+neither generalization to other families nor a Class A result.
+
+Two further STEP sources have explicit synthetic data grants.
+[Autodesk Zero-to-CAD 100K](https://huggingface.co/datasets/ADSKAILab/Zero-To-CAD-100k/blob/48bcf0a8c6fbfb47a27f5662007c24dff8d754ae/README.md)
+uses Apache 2.0. [Ayt1da's 22,800 tube solids](https://huggingface.co/datasets/Ayt1da/tube-cad-synthetic/blob/b05962f1bcbdb1551a31c864bab67482c737fe59/docs/DATASET_DETAILS.md)
+use CC0. Both need an audit for suitable smooth faces. At an assumed
+0.1–0.5 accepted faces per solid, 10,000 faces would need 20,000–100,000
+solids. At 0.5–5 CPU seconds per solid that is 3–139 CPU hours of preparation.
+At four degradations per face and 30 epochs, 200–2,000 examples per second
+would take 10–100 GPU minutes. These are planning estimates. The pilot
+used only the local synthetic generator on CPU.
