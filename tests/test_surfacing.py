@@ -554,6 +554,39 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_edge_selection_matches_bernstein_coefficients():
+    from loadpath.panelerror import _split_edges
+
+    # Duplicated, reordered owners as in a subdivision round. Two equal
+    # edge coefficients on the first cell exercise deterministic bisection.
+    rng = np.random.default_rng(73)
+    owners = np.array([2, 0, 1, 0, 2, 1])
+    curvature = rng.uniform(1., 6., (3, 2))
+    for dim in (1, 3):
+        offset = 2 + dim
+        cells = rng.random((len(owners), 3, offset + dim))
+        cells[0, 1] = cells[0, 0]
+        cells[0, 2, :2] += 2.
+        nxt = np.roll(cells, -1, axis=1)
+        delta = (cells[:, :, :2] - nxt[:, :, :2])**2
+        base = np.linalg.norm(cells[:, :, offset:] + nxt[:, :, offset:], axis=2)/2
+        coeff = base + (delta * curvature[owners, None]).sum(axis=2)/4
+        best = np.median(coeff.max(axis=1))
+        for finer in (curvature[:0], curvature/2):
+            upper = coeff.max(axis=1)
+            if len(finer):
+                tight = base + (delta * finer[owners, None]).sum(axis=2)/4
+                upper[tight.max(axis=1) < best] = best
+            keep = upper > best + .001
+            rows, edges, retired = _split_edges(cells, offset, owners, curvature, finer, best, .001, best)
+            np.testing.assert_array_equal(rows, np.flatnonzero(keep))
+            np.testing.assert_array_equal(edges, coeff[keep].argmax(axis=1))
+            assert edges[0] == 1 and retired == upper[~keep].max(initial=best)
+        cells[0, 1, -1] = np.nan
+        with np.testing.assert_raises_regex(ValueError, "non-finite"):
+            _split_edges(cells, offset, owners, curvature, curvature[:0], best, .001, best)
+
+
 def test_triangle_peak_pruning_preserves_the_violating_witness():
     from scipy.interpolate import BSpline
     from scipy.optimize import brentq

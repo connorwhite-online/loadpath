@@ -129,7 +129,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     must reduce the combined energy within the projected training RMS
     and point limits. The point limits alone leave gaps between probes.
 
-    To bound error over source triangles (OpenCascade), pass triples of
+    To bound error over whole source triangles, pass triples of
     zero-based indices into peak_samples as peak_triangles, and a positive
     triangle_precision below band in model units. UV and XYZ are affine
     across each triangle. The caller is responsible for domain coverage.
@@ -282,17 +282,22 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         values = probes[:, 4]
         limit = band
         if peak_triangles is not None:
+            from .classa import _BSplineFace
             faces = panelerror._indices(peak_triangles, len(samples))
             used, inverse = np.unique(faces.ravel(), return_inverse=True)
             mesh = samples[used, 2:], inverse.reshape(faces.shape), samples[used, :2]
             witnesses = []
             limit -= triangle_precision
 
+            # The scan is an open polynomial graph. Only the height poles
+            # change. Reuse the spline bases and recenter each trial exactly
+            # as for a fresh face, including all three error components.
+            ev = _BSplineFace.from_surface(surface)
+
             def bound(heights):
-                poles3d = net.copy()
-                poles3d[:, :, axis] = heights
-                candidate = surface.with_poles(poles3d)
-                return panelerror.triangle_peak(candidate.face(), *mesh, triangle_precision/2)
+                ev.origin[axis] = heights[0, 0]
+                ev.A[:, :, axis] = heights - ev.origin[axis]
+                return panelerror._triangle_peak(ev, *mesh, triangle_precision/2)
 
         def project(trial, directions, weights):
             return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit)

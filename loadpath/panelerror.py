@@ -4,9 +4,11 @@ The source position and its matching UV are both affine in barycentric
 coordinates. The error vector therefore has the same second derivatives
 as the spline. Bound their norms by their B-spline control hulls. This
 works across knots provided first derivatives are continuous. Checked on
-a quadratic with an interior peak and the Carrera's folded paint panels.
+a quadratic with an interior peak, the Carrera's folded paint panels
+and the six bounded Carrera height scans.
 """
 import numpy as np
+from numba import njit
 
 
 def _check_precision(precision, limit):
@@ -84,12 +86,62 @@ def _curvature(U, V, net, vertices, finer=False):
     return result
 
 
+@njit(cache=True)
+def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired):
+    """Select the largest remaining edge per triangle without a rotated copy."""
+    if not np.isfinite(best):
+        raise ValueError("non-finite triangle bound")
+    rows = np.empty(len(ids), np.intp)
+    choices = np.empty(len(ids), np.intp)
+    count = 0
+    for i, owner in enumerate(ids):
+        # Taylor-expand at the unknown maximizer. The linear terms cancel
+        # on taking the barycentric average. The remaining error is bounded
+        # by 1/2 sum_{i<j} lambda_i lambda_j Q(p_i-p_j), Q(d)=d' curvature d.
+        # In the degree-two Bernstein basis the vertex coefficients are
+        # attained and the three edge coefficients are bounded as follows.
+        upper = tight = -1.
+        choice = 0
+        for j in range(3):
+            k = (j + 1) % 3
+            du = cells[i, j, 0] - cells[i, k, 0]
+            dv = cells[i, j, 1] - cells[i, k, 1]
+            if offset == 3:  # scalar height error
+                base = abs(cells[i, j, offset] + cells[i, k, offset])/2
+            else:
+                length2 = 0.
+                for a in range(offset, cells.shape[2]):
+                    x = cells[i, j, a] + cells[i, k, a]
+                    length2 += x*x
+                base = np.sqrt(length2)/2
+            edge = base + (du*du*curvature[owner, 0] + dv*dv*curvature[owner, 1])/4
+            if not np.isfinite(edge):
+                raise ValueError("non-finite triangle bound")
+            if edge > upper:  # first edge wins ties
+                upper, choice = edge, j
+            if len(finer):
+                local = base + (du*du*finer[owner, 0] + dv*dv*finer[owner, 1])/4
+                if not np.isfinite(local):
+                    raise ValueError("non-finite triangle bound")
+                tight = max(tight, local)
+        if len(finer) and tight < best:
+            # All three vertex coefficients are already bounded by best.
+            upper = best
+        if upper > best + precision:
+            rows[count] = i
+            choices[count] = choice
+            count += 1
+        else:
+            retired = max(retired, upper)
+    return rows[:count], choices[:count], retired
+
+
 def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
     """Enclose the largest corresponding-point distance and return a witness."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     curvature = _curvature(U, V, net, uv[triangles])
-    finer = None
+    finer = curvature[:0]
     samples = 0
 
     def evaluate(x):
@@ -107,52 +159,34 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
     i, j = np.unravel_index(errors.argmax(), errors.shape)
     best, witness, owner = errors[i, j], cells[i, j].copy(), i
     retired = best
+    rotations = np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
     for _ in range(np.finfo(float).nmant):
-        # Taylor-expand at the unknown maximizer. The linear terms cancel
-        # on taking the barycentric average. The remaining error is bounded
-        # by 1/2 sum_{i<j} lambda_i lambda_j Q(p_i-p_j), Q(d)=d' curvature d.
-        # In the degree-two Bernstein basis the vertex coefficients are
-        # attained and the three edge coefficients are bounded as follows.
-        other = np.roll(cells, -1, axis=1)
-        if points.shape[1] == 1:
-            edge = np.abs(cells[:, :, offset] + other[:, :, offset])/2
-        else:
-            edge = np.linalg.norm(cells[:, :, offset:] + other[:, :, offset:], axis=2)/2
-        delta2 = np.square(cells[:, :, :2] - other[:, :, :2])
         # Once a fit needs another constraint, only its witness matters.
         # If subdivision grew the active set, localize off-trim curvature
         # again to discard cells that cannot beat an attained distance.
         # Keep the original bisection order on all surviving cells.
-        if finer is None and limit is not None and max(best, retired) > limit and len(ids) > len(triangles):
+        if limit is not None and not len(finer) and max(best, retired) > limit and len(ids) > len(triangles):
             finer = _curvature(U, V, net, uv[triangles], finer=True)
-        if finer is not None:
-            tight = edge + np.einsum("ijk,ik->ij", delta2, finer[ids])/4
-        edge += np.einsum("ijk,ik->ij", delta2, curvature[ids])/4
-        upper = np.maximum(np.maximum(edge[:, 0], edge[:, 1]), edge[:, 2])
-        if not np.isfinite(upper).all() or not np.isfinite(best):
-            raise ValueError("non-finite triangle bound")
-        if finer is not None:
-            # All three vertex coefficients are already bounded by best.
-            upper[(tight < best).all(axis=1)] = best
-        keep = upper > best + precision
-        retired = max(retired, upper[~keep].max(initial=0.))
-        if not keep.any():
+        rows, k, retired = _split_edges(cells, offset, ids, curvature, finer, best, precision, retired)
+        if not len(rows):
             return best, max(best, retired), int(owner), witness, samples
-        # Bisect the edge with the highest remaining coefficient.
-        # A loose bound on a flat ridge can keep both children active.
-        # Fail closed instead of allowing exponential temporary storage.
-        ids = ids[keep]
+        # Fail closed before allocating children for a broad, flat ridge.
+        ids = ids[rows]
         if len(ids) > max(len(triangles), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("triangle peak refinement exceeded the working set")
-        k = edge[keep].argmax(axis=1)
-        a, b, c = cells[keep][np.arange(len(ids))[:, None], (k[:, None] + np.arange(3)) % 3].transpose(1, 0, 2)
+        a, b, c = cells[rows, rotations[k].T]
         mid = evaluate((a[:, :offset] + b[:, :offset])/2)
         d = np.linalg.norm(mid[:, offset:], axis=1)
         i = d.argmax()
         if d[i] > best:
             best, witness, owner = d[i], mid[i].copy(), ids[i]
-        cells = np.concatenate((np.stack((a, mid, c), axis=1), np.stack((mid, b, c), axis=1)))
-        ids = np.tile(ids, 2)
+        # Pack both children directly in the next batch. Keep all left
+        # halves first so ties still select the same witness.
+        n = len(ids)
+        cells = np.empty((2*n, 3, mid.shape[1]), dtype=cells.dtype)
+        cells[:n, 0], cells[:n, 1], cells[:n, 2] = a, mid, c
+        cells[n:, 0], cells[n:, 1], cells[n:, 2] = mid, b, c
+        ids = np.concatenate((ids, ids))
     raise ValueError("could not resolve triangle peak to the requested precision")
 
 
@@ -169,6 +203,11 @@ def triangle_peak(face, points, triangles, uv, precision):
     if (not isinstance(ev, classa._BSplineFace) or ev.rational or ev.wrap is not None
             or min(ev.p, ev.q) < 2):
         raise ValueError("expected a nonperiodic polynomial panel of degree at least two")
+    return _triangle_peak(ev, points, triangles, uv, precision)
+
+
+def _triangle_peak(ev, points, triangles, uv, precision):
+    """Evaluate a nonperiodic polynomial net in its local frame."""
     xyz, uv = np.asarray(points, float), np.asarray(uv, float)
     if (uv.ndim != 2 or xyz.shape != (len(uv), 3) or uv.shape != (len(xyz), 2) or not np.isfinite(xyz).all()
             or not np.isfinite(uv).all() or not np.isfinite(precision) or precision <= 0):

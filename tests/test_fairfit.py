@@ -961,6 +961,16 @@ def test_triangle_guard_catches_a_bow_between_side_panel_probes():
         fit(scan, **options, peak_triangles=triangles)
     with np.testing.assert_raises_regex(ValueError, "indexing"):
         fit(scan, **options, peak_triangles=[[0, 1, 4]], triangle_precision=.0001)
+    # The fast trial evaluator must restore world XYZ even with a
+    # translated origin and an extra probe outside the triangle index set.
+    offset = [2.**20, 512., -2.**22]
+    extra = np.vstack((samples, [.5, .5, 0., .8, 0.]))
+    extra[:, 2:] += offset
+    moved = fit(scan + offset, **dict(options, peak_samples=extra),
+                peak_triangles=triangles, triangle_precision=.0001, refine=1)
+    assert moved.fit["triangleWitnessUV"]
+    assert moved.fit["trianglePeak"] == triangle_peak(
+        moved.face(), extra[:4, 2:], triangles, extra[:4, :2], .00005)
     samples[0, 3] = -2.  # incompatible with the training station
     with np.testing.assert_raises_regex(ValueError, "cannot satisfy"):
         fit(scan, **options, peak_triangles=triangles, triangle_precision=.0001)

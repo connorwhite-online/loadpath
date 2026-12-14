@@ -1570,6 +1570,22 @@ These numerical bounds use the supplied triangles at fixed UV.
 The check locations are separate samples of the same mesh. Grades
 apply to individual rectangular faces, with no trims or joins.
 
+### Repeated triangle checks
+
+Add `--refine 1 --repeats 10` to the bounded command for five fits
+per window. Trial nets reuse the polynomial bases in a local frame.
+A compiled loop selects edges for subdivision in source order. Against
+`3ae470f`, all 30 reopened control nets, fixed-UV peak intervals and
+both zebra sheets matched exactly. Alternating the two implementations
+over ten warm runs with one BLAS thread, the sum of six per-face CPU
+medians fell from 279 to 247 ms for fairfit and from 551 to 520 ms for angular.
+Rechecking all 30 imported faces at 0.00001 mm precision took 57.8 ms
+median CPU time, down from 89.7 ms. These timings exclude file I/O.
+
+Short runs pay for Numba startup. After a probe-only warmup, the first
+bounded fairfit windshield took 720 ms with an empty compiler cache and
+192 ms in a new process with the cache populated, versus 124 ms before.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
