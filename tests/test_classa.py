@@ -1146,3 +1146,32 @@ def test_a_face_is_judged_extremum_for_extremum_against_a_reference():
     # a ripple no taller than the reference's own noise cannot be told from it
     m = C.face_metrics(big, 48, size=L, reference=C.MirrorForm(ref, [L / 2, 30, 0], [0, 1, 0], noise=0.06))[0]
     assert m["ripple"]["um"] == 0 and m["extrema"] <= m["referenceExtrema"], m
+
+
+def test_a_ripple_shorter_than_the_reference_can_carry_is_not_read():
+    # a 60 um ripple at 6 mm on a 60 mm run: visible on its own, but not against a reference whose
+    # facets are 2 mm (a crest needs two edges, so its shortest half-wave is 4 mm)
+    s = np.linspace(0, 60, 241)
+    off = 0.06 * np.sin(2 * np.pi * s / 6)
+    seg = np.diff(s)
+    turn, amp, L = C._ripple(None, np.r_[seg, seg[-1]], offset=off)
+    assert np.degrees(turn) > C.KINK_DEG and abs(L - 6) < 0.5, (turn, amp, L)    # the end crests move with the quadratic taken out
+    assert C._ripple(None, np.r_[seg, seg[-1]], offset=off, shortest=4.0)[0] == 0
+    L_, _, face, mesh = _crown_case(n=81)
+    assert abs(mesh(lambda x: 0 * x).resolution - 2.125) < 0.2
+
+
+def test_a_reference_reads_its_closest_triangle_not_its_nearest_centroid():
+    # a cylinder of long strips (a CAD tessellation's slivers): a point on a strip near its end is nearer
+    # the centroid of the strip beside it than its own, whose plane then reads it off the surface
+    a = np.linspace(0, np.pi / 2, 9)
+    ring = np.c_[10 * np.cos(a), 10 * np.sin(a)]
+    V = np.r_[np.c_[ring, np.zeros(9)], np.c_[ring, np.full(9, 200.0)]]
+    F = np.array([[i, i + 1, 10 + i] for i in range(8)] + [[i, 10 + i, 9 + i] for i in range(8)])
+    N = np.c_[V[:, :2] / 10, np.zeros(18)]
+    form = C.MeshForm(V, F, N)
+    rng = np.random.default_rng(0)
+    t = rng.integers(0, len(F), 200)
+    w = rng.dirichlet([1, 1, 1], 200)
+    X = np.einsum("tk,tkj->tj", w, V[F[t]])
+    assert np.abs(form.offset(X)).max() < 1e-9
