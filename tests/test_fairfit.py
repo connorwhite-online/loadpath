@@ -490,6 +490,34 @@ def test_zebra_rates_match_reflected_light_differences_and_a_cylinder():
         highlightfit.zebra_field([[0, 1, 0, 0, 0, 0, 0, 0, 0]], 1., [0.])
 
 
+def test_trimmed_highlight_cell_assembly_matches_dense_spline():
+    from loadpath import highlightfit as hf
+    from loadpath import surfacing as S
+
+    # Unequal spans, exact knots, repeated stations and a hole in the
+    # interior. A single quintic span has no interior knot at all.
+    rng = np.random.default_rng(911)
+    for poles in ((6, 6), (8, 11)):
+        edges = [np.unique(S._flat_knots(n, 5, False)) for n in poles]
+        knots = np.stack(np.meshgrid(*edges), -1).reshape(-1, 2)
+        uv = np.vstack((knots, knots[:3], rng.random((87, 2))))
+        uv = uv[(uv[:, 0] < .4) | (uv[:, 1] > .8) | (uv[:, 0] == 1)]
+        rng.shuffle(uv)
+        span = (20., 40.)
+        W = hf._jets(uv, poles, span)
+        cells = hf._JetBasis(uv, poles, span)
+        h = rng.normal(size=np.prod(poles))
+        np.testing.assert_allclose(cells @ h, W @ h, rtol=1e-12, atol=1e-13)
+        # Use arbitrary local slopes to check the chain rule independently
+        # of the particular reflection formula and the data weighting.
+        dr = rng.normal(size=(len(uv), 16, 9))
+        r = rng.normal(size=(len(uv), 16))
+        J = (dr @ W).reshape(r.size, len(h))
+        H, g = cells.normal_equations(dr, r)
+        np.testing.assert_allclose(H, J.T @ J, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(g, J.T @ r.ravel(), rtol=1e-12, atol=1e-12)
+
+
 def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
     from loadpath import highlightfit
 
@@ -917,6 +945,7 @@ if __name__ == "__main__":
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
+              test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
