@@ -561,8 +561,8 @@ cuts that repeat on 4 neighbouring planes are a line, and each line is faired th
 | model (sealed skin, band) | sections | lines (creases) | s |
 |---|---|---|---|
 | CarConcept body (0.14 mm) | 316 | 180 (180) | 33 |
-| Tripo truck body (0.17 mm = 2.58 sigma) | 302 | 198 (167) | 32 |
-| Porsche Mission X skin (0.025 mm) | 354 | 205 (203) | 34 |
+| Tripo truck body (0.17 mm = 2.58 sigma) | 302 | 156 (156) | 33 |
+| Porsche Mission X skin (0.025 mm) | 354 | 194 (194) | 33 |
 
 Pictures: /mnt/project-files/resurface/curvenet/. On the car the lines are the arch flares (in pairs, one at
 each edge of the flare's round), sill, roof and hood edges and fascia edges; on the truck also the belt line,
