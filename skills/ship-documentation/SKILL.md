@@ -1,6 +1,6 @@
 ---
 name: ship-documentation
-description: Ship a hardware build with first-class documentation: renders (quick looks, Blender hero, close-ups of every mount and opening), an IKEA-style step-by-step assembly guide, wiring diagram and a full BOM, all generated from the real assembly. Use when a printed-part project (an arm, an enclosure, a mount, a kit) is ready to hand to a builder, publish, or sell.
+description: Ship a hardware build with first-class documentation: renders (quick looks, Blender hero, close-ups of every mount and opening), an IKEA-style step-by-step assembly guide, wiring diagram and a full BOM, all generated from the real assembly. Use when a printed-part project (an arm, an enclosure, a mount, a kit) or an electronics kit (a PCB to hand-solder, a harness to crimp) is ready to hand to a builder, publish, or sell.
 ---
 
 # Ship a build with its documentation
@@ -55,6 +55,21 @@ Every number and every picture comes from data that exists:
 - Page 1: all parts, all fasteners, counts. The last pages: wiring and BOM.
 - Sub-assemblies: build them in their own steps, then show them as one in the next (put the finished parts in `before`, which `docpack` does for you in order).
 - Original numbering: if you derive a guide from an upstream one (credit it, and respect its licence), follow its step order and say what changed.
+
+## Electronics kits (a PCB to hand-solder, a harness to crimp)
+
+The same rules, for a board or harness someone builds at a bench. Reference build: the rev B ECU guide in
+connorwhite-online/junkr-obd (`docs/ecu-revb/manual/`, source in `src/`, renderer in `src/la/`).
+
+- **Geometry from the board file.** Every board picture comes from the KiCad PCB (`kicad-cli pcb export glb`, part models from the KiCad STEP library via cascadio), so positions, pad numbers and keying are the real ones. Hand tools, terminals, plugs and joints are small dimensioned 3D models (trimesh + manifold3d), never sketches.
+- **Section views are cut, not drawn.** Model half the part (y >= 0) and put a cap mesh on the cut plane; the renderer hatches caps by material: board 45°, metal -45°, copper solid, solder grey, plastic cross-hatched. Use them for joints (good and each defect), plated-hole fill, ground-plane heat, crimp barrels, cavities and seated headers.
+- **Line art that holds up close.** Silhouettes from depth and part-ID buffers, creases from normals. Test a depth jump against the jump the surface's own slope predicts, or boards and tips seen at a grazing angle turn black. Give every panel in a sequence the same fixed frame (centre and width in mm) so step 1 and step 5 line up.
+- **Teach a skill before it is used.** Soldering (iron and tips, tinning, the five moves, joint chart, ground pins, trimming, wick) and crimping (strip, crimp, inspect, pull, load, remove) come before the first real step, with practice exercises on spare bare boards and spare terminals, each with a pass condition.
+- **Build order:** flat and low parts first, then tall ones; the power supply before anything that draws current; a module that cannot come off (a dev board soldered flat) is tested loose before it is soldered.
+- **Checkpoints after every power-related group.** Resistance to ground with power off, then power on from a bench supply with the current limit written in the step, then the expected current and rail voltages as numbers. Never power at any other time.
+- **An orientation close-up for every polarised or keyed part** (pin 1, capacitor stripe, tab direction, relay coil end, connector pegs, jumper position), the way a mount gets a close-up.
+- **Connector facts settled on paper.** Cavity numbering from the maker's drawing rule (mating face vs wire side), wide versus narrow terminal columns, which plug sits where. The builder's one-wire continuity check confirms their hands, not the drawing. Nothing is left "to confirm on the bench" that a document can settle.
+- **Words in an electronics guide:** short lines numbered to match the bubbles in the picture; chips on each step for parts and counts, tip and temperature, and time; tables only for values the builder must read off (meter readings, pin tables); a warning only where a mistake is expensive. Fixed Letter pages, one big step number per page, an overflow check in the build.
 
 ## Wiring
 

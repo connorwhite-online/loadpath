@@ -656,6 +656,17 @@ A real car (2026-12-13; a Porsche GLB that stays on the owner's machine, numbers
   - Re-run (3d452c7, cbb84c8): 3_T_EXT_BODY_0.3's 440 mm miss is gone, but the mesher gave it up at its 60 s. The mesher's time follows the surface's knots and the chord (the gate's tolerance), not its rows: a 2 × 1.5 m sheet with 0.3 mm of noise, at a 0.01 mm chord, meshed in 47 s on uniform knots (its edge 1.6 mm off), 67 s with 16 and 48 knots added and rows at the uniform span (3.8 mm off), and 103 s with 16 and 93 added and rows in each refined cell (0.7 mm off). Rows in a cell only where the fit misses past the gate's limit added the same knots (16 and 91, 104 s) and were not kept. A face the mesher gives up now says its poles, the knots added, the finest interval and the chord. 125_T_EXT_BODY_0 still crosses its loop (291 of 2298 capped points past, 64.3 mm at the share) and the three carbon panels lie 6.8-9.6 mm off their loops.
   - Boundary loops are walked through the triangles round each vertex. Where a hole's edge touches itself at a triangle's corner, igl's walk closed its loop across the hole (361 mm on a 250 × 300 mm opening), and the edge measured 6 mm off a surface that held it to 0.2; on the Carrera's rims it merged and dropped bolt holes. Elsewhere the loops are igl's, in its order.
   - On the Carrera: its ground plane (11 m², 0.1% of the rest in or past it) is the scene, and the run refuses at 42% as the Porsche does. With the scene left in, against 408f449: one more panel kept (boot.009_0.1, its edge 5.8 → 0.85 mm, but its own gate fails: 4.2 mm at the 99th percentile against 1.56); boot.010_0.6 2.2 → 1.6 mm. The underbody (28 triangles, 177-287 mm edges) misses by 20 mm with its knots at the floor, 88 mm, and says so. The eval car and the noisy car are unchanged (no fit misses its caps there).
+
+A public car in CI (2026-12-13, 408f449): `.github/workflows/panels-car.yml` runs `--panels` on the PlayCanvas Carrera 4S, the GLB main's tools/porsche_panels.py pins (sha256 checked), whole, at `--scale 1000` (metres; 4.38 m long). `loadpath/benchmarks/panels_car.py` prints the table and fails on a face over 2× its panel or a skin share under 0.85. The run exits 3 in 34 s with 7 faces, shape gate p99 823.9 mm. The body never reaches the fit:
+- Its paint (seven "paint" primitives) lies under a clear coat, boot.011 (BLEND, alpha 0.46, 212 pieces). The coat is glass, and as an occluder it leaves the paint `recessed` or `hidden`. The skin check counts neither, so the lost body does not lower its share.
+- The largest panel is Plane_0, a four-vertex shadow quad under the car: 4.6 × 6.8 m, 13.96 m², longer than the car. Its material is BLEND with its alpha in a texture, and `_transparent` reads only the factor's alpha (1.0). The quad makes the share 0.902 and the check pass.
+- With the coat and the quad taken out (a scratch run at faee330, not the eval; classify is the same at 408f449) the paint is seen: 0.857 of the seen sheets' seen area, which sets the 0.85 bound. The run is refused at a share of 0.33: boot.008_0.6 (3.62 m²) and four other body pieces are `nonmanifold` for 2 edges on three faces and 4-5 turned edges each. The coat in the paint's place gives 0.41 the same way.
+
+The Mission X's failures on the 911:
+- A face far over its panel's area (215× before 2d18118): no. The worst kept face is 1.004× (boot.009_0.6); faces held to their loops at 2.6-4.1× (boot.010_0.1, 0.2) are dropped by the check.
+- A fit far off a plain disk panel's own edge (455 mm): yes at faee330, 234.1 mm on bumper_front.009_0.1 (8204 mm², one loop), now kept; at 408f449 the worst is underbody_0.0's 35.0 mm (above).
+- A self-crossing loop on a wrapped body piece: not reached; no body piece is fitted.
+- Little skin kept (3%): yes, none of the body, but the check reads 0.902 (above). Until the quad and the coat are read for what they are, the share is the quad's and clears the bound; the job fails on the run's exit (the shape gate), not on the share.
 Not there:
 - Fused meshes with no groove that closes off a sheet (a box; a skin whose shut lines are only drawn) are refused (exit 2). One with grooves is cut first: below.
 - Coarse facets count against the gate. The gate samples the source's triangle interiors, so chords lying off the theme count as lost. The test car (40 mm pitch) fails at full size (p99 about 1.5 mm against 0.99) and is run at `--size 1100`. The eval car (20 mm) passes at full size.
@@ -747,6 +758,32 @@ Not there:
   its width at a large ball reads as a groove.
 - Where channels meet, crumbs smaller than the widest crossing go to the nearest panel; three panels meeting at a point
   can leave a seam a few edges long between two that were not designed to touch (hood | front door, above).
+
+## Coarse layout on the fine surface: `--layout` (2026-12-13)
+
+Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
+(8 star points) on the dense cage's limit surface S (`subdlayout.lay_on`, wired as `_layout_brep`;
+`--no-layout` turns it off). Each rectangle is one B-spline fitted to the SOURCE mesh's own points, carried
+into the rectangle's parameters through S's closest triangle, with knots halved where it misses most until
+it reads the points as well as S does (p99): the fewest poles that keep S's accuracy. It is kept when the
+faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
+runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
+(`classa.check(form=MeshForm(...))`).
+
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 29k | 0.525 (1.328) | pass | wiggle 6/6, 12 creases, G1 0 | 192 |
+| Tripo truck body | 6, valid | 82k | 1.159 (2.934) | fail | wiggle 6/6, 12 creases, G1 0 | 335 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | fail | wiggle 135 | 303 |
+
+Poles against accuracy on the car (6 faces, same cages; input p99 / shape gate p99, mm): fitted to S, 57k
+poles 0.99 / 1.39 (138k with every sample held to the tolerance); fitted to the source, uniform 4.3k
+1.66 / 2.12, 11.7k 0.83 / 0.95, the rule above 27k 0.49 / 0.57, refined on 128k 0.28 / 0.25.
+
+What does not help (car): splitting each rectangle at its own layout lines (`piece=`: 28 faces, same poles);
+a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map (`align=`: 2 of the car's 40
+found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
+of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
 
 ## Exit codes of `loadpath resurface`
 

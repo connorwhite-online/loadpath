@@ -1,0 +1,70 @@
+name: Panel mode on a public car
+# `loadpath resurface --panels` on the PlayCanvas Porsche 911 Carrera 4S, so
+# a cloud session can read panel mode on a real car without the owner's.
+# The GLB is the one main's tools/porsche_panels.py pins (downloaded, its
+# sha256 checked, never committed); the table and gates are
+# loadpath/benchmarks/panels_car.py (docs/RESURFACE.md, Panels).
+on:
+  workflow_dispatch:
+  push:
+    branches: [vizcom/panel-mode]
+  # a pull request into panel mode that changes what the run reads
+  pull_request:
+    branches: [vizcom/panel-mode]
+    paths:
+      - .github/workflows/panels-car.yml
+      - loadpath/benchmarks/panels_car.py
+      - loadpath/panels.py
+      - loadpath/cut.py
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  porsche:
+    runs-on: ubuntu-latest
+    # the run's own deadline (1800 s) plus install and download
+    timeout-minutes: 45
+    env:
+      GLB_URL: https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb
+      GLB_SHA256: 84d4d99f2b36d5b191e91dbd28d96669b5ea94810ca3a336714fe18db4beb0fa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # surface: OpenCascade, libigl, trimesh and DracoPy (the GLB's primitives are Draco-compressed)
+      - run: pip install -e '.[render,surface]'
+      - name: Download the 911 and check its hash
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/porsche.glb" "$GLB_URL"
+          echo "$GLB_SHA256  $RUNNER_TEMP/porsche.glb" | sha256sum -c -
+      # the GLB is in metres; --deadline: the panel car takes 273 s, a car
+      # whose body reaches the fit several times that
+      - name: loadpath resurface --panels
+        run: |
+          mkdir -p 911
+          python -u -m loadpath resurface "$RUNNER_TEMP/porsche.glb" --panels --scale 1000 --deadline 1800 \
+            --out 911/911.step | tee 911/run.json
+      - name: Table and gates
+        if: always()
+        run: python -u -m loadpath.benchmarks.panels_car 911/911.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panels-car-911
+          path: |
+            911/911.json
+            911/911.step
+            911/*-zebra.png
+            911/run.json
+          if-no-files-found: warn
+          retention-days: 7
