@@ -569,13 +569,14 @@ class _Exact:
         return va, vh, w, area, h
 
 
-def graph_variation(jet, weights=1.):
+def graph_variation(jet, weights=1., *, highlights=None):
     """variation_residual specialized to (x,y,z(x,y)).
 
     The normal has length factor sqrt(G), G = 1 + |grad z|². The second
     form is z_ij/sqrt(G) and each connection coefficient Gamma^k_ij is
     z_k z_ij/G. Contract the three symmetric correction terms once.
-    Checked against fairfit's full tensor, including its first variation.
+    Checked against fairfit's full tensor and first variation with
+    oblique strip lights and on the six Carrera height scans.
     """
     x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
     E = 1 + x*x
@@ -595,8 +596,24 @@ def graph_variation(jet, weights=1.):
     q = b*t1 + c*t2
     r = b*t2 + c*t3
     m = b*p + c*q
-    return np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m,
-                            b*m + c*(b*q + c*r))) * np.sqrt(weights / np.sqrt(G))[:, None]
+    last = b*m + c*(b*q + c*r)
+    area = np.sqrt(G)
+    variation = np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
+    variation = variation * np.sqrt(weights / area)[:, None]
+    if highlights is None:
+        return variation
+
+    # The stripe field needs the unweighted tensor and the same oriented
+    # frame as _Exact.tensor. Lift the two tangent directions above to
+    # the graph. The last coordinate of f simplifies to a*y/area, even
+    # when b*x and c*y nearly cancel on a steep graph.
+    n = np.column_stack((-x, -y, np.ones_like(x))) / area[:, None]
+    e = np.column_stack((a, np.zeros_like(a), a*x))
+    f = np.column_stack((b, c, a*y/area))
+    B = np.column_stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area[:, None]
+    t = np.column_stack((a**3*t0, a*a*p, a*m, last)) / area[:, None]
+    stripes = highlights.residual(t, (n, e, f, B))
+    return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
 
 
 def variation_residual(D, energy="variation", weights=1., *, highlights=None):

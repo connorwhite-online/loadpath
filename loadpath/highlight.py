@@ -77,14 +77,6 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _variation(jet, highlights=None):
-    """Use fairfit's production residual on the same graph derivatives."""
-    D = np.zeros((*jet.shape, 3), dtype=jet.dtype)
-    D[:, 0, 0] = D[:, 1, 1] = 1
-    D[:, :, 2] = jet
-    return fairfit.variation_residual(D, highlights=highlights)
-
-
 def _matrix(poles, lengths, axes, transforms=None):
     # Transform each 1D derivative before forming the tensor product.
     basis = []
@@ -172,24 +164,28 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     quadrature = np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
     # QR of a tensor product factors into two small, independent QRs.
     # Forming the full tall design matrix and factoring it dominates
-    # large scans. Keep the factors separate for rank checks and inversion.
+    # large scans. Apply Q and its adjoint by axis as well, so increasing
+    # the scan density never builds a (samples x poles) matrix.
     Qs, Ts = zip(*(np.linalg.qr(S.basis(n, 5, False, t), mode="reduced")
                    for n, t in zip(poles, axes)))
-    Q = np.kron(*Qs)
-    z = X[:, :, axis].ravel()
+    Qu, Qv = Qs
+    z = X[:, :, axis]
     if any(np.linalg.matrix_rank(t) < len(t) for t in Ts):
         raise ValueError("singular sample basis")
     # In these coordinates the distance cost is identity plus the fixed
     # least-squares residual. Find its multiplier for each local model.
-    origin = Q.T @ z
+    def adjoint(values):
+        return (Qu.T @ values.reshape(z.shape) @ Qv).ravel()
+
+    origin = adjoint(z)
 
     def excess(h):
-        error = Q @ h - z
+        error = (Qu @ h.reshape(poles) @ Qv.T - z).ravel()
         return error - np.clip(error, -band, band)
 
     # Measure the penalty increase over the least-squares solution, so
     # unavoidable scatter does not consume the smoothing allowance.
-    power = S._peak_allowance(len(z), band) + np.sum(excess(origin)**2)
+    power = S._peak_allowance(z.size, band) + np.sum(excess(origin)**2)
     inv = [np.linalg.inv(t) for t in Ts]
     basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
@@ -200,23 +196,20 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             return _isotropic(jet, diagonal)
         return _residual(jet, diagonal, crossed=energy == "highlight4")
 
+    jet = basis @ c
     if energy not in ("fairfit", "angular"):
-        initial = basis @ c
-        stripe = np.linalg.norm(stripe_loss(initial) * quadrature)
-        weight = np.linalg.norm(fairfit.graph_variation(initial) * quadrature) / stripe if stripe else 0.
+        stripe = np.linalg.norm(stripe_loss(jet) * quadrature)
+        weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
 
     def residual(jet):
-        if highlights is not None:
-            return _variation(jet, highlights) * quadrature
-        variation = fairfit.graph_variation(jet)
+        variation = fairfit.graph_variation(jet, highlights=highlights)
         if energy not in ("fairfit", "angular"):
             variation = np.column_stack((variation, weight * stripe_loss(jet)))
         return variation * quadrature
 
     multiplier = None
+    r = residual(jet).ravel()
     for _ in range(rounds):
-        jet = basis @ c
-        r = residual(jet).ravel()
         J = _linearise(residual, jet, basis)
         w, V = np.linalg.eigh(J.T @ J)
         w = np.maximum(w, 0.)
@@ -226,7 +219,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         # safe even if samples cross the band during the update.
         extra = excess(c)
         slack = power - np.sum((c - origin)**2) - extra @ extra
-        offset = (c - origin + Q.T @ extra) / 2
+        offset = (c - origin + adjoint(extra)) / 2
         radius = np.sqrt(max(0., slack/2 + offset @ offset))
         rhs = V.T @ (J.T @ (J @ offset - r))
         if radius == 0 or not np.any(rhs):
@@ -241,8 +234,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         step = V @ (rhs / (w + multiplier)) - offset
         while np.linalg.norm(step) > np.sqrt(np.finfo(float).eps * power):
             candidate = c + step
-            if np.sum(residual(basis @ candidate)**2) < r @ r:
-                c = candidate
+            # Reuse the accepted derivatives and residual in the next round.
+            trial = basis @ candidate
+            values = residual(trial)
+            if np.sum(values**2) < r @ r:
+                c, jet, r = candidate, trial, values.ravel()
                 break
             step *= .5
         else:
