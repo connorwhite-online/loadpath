@@ -647,6 +647,46 @@ def test_quad_route_draws_under_workqueue_do_not_abort():
     assert "ok" in r.stdout
 
 
+def test_local_prior_learns_the_nonplanar_net_and_keeps_the_plane():
+    from loadpath.benchmarks import local_prior as prior
+
+    rng = np.random.default_rng(18)
+    z = rng.normal(size=(36, len(prior.GRID), len(prior.GRID)))
+    # A known map halves only deviations from the best fitting plane.
+    u, v = np.meshgrid(prior.GRID, prior.GRID, indexing="ij")
+    design = np.column_stack([np.ones(u.size), u.ravel(), v.ravel()])
+    plane = design @ np.linalg.lstsq(design, z.reshape(len(z), -1).T, rcond=None)[0]
+    clean = (z + plane.T.reshape(z.shape)) / 2
+    weights = prior.train(z, clean)
+    assert weights.shape == (13, 16)
+    B = prior._basis(3, prior.GRID)
+    poles = rng.normal(size=(4, 4))
+    noise = B @ poles @ B.T
+    noise -= (design @ np.linalg.lstsq(design, noise.ravel(), rcond=None)[0]).reshape(u.shape)
+    tilted = 4. + u - 2.*v
+    result = prior.predict(tilted + noise, weights)
+    assert result.shape == (4, 4, 3)
+    for k, target in enumerate(((u-.5)*prior.WIDTH, (v-.5)*prior.WIDTH, tilted+.5*noise)):
+        np.testing.assert_allclose(B @ result[..., k] @ B.T, target, atol=1e-11)
+
+
+def test_local_prior_scores_staggered_rays_and_returns_world_poles():
+    from loadpath.benchmarks import local_prior as prior
+
+    mesh = trimesh.creation.box(extents=[80., 80., 80.])
+    batch = prior._patches(mesh, mesh, 5, test=True)
+    assert batch.truth.shape == (len(batch.scan), len(prior.CHECK), len(prior.CHECK))
+    assert set(prior.GRID).isdisjoint(prior.CHECK)
+    assert set(prior.TRAIN).isdisjoint(prior.TEST)
+    weights = np.zeros((13, 16))
+    errors, poles, _ = prior._score(batch, weights)
+    np.testing.assert_allclose(prior.predict_mesh(mesh, weights, seed=5), poles, atol=1e-10)
+    for residual in errors.values():
+        np.testing.assert_allclose(residual, 0., atol=1e-10)
+    np.testing.assert_allclose(poles.mean((1, 2)), batch.sites, atol=1e-10)
+    np.testing.assert_allclose(poles[:, -1, 0] - poles[:, 0, 0], prior.WIDTH * batch.frames[:, 0], atol=1e-10)
+
+
 if __name__ == "__main__":
     import time
 
