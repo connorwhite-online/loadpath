@@ -111,6 +111,13 @@ def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     body = S.sew_solid([_crown(), S.Surface(base, 1, 1), *wall])
     with np.testing.assert_raises(ValueError):
         snapblend.snap_deck(body, (0, 0, 1), tolerance=.01)
+    # A flat-ended vertical wall has an intentional 90 degree rim.
+    sharp = []
+    for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+        sharp.append(S.Surface([[[*a, z], [*b, z]] for z in (0, 5)], 1, 1))
+    cap = S.sew_solid([_crown(), S.Surface(base / 2, 1, 1), *sharp])
+    with np.testing.assert_raises_regex(ValueError, "design crease"):
+        snapblend.snap_deck(cap, (0, 0, 1), tolerance=.2)
     new, stats = snapblend.snap_deck(body, (0, 0, 1), tolerance=.2)
     assert len(stats["deck"]) == 1 and len(stats["neighbours"]) == 4
     with tempfile.TemporaryDirectory() as root:

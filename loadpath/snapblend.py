@@ -231,7 +231,7 @@ def snap_deck(shape, direction, *, tolerance):
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
     from OCP.Geom import Geom_BSplineSurface
-    from . import meshprimitive, stepedit
+    from . import classa, meshprimitive, step, stepedit
 
     axis = np.asarray(direction, float)
     if axis.shape != (3,) or not np.isfinite(axis).all() or not np.linalg.norm(axis):
@@ -240,13 +240,16 @@ def snap_deck(shape, direction, *, tolerance):
         raise ValueError("expected a finite positive movement tolerance")
     axis = axis / np.linalg.norm(axis)
     model = stepedit.Model(shape)
-    if model.open or model.solids != 1:
+    if model.open or model.solids != 1 or stepedit._count(shape, "SHELL") != 1 or not step.shape_valid(shape):
         raise ValueError("expected one closed spline solid")
     poles = [S.Surface.from_geom(BRep_Tool.Surface_s(f)).poles.reshape(-1, 3) for f in model.faces]
     height = max((p @ axis).min() for p in poles)
     deck = {i for i, p in enumerate(poles) if np.abs(p @ axis - height).max() <= tolerance}
     if not deck:
         raise ValueError("no near-planar deck within tolerance")
+    check = classa.check(shape, faces=False, samples=36)
+    if any(deck.intersection(model.by_edge[e][4]) for e in check["creases"] if e in model.by_edge):
+        raise ValueError("refusing to remove a design crease on the deck")
     points = np.concatenate([poles[i] for i in sorted(deck)])
     plane = meshprimitive.fit_primitive(points, tolerance, kinds=("plane",))
     if plane is None:
