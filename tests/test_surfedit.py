@@ -2,6 +2,7 @@
 of faces cut exactly (Geom segments) from one smooth bicubic bump, so the
 seams start G2-exact and any residual after an edit is the edit's own."""
 import hashlib
+import itertools
 import json
 import os
 import sys
@@ -76,6 +77,78 @@ def test_line_move_holds_g2_or_says_full_refit():
         r = SE.edit_surface(d, [{"handle": "L000", "move": [0, 0, 0.3]}], os.path.join(d, "out"))
         assert r["ok"] and r["g2Held"]
         assert r["fullRefit"] or r["facesIdentical"] > 0
+        assert r["classa"]["after"]["fail"]["G0"] == 0 and r["classa"]["after"]["fail"]["kink"] == 0
+
+
+def test_field_jets_are_exact():
+    """The weight field's gradient and Hessian (what a face follows at a seam) are the derivatives of its value."""
+    t = np.linspace(0, 50, 40)
+    C = np.stack([t, 5 * np.sin(t / 10), np.zeros_like(t)], 1)
+    sd = SE._soft_distance(C, C, 10.0)
+    off = float(np.median(sd))
+    f = SE._Field(C, 10.0, off, float(sd.max()) - off + 30.0, float(sd.max()) - off)
+    x = np.array([[10, 20, 5], [25, 12, 9], [30, 30, -7.0]])
+    w, g, H = f.jets(x)
+    assert np.allclose(w, f.value(x))
+    e = 1e-4
+    for k in range(3):
+        step = e * np.eye(3)
+        gn = np.array([(f.value(x + step[j]) - f.value(x - step[j]))[k] / (2 * e) for j in range(3)])
+        assert np.abs(g[k] - gn).max() < 1e-8
+        Hn = np.array([(f.jets(x + step[j])[1] - f.jets(x - step[j])[1])[k] / (2 * e) for j in range(3)])
+        assert np.abs(H[k] - Hn).max() < 1e-8
+
+
+def _l_fixture(folder, cut=0.6):
+    """One bicubic bump cut into an L-shaped face (its domain the rectangle less a corner square, edges along
+    interior iso-lines) and the corner square: a resurface's corner patch."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeWire
+    from OCP.BRepLib import BRepLib
+    from OCP.Geom2d import Geom2d_Line, Geom2d_TrimmedCurve
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+    g = np.linspace(0, 1, 14)
+    X, Y = np.meshgrid(g * 120, g * 120, indexing="ij")
+    s = S.Surface(np.stack([X, Y, 14 * np.exp(-(((X - 60) / 45) ** 2 + ((Y - 60) / 35) ** 2))], -1), 3, 3)
+    geom = s._build()
+    pts = [(0, 0), (1, 0), (1, cut), (cut, cut), (cut, 1), (0, 1), (0, 0)]
+    wire = BRepBuilderAPI_MakeWire()
+    for a, b in itertools.pairwise(pts):
+        d = np.array(b, float) - np.array(a, float)
+        n = float(np.linalg.norm(d))
+        line = Geom2d_Line(gp_Pnt2d(*a), gp_Dir2d(*(d / n)))
+        wire.Add(BRepBuilderAPI_MakeEdge(Geom2d_TrimmedCurve(line, 0.0, n), geom).Edge())
+    face = BRepBuilderAPI_MakeFace(geom, wire.Wire()).Face()
+    BRepLib.BuildCurves3d_s(face)
+    corner = s._build()
+    corner.Segment(cut, 1.0, cut, 1.0)
+    path = os.path.join(folder, "part.step")
+    st.write_step(S.sew([face, BRepBuilderAPI_MakeFace(corner, 1e-6).Face()], 1e-6), path, decimals=None)
+    return path
+
+
+def test_edges_of_an_l_shaped_face_are_not_its_sides():
+    """A corner patch cut out of a face leaves edges on interior iso-lines: they are read from the edge's curve on
+    the face, and belong to no side of the parameter rectangle."""
+    from loadpath.step import read_step
+    with tempfile.TemporaryDirectory() as d:
+        m = SE._Model(read_step(_l_fixture(d)))
+        sides = sorted(str(e["side"]) for i in range(m.n) for e in m.edge_info(i))
+        assert sides == ["None", "None", "u0", "v0"]                 # the L's two edges to the corner; the corner's own sides
+        for i in range(m.n):
+            s = m.surface(i)
+            for e in m.edge_info(i):
+                uv = SE._edge_uv(e, 9)
+                assert np.abs(s(uv[:, 0], uv[:, 1], grid=False) - SE._edge_points(e["edge"], 9)).max() < 1e-6
+
+
+def test_big_line_move_is_applied_whole():
+    """6 mm on a 120 mm part is applied whole (the fit follows the field's derivatives, so the seams keep G2 at any
+    move that does not fold the surface), in a few seconds."""
+    with tempfile.TemporaryDirectory() as d:
+        _fixture(d)
+        r = SE.edit_surface(d, [{"handle": "L000", "move": [0, 0, 6.0]}], os.path.join(d, "out"))
+        assert r["ok"] and r["g2Held"] and not r["partial"]
+        assert r["handlesChanged"][0]["move"] == [0.0, 0.0, 6.0]
         assert r["classa"]["after"]["fail"]["G0"] == 0 and r["classa"]["after"]["fail"]["kink"] == 0
 
 

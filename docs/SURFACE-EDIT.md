@@ -427,6 +427,24 @@ freeform document's `edit` list.
 moves a line, pulls a crown or changes a section radius and refits only the faces that share the handle plus a G2
 collar, keeping every other face bit-identical. The result carries handles changed, faces refit/untouched, seconds,
 classa before/after (with p99 over edge rows) and the seam G2 residual, and says `fullRefit` when the collar had to
-be the whole part. Measured on the concept car (126 faces, full resurface 65 s): a crown pull of 1 mm refits one face
-in 1.9 s; a 2 mm line move on the 88-face STEP refits 48 faces in 18 s with classa limits held. Large line moves
-(more than a few tenths of a mm on the 126-face car) can exceed the kink limit; the result then reports a partial move.
+be the whole part. Measured on the concept car (126 faces, full resurface about 73 s on 4 cores): a crown pull of 1 mm refits one
+face in 1.9 s. Line moves on the 126-face car are applied whole with G0, G1 and kink failures at 0: L011 and L001
+at 0.5, 1, 2 and 5 mm in 17 to 38 s, L017 at 1 mm in 20 s. Two limits remain. L017 at 5 mm and the whole-part line
+L010 (about 1 m, every face is a collar face) at 5 mm are applied as 2.5 mm, reported `partial`, and L010 takes
+longer than a resurface (139 s). Face-level wiggle counts are not part of the held check and stay within 2 of the
+untouched part (20 to 22 against 22).
+
+Why large moves used to fail. Two causes, both fixed in `surfedit.py`.
+
+- Each collar face was fitted to field values alone, so two faces that miss the field by e differ in curvature
+  across their seam by about e/h^2 (h is the knot span), as large as the kink limit and linear in the move. The fit
+  now also follows the field's exact first and second derivatives (`_Field.jets`) along every edge shared with
+  another moved face, each row weighed by what the class allows, and bisects only the knot spans whose rows still
+  miss. Pole counts stay small instead of growing with uniform refinement.
+- 24 of the 126 faces (24 of 88) are L-shaped: a corner patch is trimmed out of a larger face, so the edge to it
+  runs along an interior iso-line, not a side. Edges were assigned to sides by 3D distance, which froze the wrong
+  pole rows and left the notch edges unconstrained. Edges are now classified from their curve in the face's own
+  parameters, and a notch edge gets the same seam rows as a side.
+
+Assumed: the seam rows use the class limits (`classa` kink 1 deg, G1 0.1 deg, half the G0 limit) as the allowed
+residual. Per-face fits run in forked workers when the process has no other threads.
