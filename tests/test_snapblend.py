@@ -48,6 +48,43 @@ def test_rational_cylinder_and_polynomial_source():
     assert 0 < np.linalg.norm(new(t, t)-old(t, t), axis=2).max() <= bound
 
 
+def test_c3_splice_keeps_rim_jets_and_matches_curvature_rates_after_step():
+    arc = S.arc((0, 0, 0), 100., angle=.5)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 24.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    t = np.linspace(0, 1, 17)
+    source = S.fit_surface(target(t, t) + [0., 0., .08], poles=(6, 6), degree=5, fair=0)
+    u, v = (.25, .65), (.2, .75)
+    new, patches, bound = snapblend.reblend(source, target, u=u, v=v, tolerance=.1, continuity=3)
+    assert np.linalg.norm(new(t, t)-source(t, t), axis=2).max() <= bound <= .1
+    x, y = (np.linspace(*limits, len(t)) for limits in (u, v))
+    np.testing.assert_allclose(patches[1][1](t, t), target(x, y), atol=1e-10, rtol=0)
+    for a, b in (([0., 1.], t), (t, [0., 1.])):
+        for order in range(4):
+            for i in range(order+1):
+                np.testing.assert_allclose(new.derivative(a, b, i, order-i),
+                                           source.derivative(a, b, i, order-i), atol=1e-8, rtol=0)
+    with tempfile.TemporaryDirectory() as root:
+        path = str(Path(root)/"cylinder.step")
+        S.write_step(S.sew(sum(patches, [])), path, full_precision=True)
+        r = classa.check_file(path, samples=36, grid=36, detail=True)
+    assert r["counts"]["graded"] == r["counts"]["openEdges"] == 12
+    for metric in ("G0", "G1", "G2", "G3"):
+        assert max(e[metric] for e in r["edges"]) < 1e-8
+
+
+def test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit():
+    old = _crown()
+    plane = snapblend.plane_target(old, (0, 0, 5), (0, 0, 1))
+    kw = dict(u=(.25, .75), v=(.3, .7), continuity=3)
+    with np.testing.assert_raises_regex(ValueError, "less than C3"):
+        snapblend.reblend(old.insert_knots(u=[.25]), plane, tolerance=.1, **kw)
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(old, plane, tolerance=.001, **kw)
+    with np.testing.assert_raises_regex(ValueError, "continuity"):
+        snapblend.reblend(old, plane, tolerance=.1, u=kw["u"], v=kw["v"], continuity=4)
+
+
 def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
     arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
     net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
@@ -56,6 +93,9 @@ def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
     placed = snapblend.place_target(target, shifted, u=(.25, .75), v=(.2, .7))
     np.testing.assert_allclose(placed.poles, net, atol=1e-10)
     np.testing.assert_allclose(placed.weights, target.weights)
+    c3 = snapblend.place_target(target, shifted, u=(.25, .75), v=(.2, .7), continuity=3)
+    np.testing.assert_allclose(c3.poles, net, atol=1e-10)
+    np.testing.assert_allclose(c3.weights, target.weights)
 
 
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
@@ -88,6 +128,8 @@ def test_projecting_a_complete_deck_retains_one_closed_step_solid():
 if __name__ == "__main__":
     test_exact_centre_and_unchanged_outer_jets()
     test_rational_cylinder_and_polynomial_source()
+    test_c3_splice_keeps_rim_jets_and_matches_curvature_rates_after_step()
+    test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit()
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

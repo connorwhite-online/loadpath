@@ -1,9 +1,8 @@
 """Blend a snapped primitive back into an existing spline without moving its rim.
 
-Both supports use the same UV chart. A clamped B-spline's first three
-rows carry its position and first and second derivatives. Change only
-interior poles, leaving those rows fixed. Checked on a false crown, a
-rational circular arc and the top of the generated remote. Distances
+Both supports use the same UV chart. Preserve the three boundary rows
+needed for C2, or four for C3 to match curvature rates. Checked on a
+false crown, rational arcs, generated remote and Carrera interiors. Distances
 are in source units. Explicitly check the STEP joins after sewing.
 """
 import numpy as np
@@ -21,14 +20,20 @@ def plane_target(source, centre, normal):
     return source.with_poles(source.poles - ((source.poles - c) @ n)[..., None] * n)
 
 
-def _aligned(source, target, u, v):
-    """Give the two aligned charts a common clamped basis with C2 cuts."""
+def _aligned(source, target, u, v, continuity=2):
+    """Give the two aligned charts a common basis with the requested continuity at the cuts."""
+    if continuity not in (2, 3):
+        raise ValueError("expected continuity 2 or 3")
+    # A transition span needs independent jets at both ends, including
+    # between a core cut and the unchanged outer edge on a single span.
+    order = int(continuity)
+    degree = 2 * order + 1
     charts = []
     for surface in (source, target):
         if surface.uperiodic or surface.vperiodic:
             raise ValueError("expected open clamped charts")
         g = surface.geom.Copy()
-        g.IncreaseDegree(max(5, source.udeg, target.udeg), max(5, source.vdeg, target.vdeg))
+        g.IncreaseDegree(max(degree, source.udeg, target.udeg), max(degree, source.vdeg, target.vdeg))
         charts.append(S.Surface.from_geom(g))
 
     insertions = [dict(), dict()]
@@ -43,10 +48,11 @@ def _aligned(source, target, u, v):
             for t, m in count.items():
                 common[t] = max(m, common.get(t, 0))
             counts.append(count)
+        multiplicity = p - order
         for t in (a, b):
-            if common.get(t, 0) > p-2:
-                raise ValueError("a cut crosses a knot with less than C2 continuity")
-            common[t] = p-2
+            if common.get(t, 0) > multiplicity:
+                raise ValueError(f"a cut crosses a knot with less than C{order} continuity")
+            common[t] = multiplicity
         for i, count in enumerate(counts):
             insertions[i][axis] = [t for t in sorted(common) for _ in range(common[t]-count.get(t, 0))]
     pair = [s.insert_knots(**k) for s, k in zip(charts, insertions)]
@@ -90,16 +96,17 @@ def _segment(surface, a, b, c, d):
     return S.Surface.from_geom(g)
 
 
-def place_target(source, target, *, u, v):
+def place_target(source, target, *, u, v, continuity=2):
     """Rigidly align the primitive to minimise third derivatives of the edit.
 
     Optional before reblend. Useful when the primitive has some latitude
     within the tolerance. Preserve analytic radii and angles. Compare
     derivatives at common parameters with approximate physical scales
     from the two mean chord lengths. This minimises a quadratic smoothness
-    surrogate, so recheck the distance and the actual reflections.
+    surrogate, so recheck the distance and the actual reflections. Use
+    the same continuity as the subsequent reblend.
     """
-    old, new = _aligned(source, target, u, v)
+    old, new = _aligned(source, target, u, v, continuity)
     whole, moving = _splice(old, new, u, v)
     # Each derivative of the splice is linear in the moving poles. Their
     # common rigid motion therefore maps a row to A R + w t + fixed.
@@ -138,9 +145,8 @@ def _splice(a, b, u, v):
     for axis, (lo, hi) in zip(("u", "v"), (u, v)):
         k, p, _ = a._axis(axis)
         active.append((k[:-p-1] < hi) & (k[p+1:] > lo))
-    # Copy precisely the basis functions with support in the central
-    # rectangle. Each new degree-p seam has multiplicity p-2, so the
-    # exterior three pole rows remain untouched even on a single span.
+    # Copy every basis function active inside the central rectangle.
+    # The multiplicities and degree in _aligned leave the outer jets fixed.
     change = active[0][:, None] & active[1][None, :]
     net = np.where(change[..., None], b.poles, a.poles)
     weights = None
@@ -150,23 +156,32 @@ def _splice(a, b, u, v):
     return whole, change
 
 
-def reblend(source, target, *, u, v, tolerance):
+def reblend(source, target, *, u, v, tolerance, continuity=2):
     """Insert an exact inner rectangle from another aligned Surface.
 
     Return (whole, patches, movement_bound), with patches[i][j] over
     consecutive u and v intervals, each rescaled to the unit square.
     The cuts are pairs of interior parameters in the original chart.
     Supply an aligned target over *all* of [0,1]². Position and the first
-    two derivatives of the outer rim are unchanged. The movement limit
+    two derivatives of the outer rim are unchanged. With continuity=3,
+    also match third derivatives across the cuts and preserve them at
+    the rim. This may raise the degree to seven. The movement limit
     applies to the old support, not to the original mesh. Check for folds,
     clearance and desired comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    a, b = _aligned(source, target, u, v)
+    a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v)
-    bound = _bound(a, whole)
-    if bound > tolerance:
+    if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
+        # A pole-by-pole comparison can charge for a change of rational
+        # basis even when the two arcs nearly coincide. Bound the actual
+        # difference on each knot rectangle, using the original degree.
+        from .primitive_snap import _bound as rational_bound
+        bound = rational_bound(source, whole, tolerance)
+    else:
+        bound = _bound(a, whole)
+    if not bound <= tolerance:
         raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
     x, y = (0., *u, 1.), (0., *v, 1.)
     patches = [[_segment(whole, i, j, k, l) for k, l in zip(y, y[1:])] for i, j in zip(x, x[1:])]
