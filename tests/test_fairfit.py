@@ -843,6 +843,41 @@ def test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel():
         fit(P, peak_samples=[probe[:4] + [37.]], **options)
 
 
+def test_highlight_refine_preserves_point_and_rms_limits():
+    from loadpath import highlight, fairfit
+    from loadpath.stripefield import Field
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, 0.*x, y), -1)
+    probe = [.375, .45, 22.5, .65, 36.]
+    options = dict(axis=1, poles=(7, 8), energy="angular")
+    with np.testing.assert_raises_regex(ValueError, "peak_samples"):
+        highlight.fit(points, refine=1, **options)
+    with np.testing.assert_raises_regex(ValueError, "refine"):
+        highlight.fit(points, refine=-1, peak_samples=[probe], **options)
+    flat = highlight.fit(points, refine=1, peak_samples=[[0.5, 0.5, 30., 0., 40.]], **options)
+    assert np.all(flat.poles[:, :, 1] == 0.)
+
+    # An off-grid measurement displaces the fit on a curved panel.
+    points[:, :, 1] = np.sin(x/10.) * np.cos(y/12.)
+    probe[3] += np.sin(probe[2]/10.) * np.cos(probe[4]/12.)
+    # Integrate the actual nonlinear loss.
+    q, weights = np.polynomial.legendre.leggauss(3)
+    nodes = [(np.arange(n)[:, None] + (1+q)/2).ravel()/n for n in (2, 3)]
+    basis = highlight._matrix(options["poles"], (60., 80.), nodes)
+    def loss(s):
+        jet = basis @ s.poles[:, :, 1].ravel()
+        r = fairfit.graph_variation(jet, highlights=Field())
+        return np.kron(np.tile(weights, 2), np.tile(weights, 3)) @ np.sum(r*r, axis=1)
+
+    initial = highlight.fit(points, peak_samples=[probe], **options)
+    refined = highlight.fit(points, peak_samples=[probe], refine=2, **options)
+    assert refined.fit["maxDeviation"] <= .5
+    assert np.linalg.norm(refined(*probe[:2]) - probe[2:]) <= .5
+    assert refined.fit["rmsDeviation"] <= initial.fit["rmsDeviation"]
+    assert loss(refined) < loss(initial)
+
+
 def test_control_prior_interpolates_taper_and_tracks_mesh_scale():
     from types import SimpleNamespace
     from loadpath.benchmarks.control_prior import _features, _ridge, predict
@@ -980,6 +1015,7 @@ if __name__ == "__main__":
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
+              test_highlight_refine_preserves_point_and_rms_limits,
               test_control_prior_interpolates_taper_and_tracks_mesh_scale,
               test_averaging_control_keeps_geometry_without_vertex_pairing,
               test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter):

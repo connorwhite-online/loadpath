@@ -104,7 +104,7 @@ def _linearise(residual, jet, basis):
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
-        peak_samples=None):
+        peak_samples=None, refine=0):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -124,7 +124,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     uniform projection. After the soft fit, project the net into the
     distance band on the grid and these probes using the final local
     fairing metric. This can consume additional RMS. Check the resulting
-    ripple and between-sample error independently.
+    ripple and between-sample error independently. With peak_samples,
+    refine sets the maximum number of further Gauss-Newton steps. These
+    must reduce the combined energy within the projected training RMS
+    and point limits. Neither held-out distances nor grades are bounded.
     """
     from scipy.optimize import brentq
     X = np.asarray(points, float)
@@ -132,6 +135,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("expected a finite (mu, mv, 3) grid")
     if axis not in (0, 1, 2) or not np.isfinite(band) or band <= 0:
         raise ValueError("expected an axis and positive finite band")
+    if (not isinstance(refine, (int, np.integer)) or refine < 0
+            or (refine and peak_samples is None)):
+        raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
     from .stripefield import Field
     if energy == "angular":
         if highlights is None:
@@ -257,13 +263,19 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         U, W = S._height_rows(X[:, :, [x, y, axis]], surface.uknots, surface.vknots, probes)
         # Eigenvectors of the final damped Gauss-Newton system in pole
         # coordinates. For a stationary fit use the sample metric alone.
-        modes = np.kron(*inv) @ V
+        transform = np.kron(*inv)
+        modes = transform @ V
         keep = np.ones_like(w) if multiplier is None else multiplier / (w + multiplier)
         Bu, Bv = (q @ t for q, t in zip(Qs, Ts))
-        heights = S._limit_heights(X[:, :, axis], Bu, Bv, probes[:, 4], U, W,
-                                   net[:, :, axis], modes, keep, band)
+
+        def project(trial, directions, weights):
+            return S._limit_heights(z, Bu, Bv, probes[:, 4], U, W, trial, directions, weights, band)
+
+        heights = project(net[:, :, axis], modes, keep)
         if heights is None:
             raise ValueError("cannot satisfy peak_samples on this control net")
+        if refine:
+            heights = _refine(heights, project, basis, residual, origin, Ts, transform, refine, multiplier)
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -275,3 +287,88 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
     return surface
+
+
+def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier):
+    """Reoptimize fairing inside the measured point limits and RMS ball.
+
+    QR makes squared training error a constant plus ||c - origin||².
+    For a fixed RMS multiplier, metric projection solves the local
+    quadratic with the point limits. Increasing the multiplier decreases
+    the optimal distance to origin. Keep the last feasible net if a
+    projection fails or the multiplier search exhausts its budget.
+    """
+    from scipy.optimize import brentq
+
+    def coordinates(net):
+        return (Ts[0] @ net @ Ts[1].T).ravel()
+
+    c = coordinates(heights)
+    budget = np.linalg.norm(c - origin)
+    if budget <= np.finfo(float).eps * np.linalg.norm(origin):
+        return heights
+    for _ in range(count):
+        jet = basis @ c
+        r = residual(jet).ravel()
+        J = _linearise(residual, jet, basis)
+        w, V = np.linalg.eigh(J.T @ J)
+        w = np.maximum(w, 0.)
+        modes = transform @ V
+        rhs = V.T @ (J.T @ (J @ (c - origin) - r))
+        if not np.any(rhs):
+            break
+
+        # Bracket from the soft solve's multiplier, then use the
+        # monotone distance residual to avoid repeated dense projections.
+        lo = np.finfo(float).eps * w[-1]
+        alpha = max(lo, multiplier or np.linalg.norm(rhs) / budget)
+        best = None
+        hi = np.inf
+
+        def excess(alpha):
+            nonlocal best, hi
+            free = origin + V @ (rhs / (w + alpha))
+            trial = (transform @ free).reshape(heights.shape)
+            candidate = project(trial, modes, alpha / (w + alpha))
+            if candidate is None:
+                return np.nan
+            gap = np.linalg.norm(coordinates(candidate) - origin) - budget
+            if gap <= 0 and alpha < hi:
+                hi, best = alpha, candidate
+            return gap
+
+        for _ in range(24):
+            gap = excess(alpha)
+            if not np.isfinite(gap):
+                break
+            if gap > 0:
+                lo = alpha
+                if best is not None:
+                    break
+                alpha *= 2
+            elif alpha == lo or gap == 0:
+                break
+            else:
+                alpha = max(lo, alpha/2)
+        if best is None:
+            break
+        if gap > 0 and lo < hi:
+            try:
+                brentq(excess, lo, hi, xtol=np.finfo(float).tiny,
+                       rtol=np.sqrt(np.finfo(float).eps), maxiter=24, disp=False)
+            except ValueError:
+                # The projection can become singular within the bracket.
+                pass
+        multiplier = hi
+        # Convex combinations preserve both the point limits and RMS.
+        for _ in range(32):
+            trial = coordinates(best)
+            if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
+                return heights
+            if np.sum(residual(basis @ trial)**2) < r @ r:
+                c, heights = trial, best
+                break
+            best = (heights + best)/2
+        else:
+            break
+    return heights

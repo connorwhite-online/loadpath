@@ -1487,6 +1487,31 @@ and both joins meet G2. All three cases reopen at A+. The original
 sharp rim lies outside these edits. Both complete door windows and the
 network roof window exceed the same 0.5 mm movement budget.
 
+## Refining the guarded angular fit
+
+`OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`
+adds a fifth fit and pairs the guarded angular zebras before and after
+refinement. In `highlight.fit`, positive `refine` requests further local
+solves with the projected training RMS as a ceiling. Each trial projects
+against the grid and probes. Backtracking accepts a step only when the
+nonlinear combined energy falls. The default remains zero.
+
+All three fits below graded A+ on all six reopened faces at both grids.
+None exceeded 0.5 mm at the 43,630 probes or 6,144 withheld centres.
+Field columns are equal-face RMS in µrad/mm². Time is the median across
+six per-face warm wall medians on the same shared host, excluding STEP
+and grading.
+
+| Guarded fit | Centre RMS mm | Peak mm | Field 35° and 125° | Field 80° | ms/face |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | 0.14211 | 0.46549 | 8.1325 | 9.9036 | 41 |
+| Angular | 0.14272 | 0.46993 | 8.0080 | 9.9230 | 103 |
+| Angular, one refinement | 0.14284 | 0.47626 | 8.0029 | 9.9245 | 139 |
+
+The small fitted-angle gain cost 35% more time than guarded angular.
+The unseen light and windshield peak both worsened slightly. Guarded
+fairfit remains the preferred fit for these independent windows.
+
 ## Cost of dense height scans
 
 `highlight.fit` applies the two thin QR factors separately for the
