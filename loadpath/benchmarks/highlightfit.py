@@ -13,6 +13,7 @@ The plane of projection is the same for all fits of a given panel.
 """
 import argparse
 import json
+from time import process_time
 from pathlib import Path
 
 import numpy as np
@@ -50,7 +51,13 @@ def _measure(panel, surface, path):
                 logSpacingPerM=float(1000*spacing))
 
 
-def benchmark(source, out, band=.5):
+def _fit(panel, method, band):
+    if method == "jerk":
+        return S.fit_scattered_panel(panel.vertices, band)
+    return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=method)
+
+
+def benchmark(source, out, band=.5, repeats=0):
     import trimesh
 
     out = Path(out)
@@ -61,19 +68,29 @@ def benchmark(source, out, band=.5):
     panels = list(paneltrim.panel_regions(mesh, min_area=100_000))
     if len(panels) != 6:
         raise ValueError(f"expected six primary Porsche paint faces, got {len(panels)}")
+    methods = ("jerk", "variation", "highlight")
+    if repeats:
+        # Warm all methods, rotate execution order and exclude STEP I/O.
+        times = {m: [] for m in methods}
+        for trial in range(-1, repeats):
+            start = trial % len(methods)
+            for method in methods[start:] + methods[:start]:
+                t = process_time()
+                for panel in panels:
+                    _fit(panel, method, band)
+                if trial >= 0:
+                    times[method].append(process_time() - t)
+        (out / "fit-times.json").write_text(json.dumps(times, indent=2) + "\n")
     rows = []
     for i, panel in enumerate(panels):
         row = dict(face=i+1, areaMm2=float(panel.area), centreMm=panel.centroid.tolist())
-        for method in ("jerk", "variation", "highlight"):
-            if method == "jerk":
-                fit = S.fit_scattered_panel(panel.vertices, band)
-            else:
-                fit = highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=method)
+        for method in methods:
+            fit = _fit(panel, method, band)
             row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step")
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
-    for method in ("jerk", "variation", "highlight"):
+    for method in methods:
         values = [row[method] for row in rows]
         summary[method] = {k: float(np.sqrt(np.average([v[k]**2 for v in values], weights=area)))
                            for k in ("directionRadPerM", "logSpacingPerM", "centreRmsMm")}
@@ -90,5 +107,8 @@ if __name__ == "__main__":
     parser.add_argument("glb")
     parser.add_argument("out", type=Path)
     parser.add_argument("--band", type=float, default=.5)
+    parser.add_argument("--repeats", type=int, default=0, help="warm CPU timings per method")
     args = parser.parse_args()
-    print(json.dumps(benchmark(args.glb, args.out, args.band)["summary"], indent=2))
+    if args.repeats < 0:
+        parser.error("repeats must be nonnegative")
+    print(json.dumps(benchmark(args.glb, args.out, args.band, args.repeats)["summary"], indent=2))

@@ -1202,3 +1202,62 @@ export. In a separate split-top test, snapping half the top opened
 a 0.0686 mm internal gap. Repair moved the neighbour by at most 0.0723 mm
 by its control hull. The reopened STEP join measured below 1e-10 mm,
 1e-9 degrees and 1e-10 per mm in G0, G1 and G2. The split top graded A.
+
+## Trimmed paint faces and bounded edits
+
+Run these independent checks alongside the window study above, with the same pinned GLB.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python -m loadpath.benchmarks.highlightfit porsche.glb trims --repeats 3
+python -m loadpath.benchmarks.primitive_snap porsche.glb bounded
+```
+
+The six largest paint regions on `boot.008_0` include the roof strips and
+exclude glass. For these open sheets `highlightfit.fit_panel` minimizes
+changes in angle and log spacing of angular reflection lines across the
+trim. Four light orientations share a stationary-highlight regularizer.
+The soft squared-distance term targets 0.5 mm vertex RMS. Compare with
+`fairfit.variation_residual` on identical 10 × 10 quintic nets.
+For closed cages use `fair_fit(cage, mesh, energy="highlight", rule="morozov", sigma=.5)`
+to measure the same field relative to each local tangent plane. The cage
+solver defaults are unchanged.
+
+Reopen the 18 trimmed STEP files and measure at three interior points per
+triangle, rotating the lights 22.5° from training. Rates and centre RMS
+are area-weighted. Times are median CPU seconds for all six fits after
+warmup with rotating order, excluding STEP I/O.
+
+| Objective | Direction rad/m | Log spacing /m | Centre RMS mm | Peak centre mm | CPU s |
+|---|---:|---:|---:|---:|---:|
+| Scattered panel jerk | 2.448 | 4.083 | 0.455 | 1.956 | 0.018 |
+| Fairfit variation | 2.400 | 4.179 | 0.473 | 1.924 | 0.715 |
+| Angular highlight | 2.345 | 3.887 | 0.476 | 2.088 | 1.303 |
+
+All individual faces graded A+. Direction improved on five faces and
+worsened 0.04% on the roof. Spacing improved on six. Peak vertex error
+rose from 2.365 to 2.578 mm. Keep the curvature default for now.
+
+![Held-out stripes on six trimmed faces](images/benchmarks/highlight-trims.png)
+
+Derived STEP faces and image from Karol Miklas's Porsche 911 Carrera 4S
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+For a movement bound, `primitive_snap.snap(surface, .5, neighbours)`
+shares the primitive candidates above and also fits circular sections
+translated along a spline. It bounds the rational difference on each
+common Bézier rectangle, including each edited neighbour. Supply full
+smooth edges as (side, neighbour, neighbour side) triples. Orientation
+and sewn G2 checks are sampled. Failure returns the original strip.
+This budget limits the edit from the fitted patch. Source error is separate.
+
+* The remote interior deck became planar within 0.066 mm of the fit.
+  Best-plane RMS fell from 0.0247 mm to numerical zero and clean-shape
+  RMS from 0.0565 to 0.0506 mm. The single face retained A+.
+* The full roof and both door windows failed the 0.5 mm bound. Two of
+  nine cells per door qualified independently, neither after blending.
+* The roof's centre half accepted a circular sweep with a 0.4691 mm
+  bound and neighbours below 0.457 mm. Test RMS rose from 0.238 to
+  0.286 mm. The two artificial seams had worst G2 error below
+  7.2e-9/mm after STEP readback. Both roof and remote split strips
+  graded A. G2 alone does not guarantee A+ highlight flow.
