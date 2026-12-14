@@ -180,3 +180,5 @@ always allow it.
   words, and for a `job_id` only the job kind and last progress line. Never
   included: study documents, meshes, file contents. Home directories, user
   names and tokens are redacted from every field.
+
+Where the project is headed, and which parts are not built yet (surface Class-A, `loadpath_edit`, drawings): [VISION.md](VISION.md).
