@@ -597,7 +597,19 @@ def _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_d
 
 
 def _finish(out: str, rec: dict) -> dict:
+    _faces_into(out, rec)
     with open(os.path.join(out, "rebuild.json"), "w") as fh:
         json.dump(rec, fh, indent=1, default=str)
     rec["rebuildJson"] = os.path.join(out, "rebuild.json")
     return rec
+
+
+def _faces_into(out: str, rec: dict) -> None:
+    """rec["faces"]: which named faces of the previous part survive (facenames.py), when both wrote a sidecar."""
+    try:
+        from .facenames import rebuild_record
+        f = rebuild_record(out, (rec.get("previous") or {}).get("out"))
+    except Exception as exc:  # noqa: BLE001 - a report, not the delivery
+        f = {"available": False, "why": f"{type(exc).__name__}: {exc}"}
+    if f is not None:
+        rec["faces"] = f

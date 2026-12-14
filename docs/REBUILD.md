@@ -178,6 +178,12 @@ position, `ld.region or li + 1`, and `_nearest_region` skips regions with no id:
   attribute, not part of the name.
 - **Study paths** in the diff address list items by id or name, not position: `loadCases[lift].loads[tip].force`.
 
+Built for the exported solid (`loadpath/facenames.py`): with `run --step` each exact face is named
+`preserve/<id>` or `keepOut/<id>` (a face on several: `preserve/<id>:wall`, `:top`...) in the STEP file's face names
+and in `<part>.faces.json`; every other face is pooled as `near/<interface>` (nearest region, not geodesic). A region a
+support or load names also answers to `support/<id>`, `load/<id>` (`aliases`). `loadpath faces-diff A B` and
+`rebuild.json`'s `faces` say which survive. `near/` pools and the split of a region's wall are not stable.
+
 Volume added is assigned by the new part's catchments, volume removed by the old part's, both sampled on one grid at
 the finer of the two pitches.
 

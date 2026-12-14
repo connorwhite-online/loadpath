@@ -1343,6 +1343,11 @@ def main(argv=None):
                                       "selector against them (docs/SELECTORS.md)")
     fc.add_argument("solid", help="file.py:name (build123d / CadQuery), or a STEP file")
     fc.add_argument("--select", help="a selector, e.g. 'hole r<3 axis:z': print only the faces it picks")
+    fd = sub.add_parser("faces-diff", help="which named faces survive a rebuild: moved, resized, gone, new between two "
+                                           "<part>.faces.json sidecars (written beside a --step export)")
+    fd.add_argument("a", help="the earlier part's .faces.json")
+    fd.add_argument("b", help="the rebuilt part's .faces.json")
+    fd.add_argument("--json", action="store_true", help="the whole diff as JSON")
     ct = sub.add_parser("contacts", help="lint an assembly: which parts touch, seat, clear or interfere, and whether "
                                          "the guide's order and insertion paths work (docpack manifest)")
     ct.add_argument("manifest", help="a docpack manifest with part meshes, steps and optional `mates`")
@@ -1699,6 +1704,27 @@ def main(argv=None):
             rows = [r for r in rows if r["index"] in keep]
         print(json.dumps(rows, indent=1))
         return 0
+    if args.cmd == "faces-diff":
+        from . import facenames
+        with open(args.a) as fa, open(args.b) as fb:
+            d = facenames.diff(json.load(fa), json.load(fb))
+        if args.json:
+            print(json.dumps(d, indent=1))
+            return 0
+        for m in d["moved"]:
+            print(f"moved   {m['name']:<32} {m['delta']:.3f} mm {m['dCenter']}" + ("" if m["stable"] else "  (organic pool)"))
+        for m in d["resized"]:
+            print(f"resized {m['name']:<32} area {m['area'][0]} -> {m['area'][1]}" + ("" if m["stable"] else "  (organic pool)"))
+        for n in d["gone"]:
+            print(f"gone    {n}")
+        for n in d["new"]:
+            print(f"new     {n}")
+        for al, st in d["references"].items():
+            print(f"ref     {al:<32} {st}")
+        sv = d["survive"]
+        print(f"{sv['named']}/{sv['namedTotal']} named faces survive; {sv['nearRegions']}/{sv['nearTotal']} near/ pools; "
+              f"{len(d['same'])} unchanged within {d['tolerance']} mm")
+        return 0
     if args.cmd == "contacts":
         from . import contacts, docpack
         rep = contacts.lint(docpack.load(args.manifest))
@@ -1912,7 +1938,7 @@ def main(argv=None):
         bi = result.best if result.best is not None else len(result.outcomes) - 1
         try:
             st = export_step(result.outcomes[bi].mesh, os.path.join(args.out, stems[bi] + ".step"), name=stems[bi],
-                             surface=getattr(args, "step_surface", "facets"))
+                             surface=getattr(args, "step_surface", "facets"), study=study)
             st.pop("shape", None)
             summary["outcomes"][bi]["step"] = st
         except Exception as exc:  # noqa: BLE001 - the STL is the deliverable; say why STEP is missing

@@ -1712,7 +1712,7 @@ def _unify(shape):
 
 
 def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=True, surface="facets",
-                patches=DEFAULT_PATCHES, degree=None, tolerance=None):
+                patches=DEFAULT_PATCHES, degree=None, tolerance=None, study=None):
     """Write `part` (a trimesh from a field graph or a study, or a CSG plan)
     to a STEP file at `path`. `faces` is the budget of organic facets; the
     exact shapes cost a handful of faces each. Returns a report: faces by
@@ -1725,7 +1725,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     if tolerance is not None and surface != "subd":
         saved, TOPOLOGY_TOL = TOPOLOGY_TOL, float(tolerance)
         try:
-            return export_step(part, path, faces, name, unify, check, surface, patches, degree)
+            return export_step(part, path, faces, name, unify, check, surface, patches, degree, study=study)
         finally:
             TOPOLOGY_TOL = saved
     _need()
@@ -1789,8 +1789,21 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
         if isinstance(lf, Exact):
             _planes(lf.shape, planes)
     rep = _faces_report(shape, planes)
+    table = None
+    if study is not None:
+        # faces named after the study's regions (facenames.py); a failure here never costs the STEP
+        try:
+            from .facenames import name_faces
+            table = name_faces(shape, study)
+        except Exception as exc:  # noqa: BLE001
+            notes.append({"warning": f"faces not named: {type(exc).__name__}: {exc}"})
     wrote = write_step(shape, path, name=name, verify=bool(check and valid),
+                       face_names=table["byFace"] if table else None,
                        **({"decimals": None} if surface == "subd" else {}))
+    if table:
+        from .facenames import write_sidecar
+        rep["facesJson"] = write_sidecar(path, table)
+        rep["namedFaces"] = sum(1 for r in table["faces"].values() if r["kind"] != "near")
     from OCP.TopAbs import TopAbs_SOLID
     from OCP.TopExp import TopExp_Explorer
 
@@ -1817,7 +1830,8 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     return rep
 
 
-def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POINT_DECIMALS, *, keep_readback=False):
+def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POINT_DECIMALS, *, keep_readback=False,
+               face_names=None):
     """Write an OpenCascade shape to STEP (mm, AP214), without the faces'
     2-D curves unless `pcurves` (readers rebuild them, and they are half the
     file), points rounded to `decimals` places (None: as OpenCascade writes
@@ -1829,6 +1843,7 @@ def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POI
     tutorial's bracket: booleans of facets against the bolt bores leave
     edges a few nm long, and rounding to 10 nm folded the bore faces), then
     both. The first that reads back valid is kept; if none does, the first.
+    `face_names` [(TopoDS_Face of `shape`, name)] become the ADVANCED_FACE names in the file.
     Returns {path, bytes, writeSeconds} (and with verify: pcurves,
     roundedPoints, readBackValid). With keep_readback, include the
     validated readBackShape for inspection without another file import.
@@ -1841,7 +1856,7 @@ def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POI
         tries += [t for t in [(True, decimals), (pcurves, None), (True, None)] if t not in tries]
     want = _count(shape, "solid") if verify else None
     for pc, dec in tries:
-        out = _write_step(shape, path, name, pc, dec)
+        out = _write_step(shape, path, name, pc, dec, face_names)
         if not verify:
             return out
         back = read_step(path)
@@ -1853,7 +1868,7 @@ def write_step(shape, path, name=None, pcurves=False, verify=False, decimals=POI
             break
     else:
         if len(tries) > 1:
-            out = _write_step(shape, path, name, *tries[0])
+            out = _write_step(shape, path, name, *tries[0], face_names)
             out.update({"pcurves": bool(tries[0][0]), "roundedPoints": tries[0][1] is not None,
                         "readBackValid": False})
     out["writeSeconds"] = round(time.time() - t0, 1)
@@ -1871,7 +1886,19 @@ def _count(shape, kind):
     return n
 
 
-def _write_step(shape, path, name, pcurves, decimals):
+def _name_faces(writer, face_names):
+    """Set the written ADVANCED_FACE entities' names (the face's identity in a STEP reader)."""
+    from OCP.STEPConstruct import STEPConstruct
+    from OCP.TCollection import TCollection_HAsciiString
+
+    fp = writer.WS().TransferWriter().FinderProcess()
+    for face, nm in face_names:
+        item = STEPConstruct.FindEntity_s(fp, face)
+        if item is not None:
+            item.SetName(TCollection_HAsciiString(nm))
+
+
+def _write_step(shape, path, name, pcurves, decimals, face_names=None):
     import time
 
     from OCP.Interface import Interface_Static
@@ -1890,6 +1917,8 @@ def _write_step(shape, path, name, pcurves, decimals):
         Interface_Static.SetCVal_s("write.step.product.name", str(name))
     w = STEPControl_Writer()
     w.Transfer(shape, STEPControl_AsIs)
+    if face_names:
+        _name_faces(w, face_names)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     if int(w.Write(str(path))) != 1:
         raise RuntimeError(f"OpenCascade could not write {path}")
