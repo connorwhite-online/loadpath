@@ -974,11 +974,22 @@ def _confirm_on_tets(study: Study, outcomes: list) -> bool:
     return False
 
 
+def _design_code() -> str | None:
+    try:
+        from .recall import _code_key
+        return _code_key()
+    except OSError:
+        return None
+
+
 def _domain_info(d: Domain, radius: float) -> dict:
     return {
         "pitch": d.pitch,
         "cells": d.n_elem,
         "dims": list(d.dims),
+        "origin": [float(v) for v in d.origin],
+        # the design code this grid and its design came out of (loadpath rebuild's warm tier reads it)
+        "designCode": _design_code(),
         "preservedCells": int(d.preserve.sum()),
         "filterRadius": radius,
         "loadCases": d.case_names,
@@ -3187,7 +3198,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         w = memory.warm_start(vf) if recall and rp is None and not started else None
         seeded = w is None and rp is None and seed is not None and seed.ok and not started and not piece_switch
         if seeded:
-            w = seed.warm_start()
+            w = seed.warm_start(vf)
         if rp is not None:
             o = attempt(vf, None, None, replay=rp)
             o.report["start"] = f"recalled {vf:.3f}"

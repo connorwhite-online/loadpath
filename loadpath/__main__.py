@@ -590,7 +590,7 @@ def _verify(args):
 
 
 def _rebuild(args):
-    from .rebuild import rebuild
+    from .editverb import edit
 
     edits = []
     for item in args.set:
@@ -600,8 +600,9 @@ def _rebuild(args):
         except ValueError:
             edits.append({"path": path, "value": val})
     try:
-        rec = rebuild(args.prev, args.study, args.out, edits=edits or None, policy=args.policy,
-                      dry_run=args.dry_run, run_args=["--quick"] if args.quick else None)
+        handles = json.loads(args.handles) if getattr(args, "handles", None) else None
+        rec = edit(args.prev, args.study, args.out, edits=edits or None, handles=handles, policy=args.policy,
+                   dry_run=args.dry_run, run_args=["--quick"] if args.quick else None)
     except (ValueError, KeyError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2
@@ -814,9 +815,7 @@ def main(argv=None):
     rm.add_argument("--out", default="loadpath-remesh")
     rm.add_argument("--base-dir", help="folder relative mesh paths resolve against (default: the study's)")
     rm.add_argument("--no-verify", action="store_true", help="mesh only: skip the stress check")
-    rb = sub.add_parser("rebuild", help="change one input of a study that ran and get the part back: kept as it was if it "
-                                        "still passes, else the edited study runs, with a diff of what changed "
-                                        "(docs/REBUILD.md)")
+    rb = sub.add_parser("rebuild", help="old name of `edit` on a study folder or surface output (docs/REBUILD.md)")
     rb.add_argument("prev", help="the previous run's OUT folder")
     rb.add_argument("study", nargs="?", help="the edited study JSON (or give --set)")
     rb.add_argument("--set", action="append", default=[], metavar="PATH=JSON",
@@ -824,6 +823,8 @@ def main(argv=None):
     rb.add_argument("--out", required=True, help="folder for the rebuilt part and rebuild.json")
     rb.add_argument("--policy", choices=["auto", "keep", "step", "cold"], default="auto")
     rb.add_argument("--dry-run", action="store_true", help="print what changed and which stages it reaches; run nothing")
+    rb.add_argument("--handles", metavar="JSON", help="surface edit: a JSON list of handle moves on a resurface "
+                    "output PREV (docs/SURFACE-EDIT.md); needs loadpath.surfedit")
     rb.add_argument("--quick", action="store_true", help="pass --quick to the run a failing keep falls back to")
     stp = sub.add_parser("status", help="is a background run still going? reads out/status.json and checks its "
                                         "process is alive (a killed run cannot update the file itself)")
@@ -1295,8 +1296,18 @@ def main(argv=None):
                                                           "only for the Pareto fronts and the top of the ranking")
     ex.add_argument("--plan", action="store_true", help="list the routes and their studies, run nothing")
     ex.add_argument("--base-dir")
-    ed = sub.add_parser("edit", help="edit a field graph in the browser: node graph, sliders, live GPU preview, run")
-    ed.add_argument("graph")
+    ed = sub.add_parser("edit", help="change an existing design and get the part back with what changed: PREV is a "
+                                     "finished study's OUT folder (--set PATH=JSON: noop, keep, step or cold) or a "
+                                     "resurface STEP (--handles JSON: local refit); PREV a field graph file opens the "
+                                     "browser editor (docs/REBUILD.md)")
+    ed.add_argument("graph", metavar="PREV", help="the previous run's OUT folder, a resurface STEP, or a field graph file")
+    ed.add_argument("study", nargs="?", help="the edited study JSON (or give --set)")
+    ed.add_argument("--set", action="append", default=[], metavar="PATH=JSON",
+                    help="edit the previous study: PATH like loadCases[push].loads[0].force=[0,700,0] (list items by id or name)")
+    ed.add_argument("--handles", metavar="JSON", help="surface edit: a JSON list of handle moves on a resurface "
+                    "output PREV (docs/SURFACE-EDIT.md); needs loadpath.surfedit")
+    ed.add_argument("--policy", choices=["auto", "keep", "step", "cold"], default="auto")
+    ed.add_argument("--dry-run", action="store_true", help="print what changed and which stages it reaches; run nothing")
     ed.add_argument("--html", help="write one self-contained editor page (every bake inside) instead of serving")
     ed.add_argument("--port", type=int, default=8765)
     ed.add_argument("--host", default="127.0.0.1", help="interface to listen on (default: this machine only)")
@@ -1343,6 +1354,11 @@ def main(argv=None):
                                       "selector against them (docs/SELECTORS.md)")
     fc.add_argument("solid", help="file.py:name (build123d / CadQuery), or a STEP file")
     fc.add_argument("--select", help="a selector, e.g. 'hole r<3 axis:z': print only the faces it picks")
+    fd = sub.add_parser("faces-diff", help="which named faces survive a rebuild: moved, resized, gone, new between two "
+                                           "<part>.faces.json sidecars (written beside a --step export)")
+    fd.add_argument("a", help="the earlier part's .faces.json")
+    fd.add_argument("b", help="the rebuilt part's .faces.json")
+    fd.add_argument("--json", action="store_true", help="the whole diff as JSON")
     ct = sub.add_parser("contacts", help="lint an assembly: which parts touch, seat, clear or interfere, and whether "
                                          "the guide's order and insertion paths work (docpack manifest)")
     ct.add_argument("manifest", help="a docpack manifest with part meshes, steps and optional `mates`")
@@ -1566,7 +1582,15 @@ def main(argv=None):
     if args.cmd == "field":
         return _field(args)
     if args.cmd == "edit":
-        return _edit(args)
+        # a field graph (a file) opens the browser editor; a study folder or surface output is the edit verb
+        if not (args.set or args.handles or args.study) and os.path.isfile(args.graph) \
+                and not args.graph.lower().endswith((".step", ".stp")):
+            return _edit(args)
+        if not args.out:
+            print(json.dumps({"ok": False, "error": "--out is required: the folder for the edited part"}))
+            return 2
+        args.prev = args.graph
+        return _rebuild(args)
     if args.cmd == "tune":
         return _tune(args)
     if args.cmd == "cores":
@@ -1698,6 +1722,27 @@ def main(argv=None):
             keep = set(_sel.select(brep, args.select))
             rows = [r for r in rows if r["index"] in keep]
         print(json.dumps(rows, indent=1))
+        return 0
+    if args.cmd == "faces-diff":
+        from . import facenames
+        with open(args.a) as fa, open(args.b) as fb:
+            d = facenames.diff(json.load(fa), json.load(fb))
+        if args.json:
+            print(json.dumps(d, indent=1))
+            return 0
+        for m in d["moved"]:
+            print(f"moved   {m['name']:<32} {m['delta']:.3f} mm {m['dCenter']}" + ("" if m["stable"] else "  (organic pool)"))
+        for m in d["resized"]:
+            print(f"resized {m['name']:<32} area {m['area'][0]} -> {m['area'][1]}" + ("" if m["stable"] else "  (organic pool)"))
+        for n in d["gone"]:
+            print(f"gone    {n}")
+        for n in d["new"]:
+            print(f"new     {n}")
+        for al, st in d["references"].items():
+            print(f"ref     {al:<32} {st}")
+        sv = d["survive"]
+        print(f"{sv['named']}/{sv['namedTotal']} named faces survive; {sv['nearRegions']}/{sv['nearTotal']} near/ pools; "
+              f"{len(d['same'])} unchanged within {d['tolerance']} mm")
         return 0
     if args.cmd == "contacts":
         from . import contacts, docpack
@@ -1912,7 +1957,7 @@ def main(argv=None):
         bi = result.best if result.best is not None else len(result.outcomes) - 1
         try:
             st = export_step(result.outcomes[bi].mesh, os.path.join(args.out, stems[bi] + ".step"), name=stems[bi],
-                             surface=getattr(args, "step_surface", "facets"))
+                             surface=getattr(args, "step_surface", "facets"), study=study)
             st.pop("shape", None)
             summary["outcomes"][bi]["step"] = st
         except Exception as exc:  # noqa: BLE001 - the STL is the deliverable; say why STEP is missing

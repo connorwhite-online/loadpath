@@ -42,6 +42,13 @@ next in), curved faces by role and position (`hole-1` is lowest in z, then y,
 then x). They survive an edit that leaves the face where it was; the kernel's
 index does not.
 
+## Names that survive a rebuild
+
+`loadpath run --step` also writes `<part>.faces.json` and puts the same names in the STEP file's faces
+(`preserve/<id>`, `keepOut/<id>`, `near/<id>` for the organic remainder). `loadpath faces-diff A.faces.json
+B.faces.json` lists what moved, resized, went or is new between two parts; `rebuild.json` carries it as `faces`.
+Code: `loadpath/facenames.py`, test `tests/test_facenames.py`.
+
 ## What this borrows
 
 The idea of selecting by meaning rather than index comes from agent mesh

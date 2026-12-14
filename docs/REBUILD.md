@@ -1,9 +1,11 @@
 # Rebuild: change one input, keep the rest (design, partly built)
 
-Status: partly built. On main: `loadpath rebuild` / MCP `loadpath_rebuild` with the noop and keep tiers and a cold
+Status: partly built. The verb is now `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` are
+deprecated aliases; `edit` also takes surface `--handles`, docs/SURFACE-EDIT.md). On main: with the noop and keep tiers and a cold
 fallback (rebuild.py), the step tier from the CLI and the MCP tool (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
-named region (geomdiff.py). Not built: the mapped warm start (3.3), the design-code check
-of 3.4, stage records and the read trace (2), the bench script.
+named region (geomdiff.py), the warm tier from the CLI (3.3, warmmap.py) with the design-code check of 3.4
+(`domain.designCode` in report.json). Not built: the warm tier from the MCP tool, the stationarity test of 3.4,
+stage records and the read trace (2), the bench script.
 
 Step as built: `loadpath run` of the edited study with `LOADPATH_REBUILD_SEED` naming a seed file (rebuild.Seed), on
 the previous pick's grid only. The search (study._search) takes the previous part as one end of its bracket (its
@@ -37,7 +39,38 @@ run_study's step), the search's read, then the finer confirm read. Quick, x1: 2.
 own, so when nothing lighter passes it does not fall back to the previous part by itself (the tool's answer `step.previousPart`
 and `keepMargin` say which to deliver). Without the build direction and method carried over the
 bell-crank step took 181 s: 27 s choosing a direction, 27 s on the constrained probe, 92 s settling supports.
-Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
+Warm as built (warmmap.py, rebuild._warm): the edit moved the domain, so the step does not apply. The seed file
+carries the previous design with its grid (origin, dims, active cells, preserved and support/load-touching flags; the
+previous study's own grid is rebuilt when the field has none). Seed.open maps it onto the new domain: resample (linear,
+weighted by the old active cells), reset to the uniform fraction within one feature size of every patch of cells whose
+preserve / active / support-or-load masks differ (feature size = diameter of the largest ball inside the patch, so a
+long bar moved sideways resets across its width, not its length), pin new preserved cells, scale the free cells to the
+fraction, and refuse the start (cold) when the kept layout plus the reset cells leave supports and loads on separate
+pieces (onepiece.split_supports). When the new grid is offset from the old by part of a cell, a difference one cell
+thick is the grid's own and is dropped (an opening by one cell). The run starts at the previous fraction (the part's
+margin under the moved study is not a reading of the old part), no bracket, then the search's own rules. Cold instead:
+design code, symmetry, process family, material or method differ; the map is refused; the pick is the search's solid
+bound or does not pass.
+
+Measured, warm (quick, 4 cores, one run each; `loadpath rebuild` of the bell-crank base run, 271 s, 24.6 g; the move
+is the a-boss and a-pin together along x; seconds include the keep check, 15-20 s; cold = the edited study run from
+scratch; IoU against the previous part):
+
+| Edit | Tier | s | g | margin | IoU | Cold s | g | margin | IoU |
+|---|---|---|---|---|---|---|---|---|---|
+| bell-crank a-pin and boss moved -8 mm (its radius) | warm | 84 | 23.8 | 1.53 | 0.64 | 209 | 24.1 | 1.77 | 0.50 |
+| bell-crank a-pin and boss moved -16 mm (2x) | warm | 119 | 24.3 | 1.36 | 0.53 | 253 | 26.7 | 3.00 | 0.37 |
+| wall-bracket top screw, boss and head moved -6 mm | warm refused after its run, cold | 334 | 44.3 | 1.72 | 0.85 | 179 | 44.3 | 1.72 | |
+
+Where warm does not beat cold: the wall bracket. The warm run's first part (the previous fraction, 44.6 g, margin 1.81)
+passed the analysis read but the run delivered no confirmed pick, as the step's wall-bracket rows above (quick mode
+has no confirm runs for the lighter parts), so rebuild fell back to cold and paid both: 334 s against 179 s. The
+cold run's part is the same mass. On the bell crank the cold quick search takes three outcomes from 25% and stops at
+6.25% with margin 1.8-3.0, so part of warm's mass edge there is the search ending nearer the band, not the map. An
+earlier version took the longest side of a patch as its size: it reset 100% of the wall bracket (the head keep-out is
+a 115 mm bar) and the run ended on the search's solid bound (396 g, margin 54), which rebuild now refuses to deliver;
+the same version read 68 s / 23.2 g and 100 s / 21.1 g on the bell crank, a lighter result than the size used now.
+Not tuned toward either number. Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 
 An agent edits one input of a study that already ran (a load, a hole position, the material, the exterior) and gets
 back a part that passes the same validator, stays as close to the previous part as the physics allows, and a diff
@@ -177,6 +210,12 @@ position, `ld.region or li + 1`, and `_nearest_region` skips regions with no id:
   same pair are ordered by the force they carry in the governing case, `#1` the largest. Force per case is an
   attribute, not part of the name.
 - **Study paths** in the diff address list items by id or name, not position: `loadCases[lift].loads[tip].force`.
+
+Built for the exported solid (`loadpath/facenames.py`): with `run --step` each exact face is named
+`preserve/<id>` or `keepOut/<id>` (a face on several: `preserve/<id>:wall`, `:top`...) in the STEP file's face names
+and in `<part>.faces.json`; every other face is pooled as `near/<interface>` (nearest region, not geodesic). A region a
+support or load names also answers to `support/<id>`, `load/<id>` (`aliases`). `loadpath faces-diff A B` and
+`rebuild.json`'s `faces` say which survive. `near/` pools and the split of a region's wall are not stable.
 
 Volume added is assigned by the new part's catchments, volume removed by the old part's, both sampled on one grid at
 the finer of the two pitches.

@@ -1385,6 +1385,31 @@ def rebuild_job(job_id: str, study=None, edits=None, base_dir: str | None = None
     return rec
 
 
+def edit_job(job_id: str, study=None, edits=None, base_dir: str | None = None, policy: str = "auto",
+             dry_run: bool = False, time_limit: float | None = None, handles: list | None = None) -> dict:
+    """`loadpath_edit`: a study edit goes to rebuild_job; surface handle edits (`handles`, or a surface output
+    path as job_id) go to loadpath.surfedit.edit_surface through editverb. Answers say what changed."""
+    from .editverb import edit_surface_output, is_surface_output
+
+    if handles or (not os.path.isdir(_job_dir(job_id)) and is_surface_output(job_id)):
+        if not handles and edits:
+            handles = edits
+        if not handles or study is not None:
+            return {"ok": False, "error": "a surface edit takes `handles` (a list of handle moves) and no study"}
+        if not os.path.exists(job_id):
+            return {"ok": False, "error": "for a surface edit, job_id is the path of a resurface STEP (or its folder)"}
+        out = os.path.join(base_dir or os.path.dirname(os.path.abspath(job_id)), f"edit-{int(time.time())}")
+        try:
+            rec = edit_surface_output(job_id, handles, out)
+        except (ValueError, KeyError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        rec = dict(rec) if isinstance(rec, dict) else {"result": rec}
+        rec.setdefault("ok", True)
+        rec["out"] = out
+        return rec
+    return rebuild_job(job_id, study, edits, base_dir, policy, dry_run, time_limit)
+
+
 def resume(job_id: str) -> dict:
     """Continue a study job whose process died partway (a machine restart,
     an out-of-memory kill): `loadpath run --resume` in the job's folder, from
@@ -1429,7 +1454,8 @@ TOOLS = {
     "loadpath_jobs": ("List jobs", "read"),
     "loadpath_cancel": ("Cancel a job", "stop"),
     "loadpath_resume": ("Resume a died study job", "job"),
-    "loadpath_rebuild": ("Re-edit a finished study", "job"),
+    "loadpath_edit": ("Edit an existing design", "job"),
+    "loadpath_rebuild": ("Re-edit a finished study (deprecated: loadpath_edit)", "job"),
     "loadpath_explore": ("Outcomes per manufacturing route", "job"),
     "loadpath_verify": ("Verify a mesh against a study", "read"),
     "loadpath_lattice": ("Fill an outcome with a lattice", "job"),
@@ -2086,10 +2112,28 @@ def build_server():
         return resume(job_id)
 
     @tool
+    def loadpath_edit(job_id: str, study: dict | str | None = None, edits: list | None = None,
+                      base_dir: str | None = None, policy: str = "auto", dry_run: bool = False,
+                      time_limit: float | None = None, handles: list | None = None) -> dict:
+        """Change an existing design: use this instead of re-running loadpath_start whenever a finished study
+        or surface changes a little (a load, a hole position, the material, a keep-out, a control handle).
+        It picks the cheapest way that is still checked: noop (nothing that matters changed), keep (the previous
+        part still passes under the edit, seconds), step (a search that starts from the previous design), warm
+        (moved features mapped onto the previous design, when available), a local surface refit, or cold, and
+        returns what changed: inputsChanged, the stages reached, the tier and why, before/after safety factors,
+        named faces that moved. Give the finished jobId and `edits` [{path, value}] (path like
+        "loadCases[push].loads[0].force"; list items by id or name) or a whole edited `study`. A tier that
+        starts a search returns a job: poll loadpath_status. policy: auto, step, keep (never search) or cold.
+        dry_run: only report what changed. Surface edits: `handles` is a list of handle moves on a resurface
+        output, and jobId is that output's STEP path (or its folder); the faces they touch are refit, not the
+        whole run (docs/SURFACE-EDIT.md)."""
+        return edit_job(job_id, study, edits, base_dir, policy, dry_run, time_limit, handles)
+
+    @tool
     def loadpath_rebuild(job_id: str, study: dict | str | None = None, edits: list | None = None,
                          base_dir: str | None = None, policy: str = "auto", dry_run: bool = False,
                          time_limit: float | None = None) -> dict:
-        """Change one input of a study that already ran (a load, a hole position, the material, a keep-out)
+        """Deprecated alias of loadpath_edit (same behaviour for studies; use loadpath_edit). Change one input of a study that already ran (a load, a hole position, the material, a keep-out)
         and get the part back without searching again where the edit did not call for it. Give the finished
         jobId and either `edits` [{path, value}] (path like "loadCases[push].loads[0].force"; list items by
         id or name) or a whole edited `study`. The previous part is checked under the edited study: if it

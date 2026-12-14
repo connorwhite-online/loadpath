@@ -39,7 +39,7 @@ jobs:
             files: tests/run_tests.py tests/test_loadpath.py
           - group: solvers         # ~9 min
             files: >-
-              tests/test_nonlinear.py tests/test_interface.py tests/test_dfm.py tests/test_voxels.py tests/test_geomdiff.py tests/test_studydiff.py tests/test_rebuild.py
+              tests/test_nonlinear.py tests/test_interface.py tests/test_dfm.py tests/test_voxels.py tests/test_geomdiff.py tests/test_studydiff.py tests/test_rebuild.py tests/test_warmmap.py
               tests/test_pressure.py tests/test_durability.py tests/test_physics.py tests/test_first_try.py tests/test_calibration.py
               tests/test_impact.py tests/test_switch.py tests/test_switch_lattice.py
           - group: products        # ~13 min (handoff 3.5, kicad 3.3)
@@ -113,15 +113,15 @@ jobs:
             pip: '"build123d<0.14"'
             files: >-
               tests/test_cadimport.py tests/test_latticestep.py tests/test_sharp.py tests/test_fit.py
-              tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py tests/test_build.py tests/test_surfacing.py tests/test_classa.py tests/test_surfaceedit.py tests/test_stepedit.py
-              tests/test_jointcad.py tests/test_shapes_sign.py tests/test_settle_legs.py tests/test_select.py
+              tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py tests/test_build.py tests/test_surfacing.py tests/test_classa.py tests/test_surfaceedit.py tests/test_surfedit.py tests/test_stepedit.py
+              tests/test_jointcad.py tests/test_shapes_sign.py tests/test_settle_legs.py tests/test_select.py tests/test_facenames.py
           # generated mesh in, faired surface out (resurface): the cage and
           # OpenCascade extras together
           - group: resurface
             extras: ",step,surface,exterior"
             files: >-
               tests/test_generated_bench.py tests/test_symmetry.py tests/test_featurelines.py tests/test_families.py
-              tests/test_fairfit.py tests/test_sparsecage.py tests/test_cage_growth.py tests/test_resurface.py tests/test_resurface_bench.py tests/test_viewlines.py tests/test_imagelines.py tests/test_curvenet.py tests/test_linenet.py tests/test_bandfit.py tests/test_envelope.py tests/test_envelope_local.py tests/test_edtjit.py tests/test_seal.py tests/test_bodyparts.py tests/test_surfacecheck.py tests/test_subdlayout.py
+              tests/test_fairfit.py tests/test_sparsecage.py tests/test_cage_growth.py tests/test_resurface.py tests/test_resurface_bench.py tests/test_viewlines.py tests/test_imagelines.py tests/test_curvenet.py tests/test_linenet.py tests/test_bandfit.py tests/test_envelope.py tests/test_envelope_local.py tests/test_edtjit.py tests/test_seal.py tests/test_bodyparts.py tests/test_surfacecheck.py tests/test_subdlayout.py tests/test_truth_evals.py
               tests/test_reflection.py tests/test_meshprimitive.py tests/test_snapblend.py tests/test_handles.py
           # NeuralFoil (the aero extra) only here: the propeller's polars
           - group: aero            # ~3 min

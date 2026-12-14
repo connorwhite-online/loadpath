@@ -1,0 +1,192 @@
+"""One runner for every ground-truth case: surfacing, strength, fit, printability.
+
+    python -m loadpath.evals.truth.run [case ...] [--tier fast|full] [--out DIR]
+                                       [--baseline results.json] [--list]
+
+Cases and tiers are in manifest.json. `fast`: offline, a minute or two (a
+synthetic form whose truth is analytic, plus the answer-key check on any
+cached STEP). `full`: every case; downloads sources into the cache (fetch.py),
+each case in its own process. A surfacing case builds its key from a STEP (or
+a synthetic form), degrades it (answerkey.py), runs `loadpath.resurface` and is
+graded by grade.py; a case with `eval` runs the existing evals case
+(loadpath/evals/cases/<eval>.json via evals.run.run_case) and its checks are
+filed under strength / fit / printability, so the table reads the same.
+
+Writes DIR/results.json and DIR/results.md. --baseline FILE lists regressions:
+a case that passed and now fails, or a to-truth error more than 10% worse
+(mesh-level noise of two runs of the same seed is far below that).
+Exit code = failing cases (or regressions with --gate regressions).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+
+from . import fetch
+
+KIND_OF_CHECK = {"safetyFactor": "strength", "deflection": "strength", "buckling": "strength", "mass": "strength",
+                 "massReduction": "strength", "bodies": "strength",
+                 "clearanceUse": "fit", "keepOutIntrusion": "fit", "preserveMissing": "fit", "closedBores": "fit",
+                 "member": "printability", "crease": "printability", "overhang": "printability",
+                 "processWall": "printability", "trappedVolume": "printability", "warpSpan": "printability",
+                 "cupArea": "printability", "boundaryCut": "printability", "seconds": "time"}
+
+
+def _cases(m, ids, tier):
+    out = [c for c in m["cases"] if (c["id"] in ids if ids else tier in c.get("tiers", ["full"]))]
+    missing = set(ids or ()) - {c["id"] for c in out}
+    if missing:
+        raise SystemExit(f"unknown case(s): {', '.join(sorted(missing))}")
+    return out
+
+
+def key_for(case, manifest, cache=None):
+    """(noisy, truth, info) of a surfacing case, cached beside the sources."""
+    import trimesh
+
+    from ...benchmarks import generated as g
+
+    if case.get("synthetic"):
+        noisy, info = g.generate(case["synthetic"], case.get("level", "typical"), seed=case.get("seed", 0),
+                                 pitch=case.get("pitch", 0.5))
+        return noisy, g.truth(case["synthetic"]), info
+    src = next(s for s in manifest["sources"] if s["id"] == case["source"])
+    d = cache or fetch.cache_dir()
+    stem = os.path.join(d, f"{case['id']}.{case.get('level', 'typical')}.s{case.get('seed', 0)}")
+    step, _ = fetch.fetch(src)
+    from . import answerkey
+
+    truth = answerkey.truth_mesh(step)
+    if case.get("noisy"):                    # a real generator's mesh, registered to the STEP (docs/TRUTH-EVALS.md)
+        noisy = trimesh.load(os.path.expanduser(case["noisy"]), force="mesh")
+        return noisy, truth, {"level": "real", "generator": case.get("generator")}
+    if os.path.exists(stem + ".noisy.stl"):
+        noisy = trimesh.load(stem + ".noisy.stl")
+        info = json.load(open(stem + ".json"))
+    else:
+        noisy, info = answerkey.degraded(truth, case.get("level", "typical"), case.get("seed", 0), case.get("pitch"))
+        noisy.export(stem + ".noisy.stl")
+        json.dump(info, open(stem + ".json", "w"))
+    return noisy, truth, info
+
+
+def run_surfacing(case, manifest, out):
+    from ...resurface import resurface
+    from .grade import grade_surfacing
+
+    noisy, truth, info = key_for(case, manifest)
+    os.makedirs(out, exist_ok=True)
+    t0 = time.time()
+    r = resurface(noisy, out=os.path.join(out, case["id"] + ".step"), **case.get("options", {}))
+    sec = time.time() - t0
+    row = grade_surfacing(case["id"], r, noisy, truth, sec)
+    row["noise"] = {k: info.get(k) for k in ("level", "seed", "lumps", "wavelength", "melt", "warp", "jitter")}
+    return row
+
+
+def run_eval_case(case, out, tier):
+    """An existing evals case, its checks refiled by kind."""
+    from .. import run as evalrun
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cases", case["eval"] + ".json")
+    row = evalrun.run_case(path, out, tier="coarse" if tier == "fast" else "full")
+    checks = [dict(c, kind=KIND_OF_CHECK.get(c["check"], "other")) for c in row.get("checks", [])]
+    return {"case": case["id"], "kind": "+".join(sorted({c["kind"] for c in checks})) or "eval",
+            "pass": bool(row.get("pass")), "seconds": round(row.get("seconds", 0.0), 1), "checks": checks,
+            "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {})}
+
+
+def run_case(case, manifest, out, tier):
+    if case.get("eval"):
+        return run_eval_case(case, out, tier)
+    return run_surfacing(case, manifest, out)
+
+
+def _isolated(case_id, out, tier):
+    """One case in a fresh process (a surfacing run can hold several GB)."""
+    p = os.path.join(out, case_id + ".row.json")
+    t0 = time.time()
+    r = subprocess.run([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
+                        "--tier", tier], capture_output=True, text=True)
+    if os.path.exists(p):
+        return json.load(open(p))
+    return {"case": case_id, "kind": "died", "pass": False, "seconds": round(time.time() - t0, 1),
+            "error": (r.stderr or r.stdout)[-600:], "checks": [], "metrics": {}}
+
+
+def table(rows):
+    lines = ["| case | pass | s | to truth rms (input) | p99 | faces | Class-A | notes |", "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        m = r.get("metrics", {})
+        ca = next((c for c in r["checks"] if c["check"] == "classA"), None)
+        if r["kind"] == "surfacing":
+            lines.append(f"| {r['case']} | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | "
+                         f"{m.get('toTruthRms')} ({m.get('inputToTruthRms')}) | {m.get('toTruthP99')} | {m.get('faces')} | "
+                         f"{'yes' if ca and ca['pass'] else 'no, ' + str(m.get('wiggleFaces')) + ' wiggle'} | |")
+        else:
+            bad = [f"{c['check']} {c['value']}{c['op']}{c['limit']}" for c in r["checks"] if not c["pass"]]
+            lines.append(f"| {r['case']} ({r['kind']}) | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | | | | | "
+                         f"{'; '.join(bad) or r.get('error', '')} |")
+    return "\n".join(lines) + "\n"
+
+
+def regressions(rows, base, tolerance=0.10):
+    b = {r["case"]: r for r in base}
+    out = []
+    for r in rows:
+        o = b.get(r["case"])
+        if not o:
+            continue
+        if o["pass"] and not r["pass"]:
+            out.append(f"{r['case']}: passed, now fails")
+        x, y = r.get("metrics", {}).get("toTruthRms"), o.get("metrics", {}).get("toTruthRms")
+        if x and y and x > y * (1 + tolerance):
+            out.append(f"{r['case']}: to-truth rms {y} -> {x}")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("cases", nargs="*")
+    ap.add_argument("--tier", choices=["fast", "full"], default="fast")
+    ap.add_argument("--out", default="truth-out")
+    ap.add_argument("--baseline")
+    ap.add_argument("--gate", choices=["failures", "regressions"], default="failures")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--worker", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    m = fetch.load_manifest()
+    os.makedirs(a.out, exist_ok=True)
+    if a.worker:
+        case = next(c for c in m["cases"] if c["id"] == a.worker)
+        try:
+            row = run_case(case, m, a.out, a.tier)
+        except Exception as e:                       # a crash is a failed case with its reason, not a lost run
+            row = {"case": case["id"], "kind": "died", "pass": False, "seconds": 0, "checks": [], "metrics": {},
+                   "error": f"{type(e).__name__}: {e}"[:600]}
+        json.dump(row, open(os.path.join(a.out, case["id"] + ".row.json"), "w"), indent=1, default=str)
+        return 0
+    cases = _cases(m, a.cases, a.tier)
+    if a.list:
+        for c in cases:
+            print(c["id"], "+".join(c["kinds"]), ",".join(c.get("tiers", [])))
+        return 0
+    rows = [_isolated(c["id"], a.out, a.tier) for c in cases]
+    json.dump(rows, open(os.path.join(a.out, "results.json"), "w"), indent=1, default=str)
+    md = table(rows)
+    open(os.path.join(a.out, "results.md"), "w").write(md)
+    print(md)
+    bad = [r for r in rows if not r["pass"]]
+    reg = []
+    if a.baseline and os.path.exists(a.baseline):
+        reg = regressions(rows, json.load(open(a.baseline)))
+        print("regressions:", *(reg or ["none"]), sep="\n  ")
+    return len(reg) if a.gate == "regressions" else len(bad)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

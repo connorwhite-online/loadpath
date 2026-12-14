@@ -1,0 +1,118 @@
+"""
+Stable face names (facenames.py): faces take the study's region ids, survive a rebuild that leaves them
+where they were, and `faces-diff` says what moved, resized, went or is new. Small and fast; needs
+loadpath[step]. Run: `python3 tests/test_facenames.py`.
+"""
+import copy
+import json
+import re
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from loadpath import facenames as fn
+from loadpath import step as S
+from loadpath.spec import study_from_dict
+
+CASE = json.loads((ROOT / "loadpath" / "evals" / "cases" / "bell-crank.json").read_text())
+
+
+def _part(study, extra=0.0):
+    """A bell crank as the export builds one: a web between the bosses (stand-in for the organic body),
+    the preserved bosses, the pins cut; `extra` thickens the web."""
+    U = lambda xs: S._bool("union", xs)
+    from loadpath.shapes import Box
+    web = S._exact(Box([0, -3, -2.5 - extra], [60, 3, 2.5 + extra]), 0)
+    body = U([web] + [S._exact(r.shape, 0) for r in study.preserve])
+    return S._bool("subtract", [body] + [S._exact(r.shape, 0) for r in study.keep_out])
+
+
+def _table(case=CASE, extra=0.0):
+    study = study_from_dict(case)
+    return study, fn.name_faces(_part(study, extra), study)
+
+
+def test_names_come_from_study_ids_not_indices():
+    _, t = _table()
+    names = set(t["faces"])
+    assert {"keepOut/pivot-pin", "keepOut/a-pin", "keepOut/b-pin"} <= names, names
+    assert {"preserve/a-boss", "preserve/a-boss:top", "preserve/a-boss:bottom"} <= names, names
+    assert not any(re.search(r"\d{3}", n) for n in names)
+    assert t["faces"]["keepOut/a-pin"]["radius"] == 4.075
+    assert t["aliases"]["support/pivot-pin"] == ["keepOut/pivot-pin"]
+    assert t["aliases"]["load/a-pin"] == ["keepOut/a-pin"]
+
+
+def test_step_file_carries_the_names():
+    study = study_from_dict(CASE)
+    shape = _part(study)
+    t = fn.name_faces(shape, study)
+    with tempfile.TemporaryDirectory() as d:
+        path = str(Path(d) / "p.step")
+        S.write_step(shape, path, name="p", face_names=t["byFace"])
+        text = Path(path).read_text()
+        assert "ADVANCED_FACE('keepOut/pivot-pin'" in text and "ADVANCED_FACE('preserve/b-boss'" in text
+        back = S.read_step(path)
+        assert S.shape_valid(back)
+        side = Path(fn.write_sidecar(path, t))
+        assert json.loads(side.read_text())["faces"]["keepOut/b-pin"]["axis"] is not None
+
+
+def test_diff_moved_resized_gone_new():
+    _, a = _table()
+    moved = copy.deepcopy(CASE)
+    moved["keepOut"][1]["shape"]["center"] = [64, 0, 0]
+    moved["preserve"][1]["shape"]["center"] = [64, 0, 0]
+    _study_b, b = _table(moved)
+    d = fn.diff({"tolerance": a["tolerance"], "faces": a["faces"], "aliases": a["aliases"]},
+                {"tolerance": b["tolerance"], "faces": b["faces"], "aliases": b["aliases"]})
+    assert "keepOut/a-pin" in [m["name"] for m in d["moved"]]
+    assert abs(next(m for m in d["moved"] if m["name"] == "keepOut/a-pin")["delta"] - 4.0) < 0.05
+    assert "keepOut/pivot-pin" in d["same"] and "keepOut/b-pin" in d["same"]
+    assert d["references"]["support/pivot-pin"] == "survives"
+    bigger = copy.deepcopy(CASE)
+    bigger["keepOut"][2]["shape"]["r"] = 5
+    _, c = _table(bigger)
+    d2 = fn.diff(a, c)
+    assert "keepOut/b-pin" in [m["name"] for m in d2["resized"]]
+    gone = copy.deepcopy(CASE)
+    del gone["keepOut"][2], gone["supports"][1]
+    _, g = _table(gone)
+    d3 = fn.diff(a, g)
+    assert "keepOut/b-pin" in d3["gone"] and d3["references"]["support/b-pin"] == "gone"
+
+
+def test_rebuild_record_reads_two_sidecars():
+    _, a = _table()
+    _, b = _table(extra=0.5)
+    with tempfile.TemporaryDirectory() as d:
+        for sub, t in (("prev", a), ("new", b)):
+            (Path(d) / sub).mkdir()
+            fn.write_sidecar(str(Path(d) / sub / "best.step"), t)
+        rec = fn.rebuild_record(str(Path(d) / "new"), str(Path(d) / "prev"))
+        assert rec["available"] and rec["survive"]["named"] == rec["survive"]["namedTotal"]
+        none = fn.rebuild_record(str(Path(d) / "new"), str(Path(d) / "missing"))
+        assert none["available"] is False
+
+
+TESTS = [test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,
+         test_diff_moved_resized_gone_new, test_rebuild_record_reads_two_sidecars]
+
+if __name__ == "__main__":
+    if not S.available():
+        print("skipped: OpenCascade not installed")
+        sys.exit(0)
+    bad = 0
+    for t in TESTS:
+        try:
+            t()
+            print("ok  ", t.__name__)
+        except Exception:  # noqa: BLE001
+            bad += 1
+            print("FAIL", t.__name__)
+            traceback.print_exc()
+    sys.exit(1 if bad else 0)

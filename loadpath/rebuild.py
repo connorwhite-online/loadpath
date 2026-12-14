@@ -32,17 +32,28 @@ What it does today (the tiers of docs/REBUILD.md section 3.1 that are built):
   A warm part that does not solve or comes out
   malformed is run cold at the same fraction (study._cold_instead). The
   search stops by its own rules, in the band.
-- cold: the step does not apply (the grid moved, no field, another method),
-  did not use the seed, or delivered nothing that passes: the edited study
-  runs from scratch, and the report says why and how much of the part changed.
-  The mapped warm start for a moved hole (docs/REBUILD.md 3.3) is not built.
+- warm: the edit moved the domain (a hole, boss, keep-out, support or load
+  region moved or resized), which the step cannot take. The previous design is
+  mapped onto the new grid (warmmap.py: resampled, reset to the uniform
+  fraction within one feature size of the cells whose masks differ, new
+  preserved cells pinned, supports and loads checked to stand on one piece)
+  and the edited study runs from it at the previous fraction through the same
+  seeded search the step uses (Seed, study.run_one), so what is delivered went
+  through verify_part and the confirm read as a cold run's pick does. Cold
+  instead when the design code is not the previous run's (report.json
+  domain.designCode), the symmetry, process family, material or method
+  changed, the map leaves a support or load on void, the run is not seeded, or
+  the pick is the search's solid bound or does not pass.
+- cold: no tier applies, or the one tried did not use the seed or delivered
+  nothing that passes: the edited study runs from scratch, and the report
+  says why and how much of the part changed.
 
 Checked against (quick mode, cloud box, one run each): bell-crank loads x1.8,
 previous part margin 0.835: step and cold both measured in docs/REBUILD.md.
 Assumed: the slope between two outcomes of one run holds for a step of the
 size the margin asks for; the search's bracket corrects it when it does not.
-Not built: the step from the MCP tool (its cold fallback starts a job with no
-seed), and a check that the design code is the one the previous run used.
+Not built: the step and warm tiers from the MCP tool (its cold fallback
+starts a job with no seed).
 
 Whatever is delivered went through verify_part, so a rebuild's part is judged
 by the validator a cold run's part is, never by a rescaled prediction.
@@ -198,6 +209,7 @@ class Seed:
         self.used = False
         self.start = None
         self.points = [(self.vf, self.margin)]     # read under the edited study
+        self.mapped = None      # warmmap.Mapped, for a warm seed: the previous design on the edited study's grid
 
     @classmethod
     def open(cls, domain) -> "Seed | None":
@@ -209,25 +221,60 @@ class Seed:
         try:
             with np.load(path) as z:
                 a = float(z["slope"])
-                seed = cls(z["x"].astype(float), float(z["vf"]), float(z["margin"]), a if a > 0 else None,
-                           float(z["pitch"]), domain.n_elem)
+                warm = "grid_ijk" in z.files
+                x = z["x"].astype(float)
+                seed = cls(x, float(z["vf"]), float(z["margin"]), a if a > 0 else None,
+                           float(z["pitch"]), len(x) if warm else domain.n_elem)
+                old = {"origin": z["grid_origin"], "pitch": float(z["pitch"]), "dims": z["grid_dims"],
+                       "ijk": z["grid_ijk"], "pres": z["grid_pres"], "touch": z["grid_touch"]} if warm else None
         except (OSError, KeyError, ValueError):
             return None
+        if old is not None:
+            seed._map(old, domain)
+            return seed
         if seed.ok and abs(seed.pitch - float(domain.pitch)) > 1e-6 * seed.pitch:
             seed.ok, seed.why = False, f"the previous design is on a {seed.pitch:.4f} mm grid and this one is {domain.pitch:.4f}"
         return seed
 
+    def _map(self, old: dict, domain) -> None:
+        """A warm seed: the previous design mapped onto this domain (warmmap), at the previous fraction."""
+        from .warmmap import Mapped
+
+        if abs(old["pitch"] - float(domain.pitch)) > 1e-6 * old["pitch"]:
+            self.ok, self.why = False, f"the previous design is on a {old['pitch']:.4f} mm grid and this one is {domain.pitch:.4f}"
+            return
+        self.mapped = Mapped(old, self.x, domain)
+        x = self.mapped.start(self.vf)
+        if x is None:
+            self.ok, self.why = False, self.mapped.why
+            return
+        self.ok, self.x = True, x
+        s = self.mapped.summary()
+        self.why = (f"the previous design mapped onto the edited grid: {s['changedCells']} cells changed in "
+                    f"{len(self.mapped.patches)} patch(es), {s['resetShare']:.0%} of the cells reset to the uniform fraction")
+        self.points = []     # nothing read under the edited study yet: the part it was drawn for is not the edited one
+
     def first_fraction(self, lo: float, hi: float) -> float:
+        if self.mapped is not None:
+            # the mapped design is the previous part's amount of material (docs/REBUILD.md 3.1, tier 3)
+            return float(min(max(self.vf, lo), hi))
         # never more than halve or double in one step, as the search steps
         v = min(max(step_fraction(self.vf, self.margin, self.slope), 0.5 * self.vf), 2.0 * self.vf)
         return float(min(max(v, lo), hi))
 
     def bracket(self):
         """(lo_fail, hi_pass) as the search keeps them: the previous part is one end."""
+        if self.mapped is not None:
+            return None, None
         p = (self.vf, self.margin)
         return (p, None) if self.margin < ACCEPT_LO else (None, p)
 
-    def warm_start(self):
+    def warm_start(self, vf: float | None = None):
+        if self.mapped is not None:
+            x = self.mapped.start(vf if vf is not None else self.vf) if vf is not None and abs(vf - self.vf) > 1e-12 else self.x
+            if x is None:
+                x = self.x      # the search's own fallbacks (a start that does not solve runs cold) take it from here
+            return x, f"warm: the previous design ({self.vf:.4f}) mapped onto the edited grid"
         return self.x, f"warm from the previous design ({self.vf:.4f})"
 
     def started(self, start) -> None:
@@ -248,7 +295,8 @@ class Seed:
 
     def summary(self) -> dict:
         return {"used": bool(self.used), "why": self.why, "from": self.vf, "margin": self.margin,
-                "slope": self.slope, **({"start": self.start} if self.start else {})}
+                "slope": self.slope, **({"start": self.start} if self.start else {}),
+                **({"map": self.mapped.summary()} if self.mapped is not None else {})}
 
 
 def write_seed(prev_out: str, prev_report: dict, margin: float, out: str) -> tuple[str | None, str]:
@@ -296,6 +344,83 @@ def step_applies(changes: list, stages: list, scale, new: dict) -> str | None:
     if goal.get("safetyFactor") is None and goal.get("maxDeflection") is None:
         return "the study has no pass/fail goal to step toward"
     return None
+
+
+def warm_applies(old: dict, new: dict, stages: list, scale, prev_report: dict) -> str | None:
+    """Why the warm tier (docs/REBUILD.md 3.3, 3.4) does not apply, or None when it does: the edit moved the
+    domain (what the step tier cannot map), the symmetry, process family and method are the previous run's,
+    the study has a goal to search toward, and the design code is the one that made the previous design."""
+    if scale is not None or "domain" not in stages:
+        return "the edit does not change the design grid: the step tier covers it"
+    goal = new.get("goal") or {}
+    if goal.get("method") == "constrained" or (old.get("goal") or {}).get("method") != goal.get("method"):
+        return "the search method is the constrained one or changed"
+    if goal.get("safetyFactor") is None and goal.get("maxDeflection") is None:
+        return "the study has no pass/fail goal to search toward"
+    if old.get("symmetry") != new.get("symmetry"):
+        return "the symmetry changed"
+    if (old.get("process") or {}).get("type") != (new.get("process") or {}).get("type"):
+        return "the process family changed"
+    if old.get("material") != new.get("material"):
+        return "the material changed"
+    try:
+        from .recall import _code_key
+        here = _code_key()
+    except OSError:
+        here = None
+    was = (prev_report.get("domain") or {}).get("designCode")
+    if was is None or here is None or was != here:
+        return ("the design code is not the one the previous run used (hash " + str(was) + ", now " + str(here)
+                + "): its design may not be what this code would make")
+    return None
+
+
+def write_warm_seed(prev_out: str, prev_report: dict, old: dict, base_dir: str, out: str) -> tuple[str | None, str]:
+    """The seed file for a warm start (OUT/rebuild-seed.npz): the step seed's content, with the previous
+    grid (origin, dims, active cells, preserved and support/load-touching flags) beside the design.
+    (None, why) when the previous design cannot be placed on its own grid."""
+    import numpy as np
+
+    from . import quick
+    from .domain import build_domain
+    from .spec import study_from_dict
+    from .warmmap import grid_of
+
+    o = prev_report["outcomes"][prev_report["best"]]
+    carry = previous_carry(prev_out)
+    if carry is None:
+        return None, "the previous run left no grid for its pick"
+    if carry.get("method") not in (None, "search"):
+        return None, f"the previous pick was made by the {carry['method']} method, not by a fraction search"
+    field = os.path.join(prev_out, os.path.splitext(os.path.basename(o["stl"]))[0] + ".field.npz")
+    try:
+        with np.load(field) as z:
+            x = (z["x"] if "x" in z.files else z["xphys"]).astype(np.float32)
+            have = {k: z[k] for k in ("grid_origin", "grid_dims", "grid_ijk", "grid_pres", "grid_touch") if k in z.files}
+    except (OSError, KeyError, ValueError):
+        return None, "the previous run left no field for its pick"
+    if len(have) == 5:
+        grid = {"origin": have["grid_origin"], "pitch": carry["pitch"], "dims": have["grid_dims"],
+                "ijk": have["grid_ijk"], "pres": have["grid_pres"], "touch": have["grid_touch"]}
+    else:
+        # the field has no grid beside it: the previous study's own, built as the run built it
+        study = carried_study(study_from_dict(quick.study(old), base_dir=_prev_base(prev_out, base_dir)), carry)
+        grid = grid_of(build_domain(study, cut_walls=True))
+    if len(grid["ijk"]) != len(x):
+        return None, f"the previous design has {len(x)} cells and its grid {len(grid['ijk'])}"
+    slope = margin_slope(prev_report["outcomes"], prev_report["best"], heavier=False)
+    path = os.path.join(out, "rebuild-seed.npz")
+    np.savez_compressed(path, x=x, vf=np.float64(o["volumeFraction"]), margin=np.float64(o.get("margin") or 1.0),
+                        slope=np.float64(slope or 0.0), pitch=np.float64(carry["pitch"]),
+                        carry=json.dumps(carry, default=str), grid_origin=grid["origin"], grid_dims=grid["dims"],
+                        grid_ijk=grid["ijk"], grid_pres=grid["pres"], grid_touch=grid["touch"])
+    return path, (f"the previous design at {o['volumeFraction']:.4f} mapped onto the edited grid "
+                  "(docs/REBUILD.md 3.3)")
+
+
+def _prev_base(prev_out: str, default: str) -> str:
+    p = _prev_study_path(prev_out)
+    return os.path.dirname(p) if p else default
 
 
 def _json(path):
@@ -488,8 +613,18 @@ def rebuild(prev_out: str, new_study_path: str | None, out: str, edits: list[dic
         rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
         return _finish(out, rec)
     stepped = None
-    if policy in ("auto", "step") and run_cold and keep is not None and keep["margin"] is not None \
-            and keep["margin"] > 0:
+    if policy in ("auto", "step", "warm") and run_cold and step_applies(changes, stages, scale, new) \
+            and not warm_applies(old, new, stages, scale, prev_report):
+        stepped = _warm(prev_out, prev_report, old, new_path, out, base_dir, run_args, keep, prev_o)
+        if stepped.get("deliver") in ("warm", "cold"):
+            rec.update(policy={"tier": stepped["deliver"], "why": why + "; " + stepped["why"]}, step=stepped,
+                       stagesRecomputed=["domain", "optimize", "mesh", "verify"])
+            return _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_dir, t0)
+        _set_aside(out)
+    elif policy == "warm":
+        stepped = {"tried": False, "why": warm_applies(old, new, stages, scale, prev_report) or step_applies(changes, stages, scale, new)}
+    if stepped is None and policy in ("auto", "step") and run_cold and keep is not None \
+            and keep["margin"] is not None and keep["margin"] > 0:
         no = step_applies(changes, stages, scale, new)
         seed, what = (None, no) if no else write_seed(prev_out, prev_report, keep["margin"], out)
         if seed is None:
@@ -557,6 +692,38 @@ def _step(seed: str, what: str, new_path: str, out: str, base_dir: str, run_args
     return {**res, "why": "no part from the previous design passed"}
 
 
+def _warm(prev_out: str, prev_report: dict, old: dict, new_path: str, out: str, base_dir: str, run_args,
+          keep: dict | None, prev_o: dict) -> dict:
+    """The warm tier: the edited study runs from the previous design mapped onto its grid (warmmap). Delivers
+    "warm" when the run used the map and its pick passes, "cold" when the map was refused (the run was a cold
+    one already: its result stands), nothing when the warm run delivered no passing part."""
+    t0 = time.time()
+    seed, what = write_warm_seed(prev_out, prev_report, old, base_dir, out)
+    if seed is None:
+        return {"tried": False, "why": what}
+    cmd = [sys.executable, "-m", "loadpath", "run", new_path, "--out", out, "--base-dir", base_dir] + list(run_args or [])
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, **{SEED_ENV: seed}))
+    res: dict = {"tried": True, "seed": what, "seconds": time.time() - t0}
+    if proc.returncode != 0:
+        return {**res, "why": "the run from the mapped design failed: " + proc.stderr[-400:]}
+    rep = _json(os.path.join(out, "report.json"))
+    info = (rep.get("domain") or {}).get("rebuildSeed") or {}
+    res["search"] = info
+    res["outcomes"] = [{k: o.get(k) for k in ("volumeFraction", "mass", "margin", "passes", "start")}
+                       for o in rep.get("outcomes", [])]
+    o = rep["outcomes"][rep["best"]] if rep.get("best") is not None else None
+    # (the whole design space as a solid block is the search's bound, not a design it made: a search that ended
+    # there found nothing lighter that passed, which the cold run is better placed to decide)
+    ok = bool(o and o.get("passes")) and "bound" not in str(o.get("start"))
+    if not info.get("used"):
+        # refused (a support or load left on void) or the grid is not the same one: go cold, saying so (3.4)
+        return {**res, "deliver": "cold" if ok else None,
+                "why": "the mapped start was not used (" + str(info.get("why")) + "): cold run"}
+    if ok:
+        return {**res, "deliver": "warm", "why": what}
+    return {**res, "why": "no part from the mapped design passed"}
+
+
 def _set_aside(out: str) -> None:
     """Move a step run's files out of the way (OUT/step-rejected): what is in OUT is what was delivered."""
     aside = os.path.join(out, "step-rejected")
@@ -597,7 +764,19 @@ def _report_run(out, rec, part, prev_o, prev_report, old, prev_path, new, base_d
 
 
 def _finish(out: str, rec: dict) -> dict:
+    _faces_into(out, rec)
     with open(os.path.join(out, "rebuild.json"), "w") as fh:
         json.dump(rec, fh, indent=1, default=str)
     rec["rebuildJson"] = os.path.join(out, "rebuild.json")
     return rec
+
+
+def _faces_into(out: str, rec: dict) -> None:
+    """rec["faces"]: which named faces of the previous part survive (facenames.py), when both wrote a sidecar."""
+    try:
+        from .facenames import rebuild_record
+        f = rebuild_record(out, (rec.get("previous") or {}).get("out"))
+    except Exception as exc:  # noqa: BLE001 - a report, not the delivery
+        f = {"available": False, "why": f"{type(exc).__name__}: {exc}"}
+    if f is not None:
+        rec["faces"] = f
