@@ -1656,6 +1656,11 @@ def resurface_file(source, out, lines=None, size=None, scale=None, up=None, heat
                            step=view.compare(r["surface"]),
                            note="One silhouette can match several poses. Both projections use the input camera. "
                                 "Distances in mm refer to the image plane at the input centre depth.")
+    try:                                         # the edit handles beside the STEP (surfedit.py); a result without them is still a result
+        from .surfedit import write_handles
+        rep["handles"] = write_handles(out, quality=rep.get("quality"))
+    except Exception as exc:                     # noqa: BLE001
+        rep["handles"], rep["handlesError"] = None, f"{type(exc).__name__}: {exc}"
     with open(os.path.splitext(str(out))[0] + ".json", "w") as f:
         json.dump(rep, f, indent=1, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
     return rep

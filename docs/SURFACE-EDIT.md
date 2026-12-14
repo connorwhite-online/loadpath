@@ -419,3 +419,14 @@ to below 0.000001° on STEP readback. The curvature jump was below
 Not exposed yet: `blend` (it takes a face and an edge on each side, which the
 file route would need a second face-and-edge addressing for) and the
 freeform document's `edit` list.
+
+## Editing a resurfaced part by its handles
+
+`loadpath/surfedit.py` edits a resurface output without a new resurface run. The run writes `<stem>.handles.json`
+(faces `F000..` with stable ids, character lines `L000..`, 3 x 3 nets, sections); `edit_surface(prev, edits, out)`
+moves a line, pulls a crown or changes a section radius and refits only the faces that share the handle plus a G2
+collar, keeping every other face bit-identical. The result carries handles changed, faces refit/untouched, seconds,
+classa before/after (with p99 over edge rows) and the seam G2 residual, and says `fullRefit` when the collar had to
+be the whole part. Measured on the concept car (126 faces, full resurface 65 s): a crown pull of 1 mm refits one face
+in 1.9 s; a 2 mm line move on the 88-face STEP refits 48 faces in 18 s with classa limits held. Large line moves
+(more than a few tenths of a mm on the 126-face car) can exceed the kink limit; the result then reports a partial move.
