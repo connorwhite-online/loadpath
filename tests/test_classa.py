@@ -1159,3 +1159,19 @@ def test_a_ripple_shorter_than_the_reference_can_carry_is_not_read():
     assert C._ripple(None, np.r_[seg, seg[-1]], offset=off, shortest=4.0)[0] == 0
     L_, _, face, mesh = _crown_case(n=81)
     assert abs(mesh(lambda x: 0 * x).resolution - 2.125) < 0.2
+
+
+def test_a_reference_reads_its_closest_triangle_not_its_nearest_centroid():
+    # a cylinder of long strips (a CAD tessellation's slivers): a point on a strip near its end is nearer
+    # the centroid of the strip beside it than its own, whose plane then reads it off the surface
+    a = np.linspace(0, np.pi / 2, 9)
+    ring = np.c_[10 * np.cos(a), 10 * np.sin(a)]
+    V = np.r_[np.c_[ring, np.zeros(9)], np.c_[ring, np.full(9, 200.0)]]
+    F = np.array([[i, i + 1, 10 + i] for i in range(8)] + [[i, 10 + i, 9 + i] for i in range(8)])
+    N = np.c_[V[:, :2] / 10, np.zeros(18)]
+    form = C.MeshForm(V, F, N)
+    rng = np.random.default_rng(0)
+    t = rng.integers(0, len(F), 200)
+    w = rng.dirichlet([1, 1, 1], 200)
+    X = np.einsum("tk,tkj->tj", w, V[F[t]])
+    assert np.abs(form.offset(X)).max() < 1e-9

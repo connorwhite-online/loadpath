@@ -1655,13 +1655,14 @@ class MeshForm:
         self.tree = cKDTree(V[F].mean(axis=1))
         # the shortest shape the mesh can carry: a crest needs three vertices, so a half-wave spans two edges
         self.resolution = float(np.median(np.linalg.norm(e, axis=2)))
+        self._grid = None
 
     def __call__(self, points, tangents):
         """Normal curvature along the unit `tangents` at `points` (1/mm;
         a sphere with outward normals reads +1/R)."""
         X = np.asarray(points, float).reshape(-1, 3)
         T = np.asarray(tangents, float).reshape(-1, 3)
-        t = self.tree.query(X)[1]
+        t = self._nearest(X)[1]
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         # barycentric weights of the point's projection on its triangle, clipped to it
         v0, v1, v2 = p1 - p0, p2 - p0, X - p0
@@ -1682,13 +1683,35 @@ class MeshForm:
         `points`: off the plane of the triangle with the nearest centroid,
         which on a mesh finer than the shapes read is the distance itself."""
         X = np.asarray(points, float).reshape(-1, 3)
-        t = self.tree.query(X)[1]
+        C, t = self._nearest(X)
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         fn = np.cross(p1 - p0, p2 - p0)
         n = self.N[self.F[t]].sum(1)
         fn *= np.sign(np.einsum("ij,ij->i", fn, n))[:, None]
         fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
-        return np.einsum("ij,ij->i", X - p0, fn)
+        return np.einsum("ij,ij->i", X - C, fn)
+
+    def _nearest(self, X):
+        """Closest points on the mesh and their triangles, exact (closestjit.Grid, as
+        `brep._closest`): the triangle with the nearest centroid is not the closest on a CAD
+        tessellation's slivers (0.25 mm off at p99 on the Flipper One's 0.13 mm facets, up to
+        4.7 mm), and its plane then reads a shape that is not there."""
+        from . import closestjit
+        if not closestjit.available():
+            t = self.tree.query(X)[1]
+            return self.V[self.F[t]].mean(axis=1), t
+        if self._grid is None:
+            from .brep import _reps
+            tri = self.V[self.F]
+            size = np.ptp(tri.reshape(-1, 3), axis=0)
+            cell = max(self.resolution, float(np.prod(np.maximum(size, 1e-9)) / 4e6) ** (1 / 3), 1e-6)
+            self._grid = closestjit.Grid(tri, cell, _reps(tri, 0.5 * cell))
+        C, t, done = self._grid.closest(X)
+        far = np.flatnonzero(~done)
+        if len(far):
+            C[far], t[far], _ = self._grid.closest(X[far], max_ring=int(self._grid.dims.max()) + 1)
+        return C, t
+
 
 
 def thresholds(cls="A", size=1.0, scale_g0=True):
