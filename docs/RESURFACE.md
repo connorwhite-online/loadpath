@@ -746,6 +746,56 @@ At 10,000 designs × four the same arithmetic gives 3.85 CPU hours and
 to streamed 294 × 294 normal equations. These estimates cover a linear
 baseline only. No GPU, external training data or purchases were used.
 
+### Repeatability of registered fusion
+
+`python -m loadpath.benchmarks.fusion_trials out` registers three disjoint
+batches per form (seeds 0–4, 5–9 and 10–14). Each batch has one fixed
+anchor and four randomly oriented 5° pose errors with up to 5 mm translation
+per axis. Assume common scale, a single closed skin and similar proportions.
+Stream pseudonormal signed distances into one 1 mm grid and keep the largest
+component. The one-input control uses the same remeshing as the averages.
+
+The following sensitivity check uses a different filter from the two-octave
+score above. Subtract Gaussian averages at widths λ/(2π) and λ/π on 6,000
+clean surface points, where λ is the generator's ripple wavelength.
+Take RMS within each batch, then the arithmetic mean across batches.
+
+| Form | One input mm | Three mm | Five mm | Two-way distance RMS, one → five mm |
+|---|---:|---:|---:|---:|
+| Mouse | 0.110 | 0.067 | 0.053 | 0.305 → 0.145 |
+| Bottle | 0.165 | 0.097 | 0.076 | 0.525 → 0.225 |
+| Remote | 0.151 | 0.093 | 0.077 | 0.422 → 0.223 |
+
+Ripple RMS, two-way RMS and p99 all decreased at each step in all nine
+batches. Registration plus fusion averaged 15, 36 and 3 seconds per
+five-input batch respectively on a shared CPU. The same generator makes
+all inputs. Real exports may share bias or disagree on feature layout.
+
+### Predict individual nets at sites chosen on the noisy mesh
+
+`python -m loadpath.benchmarks.local_prior out` samples 64 sites per mesh.
+It keeps visible low-slope 24 mm squares, predicts the non-affine part of a
+4 × 4 bicubic net from 13 × 13 measurements and scores between the stations.
+Train on seeds 0–3 of two products. Test on seeds 4–5 of the excluded product.
+
+| Product | Accepted test sites / 128 | Quadratic RMS mm | Prior RMS mm |
+|---|---:|---:|---:|
+| Mouse | 47 | 0.197 | 0.193 |
+| Bottle | 69 | 0.230 | 0.230 |
+| Remote | 27 | 0.173 | 0.164 |
+
+The 208 weights took 8–12 ms per fold after 36 s of CPU preparation in
+one run. A plane still beat the prior on the remote at 0.137 mm. With only
+three parent designs, overlapping samples and 143/384 accepted test sites,
+the small improvements give little evidence for scaling. No external data
+entered the fit.
+
+For scope, 500 usable parts × four seeds × 24 accepted patches would
+produce 48,000 pairs. Allow 93 MB for two 13 × 13 grids and one 12 × 12
+test grid per pair at float32. At 0.5–2 s per degraded mesh plus an assumed
+2–20 s per part for STEP import and checks, allow 0.6–3.9 serial CPU hours
+before manual review. This is a planning estimate for the linear model.
+
 ### STEP sources for screening
 
 The following deposits declare [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
@@ -757,6 +807,7 @@ from these collections entered the experiment.
 |---|---|
 | [FilletRec](https://doi.org/10.21227/zat5-6d83), Gao | 4,486 STEP parts with labelled fillets. Check archive access before planning a pilot. |
 | [ParaturboCAD](https://doi.org/10.5281/zenodo.11352178), Massoudi et al. | Related STEP and STL compressor assemblies for a curved-part test. Group repeated components together. |
+| [HybridCAD](https://doi.org/10.5281/zenodo.14039055), Chen and Khan | 8,938 synthetic machining models. Check overlap with MFCAD++ before splitting by family. |
 | [MFCAD++](https://doi.org/10.17034/d1fec5a0-8c10-4630-b02e-b92dc81df823), Colligan et al. | 59,665 synthetic machining parts with labelled faces |
 | [CADSynth](https://doi.org/10.57760/sciencedb.17011), Zhang et al. | 100,000 synthetic labelled solids |
 | [A Synthetic CAD Models Dataset for Deep Learning](https://doi.org/10.57760/sciencedb.13446), Zhang et al. | One million STEP models with modelling history. Check overlap with CADSynth. |

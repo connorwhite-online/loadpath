@@ -2,7 +2,8 @@
 
 After bench/porsche_highlight.py --output out/nets.npz --step-dir out/step,
 run python bench/porsche_zebra.py out. Assumes its axis-aligned charts.
-Checked on the 18 reopened faces against the benchmark's cell-centre rays.
+Add --inspect out/audit to the benchmark to include diagonal lights.
+Checked on the reopened faces against the benchmark's cell-centre rays.
 The viewer stores signed 16-bit screen-space reflected directions. The
 reported metrics come from the unquantized original STEP checks.
 """
@@ -18,7 +19,8 @@ from loadpath import stepedit
 
 PANELS = {"hood": "Hood", "roof": "Roof", "door-X": "Door −X", "door+X": "Door +X",
           "windshield": "Windshield", "rear_glass": "Rear glass"}
-MODES = {"fairfit": "Fairfit", "highlight": "Two light directions", "isotropic": "All light directions"}
+MODES = {"fairfit": "Fairfit", "highlight": "Two directions", "highlight4": "Four directions",
+         "isotropic": "All directions"}
 
 
 def rays(surface, axis, u, v):
@@ -30,17 +32,19 @@ def rays(surface, axis, u, v):
 
 def viewer(root):
     stats = json.loads((root / "nets.json").read_text())
+    modes = {k: v for k, v in MODES.items() if k != "highlight4" or "hood_highlight4" in stats}
+    steps = root / "step" if (root / "step").is_dir() else root
     rows = []
     for name, label in PANELS.items():
         axis = 0 if name.startswith("door") else 1
         ref = stats[name + "_fairfit"]["rotatedMean"]
         cells = []
-        for key, title in MODES.items():
+        for key, title in modes.items():
             stem = name + "_" + key
             r = stats[stem]
             if not r["stepReadback"]:
                 raise ValueError("rerun the benchmark with --step-dir")
-            face, = stepedit.Model.read(str(root / "step" / (stem + ".step"))).faces
+            face, = stepedit.Model.read(str(steps / (stem + ".step"))).faces
             surface, error = stepedit.to_surface(face, nurbs=True)
             if error:
                 raise ValueError(error)
@@ -57,7 +61,8 @@ def viewer(root):
                          f'<figcaption>{r["testRms"]:.3f} mm RMS · {r["outsideBand"]} outside · '
                          f'{r["medianMs"]:.0f} ms</figcaption></figure>')
         rows.append(f'<section><h2>{label}</h2>{"".join(cells)}</section>')
-    (root / "zebra.html").write_text(PAGE.replace("<!--panels-->", "".join(rows)), encoding="utf-8")
+    page = PAGE.replace("NMODES", str(len(modes)))
+    (root / "zebra.html").write_text(page.replace("<!--panels-->", "".join(rows)), encoding="utf-8")
 
 
 PAGE = """<!doctype html>
@@ -71,15 +76,16 @@ p,footer,figcaption{color:#acc1cd}p{max-width:83ch}nav{display:flex;flex-wrap:wr
  position:sticky;top:0;padding:16px 0;background:#0c151ff7;align-items:center;z-index:1}
 input{accent-color:#87dfca;max-width:30vw;vertical-align:middle}button{border:1px solid #53877e;
  border-radius:6px;color:#87dfca;background:none;padding:8px 18px;cursor:pointer}
-section{display:grid;grid-template-columns:repeat(3,1fr);gap:1.4vw;border-top:1px solid #364753;
+section{display:grid;grid-template-columns:repeat(NMODES,1fr);gap:1.4vw;border-top:1px solid #364753;
  padding:1.2em 0 2em}h2{grid-column:1/-1;margin:0;font-size:1.25em}
 figure{margin:0;min-width:0}canvas{display:block;width:100%;margin:.7em 0}span,a{color:#87dfca}
 span{float:right}figcaption,figure,footer{font:14px/1.6 system-ui;font-variant-numeric:tabular-nums}
-@media(max-width:700px){section{grid-template-columns:1fr;gap:1.2em}nav{gap:.5em;font-size:13px}}
+@media(max-width:950px){section{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){section{grid-template-columns:1fr;gap:1.2em}nav{gap:.5em;font-size:13px}}
 </style>
 <header>LOADPATH &nbsp; / &nbsp; PORSCHE 911 CARRERA 4S</header>
 <h1>Reflection lines across six windows</h1>
-<p>Move the lights to compare the same view on three reopened STEP faces per window.
+<p>Move the lights to compare the same view on NMODES reopened STEP faces per window.
 Percentages show the change in mean reflection variation over 180 angles. Lower is smoother.
 Each face has 1,024 test points. The count outside uses the 0.5 mm soft band.
 Times are warm medians for fitting only.</p>

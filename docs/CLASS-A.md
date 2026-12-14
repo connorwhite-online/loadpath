@@ -1188,7 +1188,9 @@ residual with the trimmed-panel fitter.
 OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --inspect lights --output lights/nets.npz
 ```
 
-This writes the 24 STEP models, a matched zebra sheet and scores. The
+This writes the 24 STEP models, a matched zebra sheet and scores.
+Run `python bench/porsche_zebra.py lights` for an offline
+`lights/zebra.html` with synchronized angle, pitch and phase controls. The
 independent check uses finite differences of reflected ray angles on a
 129 × 129 grid after STEP readback. It resolves direction and relative frequency
 change over one panel diagonal, using a 5° pitch and a one-stripe floor.
@@ -1253,6 +1255,65 @@ maximum control movement 0.2832 mm. Both exports had one closed solid,
 9e-9/mm. Central top RMS to the synthetic form fell from 0.0202 to
 0.0183 mm. Whole-body RMS rose from 0.1365 to 0.1378 mm. The intended
 sharp outer rim still comes out rounded. This edit is opt-in.
+
+### Checking an exact patch inside an unchanged rim
+
+`python -m loadpath.benchmarks.porsche_blends porsche.glb patches`
+tests the full central roof and side windows, then successively smaller
+regions. `meshprimitive.fit_primitive` screens samples against planes,
+cylinders, cones, spheres, ring tori and cubic extrusions. For triangulated
+input, `meshprimitive.snap_panel` also checks the projection and triangle
+interiors. The window test uses samples. Every full window exceeded
+0.5 mm. Local successes use new paint rays in the candidate's chart.
+
+`snapblend.place_target` adjusts rigid pose to minimise the integrated
+squared third derivatives of the edit. `snapblend.reblend` preserves the
+outer two derivatives, matches the exact central quarter of each parameter
+span and checks a control hull bound on movement from the original spline.
+Export the centre and eight transition patches, then measure all 12 joins
+and 1,024 withheld points on each readback.
+
+| Local trial | Primitive | Peak miss mm | Worst G2 /mm | Reflection RMS ratio, after / before |
+|---|---|---:|---:|---:|
+| Roof | Sphere | 0.122 | 3.1e-15 | 582 |
+| −X door | Cubic extrusion | 0.343 | 2.6e-15 | 10.5 |
+| +X door | Cylinder | 0.215 | 2.1e-15 | 8.0 |
+
+All three passed A locally. The curvature change concentrated in the
+transitions to the fixed rim. On the roof the initial angular field was
+particularly quiet (1.92e-8 rad/mm²). The additional reflection check
+recommends retaining all three original surfaces.
+
+### Flatten a whole end selected by direction
+
+`python -m loadpath.benchmarks.remote_snap out --zebra` chooses the +Z deck
+of the generated remote using the fitted control hulls. It needs no clean
+plane samples or seed face. It rejects design creases and uses a common
+Bernstein fade on the four neighbouring splines. On seed 0 at 0.5 mm pitch,
+17 faces became one native plane. After STEP readback, height range fell
+from 0.1599 mm to numerical zero, while deck RMS against the clean field
+fell from 0.0299 to 0.0212 mm. All 12 affected joins measured below
+5.4e-11/mm in G2. Four existing shoulder ripples remained. This closed
+30-face solid still fails the whole-part curvature check.
+
+### Fixed studio lights on a closed cage
+
+`reflection.polish(cage, mesh, band=.5)` starts from `fair_fit`. It measures
+angular reflection phase in world light frames, with squared excess
+distance to fixed source correspondences. The 0.5 mm band is soft.
+The default sums angular frequency and direction energies. Set
+`balance=True` to give the two equal weight at the initial cage.
+`reflection.measure_face` integrates inside the actual STEP trims.
+
+Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
+on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
+by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth
+scale this rebuild produced 324,444 envelope triangles, 111 lines and 32
+quads. The six largest STEP faces are matched by position. Their pooled
+field RMS fell 22% with standard polishing and 12% with balanced polishing.
+Whole-body distance RMS was 2.459, 2.464 and 2.422 mm for fairfit, standard
+and balanced fits. All retained the same four curvature failures at grid 36.
+The cage missed the target band substantially. Keep this opt-in.
 
 ## Trimmed paint faces and bounded edits
 
