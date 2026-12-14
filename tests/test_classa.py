@@ -1101,3 +1101,48 @@ if __name__ == "__main__":
             traceback.print_exc()
     print(f"\nall {len(TESTS)} passed" if not bad else f"\n{bad} failed")
     sys.exit(1 if bad else 0)
+
+
+def _crown_case(n=1200):
+    """A 160 x 60 mm crown with a shoulder dip (three comb extrema: real form, not a wiggle) and a
+    reference mesh of it with exact normals, fine enough (0.14 mm) that its comb is read to ~1%."""
+    L, W = 160.0, 60.0
+    crown = lambda x: 4.0 * (1 - (2 * x / L - 1) ** 2) - 3.0 * np.exp(-((x - 0.8 * L) / 12) ** 2)  # noqa: E731
+
+    def face(a):
+        f = lambda x: crown(x) + a * np.sin(2 * np.pi * x / 40)                               # noqa: E731
+        xs = np.linspace(0, L, 400)
+        return SU.Surface(np.array([[[x, y, f(x)] for y in np.linspace(0, W, 6)] for x in xs])).face(), f
+
+    def mesh(f):
+        x, y = np.meshgrid(np.linspace(-5, L + 5, n), np.linspace(-5, W + 5, 40), indexing="ij")
+        X, h = x.ravel(), 1e-5
+        V = np.c_[X, y.ravel(), f(X)]
+        N = np.c_[-(f(X + h) - f(X - h)) / (2 * h), np.zeros_like(X), np.ones_like(X)]
+        i = np.arange(n * 40).reshape(n, 40)
+        a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+        return C.MeshForm(V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N)
+    return L, crown, face, mesh
+
+
+def test_a_face_is_judged_extremum_for_extremum_against_a_reference():
+    # calibration panels: the crown fails the flat limit on its own (three extrema) but matches its
+    # reference; a 40 mm ripple of 10 um on it passes and one of 50 um fails (the visible line, a
+    # half-wave turning its comb by KINK_DEG, sits at 18 um there); a rippled face judged against
+    # a reference with the same ripple passes, so the ripple is read on what the face adds
+    L, crown, face, mesh = _crown_case()
+    ref = mesh(crown)
+    fair, _ = face(0.0)
+    m = C.face_metrics(fair, 48, size=L, reference=ref)[0]
+    assert not m["simple"] and not m["wiggle"] and m["extrema"] == m["referenceExtrema"] == 3, m
+    small, _ = face(0.01)
+    m = C.face_metrics(small, 48, size=L, reference=ref)[0]
+    assert not m["wiggle"] and m["ripple"]["deg"] < C.KINK_DEG, m
+    big, f = face(0.05)
+    m = C.face_metrics(big, 48, size=L, reference=ref)[0]
+    assert m["wiggle"] and 30 < m["ripple"]["um"] < 70, m
+    m = C.face_metrics(big, 48, size=L, reference=mesh(f))[0]
+    assert not m["wiggle"], m
+    # a ripple no taller than the reference's own noise cannot be told from it
+    m = C.face_metrics(big, 48, size=L, reference=C.MirrorForm(ref, [L / 2, 30, 0], [0, 1, 0], noise=0.06))[0]
+    assert m["ripple"]["um"] == 0 and m["extrema"] <= m["referenceExtrema"], m

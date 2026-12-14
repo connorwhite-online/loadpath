@@ -950,7 +950,7 @@ def _comb_frame(D, tag, grid, width, shared, *, derivative=True):
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
-def face_metrics(shape, grid=12, size=None, info=None, form=None):
+def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
     "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
     (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
@@ -1003,16 +1003,34 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None):
     ripple on it is a ripple on the difference ("addedExtrema"). Counting
     the form's own turns instead and allowing as many was fragile: a narrow
     peak read by the face and smoothed in the form's facets moved the count
-    by half on the car (21 against 10 on combs that lie on each other)."""
+    by half on the car (21 against 10 on combs that lie on each other).
+
+    Judged against a reference. With `reference` (a callable like `form`,
+    such as `MirrorForm` of a mirror-averaged source skin), an iso-curve
+    passes when (a) it has no more significant extrema than the reference
+    has along the same points ("referenceExtrema"; at least the flat limit),
+    and (b) the shape the face adds to the reference has no ripple the eye
+    sees. (b) integrates the comb difference twice along the arc to the
+    normal offset the face adds, takes out the best quadratic (a constant
+    curvature misfit, the deviation gate's business), and reads each
+    half-wave between sign changes of what is left: amplitude a over a
+    wavelength of twice its length. A sine ripple a sin(2 pi s / L) turns
+    its comb by 4 pi^2 a / L from crest to trough, so the half-wave is
+    visible when that reaches the same KINK_DEG the extrema walk uses:
+    no new constant, and at L = 40 mm the line sits at 18 um, between the
+    10 um ripple that passes the flat rule and the 50 um that fails it.
+    "ripple" reports the worst half-wave {um, mm, deg}. "wiggle" is then
+    the reference verdict; "simple" keeps the flat-limit verdict (a
+    designer-simple score: at most one bump and one dip per open curve)."""
     if info is None:
         faces, _, _ = _topology(shape)
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
-    return _comb_metrics(shape, grid, faces, size, form=form)
+    return _comb_metrics(shape, grid, faces, size, form=form, reference=reference)
 
 
-def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -1063,6 +1081,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None)
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
         rep = (-EXTREMA_OPEN, 0, False, None, 0)       # the iso-curve furthest over its limit: (excess, extrema, closed, turn, added)
+        simple = False                                 # an iso-curve over the flat limit (`reference` mode)
+        worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
@@ -1107,12 +1127,37 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None)
                 KF = np.moveaxis(np.asarray(form(D[0, 0], tu), float).reshape(g, g), ax, -1)
                 sgn = np.where(np.nansum(K * KF, axis=1) >= 0, 1.0, -1.0)[:, None]
                 added_ = _comb_sections(K - sgn * KF, SP * h, closed, eps, True)
+            ref_, ripple_ = None, None
+            if reference is not None:
+                tu = Sa / np.maximum(sp, 1e-300)[:, None]
+                KR = np.moveaxis(np.asarray(reference(D[0, 0], tu), float).reshape(g, g), ax, -1)
+                KR = np.where(np.isnan(K), np.nan, KR)
+                KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
+                ref_ = _comb_sections(KR, SP * h, closed, eps, True)
+                floor = float(getattr(reference, "noise", 0.0))
+                if hasattr(reference, "offset"):
+                    # what the face adds, read as its distance off the reference: a point comb aliases a
+                    # crisp edge narrower than the samples, which twice integrated reads as metres
+                    off = np.asarray(reference.offset(D[0, 0]), float).reshape(g, g)
+                    off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
+                    ripple_ = [_ripple(None, (SP * h)[r], floor, offset=off[r]) for r in range(len(K))]
+                else:
+                    ripple_ = [_ripple(K[r] - KR[r], (SP * h)[r], floor) for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
                 count = len(turns)
                 added = count if added_ is None else len(next(added_)[2])
                 lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                if ref_ is not None:
+                    simple |= count > lim
+                    ref_count = len(next(ref_)[2])
+                    rip = ripple_[r]
+                    if rip[0] > worst_ripple[0]:
+                        worst_ripple = rip
+                    lim = max(lim, ref_count)
+                    if rip[0] >= eps:
+                        lim = min(lim, count - 1)      # a visible ripple fails the curve whatever its count
                 lim += max(count - added, 0)
                 if (count - lim, count) > rep[:2]:
                     # The middle turn in the original grid, including wrapped trims.
@@ -1121,6 +1166,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None)
                         j = int(turns[count // 2])
                         marker = r * g + j if tag == "v" else j * g + r
                     rep = (count - lim, count, bool(loop), marker, added)
+                    if ref_ is not None:
+                        ref_rep = ref_count
         excess, ext, loop, wig_at, added = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
@@ -1132,9 +1179,80 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None)
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     **({"addedExtrema": int(added)} if form is not None else {}),
+                    **({"referenceExtrema": int(ref_rep), "simple": not simple,
+                        "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
+                                   "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
+
+
+def _ripple(dk, seg, floor=0.0, offset=None):
+    """The worst visible half-wave of the shape a comb difference dk (1/mm,
+    at samples spaced seg mm; NaN where unused) adds along one iso-curve:
+    (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
+    unbroken run, after the best quadratic in arclength (a constant
+    curvature misfit) is taken out of the offset (`face_metrics`). A
+    half-wave needs three samples to be read at all (two give no crest),
+    and one no taller than `floor` (mm, the reference's own noise) cannot
+    be told from the reference's lumps, so neither counts. With `offset`
+    (mm at the samples) the face's distance off the reference is read
+    directly in place of the twice-integrated dk."""
+    best = (0.0, 0.0, 0.0)
+    ok = ~np.isnan(dk if offset is None else offset)
+    edges = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
+    for a, b in zip(edges[::2], edges[1::2]):
+        if b - a < 5:
+            continue
+        ds = seg[a:b - 1]
+        s = np.r_[0.0, np.cumsum(ds)]
+        if offset is None:
+            k = dk[a:b]
+            th = np.r_[0.0, np.cumsum(0.5 * (k[1:] + k[:-1]) * ds)]   # the turn the face adds
+            d = np.r_[0.0, np.cumsum(0.5 * (th[1:] + th[:-1]) * ds)]  # the offset it adds
+        else:
+            d = offset[a:b]
+        A = np.c_[np.ones_like(s), s, s * s]
+        r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
+        cut = np.flatnonzero(np.sign(r[1:]) * np.sign(r[:-1]) < 0) + 1
+        for i, j in zip(np.r_[0, cut], np.r_[cut, len(r)]):
+            if j - i < 3:
+                continue
+            amp, L = float(np.abs(r[i:j]).max()), 2.0 * float(s[j - 1] - s[i])
+            if amp <= floor:
+                continue
+            turn = 4.0 * np.pi ** 2 * amp / L
+            if turn > best[0]:
+                best = (turn, amp, L)
+    return best
+
+
+class MirrorForm:
+    """A form read as the mean of itself and its mirror image across the
+    plane through `point` with unit `normal`: the curvature of the mirror-
+    averaged surface along the given directions, so a lump on one side
+    only counts half (the symmetric form is kept whole). `noise` (mm): the
+    averaged surface's own lump size, below which `face_metrics` cannot
+    tell a face's ripple from the reference's (`_ripple`). Assumes the
+    form's normals face the same way (outward) on both sides."""
+
+    def __init__(self, form, point, normal, noise=0.0):
+        self.form, self.noise = form, float(noise)
+        self.p = np.asarray(point, float)
+        n = np.asarray(normal, float)
+        self.n = n / np.linalg.norm(n)
+
+    def _flip(self, x, offset):
+        x = np.asarray(x, float).reshape(-1, 3)
+        return x - 2.0 * np.outer((x - offset) @ self.n, self.n)
+
+    def offset(self, points):
+        """Signed distance from the mirror-averaged surface (`MeshForm.offset`)."""
+        return 0.5 * (self.form.offset(points) + self.form.offset(self._flip(points, self.p)))
+
+    def __call__(self, points, tangents):
+        return 0.5 * (np.asarray(self.form(points, tangents), float)
+                      + np.asarray(self.form(self._flip(points, self.p), self._flip(tangents, 0.0)), float))
 
 
 def _closed(P, T, gap, bend):
@@ -1549,6 +1667,19 @@ class MeshForm:
         Tt = T - np.einsum("ij,ij->i", T, n)[:, None] * n
         return np.einsum("ti,tij,tj->t", Tt, S, Tt) / np.maximum((Tt * Tt).sum(1), 1e-300)
 
+    def offset(self, points):
+        """Signed distance (mm, along the mesh normals) from the mesh to
+        `points`: off the plane of the triangle with the nearest centroid,
+        which on a mesh finer than the shapes read is the distance itself."""
+        X = np.asarray(points, float).reshape(-1, 3)
+        t = self.tree.query(X)[1]
+        p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
+        fn = np.cross(p1 - p0, p2 - p0)
+        n = self.N[self.F[t]].sum(1)
+        fn *= np.sign(np.einsum("ij,ij->i", fn, n))[:, None]
+        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+        return np.einsum("ij,ij->i", X - p0, fn)
+
 
 def thresholds(cls="A", size=1.0, scale_g0=True):
     t = dict(CLASSES[cls])
@@ -1567,7 +1698,7 @@ def _edge_failures(live, th):
 
 
 def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
-          faces=True, limit=8, refine_grid=None, form=None):
+          faces=True, limit=8, refine_grid=None, form=None, reference=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
     "A", or "none"), "target", "size", "worst": {metric: {"value", "limit",
@@ -1581,7 +1712,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     A face grade requires a measurable comb in both directions on the
     final grid. A missing direction raises ValueError. `form`: the surface
     the faces were made to follow (`MeshForm`), against which the wiggle
-    count is judged (`face_metrics`)."""
+    count is judged (`face_metrics`); `reference`: the surface the faces
+    are judged against extremum for extremum, plus visible ripple
+    (`face_metrics`)."""
     t0 = time.perf_counter()
     rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]
@@ -1589,7 +1722,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
     cr_ids = {r["edge"] for r in cr}
     live = [r for r in rows if r["edge"] not in cr_ids]
-    fm = face_metrics(shape, grid, size, info, form) if faces else []
+    fm = face_metrics(shape, grid, size, info, form, reference) if faces else []
     wig = [f for f in fm if f["wiggle"]]
 
     def passes(cls):
@@ -1600,7 +1733,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
 
     if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
         grid = refine_grid
-        fm = face_metrics(shape, grid, size, info, form)
+        fm = face_metrics(shape, grid, size, info, form, reference)
         wig = [f for f in fm if f["wiggle"]]
 
     if faces:
