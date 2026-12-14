@@ -1135,14 +1135,16 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
                 ref_ = _comb_sections(KR, SP * h, closed, eps, True)
                 floor = float(getattr(reference, "noise", 0.0))
+                shortest = 2.0 * float(getattr(reference, "resolution", 0.0))
                 if hasattr(reference, "offset"):
                     # what the face adds, read as its distance off the reference: a point comb aliases a
                     # crisp edge narrower than the samples, which twice integrated reads as metres
                     off = np.asarray(reference.offset(D[0, 0]), float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, (SP * h)[r], floor, offset=off[r]) for r in range(len(K))]
+                    ripple_ = [_ripple(None, (SP * h)[r], floor, offset=off[r], shortest=shortest)
+                               for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], (SP * h)[r], floor) for r in range(len(K))]
+                    ripple_ = [_ripple(K[r] - KR[r], (SP * h)[r], floor, shortest=shortest) for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
@@ -1187,7 +1189,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     return out
 
 
-def _ripple(dk, seg, floor=0.0, offset=None):
+def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
@@ -1195,7 +1197,9 @@ def _ripple(dk, seg, floor=0.0, offset=None):
     curvature misfit) is taken out of the offset (`face_metrics`). A
     half-wave needs three samples to be read at all (two give no crest),
     and one no taller than `floor` (mm, the reference's own noise) cannot
-    be told from the reference's lumps, so neither counts. With `offset`
+    be told from the reference's lumps, so neither counts; nor does one
+    shorter than `shortest` (mm: two edges of a reference mesh, the least
+    that carries a crest), which the reference cannot show. With `offset`
     (mm at the samples) the face's distance off the reference is read
     directly in place of the twice-integrated dk."""
     best = (0.0, 0.0, 0.0)
@@ -1215,11 +1219,14 @@ def _ripple(dk, seg, floor=0.0, offset=None):
         A = np.c_[np.ones_like(s), s, s * s]
         r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
         cut = np.flatnonzero(np.sign(r[1:]) * np.sign(r[:-1]) < 0) + 1
-        for i, j in zip(np.r_[0, cut], np.r_[cut, len(r)]):
+        # where r crosses zero between samples (linear), so a half-wave's length is not short by a sample
+        x = s[cut - 1] + (s[cut] - s[cut - 1]) * r[cut - 1] / (r[cut - 1] - r[cut])
+        x0, x1 = np.r_[s[0], x], np.r_[x, s[-1]]
+        for i, j, a0, a1 in zip(np.r_[0, cut], np.r_[cut, len(r)], x0, x1):
             if j - i < 3:
                 continue
-            amp, L = float(np.abs(r[i:j]).max()), 2.0 * float(s[j - 1] - s[i])
-            if amp <= floor:
+            amp, L = float(np.abs(r[i:j]).max()), 2.0 * float(a1 - a0)
+            if amp <= floor or L / 2.0 < shortest:
                 continue
             turn = 4.0 * np.pi ** 2 * amp / L
             if turn > best[0]:
@@ -1238,6 +1245,7 @@ class MirrorForm:
 
     def __init__(self, form, point, normal, noise=0.0):
         self.form, self.noise = form, float(noise)
+        self.resolution = float(getattr(form, "resolution", 0.0))
         self.p = np.asarray(point, float)
         n = np.asarray(normal, float)
         self.n = n / np.linalg.norm(n)
@@ -1645,6 +1653,8 @@ class MeshForm:
         self.S = Sv / np.maximum(w, 1e-300)[:, None, None]
         self.V, self.F, self.N = V, F, N
         self.tree = cKDTree(V[F].mean(axis=1))
+        # the shortest shape the mesh can carry: a crest needs three vertices, so a half-wave spans two edges
+        self.resolution = float(np.median(np.linalg.norm(e, axis=2)))
 
     def __call__(self, points, tangents):
         """Normal curvature along the unit `tangents` at `points` (1/mm;

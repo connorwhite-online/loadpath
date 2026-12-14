@@ -1146,3 +1146,16 @@ def test_a_face_is_judged_extremum_for_extremum_against_a_reference():
     # a ripple no taller than the reference's own noise cannot be told from it
     m = C.face_metrics(big, 48, size=L, reference=C.MirrorForm(ref, [L / 2, 30, 0], [0, 1, 0], noise=0.06))[0]
     assert m["ripple"]["um"] == 0 and m["extrema"] <= m["referenceExtrema"], m
+
+
+def test_a_ripple_shorter_than_the_reference_can_carry_is_not_read():
+    # a 60 um ripple at 6 mm on a 60 mm run: visible on its own, but not against a reference whose
+    # facets are 2 mm (a crest needs two edges, so its shortest half-wave is 4 mm)
+    s = np.linspace(0, 60, 241)
+    off = 0.06 * np.sin(2 * np.pi * s / 6)
+    seg = np.diff(s)
+    turn, amp, L = C._ripple(None, np.r_[seg, seg[-1]], offset=off)
+    assert np.degrees(turn) > C.KINK_DEG and abs(L - 6) < 0.5, (turn, amp, L)    # the end crests move with the quadratic taken out
+    assert C._ripple(None, np.r_[seg, seg[-1]], offset=off, shortest=4.0)[0] == 0
+    L_, _, face, mesh = _crown_case(n=81)
+    assert abs(mesh(lambda x: 0 * x).resolution - 2.125) < 0.2
