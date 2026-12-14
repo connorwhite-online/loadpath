@@ -1315,6 +1315,36 @@ def test_shape_gate_passes_lumps_and_fails_lost_form():
     assert not lost["pass"] and lost["ratio"] > lost["limit"] and lost["lostShare"] > 0.01, lost
 
 
+def _slab(stub, pitch=2.0):
+    """A 200 x 200 x 100 mm slab's distance field, with a leg 16 mm across standing 22 mm proud of its top."""
+    lo, hi = np.array([-112.0, -112.0, -62.0]), np.array([112.0, 112.0, 90.0])
+    n = np.ceil((hi - lo) / pitch).astype(int) + 1
+    P = np.stack(np.meshgrid(*[lo[i] + np.arange(n[i]) * pitch for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
+    q = np.abs(P) - [100.0, 100.0, 50.0]
+    f = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+    if stub:
+        d, e = np.hypot(P[:, 0] - 40, P[:, 1] - 40) - 8.0, np.abs(P[:, 2] - 60.0) - 12.0
+        f = np.minimum(f, np.linalg.norm(np.maximum(np.c_[d, e], 0), axis=1) + np.minimum(np.maximum(d, e), 0))
+    return f.reshape(n), lo, pitch
+
+
+def test_shape_gate_fails_a_feature_lost_in_one_place_that_the_p99_lets_through():
+    from loadpath.benchmarks.generated import degrade
+    src, kept, info = degrade(*_slab(True), "typical", 0, size=200.0)
+    _, plain, _ = degrade(*_slab(False), "typical", 0, size=200.0)
+    X = R.source_samples(src)[0]
+    w = info["wavelength"]
+    good = R.shape_gate(kept, X, info["lumps"], 0.1, features=True)
+    assert good["pass"] and good["features"] == [], good             # lumps alone lose no feature
+    # the leg is 0.6% of the surface: under the p99's 1%, so the whole-surface gate passes without it
+    assert R.shape_gate(plain, X, info["lumps"], 0.1)["pass"]
+    lost = R.shape_gate(plain, X, info["lumps"], 0.1, features=True)
+    assert not lost["pass"] and lost["lostShare"] < 0.01 and len(lost["features"]) == 1, lost
+    assert 0.7 * w < lost["wavelength"] < 1.4 * w, (lost["wavelength"], w)        # read off the residual
+    f = lost["features"][0]
+    assert f["area"] > w ** 2 and np.allclose(f["centre"][:2], [40, 40], atol=2) and f["max"] > 20, f
+
+
 def test_shape_gate_leaves_out_what_the_seal_buried_and_counts_what_it_bridged():
     import trimesh
     skin = trimesh.creation.icosphere(subdivisions=5, radius=20.0)
@@ -1338,6 +1368,26 @@ def test_shape_gate_leaves_out_what_the_seal_buried_and_counts_what_it_bridged()
     src2 = trimesh.util.concatenate([skin, limb])
     X2, b2 = R.source_samples(src2, skin, probe=10.0, n=20000)
     assert b2 == 0.0 and not R.shape_gate(skin, X2, 0.05, 0.1, b2)["pass"]
+
+
+def test_a_layout_is_judged_on_the_area_of_its_failing_faces():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from loadpath import classa
+    box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()
+    assert R._brep_faults(box) == []                                     # valid: nothing to diagnose
+    q = classa.check(box, detail=True)
+    assert R._failing_share(box, q) == 0.0                               # its edges are creases, its faces flat
+    area = {round(a) for a in (200.0, 300.0, 600.0)}
+    total = 2 * sum(area)
+    q["faceMetrics"] = [dict(m, wiggle=m["face"] == 0) for m in q["faceMetrics"]]
+    one = R._failing_share(box, q)
+    assert round(one * total) in area, one                               # one face's share of the area
+    e = q["edges"][0]                                                    # an edge read as smooth that breaks G1
+    q["creases"] = [c for c in q["creases"] if c != e["edge"]]
+    q["edges"] = [dict(r, G1=99.0) if r["edge"] == e["edge"] else r for r in q["edges"]]
+    both = R._failing_share(box, q)
+    assert both > one and round(both * total) <= round(one * total) + 2 * 600, (one, both)
 
 
 def test_a_lost_shape_fails_the_quality_pass():
@@ -1412,12 +1462,14 @@ def test_resurface_keeps_the_route_whose_result_carries_the_source():
         r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
         assert asked == ["auto", "quad_cage"] and r["cage"]["route"] == "box"
         assert not r["cage"]["routes"][1]["handles"] and not r["shapeGate"]["pass"]
-        # a box search that met the form is not second-guessed: its result's verdict is reported as it is
+        # a box search whose estimate met the form is held to the skin it was laid on (here the source): a
+        # result that misses it is the cage's loss, not the seal's, and the quad_cage route is tried for it
         asked.clear()
         sparsecage.sparse_cage = cages(converged=True)
         r = R.resurface(source, symmetry=[], find_lines=False, families=False, check=False, tolerance=0.1, seal=False)
-        assert asked == ["auto"] and r["cage"]["route"] == "box" and "routes" not in r["cage"]
-        assert not r["shapeGate"]["pass"]
+        assert asked == ["auto", "quad_cage"], asked
+        assert r["cage"]["route"] == "quad_cage" and "misses the skin it was laid on" in r["cage"]["fallback"], r["cage"]
+        assert r["shapeGate"]["pass"]
     finally:
         sparsecage.sparse_cage, fairfit.fair_fit = keep
 
