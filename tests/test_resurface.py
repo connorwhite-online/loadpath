@@ -1603,16 +1603,13 @@ def test_resurface_cli_keeps_native_output_out_of_json():
 
     script = """
 import os
-from types import SimpleNamespace
 from loadpath import __main__, resurface
 def fit(*args, **kw):
     os.write(1, b'Native transfer statistics')
     print('Python progress')
     return dict(valid=True, freeEdges=0)
 resurface.resurface_file = fit
-args = SimpleNamespace(source='mesh.stl', out=None, lines=None, size=None, scale=None,
-                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False)
-raise SystemExit(__main__._resurface(args))
+raise SystemExit(__main__.main(["resurface", "mesh.stl"]))
 """
     output = subprocess.check_output([sys.executable, "-c", script])
     assert json.loads(output)["ok"] is True
