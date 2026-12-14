@@ -758,6 +758,9 @@ from these collections entered the experiment.
 | [MFCAD++](https://doi.org/10.17034/d1fec5a0-8c10-4630-b02e-b92dc81df823), Colligan et al. | 59,665 synthetic machining parts with labelled faces |
 | [CADSynth](https://doi.org/10.57760/sciencedb.17011), Zhang et al. | 100,000 synthetic labelled solids |
 | [A Synthetic CAD Models Dataset for Deep Learning](https://doi.org/10.57760/sciencedb.13446), Zhang et al. | One million STEP models with modelling history. Check overlap with CADSynth. |
+| [Automotive feature lines](https://doi.org/10.5281/zenodo.25150721), Montalvá-Colomer | 260 STEP entries in 65 groups of four variants. Extruded feature profiles for testing reflections. |
+| [U-Channel](https://doi.org/10.5281/zenodo.15327950), Lehrer et al. | 2,533 geometries from four parametric models. Hold out entire templates. |
+| [Multi-feature parts](https://doi.org/10.5281/zenodo.17035762), Schmitz et al. | 10 STEP files. Parts 7, 9 and 10 reopened as valid, with six ruled degree 5 × 1 splines among 82 faces. |
 | [Aerospace sheet metal](https://doi.org/10.5281/zenodo.6970030), Ghaffarishahri et al. | 26 models for testing bends and ruled patches |
 
 These are stronger sources of analytic patches than sculpted consumer
