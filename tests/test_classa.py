@@ -196,6 +196,56 @@ def test_tangent_break_between_regular_samples():
         C.edge_metrics(sh)
 
 
+def _slope_join(degree, interior, slopes):
+    # x = u via Greville sites. The two rows at y=0 and y=1 make
+    # dz/dy along the join a spline with the specified coefficients.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    knots = np.r_[np.zeros(degree + 1), interior, np.ones(degree + 1)]
+    x = np.convolve(knots[1:-1], np.ones(degree)/degree, mode="valid")
+    poles = np.array([[[u, y, 0.] for y in (0., 1.)] for u in x])
+    for index, slope in slopes.items():
+        poles[index, 1, 2] = slope
+    return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
+
+
+def test_smooth_quintic_spans_hidden_in_one_continuity_interval():
+    # A single quintic basis function supported inside (.47, .53).
+    # Its peak is 11/20 at .5. OCCT can group all the C4 knots into
+    # one interval, with the uniform samples on either side of the bump.
+    shell = _slope_join(5, np.linspace(.47, .53, 7), {6: .01})
+    row, = C.edge_metrics(shell)[0]
+    assert abs(row["G1"] - np.degrees(np.arctan(.01 * 11/20))) < 1e-10
+    assert row["point"] == [.5, 0., 0.]
+
+
+def test_single_sample_near_a_knot_misses_the_tangent_peak():
+    import tempfile
+    from loadpath import step
+
+    # Only 6/13 lies in (.46, .52), just inside the left knot. On this
+    # span dz/dy = tan(.35°) * 16 s²(1-s)² for local coordinate s.
+    shape = _slope_join(4, np.repeat([.46, .52], 4), {6: np.tan(np.deg2rad(.35)) * 16/6})
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "peak.step")
+        SU.write_step(shape, path)
+        shell = step.read_step(path)
+    rep = C.check(shell, target="A+")
+    assert rep["class"] == "none" and rep["counts"]["fail"]["G1"] == 1
+    assert abs(rep["worst"]["G1"]["value"] - .35) < 1e-9
+    assert rep["worst"]["G1"]["point"] == [.49, 0., 0.]
+    row, = C.edge_metrics(shell)[0]
+    np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+    np.testing.assert_allclose(row["centre"], [.5, 0., 0.], atol=1e-12)
+
+
+def test_tangent_peaks_either_side_of_an_unsampled_span_midpoint():
+    # Opposite quintic Bernstein coefficients cancel exactly at the
+    # endpoints and midpoint. At one quarter, B2 - B3 = 45/256.
+    shell = _slope_join(5, np.repeat([.48, .52], 5), {7: .02, 8: -.02})
+    row, = C.edge_metrics(shell)[0]
+    assert row["G1"] >= np.degrees(np.arctan(.02 * 45/256)) - 1e-10
+
+
 def test_nonlinear_pcurve_crosses_short_spans_after_step():
     # Both panels meet along a straight segment. Only the first uses
     # x = u. On the second, x = u + .04 u(1-u), so the peak at u = .5
@@ -934,7 +984,10 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
-         test_tangent_break_between_regular_samples, test_nonlinear_pcurve_crosses_short_spans_after_step,
+         test_tangent_break_between_regular_samples, test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_smooth_quintic_spans_hidden_in_one_continuity_interval,
+         test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,

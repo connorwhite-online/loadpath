@@ -111,9 +111,9 @@ A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
-On B-spline faces we also probe knot spans missed by the uniform samples,
-checked on a localized tangent break with linear and nonlinear pcurves
-through a STEP round trip.
+On B-spline faces we also probe sparsely sampled knot spans. Checked on
+localized tangent breaks near a single uniform sample and on either side
+of a span midpoint, including STEP readback and nonlinear pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
@@ -559,30 +559,56 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
-def _span_probes(e, f, ev, t):
-    """Probe spans missed by the uniform samples in edge parameters."""
+def _span_bounds(e, f, ev):
+    """Edge parameters at the ends of the spline spans crossed on a face."""
+    from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.Geom2d import Geom2d_Line
     from OCP.GeomAbs import GeomAbs_CN
     from OCP.OCP.collections import Array1_double
 
+    # Even a CN interval request can skip C4 knots on a quintic surface.
+    # For a line in UV, solve each knot crossing in edge parameters.
+    c = BRep_Tool.CurveOnSurface_s(e, f, 0., 0.)
+    if isinstance(c, Geom2d_Line) and ev.wrap is None:
+        start, end = BRep_Tool.Range_s(e)
+        cuts = [start, end]
+        o, d = c.Location(), c.Direction()
+        for knots, p, x, dx in ((ev.tu, ev.p, o.X(), d.X()), (ev.tv, ev.q, o.Y(), d.Y())):
+            interior = knots[p+1:-p-1]
+            if dx and len(interior):
+                t = (interior - x) / dx
+                cuts.extend(t[(start < t) & (t < end)])
+        return np.unique(cuts) if len(cuts) > 2 else np.asarray(cuts)
+
+    # A straight 3D edge can have a nonlinear pcurve. Keep the adaptor's
+    # intervals for curved traces and pcurves shifted by a surface period.
+    curve = BRepAdaptor_Curve(e, f)
+    cuts = Array1_double(1, curve.NbIntervals(GeomAbs_CN) + 1)
+    curve.Intervals(cuts, GeomAbs_CN)
+    return _arr(cuts)
+
+
+def _span_probes(e, f, ev, t):
+    """Supplement sparse continuity intervals in the edge parameter."""
     if not isinstance(ev, _BSplineFace):
         return []
-    # The edge alone may be a straight line while its pcurve on one
-    # face is nonlinear. Ask for all continuity intervals of the curve
-    # on that face, including its crossings of the surface knot lines.
-    curve = BRepAdaptor_Curve(e, f)
-    n = curve.NbIntervals(GeomAbs_CN)
-    if n <= 1:
+    bounds = _span_bounds(e, f, ev)
+    degree = max(ev.p, ev.q)
+    if len(bounds) == 2 and len(t) > degree:
         return []
-    cuts = Array1_double(1, n + 1)
-    curve.Intervals(cuts, GeomAbs_CN)
-    bounds = _arr(cuts)
     left, right = bounds[:-1], bounds[1:]
-    empty = np.searchsorted(t, left, 'right') == np.searchsorted(t, right)
-    if not empty.any():
+    count = np.searchsorted(t, right) - np.searchsorted(t, left, side="right")
+    sparse = count <= degree
+    if not sparse.any():
         return []
-    # The peak of a symmetric basis function can lie right on a knot.
-    return np.r_[left[empty], right[empty], (left[empty] + right[empty]) / 2]
+    # One sample near a knot can miss the whole rise and fall of a basis
+    # function. Use at least degree + 1 interior sites, rounding up to an
+    # odd count to keep the midpoint. Also retain peaks on the knots.
+    # This is a sampling rule, not a bound on rational or curved traces.
+    steps = degree + 2 + degree % 2
+    w = np.arange(steps + 1) / steps
+    return ((1 - w) * left[sparse, None] + w * right[sparse, None]).ravel()
 
 
 def _edge_samples(topology, samples, ev):
@@ -801,7 +827,7 @@ def part_size(shape):
 
 
 def edge_metrics(shape, samples=12, size=None, *, seams=False):
-    """Per shared edge, worst over `samples` points plus missed knot spans
+    """Per shared edge, worst over `samples` points plus sparse knot spans
     on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"

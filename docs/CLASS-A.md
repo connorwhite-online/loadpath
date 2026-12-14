@@ -57,12 +57,19 @@ W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
 edge draws. Each edge uses 12 uniform interior samples by default. On a
-B-spline face, OpenCascade finds the continuity intervals of the edge
-on that face, including crossings of knot lines along curved parameter
-traces. The check probes the midpoint and interior endpoints of each
-interval missed by the uniform samples. These probes contribute to the
-worst values and preserve the original comb scale. The maxima are
-sampled estimates.
+nonperiodic B-spline face with a straight UV trace, the check solves for
+each crossing of a knot line in the edge parameter. This includes C4
+knots that OpenCascade can group into a single continuity interval.
+Curved traces and periodic faces use OpenCascade's continuity intervals.
+
+An interval containing at most `d` uniform samples, where `d` is the
+larger of the two surface degrees, gets extra probes. They cover the
+interval ends inside the edge and at least `d + 1` equally spaced
+interior points, rounded up to an odd count to include the midpoint.
+A sample near a knot can miss a peak, and opposite lobes can cancel at
+the midpoint. Extra probes contribute to worst values. Only the uniform
+samples set the join centre and reference curvature for the comb.
+Maxima remain sampled estimates.
 
 | number | meaning |
 |---|---|
