@@ -1499,7 +1499,7 @@ def _box_file(tmp, mesh, shift=0, **kw):
     from pathlib import Path
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
-    from loadpath import fairfit, sparsecage, step
+    from loadpath import fairfit, sparsecage, step, surfedit
 
     cage = _cube_cage(10.)
     box = BRepPrimAPI_MakeBox(gp_Pnt(-10., -10., -10.), 20., 20., 20.).Shape()
@@ -1513,7 +1513,8 @@ def _box_file(tmp, mesh, shift=0, **kw):
     with patch.object(sparsecage, "sparse_cage", return_value=cage), \
          patch.object(fairfit, "fair_fit", return_value=(cage, None, {"sigma": 0.05})), \
          patch.object(R, "_brep", return_value=(box, 6, 0, True, {})), \
-         patch.object(step, "write_step", side_effect=writer):
+         patch.object(step, "write_step", side_effect=writer), \
+         patch.object(surfedit, "write_handles", return_value=None):   # its own STEP read is not the grade's
         return R.resurface_file(mesh, str(Path(tmp) / "part.step"), symmetry=[], find_lines=False,
                                 families=False, tolerance=0.1, seal=False, **kw)
 
