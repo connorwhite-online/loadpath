@@ -207,6 +207,47 @@ def test_step_delivers_only_what_the_run_passed():
     assert rec["policy"]["tier"] == "step" and rec["mass"]["after"] == 20.0
 
 
+def test_warm_tier_for_a_moved_feature():
+    """A moved boss changes the grid: the step does not apply, the warm tier runs the edited study from the mapped
+    design (run and map stubbed), delivers its pick when the seed was used and it passes, and says cold when the map
+    was refused (the run was a cold one already, so it is not run twice)."""
+    import subprocess
+    import types
+
+    def run(used, passes):
+        calls = []
+
+        def fake(cmd, **kw):
+            calls.append("seeded" if rb.SEED_ENV in (kw.get("env") or {}) else "cold")
+            out = Path(cmd[cmd.index("--out") + 1])
+            rep = {"best": 0, "seconds": 1.0, "domain": {"rebuildSeed": {"used": used, "why": "refused"}},
+                   "outcomes": [{"stl": str(out / "n.stl"), "mass": 20.0, "passes": passes, "margin": 1.05, "cases": []}]}
+            (out / "report.json").write_text(json.dumps(rep))
+            (out / "n.stl").write_text("solid x\nendsolid x\n")
+            return types.SimpleNamespace(returncode=0, stderr="")
+
+        saved = (rb.verify_under, subprocess.run, rb.warm_applies, rb.write_warm_seed)
+        rb.verify_under = lambda *a, **k: {"margin": 0.7, "passes": False, "report": {"mass": 24.6, "cases": []}}
+        rb.warm_applies = lambda *a, **k: None
+        rb.write_warm_seed = lambda *a, **k: ("/s.npz", "mapped")
+        subprocess.run = fake
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                prev = _prev_with_field(Path(t))
+                rec = rb.rebuild(str(prev), None, str(Path(t) / "n"), edits=[
+                    {"path": "keepOut[a-pin].shape.center", "value": [52, 0, 0]}])
+                return rec, calls
+        finally:
+            rb.verify_under, subprocess.run, rb.warm_applies, rb.write_warm_seed = saved
+
+    rec, calls = run(True, True)
+    assert rec["policy"]["tier"] == "warm" and calls == ["seeded"] and rec["validator"]["passes"]
+    rec, calls = run(False, True)
+    assert rec["policy"]["tier"] == "cold" and calls == ["seeded"] and "not used" in rec["policy"]["why"]
+    rec, calls = run(True, False)          # the warm pick did not pass: the edited study runs cold
+    assert rec["policy"]["tier"] == "cold" and calls == ["seeded", "cold"]
+
+
 def test_step_only_where_the_grid_stands():
     old = CASE
     new = rb.apply_edits(old, [{"path": "loadCases[push].loads[0].force", "value": [0, 900, 0]}])
