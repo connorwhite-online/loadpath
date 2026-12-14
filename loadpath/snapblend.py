@@ -2,7 +2,8 @@
 
 Both supports use the same UV chart. Preserve the three boundary rows
 needed for C2, or four for C3 to match curvature rates. Checked on a
-false crown, rational arcs, generated remote and Carrera interiors. Distances
+false crown, rational arcs, a translated plane with repeated knots,
+the generated remote and Carrera interiors. Distances
 are in source units. Explicitly check the STEP joins after sewing.
 """
 import numpy as np
@@ -107,13 +108,13 @@ def place_target(source, target, *, u, v, continuity=2):
     the same continuity as the subsequent reblend.
     """
     old, new = _aligned(source, target, u, v, continuity)
-    whole, moving = _splice(old, new, u, v)
+    whole, moving = _splice(old, new, u, v, continuity)
     # Each derivative of the splice is linear in the moving poles. Their
     # common rigid motion therefore maps a row to A R + w t + fixed.
     # Eliminate t orthogonally before solving the rotation by Procrustes.
     centre = new.poles.mean(axis=(0, 1))
     inner = moving.ravel().astype(float)
-    outer = (whole.poles.reshape(-1, 3) - centre) * (1-inner[:, None])
+    outer = (old.poles.reshape(-1, 3) - centre) * (1-inner[:, None])
     inside = (new.poles.reshape(-1, 3) - centre) * inner[:, None]
     x, wx = whole.quadrature("u")
     y, wy = whole.quadrature("v")
@@ -140,7 +141,42 @@ def place_target(source, target, *, u, v, continuity=2):
     return target.with_poles((target.poles - centre - wa) @ (left @ right) + wb + centre)
 
 
-def _splice(a, b, u, v):
+def _window(knots, p, lo, hi):
+    """C3 transition from the original rim to the exact core in the aligned basis."""
+    from math import comb
+    from scipy.interpolate import insert
+
+    # The septic with zero derivatives 1..3 at both ends minimizes
+    # integrated squared fourth derivative. Its Bernstein coefficients
+    # are four zeros and four ones. Elevate before inserting extra knots.
+    ramp = [sum(comb(7, j)*comb(p-7, i-j) for j in range(4, min(i, 7)+1)) / comb(p, i)
+            for i in range(p-3)]
+    c = np.r_[ramp, np.ones(p+1), ramp[::-1]]
+    n = len(knots)-p-1
+    if len(c) == n:
+        return c
+    base = np.repeat([0., lo, hi, 1.], [p+1, p-3, p-3, p+1])
+    for knot, count in zip(*np.unique(knots[p+1:-p-1], return_counts=True)):
+        if knot != lo and knot != hi:
+            base, c, _ = insert(knot, (base, c, p), count)
+    return c[:n]  # FITPACK pads to the knot vector length.
+
+
+def _splice(a, b, u, v, continuity):
+    if continuity == 3:
+        # A binary switch concentrates the entire edit next to the core
+        # on high-degree spans. Use the spare rows on both sides instead.
+        f = np.outer(_window(a.uknots, a.udeg, *u), _window(a.vknots, a.vdeg, *v))
+        weights = a.weights
+        if not np.array_equal(a.weights, b.weights):
+            x, y = _weights(a), _weights(b)
+            # Homogeneous weights are defined only up to a common factor.
+            y = y * (x.mean() / y.mean())
+            weights = (1-f)*x + f*y
+            f = f*y / weights  # Cartesian target share, also used by place_target
+        net = (1-f[..., None])*a.poles + f[..., None]*b.poles
+        return S.Surface(net, a.udeg, a.vdeg, uknots=a.uknots, vknots=a.vknots, weights=weights), f
+
     active = []
     for axis, (lo, hi) in zip(("u", "v"), (u, v)):
         k, p, _ = a._axis(axis)
@@ -165,14 +201,15 @@ def reblend(source, target, *, u, v, tolerance, continuity=2):
     Supply an aligned target over *all* of [0,1]². Position and the first
     two derivatives of the outer rim are unchanged. With continuity=3,
     also match third derivatives across the cuts and preserve them at
-    the rim. This may raise the degree to seven. The movement limit
-    applies to the old support, not to the original mesh. Check for folds,
-    clearance and desired comb quality separately.
+    the rim. This may raise the degree to seven. A septic window blends
+    spare control rows across the entire transition in each direction.
+    The movement limit applies to the old support at corresponding UVs.
+    Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
     a, b = _aligned(source, target, u, v, continuity)
-    whole, _ = _splice(a, b, u, v)
+    whole, _ = _splice(a, b, u, v, continuity)
     if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
         # A pole-by-pole comparison can charge for a change of rational
         # basis even when the two arcs nearly coincide. Bound the actual

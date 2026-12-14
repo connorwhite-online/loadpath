@@ -85,6 +85,53 @@ def test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit():
         snapblend.reblend(old, plane, tolerance=.1, u=kw["u"], v=kw["v"], continuity=4)
 
 
+def test_c3_translation_spreads_across_the_band_independent_of_degree_and_knots():
+    from scipy.special import betainc
+
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    offset = flat.with_poles(flat.poles + [0., 0., .08])
+    u, v = (.25, .65), (.2, .75)
+    t = np.linspace(0., 1., 81)
+
+    def ramp(lo, hi):
+        # The integral of x^3 (1-x)^3, normalized to reach one at the core.
+        return betainc(4, 4, np.minimum(1., np.minimum(t/lo, (1-t)/(1-hi))))
+
+    expected = flat(t, t)
+    expected[..., 2] += .08 * np.outer(ramp(*u), ramp(*v))
+    g = offset.geom.Copy()
+    g.IncreaseDegree(15, 9)
+    raised = S.Surface.from_geom(g).insert_knots(u=[.08, .08, .5, .9], v=[.12, .85, .85])
+    for target in (offset, raised):
+        new, _, bound = snapblend.reblend(flat, target, u=u, v=v, tolerance=.1, continuity=3)
+        assert bound <= .1
+        np.testing.assert_allclose(new(t, t), expected, atol=1.e-11, rtol=0)
+
+
+def test_c3_blend_is_invariant_to_rational_weight_scale():
+    arc = S.arc((0, 0, 0), 100., angle=.5)
+    net = np.stack((arc.poles, arc.poles + [0., 0., 24.]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    t = np.linspace(0., 1., 19)
+    g = target.geom.Copy()
+    g.IncreaseDegree(9, 8)
+    raised = S.Surface.from_geom(g)
+    shift = np.array([0., 0., .08])
+    source = raised.with_poles(raised.poles + shift)
+    kw = dict(u=(.25, .75), v=(.2, .7), continuity=3)
+    answers = []
+    for scale in (1., 128.):
+        scaled = S.Surface(net, 2, 1, weights=target.weights*scale)
+        whole, _, bound = snapblend.reblend(source, scaled, tolerance=.1, **kw)
+        np.testing.assert_allclose(bound, .08, atol=1.e-10, rtol=0)
+        answers.append(whole(t, t))
+    np.testing.assert_allclose(*answers, atol=1.e-10, rtol=0)
+    # Rigid placement must account for the fixed source contribution
+    # on partially blended rows as well as the moving target contribution.
+    placed = snapblend.place_target(source, scaled, **kw)
+    np.testing.assert_allclose(placed.poles, net + shift, atol=1.e-10, rtol=0)
+
+
 def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
     arc = S.arc((0, 0, 0), 10., angle=np.pi/6)
     net = np.stack((arc.poles, arc.poles + [0., 0., 3.]), axis=1)
@@ -137,6 +184,8 @@ if __name__ == "__main__":
     test_rational_cylinder_and_polynomial_source()
     test_c3_splice_keeps_rim_jets_and_matches_curvature_rates_after_step()
     test_c3_rejects_a_c2_cut_and_keeps_the_movement_limit()
+    test_c3_translation_spreads_across_the_band_independent_of_degree_and_knots()
+    test_c3_blend_is_invariant_to_rational_weight_scale()
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")
