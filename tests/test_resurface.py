@@ -12,6 +12,50 @@ from loadpath import resurface as R
 _RUN = {}
 
 
+def test_multisample_registers_different_tessellations():
+    import trimesh
+    from loadpath.benchmarks.multisample import register
+
+    box = trimesh.creation.box([50, 30, 10])
+    pose = trimesh.transformations.rotation_matrix(np.deg2rad(2), [1, 2, 3])
+    pose[:3, 3] = [1, -2, 3]
+    moved = box.subdivide().subdivide().apply_transform(pose)
+    original = moved.vertices.copy()
+    ref, aligned = register([box, moved])
+    np.testing.assert_array_equal(original, moved.vertices)
+    np.testing.assert_array_equal(ref.vertices, box.vertices)
+    np.testing.assert_allclose(aligned.volume, box.volume)
+    np.testing.assert_allclose(aligned.vertices, box.subdivide().subdivide().vertices, atol=.03)
+
+
+def test_multisample_opposite_ripples_cancel_but_duplicates_remain():
+    import trimesh
+    from loadpath.benchmarks.multisample import fields, _band
+
+    box = trimesh.creation.box([24, 12, 6])
+    for _ in range(4):
+        box = box.subdivide()
+    wave = .25 * np.sin(2 * np.pi * box.vertices[:, 0] / 12.)
+    a, b = box.copy(), box.copy()
+    a.vertices[:, 2] += wave
+    b.vertices[:, 2] -= wave
+    data, lo = fields([a, b, a], pitch=1.)
+    # Read the central strip of the top face, away from the side walls.
+    x, y = np.mgrid[-9:10, -3:4]
+    p = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 3.)))
+    ripple = _band(p, wavelength=12.)
+
+    def measure(d):
+        mesh = g._march(d, lo, 1.)
+        q = R._nearest(mesh, p)[0]
+        return ripple(q[:, 2] - p[:, 2])
+
+    single = measure(data[0])
+    assert single > 0
+    np.testing.assert_allclose(measure(data[[0, 2]].mean(axis=0)), single)
+    assert measure(data[:2].mean(axis=0)) < .1 * single
+
+
 def test_porsche_edge_probes_clip_outside_endpoints_and_parallel_edges():
     from types import SimpleNamespace
     from loadpath.benchmarks.porsche import _edge_probes
@@ -1611,16 +1655,13 @@ def test_resurface_cli_keeps_native_output_out_of_json():
 
     script = """
 import os
-from types import SimpleNamespace
 from loadpath import __main__, resurface
 def fit(*args, **kw):
     os.write(1, b'Native transfer statistics')
     print('Python progress')
     return dict(valid=True, freeEdges=0)
 resurface.resurface_file = fit
-args = SimpleNamespace(source='mesh.stl', out=None, lines=None, size=None, scale=None,
-                       up=None, heatmap=None, sharpen=False, marks=None, image=None, seal='auto', body=False)
-raise SystemExit(__main__._resurface(args))
+raise SystemExit(__main__.main(["resurface", "mesh.stl"]))
 """
     output = subprocess.check_output([sys.executable, "-c", script])
     assert json.loads(output)["ok"] is True

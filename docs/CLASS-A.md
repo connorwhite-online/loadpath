@@ -1136,3 +1136,442 @@ BLAS thread.
 The same extra measurements on four 2 × 2 patch networks gave a 0.49971 mm
 centre maximum and a 0.50138 mm random maximum after STEP export and
 readback. All 16 internal joins passed A+.
+
+## Six Porsche windows and reflection lines
+
+```sh
+OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --output nets.npz
+OPENBLAS_NUM_THREADS=1 python bench/primitive_snap.py porsche.glb snaps
+```
+
+Use the [pinned PlayCanvas GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb).
+The first command compares two fits on the hood, roof, doors and glass.
+`highlight.fit(points, axis, band=.5)` assumes a uniformly sampled
+height field in mm viewed along a coordinate axis. It adds reflection
+line variation to fairfit's curvature variation. For a fair comparison,
+`energy="fairfit"` uses the production curvature residual on the same
+12 × 12 quintic control nets. This isolates the objective from the
+closed Catmull–Clark cage and its topology decisions.
+
+For each of two orthogonal stripe families the screen gradient of
+reflection phase gives line direction via its perpendicular, and stripe
+frequency via its magnitude. Penalize its change relative to frequency,
+regularizing near a stationary reflection at one cycle per face diagonal.
+The fit balances the terms by their energies at the initial least-squares
+surface. Both methods penalize squared distance and additional squared
+excess beyond 0.5 mm. Larger errors are possible.
+
+![Six Porsche windows with matched zebra lighting](images/benchmarks/highlight-six.png)
+
+On 1,024 unseen cell centres per face, the combined direction and spacing
+metric fell 18% on the hood, 2% on the roof, 42% and 46% on the doors,
+17% on the windshield and 17% on the rear glass. Pooled distance RMS
+rose from 0.1405 to 0.1410 mm. The maximum rose from 0.648 to 0.695 mm,
+and the number outside the band from 12 to 17 of 6,144. Curvature variation
+energy rose on five windows. All twelve individual STEP faces read back
+at A+ on 65 × 65 samples. The median of six warm fit medians (seven repeats
+each, one BLAS thread on a shared CPU) was 170 ms for curvature alone and
+243 ms with reflection lines. The image uses one oblique stripe family.
+Geometry and image derived from the Porsche 911 Carrera 4S by Karol Miklas
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+### Inspecting rotated lights on STEP
+
+Use `highlight.fit(points, axis, energy="highlight4")` to add the two
+diagonal stripe families to the two screen axes. Each family uses its
+own frequency. Their combined weight at the initial fit stays fixed.
+On a rectangular scan both fit modes factor the two spline bases
+separately. They share the height graph form of fairfit's curvature
+residual with the trimmed-panel fitter.
+
+```sh
+OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --inspect lights --output lights/nets.npz
+```
+
+This writes the 24 STEP models, a matched zebra sheet and scores.
+Run `python bench/porsche_zebra.py lights` for an offline
+`lights/zebra.html` with synchronized angle, pitch and phase controls. The
+independent check uses finite differences of reflected ray angles on a
+129 × 129 grid after STEP readback. It resolves direction and relative frequency
+change over one panel diagonal, using a 5° pitch and a one-stripe floor.
+The table shows pooled RMS over the six windows for three pairs of
+perpendicular lights. The 22.5° pair is between the fixed light banks.
+
+| Fit | 0° | 45° | 22.5° | Source RMS mm | Peak mm | Outside 0.5 mm |
+|---|---:|---:|---:|---:|---:|---:|
+| Fairfit variation | 6.203 | 4.704 | 5.255 | 0.1405 | 0.648 | 12 / 6144 |
+| Two lights | 5.113 | 4.836 | 5.226 | 0.1410 | 0.695 | 17 / 6144 |
+| Four lights | 5.396 | 4.585 | 5.164 | 0.1407 | 0.660 | 12 / 6144 |
+| All angles | 5.774 | 4.546 | 5.049 | 0.1409 | 0.649 | 12 / 6144 |
+
+Four lights helped at rotated angles in aggregate. The diagonal score
+still rose by 0.65% and 1.41% on the two doors relative to fairfit.
+All 24 single faces graded A+ at grid 65. Choose the fit after checking
+the viewing conditions and the actual source miss.
+
+## Primitive replacement and G2 repair
+
+`primitivefit.snap_panel(surface, tolerance=.5)` tries planes, circular
+cylinders, cones, spheres, ring tori and ruled developables on open
+untrimmed panels. The latter include extrusions, generalized cones and
+polynomial tangent sweeps. Parameter lines should follow the generators.
+The tolerance is a sampled movement limit from the input surface at
+matching parameters. A rejection keeps the original. In the second
+command above, the least sampled peak movement among the candidates
+was 2.01 mm on the Porsche roof, 8.03 and 8.02 mm on the sides and
+4.34 mm on the hood. All four stayed freeform.
+
+The typical generated remote (seed 0, pitch 0.5 mm) lost its false
+crown on the 120 × 30 mm top window. The plane moved at most 0.083 mm
+on the check grid and reduced RMS against the clean signed distance
+from 0.0566 to 0.0462 mm. It read back at A+. The sharp perimeter
+remains a design crease.
+
+Use `primitiveblend.reblend(snapped, neighbour)` on an adjoining smooth
+edge with open ends. The opposite edge keeps its position and first
+two derivatives. For two neighbours use
+`primitivefit.snap_strip(left, centre, right, axis="u")` on a tangent
+strip with common parameter directions. Check the returned strip after
+export. In a separate split-top test, snapping half the top opened
+a 0.0686 mm internal gap. Repair moved the neighbour by at most 0.0723 mm
+by its control hull. The reopened STEP join measured below 1e-10 mm,
+1e-9 degrees and 1e-10 per mm in G0, G1 and G2. The split top graded A.
+
+### Shared controls on a closed remote
+
+`primitiveblend.plane_support(cage, seed, tolerance)` proposes a plane
+from a region of fitted controls, grows its support through adjacent
+in-band controls and refits using that support. It holds marked crease
+vertices fixed. The displacement bound covers subdivision controls and
+their convex combinations. Check the final STEP independently, especially
+extraordinary caps and transitions involving mixed support.
+
+`python bench/remote_snap.py out` compares the generated seed-0 remote
+at 1 mm pitch before and after a 0.5 mm edit, using the same fitted cage
+and G2 builder. The central false crown fell from 0.00895 mm to numerical
+zero. Control nets of 13 of 46 patches lay on the shared plane, with
+maximum control movement 0.2832 mm. Both exports had one closed solid,
+116 joins and grade A. After the edit the largest G2 jump was below
+9e-9/mm. Central top RMS to the synthetic form fell from 0.0202 to
+0.0183 mm. Whole-body RMS rose from 0.1365 to 0.1378 mm. The intended
+sharp outer rim still comes out rounded. This edit is opt-in.
+
+### Checking an exact patch inside an unchanged rim
+
+`python -m loadpath.benchmarks.porsche_blends porsche.glb patches`
+tests the full central roof and side windows, then successively smaller
+regions. `meshprimitive.fit_primitive` screens samples against planes,
+cylinders, cones, spheres, ring tori and cubic extrusions. For triangulated
+input, `meshprimitive.snap_panel` also checks the projection and triangle
+interiors. The window test uses samples. Every full window exceeded
+0.5 mm. Local successes use new paint rays in the candidate's chart.
+
+`snapblend.place_target` adjusts rigid pose to minimise the integrated
+squared third derivatives of the edit. `snapblend.reblend` preserves the
+outer two derivatives, matches the exact central quarter of each parameter
+span and checks a control hull bound on movement from the original spline.
+Export the centre and eight transition patches, then measure all 12 joins
+and 1,024 withheld points on each readback.
+
+| Local trial | Primitive | Peak miss mm | Worst G2 /mm | Reflection RMS ratio, after / before |
+|---|---|---:|---:|---:|
+| Roof | Sphere | 0.122 | 3.1e-15 | 582 |
+| −X door | Cubic extrusion | 0.343 | 2.6e-15 | 10.5 |
+| +X door | Cylinder | 0.215 | 2.1e-15 | 8.0 |
+
+All three passed A locally. The curvature change concentrated in the
+transitions to the fixed rim. On the roof the initial angular field was
+particularly quiet (1.92e-8 rad/mm²). The additional reflection check
+recommends retaining all three original surfaces.
+
+### Flatten a whole end selected by direction
+
+`python -m loadpath.benchmarks.remote_snap out --zebra` chooses the +Z deck
+of the generated remote using the fitted control hulls. It needs no clean
+plane samples or seed face. It rejects design creases and uses a common
+Bernstein fade on the four neighbouring splines. On seed 0 at 0.5 mm pitch,
+17 faces became one native plane. After STEP readback, height range fell
+from 0.1599 mm to numerical zero, while deck RMS against the clean field
+fell from 0.0299 to 0.0212 mm. All 12 affected joins measured below
+5.4e-11/mm in G2. Four existing shoulder ripples remained. This closed
+30-face solid still fails the whole-part curvature check.
+
+### Fixed studio lights on a closed cage
+
+`reflection.polish(cage, mesh, band=.5)` starts from `fair_fit`. It measures
+angular reflection phase in world light frames, with squared excess
+distance to fixed source correspondences. The 0.5 mm band is soft.
+The default sums angular frequency and direction energies. Set
+`balance=True` to give the two equal weight at the initial cage.
+`reflection.measure_face` integrates inside the actual STEP trims.
+
+Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
+on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
+by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth
+scale this rebuild produced 324,444 envelope triangles, 111 lines and 32
+quads. The six largest STEP faces are matched by position. Their pooled
+field RMS fell 22% with standard polishing and 12% with balanced polishing.
+Whole-body distance RMS was 2.459, 2.464 and 2.422 mm for fairfit, standard
+and balanced fits. All retained the same four curvature failures at grid 36.
+The cage missed the target band substantially. Keep this opt-in.
+
+## Trimmed paint faces and bounded edits
+
+Run these independent checks alongside the window study above, with the same pinned GLB.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python -m loadpath.benchmarks.highlightfit porsche.glb trims --repeats 3
+python -m loadpath.benchmarks.primitive_snap porsche.glb bounded
+```
+
+The six largest paint regions on `boot.008_0` include the roof strips and
+exclude glass. For these open sheets `highlightfit.fit_panel` minimizes
+changes in angle and log spacing of angular reflection lines across the
+trim. Four light orientations share a stationary-highlight regularizer.
+The soft squared-distance term targets 0.5 mm vertex RMS. Compare with
+`fairfit.variation_residual` on identical 10 × 10 quintic nets.
+For closed cages use `fair_fit(cage, mesh, energy="highlight", rule="morozov", sigma=.5)`
+to measure the same field relative to each local tangent plane. The cage
+solver defaults are unchanged.
+
+Reopen the 18 trimmed STEP files and measure at three interior points per
+triangle, rotating the lights 22.5° from training. Rates and centre RMS
+are area-weighted. Times are median CPU seconds for all six fits after
+warmup with rotating order, excluding STEP I/O.
+
+| Objective | Direction rad/m | Log spacing /m | Centre RMS mm | Peak centre mm | CPU s |
+|---|---:|---:|---:|---:|---:|
+| Scattered panel jerk | 2.448 | 4.083 | 0.455 | 1.956 | 0.018 |
+| Fairfit variation | 2.400 | 4.179 | 0.473 | 1.924 | 0.715 |
+| Angular highlight | 2.345 | 3.887 | 0.476 | 2.088 | 1.303 |
+
+All individual faces graded A+. Direction improved on five faces and
+worsened 0.04% on the roof. Spacing improved on six. Peak vertex error
+rose from 2.365 to 2.578 mm. Keep the curvature default for now.
+
+![Held-out stripes on six trimmed faces](images/benchmarks/highlight-trims.png)
+
+Derived STEP faces and image from Karol Miklas's Porsche 911 Carrera 4S
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+For a movement bound, `primitive_snap.snap(surface, .5, neighbours)`
+shares the primitive candidates above and also fits circular sections
+translated along a spline. It bounds the rational difference on each
+common Bézier rectangle, including each edited neighbour. Supply full
+smooth edges as (side, neighbour, neighbour side) triples. Orientation
+and sewn G2 checks are sampled. Failure returns the original strip.
+This budget limits the edit from the fitted patch. Source error is separate.
+
+* The remote interior deck became planar within 0.066 mm of the fit.
+  Best-plane RMS fell from 0.0247 mm to numerical zero and clean-shape
+  RMS from 0.0565 to 0.0506 mm. The single face retained A+.
+* The full roof and both door windows failed the 0.5 mm bound. Two of
+  nine cells per door qualified independently, neither after blending.
+* The roof's centre half accepted a circular sweep with a 0.4691 mm
+  bound and neighbours below 0.457 mm. Test RMS rose from 0.238 to
+  0.286 mm. The two artificial seams had worst G2 error below
+  7.2e-9/mm after STEP readback. Both roof and remote split strips
+  graded A. G2 alone does not guarantee A+ highlight flow.
+
+## Rotating the stripe lights
+
+`highlight.fit(points, axis, energy="isotropic")` minimizes the mean
+relative reflection variation over every in-plane light direction. The
+orthographic view is fixed. For phase gradient matrix G, let A be G Gᵀ
+plus the original inverse squared diagonal regularizer. For a uniformly
+rotated unit light direction l, the mean of l lᵀ / (lᵀ A l) is
+(A + √det(A) I)⁻¹. This gives an exact two-dimensional weighting of the
+two phase Hessians without adding sampled lights to the solver.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --output nets.npz --step-dir reopened
+```
+
+The same six windows use 33 × 33 input samples each. Measure the STEP
+readback at the 32 × 32 cell centres, explicitly summing over 180 light
+angles (0.5°, 1.5°, …, 179.5°). Report twice the angular mean to match
+the existing two-light scale. The median of the six per-window changes
+in that score is relative to fairfit. Timings are medians across the six
+warm seven-repeat medians on a shared CPU, excluding export and checks.
+
+| Fit | Median change | Pooled RMS mm | Max mm | Beyond 0.5 mm | ms/window |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | — | 0.14049 | 0.6480 | 12 | 74.5 |
+| Two directions | −5.7% | 0.14095 | 0.6946 | 17 | 115.2 |
+| All directions | −8.7% | 0.14094 | 0.6492 | 12 | 115.5 |
+
+The all-direction fit lowered the angular mean on all six windows.
+Against fairfit, median direction and spacing energy fell 17.9% and
+4.7%. Curvature variation increased on five windows. Against two lights,
+the median score fell 3.2%, but the direction component rose on five and
+the worst light angle got worse on four. All 18 faces graded A+ individually
+at grid 65. The default remains the two-light fit.
+
+## Replace a crowned cap on a solid
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/primitive_panels.py --out remote-cap
+```
+
+`primitivecap.snap_planar_cap` takes a seed face and XYZ samples of the
+intended plane on a single-shell STEP solid. It replaces a connected
+disk of shallow B-spline faces with one trimmed analytic plane. Each rim
+edge must be a whole side of a separate smooth shoulder. It rejects design
+creases, checks the cap control hull against the plane and bounds shoulder
+pole moves. Project three rows for G2, fair the fourth with a common
+correction around the rim and retain the far three rows. Check sampled
+normals, adjacency, closure, all edited joins and the shoulder curvature
+combs after export before accepting the edit.
+
+On the typical generated remote (seed 0, 0.5 mm pitch), 17 faces became
+one plane and all four shoulders stayed within 0.326 mm of the originals.
+The solid went from 46 to 30 faces with no open edges. The worst G2 error
+at the new rim was 7.1 × 10⁻¹³/mm or less. Shoulder curvature variation
+fell 12–24% at grid 73. Sampling and editing added 2.35 s to a 31.23 s
+reconstruction in one run.
+
+On 3,072 separate cell centres covering 120 × 34 mm, clean signed-distance
+RMS fell from 0.02972 to 0.02081 mm. Whole-part two-way RMS fell from
+0.1652 to 0.1633 mm. Vertical p99 against the noisy scan rose from 0.998
+to 1.017 mm. Twelve faces still failed the curvature-turn check, so the
+whole solid remains below Class A.
+
+## Fixed-view angular stripes and extra source probes
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb angular
+python bench/porsche_reflection.py porsche.glb guarded --guard
+python bench/primitive_bounds.py porsche.glb strips
+```
+
+`highlight.fit(points, axis, energy="angular")` adds an orthographic
+reflection field to fairfit's curvature variation. The Hessian of stripe
+phase measures both the change of stripe frequency and the turn of
+the lines weighted by frequency. This uses the surface metric. The fit
+suppresses singular views along the strips. `stripefield.metrics` reports
+unweighted area RMS at independent cell centres. For a cage use
+`fairfit.fair_fit(cage, mesh, highlights=stripefield.Field())` to add the
+same term in a fixed view. The existing local normal-view objective remains
+available as `energy="highlight"` on the cage.
+
+The six rectangular windows above use 33 × 33 fitting stations each.
+The second run adds 43,630 mesh probes, disjoint from the 6,144 test
+centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project
+heights into the band at the stations and probes in the last local
+fairing metric. This optional step can increase RMS and ripple. Reopen
+each STEP face and check at both 65 × 65 and 129 × 129. Timings sum
+six warm per-face CPU medians over four repeats on a shared host.
+
+| Fit | A+ at both grids | Test RMS mm | Peak mm | Above 0.5 mm | Six fits, ms |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | 6 | 0.14049 | 0.64804 | 12 | 321 |
+| Angular | 6 | 0.14043 | 0.65896 | 11 | 868 |
+| Fairfit with probes | 6 | 0.14211 | 0.46549 | 0 | 345 |
+| Angular with probes | 6 | 0.14272 | 0.46993 | 0 | 895 |
+
+With probes, the equal-face RMS on the fitted 35° and 125° lights
+fell from 8.1325 to 8.0080 µrad/mm². On unseen 80° lights it rose
+from 9.9036 to 9.9230. The two-direction and isotropic screen fits
+also had zero misses with probes, but their windshields lost A+.
+Choose guarded curvature variation for this case. These checks cover
+the sampled windows. Separate trims, seams and angles need their own tests.
+
+The last command measures the actual packed bicubic top of a generated
+remote and two open strip cases. Its 0.866 mm crown becomes planar with
+a 0.433 mm displacement bound. Clean peak error drops from 0.570 to
+0.137 mm while RMS to noisy probes rises from 0.292 to 0.339 mm.
+On an internal split both neighbouring surfaces stay within 0.165 mm
+and both joins meet G2. All three cases reopen at A+. The original
+sharp rim lies outside these edits. Both complete door windows and the
+network roof window exceed the same 0.5 mm movement budget.
+
+## Refining the guarded angular fit
+
+`OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`
+adds a fifth fit and pairs the guarded angular zebras before and after
+refinement. In `highlight.fit`, positive `refine` requests further local
+solves with the projected training RMS as a ceiling. Each trial projects
+against the grid and probes. Backtracking accepts a step only when the
+nonlinear combined energy falls. The default remains zero.
+
+All three fits below graded A+ on all six reopened faces at both grids.
+None exceeded 0.5 mm at the 43,630 probes or 6,144 withheld centres.
+Field columns are equal-face RMS in µrad/mm². Time is the median across
+six per-face warm wall medians on the same shared host, excluding STEP
+and grading.
+
+| Guarded fit | Centre RMS mm | Peak mm | Field 35° and 125° | Field 80° | ms/face |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | 0.14211 | 0.46549 | 8.1325 | 9.9036 | 41 |
+| Angular | 0.14272 | 0.46993 | 8.0080 | 9.9230 | 103 |
+| Angular, one refinement | 0.14284 | 0.47626 | 8.0029 | 9.9245 | 139 |
+
+The small fitted-angle gain cost 35% more time than guarded angular.
+The unseen light and windshield peak both worsened slightly. Guarded
+fairfit remains the preferred fit for these independent windows.
+
+## Cost of dense height scans
+
+`highlight.fit` applies the two thin QR factors separately for the
+scan projection and its adjoint. The last accepted derivative samples
+and residual carry over to the next round. Angular fitting uses the
+height graph's unit normal, tangent frame and second form directly.
+The stripe objective, sampling, weights and optional peak checks stay
+the same.
+
+For the guarded six-window command above, alternate the old and new
+solvers on each input after warmup, with a single BLAS thread. The
+sums of the six median CPU times over eight repeats were 573 and
+474 ms for angular fitting and 190 and 182 ms for curvature alone
+against `b007949`. Reopened angular fits kept A+ at both grids, 0.14272 mm
+centre RMS and a 0.46993 mm maximum. Both zebra sheets were pixel-identical.
+This measures fitting separately from STEP and grading.
+
+For a denser test use the windshield from
+`loadpath.benchmarks.porsche.panels(path, n=513)`, train on even rows
+and columns and score on odd rows and columns. With 12 × 12 poles,
+`axis=2`, `energy="angular"` and no probes, median CPU time fell from
+213 to 82 ms. Peak traced allocations in one separate warm fit fell
+from 89.6 to 16.5 MiB. A dense scan projection alone would occupy
+257² × 144 doubles. The soft band allowed the same 352 misses above
+0.5 mm among 65,536 withheld points, with a 0.674 mm maximum.
+
+## Reducing peak error on the six trimmed faces
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.highlightfit porsche.glb out --balanced --cubic --repeats 3
+```
+
+Use `highlightfit.fit_panel(points, triangles, band=.5, loss="cubic")`
+to penalize large departures from the source. For distance d and band b
+the loss is d² through b and (2d³/b + b²)/3 beyond b. Reweight each
+Gauss–Newton step by max(1, d/b) while targeting the original unweighted
+vertex RMS. This remains a soft penalty. If the first direction cannot
+reduce the fairness objective, try an ordinary quadratic step. For
+`energy="balanced"` the chosen loss sets the reference curvature fit,
+then the angular pass preserves its RMS and peak vertex limits.
+
+The angular fit now differentiates the mirror phase analytically on the
+local quintic supports. Tests compare all nine derivative columns with
+complex steps. The table uses the same four held-out lights as the
+trimmed-face study. Times are median CPU seconds across three warm runs
+for all six faces, excluding STEP. All 42 reopened faces graded A+.
+
+| Fit | Direction rad/m | Log spacing /m | Centre RMS mm | Peak centre mm | Peak vertex mm | CPU s |
+|---|---:|---:|---:|---:|---:|---:|
+| Scattered jerk | 2.448 | 4.083 | 0.455 | 1.956 | 2.542 | 0.022 |
+| Fairfit variation | 2.400 | 4.179 | 0.473 | 1.924 | 2.365 | 0.396 |
+| Angular | 2.345 | 3.887 | 0.476 | 2.088 | 2.578 | 0.415 |
+| Balanced | 2.346 | 3.957 | 0.470 | 1.845 | 2.296 | 2.098 |
+| Variation with cubic loss | 2.400 | 4.195 | 0.468 | 1.924 | 2.082 | 0.222 |
+| Angular with cubic loss | 2.352 | 3.893 | 0.477 | 1.670 | 2.070 | 0.281 |
+| Balanced with cubic loss | 2.335 | 3.952 | 0.470 | 1.843 | 2.082 | 2.544 |
+
+Angular with cubic loss gave the lowest sampled peaks. Against the
+quadratic variation baseline it reduced spacing variation on every face,
+but the roof's direction variation rose 2.6% and the negative-X door's
+peak centre error rose 2.1%. The balanced cubic fit gave the lowest
+aggregate direction variation. These sampled errors leave the maximum
+between samples unbounded. The default loss remains quadratic.
