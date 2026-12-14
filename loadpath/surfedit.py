@@ -24,26 +24,42 @@ How a face is re-fitted (nothing here is a tuned number; each rule is a continui
   neighbour is touched. A face too coarse to leave a free pole is first refined by exact knot halving.
 - On a boundary (a line, a net point at a side): the surface of the faces sharing the handle, plus a collar of
   `rings` neighbour rings, moves by the field `vec * w(d(x))`, d the distance of the surface point to the
-  handle and w the smoothstep (flat to 4th order, 126 s^5 - 420 s^6 + ...) of a soft-min distance, from 1 on the handle to 0 at the nearest approach of the handle to a side
-  shared with a face that stays. A smooth field of position keeps second-order contact across every seam
-  (contact order is invariant under a C2 map), and w is flat at both ends, so G2 across the
-  handle is that of a rigid move and the region's outer seam is untouched. Each face follows the field by
-  least squares in its own basis, the three rows at its outer sides held, and is refined (exact knot
-  halving) until it follows within half the class's G0 limit (two faces meeting add their misses). Seams inside
-  the region are then graded by the repo's own `classa` edge check at its own limits; if any limit is crossed that
-  the part did not cross before, the collar grows a ring (vertex adjacency) and the edit is tried again, up to the whole part,
-  which is then said to be a full refit (`fullRefit`). Refinement is local (only spans meeting the moving
-  region, at most MAX_POLES per axis, LEVELS halvings per ring). Refining alone shifts the classa probes
+  handle and w the smoothstep (flat to 4th order, 126 s^5 - 420 s^6 + ...) of a soft-min distance, from 1 on the
+  handle to 0 at the nearest approach of the handle to an edge shared with a face that stays. A smooth field of
+  position keeps second-order contact across every seam (contact order is invariant under a C2 map), and w is flat
+  at both ends, so G2 across the handle is that of a rigid move and the region's outer seam is untouched.
+  Each face follows the field by least squares in its own basis and is refined (exact knot halving) until it
+  follows within half the class's G0 limit. That alone does not keep a seam: two faces that each follow the field
+  to a value miss e differ in curvature across their seam by about e / h^2 (h a knot span), and the stripe kink
+  limit is a curvature difference of tan(1 degree) over the stripe pitch in the part's size, 1.4e-5 /mm on the car
+  - a miss that grows with the move (a cubic span follows a field of width L to about d h^4 / L^4). So along every
+  edge a face shares with another moved face the fit also follows the field's first and second derivatives
+  there (exact: `_Field.jets`; `_jet_rows`), each row weighed by what the class allows of it (a slope times the
+  speed, a normal's turn times the seam's curvature, a curvature), and a face is refined where it misses, only the
+  knot spans the missing rows sit in (`_fit_displacement`), until each of the two faces misses under SHARE of what
+  is allowed. The rows hold the edges in the face's own parameters, read from the edge's curve on the face: a
+  corner patch cut out of a face (24 of the 126 on the car) leaves an L-shaped domain whose edges there run along
+  interior iso-lines, not along a side of the parameter rectangle, where rows of a rectangle side (the held outer
+  sides, the old rows at the side) are the wrong edge. Where an edge to a face that stays is not a side of the
+  rectangle, zero derivatives are asked of the edge. A face that cannot follow within what the class allows
+  (SHARE x 2, or MAX_POLES, or spans narrower than EDGE_STEP) makes the collar grow before anything is graded.
+  Seams inside the region are then graded by the repo's own `classa` edge check at its own limits; if any limit is
+  crossed that the part did not cross before, the collar grows a ring (vertex adjacency) and the edit is tried
+  again, up to the whole part, which is then said to be a full refit (`fullRefit`). Refinement is local (only
+  spans meeting the moving region, at most MAX_POLES per axis). Refining alone shifts the classa probes
   near a singular vertex, so each edited face is compared with the same face refined and not moved (the
   control); only edges that fail in the edit and not in the control, beyond the move's own slope, count
   against it. If even the whole part fails, the move is halved by the readings (PARTIALS times) and the result
-  says `partial` and the `applied` move; if that fails too `g2Held: false` and the files are still written.
+  says `partial` and the `applied` move (0 when nothing could be followed); if that fails too `g2Held: false` and
+  the files are still written. The faces of a collar are fitted in worker processes (a fork) when the process has
+  no other threads.
   A line edit takes an optional `"span": [s0, s1]` (fractions along the line) to move only part of it.
 
 Everything not in the region is the same B-spline face object going in and out: its poles, knots and weights
 are equal bit for bit after the STEP round trip (`facesIdentical` counts them, from the written file).
 
-Assumed: faces are non-periodic B-splines over their whole parameter rectangle (the resurface layouts are);
+Assumed: faces are non-periodic B-splines whose parameter domain is the rectangle or the rectangle less corner
+patches (the resurface layouts are; a face is held and graded by its edges, not its rectangle);
 other faces are never moved (they stop a collar) and a handle on one is refused. A curve's radius change uses
 the shallow-arc sag of its chord (kappa c^2 / 8) and the result reports the radius it measured, so any miss of
 that approximation shows. The measured quantities are `classa.edge_metrics` / `classa.check`, unchanged limits.
@@ -67,8 +83,11 @@ NET = (0.0, 0.5, 1.0)                  # the light net: corners, side midpoints 
 SIDES = ("u0", "u1", "v0", "v1")
 MAX_POLES = 128                        # poles an axis may grow to by refinement (a refined face is still one B-spline face)
 PARTIALS = 3                           # times the move is halved (by the readings) before the result says it did not hold
-LEVELS = 3                             # extra halvings of the span rule tried before a ring is widened
+LEVELS = 1                             # passes of the span rule per ring (a face now refines where it misses, so one is enough)
 ROWS_G3 = 4                            # rows that also fix the third derivative (class A+ grades G3): a one-face edit holds these
+SHARE = 0.3                            # share of what the class allows that a face's derivative may miss at a seam: under a half, as the two faces meeting add theirs, and a normal's turn adds to a curvature miss
+EDGE_STEP = 0.4                        # mm between the rows that hold an edge's derivatives (a knot span the refinement may reach)
+SINGULAR = 0.3                         # classa's collapsed-corner share: a side whose speed is under it has no tangent plane
 ROWS = 3                               # pole rows that fix position, tangent plane and curvature at a side (jets to order 2)
 _STEP = (".step", ".stp")
 
@@ -190,29 +209,46 @@ class _Model:
     def centres(self):
         return np.array([_centre(f) for f in self.faces])
 
-    def side_neighbours(self, i, surf):
-        """{side: set of neighbouring face indices} of face i: each edge lies on the side of the face it is nearest."""
+    def edge_info(self, i):
+        """The edges of face i with the face beyond: [{"other": face, "side": "u0" | "u1" | "v0" | "v1" or None,
+        "edge", "face", "bounds", "key"}]. `side` is the side of the face's parameter rectangle the edge runs along
+        (read from the edge's curve in the face's own parameters, which the surface normalises to 0..1), None when
+        it runs along neither: a corner patch cut out of a face leaves an L-shaped domain whose edges there run
+        along interior iso-lines, and the rows of a rectangle side are not that edge."""
         if i in self._side:
             return self._side[i]
-        out = {s: set() for s in SIDES}
-        for (_, edge, _, _, (ia, ib)) in self.by_face[i]:
-            other = ib if ia == i else ia
-            mid = _edge_points(edge, 3)[1]
-            out[_side_of(surf, mid)].add(other)
+        from OCP.BRep import BRep_Tool
+
+        from .classa import _pcurve_samples
+        f = self.faces[i]
+        try:
+            u0, u1, v0, v1 = BRep_Tool.Surface_s(f).Bounds()
+        except (AttributeError, RuntimeError):
+            u0, u1, v0, v1 = 0.0, 1.0, 0.0, 1.0
+        out = []
+        for k, (_, edge, _, _, (ia, ib)) in enumerate(self.by_face[i]):
+            t0, t1 = BRep_Tool.Range_s(edge)
+            uv, _ = _pcurve_samples(edge, f, np.linspace(t0, t1, 9))
+            uv = (uv - [u0, v0]) / [u1 - u0, v1 - v0]
+            side = None
+            for name, col, val in (("u0", 0, 0.0), ("u1", 0, 1.0), ("v0", 1, 0.0), ("v1", 1, 1.0)):
+                if np.all(np.abs(uv[:, col] - val) < 1e-5):
+                    side = name
+            out.append({"other": ib if ia == i else ia, "side": side, "edge": edge, "face": f,
+                        "bounds": (u0, u1, v0, v1), "key": (i, k)})
         self._side[i] = out
         return out
 
 
-def _side_curves(surf, n=33):
-    t = np.linspace(0, 1, n)
-    z, o = np.zeros(n), np.ones(n)
-    return {"u0": surf(z, t, grid=False), "u1": surf(o, t, grid=False),
-            "v0": surf(t, z, grid=False), "v1": surf(t, o, grid=False)}
+def _edge_uv(info, K):
+    """K points along an edge (see `_Model.edge_info`) in its face's normalised parameters, (K, 2)."""
+    from OCP.BRep import BRep_Tool
 
-
-def _side_of(surf, pt) -> str:
-    c = _side_curves(surf)
-    return min(SIDES, key=lambda s: float(np.linalg.norm(c[s] - pt, axis=1).min()))
+    from .classa import _pcurve_samples
+    u0, u1, v0, v1 = info["bounds"]
+    t0, t1 = BRep_Tool.Range_s(info["edge"])
+    uv, _ = _pcurve_samples(info["edge"], info["face"], np.linspace(t0, t1, K))
+    return (uv - [u0, v0]) / [u1 - u0, v1 - v0]
 
 
 def _rows_mask(shape, side, rows=ROWS):
@@ -592,21 +628,137 @@ def _refine_box(s, box, span):
     return s.insert_knots(u=ins["u"], v=ins["v"]), True
 
 
-def _fit_displacement(s, disp, frozen, tol, rounds=1, span=None):
+_JETS = ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2))
+
+
+def _jet_rows(s, edges, fld, vec, sc, seen=None):
+    """Rows that make a face follow the field's first and second derivatives along the edges it shares with
+    another moved face, not only its values there. Two faces that each follow the displacement `vec * w(x)` to a
+    value miss e have curvatures that differ by about e / h^2 across their seam (h a knot span): as large as the
+    G2 limit asks for on a near flat part, and growing with the move. Where the two faces both follow the
+    derivatives of w(S(u, v)) there (w the field, S the face), the jets of both agree to what the rows are
+    weighted by, and the seam keeps the G2 it had: contact order is invariant under the C2 map x + vec w(x), and
+    the faces met with it before. `edges`: [{"uv": (K, 2) points of the edge in the face's parameters, "key",
+    "zero": the wanted derivatives are zero (an edge to a face that stays, where it is not a side of the
+    rectangle)}]. A row is in units of what the class allows (see `_scales`): a slope times the speed of the
+    surface, a curvature times the speeds, divided into the half G0 limit the value rows are held to.
+    Returns (rows, targets, meta) or None (nothing to follow); meta is one (u, v) per row."""
+    from scipy import sparse
+    if not edges or s.weights is not None:
+        return None
+    P = s.poles.reshape(-1, 3)
+    rows, tgt, meta = [], [], []
+    for e in edges:
+        u, v = np.clip(e["uv"][:, 0], 0.0, 1.0), np.clip(e["uv"][:, 1], 0.0, 1.0)
+        Su, Sv = s.rows(u, v, 1, 0) @ P, s.rows(u, v, 0, 1) @ P
+        speed = np.stack([np.linalg.norm(Su, axis=1), np.linalg.norm(Sv, axis=1)], 1)
+        # a collapsed corner has no tangent plane: its rows are weighed by the speed classa still counts as regular
+        speed = np.maximum(speed, SINGULAR * np.median(speed, axis=0))
+        S = {(a, b): s.rows(u, v, a, b) @ P for a, b in ((2, 0), (1, 1), (0, 2))}
+        if e["zero"]:
+            W = {k: np.zeros(len(u)) for k in _JETS}
+        else:
+            g, H = _jets_at(fld, s.rows(u, v) @ P, [(e["key"], k) for k in range(len(u))], seen)
+            W = {(1, 0): np.einsum("ij,ij->i", g, Su), (0, 1): np.einsum("ij,ij->i", g, Sv)}
+            for (a, b), (x, y) in {(2, 0): (Su, Su), (1, 1): (Su, Sv), (0, 2): (Sv, Sv)}.items():
+                W[a, b] = np.einsum("ij,ijk,ik->i", x, H, y) + np.einsum("ij,ij->i", g, S[a, b])
+        # a normal turned by t changes a normal curvature k by k t: on a curved seam the turn is held to what keeps
+        # the curvature difference under its limit
+        N = np.cross(Su, Sv)
+        N /= np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+        I = np.stack([np.stack([np.einsum("ij,ij->i", Su, Su), np.einsum("ij,ij->i", Su, Sv)], 1),
+                      np.stack([np.einsum("ij,ij->i", Su, Sv), np.einsum("ij,ij->i", Sv, Sv)], 1)], 1)
+        II = np.stack([np.stack([np.einsum("ij,ij->i", S[2, 0], N), np.einsum("ij,ij->i", S[1, 1], N)], 1),
+                       np.stack([np.einsum("ij,ij->i", S[1, 1], N), np.einsum("ij,ij->i", S[0, 2], N)], 1)], 1)
+        I += 1e-9 * np.trace(I, axis1=1, axis2=2)[:, None, None] * np.eye(2)       # a collapsed corner's first form is singular
+        kap = np.abs(np.linalg.eigvals(np.linalg.solve(I, II))).max(axis=1)
+        slope = np.minimum(sc["slope"], sc["curv"] / np.maximum(kap, 1e-12))
+        for (a, b) in _JETS:
+            wt = sc["g0"] / ((speed[:, 0] ** a * speed[:, 1] ** b) * (slope if a + b == 1 else sc["curv"]))
+            rows.append(sparse.diags(wt) @ s.rows(u, v, a, b))
+            tgt.append(wt[:, None] * W[a, b][:, None] * vec[None, :])
+            meta += [(x, y, a, b, k, e['key'][1], float(e['zero'])) for x, y, k in zip(u, v, range(len(u)))]
+    return sparse.vstack(rows).tocsr(), np.concatenate(tgt), np.array(meta)
+
+
+def _jets_at(fld, x, keys, seen):
+    """(grad, Hessian) of the field at points x, read again only for keys (side, u, v) not read before."""
+    store = {} if seen is None else seen.setdefault("J", {})
+    todo = [i for i, k in enumerate(keys) if k not in store]
+    if todo:
+        _, g, H = fld.jets(x[todo])
+        for j, i in enumerate(todo):
+            store[keys[i]] = (g[j], H[j])
+    return np.array([store[k][0] for k in keys]), np.array([store[k][1] for k in keys])
+
+
+def _spans_at(s, axis, t):
+    """Indices of the knot spans of `axis` that hold parameter t: two where t is a knot."""
+    b = s.breaks(axis)
+    k = int(np.clip(np.searchsorted(b, t, side="right") - 1, 0, len(b) - 2))
+    out = {k}
+    if k > 0 and abs(t - b[k]) < 1e-9:
+        out.add(k - 1)
+    return out
+
+
+def _bisect(s, spans):
+    """Exact knot halving of the given spans {"u": set of span indices, "v": ...}, except those whose halves would be narrower than
+    EDGE_STEP mm (the rows that hold an edge are that far apart, and a span between two of them is held by none). Returns (Surface, whether)."""
+    ins = {}
+    for ax in ("u", "v"):
+        b = s.breaks(ax)
+        _, width = _spans_in(s, ax, b[0], b[-1])
+        keep = [k for k in sorted(spans[ax]) if k < len(width) and width[k] >= 2.0 * EDGE_STEP]
+        ins[ax] = [0.5 * (b[k] + b[k + 1]) for k in keep]
+    if not ins["u"] and not ins["v"]:
+        return s, False
+    return s.insert_knots(u=ins["u"], v=ins["v"]), True
+
+
+def _fit_displacement(s, disp, frozen, tol, rounds=10, span=None, jets=None):
     """The poles of `s` moved so its surface moves by `disp(points)` (a function of position) at every sample,
-    least squares in the face's own basis, `frozen` sides' three rows held. Where the displacement is not zero
-    the face is refined (exact knot halving, only the spans there) until those spans are no wider than `span` mm,
-    and once more if the fit misses by more than `tol` mm, up to MAX_POLES an axis (then None). Returns
-    (Surface, worst miss mm, the face refined the same way and not moved)."""
+    least squares in the face's own basis, `frozen` sides' rows held. Where the displacement is not zero the face
+    is first refined (exact knot halving, only the spans there) until those spans are no wider than `span` mm. A
+    miss of a value over `tol` mm, or of a derivative over half what the class allows at a side shared with
+    another moved face (`_jet_rows`), then halves only the knot spans it sits in, along the edge and across. That is how a cubic span is made to follow a field of the width the region sets, a slope at a time, without refining the whole
+    face. Up to MAX_POLES an axis (then None). Returns (Surface, worst value miss mm, the face refined the same way
+    and not moved, worst derivative miss as a share of what is allowed)."""
     from scipy.sparse.linalg import splu
+    seen = {}                                                       # field values and jets already read, by parameter
+    prev = np.inf
+
+    def sample(U, V, X):
+        """disp at the grid U x V (X its points). Knot insertion leaves the surface as it was and a span's samples
+        depend on that span alone, so only the points of a span that changed are read from the field again."""
+        if "U" not in seen:
+            want = np.asarray(disp(X), float)
+        else:
+            def match(old, new):
+                at = np.clip(np.searchsorted(old, new), 0, len(old) - 1)
+                return at, old[at] == new
+            au, ku = match(seen["U"], U)
+            av, kv = match(seen["V"], V)
+            want = np.zeros((len(U), len(V), 3))
+            have = np.zeros((len(U), len(V)), bool)
+            ru, rv = np.flatnonzero(ku), np.flatnonzero(kv)
+            want[np.ix_(ru, rv)] = seen["W"][np.ix_(au[ru], av[rv])]
+            have[np.ix_(ru, rv)] = True
+            want = want.reshape(-1, 3)
+            need = np.flatnonzero(~have.ravel())
+            if len(need):
+                want[need] = disp(X[need])
+        seen.update(U=U, V=V, W=want.reshape(len(U), len(V), 3))
+        return want
+
     for rnd in range(rounds + 1):
         for _ in range(16):
             U, V = _axes(s)
             A, X = _operator(s, U, V)
-            want = np.asarray(disp(X), float)
+            want = sample(U, V, X)
             box = _active_box(U, V, want)
             if box is None:
-                return s, 0.0, s
+                return s, 0.0, s, 0.0
             if rnd > 0 or span is None:
                 break
             s2, did = _refine_box(s, box, span)
@@ -615,16 +767,51 @@ def _fit_displacement(s, disp, frozen, tol, rounds=1, span=None):
             if max(s2.poles.shape[:2]) > MAX_POLES:
                 return None
             s = s2
+        if rnd > 0:
+            U, V = _axes(s)
+            A, X = _operator(s, U, V)
+            want = sample(U, V, X)
         free = np.flatnonzero(~_frozen_flat(s, frozen))
         Af = A[:, free].tocsc()
-        lu = splu((Af.T @ Af).tocsc())
+        Bj = _jet_rows(s, jets["edges"], jets["fld"], jets["vec"], jets["sc"], seen) if jets else None
+        Bf = Bj[0][:, free].tocsc() if Bj is not None else None
         dP = np.zeros((s.poles.size // 3, 3))
-        dP[free] = lu.solve(Af.T @ want)
-        miss = float(np.linalg.norm(A @ dP - want, axis=1).max())
-        if miss <= tol or rnd == rounds:
-            return s.with_poles(s.poles + dP.reshape(s.poles.shape)), miss, s
-        s2, did = _refine_box(s, box, 0.0)                  # follow the field more closely: halve every span there
-        if not did or max(s2.poles.shape[:2]) > MAX_POLES:
+        # the unknowns scaled to unit column norm (graded spans and derivative rows differ by many orders), the
+        # normal equations solved and refined (they square the condition number)
+        from scipy import sparse as sp
+        N = Af.T @ Af
+        rhs = Af.T @ want
+        if Bj is not None:
+            N, rhs = N + Bf.T @ Bf, rhs + Bf.T @ Bj[1]
+        D = sp.diags(1.0 / np.sqrt(np.maximum(N.diagonal(), 1e-300)))
+        Ns = (D @ N @ D).tocsc()
+        lu = splu(Ns)
+        y = lu.solve(D @ rhs)
+        for _ in range(2):
+            y += lu.solve(D @ rhs - Ns @ y)
+        dP[free] = D @ y
+        err = np.linalg.norm(A @ dP - want, axis=1)
+        miss = float(err.max())
+        rj = np.linalg.norm(Bj[0] @ dP - Bj[1], axis=1) / jets["sc"]["g0"] if Bj is not None else np.zeros(0)
+        jmiss = float(rj.max()) if len(rj) else 0.0
+        # done: it follows; or refining no longer helps (a derivative that stays where it is is what the other rows
+        # of the face allow, and the seams graded afterwards say whether that is enough)
+        stuck = rnd > 0 and miss <= tol and jmiss >= 0.9 * prev
+        prev = jmiss
+        if (miss <= tol and jmiss <= SHARE) or rnd == rounds or stuck:
+            return s.with_poles(s.poles + dP.reshape(s.poles.shape)), miss, s, jmiss
+        spans = {"u": set(), "v": set()}
+        for k in np.flatnonzero(err > tol):
+            iu, iv = divmod(int(k), len(V))
+            spans["u"] |= _spans_at(s, "u", U[iu])
+            spans["v"] |= _spans_at(s, "v", V[iv])
+        for (u, v) in (Bj[2][rj > SHARE][:, :2] if Bj is not None else []):
+            spans["u"] |= _spans_at(s, "u", u)
+            spans["v"] |= _spans_at(s, "v", v)
+        s2, did = _bisect(s, spans)
+        if not did:                                          # nothing more can be asked of this face's spans
+            return s.with_poles(s.poles + dP.reshape(s.poles.shape)), miss, s, jmiss
+        if max(s2.poles.shape[:2]) > MAX_POLES:
             return None
         s = s2
     raise AssertionError
@@ -656,41 +843,168 @@ def _soft_distance(x, C, sigma):
     """A smooth (C-infinity) distance to the dense points C: -sigma ln of the mean of exp(-d / sigma) over C. It
     never falls below the true distance (less its offset along the handle), and within about sigma of an end of the handle or a ridge of the true
     distance (where that is only C1) it rounds them, which a cubic span can follow (measured on the car body:
-    a face missed the true-distance field by 0.03 mm and this one by 0.0002 mm)."""
-    from scipy.special import logsumexp
+    a face missed the true-distance field by 0.03 mm and this one by 0.0002 mm). The distances come from one
+    matrix product about the handle's centre (error under 1e-6 mm for a part under a metre)."""
+    c0 = C.mean(axis=0)
+    Cc, c2 = C - c0, np.einsum("ij,ij->i", C - c0, C - c0)
     out = np.empty(len(x))
-    step = max(1, int(2.0e6 // max(len(C), 1)))
+    step = max(1, int(4.0e6 // max(len(C), 1)))
     for k in range(0, len(x), step):
-        D = np.linalg.norm(x[k:k + step, None, :] - C[None, :, :], axis=2)
-        out[k:k + step] = -sigma * (logsumexp(-D / sigma, axis=1) - np.log(len(C)))
+        xs = x[k:k + step] - c0
+        D = np.sqrt(np.maximum(np.einsum("ij,ij->i", xs, xs)[:, None] + c2[None, :] - 2.0 * xs @ Cc.T, 0.0))
+        m = D.min(axis=1)
+        out[k:k + step] = m - sigma * np.log(np.exp((m[:, None] - D) / sigma).mean(axis=1))
     return out
 
 
-def _phi(model, cur, E, poly, vec, rings, tol, level=0):
-    """The faces of E and `rings` collars moved by the field vec * w(x): w the quintic smoothstep of a smooth
-    distance to the handle, 1 on it and 0 at the nearest approach to a side the region shares with a face that
-    stays. A smooth field of position keeps second-order contact across every seam (contact order is invariant
-    under a C2 map) and w is flat at both ends, so G2 across the handle is that of a rigid move
-    and the region's outer sides are untouched. Each face follows the field by least squares in its own basis,
-    the three rows at its outer sides held. The smoothing length sigma is a quarter of the true distance to the
-    nearest outer side, and a face is refined until its widest span is a quarter of sigma, where measured on the
-    car body (field 2 mm, sigma 12 to 50 mm) a cubic span follows the field to 2e-4 mm (span / sigma 0.2) and
-    5e-3 (0.4); the miss is measured and refined once more if over half the G0 limit. Returns ({face: Surface} of the faces that moved,
-    the same faces refined and not moved (the control), region, reach, plateau, worst miss mm) or None when the handle lies on an outer side or a face would need more
-    than MAX_POLES poles to follow the field."""
+def _smooth_d(s):
+    """(w', w'') of `_smooth`: 630 s^4 (1 - s)^4 and 2520 s^3 (1 - s)^3 (1 - 2 s), zero outside (0, 1)."""
+    s = np.asarray(s, float)
+    inside = (s > 0.0) & (s < 1.0)
+    c = np.clip(s, 0.0, 1.0)
+    return (np.where(inside, 630.0 * c ** 4 * (1 - c) ** 4, 0.0),
+            np.where(inside, 2520.0 * c ** 3 * (1 - c) ** 3 * (1 - 2 * c), 0.0))
+
+
+class _Field:
+    """The scalar weight w(x) = smooth((R - (sd(x) - offset)) / (R - r0)) of a handle: sd the soft-min distance to
+    the dense points C (`_soft_distance`). `value(x)` is w; `jets(x)` is (w, grad w, Hessian of w), exact (not
+    differenced): grad sd = sum p_k n_k, Hess sd = sum p_k (I - n_k n_k^T) / d_k - (sum p_k n_k n_k^T - nbar nbar^T) /
+    sigma, with p the softmax of -d_k / sigma and n_k the unit vector from c_k. The jets are what lets each face
+    follow the field's derivatives, not only its values, at the seams it shares with another moved face."""
+
+    def __init__(self, C, sigma, offset, R, r0):
+        from scipy.spatial import cKDTree
+        self.C, self.sigma, self.offset, self.R, self.r0 = C, sigma, offset, R, r0
+        self.tree = cKDTree(C)
+
+    def reach(self, x):
+        """Where the field may not be zero: the soft distance is never under the distance to the nearest point of C."""
+        return self.tree.query(x)[0] - self.offset < self.R
+
+    def value(self, x):
+        out = np.zeros(len(x))
+        near = self.reach(x)
+        if near.any():
+            out[near] = _smooth((self.R - (_soft_distance(x[near], self.C, self.sigma) - self.offset)) / (self.R - self.r0))
+        return out
+
+    def jets(self, x):
+        C, sg = self.C, self.sigma
+        n = len(x)
+        w, g, H = np.zeros(n), np.zeros((n, 3)), np.zeros((n, 3, 3))
+        L = self.R - self.r0
+        idx = np.flatnonzero(self.reach(x))
+        step = max(1, int(1.0e6 // max(len(C), 1)))
+        for k in range(0, len(idx), step):
+            at = idx[k:k + step]
+            xs = x[at]
+            V = xs[:, None, :] - C[None, :, :]
+            d = np.maximum(np.linalg.norm(V, axis=2), 1e-12)
+            a = -d / sg
+            m = a.max(axis=1, keepdims=True)
+            p = np.exp(a - m)
+            Z = p.sum(axis=1, keepdims=True)
+            sd = -sg * (m[:, 0] + np.log(Z[:, 0]) - np.log(len(C)))
+            p /= Z
+            nn = V / d[:, :, None]
+            nbar = np.einsum("ik,ikj->ij", p, nn)
+            I3 = np.eye(3)
+            nnT = np.einsum("ik,ikj,ikl->ijl", p, nn, nn)
+            Hsd = (np.einsum("ik,ik,jl->ijl", p, 1.0 / d, I3) - np.einsum("ik,ikj,ikl,ik->ijl", p, nn, nn, 1.0 / d)
+                   - (nnT - np.einsum("ij,il->ijl", nbar, nbar)) / sg)
+            s = (self.R - (sd - self.offset)) / L
+            w1, w2 = _smooth_d(s)
+            gs = -nbar / L
+            Hs = -Hsd / L
+            w[at] = _smooth(s)
+            g[at] = w1[:, None] * gs
+            H[at] = w2[:, None, None] * gs[:, :, None] * gs[:, None, :] + w1[:, None, None] * Hs
+        return w, g, H
+
+
+_JOB = {}
+
+
+def _pack(s):
+    return (s.poles, s.udeg, s.vdeg, s.uknots, s.vknots)
+
+
+def _unpack(t):
+    from .surfacing import Surface
+    return Surface(t[0], t[1], t[2], uknots=t[3], vknots=t[4])
+
+
+def _fit_job(i):
+    """One face of `_phi` (its inputs are in _JOB, which a forked worker inherits): (poles and knots of the moved
+    face, miss, those of the unmoved refined face, derivative miss), or None."""
+    c = _JOB
+    s, vec, field = c["surfs"][i], c["vec"], c["field"]
+    # the fit must follow within half the G0 limit (two faces meeting add their misses) and, on a small face,
+    # within what keeps its curvature to the G2 limit: a miss e over a span h is a curvature error of ~ e / h^2
+    h = float(min(_span_min(s), 1e9))
+    got = _fit_displacement(s, lambda x: vec[None, :] * field(x)[:, None], c["outer"][i], min(c["tol"], c["g2"] * h * h),
+                            span=c["sigma"] / 4.0 / 2 ** c["level"],
+                            jets=None if c["sc"] is None else {"fld": c["fld"], "vec": vec, "sc": c["sc"],
+                                                                 "edges": c["follow"][i]})
+    if got is None:
+        return i, None
+    o, miss, b, jm = got
+    return i, (_pack(o), miss, _pack(b), jm)
+
+
+def _fit_all(order):
+    """`_fit_job` over the faces, one worker process each (a fork: the inputs are shared, not sent) up to the cores
+    there are; in a process that has other threads (a server) one after another, since a fork there can inherit a
+    held lock. {face: (Surface, miss, unmoved Surface, derivative miss)}, or None when a face cannot follow."""
+    import multiprocessing as mp
+    import threading
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    workers = min(len(order), len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1))
+    out = {}
+
+    def take(i, r):
+        if r is None:                                       # more than MAX_POLES poles an axis
+            return False
+        o, miss, b, jm = _unpack(r[0]), r[1], _unpack(r[2]), r[3]
+        if jm > 1.0:                                        # this face alone misses what the class allows at a seam: a wider collar
+            return False
+        out[i] = (o, miss, b, jm)
+        return True
+
+    if workers <= 1 or "fork" not in mp.get_all_start_methods() or threading.active_count() > 1:
+        for i in order:
+            if not take(*_fit_job(i)):
+                return None
+        return out
+    with ProcessPoolExecutor(workers, mp_context=mp.get_context("fork")) as ex:
+        futs = [ex.submit(_fit_job, i) for i in order]
+        for f in as_completed(futs):
+            if not take(*f.result()):
+                for g in futs:
+                    g.cancel()
+                return None
+    return out
+
+
+def _phi(model, cur, E, poly, vec, rings, tol, level=0, sc=None):
+    """The faces of E and `rings` collars moved by the field vec * w(x): w the smoothstep of a smooth distance to the
+    handle, 1 on it and 0 at the nearest approach to an edge the region shares with a face that stays (see the module
+    docstring). Each face follows the field by least squares in its own basis, its values and, along every edge it
+    shares with another moved face, its first and second derivatives (`_jet_rows`), the rows at its outer sides held.
+    The smoothing length sigma is a quarter of the true distance to the nearest outer edge, and a face is refined
+    until its widest span is a quarter of sigma and then wherever it misses (`_fit_displacement`). Returns
+    ({face: Surface} of the faces that moved, the same faces refined and not moved (the control), region, reach,
+    plateau, worst value miss mm), or None when the handle lies on an outer edge, a face would need more than
+    MAX_POLES poles an axis to follow the field, or a face alone misses what the class allows at a seam."""
     from scipy.spatial import cKDTree
     region = _grow(model, E, rings)
     surfs = {i: cur.get(i) or model.surface(i) for i in region}
     fine = _dense(poly, max(float(np.ptp(poly, axis=0).max()) / 400.0, 1e-3))
     tree = cKDTree(fine)
-    outer, curves = {}, []
-    for i in region:
-        s = surfs[i]
-        sides = [side for side, near in model.side_neighbours(i, s).items()
-                 if near - region or any(not model.spline[j] for j in near)]
-        outer[i] = sides
-        c = _side_curves(s, 129)
-        curves += [c[side] for side in sides]
+    info = {i: model.edge_info(i) for i in region}
+    curves = [_edge_points(e["edge"], 129) for i in region for e in info[i]
+              if e["other"] not in region or not model.spline[e["other"]]]
     if curves:
         edge = np.concatenate(curves)
         R0 = float(tree.query(edge)[0].min())
@@ -709,32 +1023,42 @@ def _phi(model, cur, E, poly, vec, rings, tol, level=0):
     if R <= r0:
         return None
 
-    def field(x):
-        return _smooth((R - (_soft_distance(x, C, sigma) - offset)) / (R - r0))
+    fld = _Field(C, sigma, offset, R, r0)
+    field = fld.value
 
     touched = set()
     for i, s in surfs.items():
         U, V = _axes(s)
         if (field(_operator(s, U, V)[1]) > 0).any():
             touched.add(i)
-    # a side next to a face the field never reaches stays exactly as it is, like a side next to a face outside
-    # the region: the field is zero there to third order, and a held row cannot kink against the face it meets
+    # an edge next to a face the field never reaches stays exactly as it is, like one next to a face outside the
+    # region: the field is zero there to fourth order, and a held row cannot kink against the face it meets. Along
+    # a side of the face's parameter rectangle that is a held side (rows); an edge along neither (a corner patch cut
+    # out of the face) is held by rows of zero derivatives (`_jet_rows`)
+    def stays(e):
+        return e["other"] not in touched or not model.spline[e["other"]]
+
+    outer = {i: sorted({e["side"] for e in info[i] if e["side"] and stays(e)}) for i in touched}
+    follow = {}
     for i in touched:
-        outer[i] = [side for side, near in model.side_neighbours(i, surfs[i]).items()
-                    if (near - touched) or any(not model.spline[j] for j in near)]
+        follow[i] = [{"uv": None, "key": e["key"], "zero": stays(e), "info": e} for e in info[i]
+                     if (e["side"] is None) or not stays(e)]
     from .surfaceedit import default_tolerances
     g2 = default_tolerances()["g2"]
+    for i in touched:                                       # each edge's points in the face's parameters, dyadic in the edge
+        for e in follow[i]:
+            L = float(np.linalg.norm(np.diff(_edge_points(e["info"]["edge"], 17), axis=0), axis=1).sum())
+            e["uv"] = _edge_uv(e["info"], 2 ** int(np.clip(np.ceil(np.log2(max(L, 1e-9) / EDGE_STEP)), 5, 9)) + 1)
+    _JOB.clear()
+    _JOB.update(surfs=surfs, vec=vec, field=field, fld=fld, outer=outer, follow=follow, sc=sc, sigma=sigma, level=level,
+                tol=tol, g2=g2)
+    got = _fit_all(sorted(touched, key=lambda i: -surfs[i].poles.size))
+    _JOB.clear()
+    if got is None:
+        return None
     out, base, worst = {}, {}, 0.0
-    for i in sorted(touched):
-        s = surfs[i]
-        # the fit must follow within half the G0 limit (two faces meeting add their misses) and, on a small face,
-        # within what keeps its curvature to the G2 limit: a miss e over a span h is a curvature error of ~ e / h^2
-        h = float(min(_span_min(s), 1e9))
-        got = _fit_displacement(s, lambda x: vec[None, :] * field(x)[:, None], outer[i], min(tol, g2 * h * h),
-                                span=sigma / 4.0 / 2 ** level)
-        if got is None:
-            return None                                     # the face cannot follow a field this sharp: wider collar
-        out[i], miss, base[i] = got
+    for i, (o, miss, b, jm) in got.items():
+        out[i], base[i] = o, b
         worst = max(worst, miss)
     return out, base, region, R, r0, worst
 
@@ -1080,12 +1404,24 @@ def _apply(model, ids, cur, ed, th, tol):
             break
         scale *= 0.5 / max(ratio, 1.0)                     # half what the readings predict holds the limit
         partial = True
+    if not surfs:                                          # not even the smallest move tried could be followed
+        scale = 0.0
     cur.update(surfs)
     info = {"handle": h, "faces": [ids[i] for i in E], "move": [round(float(x), 6) for x in vec * scale],
             "reach": round(R, 4), "fitMiss": miss}
     if partial:
         info["applied"] = {"asked": [round(float(x), 6) for x in vec], "scale": round(scale, 4), "held": bool(held)}
     return {"changed": info, "region": region, "rings": rings, "full": full, "held": held}
+
+
+def _scales(th):
+    """What a derivative row of `_jet_rows` is divided by: the half G0 limit the value rows hold; a slope the G1 limit
+    allows (tan); a curvature the stripe kink limit allows over the stripe pitch in the part's size (the one stripe
+    jump classa's `stripeJump` counts is `g2 * size / STRIPE_PITCH`, a kink of 1 degree is that jump times the tangent of the angle)."""
+    from . import classa
+    return {"g0": th["G0"] / 2.0, "slope": float(np.tan(np.radians(th["G1"]))),
+            "visible": float(classa.STRIPE_PITCH / th["size"]),
+            "curv": float(np.tan(np.radians(th["kink"])) * classa.STRIPE_PITCH / th["size"])}
 
 
 def _collar(model, cur, E, poly, vec, th, tol, h):
@@ -1097,7 +1433,7 @@ def _collar(model, cur, E, poly, vec, th, tol, h):
         region = _grow(model, E, rings)
         full = region >= {i for i in range(model.n) if model.spline[i]}
         for level in range(LEVELS):
-            got = _phi(model, cur, E, vec=vec, poly=poly, rings=rings, tol=tol / 2.0, level=level)
+            got = _phi(model, cur, E, vec=vec, poly=poly, rings=rings, tol=tol / 2.0, level=level, sc=_scales(th))
             if got is None:
                 break
             surfs, base, region, R, r0, miss = got
@@ -1112,8 +1448,8 @@ def _collar(model, cur, E, poly, vec, th, tol, h):
                 return last
         if full:
             break
-    if last is None:
-        raise ValueError(f"edit {h}: no collar of faces can follow it within {MAX_POLES} poles an axis")
+    if last is None:                    # no collar of faces follows this move within MAX_POLES: nothing moves, and the move is cut
+        return (False, {}, {}, set(E), rings, full, 0.0, 0.0, 1.0)
     return last
 
 
