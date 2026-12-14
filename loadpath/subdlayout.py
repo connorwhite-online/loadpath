@@ -79,6 +79,7 @@ CREASE = 10.0        # degrees S turns across a line (within `reach` of it) abov
 GRADE = 3            # knot halvings toward a rectangle corner at a star point (cube test: max 0.022 -> 0.0185 mm)
 PER_SPAN = 8         # samples a span needs before it is halved
 MAXPOLES = 80000     # a rectangle's poles at most
+CHORD = 10.0         # mm a segment's direction out of a node is read over (as curvenet reads a kink: a 10 mm chord)
 STOP_Q = 99.0        # the samples' miss percentile held to the tolerance: p99, as everywhere in resurface (max: car
                      # 138k poles, input p99 1.022 mm; p99: 57k, 0.991 mm, gate p99 1.374 vs 1.387, 2026-12-13)
 
@@ -1175,7 +1176,7 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
 
 # ------------------------------------------------------------- line networks
 
-def _corridor_paths(P, T, node, segs, tries=12, ring=2):
+def _corridor_paths(P, T, node, segs, tries=12, ring=2, drop=False):
     """S-edge paths along given polylines: segment k of `segs` ((end node,
     end node, polyline)) is the shortest path between its two nodes among
     the S vertices within a corridor round its polyline, each edge
@@ -1183,11 +1184,15 @@ def _corridor_paths(P, T, node, segs, tries=12, ring=2):
     line (an arch) instead of cutting its chord. Paths share no vertex
     but their ends; the `ring` rings of S vertices round a node are kept
     for the paths that end there; a segment that finds no way goes first
-    and all are routed again, `tries` times, then LayoutError."""
+    and all are routed again, `tries` times, then LayoutError. `drop`:
+    a segment that finds no way twice is left out instead (its path is
+    None) and the rest are routed again; segments in `drop` (a set) when
+    given are left out from the start."""
     from scipy.sparse.csgraph import dijkstra
     from scipy.spatial import cKDTree
     sp = _sp()
     A = _graph(P, T)
+    dropped = set(drop) if isinstance(drop, set) else set()
     n = len(P)
     h = float(np.median(A.data))
     tree = cKDTree(P)
@@ -1221,8 +1226,10 @@ def _corridor_paths(P, T, node, segs, tries=12, ring=2):
         W = sp.csr_matrix((As.data * (1.0 + dm * dm), (As.row, As.col)), shape=(len(vs), len(vs)))
         loc = {int(x): i for i, x in enumerate(vs)}
         sub.append((vs, W, loc[node[a]], loc[node[b]]))
-    order = sorted(range(len(segs)), key=lambda k: len(sub[k][0]))
-    for _ in range(tries):
+    order = sorted((k for k in range(len(segs)) if k not in dropped), key=lambda k: len(sub[k][0]))
+    fails = {}
+    budget = tries + (2 * len(segs) if drop is not False else 0)
+    for _ in range(budget):
         blocked = np.zeros(n, bool)
         blocked[ends] = True
         out, stuck = [None] * len(segs), None
@@ -1247,7 +1254,11 @@ def _corridor_paths(P, T, node, segs, tries=12, ring=2):
         if stuck is None:
             return out
         order.remove(stuck)
-        order.insert(0, stuck)
+        fails[stuck] = fails.get(stuck, 0) + 1
+        if drop is not False and fails[stuck] >= 2:
+            dropped.add(stuck)
+        else:
+            order.insert(0, stuck)
     raise LayoutError(f"two network segments cannot be laid apart on the surface (segment {stuck})")
 
 
@@ -1272,10 +1283,11 @@ def _cut_labels(P, T, plist):
     _, lab = connected_components(A, directed=False)
     hk = he[:, 0] * n + he[:, 1]
     srt = np.argsort(hk)
-    return lab, hk[srt], tri[srt]
+    border = np.bincount(lab[tri[iscut]], minlength=lab.max() + 1)
+    return lab, hk[srt], tri[srt], border
 
 
-def _chains(segs, regions, tangent, through=-0.8):
+def _chains(segs, regions, tangent, kink, through=-0.8, alive=None):
     """Segments joined into lines: two segments that follow each other
     along one side of a region are one line (the side of a region with a
     T-point on it is then one curve), and at a node where four segments
@@ -1296,12 +1308,14 @@ def _chains(segs, regions, tangent, through=-0.8):
     # the straightest first: where two regions ask one segment end to run on into two different
     # segments (a side that turns at a node another region's side runs straight through), the
     # straighter join is kept and the other region's side holds two lines
-    asks = sorted(((tangent(x) @ tangent(y), x, y) for reg in regions for side in reg
+    alive = set(range(len(segs))) if alive is None else alive
+    asks = sorted(((kink(x, y), x, y) for reg in regions for side in reg
                    for x, y in (((s1, 0 if r1 else 1), (s2, 1 if r2 else 0))
-                                for (s1, r1), (s2, r2) in zip(side[:-1], side[1:]))), key=lambda c: c[0])
+                                for (s1, r1), (s2, r2) in zip(side[:-1], side[1:]))
+                   if x[0] in alive and y[0] in alive), key=lambda c: c[0])
     turned = 0
     for c, x, y in asks:
-        if c > -np.cos(np.radians(CREASE)):
+        if c > CREASE:
             # a side that turns by more than a crease's angle at a T-point is no one G1 curve: the node is
             # a corner of that region in all but name, and the region is no four-sided patch
             turned += 1
@@ -1309,6 +1323,8 @@ def _chains(segs, regions, tangent, through=-0.8):
         join(x, y)
     at = {}
     for k, (a, b, _) in enumerate(segs):
+        if k not in alive:
+            continue
         at.setdefault(a, []).append((k, 0))
         at.setdefault(b, []).append((k, 1))
     for v, es in at.items():
@@ -1323,7 +1339,7 @@ def _chains(segs, regions, tangent, through=-0.8):
             mate[best[1]], mate[best[2]] = best[2], best[1]
             free = [e for e in free if e not in best[1:]]
     seen, chains = set(), []
-    for k0 in range(len(segs)):
+    for k0 in sorted(alive):
         if k0 in seen:
             continue
         # walk back to the line's start (or once round a loop)
@@ -1382,20 +1398,37 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
     nodes = np.array([E[nid == i][0] for i in range(nid.max() + 1)])
     segs = [(int(nid[2 * k]), int(nid[2 * k + 1]), p) for k, p in enumerate(lines_in)]
     dn, nn = cKDTree(P).query(nodes)
-    if len(set(nn.tolist())) != len(nodes):
-        raise LayoutError("two network nodes on one surface vertex")
+    # nodes closer than S's edges (on one S vertex): their segments cannot be laid, and go
+    shared = np.flatnonzero(np.bincount(nn)[nn] > 1)
+    gone = {k for k, (a, b, _) in enumerate(segs) if a in shared or b in shared}
     node = dict(enumerate(nn.tolist()))
-    plist = _corridor_paths(P, T, node, segs)
+    plist = _corridor_paths(P, T, node, segs, drop=gone)
+    alive = {k for k, p in enumerate(plist) if p is not None}
 
-    def tangent(e):
+    def tangent(e, c=CHORD):
+        """A segment's direction out of a node: its chord over c mm (or the whole segment); over a tenth of
+        a 3 mm segment the polyline's own zigzag read as 40-degree turns."""
         k, end = e
         p = lines_in[k] if end == 0 else lines_in[k][::-1]
         L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
-        j = min(int(np.searchsorted(L, 0.1 * L[-1])) + 1, len(p) - 1)
-        d = p[j] - p[0]
+        x = np.array([np.interp(min(c, L[-1]), L, p[:, i]) for i in range(3)])
+        d = x - p[0]
         return d / max(np.linalg.norm(d), 1e-300)
-    chains, clash, turned = _chains(segs, regions, tangent)
-    lab, hk, htri = _cut_labels(P, T, plist)
+
+    seglen = [float(np.linalg.norm(np.diff(p, axis=0), axis=1).sum()) for p in lines_in]
+
+    def kink(x, y):
+        """Degrees a side turns where segment end x runs on into y: the turn over CHORD mm chords less
+        half the turn over twice that (curvenet's measure), so a side that curves steadily through the
+        node (over a round) does not count, only a corner in it."""
+        def turn(c):
+            return 180.0 - np.degrees(np.arccos(np.clip(tangent(x, c) @ tangent(y, c), -1.0, 1.0)))
+        # both chords inside both segments (a chord cut short by a segment's end reads steady curvature as
+        # a kink: the bulged cube's top edge, cut in half, read 12 degrees)
+        c = min(CHORD, 0.5 * seglen[x[0]], 0.5 * seglen[y[0]])
+        return turn(c) - 0.5 * turn(2.0 * c)
+    chains, clash, turned = _chains(segs, regions, tangent, kink, alive=alive)
+    lab, hk, htri, border = _cut_labels(P, T, [p for p in plist if p is not None])
     NS = subd._limit_normals(H, P)
     surf = _Surface(P, T, NS)
 
@@ -1423,7 +1456,7 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
         for _ in range(SMOOTHING):
             Y[mov] += 0.5 * (0.5 * (Y[pv] + Y[nv_]) - Y[mov])
             Y[mov] = surf.project(Y[mov])[0]
-    smooth = [Y[p] for p in plist]
+    smooth = [None if p is None else Y[p] for p in plist]
     shift = np.linalg.norm(Y[mov] - P[mov], axis=1) if len(mov) else np.zeros(1)
     log(f"network: {len(segs)} segments, {len(chains)} lines, {len(regions)} regions, {turned} side joins turn "
         f"past {CREASE:g} deg, {clash} contradicted; paths straightened p50 {np.median(shift):.3f} max {shift.max():.3f} mm")
@@ -1452,7 +1485,7 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
                 C[end] = _curve_eval(fitted[lj][0], fitted[lj][1], np.array([float(i)]))[0]
     nfields = [_normal_field(C, br, surf, reach) for C, br in fitted]
     for k, p in enumerate(plist):
-        if len(p) < 3:
+        if p is None or len(p) < 3:
             continue
         li, i, fw = where[k]
         a = _arc(smooth[k])[1:-1]
@@ -1505,7 +1538,7 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
                 i = np.searchsorted(hk, qk)
                 ok = (i < len(hk)) & (hk[np.minimum(i, len(hk) - 1)] == qk)
                 labs = np.unique(lab[htri[i[ok]]])
-                if ok.all() and len(labs) == 1:
+                if ok.all() and len(labs) == 1 and border[labs[0]] == len(b_):
                     own = int(labs[0])
                     break
             if own is None or own in owners:
@@ -1527,7 +1560,7 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
             dropped += info["outside"]
             C, bu, bv, r = _fit_rect(UV, X, J, nu, nv, sides, tolerance, orient, stars_at, log=log,
                                      slack=info["slack"])
-        except (LayoutError, np.linalg.LinAlgError, ValueError, IndexError) as e:
+        except (LayoutError, np.linalg.LinAlgError, ValueError, IndexError, KeyError, TypeError) as e:
             skipped.append((ri, str(e)))
             log(f"network region {ri}: left out ({e})")
             continue
@@ -1542,7 +1575,7 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
     allr = np.concatenate(allr)
     labs = set(np.unique(lab).tolist())
     open_tris = int(np.isin(lab, list(labs - set(owners))).sum())
-    rep = dict(faces=len(surfaces), regions=len(regions), segments=len(segs), lines=len(chains), sideTurns=turned, sideClashes=clash,
+    rep = dict(faces=len(surfaces), regions=len(regions), segments=len(segs), lines=len(chains), segmentsLeftOut=len(segs) - len(alive), sideTurns=turned, sideClashes=clash,
                leftOut=skipped, openArea=float(open_tris) / len(T), poles=pole_count, folded=folds, outside=dropped,
                lineMiss=worst_line, toFine=dict(p99=float(np.percentile(allr, 99)), max=float(allr.max())),
                nodeOffset=dict(p50=float(np.median(dn)), max=float(dn.max())),

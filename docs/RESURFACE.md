@@ -559,6 +559,20 @@ Four corners chosen as the sharpest-turning junctions leave the other turns on t
 are five- to eight-sided in shape. A tensor face cannot follow a side that kinks; such regions need the
 turns as corners and the n-sided regions cut into four-sided ones (or one face trimmed by its lines).
 
+Second networks (curvenet, 2026-12-14 04:10Z: every kink past 10 degrees a corner, n-gons split into n quads
+from the centre; car 474 regions, truck 514, Porsche 677). Side joins are now judged by curvenet's own kink
+measure (turn over 10 mm chords less half the turn over 20 mm, both inside the segments). Most regions that
+still do not lay are at split centres where two spokes leave within 15 degrees of each other (car 74 nodes,
+truck 111, Porsche 122): there is no room for two paths of S's 0.8 mm edges between them, and those segments
+are left out with their regions. Laid faces fit (median face p99 to the source 0.07 mm past S's own miss)
+but every one of them fails the wiggle check, and some folded maps fly off:
+
+| network v2 | faces laid of regions | poles | wiggle | G1 fails | lay s |
+|---|---|---|---|---|---|
+| CarConcept body | 191 / 474 (35 % of S) | 87k | 191 / 191 | 24 / 222 edges | 160 |
+| Tripo truck body | 149 / 514 (22 % of S) | 95k | 149 / 149 | 15 / 148 edges | 228 |
+| Porsche Mission X skin | 146 / 677 (17 % of S) | 65k | 146 / 146 | 4 / 122 edges | 337 |
+
 ## Curves first: where a face has to end (2026-12-14, `curvenet.py`, `imagelines.py`)
 
 Why the six coarse-layout faces of the car fail the wiggle check (18-26 significant curvature extrema on an
