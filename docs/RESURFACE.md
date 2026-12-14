@@ -521,12 +521,20 @@ character as a spindle. The report said nothing about either. Four changes follo
   surface, such as a leg or a neck, does not move an RMS estimate (a generated pod: 5.94 mm estimated, 13.0 mm
   measured, p99 89.8 mm). The result that passes the gate is kept, or else the one closer to the source. When
   neither passes, the quad_cage cage is laid again with its edges cut where its result misses the skin
-  (`resurface._grown`). This repeats until a cage that keeps the mesh's handles passes, the cage reaches 2000
-  quads, the field asks no more quads, or two rounds running are no closer, and the log says which. A grown
-  cage that loses a handle is drawn again with the next seeds (up to 4). Each such cage carries as creases the found lines that its own span cannot carry smooth
-  (`edge_kind` at that span). Rounds are entered in `cage.routes` with `grown: true`. On
-  tests/test_cage_growth.py's box with a 60 mm leg, 64 quads lose the leg (p99 21.7 mm). Two rounds give 132
-  quads, p99 4.3 mm, with all 1714 mm of the lines taken as edges laid as creases.
+  (`resurface._grown`). A round first grows the cage in place: a ring of quads is inset in the faces that
+  miss, and the rest keep their faces (`resurface._inset_cage`, subdedit's edit). Only where no clean edit
+  comes out is it laid afresh to a finer edge field. A fresh lay that loses a handle is drawn again with
+  the next seeds (up to 4), and carries as creases the found lines its own span cannot carry smooth
+  (`edge_kind` at that span). Growth stops when a cage that keeps the mesh's handles passes, at 2000 quads,
+  when the field asks no more quads, or after two rounds running that are no closer, and the log says
+  which. Rounds are entered in `cage.routes` with `grown: true`.
+  - A pod-like box with a neck, two legs and four bosses, 3.6 mm lumps, on 4 cores: grown in place, 474 to
+    564 quads in one round, p99 20.4 mm for a 23.9 mm bound, 331 s, G1 breaks 6, kinks 3, wiggle faces 63.
+    Laid afresh it took two rounds to 579 quads, p99 16.0 mm, 682 s, with 25, 18 and 58. The fresh lays
+    keep 12 Class-A creases to the inset cage's 1. Lines laid as creases on the inset cage put G1 back to
+    25, so they are not laid there.
+  - tests/test_cage_growth.py's box with a 60 mm leg, laid afresh: 64 quads lose the leg (p99 21.7 mm). Two
+    rounds give 132 quads, p99 4.3 mm, with all 1714 mm of the lines taken as edges laid as creases.
 
 Measured with `resurface` from the CLI, the bench meshes byte-identical to `generate(name, level, seed=0)`, on 4
 cores shared with other runs. Before is a517d84, after is the four changes together:

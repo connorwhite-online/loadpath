@@ -77,6 +77,47 @@ def test_a_coarse_quad_cage_grows_until_it_carries_the_leg_and_creases_the_box()
             assert run(E, axis, s) > 0.8 * found, (axis, s, run(E, axis, s), found)
 
 
+def test_the_cage_grows_in_place_where_it_misses_and_keeps_its_other_faces():
+    """resurface's growth by inset (resurface._inset_cage): the box's cage that misses round the leg (82
+    quads; at 50 the misses' outline is not clean, and the round lays afresh) gets a ring of quads there,
+    no fresh lay, and passes; the faces away from the edit are the first cage's own."""
+    mesh = pod()
+    X = R.source_samples(mesh)[0]
+    sigma, lays = 0.9, []
+
+    def done(c, rep):
+        surf = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), 3), c.V)
+        return c, rep, {}, surf, R.shape_gate(surf, X, sigma, TOL)
+
+    def laid(route="quad_cage", why=None, size=None):
+        lays.append(size["faces"])
+        return done(sparsecage.sparse_cage(mesh, TOL, sigma=sigma, route=route, fallback=why, size=size), {})
+
+    data = subd._samples(mesh, 100_000)
+
+    def inset(prev, H, d1, d2, Xc, aim):
+        got = R._inset_cage(prev[0], H, d1, d2, Xc, aim, mesh, data, TOL)
+        return None if got is None else done(got[0], dict(prev[1], inset=got[1]))
+
+    first = laid(size=subdsize.for_field(mesh, np.full(len(mesh.vertices), np.sqrt(mesh.area / 88))))
+    assert not first[4]["pass"]
+    got = list(R._grown(first, laid, lambda s, g: R.shape_gate(s, X, g["sigma"], g["tolerance"]), mesh, "test",
+                        None, inset=inset))
+    assert len(lays) == 1, lays                                  # no fresh lay after the first
+    c0, c = first[0], got[-1][0]
+    assert got[-1][4]["pass"] and surf_low(got[-1][3]), got[-1][4]
+    assert c.n - len(c.E) + len(c.Q) == 2                         # still a sphere
+    # the faces away from the misses are the first cage's own: same corners, same order
+    assert len(c.Q) > len(c0.Q)
+    same = np.isin(c0.Q @ [1, 1 << 16, 1 << 32, 1 << 48], c.Q @ [1, 1 << 16, 1 << 32, 1 << 48])
+    assert same.mean() > 0.6, same.mean()
+
+
+def surf_low(surf):
+    """The surface reaches the leg's foot."""
+    return surf.vertices[:, 2].min() < -LEG["h"] + 5.0
+
+
 def test_a_grown_cage_that_loses_a_handle_is_drawn_again_and_its_pass_does_not_end_the_growth():
     """The layout and gates stubbed over a sphere: the first draw of round one passes the gate but loses a
     handle, so it is drawn again with the next seed; round two's cage passes whole and ends it, and the

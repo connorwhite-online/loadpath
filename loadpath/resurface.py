@@ -448,7 +448,7 @@ def _quad_route_due(crep, gate, tol):
                 and float(crep.get("formError") or 0.0) > float(tol) and not gate["pass"])
 
 
-def _grown(first, laid, skin_gate, mesh, why, progress, cap=None):
+def _grown(first, laid, skin_gate, mesh, why, progress, cap=None, inset=None):
     """The quad_cage route's cage laid again, finer where its result misses the skin (`mesh`) by more than
     the shape gate's bound: each cage laid, as (cage, report, fit report, surface, gate). It stops, and says
     which (`progress`), when a cage that keeps the mesh's handles passes the gate, the cage reaches `cap`
@@ -461,7 +461,14 @@ def _grown(first, laid, skin_gate, mesh, why, progress, cap=None):
     limit points off the skin) the edge is cut by subdsize.finer_where_missed, aimed at nine tenths of the
     gate's bound, at most halved a round. The rate is the one subd.surface_mesh uses for a feature
     narrower than a face, 2, until two rounds measure it (clipped to 2-4). The cage's quad count then
-    follows the field. A cage that loses one of the mesh's handles (sparsecage._layout_rank) is drawn
+    follows the field. With `inset` (resurface's: `_inset_cage`, then fitted and gated as `laid` does) a
+    round first grows the cage in place, a ring of quads inset where it misses, and lays it afresh only
+    where no clean edit comes out: everything that does not miss keeps its faces, so the mesh's handles
+    are kept and flat walls are not laid finer (a pod-like box with a neck, legs and bosses, 3.6 mm
+    lumps, on 4 cores: 474 -> 564 quads in one round, p99 20.4 mm for a 23.9 mm bound, 331 s in all,
+    G1 breaks 6, kinks 3, wiggle faces 63; laid afresh, 474 -> 479 -> 579 quads, p99 16.0 mm, 682 s,
+    25, 18 and 58, but 12 Class-A creases to the inset cage's 1: the found lines laid as creases on the
+    inset cage, as the fresh lay lays them, put G1 back to 25 and kinks to 21, so they are not). A cage that loses one of the mesh's handles (sparsecage._layout_rank) is drawn
     again at that size with the next seeds, up to sparsecage.DRAWS draws as the route's own growing step
     lays; it is not a result, so it neither passes nor counts toward the stall, and where every draw
     loses one the growth goes on from the closest. The search that laid `first` stops on its RMS estimate
@@ -499,6 +506,15 @@ def _grown(first, laid, skin_gate, mesh, why, progress, cap=None):
         H = subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), subd.LEVEL)
         _, (d1, d2, Xc) = subd.deviation(H, c.V, mesh)
         bound = float(g["limit"]) * float(g["noise"])
+        if inset is not None and whole(prev):
+            got = inset(prev, H, d1, d2, Xc, 0.9 * bound)
+            if got is not None:
+                if progress:
+                    progress(f"grew the quad_cage cage in place where it misses the skin by over {0.9 * bound:.2f} mm: "
+                             f"{len(c.Q)} -> {len(got[0].Q)} quads")
+                yield got
+                prev = got
+                continue
         h = (np.full(len(mesh.vertices), np.sqrt(area / len(c.Q))) if size is None
              else size["h"] * np.sqrt(size["faces"] / len(c.Q)))
         h = subdsize.finer_where_missed(mesh, h, np.concatenate([Xc, H.M @ c.V]), np.concatenate([d2, d1]),
@@ -531,6 +547,35 @@ def _grown(first, laid, skin_gate, mesh, why, progress, cap=None):
             if progress:
                 progress(f"every draw at ~{size['faces']} quads lost a handle; grown on from the closest "
                          f"({len(prev[0].Q)} quads)")
+
+
+def _inset_cage(c, H, d1, d2, X, aim, mesh, data, tol):
+    """The fitted cage `c` grown in place where its limit surface misses `mesh` by more than `aim` (`H`: its
+    hierarchy, d1, d2, X: subd.deviation's), as the printed-part path repairs a fitted cage (subdedit): a
+    ring of quads inset in those faces, the control points within subdedit.RINGS faces of it fitted again
+    (`data`: mesh samples) and every other face, control point and star point kept, so the mesh's handles
+    are kept too. Returns (cage, faces inset), or None where no clean outline comes out, a vertex is left
+    on two faces, or the edit folds the surface."""
+    from . import subd, subdedit
+
+    faces, _ = subdedit.coarse_faces(H, c.V, d1, d2, X, np.zeros(len(d1), bool), aim)
+    if not len(faces):
+        return None
+    got = subdedit.inset(c.V, c.Q, faces)
+    if got is None:
+        return None
+    V, Q, touched = got
+    c2 = subd.Cage(V, Q, sharp=subd.carry(c.V, c.sharp, V))
+    if (np.bincount(c2.Q.ravel(), minlength=c2.n) < 3).any():
+        return None
+    H2 = subd.Hierarchy(c2, H.level)
+    try:
+        subdedit.refit(c2, H2, mesh, touched, data, settle=float(tol) / 50)
+    except (ValueError, RuntimeError):
+        return None
+    if subdedit._new_folds(H2, c2.V, H, c.V):
+        return None
+    return c2, int(len(faces))
 
 
 def _closer(new, old):
@@ -899,6 +944,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                                    route=route, fallback=why, size=size)
         rep = dict(getattr(c, "report", {}) or {})
         stage("cage", t)
+        return finish(c, rep)
+
+    def finish(c, rep):
+        """`c` fair-fitted, its limit surface and the shape gate on it: laid's tuple."""
         t = time.time()
         c, _, fr = fairfit.fair_fit(c, mesh, sigma, symmetry=syms or None, lines=all_lines or None, families=fam)
         # read fine enough that the facets are not the error measured (a 32-quad cage at the fit's level is
@@ -927,10 +976,21 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             skin["X"] = source_samples(mesh)[0]
         return shape_gate(surf, skin["X"], g["sigma"], g["tolerance"])
 
+    def inset(prev, H, d1, d2, X, aim):
+        """`prev`'s cage grown in place (`_inset_cage`) and finished; None where no clean edit comes out."""
+        t = time.time()
+        if "data" not in skin:
+            skin["data"] = subd._samples(mesh, 300_000)
+        got = _inset_cage(prev[0], H, d1, d2, X, aim, mesh, skin["data"], tol)
+        stage("cage", t)
+        if got is None:
+            return None
+        return finish(got[0], dict(prev[1], sized=None, seed=None, inset=got[1]))
+
     def grow(base, best, routes, why):
         """`best` (laid's tuple) or the closer of the quad_cage cages `_grown` lays from `base`, each entered in
         `routes`."""
-        for g_ in _grown(base, laid, skin_gate, mesh, why, progress):
+        for g_ in _grown(base, laid, skin_gate, mesh, why, progress, inset=inset):
             keep = g_[1].get("handles") is not False and _closer(g_[4], best[4])
             routes.append(dict(_route_entry(g_[1], g_[4], len(g_[0].Q)), grown=True, kept=keep))
             if keep:
