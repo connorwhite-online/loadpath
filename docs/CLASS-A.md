@@ -1037,6 +1037,19 @@ Across the full selection centre RMS fell from 0.4441 to 0.4426 mm and
 normal RMS rose from 1.602° to 1.606°. The maximum normal error and
 triangle bound were unchanged. All 163 open faces passed A+ separately.
 
+The two comb directions share the surface normal at regular samples.
+At a collapsed pole, only the meridian uses its limiting normal.
+Computing each XYZ dot product in component order preserves the
+rounding of the original row sum. During fairing, check each trial
+directly on its polynomial control net before building the trimmed face.
+
+Compared with `87ad4c7`, time for grid-143 curvature metrics on all 163
+reopened faces fell from 4.21 to 3.26 CPU seconds (four alternating warm
+runs per version, median, single-threaded BLAS, sizes precomputed). Every
+metric matched. Both searches kept the same 61 improvements on 91
+eligible cuts. The STEP data sections and all three fitted zebra views
+were identical.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

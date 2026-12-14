@@ -676,6 +676,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     single = n == surface.udeg + 1
     extended = limit if single else n + (n - surface.udeg)
     uv, points = surface.sample_uv, panel.vertices
+    centres = uv[panel.faces].mean(axis=1) if max_normal_deg is not None else None
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
@@ -693,11 +694,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             poles = start.poles + fraction * (target.poles - start.poles)
             trial = surfacing.Surface(poles, 5, 5)
             trial.sample_uv = uv
-            support = trial.face()
-            d = np.linalg.norm(classa._face_eval(support).derivs(uv, order=0)[0, 0] - points, axis=1)
+            # Check the polynomial net directly. Only the surviving step
+            # needs an OCCT face for trimming and curvature checks.
+            ev = classa._BSplineFace.from_surface(trial)
+            d = np.linalg.norm(ev.derivs(uv, order=0)[0, 0] - points, axis=1)
             error = float(np.sqrt(np.mean(d*d)))
             if (error <= rms and d.max() <= peak and
-                    (max_normal_deg is None or _centre_angles(panel, trial, support).max() <= max_normal_deg)):
+                    (centres is None or _normal_error(panel, uv, ev.derivs(centres, order=1)).max() <= max_normal_deg)):
                 break
             fraction *= .5
         else:

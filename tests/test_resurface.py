@@ -863,6 +863,15 @@ def test_fairing_across_a_long_sheet_survives_step_readback():
     _, trial, after = paneltrim._fair_region(*original, 3., .0001)
     assert trial.fit["poles"] == [6, 10]
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    # Trial steps use the pole net directly, before OCCT constructs the trim.
+    uv = trial.sample_uv
+    ev = classa._BSplineFace.from_surface(trial)
+    support = trial.face()
+    np.testing.assert_array_equal(ev.derivs(uv, order=0)[0, 0],
+                                  classa._face_eval(support).derivs(uv, order=0)[0, 0])
+    centres = ev.derivs(uv[sheet.faces].mean(axis=1), order=1)
+    np.testing.assert_array_equal(paneltrim._normal_error(sheet, uv, centres),
+                                  paneltrim._centre_angles(sheet, trial, support))
     with TemporaryDirectory() as folder:
         saved = step.write_step(after, str(Path(folder) / "crown.step"), pcurves=True,
                                 decimals=None, verify=True, keep_readback=True)

@@ -118,7 +118,8 @@ A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
 Candidate panel grid masks are checked against pointwise classification
-on notched and perforated sheets.
+on notched and perforated sheets. Shared comb normals are checked against
+directional frames on a rational patch and at collapsed sphere poles.
 """
 from __future__ import annotations
 
@@ -382,7 +383,11 @@ def _T3(D, w):
 
 
 def _dot(a, b):
-    return (a * b).sum(1)
+    # Sum XYZ in order. A general contraction can round differently at
+    # a grading threshold, and reducing thousands of short rows is costly.
+    ax, ay, az = a.T
+    bx, by, bz = b.T
+    return ax * bx + ay * by + az * bz
 
 
 def _unit(a):
@@ -902,7 +907,13 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
 
 # ---- faces: the comb of every iso-curve -------------------------------------
 
-def _comb_frame(D, tag, grid, width, *, derivative=True):
+def _comb_normal(area):
+    length = np.sqrt(_dot(area, area))[:, None]
+    length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
+    return area / length, length
+
+
+def _comb_frame(D, tag, grid, width, shared, *, derivative=True):
     """Unit normal and its derivative along a. b spans the other direction.
 
     Where a whole boundary collapses to a pole, Sb vanishes. On a
@@ -921,18 +932,19 @@ def _comb_frame(D, tag, grid, width, *, derivative=True):
         Sa, Sb, Saa = D[0, 1], D[1, 0], D[0, 2]
         ends, sign = (slice(0, None, grid), slice(grid - 1, None, grid)), -1
     Sab = D[1, 1]
-    N = sign * np.cross(Sa, Sb)
+    n, length = shared
     if derivative:
         dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
     for side, idx in zip((1, -1), ends):
         if np.max(_dot(Sb[idx], Sb[idx])) * width ** 2 <= Precision.Confusion_s() ** 2:
-            N[idx] = side * sign * np.cross(Sa[idx], Sab[idx])
+            # The limiting normal belongs only to this meridian. The
+            # collapsed parallel still needs the unmodified grid.
+            if n is shared[0]:
+                n, length = n.copy(), length.copy()
+            n[idx], length[idx] = _comb_normal(side * sign * np.cross(Sa[idx], Sab[idx]))
             if derivative:
                 Saab = D[2, 1] if tag == "u" else D[1, 2]
                 dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
-    length = np.linalg.norm(N, axis=1, keepdims=True)
-    length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
-    n = N / length
     if not derivative:
         return n, None
     return n, (dN - n * _dot(n, dN)[:, None]) / length
@@ -1032,6 +1044,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
         else:
             D = e.derivs(uv)
+        shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -1039,7 +1052,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            n, dn = _comb_frame(D, tag, g, width, derivative=not checks_only)
+            n, dn = _comb_frame(D, tag, g, width, shared, derivative=not checks_only)
             Ea = _dot(Sa, Sa)
             sp = np.sqrt(Ea)
             # U and V can have arbitrary, independent parameter units.

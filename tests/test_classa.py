@@ -420,6 +420,25 @@ def test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle():
     assert fm[0]["cvEnergy"] < 1e-12                     # a circle's comb is flat
 
 
+def test_shared_comb_normals_match_each_direction_on_a_rational_patch():
+    panel = _graph(lambda x, y: x*x*y - y**3, -1, 2, -2, 1)
+    panel.geom.SetWeight(2, 3, .75)
+    t = np.linspace(0, 1, 17)
+    D = C._face_eval(panel.face()).grid_derivs(t, t)
+    shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+    for tag, a, b, aa, sign in (("u", (1, 0), (0, 1), (2, 0), 1),
+                                ("v", (0, 1), (1, 0), (0, 2), -1)):
+        # Build each oriented frame independently using row reductions.
+        area = sign * np.cross(D[a], D[b])
+        length = np.linalg.norm(area, axis=1, keepdims=True)
+        n = area / length
+        change = sign * (np.cross(D[aa], D[b]) + np.cross(D[a], D[1, 1]))
+        dn = (change - n * (n * change).sum(axis=1, keepdims=True)) / length
+        actual, derivative = C._comb_frame(D, tag, len(t), 1., shared)
+        np.testing.assert_array_equal(actual, n)
+        np.testing.assert_array_equal(derivative, dn)
+
+
 def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
     """Tensor product of two exact rational arcs. The meridians keep
     curvature 1/R and zero curvature derivative right up to the pole."""
@@ -443,6 +462,14 @@ def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
         face = surface.face()
         check, = C._comb_metrics(face, 16, [face])
         assert check == {k: m[k] for k in check}
+        # A meridian limit cannot replace the parallel's zero normal.
+        t = np.linspace(0, 1, 16)
+        D = C._face_eval(face).grid_derivs(t, t, order=2)
+        shared = C._comb_normal(np.cross(D[1, 0], D[0, 1]))
+        original = tuple(x.copy() for x in shared)
+        C._comb_frame(D, meridian, len(t), 1., shared, derivative=False)
+        for actual, expected in zip(shared, original):
+            np.testing.assert_array_equal(actual, expected)
 
 
 def test_partial_derivatives_for_deviations_and_reflections():
@@ -993,6 +1020,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
+         test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
