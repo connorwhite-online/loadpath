@@ -74,8 +74,15 @@ truth (broken calibration coupons, published break tests) joins the same table a
 |---|---|---|---|---|---|
 | synthetic-mouse | 26 | 0.128 (0.376) | 0.40 | 38 | no, 1 wiggle |
 | so101-under-arm | 151 | 0.593 (0.423) | 2.33 | 236 | no, 46 wiggle |
+| flipper-one | 527 | 1.502 (0.925) | 4.97 | 738 | no, 202 wiggle |
 
 The first real part fails the gate: on the SO-ARM101 under arm, which has holes and a lugged profile, the
 surfacing ends farther from the STEP than the lumpy mesh it was given (0.59 against 0.42 mm RMS, p99 2.3 mm).
-The mouse, a smooth freeform skin, improves threefold. This is the gap the suite exists to show. Other full-tier
+The mouse, a smooth freeform skin, improves threefold. This is the gap the suite exists to show. The Flipper One
+(tracked failure, main 2026-12-14) fails it worse: 1.50 against 0.93 mm RMS, 34 kink and 26 G1 edges, 8.8 min. Its
+skin is 85% planes by area but fragmented (453 STEP faces hold 90% of it, a median face smaller than one lump
+wavelength), so a smooth cage melts real edges. Snapping the degraded skin onto each true STEP plane (the faces
+known from the key, an upper bound on any segmentation) would take it from 0.50 to 0.34 mm RMS and p99 1.30 to
+1.09 mm; planes found from the mesh alone (normal turn at the melt scale, plane region growing) reach 0.48, because
+regions grown at the lump amplitude follow the lumps and regions grown across them leak. Other full-tier
 cases have no baseline yet (`baseline.json` holds what has been run).

@@ -130,5 +130,71 @@
    "warp": 0.50269159489698,
    "jitter": 0.0301614956938188
   }
+ },
+ {
+  "case": "flipper-one",
+  "kind": "surfacing",
+  "seconds": 526.9,
+  "pass": false,
+  "checks": [
+   {
+    "check": "valid",
+    "value": true,
+    "op": "==",
+    "limit": true,
+    "pass": true
+   },
+   {
+    "check": "closerThanInput",
+    "value": 1.5022,
+    "op": "<=",
+    "limit": 0.9253,
+    "pass": false
+   },
+   {
+    "check": "classA",
+    "value": false,
+    "op": "==",
+    "limit": true,
+    "pass": false,
+    "target": true
+   },
+   {
+    "check": "seconds",
+    "value": 526.9,
+    "op": "<=",
+    "limit": 60.0,
+    "pass": false,
+    "target": true
+   }
+  ],
+  "metrics": {
+   "toTruthRms": 1.5022,
+   "toTruthP99": 4.9726,
+   "inputToTruthRms": 0.9253,
+   "inputToTruthP99": 3.2624,
+   "toInputRms": 1.4098,
+   "toInputP99": 4.7653,
+   "faces": 738,
+   "wiggleFaces": 202,
+   "failFaces": {
+    "G0": 0,
+    "G1": 26,
+    "kink": 34,
+    "wiggle": 202,
+    "shape": 1
+   },
+   "quads": 1702,
+   "improvement": 0.62
+  },
+  "noise": {
+   "level": "typical",
+   "seed": 0,
+   "lumps": 0.4765619292209835,
+   "wavelength": 14.296857876629506,
+   "melt": 0.953123858441967,
+   "warp": 0.5957024115262294,
+   "jitter": 0.03574214469157376
+  }
  }
 ]
