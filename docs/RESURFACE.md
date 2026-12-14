@@ -748,6 +748,32 @@ Not there:
 - Where channels meet, crumbs smaller than the widest crossing go to the nearest panel; three panels meeting at a point
   can leave a seam a few edges long between two that were not designed to touch (hood | front door, above).
 
+## Coarse layout on the fine surface: `--layout` (2026-12-13)
+
+Where the quad route's dense cage is kept over the box cage, `resurface` lays the box cage's rectangles
+(8 star points) on the dense cage's limit surface S (`subdlayout.lay_on`, wired as `_layout_brep`;
+`--no-layout` turns it off). Each rectangle is one B-spline fitted to the SOURCE mesh's own points, carried
+into the rectangle's parameters through S's closest triangle, with knots halved where it misses most until
+it reads the points as well as S does (p99): the fewest poles that keep S's accuracy. It is kept when the
+faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
+runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
+(`classa.check(form=MeshForm(...))`).
+
+| model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
+|---|---|---|---|---|---|---|
+| CarConcept body | 6, valid | 29k | 0.525 (1.328) | pass | wiggle 6/6, 12 creases, G1 0 | 192 |
+| Tripo truck body | 6, valid | 82k | 1.159 (2.934) | fail | wiggle 6/6, 12 creases, G1 0 | 335 |
+| Porsche Mission X skin | 588 (fell back: the box layout's paths cannot be laid apart) | | 1.155 | fail | wiggle 135 | 303 |
+
+Poles against accuracy on the car (6 faces, same cages; input p99 / shape gate p99, mm): fitted to S, 57k
+poles 0.99 / 1.39 (138k with every sample held to the tolerance); fitted to the source, uniform 4.3k
+1.66 / 2.12, 11.7k 0.83 / 0.95, the rule above 27k 0.49 / 0.57, refined on 128k 0.28 / 0.25.
+
+What does not help (car): splitting each rectangle at its own layout lines (`piece=`: 28 faces, same poles);
+a 10-100x stronger smoothing term; holding crease lines on iso-lines of the map (`align=`: 2 of the car's 40
+found lines run along a face; the rest, the wheel-arch loops among them, cross it). On the side faces 50-74%
+of the squared miss lies within 6 mm of a found crease line (the arches); on the others 2-6%.
+
 ## Exit codes of `loadpath resurface`
 
 0: a valid closed solid that kept the source's shape. 1: the solid is not valid or has free edges. 2: no result
@@ -831,3 +857,144 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
   against an axis, so the test cannot tell a 10% worse symmetry from a true one.
 - The bench's lump sizes are assumed, not measured on real generated meshes (none with a free licence and a
   known truth was at hand).
+
+## Independent generations and a small learned prior
+
+```sh
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.averaging
+OPENBLAS_NUM_THREADS=1 python -m loadpath.benchmarks.tiny_prior --out tiny
+```
+
+The averaging test uses `generated.degrade` with typical noise at 1 mm
+pitch. It registers rigidly with point-to-plane ICP, then averages depths
+on matched rays through visible interior windows. Every member serves
+as the anchor in turn. Each group contains five seeds, with three
+disjoint groups per form. Mean ripple-band RMS in mm decreased in
+all nine groups. The three columns average the subsets of each size.
+
+| Form | One mesh | Three | Five |
+|---|---:|---:|---:|
+| Mouse | 0.269 | 0.159 | 0.125 |
+| Bottle | 0.363 | 0.211 | 0.164 |
+| Remote | 0.322 | 0.186 | 0.144 |
+
+Runtime was 56 seconds including generation. Shared errors, changed
+proportions or inconsistent features can survive averaging. The next
+check needs 3–5 independent Tripo exports of one design at common scale
+using the same views and settings. These numbers do not measure Tripo.
+
+The local prior is ridge regression from 11 × 11 detrended mesh heights
+to 4 × 4 bicubic control nets on known 16 mm windows. It preserves affine
+trends. Seeds 0–5 gave 444 overlapping training patches from 18 meshes.
+Seeds 6–8 gave 222 test patches. Measure RMS height error in mm against
+clean surfaces between stations. The last column excludes the entire
+test form from training.
+
+| Form | Least squares | Quadratic | Learned | Form excluded |
+|---|---:|---:|---:|---:|
+| Mouse | 0.343 | 0.274 | 0.258 | 0.268 |
+| Bottle | 0.308 | 0.250 | 0.233 | 0.489 |
+| Remote | 0.300 | 0.236 | 0.210 | 0.214 |
+
+The unseen bottle error argues against scaling this model yet. The 1,936
+coefficients took 4.7 ms to fit after 7.55 seconds of synthetic preparation.
+A possible pilot with 100 distinct forms, six noise draws and 25 windows
+each gives 15,000 pairs. Float64 inputs and height labels take 16.4 MB.
+At this synthetic rate allow about three CPU minutes, plus CAD intake,
+surface selection and meshing. No GPU or paid data is needed for that
+linear baseline. Split by parent design before extracting patches.
+
+Only synthetic data was used. Two free STEP sources for a later review:
+
+* [KiCad 3D packages](https://gitlab.com/kicad/libraries/kicad-packages3D/-/tree/master/Button_Switch_SMD.3dshapes)
+  contain switches and other components. Keep file credits and
+  [CC BY-SA 4.0](https://gitlab.com/kicad/libraries/kicad-packages3D/-/blob/master/LICENSE.md)
+  terms. The electronic-design exception should not be assumed to cover training.
+* [Voron 2.4](https://github.com/VoronDesign/Voron-2/tree/7b32e405f0719881cca782500c822e01e3b16bf2/CAD)
+  includes an assembly STEP archive and the repository includes build-plate
+  STEP files. Track the [GPLv3 license](https://github.com/VoronDesign/Voron-2/blob/7b32e405f0719881cca782500c822e01e3b16bf2/LICENSE)
+  and separate third-party parts. These are mostly mechanical geometry.
+
+Keep sources separate, record provenance and review each model's terms
+before training or distributing derivatives. Neither collection alone
+supplies diverse consumer skins. [ABC](https://deep-geometry.github.io/abc-dataset/#license)
+leaves model copyright with individual creators, so exclude unverified files.
+
+## Whole-object experiments
+
+These checks extend the visible-window studies to closed meshes. The two
+sets of numbers measure different regions and should be compared separately.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LOADPATH_THREADS=1
+for seed in 0 5 10
+do
+    python -m loadpath.benchmarks.multisample --seed "$seed"
+done
+python -m loadpath.benchmarks.netprior
+```
+
+### Register and average
+
+Each group contains five independent typical degradations of one clean
+mesh at 1 mm pitch. Introduce rigid pose changes, register to the first
+mesh with point-to-plane ICP and average signed distances before extracting
+the zero set. The single control uses the same grid and extraction. Use
+clean truth only for scoring. Pool squared errors equally across three
+seed groups each for mouse, bottle and remote (45 meshes).
+
+| RMS in mm | Raw | Taubin | Single | Mean of 3 | Mean of 5 |
+|---|---:|---:|---:|---:|---:|
+| Ripple band | 0.285 | 0.286 | 0.282 | 0.173 | 0.140 |
+| Two-way surface distance | 0.391 | 0.390 | 0.385 | 0.240 | 0.201 |
+
+Five-run ripple reduction ranged from 45% to 54% relative to single.
+The method assumes comparable poses and closed oriented meshes. Check
+design drift and shared bias on real generations before relying on it.
+
+### Predict a sparse control cage
+
+A CPU ridge model corrects an initial projection from 1,538 radial mesh
+samples to 98 control points on 96 quads. Targets are fitted clean cages.
+This assumes consistent axes and one radial sheet. Use typical and rough
+noise on all three designs. Train on seeds 0–3 (24 meshes), evaluate on
+4–5 (12 meshes) and repeat excluding each test design entirely.
+
+| Mean two-way RMS against clean mesh | mm | Folded cases |
+|---|---:|---:|
+| Direct projection | 0.627 | 0 |
+| Iterative fitting | 0.490 | 0 |
+| Predicted, familiar shape | 0.514 | 0 |
+| Predicted, excluded shape | 1.549 | 1 |
+
+Preparation took 8.31 s, ridge fitting 0.52 ms and median mesh-to-cage
+prediction 66 ms. The model used 112,896 bytes plus the shared projection.
+Stop here. A folded cage on an unseen design makes scaling premature.
+
+If revisited, a feasibility study with 200 independent designs × four
+degradations would take about five CPU minutes at this preparation rate
+plus STEP intake, selection, meshing and label generation. Reserve 20%
+by design family. Float32 inputs and targets take 1.9 MB for 800 pairs.
+At 10,000 designs × four the same arithmetic gives 3.85 CPU hours and
+94 MB. The dense float64 dual Gram matrix would take 12.8 GB, so switch
+to streamed 294 × 294 normal equations. These estimates cover a linear
+baseline only. No GPU, external training data or purchases were used.
+
+### STEP sources for screening
+
+The following deposits declare [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+in their published metadata. Keep author credits, DOI, licence and changes
+with each example. Verify archive-level exceptions before ingest. No files
+from these collections entered the experiment.
+
+| Deposit | Scope |
+|---|---|
+| [MFCAD++](https://doi.org/10.17034/d1fec5a0-8c10-4630-b02e-b92dc81df823), Colligan et al. | 59,665 synthetic machining parts with labelled faces |
+| [CADSynth](https://doi.org/10.57760/sciencedb.17011), Zhang et al. | 100,000 synthetic labelled solids |
+| [A Synthetic CAD Models Dataset for Deep Learning](https://doi.org/10.57760/sciencedb.13446), Zhang et al. | One million STEP models with modelling history. Check overlap with CADSynth. |
+| [Aerospace sheet metal](https://doi.org/10.5281/zenodo.6970030), Ghaffarishahri et al. | 26 models for testing bends and ruled patches |
+
+These are stronger sources of analytic patches than sculpted consumer
+skins. Screen for usable topology, smooth spans and duplicate families
+before assigning a training budget. Exclude [Fusion 360 Gallery](https://github.com/AutodeskAILab/Fusion360GalleryDataset/blob/master/LICENSE.md)
+from commercial use under its research-only terms.

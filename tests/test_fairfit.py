@@ -8,6 +8,29 @@ from loadpath import subd
 from loadpath.benchmarks import generated as g
 
 
+def test_cage_highlight_gradient_and_skew_frame():
+    import trimesh
+
+    cage, _ = box_cage(trimesh.creation.icosphere(radius=10), (2, 2, 2))
+    H = subd.Hierarchy(cage, 1)
+    X = ff._Exact(H)
+    # z = x² + xy + 2y² in the skew parameters x=2u+v, y=3v.
+    D = np.zeros((1, 9, 3))
+    D[0, :2, :2] = [[2, 0], [1, 3]]
+    D[0, 2:5, 2] = [8, 10, 44]
+    jets, area = X.tensor(D, graph=True)
+    np.testing.assert_allclose(jets, [[0, 0, 2, 1, 4, 0, 0, 0, 0]])
+    np.testing.assert_allclose(area, [6])
+    rng = np.random.default_rng(42)
+    P = cage.V + .05 * rng.standard_normal(cage.V.shape)
+    step = rng.standard_normal(P.shape)
+    r, J = X.linearise(P, "highlight")
+    h = 1e-6
+    diff = (X.energy(P+h*step, "highlight") - X.energy(P-h*step, "highlight")) / (2*h)
+    np.testing.assert_allclose(2*r @ (J @ ff._v(step)), diff, rtol=1e-5)
+    assert np.isfinite(r).all() and np.linalg.norm(r) > 0
+
+
 def box_cage(mesh, k):
     """A box of k[0] x k[1] x k[2] quads round the mesh, its points dropped
     onto it: a cage that is mirror-symmetric in its layout about the
@@ -428,6 +451,67 @@ def test_crease_bounded_panels_retain_their_interior_spans():
     assert np.isfinite(report["curvatureVariation"]["after"]["variation"])
 
 
+def test_zebra_rates_match_reflected_light_differences_and_a_cylinder():
+    from loadpath import classa, highlightfit
+
+    # Differentiate an actual mirror reflection on a cubic graph. This
+    # checks the mixed terms as well as both rates and their signs.
+    jets = np.array([[.1, -.2, .3, -.15, .2, .05, .07, -.03, .08]])
+    p, q, a, b, c, d, e, f, g = jets[0]
+    angle = .37
+    light = np.array([np.cos(angle), np.sin(angle), 0.])
+
+    def phase(x, y):
+        sx = p + a*x + b*y + d*x*x/2 + e*x*y + f*y*y/2
+        sy = q + b*x + c*y + e*x*x/2 + f*x*y + g*y*y/2
+        n = np.array([-sx, -sy, 1.])
+        ray = 2*n / (n @ n) - [0., 0., 1.]
+        return np.arctan2(ray @ light, ray[2])
+
+    h = 1e-4
+    axes = h*np.eye(2)
+
+    def gradient(x):
+        return np.array([(phase(*(x+t))-phase(*(x-t)))/(2*h) for t in axes])
+
+    gradient0 = gradient(np.zeros(2))
+    Hessian = np.array([(gradient(t)-gradient(-t))/(2*h) for t in axes])
+    pitch = classa.STRIPE_PITCH
+    expected = np.stack([Hessian @ [-gradient0[1], gradient0[0]], -Hessian @ gradient0])
+    actual = highlightfit.zebra_field(jets, 1., [angle])[0, 0]
+    np.testing.assert_allclose(actual, expected/(gradient0 @ gradient0 + pitch**2), atol=1e-7)
+
+    # z = k x²/2: phase = -2 atan(kx), all stripes parallel to y.
+    k, slope = .2, .3
+    field = highlightfit.zebra_field([[slope, 0, k, 0, 0, 0, 0, 0, 0]], 1., [0.])[0, 0]
+    gx = -2*k/(1+slope**2)
+    np.testing.assert_allclose(field, [[0, 0], [-gx**3*slope/(gx**2 + pitch**2), 0]])
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        highlightfit.zebra_field([[0, 1, 0, 0, 0, 0, 0, 0, 0]], 1., [0.])
+
+
+def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
+    from loadpath import highlightfit
+
+    x, y = np.meshgrid(np.linspace(-30., 30., 19), np.linspace(-20., 20., 13))
+    z = x*x/300 + y*y/500 + .2*np.cos(x/5 + y/10)
+    points = np.column_stack([x.ravel(), y.ravel(), z.ravel()])
+    ids = np.arange(x.size).reshape(x.shape)
+    i = ids[:-1, :-1].ravel()
+    j = i + x.shape[1]
+    faces = np.vstack([np.column_stack([i, i+1, j]), np.column_stack([i+1, j+1, j])])
+    for rounds in (0, -1, 1.5, True):
+        with np.testing.assert_raises_regex(ValueError, "rounds"):
+            highlightfit.fit_panel(points, faces, rounds=rounds)
+    for mode in ("variation", "highlight"):
+        surface = highlightfit.fit_panel(points, faces, .08, poles=(8, 7), energy=mode)
+        trail = surface.fit["trail"]
+        assert len(trail) >= 2 and (np.diff(trail) < 0).all()
+        assert .07999 < surface.fit["rmsDeviation"] <= .08
+        error = surface(*surface.sample_uv.T, grid=False) - points
+        np.testing.assert_allclose(np.sqrt(np.mean(np.sum(error**2, axis=1))), surface.fit["rmsDeviation"])
+
+
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     """Where the exact curvature-variation energy has Gauss points, measured (2026-12-13, mouse / bottle /
     remote cages from resurface: 97.6 / 99.9 / 99.5 % of the limit surface's area, no crease): the faces
@@ -456,9 +540,58 @@ def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
     assert 0.5 < creased < 0.99
 
 
+def test_reflection_phase_derivatives_match_the_mirror_law():
+    from loadpath.highlight import field
+    # z=x^3/6+x*y^2/2+y^2/2. Independent ray reflection on z's unit normals.
+    def ray(x, y):
+        n = np.array([-(x*x + y*y)/2, -x*y-y, 1.])
+        n /= np.linalg.norm(n)
+        return (2 * n[2] * n - [0, 0, 1])[:2]
+
+    x, y, h = .23, -.31, 1e-4
+    phase, grad, hess = field(np.array([[(x*x+y*y)/2, x*y+y, x, y, x+1, 1, 0, 1, 0]]), pitch=1.)
+    np.testing.assert_allclose(phase[0], ray(x, y))
+    for i, (dx, dy) in enumerate(np.eye(2)*h):
+        a, b = ray(x+dx, y+dy), ray(x-dx, y-dy)
+        np.testing.assert_allclose(grad[0, :, i], (a-b)/(2*h), atol=1e-7)
+        np.testing.assert_allclose(hess[0, :, i, i], (a+b-2*ray(x, y))/h**2, atol=1e-7)
+    mixed = (ray(x+h, y+h) + ray(x-h, y-h) - ray(x+h, y-h) - ray(x-h, y+h))/(4*h*h)
+    np.testing.assert_allclose(hess[0, :, 0, 1], mixed, atol=1e-7)
+    np.testing.assert_allclose(hess[0, :, 1, 0], mixed, atol=1e-7)
+
+
+def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
+    from loadpath import highlight
+    x, y = np.mgrid[0:100:17j, 0:60:15j]
+    points = np.stack([x, 10 + .1*x - .2*y, y], axis=-1)
+    for energy in ("fairfit", "highlight"):
+        f = highlight.fit(points, axis=1, energy=energy, poles=(7, 7))
+        np.testing.assert_allclose(f.grid(*x.shape)[2], points, atol=1e-9)
+    with np.testing.assert_raises_regex(ValueError, "projection"):
+        highlight.fit(points, axis=0)
+    points[:, :, 1] += np.sin(x/7 + y/3)
+    f = highlight.fit(points, axis=1, poles=(7, 7))
+    measured = np.linalg.norm(f.grid(*x.shape)[2] - points, axis=2)
+    np.testing.assert_allclose(f.fit["maxDeviation"], measured.max())
+    assert f.fit["maxDeviation"] > f.fit["band"]
+    # Check the squared out-of-band loss independently in sample space.
+    from loadpath import surfacing as S
+    R = np.kron(*[S.basis(7, 5, False, np.linspace(0, 1, n)) for n in x.shape])
+    z = points[:, :, 1].ravel()
+    ls = np.abs(R @ np.linalg.lstsq(R, z, rcond=None)[0] - z)
+
+    def cost(d):
+        return np.sum(d**2 + np.maximum(d - .5, 0.)**2)
+
+    assert cost(measured) - cost(ls) <= S._peak_allowance(len(z), .5)
+
+
 if __name__ == "__main__":
     import time
-    for f in (test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
+    for f in (test_reflection_phase_derivatives_match_the_mirror_law,
+              test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
+              test_cage_highlight_gradient_and_skew_frame,
+              test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,
               test_a_cage_that_declares_its_mirror_comes_out_exactly_symmetric,
               test_with_a_mirror_the_held_out_half_sets_the_weight_and_scores_an_over_faired_fit_worse,
@@ -470,6 +603,8 @@ if __name__ == "__main__":
               test_the_surface_gets_fairer_as_the_weight_rises_and_every_round_lowers_the_energy,
               test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
               test_crease_bounded_panels_retain_their_interior_spans,
+              test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
+              test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it):
         t = time.time()
         f()

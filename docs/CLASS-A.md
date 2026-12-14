@@ -57,12 +57,19 @@ W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
 edge draws. Each edge uses 12 uniform interior samples by default. On a
-B-spline face, OpenCascade finds the continuity intervals of the edge
-on that face, including crossings of knot lines along curved parameter
-traces. The check probes the midpoint and interior endpoints of each
-interval missed by the uniform samples. These probes contribute to the
-worst values and preserve the original comb scale. The maxima are
-sampled estimates.
+nonperiodic B-spline face with a straight UV trace, the check solves for
+each crossing of a knot line in the edge parameter. This includes C4
+knots that OpenCascade can group into a single continuity interval.
+Curved traces and periodic faces use OpenCascade's continuity intervals.
+
+An interval containing at most `d` uniform samples, where `d` is the
+larger of the two surface degrees, gets extra probes. They cover the
+interval ends inside the edge and at least `d + 1` equally spaced
+interior points, rounded up to an odd count to include the midpoint.
+A sample near a knot can miss a peak, and opposite lobes can cancel at
+the midpoint. Extra probes contribute to worst values. Only the uniform
+samples set the join centre and reference curvature for the comb.
+Maxima remain sampled estimates.
 
 | number | meaning |
 |---|---|
@@ -773,7 +780,15 @@ triangles and UV trims fixed. It runs after any optional reselection.
 For a single-span quintic, first try five spans along the first
 principal direction (10 × 6 poles). If this fails, try five along the
 second (6 × 10), then five along both (10 × 10). Each trial starts
-from the original 6 × 6 net. Stop at the first passing layout.
+from the original 6 × 6 net.
+
+For a multi-span fit, bisect the existing spans in the same order of
+directions. Keep the total pole count within the initial search budget
+of 100 per face. A 7 × 7 net can grow to 9 × 7, 7 × 9 or 9 × 9. An
+8 × 8 net can grow to 11 × 8 or 8 × 11. Larger nets stay unchanged.
+Only insert the missing knots so the original interior knots stay simple.
+Stop at the first passing layout.
+
 Project the new fit under the original face's measured vertex peak and
 RMS. Insert the same knots in the old net and halve the move towards
 the new net until the vertex errors and any normal limit pass. The
@@ -787,6 +802,14 @@ stay at or below the original value. When bounding triangle interiors,
 the new upper bound must stay within the old one. Recheck the changed
 faces on the nested grid after STEP import. These checks apply to each
 open face separately.
+
+On a bisected trim, also check oblique normal sections at the source
+vertices. At each vertex the arclength derivative of normal curvature
+is cubic in the unit tangent. Its square has only angular harmonics
+0, 2, 4 and 6, so four equally spaced directions over a half turn give
+the exact angular mean square. Reject a move if either the average or
+the maximum of that quantity over the vertices rises. This leaves the
+triangle centres available for independent curvature measurements.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
@@ -995,12 +1018,37 @@ STEP import at grids 216, 285 and 427, which took no part in choosing
 the fits. At grid 427 the median energy reduction at the original scale
 was 0.28% and the largest was 75.2%. All 163 faces passed A+ separately.
 
-Compared with first-direction fairing on these same 100,107 triangles,
-centre RMS fell from 0.4467 to 0.4441 mm and normal RMS rose from 1.599°
+The extra single-span trials lowered triangle-centre RMS from 0.4467
+to 0.4441 mm on the same 100,107 triangles. Normal RMS rose from 1.599°
 to 1.602°. The peak normal error stayed at 9.99944° and the numerical
 triangle bound at 1.999948 mm. Fairing alone cost 9.22 vs 12.10 CPU
 seconds for the 79 fixed cuts (medians of three alternating warm runs
 per version, single-threaded BLAS).
+
+Bisecting multi-span fits changed eight more trims (1.072 m²), keeping
+the other 155 faces and all 100,107 triangles. Across those eight faces
+the median reductions after STEP import were 14.2% in `cvEnergy` and
+11.8% in peak curvature rate on grid 427 at the original face sizes.
+Both fell on every changed face at grids 216, 285 and 427. An independent
+check at each source triangle centre measured the RMS curvature rate
+over tangent directions. Its area-weighted RMS and its sampled maximum
+both fell on all eight.
+Across the full selection centre RMS fell from 0.4441 to 0.4426 mm and
+normal RMS rose from 1.602° to 1.606°. The maximum normal error and
+triangle bound were unchanged. All 163 open faces passed A+ separately.
+
+The two comb directions share the surface normal at regular samples.
+At a collapsed pole, only the meridian uses its limiting normal.
+Computing each XYZ dot product in component order preserves the
+rounding of the original row sum. During fairing, check each trial
+directly on its polynomial control net before building the trimmed face.
+
+Compared with `87ad4c7`, time for grid-143 curvature metrics on all 163
+reopened faces fell from 4.21 to 3.26 CPU seconds (four alternating warm
+runs per version, median, single-threaded BLAS, sizes precomputed). Every
+metric matched. Both searches kept the same 61 improvements on 91
+eligible cuts. The STEP data sections and all three fitted zebra views
+were identical.
 
 ## Porsche panel comparison
 
@@ -1088,3 +1136,128 @@ BLAS thread.
 The same extra measurements on four 2 × 2 patch networks gave a 0.49971 mm
 centre maximum and a 0.50138 mm random maximum after STEP export and
 readback. All 16 internal joins passed A+.
+
+## Six Porsche windows and reflection lines
+
+```sh
+OPENBLAS_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --output nets.npz
+OPENBLAS_NUM_THREADS=1 python bench/primitive_snap.py porsche.glb snaps
+```
+
+Use the [pinned PlayCanvas GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb).
+The first command compares two fits on the hood, roof, doors and glass.
+`highlight.fit(points, axis, band=.5)` assumes a uniformly sampled
+height field in mm viewed along a coordinate axis. It adds reflection
+line variation to fairfit's curvature variation. For a fair comparison,
+`energy="fairfit"` uses the production curvature residual on the same
+12 × 12 quintic control nets. This isolates the objective from the
+closed Catmull–Clark cage and its topology decisions.
+
+For each of two orthogonal stripe families the screen gradient of
+reflection phase gives line direction via its perpendicular, and stripe
+frequency via its magnitude. Penalize its change relative to frequency,
+regularizing near a stationary reflection at one cycle per face diagonal.
+The fit balances the terms by their energies at the initial least-squares
+surface. Both methods penalize squared distance and additional squared
+excess beyond 0.5 mm. Larger errors are possible.
+
+![Six Porsche windows with matched zebra lighting](images/benchmarks/highlight-six.png)
+
+On 1,024 unseen cell centres per face, the combined direction and spacing
+metric fell 18% on the hood, 2% on the roof, 42% and 46% on the doors,
+17% on the windshield and 17% on the rear glass. Pooled distance RMS
+rose from 0.1405 to 0.1410 mm. The maximum rose from 0.648 to 0.695 mm,
+and the number outside the band from 12 to 17 of 6,144. Curvature variation
+energy rose on five windows. All twelve individual STEP faces read back
+at A+ on 65 × 65 samples. The median of six warm fit medians (seven repeats
+each, one BLAS thread on a shared CPU) was 170 ms for curvature alone and
+243 ms with reflection lines. The image uses one oblique stripe family.
+Geometry and image derived from the Porsche 911 Carrera 4S by Karol Miklas
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+## Primitive replacement and G2 repair
+
+`primitivefit.snap_panel(surface, tolerance=.5)` tries planes, circular
+cylinders, cones, spheres, ring tori and ruled developables on open
+untrimmed panels. The latter include extrusions, generalized cones and
+polynomial tangent sweeps. Parameter lines should follow the generators.
+The tolerance is a sampled movement limit from the input surface at
+matching parameters. A rejection keeps the original. In the second
+command above, the least sampled peak movement among the candidates
+was 2.01 mm on the Porsche roof, 8.03 and 8.02 mm on the sides and
+4.34 mm on the hood. All four stayed freeform.
+
+The typical generated remote (seed 0, pitch 0.5 mm) lost its false
+crown on the 120 × 30 mm top window. The plane moved at most 0.083 mm
+on the check grid and reduced RMS against the clean signed distance
+from 0.0566 to 0.0462 mm. It read back at A+. The sharp perimeter
+remains a design crease.
+
+Use `primitiveblend.reblend(snapped, neighbour)` on an adjoining smooth
+edge with open ends. The opposite edge keeps its position and first
+two derivatives. For two neighbours use
+`primitivefit.snap_strip(left, centre, right, axis="u")` on a tangent
+strip with common parameter directions. Check the returned strip after
+export. In a separate split-top test, snapping half the top opened
+a 0.0686 mm internal gap. Repair moved the neighbour by at most 0.0723 mm
+by its control hull. The reopened STEP join measured below 1e-10 mm,
+1e-9 degrees and 1e-10 per mm in G0, G1 and G2. The split top graded A.
+
+## Trimmed paint faces and bounded edits
+
+Run these independent checks alongside the window study above, with the same pinned GLB.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python -m loadpath.benchmarks.highlightfit porsche.glb trims --repeats 3
+python -m loadpath.benchmarks.primitive_snap porsche.glb bounded
+```
+
+The six largest paint regions on `boot.008_0` include the roof strips and
+exclude glass. For these open sheets `highlightfit.fit_panel` minimizes
+changes in angle and log spacing of angular reflection lines across the
+trim. Four light orientations share a stationary-highlight regularizer.
+The soft squared-distance term targets 0.5 mm vertex RMS. Compare with
+`fairfit.variation_residual` on identical 10 × 10 quintic nets.
+For closed cages use `fair_fit(cage, mesh, energy="highlight", rule="morozov", sigma=.5)`
+to measure the same field relative to each local tangent plane. The cage
+solver defaults are unchanged.
+
+Reopen the 18 trimmed STEP files and measure at three interior points per
+triangle, rotating the lights 22.5° from training. Rates and centre RMS
+are area-weighted. Times are median CPU seconds for all six fits after
+warmup with rotating order, excluding STEP I/O.
+
+| Objective | Direction rad/m | Log spacing /m | Centre RMS mm | Peak centre mm | CPU s |
+|---|---:|---:|---:|---:|---:|
+| Scattered panel jerk | 2.448 | 4.083 | 0.455 | 1.956 | 0.018 |
+| Fairfit variation | 2.400 | 4.179 | 0.473 | 1.924 | 0.715 |
+| Angular highlight | 2.345 | 3.887 | 0.476 | 2.088 | 1.303 |
+
+All individual faces graded A+. Direction improved on five faces and
+worsened 0.04% on the roof. Spacing improved on six. Peak vertex error
+rose from 2.365 to 2.578 mm. Keep the curvature default for now.
+
+![Held-out stripes on six trimmed faces](images/benchmarks/highlight-trims.png)
+
+Derived STEP faces and image from Karol Miklas's Porsche 911 Carrera 4S
+via PlayCanvas, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
+For a movement bound, `primitive_snap.snap(surface, .5, neighbours)`
+shares the primitive candidates above and also fits circular sections
+translated along a spline. It bounds the rational difference on each
+common Bézier rectangle, including each edited neighbour. Supply full
+smooth edges as (side, neighbour, neighbour side) triples. Orientation
+and sewn G2 checks are sampled. Failure returns the original strip.
+This budget limits the edit from the fitted patch. Source error is separate.
+
+* The remote interior deck became planar within 0.066 mm of the fit.
+  Best-plane RMS fell from 0.0247 mm to numerical zero and clean-shape
+  RMS from 0.0565 to 0.0506 mm. The single face retained A+.
+* The full roof and both door windows failed the 0.5 mm bound. Two of
+  nine cells per door qualified independently, neither after blending.
+* The roof's centre half accepted a circular sweep with a 0.4691 mm
+  bound and neighbours below 0.457 mm. Test RMS rose from 0.238 to
+  0.286 mm. The two artificial seams had worst G2 error below
+  7.2e-9/mm after STEP readback. Both roof and remote split strips
+  graded A. G2 alone does not guarantee A+ highlight flow.

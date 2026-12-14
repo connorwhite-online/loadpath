@@ -111,14 +111,15 @@ A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
-On B-spline faces we also probe knot spans missed by the uniform samples,
-checked on a localized tangent break with linear and nonlinear pcurves
-through a STEP round trip.
+On B-spline faces we also probe sparsely sampled knot spans. Checked on
+localized tangent breaks near a single uniform sample and on either side
+of a span midpoint, including STEP readback and nonlinear pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
 Candidate panel grid masks are checked against pointwise classification
-on notched and perforated sheets.
+on notched and perforated sheets. Shared comb normals are checked against
+directional frames on a rational patch and at collapsed sphere poles.
 """
 from __future__ import annotations
 
@@ -383,7 +384,11 @@ def _T3(D, w):
 
 
 def _dot(a, b):
-    return (a * b).sum(1)
+    # Sum XYZ in order. A general contraction can round differently at
+    # a grading threshold, and reducing thousands of short rows is costly.
+    ax, ay, az = a.T
+    bx, by, bz = b.T
+    return ax * bx + ay * by + az * bz
 
 
 def _unit(a):
@@ -560,30 +565,56 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
-def _span_probes(e, f, ev, t):
-    """Probe spans missed by the uniform samples in edge parameters."""
+def _span_bounds(e, f, ev):
+    """Edge parameters at the ends of the spline spans crossed on a face."""
+    from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.Geom2d import Geom2d_Line
     from OCP.GeomAbs import GeomAbs_CN
     from OCP.OCP.collections import Array1_double
 
+    # Even a CN interval request can skip C4 knots on a quintic surface.
+    # For a line in UV, solve each knot crossing in edge parameters.
+    c = BRep_Tool.CurveOnSurface_s(e, f, 0., 0.)
+    if isinstance(c, Geom2d_Line) and ev.wrap is None:
+        start, end = BRep_Tool.Range_s(e)
+        cuts = [start, end]
+        o, d = c.Location(), c.Direction()
+        for knots, p, x, dx in ((ev.tu, ev.p, o.X(), d.X()), (ev.tv, ev.q, o.Y(), d.Y())):
+            interior = knots[p+1:-p-1]
+            if dx and len(interior):
+                t = (interior - x) / dx
+                cuts.extend(t[(start < t) & (t < end)])
+        return np.unique(cuts) if len(cuts) > 2 else np.asarray(cuts)
+
+    # A straight 3D edge can have a nonlinear pcurve. Keep the adaptor's
+    # intervals for curved traces and pcurves shifted by a surface period.
+    curve = BRepAdaptor_Curve(e, f)
+    cuts = Array1_double(1, curve.NbIntervals(GeomAbs_CN) + 1)
+    curve.Intervals(cuts, GeomAbs_CN)
+    return _arr(cuts)
+
+
+def _span_probes(e, f, ev, t):
+    """Supplement sparse continuity intervals in the edge parameter."""
     if not isinstance(ev, _BSplineFace):
         return []
-    # The edge alone may be a straight line while its pcurve on one
-    # face is nonlinear. Ask for all continuity intervals of the curve
-    # on that face, including its crossings of the surface knot lines.
-    curve = BRepAdaptor_Curve(e, f)
-    n = curve.NbIntervals(GeomAbs_CN)
-    if n <= 1:
+    bounds = _span_bounds(e, f, ev)
+    degree = max(ev.p, ev.q)
+    if len(bounds) == 2 and len(t) > degree:
         return []
-    cuts = Array1_double(1, n + 1)
-    curve.Intervals(cuts, GeomAbs_CN)
-    bounds = _arr(cuts)
     left, right = bounds[:-1], bounds[1:]
-    empty = np.searchsorted(t, left, 'right') == np.searchsorted(t, right)
-    if not empty.any():
+    count = np.searchsorted(t, right) - np.searchsorted(t, left, side="right")
+    sparse = count <= degree
+    if not sparse.any():
         return []
-    # The peak of a symmetric basis function can lie right on a knot.
-    return np.r_[left[empty], right[empty], (left[empty] + right[empty]) / 2]
+    # One sample near a knot can miss the whole rise and fall of a basis
+    # function. Use at least degree + 1 interior sites, rounding up to an
+    # odd count to keep the midpoint. Also retain peaks on the knots.
+    # This is a sampling rule, not a bound on rational or curved traces.
+    steps = degree + 2 + degree % 2
+    w = np.arange(steps + 1) / steps
+    return ((1 - w) * left[sparse, None] + w * right[sparse, None]).ravel()
 
 
 def _edge_samples(topology, samples, ev):
@@ -802,7 +833,7 @@ def part_size(shape):
 
 
 def edge_metrics(shape, samples=12, size=None, *, seams=False):
-    """Per shared edge, worst over `samples` points plus missed knot spans
+    """Per shared edge, worst over `samples` points plus sparse knot spans
     on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
@@ -877,7 +908,13 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
 
 # ---- faces: the comb of every iso-curve -------------------------------------
 
-def _comb_frame(D, tag, grid, width, *, derivative=True):
+def _comb_normal(area):
+    length = np.sqrt(_dot(area, area))[:, None]
+    length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
+    return area / length, length
+
+
+def _comb_frame(D, tag, grid, width, shared, *, derivative=True):
     """Unit normal and its derivative along a. b spans the other direction.
 
     Where a whole boundary collapses to a pole, Sb vanishes. On a
@@ -896,30 +933,31 @@ def _comb_frame(D, tag, grid, width, *, derivative=True):
         Sa, Sb, Saa = D[0, 1], D[1, 0], D[0, 2]
         ends, sign = (slice(0, None, grid), slice(grid - 1, None, grid)), -1
     Sab = D[1, 1]
-    N = sign * np.cross(Sa, Sb)
+    n, length = shared
     if derivative:
         dN = sign * (np.cross(Saa, Sb) + np.cross(Sa, Sab))
     for side, idx in zip((1, -1), ends):
         if np.max(_dot(Sb[idx], Sb[idx])) * width ** 2 <= Precision.Confusion_s() ** 2:
-            N[idx] = side * sign * np.cross(Sa[idx], Sab[idx])
+            # The limiting normal belongs only to this meridian. The
+            # collapsed parallel still needs the unmodified grid.
+            if n is shared[0]:
+                n, length = n.copy(), length.copy()
+            n[idx], length[idx] = _comb_normal(side * sign * np.cross(Sa[idx], Sab[idx]))
             if derivative:
                 Saab = D[2, 1] if tag == "u" else D[1, 2]
                 dN[idx] = side * sign * (np.cross(Saa[idx], Sab[idx]) + 0.5 * np.cross(Sa[idx], Saab[idx]))
-    length = np.linalg.norm(N, axis=1, keepdims=True)
-    length[length == 0] = 1.0           # a zero-speed iso-curve is masked below
-    n = N / length
     if not derivative:
         return n, None
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
-def face_metrics(shape, grid=12, size=None, info=None):
+def face_metrics(shape, grid=12, size=None, info=None, form=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
     "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
     (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
     circle), "extrema" (significant curvature extrema on the iso-curve
     furthest over its limit), "extremaLimit" (that limit: `EXTREMA_OPEN`,
-    or `EXTREMA_CLOSED` when "closed"), "closed" (that iso-curve closes on
+    or `EXTREMA_CLOSED` when "closed", plus what a form allows), "closed" (that iso-curve closes on
     itself), "inflections" (most sign changes of k on one iso-curve),
     "wiggle" (bool: an iso-curve over its limit), "point" (where the rate
     peaks), "turn" (the middle curvature extremum of the iso-curve reported,
@@ -952,16 +990,30 @@ def face_metrics(shape, grid=12, size=None, info=None):
     (`_turns_closed`). Each stretch left by a trim is graded independently
     as an open arc, including any stretch that crosses the seam.
     Assumed: an iso-curve is closed when its two ends meet within the
-    class-A G0 and G1 limits (`thresholds`)."""
+    class-A G0 and G1 limits (`thresholds`).
+
+    Judged against a form. A face that stands for a large piece of a body
+    (a whole car side between its star points) crosses the body's own
+    shoulders, sills and arches, and its iso-curves turn as often as the
+    body does; counting them against one bump and one dip fails every such
+    face whatever its quality. With `form` (a `MeshForm` of the surface the
+    face was made to follow, or any callable (points, unit tangents) ->
+    normal curvature), an iso-curve is graded by the turns of its comb
+    less the form's comb along the same points (the same walk, the same
+    limits): a face that follows the form, turn for turn, adds none, and a
+    ripple on it is a ripple on the difference ("addedExtrema"). Counting
+    the form's own turns instead and allowing as many was fragile: a narrow
+    peak read by the face and smoothed in the form's facets moved the count
+    by half on the car (21 against 10 on combs that lie on each other)."""
     if info is None:
         faces, _, _ = _topology(shape)
         size = size or part_size(shape)
     else:
         faces, size = info["faces"], size or info["size"]
-    return _comb_metrics(shape, grid, faces, size)
+    return _comb_metrics(shape, grid, faces, size, form=form)
 
 
-def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -1007,14 +1059,15 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
         else:
             D = e.derivs(uv)
+        shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
-        rep = (-EXTREMA_OPEN, 0, False, None)          # the iso-curve furthest over its limit: (excess, extrema, closed, turn)
+        rep = (-EXTREMA_OPEN, 0, False, None, 0)       # the iso-curve furthest over its limit: (excess, extrema, closed, turn, added)
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
             Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            n, dn = _comb_frame(D, tag, g, width, derivative=not checks_only)
+            n, dn = _comb_frame(D, tag, g, width, shared, derivative=not checks_only)
             Ea = _dot(Sa, Sa)
             sp = np.sqrt(Ea)
             # U and V can have arbitrary, independent parameter units.
@@ -1046,27 +1099,40 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None):
                 if r_ > rate:
                     rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
                 cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
-            for r, loop, turns, inflections in _comb_sections(K, SP * h, closed, eps, checks_only):
+            sections_ = _comb_sections(K, SP * h, closed, eps, checks_only)
+            added_ = None
+            if form is not None:
+                # the turns of the face's comb less the form's: what the face adds to the form (the form's
+                # normals may face the other way: its sign is matched row by row)
+                tu = Sa / np.maximum(sp, 1e-300)[:, None]
+                KF = np.moveaxis(np.asarray(form(D[0, 0], tu), float).reshape(g, g), ax, -1)
+                sgn = np.where(np.nansum(K * KF, axis=1) >= 0, 1.0, -1.0)[:, None]
+                added_ = _comb_sections(K - sgn * KF, SP * h, closed, eps, True)
+            for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
                 count = len(turns)
+                added = count if added_ is None else len(next(added_)[2])
                 lim = EXTREMA_CLOSED if loop else EXTREMA_OPEN
+                lim += max(count - added, 0)
                 if (count - lim, count) > rep[:2]:
                     # The middle turn in the original grid, including wrapped trims.
                     marker = None
                     if count:
                         j = int(turns[count // 2])
                         marker = r * g + j if tag == "v" else j * g + r
-                    rep = (count - lim, count, bool(loop), marker)
-        excess, ext, loop, wig_at = rep
+                    rep = (count - lim, count, bool(loop), marker, added)
+        excess, ext, loop, wig_at, added = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
             continue
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
-                    "extrema": int(ext), "extremaLimit": EXTREMA_CLOSED if loop else EXTREMA_OPEN, "closed": loop,
+                    "extrema": int(ext), "closed": loop,
+                    "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + max(int(ext) - added, 0),
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0),
+                    **({"addedExtrema": int(added)} if form is not None else {}),
                     "point": np.round(D[(0, 0)][wpt], 2).tolist(),
                     "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
     return out
@@ -1410,6 +1476,81 @@ def _significant_extrema(k, ds, eps):
 
 # ---- the grade ---------------------------------------------------------------
 
+class MeshForm:
+    """The normal curvature of a triangle mesh along given directions: the
+    form a face is judged against (`face_metrics`). Each triangle's shape
+    operator is the least-squares fit of its normals' change along its
+    three edges, (n_j - n_i) . e = II e per edge (Rusinkiewicz 2004), so a
+    mesh with exact normals (a subdivision limit mesh with its limit
+    normals) gives its surface's curvature to the facet's size; the
+    operators are averaged to the vertices by area and read linearly over
+    the triangle (nearest centroid) a point projects into. Checked
+    on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
+    section, over R): tests/test_classa.py."""
+
+    def __init__(self, V, F, N=None):
+        from scipy.spatial import cKDTree
+        V = np.asarray(V, float)
+        F = np.asarray(F, np.int64)
+        if N is None:
+            fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+            N = np.zeros_like(V)
+            for k in range(3):
+                np.add.at(N, F[:, k], fn)
+        N = np.asarray(N, float)
+        N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+        e = np.stack([V[F[:, 2]] - V[F[:, 1]], V[F[:, 0]] - V[F[:, 2]], V[F[:, 1]] - V[F[:, 0]]], 1)
+        dn = np.stack([N[F[:, 2]] - N[F[:, 1]], N[F[:, 0]] - N[F[:, 2]], N[F[:, 1]] - N[F[:, 0]]], 1)
+        fn = np.cross(e[:, 2], -e[:, 1])
+        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
+        a = e[:, 2] / np.maximum(np.linalg.norm(e[:, 2], axis=1, keepdims=True), 1e-300)
+        b = np.cross(fn, a)
+        eu, ev = np.einsum("tkj,tj->tk", e, a), np.einsum("tkj,tj->tk", e, b)
+        du, dv = np.einsum("tkj,tj->tk", dn, a), np.einsum("tkj,tj->tk", dn, b)
+        # II = [[L, M], [M, N]] with II (eu, ev) = (du, dv) on all three edges: six rows, three unknowns
+        A = np.zeros((len(F), 6, 3))
+        A[:, :3, 0], A[:, :3, 1] = eu, ev
+        A[:, 3:, 1], A[:, 3:, 2] = eu, ev
+        y = np.concatenate([du, dv], 1)
+        AtA = np.einsum("tki,tkj->tij", A, A) + 1e-12 * np.eye(3)
+        L, M, Nn = np.linalg.solve(AtA, np.einsum("tki,tk->ti", A, y)[..., None])[..., 0].T
+        # as a 3 x 3 tensor in space, averaged to the vertices by area and read back linearly over the
+        # triangle a point falls in: a comb of the form, not a staircase of its facets
+        ab = np.einsum("ti,tj->tij", a, b)
+        S3 = (L[:, None, None] * np.einsum("ti,tj->tij", a, a) + M[:, None, None] * (ab + ab.transpose(0, 2, 1))
+              + Nn[:, None, None] * np.einsum("ti,tj->tij", b, b))
+        area = 0.5 * np.linalg.norm(np.cross(e[:, 2], -e[:, 1]), axis=1)
+        Sv = np.zeros((len(V), 3, 3))
+        w = np.zeros(len(V))
+        for k in range(3):
+            np.add.at(Sv, F[:, k], area[:, None, None] * S3)
+            np.add.at(w, F[:, k], area)
+        self.S = Sv / np.maximum(w, 1e-300)[:, None, None]
+        self.V, self.F, self.N = V, F, N
+        self.tree = cKDTree(V[F].mean(axis=1))
+
+    def __call__(self, points, tangents):
+        """Normal curvature along the unit `tangents` at `points` (1/mm;
+        a sphere with outward normals reads +1/R)."""
+        X = np.asarray(points, float).reshape(-1, 3)
+        T = np.asarray(tangents, float).reshape(-1, 3)
+        t = self.tree.query(X)[1]
+        p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
+        # barycentric weights of the point's projection on its triangle, clipped to it
+        v0, v1, v2 = p1 - p0, p2 - p0, X - p0
+        d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+        d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+        den = np.maximum(d00 * d11 - d01 * d01, 1e-300)
+        wb = np.clip(np.c_[0.0 * den, (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den], 0, 1)
+        wb[:, 0] = np.clip(1 - wb[:, 1] - wb[:, 2], 0, 1)
+        wb /= wb.sum(1, keepdims=True)
+        S = np.einsum("tk,tkij->tij", wb, self.S[self.F[t]])
+        n = np.einsum("tk,tkj->tj", wb, self.N[self.F[t]])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+        Tt = T - np.einsum("ij,ij->i", T, n)[:, None] * n
+        return np.einsum("ti,tij,tj->t", Tt, S, Tt) / np.maximum((Tt * Tt).sum(1), 1e-300)
+
+
 def thresholds(cls="A", size=1.0, scale_g0=True):
     t = dict(CLASSES[cls])
     if scale_g0:
@@ -1427,7 +1568,7 @@ def _edge_failures(live, th):
 
 
 def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
-          faces=True, limit=8, refine_grid=None):
+          faces=True, limit=8, refine_grid=None, form=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
     "A", or "none"), "target", "size", "worst": {metric: {"value", "limit",
@@ -1439,7 +1580,9 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
     exceeds `grid` and the first grade passes, return the grade on the
     finer face grid. Both grids use the same edge samples and part size.
     A face grade requires a measurable comb in both directions on the
-    final grid. A missing direction raises ValueError."""
+    final grid. A missing direction raises ValueError. `form`: the surface
+    the faces were made to follow (`MeshForm`), against which the wiggle
+    count is judged (`face_metrics`)."""
     t0 = time.perf_counter()
     rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]
@@ -1447,7 +1590,7 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
     cr_ids = {r["edge"] for r in cr}
     live = [r for r in rows if r["edge"] not in cr_ids]
-    fm = face_metrics(shape, grid, size, info) if faces else []
+    fm = face_metrics(shape, grid, size, info, form) if faces else []
     wig = [f for f in fm if f["wiggle"]]
 
     def passes(cls):
@@ -1458,7 +1601,7 @@ def check(shape, target="A", crease_deg=CREASE_DEG, creases=None, samples=12, gr
 
     if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
         grid = refine_grid
-        fm = face_metrics(shape, grid, size, info)
+        fm = face_metrics(shape, grid, size, info, form)
         wig = [f for f in fm if f["wiggle"]]
 
     if faces:

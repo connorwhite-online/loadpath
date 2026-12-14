@@ -184,7 +184,8 @@ from . import subd
 
 __all__ = ["fair_fit", "fairness_matrix", "curvature_variation", "limit_mesh"]
 
-ENERGIES = ("variation", "mcv", "plate", "bending")
+_NONLINEAR = ("variation", "mcv", "highlight")
+ENERGIES = _NONLINEAR + ("plate", "bending")
 RULES = ("cv", "risk", "discrepancy", "morozov")
 PROBES = 3          # Hutchinson probes per weight: each sees area / correlation-area independent lumps
 LINE = 1e4          # a crease point on a given line is a constraint, not data with lumps: held by a penalty, this
@@ -271,10 +272,10 @@ def fairness_matrix(H, C, energy="variation", qw=None, X=None):
     """The fairness energy about C as (R, coupled, f): the energy of
     control points c is c^T R c - 2 f^T c + const. `coupled` False: R is
     (n, n), one copy per coordinate, and f is None; True: R is (3n, 3n) on
-    [x; y; z]. "variation" and "mcv" are a Gauss-Newton model of the
+    [x; y; z]. The nonlinear terms use a Gauss-Newton model of the
     nonlinear energy about C (|r0 + J (c - C)|^2, exact first variation);
     "plate" and "bending" are fixed quadratics. `qw`: a weight per Gauss
-    point (variation, mcv); `X`: the `_Exact` of H when already made."""
+    point (variation, mcv, highlight); `X`: the `_Exact` of H when already made."""
     sp = _sp()
     cage = H.cage
     if energy == "bending":
@@ -285,7 +286,7 @@ def fairness_matrix(H, C, energy="variation", qw=None, X=None):
         Lc, Ls, A, smooth = _fine_operators(H, P)
         T = (sp.diags(1.0 / np.maximum(A, 1e-300)) @ Lc @ H.M).tocsr()       # curvature vector of each fine point
         return (T.T @ sp.diags(A * smooth) @ T).tocsr(), False, None
-    if energy in ("variation", "mcv"):
+    if energy in _NONLINEAR:
         X = X or _Exact(H)
         r0, J = X.linearise(C, energy, qw)
         return (J.T @ J).tocsr(), True, J.T @ (J @ _v(C) - r0)
@@ -417,6 +418,8 @@ class _Exact:
             at = np.searchsorted(key, b.row.astype(np.int64) * self.n + b.col)
             np.add.at(self.W[:, d, :], (row[at], slot[at]), b.data)
         self.w = np.full(k * g, 1.0 / g)
+        controls = H.cage.V
+        self.highlight_size = 2 * np.linalg.norm(controls - controls.mean(0), axis=1).max()
 
     def derivs(self, C):
         return np.einsum("pdj,pjx->pdx", self.W, C[self.cols])          # (p, 9, 3)
@@ -425,11 +428,12 @@ class _Exact:
     def _dot(a, b):
         return np.einsum("ij,ij->i", a, b)
 
-    def tensor(self, D):
+    @staticmethod
+    def tensor(D, *, graph=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
         complex step differentiates it to rounding."""
-        dot = self._dot
+        dot = _Exact._dot
         Su, Sv = D[:, 0], D[:, 1]
         S2 = {(0, 0): D[:, 2], (0, 1): D[:, 3], (1, 0): D[:, 3], (1, 1): D[:, 4]}
         S3 = {0: D[:, 5], 1: D[:, 6], 2: D[:, 7], 3: D[:, 8]}       # by the number of v among (i, j, k)
@@ -466,18 +470,39 @@ class _Exact:
                     for k in range(2):
                         x = x + T[(i, a_)] * T[(j, b_)] * T[(k, c_)] * nab[(i, j, k)]
             out.append(x)
+        if graph:
+            # In the tangent plane the graph gradient vanishes. Its second
+            # derivatives are II and its thirds are the covariant derivative
+            # above (the Christoffel symbols of the graph vanish here).
+            zero = np.zeros_like(E)
+            xx = b[0, 0] / E
+            xy = (b[0, 1] - F * xx) / da
+            yy = (b[1, 1] - (F / E) * (2*b[0, 1] - F*xx)) / (q*q)
+            return np.stack([zero, zero, xx, xy, yy, *out], 1), da
         return np.stack(out, 1), da
+
+    def _highlight(self, D):
+        """Four strip orientations centred on normal incidence at each point.
+
+        A closed cage has no single shallow view. Use the local tangent
+        frame, holding its view fixed while differentiating the phase.
+        The initial control envelope sets the smallest visible frequency
+        for every trial. Checked against a quadratic graph and the energy
+        gradient on a closed cage.
+        """
+        from .highlightfit import zebra_field
+        jets, da = self.tensor(D, graph=True)
+        field = zebra_field(jets, self.highlight_size)
+        return field.reshape(len(D), -1) / np.sqrt(field.shape[1]), da
 
     def residual(self, D, energy, qw=None, rows=slice(None)):
         """Rows r with sum r^2 = the energy: "variation" |grad A|^2 dA
         (components 111, 112 x 3, 122 x 3, 222), "mcv" |grad H|^2 dA."""
-        t, da = self.tensor(D)
-        if energy == "mcv":
-            r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
-        else:
-            r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
         w = self.w[rows] if qw is None else self.w[rows] * qw
-        return r * np.sqrt(w * da)[:, None]
+        if energy == "highlight":
+            r, da = self._highlight(D)
+            return r * np.sqrt(w * da)[:, None]
+        return variation_residual(D, energy, w)
 
     def linearise(self, C, energy, qw=None):
         """(r0, J): the residual at C and its exact Jacobian in the control
@@ -543,6 +568,16 @@ class _Exact:
         n = np.cross(D[:, 0], D[:, 1]) / da[:, None]
         h = (dot(n, D[:, 2]) * G - 2.0 * dot(n, D[:, 3]) * F + dot(n, D[:, 4]) * E) / (2.0 * da ** 2)
         return va, vh, w, area, h
+
+
+def variation_residual(D, energy="variation", weights=1.):
+    """Area-weighted curvature variation on arbitrary third-order surface jets."""
+    t, da = _Exact.tensor(D)
+    if energy == "mcv":
+        r = 0.5 * np.stack([t[:, 0] + t[:, 2], t[:, 1] + t[:, 3]], 1)
+    else:
+        r = t * np.sqrt(np.array([1.0, 3.0, 3.0, 1.0]))
+    return r * np.sqrt(weights * da)[:, None]
 
 
 # ------------------------------------------------------------------ data
@@ -1315,7 +1350,10 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 project(points, region): data in a region that is not
                 "freeform" is moved onto the ideal surface and counted
                 as free of lumps
-    energy      "variation" | "mcv" | "plate" | "bending" (module docstring)
+    energy      "variation" | "mcv" | "plate" | "bending" | "highlight".
+                The last minimises the variation of reflection stripe
+                direction and log spacing in local normal views. To target
+                a soft 0.5 mm data residual use sigma=.5, rule="morozov".
     rule        "cv" | "risk" | "discrepancy" | "morozov" (module
                 docstring); None: "cv" with a symmetry, "risk" without
     robust      the energy as an L1 norm of the curvature variation
@@ -1406,7 +1444,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         Lc, Ls, A, smooth = _fine_operators(H, P0)
         repaired += 1
     area = float(A.sum())
-    X = _Exact(H) if energy in ("variation", "mcv") else None
+    X = _Exact(H) if energy in _NONLINEAR else None
     before = curvature_variation(H, C, X)
     R, coupled, f = fairness_matrix(H, C, energy, X=X)
     qw = None
@@ -1574,8 +1612,11 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
             # the next round's model: the energy linearised about the surface as it now is, each Gauss
             # point's rows weighted by 1 / |its curvature variation| when robust (the L1 norm, reweighted)
             if robust:
-                va, vh = X.measures(C)[:2]
-                x = np.sqrt(vh if energy == "mcv" else va)
+                if energy == "highlight":
+                    x = np.linalg.norm(X._highlight(X.derivs(C))[0], axis=1)
+                else:
+                    va, vh = X.measures(C)[:2]
+                    x = np.sqrt(vh if energy == "mcv" else va)
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
