@@ -1261,3 +1261,37 @@ This budget limits the edit from the fitted patch. Source error is separate.
   0.286 mm. The two artificial seams had worst G2 error below
   7.2e-9/mm after STEP readback. Both roof and remote split strips
   graded A. G2 alone does not guarantee A+ highlight flow.
+
+## Rotating the stripe lights
+
+`highlight.fit(points, axis, energy="isotropic")` minimizes the mean
+relative reflection variation over every in-plane light direction. The
+orthographic view is fixed. For phase gradient matrix G, let A be G Gᵀ
+plus the original inverse squared diagonal regularizer. For a uniformly
+rotated unit light direction l, the mean of l lᵀ / (lᵀ A l) is
+(A + √det(A) I)⁻¹. This gives an exact two-dimensional weighting of the
+two phase Hessians without adding sampled lights to the solver.
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_highlight.py porsche.glb --output nets.npz --step-dir reopened
+```
+
+The same six windows use 33 × 33 input samples each. Measure the STEP
+readback at the 32 × 32 cell centres, explicitly summing over 180 light
+angles (0.5°, 1.5°, …, 179.5°). Report twice the angular mean to match
+the existing two-light scale. The median of the six per-window changes
+in that score is relative to fairfit. Timings are medians across the six
+warm seven-repeat medians on a shared CPU, excluding export and checks.
+
+| Fit | Median change | Pooled RMS mm | Max mm | Beyond 0.5 mm | ms/window |
+|---|---:|---:|---:|---:|---:|
+| Fairfit | — | 0.14049 | 0.6480 | 12 | 74.5 |
+| Two directions | −5.7% | 0.14095 | 0.6946 | 17 | 115.2 |
+| All directions | −8.7% | 0.14094 | 0.6492 | 12 | 115.5 |
+
+The all-direction fit lowered the angular mean on all six windows.
+Against fairfit, median direction and spacing energy fell 17.9% and
+4.7%. Curvature variation increased on five windows. Against two lights,
+the median score fell 3.2%, but the direction component rose on five and
+the worst light angle got worse on four. All 18 faces graded A+ individually
+at grid 65. The default remains the two-light fit.

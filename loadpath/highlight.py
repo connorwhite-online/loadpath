@@ -43,6 +43,32 @@ def _residual(jet, diagonal):
     return (hess / scale[:, :, None, None]).reshape(len(jet), -1)
 
 
+def _isotropic(jet, diagonal):
+    """Integrate the relative field variation over all strip rotations.
+
+    For a unit light direction l, the squared Hessian of l.phase is
+    divided by l' A l, with A = grad grad' + I/diagonal². In A's
+    eigenframe the mean of l l' / (l' A l) has diagonal entries
+    1/(sqrt(a)*(sqrt(a)+sqrt(b))) and likewise for b. Thus the mean
+    is inv(M), M = A + sqrt(det A) I. Use its symmetric square root
+    so that rotating the lights preserves the Gauss-Newton model too.
+    Double the energy to match the two perpendicular lights in _residual.
+    """
+    _, g, h = field(jet)
+    a, b, c, d = g.reshape(-1, 4).T
+    floor = diagonal**-2
+    xx, xy, yy = a*a+b*b, a*c+b*d, c*c+d*d
+    # Form det(A) without subtracting two large, nearly equal terms
+    # along a cylinder. Use analytic operations for complex steps.
+    root = np.sqrt((a*d-b*c)**2 + floor*(xx+yy+floor))
+    trace = xx+yy+2*(floor+root)
+    det_root = np.sqrt(root*trace)
+    factor = np.sqrt(2 / (trace+2*det_root)) / det_root
+    shift = floor+root+det_root
+    R = np.stack([yy+shift, -xy, -xy, xx+shift], axis=1) * factor[:, None]
+    return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
+
+
 def _variation(jet):
     """Use fairfit's production residual on the same graph derivatives."""
     D = np.zeros((*jet.shape, 3), dtype=jet.dtype)
@@ -74,7 +100,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
 
     Other coordinates must increase uniformly across rows and columns,
     respectively. 'fairfit' uses its exact curvature variation energy in
-    the identical solver. The soft distance band sets a nominal RMS via
+    the identical solver. 'highlight' adds two orthogonal stripe sets.
+    'isotropic' averages the same loss over all stripe angles in closed
+    form. The soft distance band sets a nominal RMS via
     the same Gaussian extreme-value scale as the panel fitter. An RMS
     penalty plus squared excess beyond the band still allows isolated
     misses. The reported maximum is the actual 3D grid miss.
@@ -85,7 +113,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
         raise ValueError("expected a finite (mu, mv, 3) grid")
     if axis not in (0, 1, 2) or not np.isfinite(band) or band <= 0:
         raise ValueError("expected an axis and positive finite band")
-    if energy not in ("fairfit", "highlight"):
+    if energy not in ("fairfit", "highlight", "isotropic"):
         raise ValueError("unknown energy")
     if not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("expected a positive round count")
@@ -130,13 +158,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6):
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
     initial = basis @ c
-    stripe = np.linalg.norm(_residual(initial, diagonal) * quadrature)
+    stripe_loss = _isotropic if energy == "isotropic" else _residual
+    stripe = np.linalg.norm(stripe_loss(initial, diagonal) * quadrature)
     weight = np.linalg.norm(_variation(initial) * quadrature) / stripe if stripe else 0.
 
     def residual(jet):
         variation = _variation(jet)
-        if energy == "highlight":
-            variation = np.column_stack((variation, weight * _residual(jet, diagonal)))
+        if energy != "fairfit":
+            variation = np.column_stack((variation, weight * stripe_loss(jet, diagonal)))
         return variation * quadrature
 
     for _ in range(rounds):

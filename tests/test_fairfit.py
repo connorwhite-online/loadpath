@@ -560,11 +560,32 @@ def test_reflection_phase_derivatives_match_the_mirror_law():
     np.testing.assert_allclose(hess[0, :, 1, 0], mixed, atol=1e-7)
 
 
+def test_isotropic_light_integral_and_derivative():
+    from loadpath import highlight as H
+
+    # Include a stationary point, a cylinder and a tilted cubic graph.
+    d = np.array([[0., 0., 0., 0., 0., .2, .1, .2, .4],
+                  [0., 0., .01, 0., 0., .2, .1, .2, .4],
+                  [.23, -.41, .01, -.012, .003, .1, .2, 0., .1]])
+    _, g, h = H.field(d)
+    angles = np.pi * np.arange(4096)/4096
+    light = np.stack([np.cos(angles), np.sin(angles)], axis=1)
+    numer = ((light @ h.reshape(-1, 2, 4))**2).sum(axis=2)
+    denom = ((light @ g)**2).sum(axis=2) + 50.**-2
+    exact = H._isotropic(d, 50.)
+    np.testing.assert_allclose((exact**2).sum(axis=1), 2*(numer/denom).mean(axis=1), rtol=1e-12)
+    # The residual must be analytic through a repeated eigenvalue.
+    direction = np.random.default_rng(12).normal(size=d.shape)
+    diff = (H._isotropic(d + 1.e-8*direction, 50.) - H._isotropic(d - 1.e-8*direction, 50.))/2.e-8
+    step = H._isotropic(d + 1.e-30j*direction, 50.).imag * 1.e30
+    np.testing.assert_allclose(step, diff, rtol=1e-7, atol=1e-5)
+
+
 def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
     from loadpath import highlight
     x, y = np.mgrid[0:100:17j, 0:60:15j]
     points = np.stack([x, 10 + .1*x - .2*y, y], axis=-1)
-    for energy in ("fairfit", "highlight"):
+    for energy in ("fairfit", "highlight", "isotropic"):
         f = highlight.fit(points, axis=1, energy=energy, poles=(7, 7))
         np.testing.assert_allclose(f.grid(*x.shape)[2], points, atol=1e-9)
     with np.testing.assert_raises_regex(ValueError, "projection"):
@@ -588,7 +609,8 @@ def test_reflection_fit_keeps_plane_and_grid_and_checks_axes():
 
 if __name__ == "__main__":
     import time
-    for f in (test_reflection_phase_derivatives_match_the_mirror_law,
+    for f in (test_isotropic_light_integral_and_derivative,
+              test_reflection_phase_derivatives_match_the_mirror_law,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_cage_highlight_gradient_and_skew_frame,
               test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
