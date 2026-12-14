@@ -172,7 +172,7 @@ class Snap:
         return trim_panel(SimpleNamespace(sample_uv=uv, geom=self.geom), triangles)
 
 
-def _plane(P, N):
+def _plane(P, N, tol=None):
     p = F.fit_plane(P).p
     n = p["n"]
     if N is not None and (N @ n).sum() < 0:
@@ -181,7 +181,19 @@ def _plane(P, N):
     # cluster of points near one rim must not pull the plane to that rim.
     h = (P - p["c"]) @ n
     x, y = F._frame(n)
-    return Snap("plane", dict(c=p["c"] + .5*(h.min()+h.max())*n, n=n, a=n, x=x, y=y))
+    c = p["c"] + .5*(h.min()+h.max())*n
+    if tol is not None and np.ptp(h) > 2*tol:
+        # Minimise peak heights over tilted planes in the PCA frame.
+        # Normalising the tilted normal can only reduce these distances.
+        from scipy.optimize import linprog
+        A = np.c_[(P-p["c"]) @ x, (P-p["c"]) @ y, np.ones(len(P))]
+        result = linprog([0, 0, 0, 1], np.c_[np.vstack((A, -A)), -np.ones(2*len(P))],
+                         np.r_[h, -h], bounds=(None, None))
+        if result.success:
+            dx, dy, offset, _ = result.x
+            c, n = p["c"] + offset*n, _unit(n-dx*x-dy*y)
+            x, y = F._frame(n)
+    return Snap("plane", dict(c=c, n=n, a=n, x=x, y=y))
 
 
 def _axial(prim, P):
@@ -234,10 +246,47 @@ def _extrusion(P, N):
     return Snap("extrusion", fit(t)[1])
 
 
-def _fit(kind, P, N, tol):
+def _sphere(P, tol):
+    sphere = F.fit_sphere(P, tol)
+    miss = np.max(np.abs(np.linalg.norm(P - sphere.p["c"], axis=1) - sphere.p["r"]))
+    if miss <= tol:
+        return sphere
+    # Minimise peak *radial* error, not its squared-radius proxy
+    # (the latter favours small spheres on nearly flat panels).
+    from scipy.optimize import minimize
+
+    def constraints(x):
+        residual = np.linalg.norm(P - x[:3], axis=1) - x[3]
+        return x[4] - np.r_[residual, -residual]
+
+    def jacobian(x):
+        d = x[:3] - P
+        r = np.linalg.norm(d, axis=1, keepdims=True)
+        J = np.c_[np.divide(d, r, where=r > 0, out=np.zeros_like(d)), -np.ones(len(P))]
+        return np.c_[np.vstack((-J, J)), np.ones(2*len(P))]
+
+    x0 = np.r_[sphere.p["c"], sphere.p["r"], miss]
+    result = minimize(lambda x: x[4], x0, jac=lambda x: np.eye(5)[4], method="SLSQP",
+                      constraints=dict(type="ineq", fun=constraints, jac=jacobian),
+                      options={"ftol": 1e-10})
+    if result.success and result.x[3] > 0:
+        c, r = result.x[:3], result.x[3]
+        if np.max(np.abs(np.linalg.norm(P - c, axis=1) - r)) < miss:
+            return F.Prim("sphere", c=c, r=r)
+    return sphere
+
+
+def _fit(kind, P, N, tol, minimax=False):
     if kind == "plane":
-        return _plane(P, N)
+        return _plane(P, N, tol if minimax else None)
     if kind == "sphere":
+        if minimax:
+            centre = P.mean(0)
+            scale = np.linalg.norm(np.ptp(P, axis=0))
+            fit = _sphere((P-centre)/scale, tol/scale)
+            fit.p["c"] = centre + fit.p["c"]*scale
+            fit.p["r"] *= scale
+            return _axial(fit, P)
         return _axial(F.fit_sphere(P, tol), P)
     if kind == "cylinder":
         return _axial(F.fit_cylinder(P, tol, F.init_cylinder(P, N)), P)
@@ -267,18 +316,22 @@ def _normals(points):
     return np.where((n @ ref < 0)[:, None], -n, n)
 
 
-def fit_primitive(points, tol=.5, *, normals=None, kinds=None, diagnostics=None):
+def fit_primitive(points, tol=.5, *, normals=None, kinds=None, diagnostics=None,
+                  minimax=False, validation=None):
     """Fit a single point cloud (n,3) or regular panel grid (nu,nv,3).
 
     Return the first requested family meeting tol at every sample, else
     None. KINDS gives the default priority. Pass a list as diagnostics
     to receive the attempted fits and any rejection reasons. Use
     snap_panel for triangle and topology checks before replacing a mesh.
+    Set minimax to retry missed planes and spheres at a smaller peak.
+    Optional validation points enter the acceptance check only. The
+    returned RMS and peak still describe the fitting samples.
     """
-    return _select(points, tol, normals, kinds, diagnostics, None)
+    return _select(points, tol, normals, kinds, diagnostics, None, minimax, validation)
 
 
-def _select(points, tol, normals, kinds, diagnostics, triangles):
+def _select(points, tol, normals, kinds, diagnostics, triangles, minimax=False, validation=None):
     points = np.asarray(points, float)
     if points.ndim not in (2, 3) or points.shape[-1] != 3 or not np.isfinite(points).all():
         raise ValueError("expected finite xyz points or a grid of points")
@@ -287,6 +340,12 @@ def _select(points, tol, normals, kinds, diagnostics, triangles):
         raise ValueError("points must span a panel")
     if not np.isfinite(tol) or tol <= 0:
         raise ValueError("expected a finite positive tolerance")
+    if validation is not None:
+        validation = np.asarray(validation, float)
+        if (validation.ndim not in (2, 3) or validation.shape[-1] != 3
+                or not validation.size or not np.isfinite(validation).all()):
+            raise ValueError("expected finite validation XYZ samples")
+        validation = validation.reshape(-1, 3)
     kinds = KINDS if kinds is None else tuple(kinds)
     if not kinds or not set(kinds).issubset(KINDS):
         raise ValueError(f"choose among {KINDS}")
@@ -305,7 +364,7 @@ def _select(points, tol, normals, kinds, diagnostics, triangles):
                 raise ValueError("insufficient samples")
             if kind not in ("plane", "sphere") and N is None:
                 N = _normals(points)
-            result = _fit(kind, P, N, tol)
+            result = _fit(kind, P, N, tol, minimax)
             uv = result.uv(P)
             err = np.linalg.norm(result.evaluate(uv) - P, axis=-1)
             if triangles is not None:
@@ -315,6 +374,12 @@ def _select(points, tol, normals, kinds, diagnostics, triangles):
                 raise ValueError("non-finite projection")
             result.rms = row["rms"] = float(np.sqrt(np.mean(err*err)))
             result.peak = row["peak"] = float(err.max())
+            if validation is not None:
+                err = np.linalg.norm(result.project(validation) - validation, axis=1)
+                row["validationPeak"] = float(err.max())
+                if not np.all(err <= tol):
+                    row["reason"] = "validation sample outside tolerance"
+                    continue
             if result.peak > tol:
                 row["reason"] = "sample outside tolerance"
                 continue
@@ -369,7 +434,7 @@ def _measure_mesh(result, uv, points, faces, errors):
     return np.r_[errors, np.linalg.norm(centre - points[faces].mean(axis=1), axis=1)]
 
 
-def snap_panel(mesh, tol=.5, *, kinds=None, diagnostics=None):
+def snap_panel(mesh, tol=.5, *, kinds=None, diagnostics=None, minimax=False):
     """Replace one open, welded mesh patch by an exact trimmed face.
 
     Return (Snap, TopoDS_Face) or None. Every source triangle must fit
@@ -377,7 +442,8 @@ def snap_panel(mesh, tol=.5, *, kinds=None, diagnostics=None):
     to the ideal surface, before STEP export. The sample metrics combine
     all vertices and triangle centres with equal weight. Folded trims,
     seam crossings, disconnected panels and pinched rims are rejected.
+    Minimax retries planes and spheres that miss the vertex budget.
     """
     if not len(mesh.faces) or (mesh.area_faces <= 0).any():
         raise ValueError("expected nondegenerate triangles")
-    return _select(mesh.vertices, tol, mesh.vertex_normals, kinds, diagnostics, mesh.faces)
+    return _select(mesh.vertices, tol, mesh.vertex_normals, kinds, diagnostics, mesh.faces, minimax)

@@ -159,3 +159,139 @@ def plane_support(cage, seed, tolerance):
     if not np.all(np.sum(normals(cage.V) * after, axis=-1) > 0):
         return None
     return subd.Cage(vertices, cage.Q, sharp=cage.sharp), plane
+
+
+def _align(s, side, ref, geom, tol):
+    """Project directly when the edge has a known continuation. Otherwise
+    solve the normal and curvature constraints on the fixed CAD face."""
+    from OCP.BRepTools import BRepTools
+    from OCP.Geom import Geom_Plane, Geom_SurfaceOfLinearExtrusion
+    from OCP.GeomAbs import GeomAbs_Line
+    from OCP.Precision import Precision
+
+    poles = s.poles.copy()
+    P = edit._fwd(poles, side)
+    ends = ref.d([0., 1.])[0]
+    reverse = np.dot(ends[1] - ends[0], P[0, -1] - P[0, 0]) < 0
+    if reverse:
+        ends = ends[::-1]
+
+    if isinstance(geom, Geom_Plane) and ref.cu.GetType() == GeomAbs_Line:
+        # Three coplanar rows give zero normal curvature across the
+        # entire seam, including for arbitrary positive rational weights.
+        a, b = ends
+        normal = np.array(geom.Axis().Direction().Coord())
+        P[:3] -= ((P[:3] - a) @ normal)[..., None] * normal
+        t = (P[0] - a) @ (b - a) / np.sum((b - a)**2)
+        t[0], t[-1] = 0., 1.
+        if np.all(np.diff(t) > 0):
+            P[0] = a + t[:, None] * (b - a)
+            return s.with_poles(poles)
+    if isinstance(geom, Geom_SurfaceOfLinearExtrusion) and s.weights is None:
+        _, _, lo, hi = BRepTools.UVBounds_s(ref.face, ref.edge)
+        if hi - lo <= Precision.Confusion_s():
+            # Along a profile rim, continue each pole along a generator.
+            # The curve may not fit this basis. Check it after the solve.
+            axis = edit._along(side)
+            t = s.greville(axis)
+            P[0] = np.linalg.solve(s._basis(axis, t, 0), ref.d(1 - t if reverse else t)[0])
+            d = np.array(geom.Direction().Coord())
+            P[1:3] = P[0] + ((P[1:3] - P[0]) @ d)[..., None] * d
+            return s.with_poles(poles)
+    # Stay in this basis so the pole differences bound the displacement.
+    far = side[0] + str(1 - int(side[1]))
+    return edit.match(s, side, ref.face, ref.edge, "G2", tol=tol, hold={far: "G2"},
+                   max_poles=P.shape[1], verify=False)["surface"]
+
+
+def reblend_fixed(anchor, strips, *, max_move, tol=None, samples=64):
+    """Join independent strips to an exact OpenCascade face, leaving it fixed.
+
+    Each entry of strips is (edge of anchor, Surface, side name). For example,
+    use (edge, patch, "v0") when the patch starts at the edge. Only the first
+    three pole rows may move. Each strip needs at least six rows across the
+    join, keeping the opposite boundary through second order. Refine first
+    if necessary. Use full edges on a convex UV rectangle, with free ends
+    and no other joins. No trimming or corner reconstruction is performed.
+
+    max_move is a displacement budget in mm for each strip, separate from
+    source-fit error. tol has the keys of surfaceedit.default_tolerances().
+    Returns {ok, shape, surfaces, report}. A failed geometric check returns
+    no proposed geometry. The report includes the reason, each seam's G0,
+    G1 and G2 before and after, pole bounds and the sewn-edge measurements.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from OCP.BRepTools import BRepTools
+    from .stepedit import _trim_reason
+    from OCP.Geom import (Geom_Plane, Geom_SphericalSurface, Geom_CylindricalSurface,
+                          Geom_ConicalSurface, Geom_ToroidalSurface, Geom_SurfaceOfLinearExtrusion)
+
+    geom = BRep_Tool.Surface_s(anchor)
+    if not isinstance(geom, (Geom_Plane, Geom_SphericalSurface, Geom_CylindricalSurface,
+                             Geom_ConicalSurface, Geom_ToroidalSurface, Geom_SurfaceOfLinearExtrusion)):
+        raise ValueError("anchor must be a plane, sphere, cylinder, cone, torus or linear extrusion")
+    if _trim_reason(anchor, BRepTools.UVBounds_s(anchor)):
+        raise ValueError("need a full UV rectangle on the analytic face")
+    strips = list(strips)
+    tol = edit._tol(tol)
+    if not strips or not np.isfinite(max_move) or max_move < 0 or samples < 2:
+        raise ValueError("need strips, a nonnegative finite motion budget and at least two samples")
+    if any(not np.isfinite(v) or v <= 0 for v in tol.values()):
+        raise ValueError("join tolerances must be finite and positive")
+    report = dict(primitive=geom.DynamicType().Name(), maxMove=float(max_move), tol=tol, strips=[])
+
+    def reject(reason):
+        report["reason"] = reason
+        return dict(ok=False, shape=None, surfaces=[], report=report)
+
+    rims = S.boundary_edges(anchor)
+    surfaces = []
+    for edge, s, side in strips:
+        edit._check_side(s, side)
+        if not any(e.IsSame(edge) for e in rims) or BRep_Tool.IsClosed_s(edge) or BRep_Tool.Degenerated_s(edge):
+            raise ValueError("each strip needs its own open edge of the anchor")
+        rims = [e for e in rims if not e.IsSame(edge)]
+        if edit._fwd(s.poles, side).shape[0] < 6:
+            raise ValueError("need six pole rows across the join to preserve the opposite side")
+        ref = edit._FaceRef(anchor, edge)
+        new = _align(s, side, ref, geom, tol)
+        before = edit._measure_ref(s, side, ref, samples)
+        after = edit._measure_ref(new, side, ref, samples)
+        # A strip can lie along a subarc with perfect continuity and
+        # still leave part of the requested edge uncovered.
+        ends = ref.d([0., 1.])[0]
+        corners = edit._fwd(new.poles, side)[0, [0, -1]]
+        after["endpointGap"] = min(float(np.linalg.norm(corners - p, axis=1).max())
+                                   for p in (ends, ends[::-1]))
+        moved = edit._moved(s, new)
+        report["strips"].append(dict(side=side, before=before, after=after, moved=moved))
+        if moved["max_pole"] is None or moved["max_pole"] > max_move:
+            return reject("pole displacement exceeds the supplied motion budget")
+        if after["endpointGap"] > tol["g0"]:
+            return reject("strip does not cover both endpoints of the requested edge")
+        if not edit._within(after, 2, tol) or after["alpha_min"] <= 0 or S._opened_seams(s, new):
+            return reject("missing G2, reversed cross slope or opened patch seam")
+        try:
+            edit._check_c3_orientation(s, new, len(surfaces))
+        except ValueError:
+            return reject("strip reversed or collapsed a tangent frame")
+        surfaces.append(new)
+
+    shape = S.sew([anchor, *surfaces], tol=tol["g0"])
+    if shape.IsNull() or not BRepCheck_Analyzer(shape).IsValid():
+        return reject("invalid sewn shape")
+    faces, joins, free = classa._topology(shape)
+    exact = [i for i, f in enumerate(faces) if BRep_Tool.Surface_s(f) == geom]
+    # Each join consumes exactly two free edges. A partial match or an
+    # accidental join between ends must not pass as a successful blend.
+    if (len(exact) != 1 or len(faces) != len(strips) + 1 or len(joins) != len(strips)
+            or free != len(rims) + 3 * len(strips)
+            or {i for *_, pair in joins if exact[0] in pair for i in pair} != set(range(len(faces)))):
+        return reject("sewing did not preserve the anchor and every requested whole-edge join")
+    rows, _ = classa.edge_metrics(shape, samples)
+    report.update(openEdges=free, sewn=[{k: r[k] for k in ("edge", "faces", "G0", "G1", "G2",
+                                                         "G3", "stripeKink", "combKink")} for r in rows])
+    if not all(edit._within(r, 2, tol) for r in rows):
+        return reject("a sewn join misses G2")
+    return dict(ok=True, shape=shape, surfaces=surfaces, report=report)

@@ -107,6 +107,28 @@ def test_invalid_inputs_and_folded_winding_are_rejected():
     assert snap.snap_panel(mesh, kinds=("plane",)) is None
 
 
+def test_minimax_retry_and_independent_validation():
+    x, y = np.meshgrid(np.arange(-5., 6.), np.arange(-5., 6.))
+    cap = np.c_[x.ravel(), y.ravel(), np.sqrt(100 - x.ravel()**2 - y.ravel()**2)]
+    cap[len(cap)//2, 2] += .18
+    kw = dict(kinds=("sphere",))
+    assert snap.fit_primitive(cap, .1, **kw) is None
+    report = []
+    s = snap.fit_primitive(cap, .1, minimax=True, validation=[[0., 0., 10.]], diagnostics=report, **kw)
+    assert s is not None and s.peak <= .1 and report[0]["validationPeak"] <= .1
+    assert snap.fit_primitive(cap, .1, minimax=True, validation=[[0., 0., 9.82]], **kw) is None
+    with np.testing.assert_raises(ValueError):
+        snap.fit_primitive(cap, .1, validation=np.empty((0, 3)))
+
+    # A dense cluster around one edge skews the PCA normal. The four
+    # corners and the interior all lie within a flat slab of width .18.
+    corners = np.array([[i, j, .09] for i in (-5, 5) for j in (-5, 5)])
+    cloud = np.vstack([corners, np.c_[x.ravel(), y.ravel(), .09*np.sign(x.ravel())]])
+    assert snap.fit_primitive(cloud, .1, kinds=("plane",)) is None
+    plane = snap.fit_primitive(cloud, .1, kinds=("plane",), minimax=True)
+    assert plane and plane.peak <= .1
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

@@ -696,6 +696,65 @@ def test_shared_plane_support_checks_creases_and_the_other_side_of_a_thin_wall()
         plane_support(cage, [1, 3], .2)
 
 
+def test_reblend_keeps_a_fixed_plane_and_the_far_jet_or_returns_no_geometry():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pln
+    from loadpath.primitiveblend import reblend_fixed
+
+    plane = BRepBuilderAPI_MakeFace(gp_Pln(), -10., 0., 0., 10.).Face()
+    s = _plane(.05, 10, tilt_deg=2, n=7)
+    # Make the seam affine, like the plane's own straight edge.
+    poles = s.poles.copy()
+    poles[:, :, 1] = 10*s.greville("v")
+    s = s.with_poles(poles)
+    edge = E._ref(plane, None, s, "u0").edge
+    request = [(edge, s, "u0")]
+    result = reblend_fixed(plane, request, max_move=.5)
+    assert result["ok"], result["report"]
+    patch, = result["surfaces"]
+    assert np.array_equal(patch.poles[-3:], s.poles[-3:])
+    assert np.abs(patch.poles[:3, :, 2]).max() < 1e-12
+    join, = result["report"]["sewn"]
+    assert max(join[k] for k in ("G0", "G1", "G2")) < 1e-9
+    failed = reblend_fixed(plane, request, max_move=.01)
+    assert not failed["ok"] and failed["shape"] is None and "budget" in failed["report"]["reason"]
+    with np.testing.assert_raises_regex(ValueError, "own open edge"):
+        reblend_fixed(plane, request * 2, max_move=.5)
+    # A strip on the same side as the plane would double back over the face.
+    overlap = _plane(-.05, -10, n=7)
+    assert not reblend_fixed(plane, [(edge, overlap, "u0")], max_move=.5)["ok"]
+
+
+def test_reblend_curved_primitives_keeps_the_analytic_face_and_rational_weights():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import (Geom_CylindricalSurface, Geom_ConicalSurface, Geom_SphericalSurface,
+                          Geom_SurfaceOfLinearExtrusion, Geom_ToroidalSurface)
+    from OCP.gp import gp_Ax3, gp_Dir
+    from loadpath.primitiveblend import reblend_fixed
+
+    t = np.linspace(0, 10, 6)
+    for g, v0, r in [(Geom_CylindricalSurface(gp_Ax3(), 10.), -10., 10 + .01*t*t),
+                     (Geom_ConicalSurface(gp_Ax3(), np.arctan(.3), 10.), -10., 10 + .3*t + .01*t*t),
+                     (Geom_ToroidalSurface(gp_Ax3(), 20., 10.), -np.pi/4, 30 - .04*t*t),
+                     (Geom_SphericalSurface(gp_Ax3(), 10.), -np.pi/4, 10 - .04*t*t)]:
+        face = BRepBuilderAPI_MakeFace(g, 0., np.pi/2, v0, 0., 1e-7).Face()
+        s = S.revolve(S.Curve(np.c_[r + .1, 0*t, t], degree=5), angle=np.pi/2)
+        edge = E._ref(face, None, s, "v0").edge
+        result = reblend_fixed(face, [(edge, s, "v0")], max_move=.5)
+        assert result["ok"], result["report"]
+        assert np.array_equal(result["surfaces"][0].weights, s.weights)
+        assert result["report"]["strips"][0]["before"]["G2"] > 0.01
+        assert result["report"]["sewn"][0]["G2"] < 1e-9
+
+    profile = S.Curve([[0, 0, 0], [3, 1, 0], [7, 1, 0], [10, 0, 0]])
+    g = Geom_SurfaceOfLinearExtrusion(profile.geom, gp_Dir(0, 0, 1))
+    face = BRepBuilderAPI_MakeFace(g, 0., 1., -10., 0., 1e-7).Face()
+    s = S.Surface(profile.poles[:, None] + np.c_[t*0, t*t*.01+.1, t][None], 3, 5)
+    edge = E._ref(face, None, s, "v0").edge
+    result = reblend_fixed(face, [(edge, s, "v0")], max_move=.5)
+    assert result["ok"] and result["report"]["sewn"][0]["G2"] < 1e-9
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
