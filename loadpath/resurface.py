@@ -300,6 +300,17 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, 
     valid = bool(BRepCheck_Analyzer(shape).IsValid())
     if free or not valid:
         return None, None, None, None, f"sews with {free} free edges, valid {valid}", None
+    # what is delivered is the file: a solid valid in memory read back from STEP with one face invalid (a
+    # generated pod, 2026-12-14: 6 faces, 11,400 poles, face 3 of 0.33 m^2), so the file is what is checked
+    import os
+    import tempfile
+    from .step import write_step
+    with tempfile.TemporaryDirectory() as tmp:
+        wrote = write_step(shape, os.path.join(tmp, "layout.step"), verify=True, decimals=None, keep_readback=True)
+    if not wrote.get("readBackValid"):
+        bad = _brep_faults(wrote["readBackShape"]) if "readBackShape" in wrote else []
+        said = "; ".join(f"face {f['face']} ({f['area']:.3g} mm^2): {', '.join(f['why']) or 'BRepCheck'}" for f in bad[:3])
+        return None, None, None, None, f"its STEP reads back invalid{': ' + said if said else ''}", None
     side = max(max(r["edges"]) for r in rep["rectangles"])
     per_edge = np.sqrt(len(cage.Q) / len(box.Q))            # fine cage edges along one layout edge
     n = int(np.ceil(16 * side * per_edge)) + 1
@@ -315,6 +326,78 @@ def _layout_brep(cage, box, tolerance, samples, sigma, baseline, progress=None, 
     q = dict(layout="coarse", coarseLayout={k: rep[k] for k in ("faces", "layoutQuads", "layoutStars", "lines", "poles",
                                                                 "toFine", "seconds")}, sourceP99=g["lostP99"], grid=grid)
     return shape, len(surfaces), 0, True, q, (surfaces, n)
+
+
+def _brep_faults(shape):
+    """The faces BRepCheck finds invalid, and what of each it finds: [{face (index, classa's order), area
+    (mm^2), why: the wire checks that fail (IntersectWires, ClassifyWires, OrientationOfWires), "unorientable",
+    "edge k invalid" for its edges that fail, "tolerance" where the face's exceeds its least edge's (BRepCheck
+    asks it no larger), "self-intersecting" (BRepAlgoAPI_Check on the face alone)}]."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Check
+    from OCP.BRepCheck import BRepCheck_Analyzer, BRepCheck_Face, BRepCheck_NoError
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from .classa import _topology
+    an = BRepCheck_Analyzer(shape)
+    out = []
+    for i, f in enumerate(_topology(shape)[0]):
+        if an.IsValid(f):
+            continue
+        why = []
+        c = BRepCheck_Face(f)
+        for name, st in (("IntersectWires", c.IntersectWires()), ("ClassifyWires", c.ClassifyWires()),
+                         ("OrientationOfWires", c.OrientationOfWires())):
+            if st != BRepCheck_NoError:
+                why.append(f"{name} {str(st).split('.')[-1]}")
+        if c.IsUnorientable():
+            why.append("unorientable")
+        ex, k, tols = TopExp_Explorer(f, TopAbs_EDGE), 0, []
+        while ex.More():
+            e = TopoDS.Edge(ex.Current())
+            tols.append(BRep_Tool.Tolerance_s(e))
+            if not an.IsValid(e):
+                why.append(f"edge {k} invalid")
+            ex.Next()
+            k += 1
+        if tols and BRep_Tool.Tolerance_s(f) > min(tols):
+            why.append(f"tolerance {BRep_Tool.Tolerance_s(f):.3g} over its edges' {min(tols):.3g}")
+        try:
+            if not BRepAlgoAPI_Check(f, False, True).IsValid():
+                why.append("self-intersecting")
+        except Exception:                        # the check is a diagnosis, not the verdict
+            pass
+        g = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f, g)
+        out.append(dict(face=i, area=float(g.Mass()), why=why))
+    return out
+
+
+def _failing_share(shape, quality):
+    """The share of `shape`'s area on faces that fail the Class-A check `quality` (classa.check with
+    detail): a face that wiggles, or one beside an edge that breaks G0, G1 or a stripe."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    from .classa import _edge_failures, _topology
+    faces = _topology(shape)[0]
+    area = []
+    for f in faces:
+        g = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f, g)
+        area.append(float(g.Mass()))
+    area = np.asarray(area)
+    bad = {m["face"] for m in quality.get("faceMetrics", []) if m.get("wiggle")}
+    crease = set(quality.get("creases") or [])
+    live = [r for r in quality.get("edges", []) if r["edge"] not in crease]
+    for rows in _edge_failures(live, quality["thresholds"]).values():
+        for r in rows:
+            bad.update(int(x) for x in r["faces"])
+    return float(area[sorted(bad)].sum() / area.sum()) if len(bad) else 0.0
 
 
 def _nearest(mesh, points):
@@ -523,8 +606,9 @@ def lost_features(X, z, bound):
     the result (`z`: each sample's signed distance, `X`: the samples)
     over more of it than a lump reaches: ([{area (mm^2), centre, max
     (mm)}], largest first; the lumps' wavelength read, `lump_wavelength`,
-    or None where nothing was past the bound over enough area to need
-    it). One lump's crest lies within half its period, a disc wavelength
+    or None where too little was past the bound to need it, or most of
+    the source was, which the p99 fails and which leaves no lumps to read
+    it from). One lump's crest lies within half its period, a disc wavelength
     / 2 across, pi wavelength^2 / 16 of the surface, and above u RMS a
     smooth Gaussian field's crests average 4 pi sigma_g^2 / u^2 =
     wavelength^2 / (pi u^2) (Adler 1981, from its second spectral moment
@@ -552,8 +636,10 @@ def lost_features(X, z, bound):
     past = np.flatnonzero(d > float(bound))
     if len(past) <= 4:                  # the least wavelength read is two spacings: four samples' area
         return [], None
-    each = 4.0 * float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) ** 2
     within = np.flatnonzero(d <= float(bound))      # the lumps, read where the result carries the form
+    if len(within) < len(past):         # most of the source missed: the p99 fails it, and no lumps are carried to read
+        return [], None
+    each = 4.0 * float(cKDTree(X).query(X, k=2)[0][:, 1].mean()) ** 2
     wavelength = lump_wavelength(X[within], z[within])
     least = float(wavelength) ** 2
     if len(past) * each <= least:
@@ -569,6 +655,23 @@ def lost_features(X, z, bound):
         out.append(dict(area=round(len(own) * each, 1), centre=[round(float(v), 2) for v in X[own].mean(0)],
                         max=round(float(d[own].max()), 3)))
     return sorted(out, key=lambda f: -f["area"]), wavelength
+
+
+def _with_folds(gate, fit):
+    """The shape gate failed where the fit left its limit surface folded over (fair_fit's "folds",
+    subd._folds: a fine quad turned past 60 degrees from its neighbours across a smooth edge): a surface
+    that covers some of space twice is no solid's boundary, whatever its distance to the source. A box
+    cage of 304 quads on a pod-like box with 130 mm legs, 2026-12-14: 2 folds left, its legs drawn to
+    spikes with a fin of doubled surface between them (23 cm^3 inside it twice), while the source lay
+    within 13.6 mm of it for a 26 mm bound."""
+    n = int((fit or {}).get("folds") or 0)
+    if not n:
+        return gate
+    return dict(gate, folds=n, **{"pass": False})
+
+
+def _folds_said(g):
+    return f", its fit folds over at {g['folds']} faces" if g.get("folds") else ""
 
 
 def _lost_said(g):
@@ -881,6 +984,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t0 = time.time()
     stages = {}
+    symmetry_unheld = []           # found planes the whole mesh does not carry (`whole_symmetries`)
 
     def stage(name, t):
         stages[name] = round(stages.get(name, 0.0) + time.time() - t, 2)
@@ -982,7 +1086,6 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         # a clean mesh has no lumps, its mirror mismatch is its facets, and a cage chased to that is `loadpath
         # surface`'s job (a real water bottle: sigma 0.01 mm, the sparse layout found no cage at all)
         floor = subd.pick_tolerance(noise=subd.noise(m))[0]
-        symmetry_unheld = []
         if syms and symmetry == "auto":
             syms, unheld = whole_symmetries(m, syms, floor)
             for s_, g_s in unheld:
@@ -1155,13 +1258,13 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if not samples:
             # the shape against the SOURCE (a sealed skin can itself have lost it), with the lumps the fit read
             samples["X"], samples["buried"] = source_samples(source)
-        g = shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"],
-                       features=True)
+        g = _with_folds(shape_gate(surf, samples["X"], sigma if sigma else fr.get("sigma"), tol, samples["buried"],
+                                   features=True), fr)
         stage("gates", t)
         if progress:
             progress(f"shape gate ({rep.get('route')} cage, {len(c.Q)} quads): the source's p99 {g['lostP99']:.3f} mm "
                      f"off the result, {g['ratio']:.1f} x its noise {g['noise']:.3f} mm (limit {g['limit']:.1f})"
-                     f"{_lost_said(g)}: {'pass' if g['pass'] else 'FAIL'}")
+                     f"{_lost_said(g)}{_folds_said(g)}: {'pass' if g['pass'] else 'FAIL'}")
         return c, rep, fr, surf, g
 
     skin = {}
@@ -1204,12 +1307,14 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         lost = None
         if crep.get("route") == "box" and not gate["pass"] and not _quad_route_due(crep, gate, tol):
             gs = skin_gate(surface, gate)
-            if not gs["pass"]:
+            if not gs["pass"] or gate.get("folds"):
                 lost = gs
         if _quad_route_due(crep, gate, tol) or lost is not None:
             why = (f"the box cage stopped short of the form (estimated {crep['formError']:.2f} mm RMS for {tol:.2f}: "
                    f"{crep.get('stopped')}) and its result lost the source's shape ({gate['ratio']:.1f} x the noise, "
                    f"limit {gate['limit']:.1f})") if lost is None else (
+                   f"the box cage's fit folds over at {gate['folds']} faces, though its estimate read "
+                   f"{crep['formError']:.2f} mm RMS for {tol:.2f} ({crep.get('stopped')})") if gate.get("folds") else (
                    f"the box cage's result misses the skin it was laid on (p99 {lost['lostP99']:.2f} mm, {lost['ratio']:.1f} x "
                    f"the noise, limit {lost['limit']:.1f}), though its estimate read {crep['formError']:.2f} mm RMS for "
                    f"{tol:.2f} ({crep.get('stopped')})")
@@ -1250,11 +1355,38 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if progress:
             progress(f"revolution: {q['meridianPoles']} meridian poles, {faces} rational patches")
     else:
-        coarse, read_on = None, None
+        coarse, read_on, graded = None, None, None
         if layout and box is not None:
             coarse = _layout_brep(cage, box, tol, samples, sigma if sigma else frep.get("sigma"), gate, progress,
                                   mesh=mesh)
-        if coarse is not None and coarse[0] is not None:
+        if coarse is not None and coarse[0] is not None and check:
+            # the coarse layout only where it fails no more of its area on the Class-A check than the lines
+            # layout (a generated pod, 2026-12-14: 6 faces each wiggling, the legs gone and a needle at the
+            # pipe end, against 69 of the lines layout's 809 faces)
+            from . import classa
+            lines_b = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam, lines=all_lines)
+            try:
+                gc = classa.check(coarse[0], target=target, grid=coarse[4]["grid"], detail=True,
+                                  form=classa.MeshForm(surface.vertices, surface.faces, surface.vertex_normals))
+                gl = classa.check(lines_b[0], target=target, detail=True)
+                share = (_failing_share(coarse[0], gc), _failing_share(lines_b[0], gl))
+            except Exception as e:
+                share, gc, gl = None, None, None
+                why_not = f"not graded ({type(e).__name__}: {e})"
+            if share is not None and share[0] <= share[1]:
+                shape, faces, free, valid, q, read_on = coarse
+                graded = gc
+            else:
+                why_not = (why_not if share is None else f"fails the Class-A check on {share[0]:.0%} of its area, the "
+                           f"lines layout on {share[1]:.0%}")
+                shape, faces, free, valid, q = lines_b
+                graded = gl
+                q = dict(q, coarseLayout=dict(coarse[4]["coarseLayout"], refused=why_not))
+            if progress:
+                progress(f"coarse layout {'kept' if q.get('layout') == 'coarse' else 'refused'}: "
+                         + (f"fails {share[0]:.0%} of its area on the Class-A check, the lines layout {share[1]:.0%}"
+                            if share is not None else why_not))
+        elif coarse is not None and coarse[0] is not None:
             shape, faces, free, valid, q, read_on = coarse
         else:
             shape, faces, free, valid, q = _brep(cage, tol, g2=g2, progress=progress, mesh=mesh, families=fam,
@@ -1276,7 +1408,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     t = time.time()
     quality = None
-    if check:
+    if check and not turned and graded is not None:
+        # graded once before the choice, on the faces now written (decimals None: the file's geometry)
+        quality = {k: v for k, v in graded.items() if k not in ("edges", "faceMetrics")}
+    elif check:
         from . import classa
         try:
             if turned:
@@ -1306,8 +1441,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             if len(np.unique(face_ids)) != faces:
                 raise RuntimeError("resurface: could not tessellate every face of the written STEP")
             inspection = dict(basis="step", deflection=chord, triangles=len(surface.faces))
-        gate = shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"],
-                          features=True)
+        gate = _with_folds(shape_gate(surface, samples["X"], sigma if sigma else frep.get("sigma"), tol,
+                                      samples["buried"], features=True), frep)
         if progress:
             progress(f"written STEP: source p99 {gate['lostP99']:.3f} mm{_lost_said(gate)}, shape "
                      f"{'pass' if gate['pass'] else 'FAIL'}")

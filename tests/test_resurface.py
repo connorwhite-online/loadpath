@@ -1326,6 +1326,26 @@ def test_shape_gate_leaves_out_what_the_seal_buried_and_counts_what_it_bridged()
     assert b2 == 0.0 and not R.shape_gate(skin, X2, 0.05, 0.1, b2)["pass"]
 
 
+def test_a_layout_is_judged_on_the_area_of_its_failing_faces():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from loadpath import classa
+    box = BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()
+    assert R._brep_faults(box) == []                                     # valid: nothing to diagnose
+    q = classa.check(box, detail=True)
+    assert R._failing_share(box, q) == 0.0                               # its edges are creases, its faces flat
+    area = {round(a) for a in (200.0, 300.0, 600.0)}
+    total = 2 * sum(area)
+    q["faceMetrics"] = [dict(m, wiggle=m["face"] == 0) for m in q["faceMetrics"]]
+    one = R._failing_share(box, q)
+    assert round(one * total) in area, one                               # one face's share of the area
+    e = q["edges"][0]                                                    # an edge read as smooth that breaks G1
+    q["creases"] = [c for c in q["creases"] if c != e["edge"]]
+    q["edges"] = [dict(r, G1=99.0) if r["edge"] == e["edge"] else r for r in q["edges"]]
+    both = R._failing_share(box, q)
+    assert both > one and round(both * total) <= round(one * total) + 2 * 600, (one, both)
+
+
 def test_a_lost_shape_fails_the_quality_pass():
     q = {"pass": True, "failures": [], "counts": {"fail": {"G0": 0, "wiggle": 0}}}
     R._with_shape(q, {"pass": False, "ratio": 14.2, "limit": 6.67, "lostP99": 6.45, "lostShare": 0.11})

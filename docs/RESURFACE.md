@@ -535,6 +535,33 @@ character as a spindle. The report said nothing about either. Four changes follo
     25, so they are not laid there.
   - tests/test_cage_growth.py's box with a 60 mm leg, laid afresh: 64 quads lose the leg (p99 21.7 mm). Two
     rounds give 132 quads, p99 4.3 mm, with all 1714 mm of the lines taken as edges laid as creases.
+- (2026-12-14) A feature lost in one place fails the gate where the p99 lets it through
+  (`resurface.lost_features`, `shapeGate.features`). Samples past the bound are joined within two sample
+  spacings. A region larger than lambda^2 is a lost feature: a lump's crest past the bound covers at most
+  pi lambda^2 / 16, and Adler's excursion area at level u is lambda^2 / (pi u^2). lambda is the lumps'
+  wavelength, read off the semivariogram of the signed miss within the bound (`lump_wavelength`; fair_fit's
+  own reading, 297 mm for a 60 mm truth on the pod, is pulled by the body's lean). A pod's lost neck end
+  reads 7,964 mm^2, 52.6 mm off, on a share the p99 passes.
+- A found symmetry is imposed only where the whole mesh carries it (`resurface.whole_symmetries`,
+  `symmetryUnheld`): the shape gate applied to the mesh's own image, tau = hypot(sqrt 2 x its noise, floor),
+  a lost feature failing it. `find_symmetries` accepts a robust (partial) mirror. On the pods it returned
+  x = 0, which the neck breaks, and z = 140, which the legs break; the exactly symmetric fit then made the legs
+  cones and the neck's fittings blobs. Sigma is still read from every found symmetry.
+- A fit that folds (fair_fit's `folds`) fails the gate: a folded limit surface bounds no solid. A pod's box
+  cage (304 quads) passed at p99 13.6 mm with 2 folds, the legs spikes with a fin and 23 cm^3 of the result
+  overlapping itself (winding number); the two-way distance and the lost-feature check both missed it.
+- fairfit's plane hold is unchanged. Held only where every face a point's limit samples weigh in lies in
+  the plane, the pod with legs at x +-150 kept its box cage (384 quads, p99 10.4 mm, 78 faces, wiggle 22),
+  but the bench mouse's base held no point (its border faces are part fillet). With the mirrors fixed, the
+  old rule carries the neck too: its erasure came with the imposed x mirror. On the old rule the pod's box
+  cage folds at 4 faces and the quad route is kept.
+
+  | pod, 4 cores, `check` | before (fb4fc35 + lost features) | after |
+  |---|---|---|
+  | neck, legs at x +-150, 4 bosses | 564 quads grown, p99 20.4, 331 s, G1 6, kink 3, wiggle 63 | box refused (folds), quad route 474, p99 11.5, 222 s, 317 faces, G1 0, kink 0, wiggle 38 |
+  | neck, legs at x -100 and +250 | 1949 quads, p99 16.9, 449 s, 680 faces, G1 23, kink 21, wiggle 146 | box refused (folds), quad route 1245, p99 10.9, 203 s, 394 faces, G1 0, kink 0, wiggle 34 |
+
+  After: two runs at once on the 4 cores (the second alone: 155 s).
 
 Measured with `resurface` from the CLI, the bench meshes byte-identical to `generate(name, level, seed=0)`, on 4
 cores shared with other runs. Before is a517d84, after is the four changes together:
@@ -559,6 +586,16 @@ it reads the points as well as S does (p99): the fewest poles that keep S's accu
 faces sew into a valid solid whose source p99 is no worse than S's plus the tolerance; else today's export
 runs and `patches.coarseLayout` says why. Its Class-A check grades each iso-curve's comb less S's comb
 (`classa.check(form=MeshForm(...))`).
+
+Since 2026-12-14 it is also kept only when its STEP file reads back valid (`_brep_faults` names what BRepCheck
+finds on each failing face: wire statuses, edges, tolerance, self-intersection) and, with `check`, when it
+fails no more of its area on the Class-A check than the lines layout built beside it (`_failing_share`:
+wiggling faces and faces beside a G0, G1 or stripe break that is not a crease). Otherwise the lines layout
+is delivered and `patches.coarseLayout.refused` says why. A generated pod came out as 6 faces of 11,400
+poles, valid in memory, with face 3 (0.33 m^2) invalid on read-back though its wires passed, every face
+wiggling, the legs gone and a needle at the pipe end, against 69 wiggling faces of the lines layout's 809.
+Not reproduced here: with its mirrors held only where the whole mesh carries them, the pods keep the box
+cage or refuse the layout ("two layout paths cannot be laid apart"). The coarse layout came in with #54.
 
 | model (4 cores, `resurface(mesh)` on the sealed skin) | faces | poles | source p99 (S) | shape gate | Class-A fails | s |
 |---|---|---|---|---|---|---|
