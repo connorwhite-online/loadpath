@@ -40,6 +40,8 @@ The one-third-degree sweep is checked at a crossing of two peak sites,
 and between its lights on the six reopened Carrera faces.
 Vectorizing across lights and reusing repeated trial scans are checked
 against the full field, both Carrera losses and the reopened STEP faces.
+Common light coordinates for comparing peak envelopes are checked on
+analytic switches of the winning site and on reopened Carrera trims.
 """
 import numpy as np
 from numba import config, njit
@@ -136,13 +138,15 @@ def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
 
 
-def _zebra_controls(jets, size):
-    """Homogeneous Bezier controls for both squared rates on one quadrant.
+def _zebra_controls(jets, size, *, common_frame=False):
+    """Homogeneous Bezier controls on one quadrant for both stripe rates.
 
     Let (u,v) be an unnormalized light, S = u²+v², D = a²+b²S and
     N = b∇a - a∇b, with a linear in the light. The phase gradient is
     √S N/D. Its direction and log-spacing rates share the positive
-    degree-six denominator D (S |N|² + (pitch/size)² D²).
+    degree-six denominator D (S |N|² + (pitch/size)² D²). Return squared
+    norms in each site's slope frame for maxima. For peak differences
+    keep the vectors in one common frame until after subdivision.
     """
     from math import comb
 
@@ -158,17 +162,23 @@ def _zebra_controls(jets, size):
     b = 1-p*p-q*q
     if (abs(b) <= np.finfo(float).eps*(1+p*p+q*q)).any():
         raise ValueError("singular reflection phase for a light perpendicular to the slope")
-    # Put u along the slope so D has no mixed term. This avoids
-    # cancellation near unit slope. Hold this frame fixed in x and y.
-    length = np.hypot(p, q)
-    c = np.divide(p, length, out=np.ones_like(p), where=length != 0)
-    s = np.divide(q, length, out=np.zeros_like(p), where=length != 0)
+    if common_frame:
+        # Comparing two maxima at the same light requires the same
+        # angular parameter at every site. D can now have a mixed term.
+        c, s = 1., 0.
+        a = -2*np.array([p, q])
+    else:
+        # Put u along the slope so D has no mixed term. This avoids
+        # cancellation near unit slope. Hold this frame fixed in x and y.
+        length = np.hypot(p, q)
+        c = np.divide(p, length, out=np.ones_like(p), where=length != 0)
+        s = np.divide(q, length, out=np.zeros_like(p), where=length != 0)
+        a = -2*np.array([length, np.zeros_like(p)])
 
     def project(x, y):
         return np.array([c*x+s*y, c*y-s*x])
 
     S = np.array([[1.], [0.], [1.]])
-    a = -2*np.array([length, np.zeros_like(p)])
     ax, ay = -2*project(xx, xy), -2*project(xy, yy)
     bx, by = -2*(p*xx+q*xy), -2*(p*xy+q*yy)
     nx, ny = b*ax-a*bx, b*ay-a*by
@@ -194,9 +204,13 @@ def _zebra_controls(jets, size):
 
     dx, sx = rates(nxx, mixed-skew, ax, bx)
     dy, sy = rates(mixed+skew, nyy, ay, by)
+    den = mul(D, W)
+    if common_frame:
+        vectors = np.stack((dx.T, dy.T, sx.T, sy.T, den.T, abs(den.T)), axis=2)
+        vectors /= np.array([comb(6, i) for i in range(7)])[None, :, None]
+        return vectors
     # Bound the squared norms directly. A constant rate can have a
     # rotating vector, whose component hull would need many splits.
-    den = mul(D, W)
     # Keep each probe's controls together for the hull scan and splits.
     net = np.empty((len(jets), 13, 3))
     net[:, :, 0] = (mul(dx, dx) + mul(dy, dy)).T

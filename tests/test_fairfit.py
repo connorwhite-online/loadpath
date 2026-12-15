@@ -686,6 +686,79 @@ def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
             _zebra_arcs(broken, True, best, upper, 1+1e-6)
 
 
+def test_zebra_change_finds_switches_missed_by_540_lights():
+    from loadpath import classa, highlightfit as hf
+    from loadpath.zebradelta import zebra_change
+
+    base = np.zeros((2, 9))
+    base[:, 2] = base[:, 4] = 1.
+    trial = base[:1].copy()
+    factor = 4/(4 + classa.STRIPE_PITCH**2)
+    # In units of factor the reference direction peak is the larger
+    # of |cos(2a)| and |sin(2a)|. Spacing is hypot(1, direction).
+    # Both candidate rates are constant, even as the vectors rotate.
+    base[:, 5:] = [[1, 0, 1, 0], [np.sqrt(2), 0, 0, np.sqrt(2)]]
+    trial[:, 5:] = .71*np.array([1, 0, -1, 0])
+    assert (hf._light_maxima(trial, 1., hf._THIRDS)[0] < hf._light_maxima(base, 1., hf._THIRDS)[0]).all()
+    atol = 1e-9
+    peaks = zebra_change(base, trial, 1., atol)
+    for key, value in (("direction", .5), ("logSpacing", 1.5)):
+        r = peaks[key]
+        exact = factor*(.71 - np.sqrt(value))
+        assert r["lower"] <= exact + 1e-14 and r["upper"] >= exact - 1e-14
+        assert 0 <= r["upper"] - r["lower"] <= atol
+        np.testing.assert_allclose(np.rad2deg(r["angle"]) % 45, 22.5, atol=1e-6)
+
+    # Orthogonal rank-one tensors give spacing cos² and sin². The
+    # direction rates both vanish 45° from the spacing switch. This
+    # exposes cancellation from subdividing pre-squared controls.
+    trial[:, 5:] = .502*np.array([1, 0, -1, 0])
+    for switch in (52., 179 + 5/6):
+        phi = np.deg2rad(switch) + np.array([-1, 1])*np.pi/4
+        c, s = np.cos(phi), np.sin(phi)
+        base[:, 5:] = np.column_stack([c**3, c*c*s, c*s*s, s**3])
+        peaks = zebra_change(base, trial, 1., atol)
+        for key, value in (("direction", .502), ("logSpacing", .002)):
+            r = peaks[key]
+            assert r["lower"] <= value*factor + 1e-14 and r["upper"] >= value*factor - 1e-14
+            assert 0 <= r["upper"] - r["lower"] <= atol
+    # The last switch is halfway across the final gap before the wrap.
+    assert (hf._light_maxima(trial, 1., hf._THIRDS)[0][:, 1] < hf._light_maxima(base, 1., hf._THIRDS)[0][:, 1]).all()
+    np.testing.assert_allclose(np.rad2deg(peaks["logSpacing"]["angle"]) % 90, 89 + 5/6, atol=1e-6)
+
+
+def test_zebra_change_matches_tilted_fields_and_checks_singularities():
+    from loadpath import highlightfit as hf
+    from loadpath.zebradelta import zebra_change
+
+    rng = np.random.default_rng(911)
+    pair = [rng.normal(size=(n, 9))*.08 for n in (7, 11)]
+    for x in pair:
+        x[:, :2] *= 3
+    peaks = zebra_change(*pair, 45., 1e-8)
+    lights = np.r_[np.linspace(0., np.pi, 7201), [r["angle"] for r in peaks.values()]]
+    a, b = [np.linalg.norm(hf.zebra_field(x, 45., lights), axis=-1) for x in pair]
+    for k, key in enumerate(("direction", "logSpacing")):
+        r = peaks[key]
+        assert (b[:, :, k].max(0) - a[:, :, k].max(0)).max() <= r["upper"] + 1e-13
+        assert 0 <= r["upper"] - r["lower"] <= 1e-8
+        for name, field in (("reference", a), ("candidate", b)):
+            rates = field[:, k-2, k]
+            assert rates.argmax() == r[name+"Index"]
+            np.testing.assert_allclose(rates.max(), r[name], rtol=1e-12)
+        assert r["lower"] == r["candidate"] - r["reference"]
+    for r in zebra_change(pair[0], pair[0], 45., 1e-8).values():
+        assert r["lower"] == r["upper"] == 0.
+    for bad in (0., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "tolerance"):
+            zebra_change(*pair, 45., bad)
+    # A near-unit diagonal slope loses significant digits at 135° in
+    # the common frame. Do not silently certify this arc.
+    jets = np.array([[.99/np.sqrt(2)]*2 + [.03, 0, .03, .03, 0, 0, .03]])
+    with np.testing.assert_raises_regex(ValueError, "denominator"):
+        zebra_change(jets, jets*.5, 1000., 1e-9)
+
+
 def test_zebra_peak_report_locates_the_step_probe():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -717,7 +790,7 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
     import trimesh
-    from loadpath import surfacing as S
+    from loadpath import classa, surfacing as S
     from loadpath.benchmarks.highlightfit import _measure
 
     points, faces = _cosine_panel()
@@ -728,13 +801,16 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
     hole = np.unique(faces[[54, 55]])
     panel = trimesh.Trimesh(points, np.delete(faces, [54, 55], axis=0), process=False)
     surface = S.fit_scattered_panel(points, .001, (9, 9))
+    base = S.fit_scattered_panel(points, .03, (7, 7))
+    reference = classa._face_eval(base.face())
     spacing = .16
     with TemporaryDirectory() as folder:
         path = Path(folder)/"panel.step"
         report = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing)
         # Split within edges, including the short hole loop.
         with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 37*len(ff._DERIVS)*points.itemsize):
-            blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing, match_lights=True)
+            blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing, match_lights=True,
+                               reference=reference, change_atol=1e-5)
         swept = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
                          match_lights=True, sweep_lights=True)
         thirds = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
@@ -753,7 +829,7 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
             probes.append(np.linspace(q[i], q[j], count+1)[1:-1])
         probes = np.vstack(probes)
         assert loop["probes"] == len(probes)
-        assert "lightPeaks" not in loop
+        assert "lightPeaks" not in loop and "peakChange" not in loop
         lights = blocked["trimLoops"][number]["lightPeaks"]
         angles = _zebra_scores(points, panel.faces, surface, probes, by_light=True)
         np.testing.assert_allclose(lights["directionRadPerM"], 1000*angles[:, 0], rtol=1e-9)
@@ -767,6 +843,19 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
             np.testing.assert_array_equal(values[::3], dense[key])
         expected = _zebra_scores(points, panel.faces, surface, probes)
         for key, units in (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM")):
+            change = blocked["trimLoops"][number]["peakChange"][units]
+            assert 0 <= change["upper"] - change["lower"] <= 1e-5
+            np.testing.assert_allclose(change["candidate"]["rate"] - change["reference"]["rate"], change["lower"])
+            angle = np.deg2rad(change["angleDeg"])
+            for name, fit in (("reference", base), ("candidate", surface)):
+                site = change[name]
+                assert site["loop"] == number
+                i, j = site["edge"]
+                uv = q[i] + site["fraction"]*(q[j] - q[i])
+                np.testing.assert_allclose(site["uv"], uv)
+                np.testing.assert_allclose(site["pointMm"], fit(*uv, grid=False)[0], atol=1e-10)
+                rates = _zebra_scores(points, panel.faces, fit, probes, by_light=True, lights=[angle])
+                np.testing.assert_allclose(site["rate"], 1000*rates[0, int(key == "logSpacing")], rtol=1e-9)
             r = loop["zebraPeaks"][units]
             other = blocked["trimLoops"][number]["zebraPeaks"][units]
             assert r["loop"] == number and report["trimZebraPeaks"][units]["loop"] == 1
@@ -791,6 +880,10 @@ def test_trim_zebra_spacing_requires_a_light_search_and_positive_distance():
     for spacing, rtol in ((1., None), (0., 1e-6), (-1., 1e-6), (np.inf, 1e-6), (np.nan, 1e-6)):
         with np.testing.assert_raises_regex(ValueError, "trim spacing"):
             benchmark(None, None, zebra_rtol=rtol, trim_spacing=spacing)
+    for spacing, rounds, atol in ((1., 0, 1e-6), (None, 1, 1e-6), (1., 1, 0.), (1., 1, np.nan)):
+        with np.testing.assert_raises_regex(ValueError, "trim change"):
+            benchmark(None, None, triangle_precision=.001, light_rounds=1, zebra_refine=True, span_refine=True,
+                      zebra_rtol=1e-6, trim_spacing=spacing, trim_rounds=rounds, trim_change_atol=atol)
 
 
 def test_trimmed_highlight_cell_assembly_matches_dense_spline():
@@ -1227,7 +1320,7 @@ def test_trim_sweep_rows_use_each_sites_own_angle_and_rate():
     np.testing.assert_allclose(rows @ step, diff, atol=1e-8, rtol=1e-8)
 
 
-def _zebra_scores(points, faces, surface, rim=None, *, by_light=False, sweep=False):
+def _zebra_scores(points, faces, surface, rim=None, *, by_light=False, sweep=False, lights=None):
     """Independently differentiate the returned face in physical units."""
     from loadpath import classa, highlightfit as hf
 
@@ -1241,7 +1334,7 @@ def _zebra_scores(points, faces, surface, rim=None, *, by_light=False, sweep=Fal
     jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
     if by_light:
         angles = np.deg2rad(np.arange(180)) if sweep else hf._REFINED_ANGLES
-        field = hf.zebra_field(jets, np.hypot(sx, sy), angles)
+        field = hf.zebra_field(jets, np.hypot(sx, sy), angles if lights is None else lights)
         return np.linalg.norm(field, axis=-1).max(axis=0)
     if rim is not None:
         return hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
@@ -2903,6 +2996,8 @@ if __name__ == "__main__":
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
               test_zebra_peak_report_locates_the_step_probe,
+              test_zebra_change_finds_switches_missed_by_540_lights,
+              test_zebra_change_matches_tilted_fields_and_checks_singularities,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,
