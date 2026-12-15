@@ -21,6 +21,8 @@ Use --focus to compare the rim fit with one extra reweighted edge step.
 Add --focus-steps N above one to compare one step with up to N steps.
 Add --focus-interior to compare edge focus with the same step budget
 also available to maxima inside the window.
+Add --focus-edge-energy to compare norm and sixth-power energy ratios
+on the perimeter with the same focus settings and round budget.
 Use --repair with positive --refine to compare all three screen fits
 before and after optional curvature comb repair.
 --triangle-precision also bounds the interiors of clipped GLB triangles
@@ -98,10 +100,12 @@ def timed(points, band, methods, repeats, probes, triangles=None, precision=None
             loss = options.pop("refine_loss", "quadratic")
             focus_steps = options.pop("focus_steps", 1)
             focus_interior = options.pop("focus_interior", False)
+            focus_edge_energy = options.pop("focus_edge_energy", False)
             field = Field(**options) if energy == "angular" else None
             surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
                                 peak_samples=probes, peak_triangles=triangles, triangle_precision=precision,
-                                refine_loss=loss, focus_steps=focus_steps, focus_interior=focus_interior)
+                                refine_loss=loss, focus_steps=focus_steps, focus_interior=focus_interior,
+                                focus_edge_energy=focus_edge_energy)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
     for key in methods:
@@ -172,7 +176,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
 
 
 def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False, focus=False,
-           repair=None, focus_steps=1, focus_interior=False):
+           repair=None, focus_steps=1, focus_interior=False, focus_edge_energy=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -194,11 +198,11 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sex
                 for name, extent, pair in rows]
     for angle, path in paths.items():
         _sheet(rendered, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair,
-               focus_steps, focus_interior)
+               focus_steps, focus_interior, focus_edge_energy)
 
 
 def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair=None,
-           focus_steps=1, focus_interior=False):
+           focus_steps=1, focus_interior=False, focus_edge_energy=False):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -222,6 +226,8 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
     titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
     if repair:
         titles = (repair, "With comb repair")
+    elif focus_edge_energy:
+        titles = ("Norm-weighted edges", "Energy-weighted edges")
     elif focus_interior:
         titles = ("Edge focus", "Edge and interior focus")
     elif focus_steps > 1:
@@ -262,7 +268,10 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
 
 
 def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
-              quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1, focus_interior=False):
+              quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1, focus_interior=False,
+              focus_edge_energy=False):
+    if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and not focus):
+        raise ValueError("focus_edge_energy must be boolean and needs focus when enabled")
     if not isinstance(focus_interior, (bool, np.bool_)) or (focus_interior and not focus):
         raise ValueError("focus_interior must be boolean and needs focus when enabled")
     if (not isinstance(focus_steps, (int, np.integer)) or isinstance(focus_steps, bool)
@@ -311,6 +320,9 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         if focus_interior:
             methods["interior"] = dict(methods[render[1]], focus_interior=True)
             render = (render[1], "interior")
+        if focus_edge_energy:
+            methods["edgeEnergy"] = dict(methods[render[1]], focus_edge_energy=True)
+            render = (render[1], "edgeEnergy")
     for name, grid in grids.items():
         views, panels[name] = {}, {}
         samples = None if probes is None else probes[name]
@@ -337,10 +349,10 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
             stats.update(quality)
             if "repairStatus" in s.fit:
                 stats["repairStatus"] = s.fit["repairStatus"]
-            if key in ("focus", "continued", "interior"):
+            if "focusStatus" in s.fit:
                 for field in ("focusStatus", "focusAttempts", "focusAccepted"):
                     stats[field] = s.fit[field]
-            if key in ("rim", "focus", "continued", "interior"):
+            if "rimStatus" in s.fit:
                 stats["rimStatus"] = s.fit["rimStatus"]
             panels[name][key] = stats
             views[key] = back, stats
@@ -360,7 +372,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         paths = {angle: out / f"{prefix}-{angle}.png" for angle in (35, 80)}
         sheets(pairs, paths, band, probes is not None, refine, bounded=meshes is not None,
                quartic=quartic, sextic=sextic, rim=rim, focus=focus, repair=title, focus_steps=focus_steps,
-               focus_interior=focus_interior)
+               focus_interior=focus_interior, focus_edge_energy=focus_edge_energy)
     return results
 
 
@@ -381,6 +393,7 @@ if __name__ == "__main__":
     comparison.add_argument("--focus", action="store_true", help="compare rim with one extra focused edge step")
     parser.add_argument("--focus-steps", type=int, default=1, help="compare one with up to N focused steps")
     parser.add_argument("--focus-interior", action="store_true", help="also focus on interior peaks")
+    parser.add_argument("--focus-edge-energy", action="store_true", help="also focus edges by local energy")
     parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     args = parser.parse_args()
     guard = args.guard or args.triangle_precision is not None
@@ -398,6 +411,8 @@ if __name__ == "__main__":
         parser.error("--focus needs --refine of at least two")
     if args.focus_interior and not args.focus:
         parser.error("--focus-interior needs --focus")
+    if args.focus_edge_energy and not args.focus:
+        parser.error("--focus-edge-energy needs --focus")
     if args.focus_steps < 1 or (args.focus_steps != 1 and not args.focus):
         parser.error("--focus-steps must be positive and needs --focus when changed")
     if args.repeats < 1:
@@ -413,4 +428,5 @@ if __name__ == "__main__":
     benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats,
               probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision,
               quartic=args.quartic, sextic=args.sextic, rim=args.rim, focus=args.focus, repair=args.repair,
-              focus_steps=args.focus_steps, focus_interior=args.focus_interior)
+              focus_steps=args.focus_steps, focus_interior=args.focus_interior,
+              focus_edge_energy=args.focus_edge_energy)

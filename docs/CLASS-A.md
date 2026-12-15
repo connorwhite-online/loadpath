@@ -2419,6 +2419,51 @@ triangle upper bound below 0.499925 mm. The 32-light peak stayed at
 51.291 µrad/mm² on the positive-X door. These windows have no shared
 joins.
 
+### Concentrating edge refinement on peak energy
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --focus-interior --focus-edge-energy --repeats 1
+```
+
+Compare `interior` with `edgeEnergy`. Both spend four rounds on the
+rim fit and allow three focused attempts. In `highlight.fit` use
+`refine=7, refine_loss="focus", focus_steps=3, focus_interior=True`
+and add `focus_edge_energy=True` for the latter.
+
+Let r be the local combined variation norm divided by its maximum on
+the closed fitting grid. The default multiplies each perimeter residual
+by r. The option uses r⁶, the ratio of local sixth-power energy densities.
+This multiplies its squared contribution by r¹² and gives less weight
+to moderate peaks. Freeze the factors during each solve and accumulate
+them only on accepted nets. A retry halves the penalty without applying
+the ratio again. The original area integral and closed maximum must
+still fall, with the same corner, distance, RMS and comb checks.
+
+| Reopened STEP, µrad/mm² | Norm weights | Energy weights |
+|---|---:|---:|
+| −X door edge peak | 49.863 | 49.670 |
+| +X door edge peak | 51.432 | 51.405 |
+| Six windows, 32-light peak | 51.291 | 51.251 |
+| Six windows, 32-light RMS | 8.7387 | 8.7465 |
+
+On the 180-light edge scan (2,048 midpoints per side, angles
+`np.arange(180) + 1/3` degrees), peaks fell at 123 angles on −X and
+102 on +X. The largest increases were 0.069 and 0.163 µrad/mm².
+The option trades some average smoothness for lower sampled peaks.
+At 16 Gauss points per span the sixth-power area integral remained
+below the rim fit on both doors, but exceeded the default focused
+result by 0.093% and 0.111%. All 40 corner poles per door stayed
+fixed. The other four windows matched the default pole for pole.
+
+All six retained A+ at 65, 129 and 257. RMS on 221,184 independent
+rays was 0.145528 → 0.145526 mm with no misses above 0.5 mm. Both
+triangle upper bounds were below 0.499925 mm. These are separate
+open windows. Median warm CPU for six fits was 2.041 → 1.980 s over
+16 alternating pairs on one logical CPU, excluding mesh preparation,
+STEP, final grading and rendering. The 95% bootstrap interval for
+savings included zero (−5.7 to 8.5%, resampling adjacent pairs of
+opposite order together).
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

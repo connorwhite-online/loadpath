@@ -2887,6 +2887,40 @@ def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
     compare(1.5*np.exp(-y/17)*np.sin(x/13), "skipped")
 
 
+def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 3*np.exp(-((x-30)/15)**2-y/27))
+    for loss, flag in (("rim", True), ("focus", 1)):
+        with np.testing.assert_raises_regex(ValueError, "focus_edge_energy"):
+            highlight.fit(**opts, refine=5, refine_loss=loss, focus_edge_energy=flag)
+
+    rim = highlight.fit(**opts, refine=4, refine_loss="rim")
+    ordinary = highlight.fit(**opts, refine=5, refine_loss="focus")
+    opts.update(refine_loss="focus", focus_edge_energy=True)
+    result = highlight.fit(**opts, refine=5)
+    assert result.fit["focusAccepted"] == 1
+    assert result.fit["rmsDeviation"] <= rim.fit["rmsDeviation"]
+    assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+    energy, peak = _focus_measures(result)
+    for other in (rim, ordinary):
+        old_energy, old_peak = _focus_measures(other)
+        assert energy < old_energy and peak < old_peak
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(result.derivative([0., 1.], [0., 1.], a, b),
+                                      rim.derivative([0., 1.], [0., 1.], a, b))
+
+    # A second concentration does not improve this edge. Roll back both
+    # the control net and the bound measured over the source triangles.
+    second = highlight.fit(**opts, refine=6, focus_steps=2)
+    assert (second.fit["focusAttempts"], second.fit["focusAccepted"]) == (2, 1)
+    np.testing.assert_array_equal(second.poles, result.poles)
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
 def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
     from loadpath import highlight, panelerror
 
@@ -3295,6 +3329,7 @@ if __name__ == "__main__":
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
+              test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
               test_interior_focus_rejection_keeps_the_last_bound_and_stops,
               test_focus_retry_counts_against_budget_and_keeps_last_certified_net,

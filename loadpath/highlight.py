@@ -14,6 +14,8 @@ graph and independent reflection scans of the reopened windows.
 The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. Repeated steps and perimeter backtracking
 were checked on the same reopened scans and synthetic height fields.
+Edge energy weighting uses the same local sixth power as the rim
+integral. Checked on synthetic edge peaks and both Carrera door scans.
 Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
@@ -362,7 +364,7 @@ class _GraphLoss:
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
-        focus_steps=1, focus_interior=False):
+        focus_steps=1, focus_interior=False, focus_edge_energy=False):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -408,6 +410,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     'focus' reserves the last focus_steps rounds (default one) for
     successive reweighting after at least two rounds of 'rim'. By
     default only continue while an accepted net peaks on the perimeter.
+    Each step scales the edge residuals by local variation divided by
+    peak variation. Set focus_edge_energy=True to use the ratio of
+    their sixth powers, concentrating the step on the strongest peaks.
+    A narrow peak can move between steps or cause an earlier rejection.
     Set focus_interior=True to use remaining rounds when the retained
     net peaks strictly inside. Add an area penalty proportional to
     the product of the successive squared local-to-peak norm ratios.
@@ -455,6 +461,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("focus_steps must leave at least two refinement rounds for rim")
     if not isinstance(focus_interior, (bool, np.bool_)) or (focus_interior and refine_loss != "focus"):
         raise ValueError("focus_interior must be boolean and requires focus when enabled")
+    if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and refine_loss != "focus"):
+        raise ValueError("focus_edge_energy must be boolean and requires focus when enabled")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -757,10 +765,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             rows, tangent, w = rim
                             retry = False
                             while attempts < focus_steps and square.max() > 0 and at_edge(square):
-                                # Accumulate relative norms only from accepted
-                                # nets. On retry halve the squared edge weights
-                                # without concentrating them a second time.
-                                scale = np.sqrt(.5) if retry else np.sqrt(square[rows, 0] / square.max())
+                                # Freeze the local norm or energy ratio from the
+                                # accepted net. The rim rule already accounts for
+                                # arc length. A retry only halves the penalty.
+                                if retry:
+                                    scale = np.sqrt(.5)
+                                else:
+                                    ratio = square[rows, 0] / square.max()
+                                    scale = ratio**3 if focus_edge_energy else np.sqrt(ratio)
                                 w = w * scale
                                 start = heights
                                 attempts += 1
