@@ -133,7 +133,7 @@ jobs:
             extras: ",exterior,scan"
             files: >-
               tests/test_exterior.py tests/test_scan.py
-              tests/test_reference_sketch.py
+              tests/test_reference_sketch.py tests/test_ergoenvelope.py
             pytest: >-
               tests/test_integrity.py tests/test_materials.py tests/test_preview.py tests/test_interfaces.py tests/test_multimat.py
               tests/test_interlock.py tests/test_threemf_multi.py tests/test_voxelprint.py

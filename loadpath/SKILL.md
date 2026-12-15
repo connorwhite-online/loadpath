@@ -1433,3 +1433,13 @@ When a part or kit is ready for a builder, document it from the real assembly: `
 writes the BOM (printed mass from the study reports, fastener counts from the steps), an illustrated
 step-by-step guide, a wiring diagram with rail checks, close-ups of every mount and opening, and a Blender
 hero-render script. `loadpath guide docs` (MCP: `loadpath_guide(topic="docs")`) has the whole workflow and rules.
+
+**No exterior yet, and the designer wants to see what the parts allow:
+`ergoenvelope.py` (docs/ERGO-ENVELOPE.md).** Draw a style field (`sweep` for a
+grip, `funnel` for each lens's or laser's view, `sdf_kit.smin` to blend),
+make each part a `Keepout(name, mesh, gap)`, `wrap` them, and mesh it
+with `exterior.mesh_from_sdf`. Report `pushes` (the surfaces the parts fix),
+`clearances`, `view_check` per optic and `grip_report` against
+`data/hands.json` percentiles. Call it a starting form, never the
+surfacing; the designer's model replaces it through `loadpath exterior`.
+
