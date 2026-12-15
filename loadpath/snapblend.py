@@ -375,8 +375,10 @@ def _peak_blend(left, right, u, v):
         def strips():
             for start in range(0, len(U[0]), step):
                 rows = {d: B[start:start+step] for d, B in U.items()}
-                data = left._partials(rows, V, values=values)
-                yield start, np.stack([data[k].reshape(-1, 6) for k in _DERIVS], axis=1)
+                data = left._partials(rows, V, values=values, order=3, include_lower=True)
+                # Keep each derivative together across the grid for tensor().
+                jets = np.stack([data[k].reshape(-1, 6) for k in _DERIVS])
+                yield start, jets.transpose(1, 0, 2)
 
         cached = list(strips()) if len(U[0]) <= step else None
 

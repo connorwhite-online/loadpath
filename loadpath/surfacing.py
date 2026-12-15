@@ -804,11 +804,11 @@ class Surface:
         Bv = {b: self._basis("v", v, b) for b in (range(dv + 1) if rational else [dv])}
         return self._partials(Bu, Bv, grid, rows, values=values)[du, dv]
 
-    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None):
-        """Contract precomputed basis derivatives, optionally for one total order.
+    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None, include_lower=False):
+        """Contract basis derivatives for one total order or through a given order.
 
-        For a rational grid, share the lower partials of the quotient across
-        all mixed derivatives of that order.
+        With order set, include_lower also returns the lower orders.
+        For rational grids these are already needed by the quotient rule.
         """
         from math import comb
         rational = self.weights is not None
@@ -821,11 +821,20 @@ class Surface:
             if rational:
                 w = self.weights[..., None]
                 P = np.concatenate((P * w, w), axis=2)
+            if grid:
+                planes = P.transpose(2, 0, 1)
+                if order is not None:
+                    # Multi-channel grid solves reuse each plane across
+                    # many partials. Pack it once before the products.
+                    planes = np.ascontiguousarray(planes)
         W, R = {}, {}
         for a, A in Bu.items():
+            if grid and not rows:
+                contracted = A @ planes
             for b, B in Bv.items():
-                if order is not None and (a+b > order or (not rational and a+b < order)):
-                    continue
+                if order is not None:
+                    if a+b > order or (a+b < order and not (rational or include_lower)):
+                        continue
                 if rows:
                     x = _rowkron(A, B)
                     if not rational:
@@ -837,20 +846,29 @@ class Surface:
                     # Contract one direction first for grids, so cost grows
                     # with the sum and not the product of the pole counts.
                     if grid:
-                        x = np.moveaxis((A @ P.transpose(2, 0, 1)) @ B.T, 0, -1)
+                        x = np.moveaxis(contracted @ B.T, 0, -1)
                     else:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
                         R[a, b] = x
                         continue
                     W[a, b], x = x[..., -1:], x[..., :-1]
-                for i, j in np.ndindex(a + 1, b + 1):
-                    if i or j:
+                # The dense numerator is a fresh contraction, disjoint from
+                # its last (weight) channel. Accumulate directly into it.
+                for i in range(a + 1):
+                    for j in range(0 if i else 1, b + 1):
                         factor = comb(a, i) * comb(b, j) * W[i, j]
                         r = R[a - i, b - j]
-                        x = x - (r.multiply(factor) if rows else r * factor)
-                R[a, b] = x.multiply(1 / W[0, 0]).tocsr() if rows else x / W[0, 0]
-        if order is not None:
+                        if rows:
+                            x = x - r.multiply(factor)
+                        else:
+                            x -= r * factor
+                if rows:
+                    R[a, b] = x.multiply(1 / W[0, 0]).tocsr()
+                else:
+                    x /= W[0, 0]
+                    R[a, b] = x
+        if order is not None and not include_lower:
             return {key: value for key, value in R.items() if sum(key) == order}
         return R
 
