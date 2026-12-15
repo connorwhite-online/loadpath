@@ -384,6 +384,22 @@ def test_peak_tables_distinguish_knots_and_sample_sites():
                 np.testing.assert_array_equal(a[d], s._basis("u", t, d))
 
 
+def test_peak_rate_partials_match_separate_complex_steps():
+    from unittest.mock import patch
+
+    # Keep the single-site reduction and a short final block of components.
+    samples = np.random.default_rng(56).normal(size=(7, 9, 3))
+    for jets in (samples[:1], samples[::-2]):
+        expected = np.empty_like(jets)
+        for j, k in np.ndindex(jets.shape[1:]):
+            perturbed = jets.astype(complex)
+            perturbed[:, j, k] += 1.e-30j
+            expected[:, j, k] = snapblend._rates(perturbed).imag / 1.e-30
+        np.testing.assert_array_equal(snapblend._rate_partials(jets), expected)
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 4*perturbed.nbytes):
+            np.testing.assert_array_equal(snapblend._rate_partials(jets), expected)
+
+
 def test_peak_gradients_follow_a_rational_correction():
     from loadpath.fairfit import _DERIVS
 
@@ -686,6 +702,7 @@ if __name__ == "__main__":
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
     test_peak_grid_preserves_sample_and_channel_order()
     test_peak_tables_distinguish_knots_and_sample_sites()
+    test_peak_rate_partials_match_separate_complex_steps()
     test_peak_gradients_follow_a_rational_correction()
     test_band_rank_certifies_only_well_separated_modes()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()

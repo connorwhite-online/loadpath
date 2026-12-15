@@ -8,7 +8,8 @@ The wider C3 correction and its second search after a shortened step
 were checked on high-degree blends and reopened Carrera STEP faces,
 including a door where the limiting curvature peak moved during the search.
 Peak grids and sparse mode projections were compared with fresh grids
-and dense projections on rational and polynomial charts.
+and dense projections on rational and polynomial charts. Batched peak
+gradients were checked against separate complex steps and central differences.
 The triangular rank check was compared with SVD on these solves and
 on nearly dependent modes.
 Distances are in source units. Check the STEP joins after sewing.
@@ -431,7 +432,10 @@ def _peak_basis(surface, axis, knots, *, refinement=1):
 
 def _rates(jets):
     from .fairfit import _Exact
-    tensor, _ = _Exact.tensor(jets)
+    # Batch the tensor evaluation but keep each reduction the original
+    # size. A one-site dot product can round differently from a matvec.
+    tensor, _ = _Exact.tensor(jets.reshape(-1, *jets.shape[-2:]))
+    tensor = tensor.reshape(*jets.shape[:-2], 4)
     return np.sqrt((tensor*tensor) @ [1., 3., 3., 1.])
 
 
@@ -451,17 +455,29 @@ def _normal_rates(data):
     return {k: (r[:, None]*n).reshape(shape) for k, r in zip(_DERIVS[-4:], rates)}
 
 
+def _rate_partials(jets):
+    """Differentiate each limiting rate with respect to its nine vectors."""
+    # Perturb one component per copy. Split large batches between
+    # components so each reduction still sees every limiting site.
+    n = jets.shape[1]*3
+    grad = np.empty((n, len(jets)), dtype=jets.dtype)
+    size = max(1, jets.size)*np.dtype(complex).itemsize
+    step = max(1, S._BASIS_CACHE_MAX_ENTRY // size)
+    for start in range(0, n, step):
+        block = grad[start:start+step]
+        D = np.empty((len(block), *jets.shape), complex)
+        D[:] = jets
+        i = np.arange(len(block))
+        D.reshape(len(block), len(jets), n)[i, :, start+i] += 1.e-30j
+        block[:] = _rates(D).imag / 1.e-30
+    return grad.T.reshape(jets.shape).copy()
+
+
 def _peak_gradients(surface, modes, jets, U, V):
     """Complex-step derivative of each limiting rate in every free band mode."""
     from scipy.sparse import csr_matrix
     from .fairfit import _DERIVS
-    D = jets.astype(complex)
-    grad = np.empty_like(jets)
-    for j in range(len(_DERIVS)):
-        for k in range(3):
-            D[:, j, k] += 1.e-30j
-            grad[:, j, k] = _rates(D).imag / 1.e-30
-            D[:, j, k] -= 1.e-30j
+    grad = _rate_partials(jets)
     rows = surface._partials(U, V, grid=False, rows=True, order=3, include_lower=True)
     # Each band mode touches few poles. Scan the contiguous pole grids
     # once, retaining every nonzero coefficient in the nine projections.

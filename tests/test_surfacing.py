@@ -115,6 +115,32 @@ def test_nurbs_jets_and_knot_insertion_match_opencascade():
     assert np.isclose(s.gram(0, 0).sum(), 1)
 
 
+def test_sparse_rational_rows_coalesce_repeated_entries():
+    from scipy import sparse
+
+    rng = np.random.default_rng(27)
+    s = S.Surface(rng.normal(size=(4, 4, 3)), weights=rng.uniform(.5, 1.5, (4, 4)))
+    t = np.array([0., .25, .5, 1.])
+    # Split each U coefficient across two entries. The derivative rows
+    # have different numbers of nonzeros, particularly at the endpoints.
+    U, V = {}, {}
+    for d in range(4):
+        a = sparse.csr_matrix(s._basis("u", t, d))
+        U[d] = sparse.csr_matrix((np.repeat(a.data/2, 2), np.repeat(a.indices, 2),
+                                  2*a.indptr), shape=a.shape)
+        V[d] = s._basis("v", t[::-1], d)
+    rows = s._partials(U, V, grid=False, rows=True, order=3, include_lower=True)
+    for (du, dv), op in rows.items():
+        assert op.has_canonical_format
+        paired = s.derivative(t, t[::-1], du, dv, grid=False)
+        np.testing.assert_allclose(op @ s.poles.reshape(-1, 3), paired, atol=1.e-9, rtol=1.e-10)
+    # Uniform support takes the direct CSR path in _rowkron, which can
+    # leave repeated column indices in its result.
+    single = s._partials({0: U[0][1:2]}, {0: V[0][1:2]}, grid=False, rows=True)[0, 0]
+    assert single.has_canonical_format
+    np.testing.assert_array_equal(single.toarray(), rows[0, 0][1:2].toarray())
+
+
 def test_grid_partials_through_order_three_match_paired_rows():
     # The peak search contracts both the starting poles and a change field.
     rng = np.random.default_rng(13)

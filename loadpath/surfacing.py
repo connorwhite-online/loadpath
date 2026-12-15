@@ -18,6 +18,8 @@ does:
   rows at repeated knots and the general quotient rule on Porsche blends.
   Packed derivative grids checked against separate products on polynomial
   and rational charts, including the Carrera C3 peak searches.
+  Sparse rational derivatives checked against paired evaluations at
+  clamped ends and repeated knots, and on the same C3 searches.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -862,6 +864,12 @@ class Surface:
             from scipy import sparse
             Bu = {a: sparse.csr_matrix(x) for a, x in Bu.items()}
             Bv = {b: sparse.csr_matrix(x) for b, x in Bv.items()}
+
+            def scale_rows(op, factors):
+                # Keep the quotient recurrence in CSR. Each derivative can
+                # have different support at a knot or after cancellation.
+                data = op.data * np.repeat(factors.ravel(), np.diff(op.indptr))
+                return sparse.csr_matrix((data, op.indices, op.indptr), shape=op.shape)
         else:
             P = self.poles if values is None else values
             if rational and (not grid or order is None):
@@ -902,7 +910,10 @@ class Surface:
                     if not rational:
                         R[a, b] = x
                         continue
-                    x = x.multiply(self.weights.ravel()).tocsr()
+                    # _rowkron owns its entries. Apply the column weights
+                    # before coalescing any repeated indices, as in multiply.
+                    x.data = x.data * self.weights.ravel()[x.indices]
+                    x.sum_duplicates()
                     W[a, b] = np.asarray(x.sum(axis=1))
                 else:
                     # Contract one direction first for grids, so cost grows
@@ -927,11 +938,11 @@ class Surface:
                         factor = comb(a, i) * comb(b, j) * W[i, j]
                         r = R[a - i, b - j]
                         if rows:
-                            x = x - r.multiply(factor)
+                            x = x - scale_rows(r, factor)
                         else:
                             x -= r * factor
                 if rows:
-                    R[a, b] = x.multiply(1 / W[0, 0]).tocsr()
+                    R[a, b] = scale_rows(x, 1 / W[0, 0])
                 else:
                     x /= W[0, 0]
                     R[a, b] = x
