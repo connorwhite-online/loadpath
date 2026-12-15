@@ -265,7 +265,35 @@ def _band_intervals(surface, axis, cuts, modes, chebyshev=False):
 
 def _band_system(old, whole, u, v, fields, source_net, lengths, curvature=False):
     """Reduce each rectangle locally, keeping a single global solve across cuts."""
+    from scipy.linalg import qr
+
     factors = list(S._energy_terms("jerk", *lengths))
+
+    def weighted_rows(U, V, local, weights, R):
+        # The two charts share knots, but each has its own denominator.
+        edit = whole._partials(U, V, values=local, order=3, include_lower=curvature)
+        if curvature:
+            # Freeze the frame and lower derivatives. The principal
+            # term in the curvature-rate change is the normal part
+            # of the third derivative of the correction.
+            rates = _normal_rates(edit)
+        else:
+            base = old._partials(U, V, values=source_net, order=3)
+        # Write straight into the column-major QR workspace. Each column
+        # stacks the previous reduction and four weighted derivative grids.
+        n = local.shape[2]
+        rows = np.empty((len(R) + len(factors)*weights.size, n), order="F")
+        rows[:len(R)] = R
+        grids = rows[len(R):].reshape(len(factors), *weights.shape, n)
+        for (du, dv, c), grid in zip(factors, grids):
+            block = edit[du, dv]
+            if curvature:
+                block[..., -3:] = rates[du, dv]
+            else:
+                block[..., -3:] -= base[du, dv]
+            np.multiply(block, np.sqrt(c*weights)[..., None], out=grid)
+        return rows
+
     blocks = []
     for wx, U, active_u in u:
         for wy, V, active_v in v:
@@ -280,25 +308,15 @@ def _band_system(old, whole, u, v, fields, source_net, lengths, curvature=False)
             for start in range(0, len(wx), step):
                 k = slice(start, start+step)
                 Bu = {d: B[k] for d, B in U.items()}
-                # The two charts share knots, but each has its own denominator.
-                edit = whole._partials(Bu, V, values=local, order=3, include_lower=curvature)
-                if curvature:
-                    # Freeze the frame and lower derivatives. The principal
-                    # term in the curvature-rate change is the normal part
-                    # of the third derivative of the correction.
-                    rates = _normal_rates(edit)
-                else:
-                    base = old._partials(Bu, V, values=source_net, order=3)
-                rows = [R]
-                for du, dv, c in factors:
-                    block = edit[du, dv]
+                rows = weighted_rows(Bu, V, local, np.outer(wx[k], wy), R)
+                if not np.isfinite(rows).all():
                     if curvature:
-                        block[..., -3:] = rates[du, dv]
-                    else:
-                        block[..., -3:] -= base[du, dv]
-                    block *= np.sqrt(c*np.outer(wx[k], wy))[..., None]
-                    rows.append(block.reshape(-1, n))
-                R = np.linalg.qr(np.vstack(rows), mode="r")
+                        return None  # Retain the prior fit on a singular frame.
+                    raise ValueError("non-finite derivative in transition")
+                # Raw QR returns compact R without constructing Q. We have
+                # already checked every entry before handing it to LAPACK.
+                R = qr(rows, mode="raw", overwrite_a=True, check_finite=False)[1]
+                del rows
             # QR preserves the norm for any coefficients. Restore the zero
             # columns so modes shared by adjacent rectangles stay coupled.
             full = np.zeros((len(R), fields.shape[2]))
@@ -474,6 +492,8 @@ def _balanced_proposal(surface, u, v):
     from scipy.ndimage import maximum_filter
 
     modes, system = _band_problem(surface, surface, u, v, 4, 6, curvature=True)
+    if system is None:
+        return None
     # Factor the three right-hand sides with the modes, without forming Q.
     n = modes.shape[2]
     reduced = np.linalg.qr(system, mode="r")[:n]

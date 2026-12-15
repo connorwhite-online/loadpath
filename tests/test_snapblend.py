@@ -244,6 +244,24 @@ def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
         snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="unknown")
 
 
+def test_band_solve_carries_partial_qr_across_strips():
+    from unittest.mock import patch
+
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    source = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    g = source.with_poles(source.poles + [0., 0., .08]).geom.Copy()
+    g.IncreaseDegree(10, 10)
+    target = S.Surface.from_geom(g)
+    kw = dict(u=(.25, .65), v=(.2, .75), continuity=3, tolerance=.5, fair="hermite")
+    expected, _, limit = snapblend.reblend(source, target, **kw)
+    # The first strips have fewer equations than columns. Later strips
+    # must include their rectangular R together with the new weighted rows.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 1024):
+        actual, _, bound = snapblend.reblend(source, target, **kw)
+    np.testing.assert_allclose(actual.poles, expected.poles, atol=1.e-10, rtol=0)
+    np.testing.assert_allclose(bound, limit, atol=1.e-10, rtol=0)
+
+
 def test_peak_search_recovers_plane_between_opposite_crowns():
     crown = _crown()
     plane = snapblend.plane_target(crown, (0, 0, 5), (0, 0, 1))
@@ -389,6 +407,14 @@ def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
     np.testing.assert_array_equal(other.poles, ref.poles)
     assert actual == limit
 
+    # Both chord lengths are positive, but collinear tangents leave no
+    # normal for the curvature correction. Keep the input to that step.
+    poles = np.zeros_like(ref.poles)
+    poles[..., 0] = ref.poles[..., 0] + ref.poles[..., 1]
+    singular = ref.with_poles(poles)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        assert snapblend._balanced_band(singular, u, v) is singular
+
 
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
@@ -434,6 +460,7 @@ if __name__ == "__main__":
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_placement_is_stationary_for_a_mixed_weight_c3_splice()
     test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets()
+    test_band_solve_carries_partial_qr_across_strips()
     test_peak_search_recovers_plane_between_opposite_crowns()
     test_peak_band_reduces_local_rate_without_changing_degree_or_core()
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
