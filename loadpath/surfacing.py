@@ -1675,7 +1675,18 @@ def _height_rows(X, ku, kv, samples):
     return probe_axis(ku, samples[:, 0]), probe_axis(kv, samples[:, 1])
 
 
-def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
+class _HeightActiveSet:
+    """Signed point indices for a run of projections on one height grid.
+
+    Existing probe rows must stay in place. New witnesses may be appended.
+    The weights and free net can change on every call.
+    """
+
+    def __init__(self):
+        self.modes = self.rows = self.signs = None
+
+
+def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
     """Project the heights into slabs using only active point constraints.
 
     XY is reproduced by the affine part of the spline. Each bound is
@@ -1694,21 +1705,37 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
     Z = P
     active = np.empty(0, dtype=int)
     target = peak * (1 - np.sqrt(np.finfo(float).eps))
-    for _ in range(P.size + 1):
+    reuse = warm is not None and warm.modes is modes
+    for iteration in range(P.size + 1):
         new = np.flatnonzero(np.abs(error) > peak)
         if len(new) == 0:
+            # A single cold batch already costs the minimum. Only start
+            # predicting after a projection needed more than one batch.
+            if warm is not None and (iteration > 1 or (reuse and iteration)):
+                warm.modes = modes
+                warm.rows = active
+                warm.signs = sign[alpha > 0]
             return Z
-        # Cap work on dense scans. Check every point again after each
-        # batch, retaining previous rows only for positive multipliers.
-        batch = P.size // 2
-        if len(new) > batch:
-            new = new[np.argpartition(np.abs(error[new]), -batch)[-batch:]]
-        sel = np.union1d(active, new) if len(active) else new
+        if reuse and iteration == 0:
+            # Solve the restricted problem with the current weights. If its
+            # optimum satisfies every slab it also solves the full problem.
+            # Otherwise the next batch adds the newly violated points.
+            sel, sign = warm.rows, warm.signs
+        else:
+            # Cap work on dense scans. Check every point again after each
+            # batch, retaining previous rows only for positive multipliers.
+            batch = P.size // 2
+            if len(new) > batch:
+                new = new[np.argpartition(np.abs(error[new]), -batch)[-batch:]]
+                # Partitioning can interleave grid and probe indices.
+                # Match the grid-first order of U0 and V0 below.
+                new.sort()
+            sel = np.union1d(active, new) if len(active) else new
+            sign = np.sign(error[sel])
         i, j = np.divmod(sel[sel < grid.size], grid.shape[1])
         k = sel[sel >= grid.size] - grid.size
         U0 = np.concatenate((Bu[i], U[k]))
         V0 = np.concatenate((Bv[j], W[k]))
-        sign = np.sign(error[sel])
         rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
         M = (rows * sign[:, None]) @ modes
         H = (M * keep) @ M.T
@@ -1721,15 +1748,20 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
             a = solve_triangular(L, sign * start[sel] - target, lower=True, check_finite=False)
             alpha = nnls(L.T, a)[0]
         except (np.linalg.LinAlgError, RuntimeError):
-            return None
+            break
         active = sel[alpha > 0]
         if len(active) > P.size:
-            return None
+            break
         previous = Z
         Z = P - (modes @ (keep * (alpha @ M))).reshape(P.shape)
         if not np.isfinite(Z).all() or np.array_equal(Z, previous):
-            return None
+            break
         error = residual(Z)
+    if reuse:
+        # A bad prediction (including a reversal of all active signs)
+        # must not turn a feasible projection into a failed solve.
+        warm.modes = None
+        return _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, warm=warm)
     return None
 
 

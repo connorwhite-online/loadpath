@@ -970,6 +970,54 @@ def test_sparse_peak_projection_when_quadratic_already_meets_rms():
     assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
 
 
+def test_height_projection_aligns_mixed_rows_after_partition():
+    from unittest.mock import patch
+    grid = np.array([[.8, .6, 0.], [0., 0., 0.]])
+    probes = np.array([.68, .55])
+    U = np.array([[1., 0.], [1., 0.]])
+    W = np.array([[.6, .4, 0.], [.7, .3, 0.]])
+    # A valid top-three partition interleaves grid, probe, grid. Both
+    # probes are satisfied by the minimum displacement of the grid alone.
+    with patch.object(np, "argpartition", return_value=np.array([3, 1, 2, 0])):
+        Z = S._limit_heights(grid, np.eye(2), np.eye(3), probes, U, W,
+                             np.zeros_like(grid), np.eye(6), np.ones(6), .5)
+    target = .5 * (1 - np.sqrt(np.finfo(float).eps))
+    np.testing.assert_allclose(Z, np.maximum(grid - target, 0), rtol=0, atol=1e-14)
+
+
+def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
+    from unittest.mock import patch
+    from scipy.optimize import nnls
+    grid = np.zeros((2, 3))
+    grid[0, 0] = -.49
+    probes = np.array([.6, -.65])
+    U = np.array([[.5, .5], [1., 0.]])
+    W = np.array([[1., 0., 0.], [0., 1., 0.]])
+    modes = np.eye(6)
+    keep = np.ones(6)
+    P = np.zeros_like(grid)
+    warm = S._HeightActiveSet()
+
+    def project(n):
+        args = grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n], P, modes, keep, .5
+        with patch("scipy.optimize.nnls", wraps=nnls) as solve:
+            Z = S._limit_heights(*args, warm=warm)
+        np.testing.assert_allclose(Z, S._limit_heights(*args), rtol=0, atol=1e-13)
+        return solve.call_count
+
+    # Enforcing the probe exposes a second, grid constraint.
+    assert project(1) == 2
+    assert project(1) == 1
+    keep[0] = .01  # The first grid point is now free.
+    project(1)
+    project(2)  # The appended witness must be checked too.
+    # Both old inequalities are now slack, so the prediction gives a
+    # zero step. A fresh solve must enforce the opposite side instead.
+    P[:, 0] = 1.3
+    P[0, 1] = -.65
+    project(2)
+
+
 def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
     x, y = np.mgrid[-8:8:17j, 6:-6:13j]
     X = np.stack((x, y, x + 2*y), axis=-1)

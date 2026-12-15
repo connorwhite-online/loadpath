@@ -7,6 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 The separable refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
+Reusing active constraints is checked against fresh projections and the
+triangle bounds of six reopened Carrera windows.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -426,8 +428,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 values = np.append(values, peak["point"][axis])
                 return False
 
+        warm = None
+
         def project(trial, directions, weights):
-            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit)
+            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit, warm=warm)
 
         for _ in range(modes.shape[0] + 1):
             # Project from the soft net each time. A new constraint can
@@ -440,6 +444,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
+            # Predict active points during the multiplier search only,
+            # after fixing the initial RMS ceiling.
+            warm = S._HeightActiveSet()
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,
                                   refine, multiplier, certify)

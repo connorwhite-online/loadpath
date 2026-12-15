@@ -1832,6 +1832,45 @@ and a worst triangle upper bound below 0.499918 mm. The two zebra sheets
 matched byte for byte. The staged 32-light peak stayed at 52.33 µrad/mm²
 and the field RMS at 8.73 µrad/mm².
 
+### Reusing active height constraints
+
+When a projection has too many violations for one batch, selecting the
+largest can interleave grid points and mesh probes. Sort the selected
+indices to match the grid-first spline rows before applying their signs
+and distances. A mismatch can produce a feasible net that moves farther
+than necessary.
+
+Within a refinement round the RMS multiplier search often hits the same
+limits repeatedly. After a multi-batch projection, try the previous
+active rows and signs first. Recompute their multipliers with the current
+weights and free net, then check **every** point, including new triangle
+witnesses. Add violations as usual. If that solve fails, restart without
+the prediction. A new eigensystem starts a fresh search.
+
+Repeat the four-round `--sextic` benchmark above. Against `9343482`,
+sum the per-window CPU medians of eight alternating warm pairs on one
+BLAS thread. The three solve counts below are calls to nonnegative least
+squares for one pass over all six windows. The middle count isolates
+the row correction with reuse disabled.
+
+| Four rounds | Six fits CPU, before → after | Before | Rows corrected | With reuse |
+|---|---:|---:|---:|---:|
+| Quartic | 2.088 → 1.721 s | 984 | 856 | 375 |
+| Quartic then sextic | 2.530 → 2.119 s | 1,127 | 993 | 433 |
+
+Most savings came from the windshield and doors. In the staged run
+the hood and rear glass took 6.4% and 2.5% longer. The rear glass
+needed no constraint solves in either revision.
+
+Both methods kept six A+ grades at 65, 129 and 257 on STEP readback.
+The largest triangle upper bound stayed below 0.499918 mm at 0.00001 mm
+precision. At 128 × 128 fresh midpoint rays per window, no error exceeded
+0.5 mm. The largest change in position was on the hood, 0.000102 mm
+for quartic and 0.000067 mm for staged. Across 32 independent lights
+on a 512 × 512 grid, no individual peak changed by more than 0.0006
+µrad/mm². After correcting the rows, enabling reuse left both zebra
+sheets byte-identical. These checks cover open windows without joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
