@@ -105,6 +105,61 @@ def test_porsche_triangle_bound_refines_a_bowed_interior():
     assert ok["bounded"] and 1 <= ok["upperMm"] <= 1.1
 
 
+def test_porsche_zebra_viewer_matches_scalar_pixels_and_batches_drag_events():
+    import shutil
+    import subprocess
+
+    from bench.porsche_zebra import PAGE
+
+    node = shutil.which("node")
+    if not node:
+        return
+    # Exercise the actual embedded script without a browser or any STEP files.
+    script = PAGE.split("<script>")[1].split("</script>")[0]
+    setup = """
+const samples = [0,0, 16384,0, 8192,0, -8192,0, 2731,0, 0,-2731, 1234,-23041, 32767,0, 0,-32767];
+const encoded = btoa(String.fromCharCode(...samples.flatMap(s => [s & 255, (s >> 8) & 255])));
+const sliders = [32,14,0].map(value => ({
+  value, defaultValue:value, addEventListener(event, callback){this[event] = callback}
+}));
+const reset = {}, queue = [], frames = [];
+const requestAnimationFrame = callback => queue.push(callback);
+const canvas = {width:samples.length/2, height:1, dataset:{ray:encoded}, getContext:() => ({
+  createImageData:(w,h) => ({data:new Uint8ClampedArray(4*w*h)}),
+  putImageData:image => frames.push(image.data.slice())
+})};
+const document = {
+  querySelectorAll:tag => tag === 'canvas' ? [canvas] : sliders,
+  getElementById:id => reset
+};
+"""
+    checks = """
+function check(angle, cycles, phase){
+  if (queue.length || frames.length !== 1) throw Error('expected one paint');
+  const pixels = frames.shift(), expected = new Uint8ClampedArray(pixels.length);
+  const a = angle*Math.PI/180, x = Math.cos(a)*cycles*2*Math.PI, y = Math.sin(a)*cycles*2*Math.PI;
+  const r = samples.map(v => Math.fround(v/32767));
+  for (let i=0; i<r.length; i+=2){
+    const f = Math.max(0, Math.min(1, .5 + 3*Math.cos(x*r[i]+y*r[i+1]+phase*Math.PI/180)));
+    expected.set([26+204*f,44+200*f,61+189*f,255],2*i);
+  }
+  if (pixels.some((v,i) => v !== expected[i])) throw Error('changed stripe colors');
+}
+check(32,14,0);
+for (const setting of [[0,3,0], [90,36,270], [22.5,14,87], [180,36,360]]){
+  sliders.forEach((s,i) => {s.value = setting[i]; s.input()});
+  if (queue.length !== 1 || frames.length) throw Error('drag was not coalesced');
+  queue.shift()();
+  check(...setting);
+}
+sliders[0].input();
+reset.onclick();
+queue.shift()();
+check(32,14,0);
+"""
+    subprocess.run([node, "-e", setup + script + checks], check=True)
+
+
 def test_porsche_map_samples_inside_each_triangle_in_source_order():
     """All four vertices fit exactly. A nonlinear STEP still bows away between them."""
     from loadpath.benchmarks.porsche_zebra import _centre_errors

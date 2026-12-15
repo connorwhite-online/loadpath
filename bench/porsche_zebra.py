@@ -100,26 +100,51 @@ by Karol Miklas via PlayCanvas. Fit, reflection and render study under
 <script>
 const views = Array.from(document.querySelectorAll('canvas'), canvas => {
   const ctx = canvas.getContext('2d'), image = ctx.createImageData(canvas.width,canvas.height);
-  const raw = atob(canvas.dataset.ray), bytes = Uint8Array.from(raw,c => c.charCodeAt(0));
+  const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(canvas.dataset.ray)
+    : Uint8Array.from(atob(canvas.dataset.ray), c => c.charCodeAt(0));
   const data = new DataView(bytes.buffer), ray = new Float32Array(bytes.length/2);
   for (let i=0; i<ray.length; i++) ray[i] = data.getInt16(2*i,true)/32767;
-  return {ctx,image,ray};
+  const rgba = image.data;
+  const packed = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length/4);
+  return {ctx,image,ray,packed};
 });
 const controls = Array.from(document.querySelectorAll('input'));
+// Use the same byte order for the palette and ImageData on every platform.
+const [dark, light] = new Uint32Array(new Uint8ClampedArray([26,44,61,255, 230,244,250,255]).buffer);
+
 function paint(){
   const [angle,cycles,phase] = controls.map(c => Number(c.value));
   const a = angle*Math.PI/180, x = Math.cos(a)*cycles*2*Math.PI, y = Math.sin(a)*cycles*2*Math.PI;
-  for (const {ctx,image,ray} of views){
+  const offset = phase*Math.PI/180;
+  for (const {ctx,image,ray,packed} of views){
     const p = image.data;
-    for(let i=0,j=0;i<ray.length;i+=2,j+=4){
-      const f = Math.max(0,Math.min(1,.5+3*Math.cos(x*ray[i]+y*ray[i+1]+phase*Math.PI/180)));
-      p[j]=26+204*f; p[j+1]=44+200*f; p[j+2]=61+189*f; p[j+3]=255;
+    // .5 + 3*cos saturates at ±1/6. Only the transition needs
+    // channel-by-channel clamped rounding.
+    for(let i=0,j=0;i<ray.length;i+=2,j++){
+      const c = Math.cos(x*ray[i]+y*ray[i+1]+offset);
+      if (c >= 1/6) packed[j] = light;
+      else if (c <= -1/6) packed[j] = dark;
+      else {
+        const f = .5+3*c;
+        p[4*j]=26+204*f; p[4*j+1]=44+200*f; p[4*j+2]=61+189*f; p[4*j+3]=255;
+      }
     }
     ctx.putImageData(image,0,0);
   }
 }
-for(const c of controls) c.addEventListener('input',paint);
-document.getElementById('reset').onclick = () => {for(const c of controls)c.value=c.defaultValue; paint()};
+// Sample the latest settings once per display frame, including resets
+// made while a drag is still queued.
+let pending = false;
+function schedule(){
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => {pending = false; paint()});
+}
+for(const c of controls) c.addEventListener('input',schedule);
+document.getElementById('reset').onclick = () => {
+  for(const c of controls) c.value = c.defaultValue;
+  schedule();
+};
 paint();
 </script></html>
 """
