@@ -244,6 +244,45 @@ def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
         snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="unknown")
 
 
+def test_peak_search_recovers_plane_between_opposite_crowns():
+    crown = _crown()
+    plane = snapblend.plane_target(crown, (0, 0, 5), (0, 0, 1))
+    hollow = crown.with_poles(2*plane.poles - crown.poles)
+    result = snapblend._peak_blend(crown, hollow, (.25, .75), (.25, .75))
+    np.testing.assert_allclose(result.poles, plane.poles, atol=1.e-10, rtol=0)
+
+
+def test_peak_band_reduces_local_rate_without_changing_degree_or_core():
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    flat = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    target = flat.with_poles(flat.poles + [0., 0., .08]).geom.Copy()
+    target.IncreaseDegree(11, 11)
+    raised = S.Surface.from_geom(target)
+    kw = dict(u=(.25, .65), v=(.2, .75), tolerance=.5)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(flat, raised, fair="peak", **kw)
+    kw["continuity"] = 3
+    ref, _, _ = snapblend.reblend(flat, raised, fair="hermite", **kw)
+    new, patches, bound = snapblend.reblend(flat, raised, fair="peak", **kw)
+    assert (new.udeg, new.vdeg) == (ref.udeg, ref.vdeg)
+    t = np.linspace(0., 1., 113)
+    assert np.linalg.norm(new(t, t)-flat(t, t), axis=2).max() <= bound <= kw["tolerance"]
+    np.testing.assert_allclose(patches[1][1](t, t)[..., 2], 5.08, atol=1.e-10, rtol=0)
+
+    def peak(s):
+        # Independent small-slope check on this shallow height graph.
+        return np.sqrt(sum(c*s.derivative(t, t, i, j)[..., 2]**2
+                           for i, j, c in S._energy_terms("jerk", 100., 50.))).max()
+
+    assert peak(new) < peak(ref)
+    # Extra knots split quadrature without restarting the endpoint weight.
+    refined = raised.insert_knots(u=[.08, .08, .5, .9], v=[.12, .85, .85])
+    other, _, _ = snapblend.reblend(flat, refined, fair="peak", **kw)
+    np.testing.assert_allclose(other(t, t), new(t, t), atol=1.e-10, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(flat, raised, fair="peak", **dict(kw, tolerance=.001))
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -288,5 +327,7 @@ if __name__ == "__main__":
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_placement_is_stationary_for_a_mixed_weight_c3_splice()
     test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets()
+    test_peak_search_recovers_plane_between_opposite_crowns()
+    test_peak_band_reduces_local_rate_without_changing_degree_or_core()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

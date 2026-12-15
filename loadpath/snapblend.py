@@ -3,8 +3,8 @@
 Both supports use the same UV chart. Preserve the three boundary rows
 needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
-a rational frustum, the generated remote and Carrera interiors. Distances
-are in source units. Explicitly check the STEP joins after sewing.
+a rational frustum, a saddle, the generated remote and Carrera interiors.
+Distances are in source units. Check the STEP joins after sewing.
 """
 import numpy as np
 
@@ -219,10 +219,33 @@ def _band_basis(knots, degree, cuts, jets, freedom=1):
     return lifted.poles[..., 0]
 
 
-def _band_intervals(surface, axis, cuts, modes):
+def _chebyshev_quadrature(surface, axis, cuts):
+    """Uniform in angle on each band, retaining its original parameter length."""
+    _, degree, _ = surface._axis(axis)
+    order = (degree + 1) * (2 if surface.weights is not None else 1)
+    breaks = surface.breaks(axis)
+    nodes, weights = [], []
+    for lo, hi in zip((0., *cuts), (*cuts, 1.)):
+        inner = breaks[(lo < breaks) & (breaks < hi)]
+        if not len(inner):
+            # Gauss-Chebyshev integrates polynomial products through degree 2p.
+            t = (np.arange(order) + .5) * (np.pi / order)
+            w = np.full(order, np.pi / order)
+        else:
+            # Additional knots split the integral, not the weight. In angle
+            # the degree-2p products are trigonometric, so use a denser
+            # Legendre rule on each smooth piece.
+            angles = 2. * np.arctan2(np.sqrt(inner - lo), np.sqrt(hi - inner))
+            t, w = S._quadrature(np.r_[0., angles, np.pi], 2 * order)
+        nodes.append(lo + (hi - lo) * np.sin(t / 2.)**2)
+        weights.append(w * ((hi - lo) / np.pi))
+    return np.concatenate(nodes), np.concatenate(weights)
+
+
+def _band_intervals(surface, axis, cuts, modes, chebyshev=False):
     """Quadrature, basis derivatives and supported modes on each side of the cuts."""
     knots, p, _ = surface._axis(axis)
-    x, w = surface.quadrature(axis)
+    x, w = _chebyshev_quadrature(surface, axis, cuts) if chebyshev else surface.quadrature(axis)
     # Stream long axes so the collocation matrices on a finely knotted
     # chart need not contain every sample against every pole at once.
     step = max(1, S._BASIS_CACHE_MAX_ENTRY // (x.itemsize * len(modes)))
@@ -271,9 +294,10 @@ def _band_system(old, whole, u, v, fields, source_net, lengths):
     return np.vstack(blocks)
 
 
-def _fair_band(old, whole, u, v, continuity, freedom=1):
+def _fair_band(old, whole, u, v, continuity, fair):
     """Minimise scaled third derivatives of the edit in the free band."""
     jets = int(continuity) + 1
+    freedom = 2 if fair in ("hermite", "peak") else 1
     degree = 2*jets + freedom - 1
     if min(whole.udeg, whole.vdeg) < degree:
         # Elevate after splicing so the starting edit and exact core stay
@@ -284,6 +308,17 @@ def _fair_band(old, whole, u, v, continuity, freedom=1):
             return S.Surface.from_geom(g)
         old, whole = raise_degree(old), raise_degree(whole)
 
+    result = _band_fit(old, whole, u, v, jets, freedom)
+    if fair == "peak":
+        # Use up to a full midpoint jet without raising the degree again.
+        # Higher degrees magnify STEP rounding errors on short knot spans.
+        available = min(whole.udeg, whole.vdeg) + 1 - 2*jets
+        weighted = _band_fit(old, whole, u, v, jets, min(jets, available), chebyshev=True)
+        result = _peak_blend(result, weighted, u, v)
+    return old, result
+
+
+def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
     A = _band_basis(whole.uknots, whole.udeg, u, jets, freedom)
     B = _band_basis(whole.vknots, whole.vdeg, v, jets, freedom)
     # At least one factor must vanish throughout the core. Apply the
@@ -302,11 +337,96 @@ def _fair_band(old, whole, u, v, continuity, freedom=1):
     origin = old.poles.mean(axis=(0, 1))
     source_net = old.poles - origin
     fields = np.concatenate((modes, whole.poles - origin), axis=2)
-    us = _band_intervals(whole, "u", u, A[:, i])
-    vs = list(_band_intervals(whole, "v", v, B[:, j]))
+    us = _band_intervals(whole, "u", u, A[:, i], chebyshev)
+    vs = list(_band_intervals(whole, "v", v, B[:, j], chebyshev))
     R = _band_system(old, whole, us, vs, fields, source_net, lengths)
     delta = np.linalg.lstsq(R[:, :-3], -R[:, -3:], rcond=None)[0]
-    return old, whole.with_poles(whole.poles + modes @ delta)
+    return whole.with_poles(whole.poles + modes @ delta)
+
+
+def _peak_blend(left, right, u, v):
+    """Search between same-basis fits for a lower peak of the curvature rate."""
+    from scipy.optimize import minimize_scalar
+    from .fairfit import _DERIVS, _Exact
+
+    # Sample the physical tensor independently of either edit objective.
+    # The two fits share every weight, so their jets interpolate linearly.
+    def basis(axis, knots):
+        _, degree, _ = left._axis(axis)
+        # Resolve squared derivatives, doubling for rational spans as in
+        # Surface.quadrature. Include every cut in both nested grids.
+        count = 2 * degree * (2 if left.weights is not None else 1)
+        t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
+        x = np.r_[t.T.ravel(), knots[-1]]
+        return {d: left._basis(axis, x, d) for d in range(4)}
+
+    change = right.poles - left.poles
+    values = np.dstack((left.poles - left.poles.mean(axis=(0, 1)), change))
+
+    def rates(t, samples):
+        tensor, _ = _Exact.tensor(samples[..., :3] + t*samples[..., 3:])
+        return np.sqrt((tensor*tensor) @ [1., 3., 3., 1.])
+
+    def scanner(U, V):
+        # Both endpoints and all trials use the same derivative fields.
+        # Reuse them for compact grids and stream larger grids in strips.
+        step = max(1, S._BASIS_CACHE_MAX_ENTRY // (len(V[0])*values.shape[2]*values.itemsize))
+
+        def strips():
+            for start in range(0, len(U[0]), step):
+                rows = {d: B[start:start+step] for d, B in U.items()}
+                data = left._partials(rows, V, values=values)
+                yield start, np.stack([data[k].reshape(-1, 6) for k in _DERIVS], axis=1)
+
+        cached = list(strips()) if len(U[0]) <= step else None
+
+        def worst(t):
+            peak, coarse, site = -np.inf, 0., None
+            for start, jets in cached or strips():
+                q = rates(t, jets)
+                if not np.all(np.isfinite(q)):
+                    raise ValueError("non-finite curvature rate in transition")
+                coarse = max(coarse, q.reshape(-1, len(V[0]))[start%2::2, ::2].max(initial=0.))
+                i = q.argmax()
+                if q[i] > peak:
+                    peak, site = q[i], jets[i].copy()
+            return peak, peak - coarse, site
+
+        return worst
+
+    # Anchor the search to the cuts so inserting a redundant knot does
+    # not shift the trial sites.
+    worst = scanner(basis("u", (0., *u, 1.)), basis("v", (0., *v, 1.)))
+    a, da, first = worst(0.)
+    b, db, last = worst(1.)
+    # Search on just the limiting sites, adding any new maximizer found
+    # on a full scan. The two endpoints are always candidates.
+    best, error, fraction = (a, da, 0.) if a <= b else (b, db, 1.)
+    active = [first, last]
+    while True:
+        samples = np.array(active)
+        trial = minimize_scalar(lambda t: rates(t, samples).max(), bounds=(0., 1.), method="bounded")
+        if not trial.success or trial.fun >= best:
+            break
+        peak, delta, site = worst(trial.x)
+        if peak < best:
+            best, error, fraction = peak, delta, trial.x
+        if any(np.array_equal(site, row) for row in active):
+            break
+        active.append(site)
+    # Retain Hermite when the gain is within the observed grid changes.
+    if a - best <= da + error:
+        return left
+    # Verify the candidate on each actual knot span as well, including
+    # narrow features between the search sites.
+    x, y = left.breaks("u"), left.breaks("v")
+    if len(x) > 4 or len(y) > 4:
+        worst = scanner(basis("u", x), basis("v", y))
+        a, da, _ = worst(0.)
+        b, db, _ = worst(fraction)
+        if a - b <= da + db:
+            return left
+    return right if fraction == 1. else left.with_poles(left.poles + fraction * change)
 
 
 def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
@@ -326,17 +446,24 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     With fair="hermite", allow independent midpoint displacement and
     slope across each transition for the same objective. This costs a
     larger solve and requires at least degree seven for C2 or nine for C3.
+    With continuity=3 and fair="peak", search between the Hermite fit
+    and a second fit weighted towards both ends of each interval. Select
+    by sampled peak curvature rate. Both fits keep the Hermite degree.
+    This costs two solves and a search. Recheck peaks on STEP readback
+    because the search grid can miss local maxima.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    if fair not in (False, True, "hermite"):
-        raise ValueError('expected fair=False, True or "hermite"')
+    if fair not in (False, True, "hermite", "peak"):
+        raise ValueError('expected fair=False, True, "hermite" or "peak"')
+    if fair == "peak" and continuity != 3:
+        raise ValueError('fair="peak" needs continuity=3 for continuous third derivatives at the cuts')
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
     if fair:
-        a, whole = _fair_band(a, whole, u, v, continuity, freedom=2 if fair == "hermite" else 1)
+        a, whole = _fair_band(a, whole, u, v, continuity, fair)
     if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
         # A pole-by-pole comparison can charge for a change of rational
         # basis even when the two arcs nearly coincide. Bound the actual
