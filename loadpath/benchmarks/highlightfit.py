@@ -7,7 +7,7 @@ Compare the current scattered-panel fitter (jerk), fairfit's geometric
 variation residual and the highlight residual. The last two use identical
 source samples, quintic nets, starting shapes, data weighting and solver.
 fair_fit itself needs closed cages. These are independent open sheets.
-Evaluate each reopened STEP with four unseen light angles halfway between
+Evaluate each reopened STEP with four light angles halfway between
 the training angles, at three interior quadrature points per triangle.
 The plane of projection is the same for all fits of a given panel.
 With --guarded, also measure the length-weighted errors at trim edge
@@ -17,6 +17,9 @@ the peak term. Bound the worst deviation across all projected source
 triangles for every method after STEP readback.
 With --light-rounds and --triangle-precision, also refine the peak fit
 using 15-degree light intervals. The four test angles remain unseen.
+With --zebra-refine and --light-rounds, also try to reduce the worst
+direction and spacing rates at the training centroids. That pass covers
+all light angles. The three interior test points remain independent.
 With --zebra-rtol, also search all light angles for the largest local
 direction and log-spacing rates at the same three probes per triangle.
 The angular bounds do not cover the space between probes. Witness angles
@@ -103,21 +106,22 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    refine = light_rounds if energy == "refined" else 0
-    if energy in ("peak", "refined"):
+    zebra = energy == "zebra"
+    refine = light_rounds if energy == "refined" or zebra else 0
+    if energy in ("peak", "refined", "zebra"):
         energy = "guarded"
     else:
         triangle_precision = None
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
-                                  light_rounds=refine)
+                                  light_rounds=refine, zebra_refine=zebra)
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
-              triangle_precision=None, light_rounds=0, zebra_rtol=None):
+              triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False):
     import trimesh
 
-    highlightfit._check_light_rounds(light_rounds, triangle_precision)
+    highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if triangle_precision is not None:
@@ -141,6 +145,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("peak",)
     if light_rounds:
         methods += ("refined",)
+    if zebra_refine:
+        methods += ("zebra",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -168,6 +174,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim, triangle_precision, zebra_rtol)
             if "lightTrail" in fit.fit:
                 row[method]["lightTrail"] = fit.fit["lightTrail"]
+            if "zebraAccepted" in fit.fit:
+                row[method]["zebraAccepted"] = fit.fit["zebraAccepted"]
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
@@ -219,10 +227,12 @@ if __name__ == "__main__":
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
     parser.add_argument("--zebra-rtol", type=float,
                         help="bound local peaks across all light angles at fixed STEP probes to this relative tolerance")
+    parser.add_argument("--zebra-refine", action="store_true",
+                        help="try a guarded all-angle peak correction after --light-rounds")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
                        cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision,
-                       light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol)
+                       light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine)
     print(json.dumps(report["summary"], indent=2))

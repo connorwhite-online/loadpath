@@ -767,6 +767,75 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
             assert (stripes(refined, angles) <= stripes(source, angles) + 1e-12).all()
 
 
+def test_zebra_correction_rechecks_both_peaks_after_they_move():
+    from loadpath import highlightfit as hf
+
+    # Both original contacts improve, but a new one can be worse.
+    uv = np.array([[.2, .2], [.5, .5], [.8, .8]])
+    jets = np.zeros((3, 9))
+    jets[:, 2] = 1.
+    jets[0, 8] = jets[1, 6] = 1.
+    objective = hf._ZebraObjective(jets, uv, (6, 6), np.ones(2))
+    trial = jets.copy()
+    trial[:, 5:] *= .5
+    assert objective.accepts(trial)
+    for k in (6, 8):
+        moved = trial.copy()
+        moved[2, k] = 2.
+        assert not objective.accepts(moved)
+    trial[2, :2] = [.6, .8]
+    assert not objective.accepts(trial)
+    assert not hf._ZebraObjective(np.zeros_like(jets), uv, (6, 6), np.ones(2)).forms
+
+
+def test_zebra_correction_preserves_refined_fit_limits():
+    from unittest.mock import patch
+    from loadpath import classa, highlightfit as hf
+
+    x, y = np.meshgrid(np.linspace(-30, 30, 19), np.linspace(-20, 20, 13))
+    z = x*x/300 + y**3/40000 + .1*np.cos((x+y)/8)
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    j = i + x.shape[1]
+    faces = np.vstack([np.column_stack([i, i+1, j]), np.column_stack([i+1, j+1, j])])
+    args = points, faces, .08, (8, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1)
+    base = hf.fit_panel(*args, **options)
+    assert "zebraAccepted" not in base.fit
+    edited = hf.fit_panel(*args, zebra_refine=True, **options)
+    assert edited.fit["zebraAccepted"]
+    assert edited.fit["trianglePeak"]["upper"] <= base.fit["trianglePeak"]["lower"]
+    for key in ("rmsDeviation", "maxDeviation"):
+        assert edited.fit[key] <= base.fit[key]
+    for key in ("trail", "lightTrail"):
+        assert edited.fit[key] == base.fit[key]
+    np.testing.assert_array_equal(edited.sample_uv, base.sample_uv)
+
+    # Independently differentiate the returned faces in physical units.
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    sx, sy = np.ptp(points @ axes.T, axis=0)
+    uv = base.sample_uv[faces]
+    a, b, c = uv.transpose(1, 0, 2)
+    area = abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
+
+    def scores(surface):
+        D = classa._face_eval(surface.face()).derivs(uv.mean(1))
+        jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
+        field = hf.zebra_field(jets, np.hypot(sx, sy), hf._REFINED_ANGLES)
+        energy = [np.average((v*v).sum(axis=(1, 3)), axis=0, weights=area) for v in (field, field[:, ::3])]
+        return np.array(energy), hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
+
+    original, before = scores(base)
+    corrected, after = scores(edited)
+    assert (corrected <= original).all()
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+    with patch.object(hf._ZebraObjective, "accepts", return_value=False) as check:
+        rejected = hf.fit_panel(*args, zebra_refine=True, **options)
+    assert check.called and not rejected.fit["zebraAccepted"]
+    np.testing.assert_array_equal(rejected.poles, base.poles)
+
+
 def test_light_refinement_still_checks_the_four_original_lights():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -879,6 +948,10 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=bad)
     with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
         highlightfit.fit_panel(*args, energy="guarded", light_rounds=1)
+    with np.testing.assert_raises_regex(ValueError, "zebra_refine"):
+        highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, zebra_refine=True)
+    with np.testing.assert_raises_regex(ValueError, "zebra_refine"):
+        highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1, zebra_refine=1)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -1562,6 +1635,8 @@ if __name__ == "__main__":
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
+              test_zebra_correction_rechecks_both_peaks_after_they_move,
+              test_zebra_correction_preserves_refined_fit_limits,
               test_light_refinement_still_checks_the_four_original_lights,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,

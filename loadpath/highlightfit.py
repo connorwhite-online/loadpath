@@ -16,6 +16,8 @@ and on the six trimmed Carrera faces after STEP readback. Screening
 steps by distance first is checked on a crest between vertices.
 The all-angle peak search is checked against analytic oblique maxima
 and direct light sweeps on the reopened Carrera panels.
+The optional peak correction trains on triangle centroids. It is checked
+at separate interior points on the six trimmed faces after STEP readback.
 """
 import numpy as np
 
@@ -530,6 +532,45 @@ def _peak_inequalities(A, upper, lower=None):
     return dict(type="ineq", fun=margins, jac=lambda x: J)
 
 
+class _ZebraObjective:
+    """Linearize both worst rates at their own centroid and light.
+
+    A local model can move the peak to another light or triangle. Only
+    a fresh all-angle search can accept the trial. Use the same relative
+    resolution as the roundoff margin in the quadratic constraints.
+    """
+
+    def __init__(self, jets, centres, poles, span):
+        self.size = np.linalg.norm(span)
+        self.rtol = np.sqrt(np.finfo(float).eps)
+        self.reference = self._peaks(jets)
+        self.forms = []
+        if not self.reference or not all(p["lower"] for p in self.reference.values()):
+            return
+        for k, key in enumerate(("direction", "logSpacing")):
+            peak = self.reference[key]
+            i, angle, rate = peak["index"], peak["angle"], peak["lower"]
+            # Only these two samples need dense rows over the whole net.
+            W = _jets(centres[[i]], poles, span)[0]
+            r = zebra_field(jets[[i]], self.size, [angle])[0, 0, k] / rate
+            dr = _zebra_jacobian(jets[[i]], self.size, [angle]).reshape(2, 2, 9)[k]
+            J = dr @ W / rate
+            self.forms.append((J.T @ J, J.T @ r, r @ r))
+
+    def _peaks(self, jets):
+        try:
+            return zebra_peaks(jets, self.size, self.rtol)
+        except ValueError:
+            # The optional pass cannot establish improvement for a
+            # singular light or a rate lost to numerical cancellation.
+            return None
+
+    def accepts(self, jets):
+        peaks = self._peaks(jets)
+        return bool(peaks and self.forms) and all(
+            peaks[k]["upper"] < p["lower"] for k, p in self.reference.items())
+
+
 class _Guard:
     """Keep the curvature fit's mean square and peak height errors separately
     for each set of samples. Use source areas and lengths for triangle
@@ -539,6 +580,7 @@ class _Guard:
     def __init__(self, h, R, z, P, uv, tri, poles, triangle_precision=None):
         self.samples = []
         self.original_ratio = None
+        self.zebra = None
         self.peak = None
         if triangle_precision is not None:
             self.peak = _PeakObjective(h, z, uv, tri, poles, triangle_precision)
@@ -591,7 +633,7 @@ class _Guard:
         return True
 
     def step(self, h, W, dr, r):
-        """Minimise both stripe models plus the optional squared peak,
+        """Minimise the two stripe energies and optional peak terms,
         constraining the stripes individually and the quadratic data losses.
         Each loss divided by its reference is xᵀ H x + 2 gᵀ x + cost.
         """
@@ -609,9 +651,11 @@ class _Guard:
         slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])
         values = r.reshape(len(r), -1, 2, 2)
         stripes(slopes, values)
+        if self.zebra is not None:
+            forms.extend(self.zebra.forms)
+        terms = len(forms)
         if self.original_ratio is not None:
-            # The first two forms set the objective. Retain the original
-            # four-light limits separately as constraints in their own units.
+            # Retain the original four-light limits as constraints only.
             ratio = self.original_ratio
             stripes(slopes[:, ::3]*ratio[:, None, None], values[:, ::3]*ratio[:, None])
         for B, y, w, limit, _, gram in self.samples:
@@ -633,11 +677,16 @@ class _Guard:
             # by the reference peak. It has no effect on the control net.
             Q = np.column_stack((Q, np.zeros(len(h))))
         H, g = Q.T @ H @ Q, g @ Q
-        A, b = H[:2].sum(axis=0), g[:2].sum(axis=0)
+        A, b = H[:terms].sum(axis=0), g[:terms].sum(axis=0)
         initial = np.zeros(Q.shape[1])
         if self.peak is not None:
             A[-1, -1] = 1.
             initial[-1] = 1.
+        if self.zebra is not None:
+            # Scale the concentrated peak objective per height control.
+            # Leave constraints and the actual acceptance tests unscaled.
+            A /= h.size
+            b /= h.size
 
         # The reduced matvec is cheap. Give SLSQP a separate gradient
         # so a value-only trial needs no gradient or joint callback cache.
@@ -658,6 +707,14 @@ class _Guard:
         active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
         if self.peak is not None:
             bounds.append(self.peak.constraints(h, Q))
+            if self.zebra is not None:
+                # Reserve one interval for contact separation and another
+                # for the final upper bound against the attained distance.
+                target = 1 - 2*self.peak.mesh.gap/self.peak.limit
+                if target <= 0:
+                    return np.zeros_like(h)
+                # The initial vector is the unit vector along t.
+                bounds.append(_peak_inequalities(initial[None, :], target))
             # Limit exchanges per model to the number of height controls.
             # Backtracking still checks the actual peak if this is reached.
             remaining = h.size
@@ -681,6 +738,12 @@ class _Guard:
             if len(bounds) != count:
                 continue
             if self.peak is None or not remaining or not self.peak.separate(h + step, fit.x[-1]):
+                # The final correction starts on every RMS limit. If a
+                # stalled solve moves outward, convexity rules out even
+                # a shortened step along that direction.
+                if self.zebra is not None and any(
+                        (w*(B @ h - y)) @ (B @ step) > 0 for B, y, w, *_ in self.samples):
+                    return np.zeros_like(h)
                 return step
             bounds[1] = self.peak.constraints(h, Q)
             remaining -= 1
@@ -755,6 +818,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                 break
             cost += (upper/objective.limit)**2
             if cost < value:
+                if guard.zebra is not None and not guard.zebra.accepts(jets):
+                    continue
                 objective.upper = upper
                 break
         else:
@@ -766,15 +831,19 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     return h, trail
 
 
-def _check_light_rounds(light_rounds, triangle_precision):
+def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False):
     if isinstance(light_rounds, bool) or not isinstance(light_rounds, (int, np.integer)) or light_rounds < 0:
         raise ValueError("light_rounds must be a nonnegative integer")
     if light_rounds and triangle_precision is None:
         raise ValueError("light_rounds requires guarded fitting with triangle_precision")
+    if not isinstance(zebra_refine, (bool, np.bool_)):
+        raise ValueError("zebra_refine must be a boolean")
+    if zebra_refine and not light_rounds:
+        raise ValueError("zebra_refine requires positive light_rounds")
 
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
-              triangle_precision=None, light_rounds=0):
+              triangle_precision=None, light_rounds=0, zebra_refine=False):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -800,6 +869,10 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     tighten all distance budgets to the peak fit and normalize the new
     stripe and peak terms at that fit. 'lightTrail' records the separate
     objective history. Zero leaves the original four-light fit unchanged.
+    With positive light_rounds, zebra_refine tries one further step against
+    the two worst rates over all light angles at the centroids. Require
+    both peaks to fall while holding the achieved distance limits and
+    both four- and twelve-light energies. See zebraAccepted for the result.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -814,7 +887,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
-    _check_light_rounds(light_rounds, triangle_precision)
+    _check_light_rounds(light_rounds, triangle_precision, zebra_refine)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
@@ -852,6 +925,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
                         jacobian=jacobian if energy == "highlight" else None, loss=loss)
     light_trail = []
+    zebra_accepted = False
     if energy in ("balanced", "guarded"):
         # Set relative weights from training samples alone. A spacing
         # field with a high absolute rate must not drown out direction.
@@ -891,6 +965,17 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                         guard.tighten(h, scale / original)
                         h, light_trail = _iterate(h, W, R, z, rms, balanced, light_rounds, peak,
                                                  jacobian=guarded_jacobian, guard=guard)
+                if zebra_refine:
+                    jets = W @ h
+                    field = weights * zebra_field(jets, size, angles)
+                    scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
+                    four = np.sqrt(np.sum(field[:, ::3]**2, axis=(0, 1, 3)))
+                    guard.zebra = _ZebraObjective(jets, centres, poles, span)
+                    if four.min() > 0 and guard.zebra.forms:
+                        guard.tighten(h, scale / four)
+                        h, accepted = _iterate(h, W, R, z, rms, balanced, 1, peak,
+                                               jacobian=guarded_jacobian, guard=guard)
+                        zebra_accepted = bool(accepted)
             else:
                 if loss == "cubic":
                     W = _jets(centres, poles, span)
@@ -906,4 +991,6 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         result.fit["trianglePeak"] = triangle_peak(result.face(), P, triangles, uv, triangle_precision)
     if light_rounds:
         result.fit["lightTrail"] = light_trail
+    if zebra_refine:
+        result.fit["zebraAccepted"] = zebra_accepted
     return result
