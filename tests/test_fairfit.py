@@ -1249,6 +1249,36 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows():
+    from loadpath import stripefield, surfacing
+
+    # Extrude z = (u - 1/2)^3. The phase 2 atan(3 (u - 1/2)^2)
+    # is stationary at the centre, where its arclength Hessian peaks.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    z = np.broadcast_to(np.array([-1., 1., -1., 1.])[:, None] / 8, x.shape)
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 1)
+    row = stripefield.metrics(surface, n=5, angle=90.)
+    r = 9*((np.arange(5) + .5)/5 - .5)**4
+    curvature = 12*(1 - 5*r)/(1 + r)**3
+    rms = np.sqrt(np.average(curvature**2, weights=np.sqrt(1 + r)))
+    np.testing.assert_allclose([row["fieldPeak"], row["fieldRms"], row["spacingRms"]], [12., rms, rms])
+    assert row["directionRms"] < 1e-12 and row["excludedArea"] == 0.
+
+    # The middle row is exactly at the singular cutoff. The two valid
+    # rows have perpendicular gradients and different area weights.
+    eps = np.finfo(float).eps
+    area = np.array([1., 2., 3.])
+    g = np.array([[1., 0.], [1., 1.], [0., 1.]])
+    m = np.array([1., eps, 2*eps])[:, None]
+    h = m**2 * [[3., 0., 4.], [100., 0., 100.], [6., 0., 8.]]
+    row = stripefield._metrics(area, g, h, m)
+    np.testing.assert_allclose([row["fieldRms"], row["spacingRms"], row["directionRms"]],
+                               np.sqrt([(25 + 3*100)/4, (9 + 3*64)/4, (16 + 3*36)/4]))
+    assert row["fieldPeak"] == 10. and row["excludedArea"] == 1/3
+    with np.testing.assert_raises_regex(ValueError, "singular"):
+        stripefield._metrics(area, g, h, np.zeros_like(m))
+
+
 def test_highlight_cage_linearisation_and_fit():
     import trimesh
     from loadpath import stripefield as h
@@ -1646,6 +1676,7 @@ if __name__ == "__main__":
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows,
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,

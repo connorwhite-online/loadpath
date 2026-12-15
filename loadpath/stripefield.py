@@ -6,7 +6,8 @@ Its derivative is the covariant Hessian. In a tangent frame the squared
 norm splits into |grad k|^2 and k^2 times the squared rate of turn of
 the stripe direction. This stays meaningful as the frequency goes to
 zero. Evaluate on the surface, without wrapping or tracing stripe lines.
-Checked on a cylindrical section, a rippled graph and six Carrera scans.
+Checked on a cylindrical section, a stationary phase on a cubic graph,
+partly singular light directions and six reopened Carrera scans.
 """
 import numpy as np
 
@@ -152,15 +153,23 @@ def _metrics(area, g, h, m):
     ok = m[:, 0] > np.finfo(float).eps
     if not np.isfinite(area).all() or not ok.any():
         raise ValueError("degenerate surface or singular reflected phase")
-    h = h[ok] / m[ok]**2
-    k = np.linalg.norm(g[ok], axis=1)
-    p, q = (g[ok] / np.where(k > 0, k, 1.)[:, None]).T
+    # Most lights have a defined phase at every sample. Only gather
+    # rows when a light loses area, once for all three RMS measures.
+    excluded = 0.
+    if not ok.all():
+        excluded = float(area[~ok].sum()/area.sum())
+        area, g, h, m = area[ok], g[ok], h[ok], m[ok]
+    # Keep the three Hessian columns together for the row-wise norm
+    # below, independent of whether boolean indexing copied the rows.
+    h = np.divide(h, m**2, order="C")
+    k = np.linalg.norm(g, axis=1)
+    p, q = (g / np.where(k > 0, k, 1.)[:, None]).T
     # Parallel and orthogonal projections of the two columns of H.
     # At a stationary point no direction exists, assign all to spacing.
     total = (h*h) @ [1., 2., 1.]
     direction = (q*h[:, 0]-p*h[:, 1])**2 + (q*h[:, 1]-p*h[:, 2])**2
     def rms(sq):
-        return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area[ok])))
+        return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area)))
     return dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
                 spacingRms=rms(total-direction), directionRms=rms(direction),
-                excludedArea=float(area[~ok].sum()/area.sum()))
+                excludedArea=excluded)

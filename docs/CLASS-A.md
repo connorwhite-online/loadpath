@@ -1739,6 +1739,22 @@ Across three fresh Linux processes per version, median peak resident
 memory including imports, prepared inputs and all six quartic fits fell
 from 556 to 513 MiB.
 
+### Inspecting many lights on the reopened surfaces
+
+For the 16-light sweep above, `stripefield.Field.metrics` now skips
+copying the samples when every phase is defined. If a light is parallel
+to a reflected ray, its valid rows and area weights are selected once
+for the peak and all three RMS measures. A stationary phase still
+contributes to spacing variation and can set the peak.
+
+Against `2b71fe0`, median CPU time for the six quartic faces at 256 × 256
+fell from 989 to 579 ms. The 35°, 125° and 80° check on all 36 faces
+at 65 × 65 fell from 148 to 117 ms. These are ten alternating warm
+pairs with one BLAS thread, including spline sampling and excluding
+STEP import, fitting and rendering. All five reported values matched
+exactly for every light and face. Peak traced memory for the dense
+sweep stayed at about 43 MiB.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
