@@ -694,16 +694,22 @@ def graph_variation(jet, weights=1., *, highlights=None):
     r = b*t2 + c*t3
     m = b*p + c*q
     last = b*m + c*(b*q + c*r)
-    variation = np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
+    first = a**3*t0
+    variation = np.column_stack((first, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
     variation = variation * np.sqrt(weights / area)[:, None]
     if highlights is None:
         return variation
 
     # The stripe field needs the unweighted tensor and the same oriented
-    # frame as _Exact.tensor.
+    # frame as _Exact.tensor. Form its components in contiguous rows
+    # so Field._per_light can consume the transposed views directly.
+    from .stripefield import Field
+
     n, e, f = _graph_frame(x, y, area, a, b, c)
-    B = np.column_stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area[:, None]
-    t = np.column_stack((a**3*t0, a*a*p, a*m, last)) / area[:, None]
+    B = (np.stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area).T
+    t = (np.stack((first, a*a*p, a*m, last)) / area).T
+    if type(highlights) is not Field:
+        B, t = np.ascontiguousarray(B), np.ascontiguousarray(t)
     stripes = highlights.residual(t, (n, e, f, B))
     return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
 

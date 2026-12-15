@@ -1865,6 +1865,26 @@ def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     np.testing.assert_allclose(jac, np.column_stack(columns), rtol=1e-11, atol=1e-12)
 
 
+def test_graph_lighting_supplies_contiguous_components_to_builtin_fields():
+    from unittest.mock import patch
+    from loadpath.stripefield import Field
+
+    class CustomField(Field):
+        def residual(self, t, frame):
+            assert t.flags.c_contiguous and frame[3].flags.c_contiguous
+            return super().residual(t, frame)
+
+    jet = np.random.default_rng(225).normal(size=(41, 9))
+    field = Field(view=[1., 0., 2.])
+    custom = CustomField(view=[1., 0., 2.])
+    for z in (jet, jet + 1e-30j*np.eye(9)[0]):
+        with patch.object(field, "residual", wraps=field.residual) as evaluate:
+            result = ff.graph_variation(z, highlights=field)
+        t, frame = evaluate.call_args.args
+        assert t.flags.f_contiguous and frame[3].flags.f_contiguous
+        np.testing.assert_array_equal(result, ff.graph_variation(z, highlights=custom))
+
+
 def test_graph_loss_partials_match_nine_independent_complex_steps():
     from loadpath import highlight, stripefield
 
@@ -2328,6 +2348,34 @@ def test_quartic_refinement_limits_local_variation_and_screens_turns():
     np.testing.assert_array_equal(kept.poles, start.poles)
 
 
+def test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield, surfacing
+
+    class CustomField(stripefield.Field):
+        pass
+
+    rng = np.random.default_rng(703)
+    basis = rng.normal(size=(12, 9, 3))
+    field = stripefield.Field()
+    for lights, limit, hits in ((None, 4096, 1), (field, 4096, 1),
+                                (CustomField(), 4096, 0), (field, 1, 0)):
+        c = rng.normal(size=3)
+        sample = highlight._sixth_sampler(basis, lights)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", limit), \
+                patch.object(highlight, "_variation", wraps=highlight._variation) as evaluate:
+            sample(c)
+            sample(c.copy())
+            assert evaluate.call_count == 2 - hits
+            c[0] = np.nextafter(c[0], np.inf)
+            jet, powered, square = sample(c)
+            assert evaluate.call_count == 3 - hits
+        r, expected = highlight._variation(basis @ c, lights)
+        np.testing.assert_array_equal(jet, basis @ c)
+        np.testing.assert_array_equal(square, expected)
+        np.testing.assert_array_equal(powered, r * expected)
+
+
 def test_sextic_peak_check_includes_edges_without_changing_quadrature():
     from loadpath import highlight
 
@@ -2548,6 +2596,7 @@ def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
 
 
 def test_focus_retry_counts_against_budget_and_keeps_last_certified_net():
+    from unittest.mock import patch
     from loadpath import highlight, panelerror
 
     x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
@@ -2569,6 +2618,19 @@ def test_focus_retry_counts_against_budget_and_keeps_last_certified_net():
         assert s.fit["trianglePeak"] == check and check["upper"] <= .5
     np.testing.assert_array_equal(rejected.poles, second.poles)
     assert rejected.fit["trianglePeak"] == second.fit["trianglePeak"]
+    # Recompute at every real trial, including the rejected one and
+    # the retry at the previous coordinates with new perimeter weights.
+    def fresh(basis, field):
+        def evaluate(c):
+            jet = basis @ c
+            r, square = highlight._variation(jet, field)
+            return jet, r * square, square
+        return evaluate
+
+    with patch.object(highlight, "_sixth_sampler", fresh):
+        reference = highlight.fit(refine=8, refine_loss="focus", focus_steps=4, **opts)
+    np.testing.assert_array_equal(retried.poles, reference.poles)
+    assert retried.fit == reference.fit
     assert not np.array_equal(retried.poles, second.poles)
     assert retried.fit["rmsDeviation"] <= second.fit["rmsDeviation"]
     energy, peak = _focus_measures(retried)
@@ -2813,6 +2875,7 @@ if __name__ == "__main__":
               test_highlight_blocked_products_match_both_rectangular_orientations,
               test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
+              test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_graph_loss_partials_match_nine_independent_complex_steps,
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
@@ -2884,6 +2947,7 @@ if __name__ == "__main__":
               test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
+              test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit,
               test_sextic_peak_check_includes_edges_without_changing_quadrature,
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,

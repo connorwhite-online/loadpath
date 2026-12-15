@@ -2242,6 +2242,53 @@ byte for byte. The repeated fit retained A+ on all six open windows
 at 65, 129 and 257, a 32-light peak of 51.291 µrad/mm² and distance
 RMS of 0.145528 mm on 221,184 independent rays.
 
+### Sharing reflection samples between the solve and its checks
+
+Repeat the `--focus-steps 3` comparison above. With fixed lighting and
+quadrature, a trial solve, its area and peak checks, and the next
+reweighted step can all use the same graph derivatives. Keep the
+last evaluation within a fit, keyed by the bytes of the real QR
+coordinates, subject to the 2 MiB entry limit. Reapply the line and area
+weights on every use. A rejected trial can leave different coordinates
+in the cache, so check the key even after a failed search. Custom
+fields and complex derivative steps always evaluate afresh.
+
+The built-in lighting calculation also takes the second fundamental
+form and its gradient with each component contiguous across samples.
+Construct those arrays in that order to avoid copying both per call.
+
+| Six windows | `308bdca` | Reuse |
+|---|---:|---:|
+| One focus step, real sixth-power evaluations | 74 | 58 |
+| Up to three steps, real sixth-power evaluations | 89 | 66 |
+| One step, graph variation CPU, ms | 292.8 | 268.6 |
+| Up to three steps, graph variation CPU, ms | 335.7 | 300.7 |
+
+Time all calls to `fairfit.graph_variation` across the fit, including
+complex derivatives. Sum per-window medians over 18 alternating warm
+pairs on one logical CPU with one BLAS thread. Resampling the pairs
+within each window 20,000 times gave 95% percentile intervals for CPU
+saved of 6.5–10.6% with one step and 8.2–12.5% with up to three.
+For the complete fits in that run, both intervals included zero.
+
+Separately, time all six fits together without internal timers. Over
+20 alternating warm pairs, median CPU fell from 1.761 to 1.686 s with
+up to three steps (17 faster pairs). The one-step median went from
+1.550 to 1.541 s (12 faster pairs). Resample adjacent pairs of opposite
+orders together to keep the order balanced. The corresponding 95%
+intervals for CPU saved were 0.8–6.4% and −1.4–4.6%. The one-step
+change is within timing noise.
+
+In three separate warm pairs with up to three steps, the largest
+per-window median peak measured by tracemalloc went from 13.48 to
+13.45 MiB. Native process memory can differ.
+
+Across ten methods all 60 STEP data sections and both zebra sheets
+matched byte for byte. With up to three focused steps the six open
+windows retained A+ at 65, 129 and 257 stations, a 32-light peak of
+51.291 µrad/mm² and a triangle upper bound below 0.499925 mm. None
+of 221,184 independent rays exceeded 0.5 mm.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

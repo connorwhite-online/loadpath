@@ -14,6 +14,9 @@ graph and independent reflection scans of the reopened windows.
 The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. Repeated steps and perimeter backtracking
 were checked on the same reopened scans and synthetic height fields.
+Reuse of the last real sixth-power evaluation assumes fixed lighting and
+basis within a fit. Checked against fresh evaluations through a rejected
+step and a retry with different edge weights.
 Fixed-slope derivatives are checked against nine complex steps on flat,
 steep and obliquely lit graphs, including singular strip directions.
 Optional curvature comb repair is checked on projected height scans
@@ -289,6 +292,28 @@ def _sixth_weights(jet, weights, rim):
 
 def _weighted_sixth(jet, highlights, weights, rim):
     return _sextic(jet, highlights) * _sixth_weights(jet, weights, rim)
+
+
+def _sixth_sampler(basis, field):
+    """Share unweighted samples between trial solves and the area/peak check."""
+    previous = None
+    fixed = field is None or type(field) is Field
+
+    def sample(c):
+        nonlocal previous
+        # A line search or certificate can reject the most recent trial.
+        # Match the actual QR coordinates, independent of acceptance order.
+        key = c.tobytes() if fixed and c.dtype == np.float64 else None
+        if previous is not None and previous[0] == key:
+            return previous[1]
+        jet = basis @ c
+        r, square = _variation(jet, field)
+        values = jet, r * square, square
+        if key is not None and len(key) + sum(x.nbytes for x in values) <= S._BASIS_CACHE_MAX_ENTRY:
+            previous = key, values
+        return values
+
+    return sample
 
 
 class _GraphLoss:
@@ -665,21 +690,29 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 if refine_loss in ("sextic", "rim", "focus"):
                     nodes, weights = _quadrature(poles, 9, boundary=True)
                     basis = _TensorBasis(poles, lengths, nodes, inv)
+                    sample = _sixth_sampler(basis, highlights)
 
                     def measures(h):
-                        jet = basis @ (Ts[0] @ h @ Ts[1].T).ravel()
-                        r, square = _variation(jet, highlights)
-                        return square, np.sum((r * square * weights)**2)
+                        _, powered, square = sample((Ts[0] @ h @ Ts[1].T).ravel())
+                        return square, np.sum((powered * weights)**2)
 
                     def at_edge(square):
                         return square[weights == 0].max() == square.max()
 
                     def attempt(h, square, integral, rule, count, *, hold_corners=False):
                         nonlocal check
+
+                        def evaluate(c):
+                            # Only real trials share samples. Complex slope
+                            # steps still differentiate the complete loss.
+                            jet, powered, _ = sample(c)
+                            return jet, powered * _sixth_weights(jet, weights, rule)
+
                         previous = check
                         sixth = _GraphLoss(highlights, weights, 6, rule)
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
-                                            count, None, certify, screen=regular, hold_corners=hold_corners)
+                                            count, None, certify, screen=regular, hold_corners=hold_corners,
+                                            evaluate=evaluate)
                         lower_peak = False
                         if candidate is not h:
                             trial, energy6 = measures(candidate)
@@ -744,7 +777,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
-            screen=None, hold_corners=False):
+            screen=None, hold_corners=False, evaluate=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -758,6 +791,11 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
 
     def coordinates(net):
         return (Ts[0] @ net @ Ts[1].T).ravel()
+
+    if evaluate is None:
+        def evaluate(c):
+            jet = basis @ c
+            return jet, residual(jet)
 
     def solve(multiplier):
         # Bracket from the soft solve's multiplier, then use the
@@ -829,8 +867,8 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         # Test feasibility against the original ball throughout.
         centre = c + space @ (space.T @ (origin - c))
 
-    jet = basis @ c
-    r = residual(jet).ravel()
+    jet, values = evaluate(c)
+    r = values.ravel()
     for _ in range(count):
         H, g = _normal_equations(basis, residual, jet, c - centre, r)
         if hold_corners:
@@ -859,8 +897,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 trial = coordinates(best)
                 if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
                     return heights
-                next_jet = basis @ trial
-                values = residual(next_jet)
+                next_jet, values = evaluate(trial)
                 if np.sum(values**2) < r @ r and (screen is None or screen(best)):
                     break
                 best = (heights + best)/2
