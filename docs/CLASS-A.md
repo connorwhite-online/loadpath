@@ -2289,6 +2289,61 @@ windows retained A+ at 65, 129 and 257 stations, a 32-light peak of
 51.291 µrad/mm² and a triangle upper bound below 0.499925 mm. None
 of 221,184 independent rays exceeded 0.5 mm.
 
+### Focusing on variation inside a window
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --focus-interior --repeats 1
+```
+
+Compare `continued` with `interior` in the same run. Both allow seven
+refinement rounds, including up to three focused steps. In
+`highlight.fit` set `refine_loss="focus", refine=7, focus_steps=3,
+focus_interior=True` for the latter. Edge focus alone remains the default
+in focus mode.
+
+If the retained net peaks strictly inside, use the remaining attempts
+there. This includes a quartic net kept after a rejected sextic trial.
+Start with a factor of one per area sample. At each step multiply that
+factor by the squared ratio of local variation to the closed-grid
+maximum. Freeze it during the solve and **add** that fraction of the
+local sixth-power cost to the original cost. This at most doubles the
+penalty and concentrates it where high variation persists. Shorten a
+trial until the original area integral and peak both fall. Keep the
+corner, RMS, comb and distance checks. Stop on rejection or if the
+maximum returns to the perimeter.
+
+| Reopened STEP | Combined peak before → after | Reflection peak before → after, µrad/mm² | Lights with lower peak |
+|---|---:|---:|---:|
+| Hood | 3.07783 → 3.06635 | 4.29628 → 4.27724 | 32/32 |
+| Windshield | 4.70045 → 4.65524 | 16.29944 → 16.19611 | 25/32 |
+| Rear glass | 0.98410 → 0.98199 | 2.22049 → 2.22063 | 14/32 |
+| Roof | 1.00664 → 1.00662 | 1.52940 → 1.52945 | 13/32 |
+
+For the combined peak, evaluate `fairfit.variation_residual` on the
+3D STEP derivatives with `highlights=stripefield.Field()`. Divide the
+row norm by the square root of the surface area density and multiply
+by 10⁶. Use 768 × 768 midpoints plus 768 midpoints on each edge.
+The separate reflection peak uses 512 × 512 midpoints and angles
+`(np.arange(32)+.5)*180/32` degrees. The two peaks can occur at
+different locations. All four sixth-power area integrals also fell
+with 16-point Gauss quadrature per span. These are sampled checks.
+
+The doors retained every pole, so the six-window reflection peak
+stayed at 51.291 µrad/mm². Reflection RMS rose from 8.7371 to 8.7387.
+All six open windows kept A+ at 65, 129 and 257 stations. No joins
+were tested. Both fits measured 0.145528 mm RMS over 221,184 fresh
+rays with no misses beyond 0.5 mm. The worst whole-triangle upper
+bound stayed below 0.499925 mm at 0.00001 mm precision.
+
+Time all six fits together with one BLAS thread on one logical CPU.
+Across 16 alternating warm pairs against `0a7174a`, median CPU rose
+from 1.741 to 2.229 s (+28.0%). With one focus step, omit
+`--focus-steps 3` and compare `focus` with `interior`. Median CPU rose
+from 1.571 to 1.808 s (+15.1%). The one-step interior option produced
+the same hood, windshield and roof poles as the three-step option.
+Only the rear glass accepted multiple interior steps. Timings exclude
+mesh preparation, STEP, final grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

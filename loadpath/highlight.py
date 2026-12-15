@@ -14,6 +14,8 @@ graph and independent reflection scans of the reopened windows.
 The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. Repeated steps and perimeter backtracking
 were checked on the same reopened scans and synthetic height fields.
+Interior focus adds a bounded area penalty at persistent maxima, checked
+against independent samples on a synthetic scan and reopened Carrera STEP.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
 basis within a fit. Checked against fresh evaluations through a rejected
 step and a retry with different edge weights.
@@ -360,7 +362,7 @@ class _GraphLoss:
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
-        focus_steps=1):
+        focus_steps=1, focus_interior=False):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -404,11 +406,16 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     'interior' for ordinary sextic refinement, 'accepted' for an accepted
     edge trial or 'fallback' when an edge trial keeps the quartic net.
     'focus' reserves the last focus_steps rounds (default one) for
-    successive reweighting after at least two rounds of 'rim'. Only
-    continue while an accepted net peaks on the perimeter. Each step
-    must reduce both the area integral and closed-grid peak, preserving
-    corner derivatives through order three. A retry with half the edge
-    penalty also consumes a round. focusStatus reports 'skipped' if
+    successive reweighting after at least two rounds of 'rim'. By
+    default only continue while an accepted net peaks on the perimeter.
+    Set focus_interior=True to use remaining rounds when the retained
+    net peaks strictly inside. Add an area penalty proportional to
+    the product of the successive squared local-to-peak norm ratios.
+    Backtrack until the original area integral and closed-grid peak
+    both fall. Stop interior refinement if the peak moves to an edge.
+    Preserve corner derivatives through order three in both stages.
+    A retry with half the edge penalty also consumes a round.
+    focusStatus reports 'skipped' if
     no step was tried, 'accepted' if any succeeded or 'fallback' if
     none succeeded. focusAttempts and focusAccepted give the counts.
     These options use OpenCascade to screen faces for curvature wiggles.
@@ -446,6 +453,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("focus_steps must be a positive integer and requires focus when changed")
     if refine_loss == "focus" and int(focus_steps) > int(refine) - 2:
         raise ValueError("focus_steps must leave at least two refinement rounds for rim")
+    if not isinstance(focus_interior, (bool, np.bool_)) or (focus_interior and refine_loss != "focus"):
+        raise ValueError("focus_interior must be boolean and requires focus when enabled")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -699,19 +708,28 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     def at_edge(square):
                         return square[weights == 0].max() == square.max()
 
-                    def attempt(h, square, integral, rule, count, *, hold_corners=False):
+                    def attempt(h, square, integral, rule, count, *, hold_corners=False, density=None):
                         nonlocal check
+                        local = weights if density is None else weights * np.sqrt(1 + density)
 
                         def evaluate(c):
                             # Only real trials share samples. Complex slope
                             # steps still differentiate the complete loss.
                             jet, powered, _ = sample(c)
-                            return jet, powered * _sixth_weights(jet, weights, rule)
+                            return jet, powered * _sixth_weights(jet, local, rule)
+
+                        def interior_screen(candidate):
+                            # A decrease with the new area weights can hide
+                            # a rise in the original integral. Backtrack
+                            # before the costly comb and triangle checks.
+                            trial, energy6 = measures(candidate)
+                            return trial.max() < square.max() and energy6 < integral and regular(candidate)
 
                         previous = check
-                        sixth = _GraphLoss(highlights, weights, 6, rule)
+                        sixth = _GraphLoss(highlights, local, 6, rule)
+                        screen = regular if density is None else interior_screen
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
-                                            count, None, certify, screen=regular, hold_corners=hold_corners,
+                                            count, None, certify, screen=screen, hold_corners=hold_corners,
                                             evaluate=evaluate)
                         lower_peak = False
                         if candidate is not h:
@@ -752,6 +770,20 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                     successes += 1
                                 elif not retry:
                                     break
+                        if focus_interior:
+                            # Keep the full sixth-power area term. The
+                            # extra penalty is at most as large, fading
+                            # where the variation has not stayed high.
+                            density = 1.
+                            while attempts < focus_steps and square.max() > 0 and not at_edge(square):
+                                density = density * (square / square.max())
+                                start = heights
+                                attempts += 1
+                                heights, square, integral, _ = attempt(
+                                    start, square, integral, None, 1, hold_corners=True, density=density)
+                                if heights is start:
+                                    break
+                                successes += 1
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)

@@ -2688,6 +2688,48 @@ def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
     compare(1.5*np.exp(-y/17)*np.sin(x/13), "skipped")
 
 
+def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 1.5*np.exp(-y/17)*np.sin(x/13))
+    opts.update(refine_loss="focus", refine=5)
+    # This rim step moved the maximum inside. One remaining round
+    # is enough to improve both measures on separate midpoint samples.
+    start = highlight.fit(**opts)
+    result = highlight.fit(**opts, focus_interior=True)
+    assert start.fit["rimStatus"] == "accepted" and start.fit["focusStatus"] == "skipped"
+    assert result.fit["focusAttempts"] == result.fit["focusAccepted"] == 1
+    assert result.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+    energy, peak = _focus_measures(result)
+    old_energy, old_peak = _focus_measures(start)
+    assert energy < old_energy and peak < old_peak
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(result.derivative([0., 1.], [0., 1.], a, b),
+                                      start.derivative([0., 1.], [0., 1.], a, b))
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
+def test_interior_focus_rejection_keeps_the_last_bound_and_stops():
+    from loadpath import highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = 3*np.exp(-2*(((x-30)/30)**2 + ((y-40)/40)**2))
+    opts = _focus_window(x, y, crown)
+    for loss, flag in (("rim", True), ("focus", 1)):
+        with np.testing.assert_raises_regex(ValueError, "focus_interior"):
+            highlight.fit(**opts, refine=5, refine_loss=loss, focus_interior=flag)
+    start = highlight.fit(**opts, refine=4, refine_loss="rim")
+    result = highlight.fit(**opts, refine=7, refine_loss="focus", focus_steps=3, focus_interior=True)
+    assert result.fit["rimStatus"] == "interior"
+    assert result.fit["focusStatus"] == "fallback"
+    assert (result.fit["focusAttempts"], result.fit["focusAccepted"]) == (1, 0)
+    np.testing.assert_array_equal(result.poles, start.poles)
+    assert result.fit["trianglePeak"] == start.fit["trianglePeak"]
+
+
 def test_focus_retry_counts_against_budget_and_keeps_last_certified_net():
     from unittest.mock import patch
     from loadpath import highlight, panelerror
@@ -3048,6 +3090,8 @@ if __name__ == "__main__":
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
+              test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
+              test_interior_focus_rejection_keeps_the_last_bound_and_stops,
               test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
