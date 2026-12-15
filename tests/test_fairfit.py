@@ -1046,6 +1046,40 @@ def test_backtracking_checks_the_triangle_peak_before_the_stripes():
         assert trail == [((expected[0] + 1)/2)**2 + upper**2]
 
 
+def test_quadratic_callbacks_share_only_the_current_solver_product():
+    from loadpath.highlightfit import _quadratic_callbacks
+
+    H = np.array([[[3., -1.], [-1., 2.]], [[1., 2.], [2., 5.]]])
+    g = np.array([[1., -2.], [-3., 1.]])
+    slack = np.array([.4, .1])
+
+    class Products:
+        calls = 0
+
+        def __matmul__(self, x):
+            self.calls += 1
+            return H @ x
+
+    matrices = Products()
+    value, gradient = _quadratic_callbacks(matrices, g, slack)
+    objective, slope = _quadratic_callbacks(H[0], g[0])
+    x = np.array([1., 2.])
+    np.testing.assert_array_equal(gradient(x), -2*(H @ x + g))
+    np.testing.assert_array_equal(value(x.copy()), slack - (H @ x + 2*g) @ x)
+    assert matrices.calls == 1
+    # A rejected line-search trial needs only its value. SLSQP can
+    # mutate the same vector again before requesting the gradient.
+    x[0] = -1.
+    np.testing.assert_array_equal(value(x), slack - (H @ x + 2*g) @ x)
+    x[1] = .5
+    np.testing.assert_array_equal(gradient(x), -2*(H @ x + g))
+    assert matrices.calls == 3
+    assert objective(x) == (H[0] @ x + 2*g[0]) @ x
+    np.testing.assert_array_equal(slope(x), 2*(H[0] @ x + g[0]))
+    np.testing.assert_array_equal(value(x), slack - (H @ x + 2*g) @ x)
+    assert matrices.calls == 3
+
+
 def test_peak_inequalities_preserve_row_order_and_signs():
     from loadpath.highlightfit import _peak_inequalities
 
@@ -1912,6 +1946,7 @@ if __name__ == "__main__":
               test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
+              test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,

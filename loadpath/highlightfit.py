@@ -22,6 +22,8 @@ The blocked Jacobians and separate peak reductions are checked against
 the same six control nets, their solver histories and STEP measurements.
 Optional span refinement keeps the original projection and trim. Its
 distance and reflection checks are compared on those reopened panels.
+Reusing quadratic products and releasing the coarse working arrays are
+checked against both distance losses on all six nets and STEP exports.
 """
 import numpy as np
 
@@ -561,16 +563,45 @@ def _peak_inequalities(A, upper, lower=None):
     first, as in LinearConstraint, and build the constant Jacobian once
     for all iterates and subsequent exchanges in this local solve.
     """
+    # SLSQP copies these rows into a column-major matrix each iteration.
     if lower is None:
-        J = -A
+        J = np.negative(A, order="F")
         return dict(type="ineq", fun=lambda x: upper - A @ x, jac=lambda x: J)
 
     def margins(x):
         y = A @ x
         return np.concatenate((y - lower, upper - y))
 
-    J = np.vstack((A, -A))
+    J = np.asfortranarray(np.vstack((A, -A)))
     return dict(type="ineq", fun=margins, jac=lambda x: J)
+
+
+def _quadratic_callbacks(H, g, slack=None):
+    """Value and gradient of xᵀ H x + 2 gᵀ x, or slack minus these costs.
+
+    SLSQP requests values at trial points and gradients at accepted
+    iterates. Share just the most recent product for this fixed model.
+    The solver's float64 vector can change in place between callbacks.
+    """
+    linear = 2*g
+    previous = saved = None
+
+    def product(x):
+        nonlocal previous, saved
+        key = x.tobytes()
+        if previous != key:
+            saved = H @ x
+            previous = key
+        return saved
+
+    def value(x):
+        cost = (product(x) + linear) @ x
+        return cost if slack is None else slack - cost
+
+    def gradient(x):
+        return (2 if slack is None else -2)*(product(x) + g)
+
+    return value, gradient
 
 
 class _ZebraObjective:
@@ -733,6 +764,7 @@ class _Guard:
             d = B @ h - y
             forms.append((gram/limit, B.T @ (w*d)/limit, w @ (d*d)/limit))
         H, g, cost = map(np.asarray, zip(*forms))
+        forms.clear()  # The stacked arrays now own the model.
         # Use the joint quadratic metric for scaling. Drop unsupported
         # control directions at the numerical rank of the joint form.
         e, Q = np.linalg.eigh(H.sum(axis=0))
@@ -745,7 +777,9 @@ class _Guard:
             # The last variable t bounds the absolute height error divided
             # by the reference peak. It has no effect on the control net.
             Q = np.column_stack((Q, np.zeros(len(h))))
-        H, g = Q.T @ H @ Q, g @ Q
+        # Release the unprojected stack before the second multiplication.
+        H = Q.T @ H
+        H, g = H @ Q, g @ Q
         A, b = H[:terms].sum(axis=0), g[:terms].sum(axis=0)
         initial = np.zeros(Q.shape[1])
         if self.peak is not None:
@@ -761,22 +795,12 @@ class _Guard:
                 # Keep its normalized squared peak at unit weight.
                 A[-1, -1] = 1.
 
-        # The reduced matvec is cheap. Give SLSQP a separate gradient
-        # so a value-only trial needs no gradient or joint callback cache.
-        linear = 2*b
-
-        def objective(x):
-            return (A @ x + linear) @ x
-
-        def gradient(x):
-            return 2*(A @ x + b)
-
         # Leave roundoff room inside each model constraint. Backtracking
         # still checks the original bounds against the actual trial.
         cap = 1 - np.sqrt(eps)
-        slack, constraint_linear = cap - cost, 2*g
-        bounds = [dict(type="ineq", fun=lambda x: slack - (H @ x + constraint_linear) @ x,
-                       jac=lambda x: -2*(H @ x + g))]
+        objective, gradient = _quadratic_callbacks(A, b)
+        margins, jacobian = _quadratic_callbacks(H, g, cap - cost)
+        bounds = [dict(type="ineq", fun=margins, jac=jacobian)]
         active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
         if self.peak is not None:
             bounds.append(self.peak.constraints(h, Q))
@@ -1048,6 +1072,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                         slopes = _zebra_jacobian(jets[rows], size, angles)
                         np.multiply(slopes.reshape(-1, len(angles), 2, 2, 9), factors[rows],
                                     out=dr[rows].reshape(-1, len(angles), 2, 2, 9))
+                        del slopes
                     return dr
 
                 h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak,
@@ -1069,6 +1094,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                         scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
                         four = np.sqrt(np.sum(field[:, ::3]**2, axis=(0, 1, 3)))
                         checks.zebra = _ZebraObjective(jets, centres, shape, span)
+                        del jets, field
                         if not (four.min() > 0 and checks.zebra.forms):
                             return current, False
                         if checks.refining:
@@ -1105,6 +1131,9 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     if span_refine:
         result.fit["spanAccepted"] = False
     if span_refine and correct is not None:
+        # The finished surface is the fallback. Drop the coarse sample
+        # matrices and jets before building their larger replacements.
+        del guard, W, R, field
         # The odd knots of the doubled uniform grid split each quintic
         # span without changing the surface or moving any UV station.
         knots = [S._knots(2*n-5, 5, False)[0][1::2] for n in poles]
