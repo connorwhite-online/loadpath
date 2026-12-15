@@ -42,6 +42,8 @@ Vectorizing across lights and reusing repeated trial scans are checked
 against the full field, both Carrera losses and the reopened STEP faces.
 Common light coordinates for comparing peak envelopes are checked on
 analytic switches of the winning site and on reopened Carrera trims.
+The optional continuous trim guard is checked on peak switches in
+one-third-degree gaps and on denser edge probes of those six STEP faces.
 """
 import numpy as np
 from numba import config, njit
@@ -63,7 +65,7 @@ _THIRDS = (_SWEEP[:, None] + np.deg2rad(np.arange(3)/3)).ravel()
 
 
 def _trim_angles(sweep_lights):
-    if sweep_lights == "thirds":
+    if sweep_lights in ("thirds", "continuous"):
         return _THIRDS
     return _SWEEP if sweep_lights else _REFINED_ANGLES
 
@@ -788,6 +790,7 @@ class _ZebraObjective:
         self.reference = self._peaks(jets)
         self.forms = []
         self.light_limits = None
+        self.continuous = sweep_lights == "continuous"
         if not self.reference or not all(p["lower"] for p in self.reference.values()):
             return
         if match_lights:
@@ -811,13 +814,15 @@ class _ZebraObjective:
             if sweep_lights:
                 # Seed the same twelve directions. The intervening lights
                 # only add solver rows when a trial increases a maximum.
-                self.skip_active = sweep_lights == "thirds"
+                self.skip_active = sweep_lights in ("thirds", "continuous")
                 self.light_limits, self.sites = _light_maxima(jets, self.size, self.angles)
                 if not np.isfinite(self.light_limits).all() or self.light_limits.min() <= 0:
                     return
                 self.stride = len(self.angles) // len(_REFINED_ANGLES)
                 self.base = jets, uv, poles, span
                 self.active = set(zip(sites, light*self.stride, kind))
+                if self.continuous:
+                    self.crossings = set()
                 self._last_scan = None
         for k, key in enumerate(("direction", "logSpacing")):
             peak = self.reference[key]
@@ -829,8 +834,7 @@ class _ZebraObjective:
             J = dr @ W / rate
             self.forms.append((J.T @ J, J.T @ r, r @ r))
 
-    def separate_lights(self, trial, Q):
-        """Add both sites at the worst relative rise in each light interval."""
+    def _trial_lights(self, trial):
         # A new constraint can leave the proposed step unchanged. Only
         # the field is reusable. The active sites change on each exchange.
         key = trial.shape, trial.dtype, trial.tobytes()
@@ -841,7 +845,14 @@ class _ZebraObjective:
                 # A singular full step may still admit a shorter valid step.
                 return None
             self._last_scan = key, scan
-        peaks, sites = self._last_scan[1]
+        return self._last_scan[1]
+
+    def separate_lights(self, trial, Q):
+        """Add both sites at the worst relative rise in each light interval."""
+        scan = self._trial_lights(trial)
+        if scan is None:
+            return None
+        peaks, sites = scan
         ratio = peaks / self.light_limits
         if self.skip_active:
             # A full step can still violate an active linearization.
@@ -863,21 +874,70 @@ class _ZebraObjective:
         if not contacts:
             return None
         index, light, kind = map(np.asarray, zip(*contacts))
-        jets, uv, poles, span = self.base
-        field = zebra_field(jets[index], self.size, self.angles)
+        field = zebra_field(self.base[0][index], self.size, self.angles)
         r = field[np.arange(len(index)), light, kind]
+        limit = np.sqrt(self.light_limits[light, kind])
+        return self._light_rows(index, self.angles[light], kind, r, limit, Q)
+
+    def _light_rows(self, index, angles, kind, r, limit, Q):
+        jets, uv, poles, span = self.base
         # A newly dominant site's original norm can be strictly below
         # the loop limit L. Linearize ||r||/L there, preserving the slack.
         # At zero the norm has no unique slope. Backtracking still checks it.
         norm = np.linalg.norm(r, axis=1)
-        limit = np.sqrt(self.light_limits[light, kind])
         den = (norm*limit)[:, None]
         w = np.divide(r, den, out=np.zeros_like(r), where=den > 0)
-        rows = _light_slopes(jets[index], uv[index], poles, span, self.size, self.angles[light], kind, w) @ Q
+        rows = _light_slopes(jets[index], uv[index], poles, span, self.size, angles, kind, w) @ Q
         if not np.isfinite(rows).all():
             return None
         rows[:, -1] = -1.
         return _peak_inequalities(rows, -norm/limit)
+
+    def _changes(self, trial):
+        from .zebradelta import zebra_change
+
+        atol = self.rtol * min(p["lower"] for p in self.reference.values())
+        try:
+            return zebra_change(self.base[0], trial, self.size, atol)
+        except ValueError:
+            return None
+
+    def separate_changes(self, trial, Q):
+        """Add both winning sites at a rise between protected lights."""
+        # A nonlinear rise at an already active light can mask a
+        # different one between lights. Follow the line search to the
+        # first fraction that passes this loop's grid. Jets are linear
+        # in the heights. This predicts contacts only, never acceptance.
+        base = self.base[0]
+        delta = trial - base
+        fraction = 1.
+        while fraction > self.rtol:
+            scan = self._trial_lights(trial)
+            if scan is not None and (scan[0] <= self.light_limits).all():
+                break
+            fraction /= 2
+            trial = base + fraction*delta
+        else:
+            return None
+        changes = self._changes(trial)
+        if changes is None:
+            return None
+        contacts = []
+        for kind, name in enumerate(("direction", "logSpacing")):
+            peak = changes[name]
+            if peak["lower"] <= 0 or not peak["reference"]:
+                continue
+            for i in (peak["referenceIndex"], peak["candidateIndex"]):
+                site = i, peak["angle"], kind
+                if site not in self.crossings:
+                    self.crossings.add(site)
+                    contacts.append((*site, peak["reference"]))
+        if not contacts:
+            return None
+        index, angles, kind, limit = map(np.asarray, zip(*contacts))
+        field = zebra_field(base[index], self.size, angles)
+        rows = np.arange(len(index))
+        return self._light_rows(index, angles, kind, field[rows, rows, kind], limit, Q)
 
     def _peaks(self, jets):
         try:
@@ -896,7 +956,12 @@ class _ZebraObjective:
             return True
         # Check every site again, including peaks absent from the model.
         peaks, _ = _light_maxima(jets, self.size, self.angles)
-        return bool((peaks <= self.light_limits).all())
+        if not (peaks <= self.light_limits).all():
+            return False
+        if self.continuous:
+            changes = self._changes(jets)
+            return changes is not None and all(p["upper"] <= 0 for p in changes.values())
+        return True
 
 
 class _Guard:
@@ -1144,6 +1209,11 @@ class _Guard:
                         extra = obj.separate_lights(jets[rows], Q)
                         if extra is not None:
                             bounds.append(extra)
+                    if self.sweep_lights == "continuous" and len(bounds) == count:
+                        for rows, obj in self.rims:
+                            extra = obj.separate_changes(jets[rows], Q)
+                            if extra is not None:
+                                bounds.append(extra)
                     if len(bounds) != count:
                         initial = fit.x
                         remaining -= 1
@@ -1262,9 +1332,9 @@ def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, sp
         raise ValueError("trim_rounds requires span_refine")
     if not isinstance(match_lights, (bool, np.bool_)) or (match_lights and not trim_rounds):
         raise ValueError("match_lights must be a boolean and requires positive trim_rounds when enabled")
-    thirds = isinstance(sweep_lights, str) and sweep_lights == "thirds"
-    if not (isinstance(sweep_lights, (bool, np.bool_)) or thirds) or (sweep_lights and not match_lights):
-        raise ValueError("sweep_lights must be a boolean or 'thirds' and requires match_lights when enabled")
+    mode = isinstance(sweep_lights, str) and sweep_lights in ("thirds", "continuous")
+    if not (isinstance(sweep_lights, (bool, np.bool_)) or mode) or (sweep_lights and not match_lights):
+        raise ValueError("sweep_lights expects a boolean, 'thirds' or 'continuous' and needs match_lights when enabled")
 
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
@@ -1319,6 +1389,11 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     degree and keep adding rows for rising lights hidden by active ones
     within the same exchange budget. This can require more solves.
     Rates at intermediate angles or between trim samples can still rise.
+    With sweep_lights='continuous', keep that grid and add constraints
+    at increases between lights. Require a nonpositive upper bound on
+    the change of each loop maximum across the entire half turn before
+    accepting a step. A negative change at every angle on these sites
+    does not bound the change between spatial samples.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.

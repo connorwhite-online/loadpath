@@ -16,7 +16,7 @@ With --triangle-precision in mm, compare guarded fits with and without
 the peak term. Bound the worst deviation across all projected source
 triangles for every method after STEP readback.
 With --light-rounds and --triangle-precision, also refine the peak fit
-using 15-degree light intervals. The four test angles remain unseen.
+using 15-degree light intervals. That pass omits the four test angles.
 With --zebra-refine and --light-rounds, also try to reduce the worst
 direction and spacing rates at the training centroids. That pass covers
 all light angles. The three interior test points remain independent.
@@ -34,6 +34,10 @@ Use --sweep-thirds with --match-lights to compare both the one-degree
 and one-third-degree fits. Report all 540 lights for every method,
 keeping the four halfway test angles independent. Both sweep modes
 are checked on the six reopened Carrera faces.
+Use --sweep-continuous with --match-lights to also guard the change
+in each loop maximum across the entire half turn. The four test angles
+are then covered on the training trims. The interior test positions
+and the requested STEP inspection grid are sampled separately.
 With trim spacing, each loop's lightPeaks then reports the two rates
 at the independent edge probes in matchedAnglesDeg order.
 Add --trim-change-atol with --trim-spacing and --trim-rounds to bound
@@ -250,8 +254,8 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    swept = "thirds" if energy == "thirds" else energy == "swept"
-    matched = energy in ("matched", "swept", "thirds")
+    swept = energy if energy in ("thirds", "continuous") else energy == "swept"
+    matched = energy == "matched" or bool(swept)
     trim = trim_rounds if energy == "trim" or matched else 0
     span = energy in ("span", "trim") or matched
     zebra = energy == "zebra" or span
@@ -312,8 +316,10 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("matched",)
     if sweep_lights:
         methods += ("swept",)
-        if sweep_lights == "thirds":
+        if sweep_lights in ("thirds", "continuous"):
             methods += ("thirds",)
+        if sweep_lights == "continuous":
+            methods += ("continuous",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -431,6 +437,8 @@ if __name__ == "__main__":
                        help="also compare one-degree trim protection (requires --match-lights)")
     sweep.add_argument("--sweep-thirds", dest="sweep_lights", action="store_const", const="thirds",
                        help="compare one-degree and one-third-degree trim protection (requires --match-lights)")
+    sweep.add_argument("--sweep-continuous", dest="sweep_lights", action="store_const", const="continuous",
+                       help="also protect matched trim peaks at every light angle (requires --match-lights)")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")

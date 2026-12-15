@@ -1226,6 +1226,71 @@ def test_trim_thirds_catch_a_peak_switch_across_the_last_degree():
     assert not obj.accepts(trial)
 
 
+def test_continuous_trim_guard_separates_a_shortened_step_between_lights():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, zebradelta
+
+    # Orthogonal rank-one tensors have a spacing switch midway through
+    # the last third of a degree. A third site overtakes the two at
+    # .502, above .5 at the crossing but below both adjacent grid peaks.
+    angles = np.deg2rad(179 + 5/6 + np.array([-45., 45., 0.]))
+    c, s = np.cos(angles), np.sin(angles)
+    cubic = np.column_stack([c**3, c*c*s, c*s*s, s**3])
+    base = np.zeros((3, 9))
+    base[:, 2] = base[:, 4] = 1.
+    base[:2, 5:] = cubic[:2]
+    base[2, 5:] = [.4, 0, -.4, 0]
+    args = base, np.linspace(.1, .9, 6).reshape(3, 2), (6, 6), np.array([.6, .8])
+    trial = base.copy()
+    trial[:, 5:] = .502*cubic
+    grid = hf._ZebraObjective(*args, match_lights=True, sweep_lights="thirds")
+    obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights="continuous")
+    np.testing.assert_array_equal(grid.angles, obj.angles)
+    Q = np.eye(36, 37)
+    assert grid.accepts(trial) and obj.separate_lights(trial, Q) is None
+    assert not obj.accepts(trial)
+    # At full length a much larger violation obscures the crossing.
+    # The half step passes the grid and needs two new constraints.
+    full = 2*trial - base
+    assert not grid.accepts(full)
+    extra = obj.separate_changes(full, Q)
+    assert len(obj.crossings) == 2 and any(i == 2 for i, _, _ in obj.crossings)
+    for _, angle, kind in obj.crossings:
+        assert kind == 1
+        np.testing.assert_allclose(angle, angles[2], atol=1e-7)
+    np.testing.assert_allclose(extra["fun"](np.r_[np.zeros(36), 1.]), [0., .2], atol=1e-7)
+    assert obj.separate_changes(full, Q) is None
+    trial[:, 5:] = .49*cubic
+    assert obj.accepts(trial)
+    # A negative witness alone cannot rule out an increase.
+    uncertain = obj._changes(trial)
+    uncertain["logSpacing"].update(lower=-1e-12, upper=1e-12)
+    with patch.object(obj, "_changes", return_value=uncertain):
+        assert not obj.accepts(trial)
+    with patch.object(zebradelta, "zebra_change", side_effect=ValueError("unresolved")):
+        assert not obj.accepts(trial)
+        assert obj.separate_changes(trial, Q) is None
+
+
+def test_continuous_trim_guard_catches_direction_with_improving_spacing():
+    from loadpath import highlightfit as hf
+
+    base = np.zeros((3, 9))
+    base[:, 2] = base[:, 4] = 1.
+    base[:2, 5:] = [[1, 0, 1, 0], [np.sqrt(2), 0, 0, np.sqrt(2)]]
+    base[2, 5:] = base[0, 5:]/10
+    trial = base.copy()
+    trial[:2, 5:] *= .5
+    trial[2, 5:] = .71*np.array([1., 0, -1., 0])
+    args = base, np.linspace(.1, .9, 6).reshape(3, 2), (6, 6), np.array([.6, .8])
+    assert hf._ZebraObjective(*args, match_lights=True, sweep_lights="thirds").accepts(trial)
+    obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights="continuous")
+    assert not obj.accepts(trial)
+    extra = obj.separate_changes(trial, np.eye(36, 37))
+    np.testing.assert_allclose(extra["fun"](np.r_[np.zeros(36), 1.]), [0., .9], atol=1e-7)
+    assert all(kind == 0 for _, _, kind in obj.crossings)
+
+
 def test_trim_sweep_keeps_first_maximum_across_site_blocks():
     from unittest.mock import patch
     from loadpath import highlightfit as hf, surfacing as S
@@ -1449,6 +1514,11 @@ def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
                          trim_rounds=1, match_lights=True, sweep_lights=True)
     assert swept.fit["trimPeakTrailMm"] == [swept.fit["trianglePeak"]["upper"]]
     assert swept.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    continuous = hf.fit_panel(points, faces, .08, (7, 7), **options,
+                              trim_rounds=1, match_lights=True, sweep_lights="continuous")
+    assert continuous.fit["trimPeakTrailMm"] == [continuous.fit["trianglePeak"]["upper"]]
+    assert continuous.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    np.testing.assert_array_equal(continuous.sample_uv, base.sample_uv)
     loops, _ = S._panel_loops(base.sample_uv, faces)
     assert len(loops) == 2
     for loop in loops:
@@ -1456,6 +1526,10 @@ def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
         i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
         q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
         before, after = [_zebra_scores(points, faces, s, q, by_light=True, sweep=True) for s in (base, swept)]
+        assert (after <= before).all()
+        lights = np.deg2rad(np.arange(180)+.5)
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True, lights=lights)
+                         for s in (base, continuous)]
         assert (after <= before).all()
 
 
@@ -1734,7 +1808,7 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
         with np.testing.assert_raises_regex(ValueError, "match_lights"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
                                    zebra_refine=True, span_refine=True, trim_rounds=trim, match_lights=match)
-    for match, sweep in ((False, True), (True, 1), (False, "thirds"), (True, "unknown")):
+    for match, sweep in ((False, True), (True, 1), (False, "thirds"), (False, "continuous"), (True, "unknown")):
         with np.testing.assert_raises_regex(ValueError, "sweep_lights"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
                                    zebra_refine=True, span_refine=True, trim_rounds=1,
@@ -3055,6 +3129,8 @@ if __name__ == "__main__":
               test_trim_light_slopes_predict_relative_changes_on_the_net,
               test_trim_sweep_finds_a_new_site_between_improving_lights,
               test_trim_thirds_catch_a_peak_switch_across_the_last_degree,
+              test_continuous_trim_guard_separates_a_shortened_step_between_lights,
+              test_continuous_trim_guard_catches_direction_with_improving_spacing,
               test_trim_sweep_keeps_first_maximum_across_site_blocks,
               test_light_scan_matches_full_fields_and_first_sites_exactly,
               test_light_scan_checks_singularities_even_at_nonwinning_sites,
