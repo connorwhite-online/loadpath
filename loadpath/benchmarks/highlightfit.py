@@ -12,6 +12,9 @@ the training angles, at three interior quadrature points per triangle.
 The plane of projection is the same for all fits of a given panel.
 With --guarded, also measure the length-weighted errors at trim edge
 midpoints and integrate the squared error along each trim, including holes.
+With --triangle-precision in mm, compare guarded fits with and without
+the peak term. Bound the worst deviation across all projected source
+triangles for every method after STEP readback.
 """
 import argparse
 import json
@@ -23,7 +26,7 @@ import numpy as np
 from .. import classa, fairfit, highlightfit, paneltrim, step, surfacing as S, turned
 
 
-def _measure(panel, surface, path, rim=None):
+def _measure(panel, surface, path, rim=None, triangle_precision=None):
     face = S.trim_panel(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
@@ -65,19 +68,32 @@ def _measure(panel, surface, path, rim=None):
         result.update(trimRmsMm=float(np.sqrt(np.average(distance**2, weights=lengths))),
                       trimIntegratedRmsMm=float(np.sqrt(integral)),
                       trimMaxMm=float(distance.max()))
+    if triangle_precision is not None:
+        from ..panelerror import triangle_peak
+        result["trianglePeak"] = triangle_peak(face, P, panel.faces, surface.sample_uv, triangle_precision)
     return result
 
 
-def _fit(panel, method, band):
+def _fit(panel, method, band, triangle_precision=None):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy, loss=loss or "quadratic")
+    if energy == "peak":
+        energy = "guarded"
+    else:
+        triangle_precision = None
+    return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
+                                  loss=loss or "quadratic", triangle_precision=triangle_precision)
 
 
-def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False):
+def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
+              triangle_precision=None):
     import trimesh
 
+    if triangle_precision is not None:
+        if not np.isfinite(triangle_precision) or triangle_precision <= 0:
+            raise ValueError("expected positive finite triangle precision in mm")
+        guarded = True
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     scene = trimesh.load_scene(source, process=False, skip_materials=True)
@@ -91,6 +107,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("balanced",)
     if guarded:
         methods += ("guarded",)
+    if triangle_precision is not None:
+        methods += ("peak",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -101,7 +119,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             for method in methods[start:] + methods[:start]:
                 t = process_time()
                 for panel in panels:
-                    _fit(panel, method, band)
+                    _fit(panel, method, band, triangle_precision)
                 if trial >= 0:
                     times[method].append(process_time() - t)
         (out / "fit-times.json").write_text(json.dumps(times, indent=2) + "\n")
@@ -114,8 +132,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
-            fit = _fit(panel, method, band)
-            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim)
+            fit = _fit(panel, method, band, triangle_precision)
+            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim, triangle_precision)
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
@@ -131,7 +149,11 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             for k in ("trimRmsMm", "trimIntegratedRmsMm"):
                 summary[method][k] = float(np.sqrt(np.average([v[k]**2 for v in values], weights=lengths)))
             summary[method]["maxTrimMm"] = max(v["trimMaxMm"] for v in values)
+        if triangle_precision is not None:
+            summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
     report = dict(bandMm=band, testAnglesDeg=[22.5, 67.5, 112.5, 157.5], faces=rows, summary=summary)
+    if triangle_precision is not None:
+        report["trianglePrecisionMm"] = triangle_precision
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
 
@@ -145,9 +167,11 @@ if __name__ == "__main__":
     parser.add_argument("--balanced", action="store_true", help="include the peak-preserving angular pass")
     parser.add_argument("--cubic", action="store_true", help="also compare cubic out-of-band penalties")
     parser.add_argument("--guarded", action="store_true", help="also protect triangle centres and trim midpoints")
+    parser.add_argument("--triangle-precision", type=float,
+                        help="compare whole-triangle peak fitting at this precision in mm")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
-                       cubic=args.cubic, guarded=args.guarded)
+                       cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision)
     print(json.dumps(report["summary"], indent=2))

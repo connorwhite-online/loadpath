@@ -7,8 +7,9 @@ cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
 Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
-is checked on a nonuniform triangulation with a hole, and the trim
-integration against a piecewise degree-twenty polynomial.
+is checked on a nonuniform triangulation with a hole, the trim
+integration against a piecewise degree-twenty polynomial, and the
+whole-triangle peak term on a crest between samples.
 """
 import numpy as np
 
@@ -310,14 +311,53 @@ def _edge_rule(a, b, poles):
     return np.repeat(edge, len(t)), (cuts[edge, cell, None] + width*t).ravel(), (width*w).ravel()
 
 
+class _PeakObjective:
+    """Minimize a bound on the worst miss by adding linear constraints.
+
+    A point on the source mesh has fixed UV and height. Its two signed
+    errors give two affine lower bounds on the peak, even when that point
+    lies inside a source triangle. Reuse these bounds across angular steps.
+    """
+
+    def __init__(self, h, z, uv, tri, poles, precision):
+        from .panelerror import _HeightPeak
+
+        self.mesh = _HeightPeak(uv, z, tri, poles, precision)
+        # Compare every trial's upper bound to an attained distance on
+        # the reference. Subdivision uncertainty cannot buy a worse fit.
+        self.limit, self.upper, _, sample, _ = self.mesh.bound(h)
+        self.contacts = {tuple(sample[:3]): self.mesh.row(sample)}
+
+    def constraints(self, h, Q):
+        from scipy.optimize import LinearConstraint
+
+        B = np.array(list(self.contacts.values()))
+        d = (B @ h - np.array(list(self.contacts))[:, 2])/self.limit
+        M = B @ Q / self.limit
+        rows = np.vstack((M, -M))
+        rows[:, -1] = -1.
+        return LinearConstraint(rows, -np.inf, np.r_[-d, d])
+
+    def separate(self, trial, t):
+        lo, _, _, sample, _ = self.mesh.bound(trial)
+        point = tuple(sample[:3])
+        if lo <= t*self.limit + self.mesh.gap or point in self.contacts:
+            return False
+        self.contacts[point] = self.mesh.row(sample)
+        return True
+
+
 class _Guard:
     """Keep the curvature fit's mean square and peak height errors separately
     for each set of samples. Use source areas and lengths for triangle
     and trim weights to avoid foreshortening in the projection plane.
     """
 
-    def __init__(self, h, R, z, P, uv, tri, poles):
+    def __init__(self, h, R, z, P, uv, tri, poles, triangle_precision=None):
         self.samples = []
+        self.peak = None
+        if triangle_precision is not None:
+            self.peak = _PeakObjective(h, z, uv, tri, poles, triangle_precision)
 
         def add(B, y, w):
             w = w / w.sum()
@@ -351,8 +391,8 @@ class _Guard:
         return True
 
     def step(self, h, W, dr, r):
-        """Minimise the sum of the two stripe models, constraining both
-        individually as well as the exact quadratic data losses.
+        """Minimise both stripe models plus the optional squared peak,
+        constraining the stripes individually and the quadratic data losses.
         Each loss divided by its reference is xᵀ H x + 2 gᵀ x + cost.
         """
         from scipy.optimize import LinearConstraint, minimize
@@ -376,8 +416,18 @@ class _Guard:
         eps = np.finfo(float).eps
         keep = e > len(e)*eps*e[-1]
         Q = Q[:, keep] / np.sqrt(e[keep])
+        if self.peak is not None:
+            if not self.peak.limit:
+                return np.zeros_like(h)
+            # The last variable t bounds the absolute height error divided
+            # by the reference peak. It has no effect on the control net.
+            Q = np.column_stack((Q, np.zeros(len(h))))
         H, g = Q.T @ H @ Q, g @ Q
         A, b = H[:2].sum(axis=0), g[:2].sum(axis=0)
+        initial = np.zeros(Q.shape[1])
+        if self.peak is not None:
+            A[-1, -1] = 1.
+            initial[-1] = 1.
 
         def objective(x):
             a = A @ x
@@ -389,8 +439,13 @@ class _Guard:
         bounds = [dict(type="ineq", fun=lambda x: cap - cost - (H @ x + 2*g) @ x,
                        jac=lambda x: -2*(H @ x + g))]
         active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
+        if self.peak is not None:
+            bounds.append(self.peak.constraints(h, Q))
+            # Limit exchanges per model to the number of height controls.
+            # Backtracking still checks the actual peak if this is reached.
+            remaining = h.size
         while True:
-            fit = minimize(objective, np.zeros(Q.shape[1]), method="SLSQP", jac=True,
+            fit = minimize(objective, initial, method="SLSQP", jac=True,
                            constraints=bounds, options=dict(ftol=eps**.75))
             # A stalled model solve can still give a descent direction.
             # Only the exact checks below and in the line search accept it.
@@ -406,13 +461,19 @@ class _Guard:
                     mask |= add
                     d = (B[add] @ h - y[add])/peak
                     bounds.append(LinearConstraint(B[add] @ Q / peak, -cap-d, cap-d))
-            if len(bounds) == count:
+            if len(bounds) != count:
+                continue
+            if self.peak is None or not remaining or not self.peak.separate(h + step, fit.x[-1]):
                 return step
+            bounds[1] = self.peak.constraints(h, Q)
+            remaining -= 1
+            initial = fit.x
 
 
 def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, loss="quadratic", guard=None):
     """Gauss-Newton and backtracking for each of the panel energies."""
     trail = []
+    objective = guard.peak if guard is not None else None
     for _ in range(rounds):
         jets = W @ h
         r = residual(jets)
@@ -444,6 +505,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         if not step.any():
             break
         value = np.sum(r*r)
+        if objective is not None:
+            value += (objective.upper/objective.limit)**2
         fraction = 1.
         while fraction > np.sqrt(np.finfo(float).eps):
             trial = h + fraction*step
@@ -458,7 +521,13 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                 if (terms.max() <= 1 and abs(error).max() <= peak
                         and np.mean(error**2) <= band**2
                         and (guard is None or guard.accepts(trial))):
-                    break
+                    if objective is None:
+                        break
+                    _, upper, _, _, _ = objective.mesh.bound(trial)
+                    cost += (upper/objective.limit)**2
+                    if upper <= objective.limit and cost < value:
+                        objective.upper = upper
+                        break
             fraction /= 2
         else:
             break
@@ -469,7 +538,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     return h, trail
 
 
-def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic"):
+def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
+              triangle_precision=None):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -486,8 +556,18 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     trim edge midpoints within the corresponding variation errors.
     RMS uses source area and edge length respectively. It also limits
     integrated squared height error along the trim, including holes.
-    Peaks are sampled. Check the exported trim independently.
+    For 'guarded', supply triangle_precision in mm to also minimize
+    squared peak height error across whole source triangles, normalized
+    by the variation peak squared. Bound that error at fixed projected
+    coordinates to the requested precision. Otherwise peaks are sampled.
+    'maxDeviation' still measures vertices. 'trianglePeak' reports the
+    corresponding-point distance bounds for the returned surface in 3D.
+    Check the exported trim independently.
     """
+    if triangle_precision is not None:
+        if (energy != "guarded" or isinstance(triangle_precision, (bool, np.bool_))
+                or not np.isfinite(triangle_precision) or triangle_precision <= 0):
+            raise ValueError("triangle_precision requires guarded fitting and a positive finite value")
     if loss not in ("quadratic", "cubic"):
         raise ValueError("expected quadratic or cubic loss")
     if energy not in ("highlight", "variation", "balanced", "guarded"):
@@ -550,7 +630,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
             if energy == "guarded":
                 if not isinstance(W, _JetBasis):
                     W = _JetBasis(centres, poles, span)
-                guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles)
+                guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles, triangle_precision)
 
                 def guarded_jacobian(jets):
                     dr = _zebra_jacobian(jets, size)
@@ -569,4 +649,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     error = np.abs(R @ h - z)
     result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail, maxDeviation=float(error.max()),
                       rmsDeviation=float(np.sqrt(np.mean(error**2))), meanDeviation=float(error.mean()))
+    if triangle_precision is not None:
+        from .panelerror import triangle_peak
+        result.fit["trianglePeak"] = triangle_peak(result.face(), P, triangles, uv, triangle_precision)
     return result

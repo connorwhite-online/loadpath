@@ -315,32 +315,43 @@ def _triangle_peak(ev, points, triangles, uv, precision):
                 uv=sample[:2].tolist(), point=(sample[2:5] + ev.origin).tolist())
 
 
-class _MeshPeak:
-    """Add constraints at the largest misses without reweighting the RMS data."""
+class _HeightPeak:
+    """Bound a quintic height fit in the fixed plane of the input samples."""
 
-    def __init__(self, uv, z, triangles, shape, limit, precision):
+    def __init__(self, uv, z, triangles, shape, precision):
         from scipy.interpolate import BSpline
         from .surfacing import _flat_knots
 
         self.U, self.V = [BSpline(_flat_knots(n, 5, False), np.eye(n), 5) for n in shape]
         self.shape, self.triangles = shape, triangles
         self.uv, self.z = uv, z
+        self.gap = precision
+
+    def bound(self, h, *, limit=None):
+        return _bound(self.U, self.V, h.reshape(*self.shape, 1), self.uv, self.z[:, None],
+                      self.triangles, self.gap, limit=limit)
+
+    def row(self, sample):
+        return np.outer(self.U(sample[0]), self.V(sample[1])).ravel()
+
+
+class _MeshPeak(_HeightPeak):
+    """Add constraints at the largest misses without reweighting the RMS data."""
+
+    def __init__(self, uv, z, triangles, shape, limit, precision):
+        super().__init__(uv, z, triangles, shape, precision/2)
         self.rows, self.values = [], []
         # Half the requested interval covers the subdivision uncertainty.
         # Keep the other half for the independent STEP readback check.
         self.target = limit - precision
-        self.gap = precision/2
 
     def add_violation(self, h):
-        net = h.reshape(*self.shape, 1)
         limit = self.target + self.gap
-        _, hi, _, sample, _ = _bound(self.U, self.V, net, self.uv, self.z[:, None], self.triangles, self.gap,
-                                     limit=limit)
+        _, hi, _, sample, _ = self.bound(h, limit=limit)
         if hi <= limit:
             return False
-        u, v, value = sample[:3]
-        self.rows.append(np.outer(self.U(u), self.V(v)).ravel())
-        self.values.append(value)
+        self.rows.append(self.row(sample))
+        self.values.append(sample[2])
         return True
 
     def backoff(self, solve, t, floor, evaluate, h):

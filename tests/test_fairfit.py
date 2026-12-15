@@ -591,7 +591,7 @@ def test_guarded_trim_integrates_across_knots_in_both_directions():
 
 def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
     import trimesh
-    from loadpath import highlightfit
+    from loadpath import highlightfit, panelerror
 
     # Unequal areas and edge lengths. Remove one cell for an inner rim.
     x, y = np.meshgrid(60*np.linspace(0., 1., 19)**2 - 30, np.linspace(-20., 20., 13))
@@ -627,6 +627,58 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
         edit = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="guarded", loss=loss)
         assert (errors(edit) <= errors(base) + 1e-12).all()
         assert edit.fit["trail"] and (np.diff([2., *edit.fit["trail"]]) < 0).all()
+        bounded = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="guarded", loss=loss,
+                                         triangle_precision=1e-5)
+        assert (errors(bounded) <= errors(base) + 1e-12).all()
+        reference = panelerror.triangle_peak(base.face(), points, faces, base.sample_uv, 1e-5)
+        assert bounded.fit["trianglePeak"]["upper"] <= reference["lower"]
+        assert bounded.fit["trail"] and (np.diff([3., *bounded.fit["trail"]]) < 0).all()
+
+
+def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
+    from loadpath.highlightfit import _PeakObjective
+
+    # In degree five, i(5-i)/20 are the Bernstein coefficients of u(1-u).
+    # The crest at (.5, .5) is on the shared diagonal, zero at all vertices.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    reference = np.ones(36)
+    peak = _PeakObjective(reference, np.zeros(4), uv, tri, (6, 6), 1e-5)
+    i = np.arange(6)
+    b = i*(5-i)/20
+    crown = 16*np.outer(b, b).ravel()
+    assert peak.separate(crown, .75)
+    assert not peak.separate(crown, 1.)
+    rows = peak.constraints(reference, np.eye(36, 37))
+    for sign in (-1, 1):
+        step = sign*crown - reference
+        np.testing.assert_allclose((rows.A @ np.r_[step, .75] - rows.ub).max(), .25, atol=1e-12)
+        np.testing.assert_allclose((rows.A @ np.r_[step, 1.] - rows.ub).max(), 0., atol=1e-12)
+
+
+def test_guarded_peak_fit_reduces_whole_triangle_error():
+    from loadpath import highlightfit, panelerror
+
+    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    args = points, faces, .08, (7, 7)
+    for bad in (0, -1., np.inf, np.nan, True):
+        with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=bad)
+    with np.testing.assert_raises_regex(ValueError, "guarded"):
+        highlightfit.fit_panel(*args, energy="balanced", triangle_precision=1e-5)
+    sampled = highlightfit.fit_panel(*args, energy="guarded")
+    bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
+    np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
+    before = panelerror.triangle_peak(sampled.face(), points, faces, sampled.sample_uv, 1e-6)
+    assert before["lower"] > sampled.fit["maxDeviation"]
+    after = bounded.fit["trianglePeak"]
+    assert after["upper"] < before["lower"]
+    assert after["upper"] - after["lower"] <= 1e-5
+    witness = bounded(*after["uv"], grid=False)
+    np.testing.assert_allclose(np.linalg.norm(witness - after["point"]), after["lower"])
 
 
 def test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it():
@@ -1110,6 +1162,8 @@ if __name__ == "__main__":
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
+              test_peak_constraints_find_both_signs_of_an_unsampled_crown,
+              test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_highlight_cage_linearisation_and_fit,
