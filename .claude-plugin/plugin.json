@@ -1,10 +1,29 @@
 {
   "name": "loadpath",
-  "description": "Shipping a build with its documentation (renders, assembly guide, wiring, BOM). The loadpath tools and design guide install with `pip install loadpath[mcp]`.",
-  "version": "0.1.6",
-  "author": {"name": "Connor White"},
+  "description": "Agent-driven generative design for printed parts (loadpath MCP server, installed on demand with uvx) and the ship-documentation skill (renders, assembly guide, wiring, BOM).",
+  "version": "0.1.7",
+  "author": {
+    "name": "Connor White"
+  },
   "homepage": "https://github.com/connorwhite-online/loadpath",
   "repository": "https://github.com/connorwhite-online/loadpath",
   "license": "MIT",
-  "keywords": ["3d-printing", "topology-optimization", "generative-design", "documentation", "assembly-guide"]
+  "keywords": [
+    "3d-printing",
+    "topology-optimization",
+    "generative-design",
+    "documentation",
+    "assembly-guide"
+  ],
+  "mcpServers": {
+    "loadpath": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "loadpath[mcp]",
+        "loadpath",
+        "mcp"
+      ]
+    }
+  }
 }

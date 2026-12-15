@@ -8,6 +8,57 @@ from loadpath import subd
 from loadpath.benchmarks import generated as g
 
 
+def test_curvature_frame_on_packed_grids_and_active_sites():
+    import warnings
+
+    rng = np.random.default_rng(24)
+    # A skew tangent frame with both normal and tangential higher derivatives.
+    rows = rng.normal(size=(37, 9, 3))
+    rows[:, 0] += [5., 0., 1.]
+    rows[:, 1] += [2., 4., 0.]
+    grid = np.ascontiguousarray(rows.transpose(1, 2, 0)).transpose(2, 0, 1)
+    assert grid[:, 0].flags.f_contiguous
+    grid.setflags(write=False)
+    for jets in (grid, grid[::-2], rows[:2], rows + 1.e-30j*grid):
+        su, sv = jets[:, 0], jets[:, 1]
+        normal = np.cross(su, sv)
+        area = np.sqrt(np.einsum("ij,ij->i", normal, normal))
+        t, da, (n, e, f, form) = ff._Exact.tensor(jets, frame=True)
+        # C3 peak searches use just the tensor. The packed loop must
+        # agree with the full NumPy frame down to the reduction order.
+        tensor, weight = ff._Exact.tensor(jets)
+        np.testing.assert_array_equal(tensor, t)
+        np.testing.assert_array_equal(weight, da)
+        np.testing.assert_array_equal(da, area)
+        np.testing.assert_array_equal(n, normal / area[:, None])
+        np.testing.assert_allclose(np.cross(e, f), n, atol=1.e-14, rtol=1.e-14)
+        # The graph reports the same form and curvature rates in a local
+        # orthonormal basis. Feed it point-major jets as in a peak search.
+        graph, _ = ff._Exact.tensor(np.ascontiguousarray(jets), graph=True)
+        np.testing.assert_allclose(form, graph[:, 2:5], atol=1.e-14, rtol=1.e-13)
+        np.testing.assert_allclose(t, graph[:, 5:], atol=1.e-14, rtol=1.e-13)
+
+    singular = grid.copy(order="K")
+    singular[3, 1] = singular[3, 0]
+    with np.errstate(invalid="raise"), np.testing.assert_raises(FloatingPointError):
+        ff._Exact.tensor(singular)
+    with np.errstate(invalid="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        bad, _ = ff._Exact.tensor(singular)
+    assert any(r.category == RuntimeWarning for r in reports)
+    assert np.isnan(bad[3]).all()
+
+    # The connection term can underflow even when every result is finite.
+    tiny = np.zeros_like(grid)
+    tiny[:, 0, 0] = tiny[:, 1, 1] = 1.
+    tiny[:, 2, 0] = tiny[:, 2, 2] = 1.e-240
+    with np.errstate(under="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        flat, _ = ff._Exact.tensor(tiny)
+    assert any("underflow" in str(r.message) for r in reports)
+    assert np.isfinite(flat).all()
+
+
 def test_cage_highlight_gradient_and_skew_frame():
     import trimesh
 
@@ -507,6 +558,334 @@ def test_refined_lights_resolve_an_oblique_stripe_maximum():
     assert abs(turn).max() > 2*abs(turn[::3]).max()
 
 
+def test_zebra_peaks_bound_distinct_oblique_maxima():
+    from loadpath import classa, highlightfit as hf
+
+    f = classa.STRIPE_PITCH
+    k, rtol = 2*f, 1e-7
+    jets = np.zeros((3, 9))
+    jets[1:, 2] = k
+    jets[1, 8] = jets[2, 6] = 1.
+    # Add y³/6 or x²y/2 to k*x²/2 at the origin. For c=cos(angle),
+    # the largest direction and spacing numerators are 4k|c sin(angle)|
+    # and 4k|c| respectively, both over 4k²c² + f².
+    peaks = hf.zebra_peaks(jets, 1., rtol)
+    for i, (name, exact) in enumerate([("direction", 2*k/(f*np.sqrt(4*k*k + f*f))),
+                                        ("logSpacing", 1/f)]):
+        r = peaks[name]
+        assert r["index"] == i+1 and 0 <= r["angle"] < np.pi
+        assert r["lower"] <= exact <= r["upper"] <= r["lower"]*(1+rtol)
+        rate = hf.zebra_field(jets, 1., [r["angle"]])[i+1, 0, i]
+        np.testing.assert_allclose(np.linalg.norm(rate), r["lower"])
+    for r in hf.zebra_peaks(jets[:1], 1., rtol).values():
+        assert r["lower"] == r["upper"] == 0.
+
+    # Isotropic bowl plus (x³-3xy²)/6. Both rate vectors rotate at
+    # constant magnitude, even when many probes tie for the maximum.
+    tied = np.tile([0., 0, k, 0, k, 1, 0, -1, 0], (1024, 1))
+    for r in hf.zebra_peaks(tied, 1., rtol).values():
+        np.testing.assert_allclose([r["lower"], r["upper"]], 4*k/(4*k*k + f*f), rtol=rtol)
+
+
+def test_zebra_peaks_in_tilted_frames():
+    from math import comb
+    from loadpath import highlightfit as hf
+
+    jets = np.random.default_rng(23).normal(size=(7, 9))
+    jets[0, :2] = [.6, .8]
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        hf.zebra_peaks(jets, 2., 1e-6)
+    jets[0, :2] *= .9999
+    for bad in (0, -1., 1., np.nan, np.inf):
+        with np.testing.assert_raises_regex(ValueError, "rtol"):
+            hf.zebra_peaks(jets, 2., bad)
+    # The same representable tolerance across scalar types, including
+    # precisions unsupported by the compiled control-hull scan.
+    rtol = 2.**-10
+    reference = hf.zebra_peaks(jets, 2., rtol)
+    for scalar in (np.float16, np.float32, np.longdouble):
+        assert hf.zebra_peaks(jets, 2., scalar(rtol)) == reference
+
+    # Evaluate both signs of the rational Bezier polynomial directly
+    # and compare with the original mirror law in the fixed frame.
+    net = hf._zebra_controls(jets, 2.)
+    for angle in (.17, 1.1, 2.7):
+        a = angle - np.arctan2(jets[:, 1], jets[:, 0])
+        u, v = np.cos(a), np.sin(a)
+        weights = np.array([comb(12, i)*u**(12-i)*v**i for i in range(13)])
+        values = np.einsum("ij,jik->jk", weights, net)
+        field = hf.zebra_field(jets, 2., [angle])[:, 0]
+        np.testing.assert_allclose(values[:, :2]/values[:, 2:], (field**2).sum(-1), rtol=1e-10)
+
+    for probes in (jets, jets[1:]):
+        peaks = hf.zebra_peaks(probes, 2., 1e-6)
+        sweep = hf.zebra_field(probes, 2., np.linspace(0, np.pi, 4097))
+        for k, name in enumerate(("direction", "logSpacing")):
+            r = peaks[name]
+            assert np.linalg.norm(sweep[:, :, k], axis=-1).max() <= r["upper"] <= r["lower"]*(1+1e-6)
+
+
+def _cosine_panel():
+    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    return points, faces
+
+
+def test_zebra_peak_hulls_reflect_both_rates_independently():
+    from loadpath import highlightfit as hf
+
+    # The two maxima occur at different probes. Reflecting y reverses
+    # the light angle and switches which quadrant needs subdivision
+    # before its rational control values can bound the rates.
+    jets = np.array([[.1, .2, .7, .4, .8, .3, .4, -.9, .2],
+                     [.3, -.2, .5, .1, -.7, .6, -.8, .6, .1]])
+    mirror = jets * [1, -1, 1, -1, 1, 1, -1, 1, -1]
+    assert (hf._zebra_controls(jets, 2.)[:, :, 2].min(axis=1) < 0).all()
+    assert (hf._zebra_controls(mirror, 2.)[:, :, 2] > 0).all()
+    peaks = hf.zebra_peaks(jets, 2., 1e-7)
+    reflected = hf.zebra_peaks(mirror, 2., 1e-7)
+    for key, index in (("direction", 1), ("logSpacing", 0)):
+        a, b = peaks[key], reflected[key]
+        assert a["index"] == b["index"] == index
+        np.testing.assert_allclose([a["lower"], a["upper"], np.pi - a["angle"]],
+                                   [b["lower"], b["upper"], b["angle"]], rtol=1e-12)
+
+
+def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
+    from loadpath.highlightfit import _zebra_arcs
+
+    # Rows 0 and 1 can retire in opposite quadrants. An interior zero
+    # forces both signs to split, as does a large hull in either rate.
+    net = np.ones((5, 13, 3))
+    net[0, 12, 0] = net[1, 0, 0] = 4.
+    net[1, 12, 1] = 9.
+    net[1, 1::2] *= -1
+    net[2, 5, 2] = 0.
+    net[3, 7, 0] = 5.
+    net[4, 6, 1] = 10.
+    explicit = np.concatenate((net, net))
+    explicit[len(net):, 1::2] *= -1
+    for controls, both in ((net, True), (explicit, False)):
+        best, upper = np.full(2, -1.), np.zeros(2)
+        ends, active = _zebra_arcs(controls, both, best, upper, 1+1e-6)
+        np.testing.assert_array_equal(ends, [1, 3])
+        np.testing.assert_array_equal(best, [4., 9.])
+        np.testing.assert_array_equal(upper, best)
+        np.testing.assert_array_equal(active, [1, 2, 3, 4, 5, 7, 8, 9])
+        # A tie in a later batch must not replace the existing witness.
+        ends, _ = _zebra_arcs(controls, both, best, upper, 1+1e-6)
+        np.testing.assert_array_equal(ends, [-1, -1])
+
+    # Check even the controls after a forced split for nonfinite values.
+    for j, k, bad in ((0, 2, 0.), (12, 2, -1.), (8, 1, np.nan)):
+        broken = net.copy()
+        broken[2, j, k] = bad
+        with np.testing.assert_raises_regex(ValueError, "unresolved stripe denominator"):
+            _zebra_arcs(broken, True, best, upper, 1+1e-6)
+
+
+def test_zebra_change_finds_switches_missed_by_540_lights():
+    from loadpath import classa, highlightfit as hf
+    from loadpath.zebradelta import zebra_change
+
+    base = np.zeros((2, 9))
+    base[:, 2] = base[:, 4] = 1.
+    trial = base[:1].copy()
+    factor = 4/(4 + classa.STRIPE_PITCH**2)
+    # In units of factor the reference direction peak is the larger
+    # of |cos(2a)| and |sin(2a)|. Spacing is hypot(1, direction).
+    # Both candidate rates are constant, even as the vectors rotate.
+    base[:, 5:] = [[1, 0, 1, 0], [np.sqrt(2), 0, 0, np.sqrt(2)]]
+    trial[:, 5:] = .71*np.array([1, 0, -1, 0])
+    assert (hf._light_maxima(trial, 1., hf._THIRDS)[0] < hf._light_maxima(base, 1., hf._THIRDS)[0]).all()
+    atol = 1e-9
+    peaks = zebra_change(base, trial, 1., atol)
+    for key, value in (("direction", .5), ("logSpacing", 1.5)):
+        r = peaks[key]
+        exact = factor*(.71 - np.sqrt(value))
+        assert r["lower"] <= exact + 1e-14 and r["upper"] >= exact - 1e-14
+        assert 0 <= r["upper"] - r["lower"] <= atol
+        np.testing.assert_allclose(np.rad2deg(r["angle"]) % 45, 22.5, atol=1e-6)
+
+    # Orthogonal rank-one tensors give spacing cos² and sin². The
+    # direction rates both vanish 45° from the spacing switch. This
+    # exposes cancellation from subdividing pre-squared controls.
+    trial[:, 5:] = .502*np.array([1, 0, -1, 0])
+    for switch in (52., 179 + 5/6):
+        phi = np.deg2rad(switch) + np.array([-1, 1])*np.pi/4
+        c, s = np.cos(phi), np.sin(phi)
+        base[:, 5:] = np.column_stack([c**3, c*c*s, c*s*s, s**3])
+        peaks = zebra_change(base, trial, 1., atol)
+        for key, value in (("direction", .502), ("logSpacing", .002)):
+            r = peaks[key]
+            assert r["lower"] <= value*factor + 1e-14 and r["upper"] >= value*factor - 1e-14
+            assert 0 <= r["upper"] - r["lower"] <= atol
+    # The last switch is halfway across the final gap before the wrap.
+    assert (hf._light_maxima(trial, 1., hf._THIRDS)[0][:, 1] < hf._light_maxima(base, 1., hf._THIRDS)[0][:, 1]).all()
+    np.testing.assert_allclose(np.rad2deg(peaks["logSpacing"]["angle"]) % 90, 89 + 5/6, atol=1e-6)
+
+
+def test_zebra_change_matches_tilted_fields_and_checks_singularities():
+    from loadpath import highlightfit as hf
+    from loadpath.zebradelta import zebra_change
+
+    rng = np.random.default_rng(911)
+    pair = [rng.normal(size=(n, 9))*.08 for n in (7, 11)]
+    for x in pair:
+        x[:, :2] *= 3
+    peaks = zebra_change(*pair, 45., 1e-8)
+    lights = np.r_[np.linspace(0., np.pi, 7201), [r["angle"] for r in peaks.values()]]
+    a, b = [np.linalg.norm(hf.zebra_field(x, 45., lights), axis=-1) for x in pair]
+    for k, key in enumerate(("direction", "logSpacing")):
+        r = peaks[key]
+        assert (b[:, :, k].max(0) - a[:, :, k].max(0)).max() <= r["upper"] + 1e-13
+        assert 0 <= r["upper"] - r["lower"] <= 1e-8
+        for name, field in (("reference", a), ("candidate", b)):
+            rates = field[:, k-2, k]
+            assert rates.argmax() == r[name+"Index"]
+            np.testing.assert_allclose(rates.max(), r[name], rtol=1e-12)
+        assert r["lower"] == r["candidate"] - r["reference"]
+    for r in zebra_change(pair[0], pair[0], 45., 1e-8).values():
+        assert r["lower"] == r["upper"] == 0.
+    for bad in (0., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "tolerance"):
+            zebra_change(*pair, 45., bad)
+    # A near-unit diagonal slope loses significant digits at 135° in
+    # the common frame. Do not silently certify this arc.
+    jets = np.array([[.99/np.sqrt(2)]*2 + [.03, 0, .03, .03, 0, 0, .03]])
+    with np.testing.assert_raises_regex(ValueError, "denominator"):
+        zebra_change(jets, jets*.5, 1000., 1e-9)
+
+
+def test_zebra_peak_report_locates_the_step_probe():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure
+
+    points, faces = _cosine_panel()
+    panel = trimesh.Trimesh(points, faces, process=False)
+    surface = S.fit_scattered_panel(points, .08, (7, 7))
+    with TemporaryDirectory() as folder:
+        report = _measure(panel, surface, Path(folder)/"panel.step", zebra_rtol=1e-6)
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    for name in ("directionRadPerM", "logSpacingPerM"):
+        r = report["zebraPeaks"][name]
+        assert report[name] <= r["fourLightMax"] <= r["upper"] <= (1+1e-6)*r["lower"]
+        tri = surface.sample_uv[faces[r["triangle"]]]
+        uv = (tri.mean(0) + tri[r["probe"]])/2
+        np.testing.assert_allclose(r["uv"], uv)
+        np.testing.assert_allclose(r["pointMm"], surface(*uv, grid=False)[0], atol=1e-10)
+        angle = np.deg2rad(r["angleDeg"])
+        np.testing.assert_allclose(r["acrossStrips"], [np.cos(angle), np.sin(angle)] @ axes, atol=1e-12)
+        np.testing.assert_allclose(r["viewNormal"], np.cross(*axes), atol=1e-12)
+    assert "trimLoops" not in report and "trimZebraPeaks" not in report
+
+
+def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import classa, surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure
+
+    points, faces = _cosine_panel()
+    x, y, _ = points.T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    # Remove one cell near the crest. Both trim peaks occur at a
+    # hole corner while the outer peaks lie between mesh vertices.
+    hole = np.unique(faces[[54, 55]])
+    panel = trimesh.Trimesh(points, np.delete(faces, [54, 55], axis=0), process=False)
+    surface = S.fit_scattered_panel(points, .001, (9, 9))
+    base = S.fit_scattered_panel(points, .03, (7, 7))
+    reference = classa._face_eval(base.face())
+    spacing = .16
+    with TemporaryDirectory() as folder:
+        path = Path(folder)/"panel.step"
+        report = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing)
+        # Split within edges, including the short hole loop.
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 37*len(ff._DERIVS)*points.itemsize):
+            blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing, match_lights=True,
+                               reference=reference, change_atol=1e-5)
+        swept = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
+                         match_lights=True, sweep_lights=True)
+        thirds = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
+                          match_lights=True, sweep_lights="thirds")
+
+    boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
+    assert len(report["trimLoops"]) == 2
+    for number, loop in enumerate(report["trimLoops"]):
+        edges = boundary[np.isin(boundary, hole).all(axis=1) == bool(number)]
+        assert loop["edges"] == len(edges)
+        # Independently sample undirected edges and include each corner once.
+        q = surface.sample_uv
+        probes = [q[np.unique(edges)]]
+        for i, j in edges:
+            count = int(np.ceil(np.linalg.norm(points[i] - points[j])/spacing))
+            probes.append(np.linspace(q[i], q[j], count+1)[1:-1])
+        probes = np.vstack(probes)
+        assert loop["probes"] == len(probes)
+        assert "lightPeaks" not in loop and "peakChange" not in loop
+        lights = blocked["trimLoops"][number]["lightPeaks"]
+        angles = _zebra_scores(points, panel.faces, surface, probes, by_light=True)
+        np.testing.assert_allclose(lights["directionRadPerM"], 1000*angles[:, 0], rtol=1e-9)
+        np.testing.assert_allclose(lights["logSpacingPerM"], 1000*angles[:, 1], rtol=1e-9)
+        dense = swept["trimLoops"][number]["lightPeaks"]
+        expected = _zebra_scores(points, panel.faces, surface, probes, by_light=True, sweep=True)
+        np.testing.assert_allclose(dense["directionRadPerM"], 1000*expected[:, 0], rtol=1e-9)
+        np.testing.assert_allclose(dense["logSpacingPerM"], 1000*expected[:, 1], rtol=1e-9)
+        for key, values in thirds["trimLoops"][number]["lightPeaks"].items():
+            assert len(values) == 540
+            np.testing.assert_array_equal(values[::3], dense[key])
+        expected = _zebra_scores(points, panel.faces, surface, probes)
+        for key, units in (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM")):
+            change = blocked["trimLoops"][number]["peakChange"][units]
+            assert 0 <= change["upper"] - change["lower"] <= 1e-5
+            np.testing.assert_allclose(change["candidate"]["rate"] - change["reference"]["rate"], change["lower"])
+            angle = np.deg2rad(change["angleDeg"])
+            for name, fit in (("reference", base), ("candidate", surface)):
+                site = change[name]
+                assert site["loop"] == number
+                i, j = site["edge"]
+                uv = q[i] + site["fraction"]*(q[j] - q[i])
+                np.testing.assert_allclose(site["uv"], uv)
+                np.testing.assert_allclose(site["pointMm"], fit(*uv, grid=False)[0], atol=1e-10)
+                rates = _zebra_scores(points, panel.faces, fit, probes, by_light=True, lights=[angle])
+                np.testing.assert_allclose(site["rate"], 1000*rates[0, int(key == "logSpacing")], rtol=1e-9)
+            r = loop["zebraPeaks"][units]
+            other = blocked["trimLoops"][number]["zebraPeaks"][units]
+            assert r["loop"] == number and report["trimZebraPeaks"][units]["loop"] == 1
+            i, j = r["edge"]
+            assert ((edges == sorted((i, j))).all(axis=1)).any()
+            t = r["fraction"]
+            assert (t == 0) if number else (0 < t < 1)
+            uv = (1-t)*q[i] + t*q[j]
+            np.testing.assert_allclose(r["uv"], uv)
+            np.testing.assert_allclose(r["pointMm"], surface(*uv, grid=False)[0], atol=1e-10)
+            witness = _zebra_scores(points, panel.faces, surface, uv[None, :])
+            np.testing.assert_allclose(r["lower"], 1000*witness[key]["lower"], rtol=1e-6)
+            for rate in (r, other):
+                assert rate["fourLightMax"] <= rate["upper"] <= rate["lower"]*(1+1e-6)
+                np.testing.assert_allclose(rate["lower"], 1000*expected[key]["lower"], rtol=1e-6)
+            np.testing.assert_allclose(other["fourLightMax"], r["fourLightMax"], rtol=1e-10)
+
+
+def test_trim_zebra_spacing_requires_a_light_search_and_positive_distance():
+    from loadpath.benchmarks.highlightfit import benchmark
+
+    for spacing, rtol in ((1., None), (0., 1e-6), (-1., 1e-6), (np.inf, 1e-6), (np.nan, 1e-6)):
+        with np.testing.assert_raises_regex(ValueError, "trim spacing"):
+            benchmark(None, None, zebra_rtol=rtol, trim_spacing=spacing)
+    for spacing, rounds, atol in ((1., 0, 1e-6), (None, 1, 1e-6), (1., 1, 0.), (1., 1, np.nan)):
+        with np.testing.assert_raises_regex(ValueError, "trim change"):
+            benchmark(None, None, triangle_precision=.001, light_rounds=1, zebra_refine=True, span_refine=True,
+                      zebra_rtol=1e-6, trim_spacing=spacing, trim_rounds=rounds, trim_change_atol=atol)
+
+
 def test_trimmed_highlight_cell_assembly_matches_dense_spline():
     from loadpath import highlightfit as hf
     from loadpath import surfacing as S
@@ -533,6 +912,35 @@ def test_trimmed_highlight_cell_assembly_matches_dense_spline():
         H, g = cells.normal_equations(dr, r)
         np.testing.assert_allclose(H, J.T @ J, rtol=1e-12, atol=1e-12)
         np.testing.assert_allclose(g, J.T @ r.ravel(), rtol=1e-12, atol=1e-12)
+        # The guarded pass takes one rate across the lights without
+        # flattening the full derivative array before gathering each cell.
+        for k in (0, 1):
+            slopes = dr.reshape(len(uv), 4, 2, 2, 9)[:, :, k]
+            values = r.reshape(len(uv), 4, 2, 2)[:, :, k]
+            expected = cells.normal_equations(slopes.reshape(len(uv), 8, 9), values)
+            actual = cells.normal_equations(slopes, values)
+            for a, b in zip(actual, expected):
+                np.testing.assert_array_equal(a, b)
+
+
+def test_guarded_light_blocks_match_one_pass():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    points, faces = _cosine_panel()
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1)
+    args = points, faces, .08, (7, 7)
+    whole = hf.fit_panel(*args, **options)
+    # Fit 112 centroids in uneven groups for both four and twelve lights.
+    block = 17
+    budget = block * len(hf._REFINED_ANGLES) * 4 * 9 * np.dtype(float).itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), \
+            patch.object(hf, "_zebra_jacobian", wraps=hf._zebra_jacobian) as jac:
+        blocked = hf.fit_panel(*args, **options)
+    sizes = [len(call.args[0]) for call in jac.call_args_list if len(call.args[2]) == 12]
+    assert sizes == [block]*(len(faces)//block) + [len(faces) % block]
+    np.testing.assert_array_equal(blocked.poles, whole.poles)
+    assert blocked.fit == whole.fit
 
 
 def test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives():
@@ -673,6 +1081,446 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
             assert (stripes(refined, angles) <= stripes(source, angles) + 1e-12).all()
 
 
+def test_zebra_correction_rechecks_both_peaks_after_they_move():
+    from loadpath import highlightfit as hf
+
+    # Both original contacts improve, but a new one can be worse.
+    uv = np.array([[.2, .2], [.5, .5], [.8, .8]])
+    jets = np.zeros((3, 9))
+    jets[:, 2] = 1.
+    jets[0, 8] = jets[1, 6] = 1.
+    objective = hf._ZebraObjective(jets, uv, (6, 6), np.ones(2))
+    trial = jets.copy()
+    trial[:, 5:] *= .5
+    assert objective.accepts(trial)
+    for k in (6, 8):
+        moved = trial.copy()
+        moved[2, k] = 2.
+        assert not objective.accepts(moved)
+    trial[2, :2] = [.6, .8]
+    assert not objective.accepts(trial)
+    assert not hf._ZebraObjective(np.zeros_like(jets), uv, (6, 6), np.ones(2)).forms
+
+
+def test_trim_light_limits_follow_moving_peaks_at_intermediate_lights():
+    from loadpath import highlightfit as hf
+
+    uv = np.linspace(.15, .85, 6).reshape(-1, 2)
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    jets[0, 5] = 1.
+    jets[1, 5], jets[1, 7] = .25, -.25
+    args = jets, uv, (6, 6), np.array([.6, .8])
+    overall = hf._ZebraObjective(*args)
+    matched = hf._ZebraObjective(*args, match_lights=True)
+    trial = jets.copy()
+    trial[:, 5:] *= .5
+    assert matched.accepts(trial)
+    # Both all-angle maxima and all four original lights improve. The
+    # third site spoils spacing at 120° or direction at 15° and 105°.
+    for moved in ([0, -1, 4, 0], [-5, 4, 2, 0]):
+        trial[2, 5:] = np.array(moved)/20
+        assert overall.accepts(trial)
+        assert not matched.accepts(trial)
+    # A zero rate at one light has no relative slope.
+    assert not hf._ZebraObjective(jets[:1], uv[:1], *args[2:], match_lights=True).forms
+
+
+def test_trim_light_slopes_predict_relative_changes_on_the_net():
+    from loadpath import highlightfit as hf
+
+    uv = np.linspace(.15, .85, 6).reshape(-1, 2)
+    poles, span = (6, 6), np.array([.6, .8])
+    W = hf._jets(uv, poles, span)
+    h, change = np.random.default_rng(12).normal(size=(2, 36))*.01
+    objective = hf._ZebraObjective(W @ h, uv, poles, span, match_lights=True)
+
+    def peaks(t):
+        field = hf.zebra_field(W @ (h + t*change), np.linalg.norm(span), hf._REFINED_ANGLES)
+        return np.linalg.norm(field, axis=-1).max(axis=0).ravel()
+
+    dt = 1e-6
+    slope = (np.log(peaks(dt)) - np.log(peaks(-dt)))/(2*dt)
+    np.testing.assert_allclose(objective.light_slopes @ change, slope, atol=1e-8, rtol=1e-8)
+
+
+def test_trim_sweep_finds_a_new_site_between_improving_lights():
+    from loadpath import highlightfit as hf
+
+    np.testing.assert_array_equal(hf._SWEEP[::15], hf._REFINED_ANGLES)
+    np.testing.assert_allclose(np.rad2deg(hf._SWEEP), np.arange(180))
+    uv = np.linspace(.15, .85, 6).reshape(-1, 2)
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    # The third site's original stripe rates are one tenth of the first.
+    # Moving its third derivatives spoils direction or spacing between
+    # the twelve lights even as the global peaks and all twelve improve.
+    for base, moved, kind in (([[0, -3, -1, 4], [0, -4, 0, -3]], [-2, 3, 1, 0], 0),
+                              ([[2, 4, 4, 1], [3, -1, -3, 0]], [-3, -3, 0, 0], 1)):
+        jets[:2, 5:] = base
+        jets[2, 5:] = jets[0, 5:]/10
+        trial = jets.copy()
+        trial[:, 5:] *= .5
+        args = jets, uv, (6, 6), np.array([.6, .8])
+        obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights=True)
+        assert obj.accepts(trial)
+        trial[2, 5:] = moved
+        assert hf._ZebraObjective(*args, match_lights=True).accepts(trial)
+        assert not obj.accepts(trial)
+        Q = np.eye(36, 37)
+        extra = obj.separate_lights(trial, Q)
+        assert any(i == 2 and k == kind and j % 15 for i, j, k in obj.active)
+        # Both sites get rows. Only the incumbent starts at the limit.
+        slack = extra["fun"](np.r_[np.zeros(36), 1.])
+        current, new = np.split(slack, 2)
+        np.testing.assert_allclose(current, 0., atol=1e-14)
+        np.testing.assert_allclose(new, .9, atol=1e-14)
+        assert obj.separate_lights(trial, Q) is None
+
+
+def test_trim_thirds_catch_a_peak_switch_across_the_last_degree():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    np.testing.assert_array_equal(hf._THIRDS[::3], hf._SWEEP)
+    np.testing.assert_allclose(np.rad2deg(hf._THIRDS), np.arange(540)/3)
+    # At normal incidence with identity Hessian, a rank-one cubic
+    # gives a spacing rate proportional to cos² of the angle offset.
+    # Two such peaks cross at 179.25°, each at half height. The third
+    # site supplies a direction floor, then overtakes both spacing peaks.
+    angles = np.deg2rad([134.25, 224.25, 179.25])
+    c, s = np.cos(angles), np.sin(angles)
+    cubic = np.column_stack([c**3, c*c*s, c*s*s, s**3])
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    jets[:2, 5:] = cubic[:2]
+    jets[2, 5:] = [.4, 0, -.4, 0]
+    args = jets, np.linspace(.1, .9, 6).reshape(3, 2), (6, 6), np.array([.6, .8])
+    trial = jets.copy()
+    trial[:, 5:] = .503*cubic
+    assert hf._ZebraObjective(*args, match_lights=True, sweep_lights=True).accepts(trial)
+    obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights="thirds")
+    assert not obj.accepts(trial)
+    Q = np.eye(36, 37)
+    assert obj.separate_lights(trial, Q) is not None
+    light = 3*179 + 1
+    assert (1, light, 1) in obj.active and (2, light, 1) in obj.active
+    assert obj.separate_lights(trial, Q) is None
+    # Widen the rise. The worst light already has both rows, but the
+    # next violation in the same interval must still get its own rows.
+    trial[:, 5:] = .512*cubic
+    with patch.object(hf, "_light_maxima", wraps=hf._light_maxima) as scan:
+        assert obj.separate_lights(trial, Q) is not None
+        assert (0, light-1, 1) in obj.active and (2, light-1, 1) in obj.active
+        # Repeating the same step should find the next light without
+        # another scan, even when the solver returns a fresh array.
+        assert obj.separate_lights(trial.copy(), Q) is not None
+        assert (1, light+1, 1) in obj.active and (2, light+1, 1) in obj.active
+        assert scan.call_count == 1
+        # In-place changes must invalidate the scan. The winner at an
+        # already active light moved, so this site needs its own row.
+        trial[[0, 2]] = trial[[2, 0]]
+        assert obj.separate_lights(trial, Q) is not None
+        assert (0, light, 1) in obj.active
+        assert scan.call_count == 2
+    assert not obj.accepts(trial)
+
+
+def test_trim_sweep_keeps_first_maximum_across_site_blocks():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    jets = np.random.default_rng(18).normal(size=(7, 9))*.01
+    jets = np.vstack((jets, jets))
+    field = hf.zebra_field(jets, 1., np.deg2rad(np.arange(180)))
+    peaks = (field*field).sum(axis=-1)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3*180*4*jets.itemsize), \
+            patch.object(hf.config, "DISABLE_JIT", True):
+        values, sites = hf._light_maxima(jets, 1., hf._SWEEP)
+    np.testing.assert_allclose(values, peaks.max(axis=0), rtol=1e-12)
+    np.testing.assert_array_equal(sites, peaks.argmax(axis=0))
+
+
+def test_light_scan_matches_full_fields_and_first_sites_exactly():
+    from loadpath import highlightfit as hf
+
+    rng = np.random.default_rng(82)
+    jets = rng.normal(size=(41, 9))*.03
+    jets[::3, :2] = 0.
+    flat = jets.copy()
+    flat[:, :2] = 0.
+    for rows in (jets, flat, jets.astype(np.float32)):
+        # Duplicate every winning site in a reversed, non-contiguous view.
+        rows = np.tile(rows, (2, 1))[::-1]
+        for angles in (hf._THIRDS, hf._SWEEP, hf._REFINED_ANGLES, np.array([.17, .93, .17])):
+            field = hf.zebra_field(rows, 713., angles)
+            squared = (field*field).sum(axis=-1)
+            values, sites = hf._light_maxima(rows, 713., angles)
+            np.testing.assert_array_equal(values, squared.max(axis=0))
+            np.testing.assert_array_equal(sites, squared.argmax(axis=0))
+
+
+def test_light_scan_checks_singularities_even_at_nonwinning_sites():
+    from loadpath import highlightfit as hf
+
+    jets = np.zeros((2, 9))
+    jets[1, 1] = 1.
+    eps = np.finfo(float).eps
+    # L = 4 sin²(angle) at the second site. Equality at the singular
+    # cutoff must fail, even though the first site already attains zero.
+    with np.testing.assert_raises_regex(ValueError, "singular reflection"):
+        hf._light_maxima(jets, 1., np.array([.3, eps]))
+    values, sites = hf._light_maxima(jets, 1., np.array([.3, np.nextafter(eps, np.inf)]))
+    assert not values.any() and not sites.any()
+    # A nonzero b can still be inside the phase cutoff. Check both
+    # sides of unit slope, with the critical light last in a long scan.
+    for q in (np.nextafter(1., 0.), np.nextafter(1., 2.)):
+        jets[1, 1] = q
+        with np.testing.assert_raises_regex(ValueError, "singular reflection"):
+            hf._light_maxima(jets, 1., hf._THIRDS[::-1])
+        values, sites = hf._light_maxima(jets, 1., hf._THIRDS[1:])
+        assert not values.any() and not sites.any()
+    with np.testing.assert_raises_regex(ValueError, "height derivatives"):
+        hf._light_maxima(jets[:, :-1], 1., hf._SWEEP)
+    with np.testing.assert_raises_regex(ValueError, "strip orientations"):
+        hf._light_maxima(jets, 1., np.array([0., np.nan]))
+
+
+def test_light_scan_does_not_hide_overflow_behind_a_finite_maximum():
+    from loadpath import highlightfit as hf
+
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    jets[1, 5] = np.finfo(float).max
+    # A strict greater-than reduction alone would ignore the NaN.
+    with np.errstate(over="ignore", invalid="ignore"):
+        values, _ = hf._light_maxima(jets, 1., np.array([0.]))
+    assert np.isnan(values[0, 0]) and np.isinf(values[0, 1])
+
+
+def test_trim_sweep_rows_use_each_sites_own_angle_and_rate():
+    from loadpath import highlightfit as hf
+
+    uv = np.array([[0., .2], [.25, .5], [.6, .9], [1., .7]])
+    poles, span = (8, 7), np.array([.6, .8])
+    W = hf._jets(uv, poles, span)
+    h, step = np.random.default_rng(15).normal(size=(2, 56))*.01
+    angles = np.deg2rad([1, 89, 97, 179])
+    kind = np.array([1, 0, 0, 1])
+
+    def rates(t):
+        field = hf.zebra_field(W @ (h + t*step), 1., angles)
+        return field[np.arange(len(uv)), np.arange(len(uv)), kind]
+
+    r = rates(0)
+    weights = r/np.linalg.norm(r, axis=1, keepdims=True)
+    rows = hf._light_slopes(W @ h, uv, poles, span, 1., angles, kind, weights)
+    dt = 1e-6
+    diff = (np.linalg.norm(rates(dt), axis=1) - np.linalg.norm(rates(-dt), axis=1))/(2*dt)
+    np.testing.assert_allclose(rows @ step, diff, atol=1e-8, rtol=1e-8)
+
+
+def _zebra_scores(points, faces, surface, rim=None, *, by_light=False, sweep=False, lights=None):
+    """Independently differentiate the returned face in physical units."""
+    from loadpath import classa, highlightfit as hf
+
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    sx, sy = np.ptp(points @ axes.T, axis=0)
+    uv = surface.sample_uv[faces]
+    a, b, c = uv.transpose(1, 0, 2)
+    area = abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
+
+    D = classa._face_eval(surface.face()).derivs(uv.mean(1) if rim is None else rim)
+    jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
+    if by_light:
+        angles = np.deg2rad(np.arange(180)) if sweep else hf._REFINED_ANGLES
+        field = hf.zebra_field(jets, np.hypot(sx, sy), angles if lights is None else lights)
+        return np.linalg.norm(field, axis=-1).max(axis=0)
+    if rim is not None:
+        return hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
+    field = hf.zebra_field(jets, np.hypot(sx, sy), hf._REFINED_ANGLES)
+    energy = [np.average((v*v).sum(axis=(1, 3)), axis=0, weights=area) for v in (field, field[:, ::3])]
+    return np.array(energy), hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
+
+
+def test_zebra_correction_preserves_refined_fit_limits():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    x, y = np.meshgrid(np.linspace(-30, 30, 19), np.linspace(-20, 20, 13))
+    z = x*x/300 + y**3/40000 + .1*np.cos((x+y)/8)
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    j = i + x.shape[1]
+    faces = np.vstack([np.column_stack([i, i+1, j]), np.column_stack([i+1, j+1, j])])
+    args = points, faces, .08, (8, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1)
+    base = hf.fit_panel(*args, **options)
+    assert "zebraAccepted" not in base.fit
+    edited = hf.fit_panel(*args, zebra_refine=True, **options)
+    assert edited.fit["zebraAccepted"]
+    assert edited.fit["trianglePeak"]["upper"] <= base.fit["trianglePeak"]["lower"]
+    for key in ("rmsDeviation", "maxDeviation"):
+        assert edited.fit[key] <= base.fit[key]
+    for key in ("trail", "lightTrail"):
+        assert edited.fit[key] == base.fit[key]
+    np.testing.assert_array_equal(edited.sample_uv, base.sample_uv)
+
+    original, before = _zebra_scores(points, faces, base)
+    corrected, after = _zebra_scores(points, faces, edited)
+    assert (corrected <= original).all()
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+    with patch.object(hf._ZebraObjective, "accepts", return_value=False) as check:
+        rejected = hf.fit_panel(*args, zebra_refine=True, **options)
+    assert check.called and not rejected.fit["zebraAccepted"]
+    np.testing.assert_array_equal(rejected.poles, base.poles)
+
+
+def test_span_refinement_keeps_the_incumbent_limits_and_falls_back():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1, zebra_refine=True)
+    base = hf.fit_panel(*args, **options)
+    fine = hf.fit_panel(*args, span_refine=True, **options)
+    assert "spanAccepted" not in base.fit and fine.fit["spanAccepted"]
+    assert fine.fit["poles"] == list(fine.poles.shape[:2]) == [9, 9]
+    assert fine.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert fine.fit[key] <= base.fit[key]
+    np.testing.assert_array_equal(fine.sample_uv, base.sample_uv)
+
+    original, before = _zebra_scores(points, faces, base)
+    improved, after = _zebra_scores(points, faces, fine)
+    assert (improved <= original).all()
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+
+    # The old and new knot cells use different trim quadrature stations.
+    # Check the original stations as well as the new integral.
+    edges = np.stack((faces.ravel(), np.roll(faces, -1, axis=1).ravel()), axis=1)
+    pairs, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    i, j = pairs[counts == 1].T
+    for shape in (base.poles.shape[:2], fine.poles.shape[:2]):
+        edge, t, w = hf._edge_rule(base.sample_uv[i], base.sample_uv[j], shape)
+        a, b = i[edge], j[edge]
+        uv = (1-t[:, None])*base.sample_uv[a] + t[:, None]*base.sample_uv[b]
+        xyz = (1-t[:, None])*points[a] + t[:, None]*points[b]
+        old, new = [np.linalg.norm(s(*uv.T, grid=False) - xyz, axis=1) for s in (base, fine)]
+        assert new.max() <= old.max()
+        if shape == fine.poles.shape[:2]:
+            length = w * np.linalg.norm(points[a] - points[b], axis=1)
+            assert length @ (new**2) <= length @ (old**2)
+
+    rim = np.vstack((fine.sample_uv[np.unique(pairs[counts == 1])], uv))
+    before, after = [_zebra_scores(points, faces, s, rim) for s in (base, fine)]
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+
+    # Reject only the rim check. A good interior is insufficient, and
+    # a failed fine solve must leave even the old control count intact.
+    accepts = hf._ZebraObjective.accepts
+
+    def reject_rim(objective, jets):
+        if len(jets) == len(rim):
+            return False
+        return accepts(objective, jets)
+
+    with patch.object(hf._ZebraObjective, "accepts", reject_rim):
+        rejected = hf.fit_panel(*args, span_refine=True, **options)
+    assert rejected.fit == dict(base.fit, spanAccepted=False)
+    np.testing.assert_array_equal(rejected.poles, base.poles)
+
+
+def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
+    from loadpath import highlightfit as hf, surfacing as S
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [54, 55], axis=0)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    base = hf.fit_panel(points, faces, .08, (7, 7), **options)
+    swept = hf.fit_panel(points, faces, .08, (7, 7), **options,
+                         trim_rounds=1, match_lights=True, sweep_lights=True)
+    assert swept.fit["trimPeakTrailMm"] == [swept.fit["trianglePeak"]["upper"]]
+    assert swept.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    loops, _ = S._panel_loops(base.sample_uv, faces)
+    assert len(loops) == 2
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
+        q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True, sweep=True) for s in (base, swept)]
+        assert (after <= before).all()
+
+
+def test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, panelerror, surfacing as S
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [54, 55], axis=0)
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    base = hf.fit_panel(*args, **options)
+    assert base.fit["spanAccepted"] and "trimPeakTrailMm" not in base.fit
+    one = hf.fit_panel(*args, **options, trim_rounds=1)
+    assert one.fit["trimPeakTrailMm"] == [one.fit["trianglePeak"]["upper"]]
+    assert one.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    assert one.poles.shape == base.poles.shape
+    np.testing.assert_array_equal(one.sample_uv, base.sample_uv)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert one.fit[key] <= base.fit[key]
+
+    def check_peaks(before, after):
+        for key in before:
+            assert after[key]["upper"] < before[key]["lower"]
+
+    (old, before), (new, after) = [_zebra_scores(points, faces, s) for s in (base, one)]
+    assert (new <= old).all()
+    check_peaks(before, after)
+    loops, _ = S._panel_loops(base.sample_uv, faces)
+    assert len(loops) == 2
+    matched = hf.fit_panel(*args, **options, trim_rounds=1, match_lights=True)
+    assert matched.fit["trimPeakTrailMm"] == [matched.fit["trianglePeak"]["upper"]]
+    assert matched.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    swept = hf.fit_panel(*args, **options, trim_rounds=1, match_lights=True, sweep_lights=True)
+    if not swept.fit["trimPeakTrailMm"]:
+        np.testing.assert_array_equal(swept.poles, base.poles)
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
+        q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
+        check_peaks(*[_zebra_scores(points, faces, s, q) for s in (base, one)])
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True) for s in (base, matched)]
+        assert (after <= before).all()
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True, sweep=True) for s in (base, swept)]
+        assert (after <= before).all()
+
+    # The next step still beats the initial span fit. Make its final 3D
+    # interval touch the latest incumbent so it cannot replace that net.
+    measure = panelerror.triangle_peak
+    tied = []
+
+    def touch(*args, **kwargs):
+        peak = measure(*args, **kwargs)
+        if peak["upper"] < one.fit["trianglePeak"]["lower"]:
+            tied.append(peak)
+            return dict(peak, upper=one.fit["trianglePeak"]["lower"])
+        return peak
+
+    with patch.object(panelerror, "triangle_peak", touch):
+        stopped = hf.fit_panel(*args, **options, trim_rounds=3)
+    assert len(tied) == 1 and stopped.fit == one.fit
+    np.testing.assert_array_equal(stopped.poles, one.poles)
+
+
 def test_light_refinement_still_checks_the_four_original_lights():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -689,6 +1537,57 @@ def test_light_refinement_still_checks_the_four_original_lights():
         field[0, 3, k, 0] = value
         assert not guard.accepts(h, field.reshape(1, -1))
         assert guard.accepts(h, np.roll(field, 1, axis=1).reshape(1, -1))
+
+
+def test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell():
+    from loadpath import highlightfit as hf, surfacing as S
+
+    # Four occupied cells, one extra vertex near the origin and one
+    # unreferenced outlier. The knot line belongs to the right span.
+    uv = np.array([[0., 0.], [1., 0.], [.5, 1.], [0., 1.], [.1, .1], [.8, .8]])
+    tri = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    z = np.array([1., 2., 3., 4., -5., 50.])
+    h = np.zeros(49)
+    peak = hf._PeakObjective(h, z, uv, tri, (7, 7), 1e-5)
+    peak.seed_vertices(h, S._rowbasis(7, 7, 5, *uv.T).toarray())
+    assert set(peak.contacts) == {(*uv[k], z[k]) for k in (1, 2, 3, 4)}
+
+
+def test_peak_contacts_survive_knot_insertion_without_copying_rows_or_limits():
+    from loadpath.highlightfit import _PeakObjective
+
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    z = np.full(4, 2.)
+    parent = _PeakObjective(np.full(36, 3.), z, uv, tri, (6, 6), 1e-5)
+    # The maximum of 16u(1-u)v(1-v) is interior to the shared edge.
+    i = np.arange(6)
+    b = i*(5-i)/20
+    coarse = 2 + 16*np.outer(b, b).ravel()
+    assert parent.separate(coarse, .75)
+    point = (.5, .5, 2.)
+    assert point in parent.contacts
+
+    initial = np.full(49, 2.5)
+    child = _PeakObjective(initial, z, uv, tri, (7, 7), 1e-5)
+    limits = child.limit, child.upper
+    child.seed_contacts(tuple(parent.contacts))
+    assert (child.limit, child.upper) == limits and child.limit < parent.limit
+    # Inserting 1/2 in a single Bezier span averages adjacent controls.
+    fine = np.r_[b[0], (b[1:]+b[:-1])/2, b[-1]]
+    crown = 16*np.outer(fine, fine).ravel()
+    for pt, row in parent.contacts.items():
+        np.testing.assert_allclose(child.contacts[pt] @ (2+crown), row @ coarse)
+    margins = child.constraints(initial, np.eye(49, 50))["fun"]
+    for sign in (-1, 1):
+        move = 2 + sign*crown - initial
+        np.testing.assert_allclose(-margins(np.r_[move, 1.]).min(), 1., atol=1e-12)
+
+    # The inherited set is only a starting point. Find a new maximum.
+    trial = np.full(49, 2.)
+    trial[-1] += 1.
+    assert child.separate(trial, 1.)
+    assert (1., 1., 2.) in child.contacts and (1., 1., 2.) not in parent.contacts
 
 
 def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
@@ -722,6 +1621,75 @@ def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
         np.testing.assert_allclose(-margins(np.r_[step, 1.]).min(), 0., atol=1e-12)
 
 
+def test_backtracking_checks_the_triangle_peak_before_the_stripes():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    R = S._rowbasis(6, 6, 5, *uv.T).toarray()
+    z, h = np.zeros(4), np.ones(36)
+    guard = hf._Guard(h, R, z, np.column_stack((uv, z)), uv, tri, (6, 6), 1e-5)
+    # The full trial -32u(1-u)v(1-v) misses by two at the centre
+    # despite matching every vertex. Half the move lies inside the limit.
+    i = np.arange(6)
+    b = i*(5-i)/20
+    full = -32*np.outer(b, b).ravel()
+    np.testing.assert_array_equal(R @ full, z)
+    for target, expected in ((full, (h + full)/2), (-h, -h)):
+        seen = []
+
+        def residual(net):
+            seen.append(net)
+            return np.array([[(net[0] + 1)/2, 0., 0., 0.]])
+
+        # Prescribe the model step and exercise the actual distance
+        # guards. The second move lands exactly on the original bound.
+        guard.peak.reset(h)
+        with patch.object(guard, "step", return_value=target-h):
+            result, trail = hf._iterate(h, np.eye(len(h)), R, z, 1., residual, 1, peak=1.,
+                                        jacobian=lambda net: None, guard=guard)
+        np.testing.assert_array_equal(result, expected)
+        np.testing.assert_array_equal(seen, [h, expected])
+        upper = guard.peak.mesh.bound(expected)[1]
+        assert guard.peak.upper == upper
+        assert trail == [((expected[0] + 1)/2)**2 + upper**2]
+
+
+def test_quadratic_callbacks_share_only_the_current_solver_product():
+    from loadpath.highlightfit import _quadratic_callbacks
+
+    H = np.array([[[3., -1.], [-1., 2.]], [[1., 2.], [2., 5.]]])
+    g = np.array([[1., -2.], [-3., 1.]])
+    slack = np.array([.4, .1])
+
+    class Products:
+        calls = 0
+
+        def __matmul__(self, x):
+            self.calls += 1
+            return H @ x
+
+    matrices = Products()
+    value, gradient = _quadratic_callbacks(matrices, g, slack)
+    objective, slope = _quadratic_callbacks(H[0], g[0])
+    x = np.array([1., 2.])
+    np.testing.assert_array_equal(gradient(x), -2*(H @ x + g))
+    np.testing.assert_array_equal(value(x.copy()), slack - (H @ x + 2*g) @ x)
+    assert matrices.calls == 1
+    # A rejected line-search trial needs only its value. SLSQP can
+    # mutate the same vector again before requesting the gradient.
+    x[0] = -1.
+    np.testing.assert_array_equal(value(x), slack - (H @ x + 2*g) @ x)
+    x[1] = .5
+    np.testing.assert_array_equal(gradient(x), -2*(H @ x + g))
+    assert matrices.calls == 3
+    assert objective(x) == (H[0] @ x + 2*g[0]) @ x
+    np.testing.assert_array_equal(slope(x), 2*(H[0] @ x + g[0]))
+    np.testing.assert_array_equal(value(x), slack - (H @ x + 2*g) @ x)
+    assert matrices.calls == 3
+
+
 def test_peak_inequalities_preserve_row_order_and_signs():
     from loadpath.highlightfit import _peak_inequalities
 
@@ -738,10 +1706,7 @@ def test_peak_inequalities_preserve_row_order_and_signs():
 def test_guarded_peak_fit_reduces_whole_triangle_error():
     from loadpath import highlightfit, panelerror
 
-    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
-    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
-    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
-    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    points, faces = _cosine_panel()
     args = points, faces, .08, (7, 7)
     for bad in (0, -1., np.inf, np.nan, True):
         with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
@@ -753,6 +1718,27 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=bad)
     with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
         highlightfit.fit_panel(*args, energy="guarded", light_rounds=1)
+    with np.testing.assert_raises_regex(ValueError, "zebra_refine"):
+        highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, zebra_refine=True)
+    with np.testing.assert_raises_regex(ValueError, "zebra_refine"):
+        highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1, zebra_refine=1)
+    for bad, zebra in ((True, False), (1, True), ("yes", True)):
+        with np.testing.assert_raises_regex(ValueError, "span_refine"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5,
+                                   light_rounds=1, span_refine=bad, zebra_refine=zebra)
+    for bad, span in ((1, False), (-1, True), (True, True), (.5, True)):
+        with np.testing.assert_raises_regex(ValueError, "trim_rounds"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5,
+                                   light_rounds=1, zebra_refine=True, span_refine=span, trim_rounds=bad)
+    for trim, match in ((0, True), (1, 1)):
+        with np.testing.assert_raises_regex(ValueError, "match_lights"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                                   zebra_refine=True, span_refine=True, trim_rounds=trim, match_lights=match)
+    for match, sweep in ((False, True), (True, 1), (False, "thirds"), (True, "unknown")):
+        with np.testing.assert_raises_regex(ValueError, "sweep_lights"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                                   zebra_refine=True, span_refine=True, trim_rounds=1,
+                                   match_lights=match, sweep_lights=sweep)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -815,6 +1801,113 @@ def test_height_graph_variation_and_jacobian_match_fairfit():
                                highlight._linearise(full, jet, basis), rtol=1e-11, atol=1e-12)
 
 
+def test_highlight_rectangular_basis_and_quartic_derivatives():
+    from loadpath import highlight, stripefield, surfacing
+
+    # Use different sample and pole counts in each direction. The solver
+    # works in transformed coordinates, with the v index changing fastest.
+    rng = np.random.default_rng(362)
+    poles, lengths = (7, 9), (70., 110.)
+    axes = [np.linspace(0., 1., n) for n in (8, 13)]
+    transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+    basis = highlight._matrix(poles, lengths, axes, transforms)
+    for k, (i, j) in enumerate(ff._DERIVS):
+        u, v = [(surfacing.basis(n, 5, False, t, d) / length**d) @ transform
+                for n, length, t, d, transform in zip(poles, lengths, axes, (i, j), transforms)]
+        np.testing.assert_array_equal(basis[:, k], np.kron(u, v))
+
+    field = stripefield.Field(angles=[11., 52., 121.])
+    def residual(jet):
+        return highlight._quartic(jet, field)
+
+    jet = basis @ rng.normal(size=basis.shape[-1])
+    direction = rng.normal(size=basis.shape[-1])
+    expected = residual(jet + 1e-30j * (basis @ direction)).imag.ravel() * 1e30
+    J = highlight._linearise(residual, jet, basis)
+    np.testing.assert_allclose(J @ direction, expected, rtol=1e-11, atol=1e-12)
+
+
+def test_highlight_tensor_refinement_matches_dense_normal_equations():
+    from loadpath import highlight, stripefield
+
+    # Different counts on each axis catch swapped pole or sample indices.
+    rng = np.random.default_rng(451)
+    poles, lengths = (7, 9), (60., 140.)
+    transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+    c, delta = rng.normal(size=(2, np.prod(poles)))
+    lights = stripefield.Field(angles=[18., 58., 129.], view=[1., -2., 3.])
+    for order, loss, field in [(6, highlight._quartic, None), (9, highlight._sextic, lights)]:
+        nodes, weights = highlight._quadrature(poles, order, boundary=order == 9)
+        tensor = highlight._TensorBasis(poles, lengths, nodes, transforms)
+        dense = highlight._matrix(poles, lengths, nodes, transforms)
+        jet = dense @ c
+        np.testing.assert_allclose(tensor @ c, jet, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(tensor @ delta, dense @ delta, rtol=1e-12, atol=1e-15)
+
+        def residual(values):
+            return loss(values, field) * weights
+
+        r = residual(jet).ravel()
+        J = highlight._linearise(residual, jet, dense)
+        partials = highlight._partials(residual, jet)
+        r.flags.writeable = partials.flags.writeable = False
+        for step in (delta, np.zeros_like(delta)):
+            H, g = tensor.normal_equations(partials, step, r)
+            np.testing.assert_array_equal(H, H.T)
+            # Compare at the scale of each system. The new reductions
+            # sum the sample and derivative axes in a different order.
+            for result, reference in [(H, J.T @ J), (g, J.T @ (J @ step - r))]:
+                np.testing.assert_allclose(result, reference, rtol=0, atol=1e-13*np.max(abs(reference)))
+
+    # The size guard must run before building a grid even when the
+    # supplied pole counts would overflow in an 8-bit product.
+    with np.testing.assert_raises_regex(ValueError, "modest dense net"):
+        highlight.fit(np.zeros((24, 24, 3)), 2, poles=np.array([24, 24], np.int8))
+
+
+def test_highlight_blocked_products_match_both_rectangular_orientations():
+    from unittest.mock import patch
+    from loadpath import highlight, surfacing as S
+
+    rng = np.random.default_rng(705)
+    for poles in [(7, 11), (11, 7)]:
+        nodes, _ = highlight._quadrature(poles, 6)
+        tensor = highlight._TensorBasis(poles, (50., 90.), nodes, None)
+        basis = highlight._matrix(poles, (50., 90.), nodes)
+        partials = rng.normal(size=(len(basis), 4, 9))
+        J = (partials @ basis).reshape(-1, np.prod(poles))
+        delta = rng.normal(size=J.shape[1])
+        r = rng.normal(size=J.shape[0])
+        # Block the longer axis in pairs, leaving a one-pole tail.
+        budget = 2 * max(tensor.u[0].nbytes, tensor.v[0].nbytes)
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+            H, g = tensor.normal_equations(partials, delta, r)
+        np.testing.assert_array_equal(H, H.T)
+        for result, reference in [(H, J.T @ J), (g, J.T @ (J @ delta - r))]:
+            np.testing.assert_allclose(result, reference, rtol=0, atol=1e-13*np.max(abs(reference)))
+
+
+def test_highlight_soft_and_refined_tensor_solves_match_dense_scan():
+    from unittest.mock import patch
+    from loadpath import highlight, surfacing as S
+
+    u, v = np.mgrid[0.:1.:19j, 0.:1.:21j]
+    points = np.stack((60*u, np.sin(6*u)*np.cos(4*v), 80*v), axis=-1)
+    probes = np.dstack((u, v, points)).reshape(-1, 5)
+    poles = (8, 9)
+    options = dict(axis=1, poles=poles, peak_samples=probes, refine=2)
+    for energy in ("angular", "isotropic"):
+        reference = highlight.fit(points, energy=energy, **options)
+        # Allow the normal matrix but no full sample-by-jet basis. This
+        # exercises both the soft rounds and the quadratic refinement.
+        budget = np.prod(poles)**2 * points.itemsize
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(highlight, "_matrix", side_effect=AssertionError):
+            result = highlight.fit(points, energy=energy, **options)
+        np.testing.assert_allclose(result.poles, reference.poles, rtol=0, atol=1e-9)
+        assert result.fit["maxProbeDeviation"] <= .5
+
+
 def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     from loadpath import highlight, stripefield
 
@@ -842,6 +1935,99 @@ def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     columns = [reference(jet + 1e-30j * v).imag.ravel() * 1e30 for v in basis.transpose(2, 0, 1)]
     np.testing.assert_allclose(highlight._linearise(graph, jet, basis), np.column_stack(columns),
                                rtol=1e-11, atol=1e-12)
+
+    # The quartic integrand gets one factor of area even on the steep
+    # third jet. The zero jet must have a well-defined zero Jacobian.
+    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1))
+    expected = np.sum(reference(jet)**2, axis=1)**2 / (weights**2 * area)
+    np.testing.assert_allclose(np.sum(highlight._quartic(jet, field)**2, axis=1), expected, rtol=1e-12)
+    jac = highlight._linearise(lambda z: highlight._quartic(z, field), jet[:1], basis[:1])
+    assert np.all(jac == 0.)
+
+    # Sixth powers still integrate with a single factor of area. Check
+    # the Jacobian independently via the full third-order surface jets.
+    def sixth(z):
+        r = reference(z) / np.sqrt(weights[:, None])
+        da = np.sqrt(1 + np.sum(z[:, :2]**2, axis=1, keepdims=True))
+        return r * (np.sum(r*r, axis=1, keepdims=True) / da)
+
+    expected = np.sum(reference(jet)**2, axis=1)**3 / (weights**3 * area**2)
+    np.testing.assert_allclose(np.sum(highlight._sextic(jet, field)**2, axis=1), expected, rtol=1e-12)
+    jac = highlight._linearise(lambda z: highlight._sextic(z, field), jet, basis)
+    columns = [sixth(jet + 1e-30j * v).imag.ravel() * 1e30 for v in basis.transpose(2, 0, 1)]
+    np.testing.assert_allclose(jac, np.column_stack(columns), rtol=1e-11, atol=1e-12)
+
+
+def test_graph_lighting_supplies_contiguous_components_to_builtin_fields():
+    from unittest.mock import patch
+    from loadpath.stripefield import Field
+
+    class CustomField(Field):
+        def residual(self, t, frame):
+            assert t.flags.c_contiguous and frame[3].flags.c_contiguous
+            return super().residual(t, frame)
+
+    jet = np.random.default_rng(225).normal(size=(41, 9))
+    field = Field(view=[1., 0., 2.])
+    custom = CustomField(view=[1., 0., 2.])
+    for z in (jet, jet + 1e-30j*np.eye(9)[0]):
+        with patch.object(field, "residual", wraps=field.residual) as evaluate:
+            result = ff.graph_variation(z, highlights=field)
+        t, frame = evaluate.call_args.args
+        assert t.flags.f_contiguous and frame[3].flags.f_contiguous
+        np.testing.assert_array_equal(result, ff.graph_variation(z, highlights=custom))
+
+
+def test_graph_loss_partials_match_nine_independent_complex_steps():
+    from loadpath import highlight, stripefield
+
+    poles, order = (6, 7), 3
+    _, weights = highlight._quadrature(poles, order, boundary=True)
+    rim = highlight._rim_rule(poles, order)
+    jet = np.random.default_rng(723).normal(size=(len(weights), 9))
+    # Keep these special cases off the zero-weight boundary.
+    flat, tilted, stationary, steep, singular = np.flatnonzero(weights[:, 0])[:5]
+    jet[flat] = 0.
+    jet[tilted, 2:] = 0.
+    jet[stationary, :2] = 0.
+    jet[steep, :2] = [-12., 8.]
+    jet[singular, :2] = [1., 0.]  # A 0° strip parallel to the reflection.
+
+    class CustomField(stripefield.Field):
+        def residual(self, t, frame):
+            return t[:, :2]**2  # Different formula and number of components.
+
+    fields = [None, stripefield.Field(angles=[0., 90.]), stripefield.Field(0.),
+              stripefield.Field(.7, [13., 49., 155.], [1., -2., 3.], [2., 1., 1.]), CustomField()]
+    for field in fields:
+        for power, edges in [(2, None), (4, None), (6, None), (6, rim)]:
+            loss = highlight._GraphLoss(field, weights, power, edges)
+            expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)], axis=2)
+            actual = highlight._partials(loss, jet)
+            np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-12)
+            if power > 2 and not isinstance(field, CustomField):
+                np.testing.assert_array_equal(actual[[flat, tilted]], 0.)
+
+
+def test_higher_graph_powers_recover_residual_without_revisiting_lights():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield
+
+    jet = np.random.default_rng(901).normal(size=(29, 9))
+    jet[0] = 0.
+    jet[1, 2:5] = 0.    # Purely linear third derivative contribution.
+    jet[2, 5:] = 0.     # Purely quadratic second derivative contribution.
+    jet.flags.writeable = False
+    field = stripefield.Field(angles=[12., 81., 132.], view=[1., 0., 2.])
+    for power in (4, 6):
+        loss = highlight._GraphLoss(field, np.ones((len(jet), 1)), power)
+        direction = np.random.default_rng(84).normal(size=jet.shape)
+        expected = loss(jet + 1.e-30j*direction).imag * 1.e30
+        with patch.object(field, "residual", wraps=field.residual) as evaluate:
+            partials = highlight._partials(loss, jet)
+        assert evaluate.call_count == 2  # Only the two complex slope steps.
+        actual = np.einsum("ijk,ik->ij", partials, direction)
+        np.testing.assert_allclose(actual, expected, rtol=1.e-11, atol=1.e-12)
 
 
 def test_reflection_phase_derivatives_match_the_mirror_law():
@@ -1011,8 +2197,39 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
         assert sample.call_count == len(ff._DERIVS)
     assert rows == [h.metrics(surface, n=5, angle=a) for a in angles]
     assert rows[0]["excludedArea"] == rows[2]["excludedArea"] == 0.
+    assert all(row["fieldPeak"] >= row["fieldRms"] > 0. for row in rows)
     u = (np.arange(5) + .5)/5
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
+
+
+def test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows():
+    from loadpath import stripefield, surfacing
+
+    # Extrude z = (u - 1/2)^3. The phase 2 atan(3 (u - 1/2)^2)
+    # is stationary at the centre, where its arclength Hessian peaks.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    z = np.broadcast_to(np.array([-1., 1., -1., 1.])[:, None] / 8, x.shape)
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 1)
+    row = stripefield.metrics(surface, n=5, angle=90.)
+    r = 9*((np.arange(5) + .5)/5 - .5)**4
+    curvature = 12*(1 - 5*r)/(1 + r)**3
+    rms = np.sqrt(np.average(curvature**2, weights=np.sqrt(1 + r)))
+    np.testing.assert_allclose([row["fieldPeak"], row["fieldRms"], row["spacingRms"]], [12., rms, rms])
+    assert row["directionRms"] < 1e-12 and row["excludedArea"] == 0.
+
+    # The middle row is exactly at the singular cutoff. The two valid
+    # rows have perpendicular gradients and different area weights.
+    eps = np.finfo(float).eps
+    area = np.array([1., 2., 3.])
+    g = np.array([[1., 0.], [1., 1.], [0., 1.]])
+    m = np.array([1., eps, 2*eps])[:, None]
+    h = m**2 * [[3., 0., 4.], [100., 0., 100.], [6., 0., 8.]]
+    row = stripefield._metrics(area, g, h, m)
+    np.testing.assert_allclose([row["fieldRms"], row["spacingRms"], row["directionRms"]],
+                               np.sqrt([(25 + 3*100)/4, (9 + 3*64)/4, (16 + 3*36)/4]))
+    assert row["fieldPeak"] == 10. and row["excludedArea"] == 1/3
+    with np.testing.assert_raises_regex(ValueError, "singular"):
+        stripefield._metrics(area, g, h, np.zeros_like(m))
 
 
 def test_highlight_cage_linearisation_and_fit():
@@ -1103,6 +2320,419 @@ def test_highlight_refine_preserves_point_and_rms_limits():
     assert np.linalg.norm(refined(*probe[:2]) - probe[2:]) <= .5
     assert refined.fit["rmsDeviation"] <= initial.fit["rmsDeviation"]
     assert loss(refined) < loss(initial)
+
+
+def test_comb_repair_removes_a_turn_added_by_an_off_grid_probe():
+    from loadpath import classa, highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, np.sin(2.25)*np.cos(3.) - .65, 36.]
+    options = dict(axis=1, poles=(7, 8), energy="isotropic")
+    soft = highlight.fit(points, **options)
+    options["peak_samples"] = [probe]
+    guarded = highlight.fit(points, **options)
+    with np.testing.assert_raises_regex(ValueError, "positive refine"):
+        highlight.fit(points, refine_loss="repair", **options)
+    anchor = highlight.fit(points, refine=1, refine_loss="repair", **options)
+    repaired = highlight.fit(points, refine=2, refine_loss="repair", **options)
+
+    # Separate stations and quadrature from the internal comb and fit.
+    def wiggle(s):
+        check = classa.check(s.face(), target="A+", grid=65, samples=65, detail=True)
+        return check["faceMetrics"][0]["wiggle"]
+
+    assert not wiggle(soft) and wiggle(guarded)
+    nodes, weights = highlight._quadrature(options["poles"], 6)
+    basis = highlight._matrix(options["poles"], (60., 80.), nodes)
+    def losses(s):
+        jet = basis @ s.poles[:, :, 1].ravel()
+        return (np.sum((weights * ff.graph_variation(jet))**2),
+                np.sum((weights * highlight._isotropic(jet, 100.))**2))
+
+    for s in (anchor, repaired):
+        assert s.fit["repairStatus"] == "accepted" and not wiggle(s)
+        assert s.fit["rmsDeviation"] <= guarded.fit["rmsDeviation"]
+        assert s.fit["maxDeviation"] <= .5 and np.linalg.norm(s(*probe[:2]) - probe[2:]) <= .5
+        assert losses(s)[0] < losses(guarded)[0]
+    assert losses(repaired)[1] < losses(anchor)[1]
+
+
+def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, .4*np.sin(x/6)*np.cos(y/9), y), -1)
+    samples = np.array([[0., 0., 0., 0., 0.], [0., 1., 0., 0., 80.],
+                        [1., 0., 60., 0., 0.], [1., 1., 60., 0., 80.],
+                        [.375, .45, 22.5, .65 + .4*np.sin(3.75)*np.cos(4.), 36.]])
+    triangles = [[0, 1, 2], [1, 2, 3]]
+    opts = dict(axis=1, poles=(7, 8), peak_samples=samples, peak_triangles=triangles, triangle_precision=.0001)
+    original = highlight.fit(points, **opts)
+    opts.update(refine_loss="repair", refine=2)
+    result = highlight.fit(points, **opts)
+    assert result.fit["repairStatus"] == "accepted"
+    peak = panelerror.triangle_peak(result.face(), samples[:4, 2:], triangles, samples[:4, :2], .00005)
+    assert result.fit["trianglePeak"] == peak and peak["upper"] <= .5
+    assert peak != original.fit["trianglePeak"]
+    for regular, status in [(True, "skipped"), (False, "fallback")]:
+        with patch("loadpath.paneltrim._regular_trim", return_value=regular):
+            kept = highlight.fit(points, **opts)
+        assert kept.fit["repairStatus"] == status
+        np.testing.assert_array_equal(kept.poles, original.poles)
+        assert kept.fit["trianglePeak"] == original.fit["trianglePeak"]
+
+    # Exhausting the triangle check on the combined loss keeps the
+    # first step and its certificate.
+    first = highlight.fit(points, **dict(opts, refine=1))
+    evaluate = panelerror._triangle_peak
+    last = None
+
+    def limited(*args):
+        nonlocal last
+        if last == first.fit["trianglePeak"]:
+            raise ValueError("triangle peak refinement exceeded the working set")
+        last = evaluate(*args)
+        return last
+
+    assert result.fit["trianglePeak"] != first.fit["trianglePeak"]
+    with patch.object(panelerror, "_triangle_peak", limited):
+        kept = highlight.fit(points, **opts)
+    assert kept.fit["repairStatus"] == "accepted"
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+
+def test_quartic_refinement_limits_local_variation_and_screens_turns():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(3.), 36.]
+    options = dict(axis=1, poles=(7, 8), peak_samples=[probe])
+    with np.testing.assert_raises_regex(ValueError, "refine_loss"):
+        highlight.fit(points, energy="angular", refine_loss="quartic", **options)
+    with np.testing.assert_raises_regex(ValueError, "refine_loss"):
+        highlight.fit(points, refine=1, refine_loss="quartic", **options)
+
+    # A separate midpoint grid and the full surface tensor, in the
+    # panel's local frame. Integrate the fourth power with area once.
+    u = (np.arange(57) + .5)/57
+    def measure(s, field):
+        d = np.stack([s.derivative(u, u, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=field)
+        square = np.sum(r*r, axis=1) / area
+        return np.array([np.mean(square**2 * area), square.max()])
+
+    for energy, field in (("fairfit", None), ("angular", stripefield.Field())):
+        start = highlight.fit(points, energy=energy, **options)
+        result = highlight.fit(points, energy=energy, refine=2, refine_loss="quartic", **options)
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        assert result.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+        assert np.all(measure(result, field) < measure(start, field))
+    # Failed comb checks must leave the last guarded net intact.
+    with patch("loadpath.paneltrim._regular_trim", return_value=False) as screen:
+        kept = highlight.fit(points, energy="angular", refine=1, refine_loss="quartic", **options)
+    assert screen.call_count > 1
+    np.testing.assert_array_equal(kept.poles, start.poles)
+
+
+def test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield, surfacing
+
+    class CustomField(stripefield.Field):
+        pass
+
+    rng = np.random.default_rng(703)
+    basis = rng.normal(size=(12, 9, 3))
+    field = stripefield.Field()
+    for lights, limit, hits in ((None, 4096, 1), (field, 4096, 1),
+                                (CustomField(), 4096, 0), (field, 1, 0)):
+        c = rng.normal(size=3)
+        sample = highlight._sixth_sampler(basis, lights)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", limit), \
+                patch.object(highlight, "_variation", wraps=highlight._variation) as evaluate:
+            sample(c)
+            sample(c.copy())
+            assert evaluate.call_count == 2 - hits
+            c[0] = np.nextafter(c[0], np.inf)
+            jet, powered, square = sample(c)
+            assert evaluate.call_count == 3 - hits
+        r, expected = highlight._variation(basis @ c, lights)
+        np.testing.assert_array_equal(jet, basis @ c)
+        np.testing.assert_array_equal(square, expected)
+        np.testing.assert_array_equal(powered, r * expected)
+
+
+def test_sextic_peak_check_includes_edges_without_changing_quadrature():
+    from loadpath import highlight
+
+    nodes, weights = highlight._quadrature((7, 8), 9)
+    closed, padded = highlight._quadrature((7, 8), 9, boundary=True)
+    for t, full in zip(nodes, closed):
+        np.testing.assert_array_equal(full, np.r_[0., t, 1.])
+    expected = np.pad(weights.reshape(len(nodes[0]), len(nodes[1])), 1)
+    np.testing.assert_array_equal(padded.reshape(expected.shape), expected)
+
+
+def test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound():
+    from loadpath import highlight, panelerror, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(3.), 36.]
+    samples = np.vstack((np.dstack((x/60, y/80, points)).reshape(-1, 5), probe))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+    options = dict(axis=1, poles=(7, 8), peak_samples=samples,
+                   peak_triangles=triangles, triangle_precision=.0001)
+    with np.testing.assert_raises_regex(ValueError, "at least two"):
+        highlight.fit(points, energy="angular", refine_loss="sextic", refine=1, **options)
+    with np.testing.assert_raises_regex(ValueError, "angular or fairfit"):
+        highlight.fit(points, refine_loss="sextic", refine=2, **options)
+
+    # Evaluate the combined norm at independent cell centres in the
+    # local viewing frame, including the actual surface area element.
+    def measure(s, field):
+        t = (np.arange(88) + .5)/88
+        d = np.stack([s.derivative(t, t, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=field)
+        square = np.sum(r*r, axis=1) / area
+        return np.array([np.mean(square**3 * area), square.max()])
+
+    for energy, field in (("fairfit", None), ("angular", stripefield.Field())):
+        first = highlight.fit(points, energy=energy, refine_loss="quartic", refine=1, **options)
+        result = highlight.fit(points, energy=energy, refine_loss="sextic", refine=2, **options)
+        assert result.fit["refineLoss"] == "sextic"
+        assert np.all(measure(result, field) < measure(first, field))
+        assert result.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        peak = panelerror.triangle_peak(result.face(), samples[:-1, 2:], triangles, samples[:-1, :2], .00005)
+        assert result.fit["trianglePeak"] == peak and peak["upper"] <= .5
+
+    # Starting from two quartic rounds instead, the sixth-power trial
+    # sharpens the sampled peak. Its triangle bound must be discarded too.
+    start = highlight.fit(points, energy="angular", refine_loss="quartic", refine=2, **options)
+    kept = highlight.fit(points, energy="angular", refine_loss="sextic", refine=4, **options)
+    np.testing.assert_array_equal(kept.poles, start.poles)
+    assert kept.fit["trianglePeak"] == start.fit["trianglePeak"]
+
+
+def test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows():
+    from loadpath import highlight, stripefield
+
+    poles, order = (7, 9), 9
+    axes, weights = highlight._quadrature(poles, order, boundary=True)
+    u, v = np.meshgrid(*axes, indexing="ij")
+    rim = highlight._rim_rule(poles, order)
+    field = stripefield.Field(angles=[13., 56.], view=[1., -2., 3.])
+
+    # Prescribe local jets with a common tilt and zero second derivatives.
+    # Scaling the third derivatives by (1 + u) scales the energy by (1 + u)^6.
+    unit = np.array([[3., -4., 0., 0., 0., 1., -.5, .3, .8]])
+    jet = np.repeat(unit, u.size, axis=0)
+    jet[:, 5:] *= 1 + u.reshape(-1, 1)
+    norm = highlight._variation(unit, field)[1].item()
+    result = highlight._weighted_sixth(jet, field, weights, rim)
+    density = (np.sum(result**2, axis=1) / norm**3).reshape(u.shape)
+    integral = (2**7 - 1) / 7
+    # There are two spans along u and four along v. A clamped quintic
+    # end blends across 1/6 of a span in the transverse direction.
+    for side in (0, -1):
+        np.testing.assert_allclose(density[1:-1, side].sum(), 4*integral*np.sqrt(10)/3, rtol=1e-12)
+        value = (1 + axes[0][side])**6
+        np.testing.assert_allclose(density[side, 1:-1].sum(), 8*value*np.sqrt(17)/3, rtol=1e-12)
+    np.testing.assert_array_equal(density[np.ix_([0, -1], [0, -1])], 0.)
+    interior = weights[:, 0] > 0
+    area = highlight._sextic(jet, field) * weights
+    np.testing.assert_array_equal(result[interior], area[interior])
+
+    # Independently differentiate arc length and the unweighted residual
+    # together by perturbing both slopes on every side.
+    direction = np.zeros_like(jet)
+    direction[:, :2] = [.4, .7]
+
+    def loss(z):
+        return highlight._weighted_sixth(z, field, weights, rim)
+
+    step = 1.e-5
+    reference = (loss(jet + step*direction) - loss(jet - step*direction)) / (2*step)
+    np.testing.assert_allclose(loss(jet + 1.e-30j*direction).imag*1.e30, reference, rtol=1.e-7, atol=1.e-12)
+
+
+def test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards():
+    from loadpath import highlight, panelerror, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+
+    def compare(z):
+        points = np.stack((x, z, y), -1)
+        samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
+        opts = dict(axis=1, poles=(7, 8), peak_samples=samples, energy="angular",
+                    peak_triangles=triangles, triangle_precision=.0001)
+        start = highlight.fit(points, refine_loss="quartic", refine=2, **opts)
+        staged = highlight.fit(points, refine_loss="sextic", refine=4, **opts)
+        result = highlight.fit(points, refine_loss="rim", refine=4, **opts)
+        assert result.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+        return start, staged, result
+
+    start, staged, result = compare(1.5*np.exp(-y/17)*np.sin(x/13))
+    assert result.fit["rimStatus"] == "accepted"
+
+    # Use separate midpoint samples and the full tensor in local XYZ.
+    def measure(s):
+        def sample(u, v):
+            d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                          for a, b in ff._DERIVS], axis=1)
+            area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+            r = ff.variation_residual(d, highlights=stripefield.Field())
+            return np.sum(r*r, axis=1)/area, area
+
+        t = (np.arange(88) + .5)/88
+        square, area = sample(t, t)
+        edge = max(sample(u, v)[0].max() for k in ([0.], [1.]) for u, v in [(k, t), (t, k)])
+        return np.mean(square**3 * area), max(square.max(), edge), edge
+
+    energy, peak, edge = measure(result)
+    old_energy, old_peak, _ = measure(start)
+    assert energy < old_energy and peak < old_peak
+    assert edge < measure(staged)[2]
+    # A maximum inside the scan takes the regular sextic path.
+    _, staged, result = compare(3*np.sin(x/25)*np.exp(-y/19))
+    assert result.fit["rimStatus"] == "interior"
+    np.testing.assert_array_equal(result.poles, staged.poles)
+    # If the edge trial fails a guard, keep the matching quartic certificate.
+    start, _, result = compare(np.sin(x/10)*np.cos(y/12))
+    assert result.fit["rimStatus"] == "fallback"
+    np.testing.assert_array_equal(result.poles, start.poles)
+    assert result.fit["trianglePeak"] == start.fit["trianglePeak"]
+
+
+def _focus_window(x, y, z):
+    points = np.stack((x, z, y), -1)
+    samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+    return dict(points=points, axis=1, poles=(8, 9), energy="angular", peak_samples=samples,
+                peak_triangles=triangles, triangle_precision=.0001)
+
+
+def _focus_measures(s):
+    from loadpath import stripefield
+
+    # Independent area midpoints plus a closed peak scan through
+    # corners and knot lines. Evaluate the full tensor in local XYZ.
+    def field(u, v):
+        d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=stripefield.Field())
+        return np.sum(r*r, axis=1)/area, area
+
+    t = (np.arange(88) + .5)/88
+    square, area = field(t, t)
+    closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
+    return np.mean(square**3 * area), closed.max()
+
+
+def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+
+    def compare(z, status):
+        opts = _focus_window(x, y, z)
+        samples, triangles = opts["peak_samples"], opts["peak_triangles"]
+        rim = highlight.fit(refine_loss="rim", refine=4, **opts)
+        result = highlight.fit(refine_loss="focus", refine=5, **opts)
+        assert result.fit["focusStatus"] == status
+        assert result.fit["focusAttempts"] == int(status != "skipped")
+        assert result.fit["focusAccepted"] == int(status == "accepted")
+        assert result.fit["rimStatus"] == rim.fit["rimStatus"] == "accepted"
+        if status != "accepted":
+            np.testing.assert_array_equal(result.poles, rim.poles)
+            assert result.fit["trianglePeak"] == rim.fit["trianglePeak"]
+        assert result.fit["rmsDeviation"] <= rim.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+        return rim, result
+
+    with np.testing.assert_raises_regex(ValueError, "at least three"):
+        highlight.fit(np.stack((x, y, x), -1), 2, energy="angular", refine=2,
+                      refine_loss="focus", peak_samples=np.zeros((1, 5)))
+    rim, result = compare(3*np.exp(-((x-30)/15)**2-y/27), "accepted")
+    assert not np.array_equal(rim.poles, result.poles)
+    corners = [0., 1.]
+    np.testing.assert_array_equal(result(corners, corners), rim(corners, corners))
+    for a, b in ff._DERIVS:
+        np.testing.assert_array_equal(result.derivative(corners, corners, a, b),
+                                      rim.derivative(corners, corners, a, b))
+    energy, peak = _focus_measures(result)
+    old_energy, old_peak = _focus_measures(rim)
+    assert energy < old_energy and peak < old_peak
+    compare(3*(y/80)**4, "fallback")
+    # The rim stage already moved the maximum into the interior.
+    compare(1.5*np.exp(-y/17)*np.sin(x/13), "skipped")
+
+
+def test_focus_retry_counts_against_budget_and_keeps_last_certified_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 3*np.exp(-((x-30)/15)**2-y/27))
+    samples, triangles = opts["peak_samples"], opts["peak_triangles"]
+    for loss, n in (("rim", 2), ("focus", 0), ("focus", True), ("focus", 1.5), ("focus", 4)):
+        with np.testing.assert_raises_regex(ValueError, "focus_steps"):
+            highlight.fit(refine=5, refine_loss=loss, focus_steps=n, **opts)
+
+    # After two improvements, the third trial lowers the peak but
+    # increases the integral. A smaller edge penalty improves both.
+    second, rejected, retried = [
+        highlight.fit(refine=4+n, refine_loss="focus", focus_steps=n, **opts)
+        for n in (2, 3, 4)]
+    for s, attempts, accepted in ((second, 2, 2), (rejected, 3, 2), (retried, 4, 3)):
+        assert s.fit["focusStatus"] == "accepted"
+        assert (s.fit["focusAttempts"], s.fit["focusAccepted"]) == (attempts, accepted)
+        check = panelerror.triangle_peak(s.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert s.fit["trianglePeak"] == check and check["upper"] <= .5
+    np.testing.assert_array_equal(rejected.poles, second.poles)
+    assert rejected.fit["trianglePeak"] == second.fit["trianglePeak"]
+    # Recompute at every real trial, including the rejected one and
+    # the retry at the previous coordinates with new perimeter weights.
+    def fresh(basis, field):
+        def evaluate(c):
+            jet = basis @ c
+            r, square = highlight._variation(jet, field)
+            return jet, r * square, square
+        return evaluate
+
+    with patch.object(highlight, "_sixth_sampler", fresh):
+        reference = highlight.fit(refine=8, refine_loss="focus", focus_steps=4, **opts)
+    np.testing.assert_array_equal(retried.poles, reference.poles)
+    assert retried.fit == reference.fit
+    assert not np.array_equal(retried.poles, second.poles)
+    assert retried.fit["rmsDeviation"] <= second.fit["rmsDeviation"]
+    energy, peak = _focus_measures(retried)
+    old_energy, old_peak = _focus_measures(second)
+    assert energy < old_energy and peak < old_peak
+    corners = [0., 1.]
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(retried.derivative(corners, corners, a, b),
+                                      second.derivative(corners, corners, a, b))
 
 
 def test_highlight_refine_reuses_bracket_projections():
@@ -1333,11 +2963,19 @@ if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
               test_height_graph_variation_and_jacobian_match_fairfit,
+              test_highlight_rectangular_basis_and_quartic_derivatives,
+              test_highlight_tensor_refinement_matches_dense_normal_equations,
+              test_highlight_blocked_products_match_both_rectangular_orientations,
+              test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
+              test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
+              test_graph_loss_partials_match_nine_independent_complex_steps,
+              test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_scan_projection_avoids_a_dense_sample_by_pole_matrix,
+              test_curvature_frame_on_packed_grids_and_active_sites,
               test_cage_highlight_gradient_and_skew_frame,
               test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,
@@ -1353,25 +2991,64 @@ if __name__ == "__main__":
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_refined_lights_resolve_an_oblique_stripe_maximum,
+              test_zebra_peaks_bound_distinct_oblique_maxima,
+              test_zebra_peaks_in_tilted_frames,
+              test_zebra_peak_hulls_reflect_both_rates_independently,
+              test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
+              test_zebra_peak_report_locates_the_step_probe,
+              test_zebra_change_finds_switches_missed_by_540_lights,
+              test_zebra_change_matches_tilted_fields_and_checks_singularities,
+              test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
+              test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
+              test_guarded_light_blocks_match_one_pass,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
+              test_zebra_correction_rechecks_both_peaks_after_they_move,
+              test_trim_light_limits_follow_moving_peaks_at_intermediate_lights,
+              test_trim_light_slopes_predict_relative_changes_on_the_net,
+              test_trim_sweep_finds_a_new_site_between_improving_lights,
+              test_trim_thirds_catch_a_peak_switch_across_the_last_degree,
+              test_trim_sweep_keeps_first_maximum_across_site_blocks,
+              test_light_scan_matches_full_fields_and_first_sites_exactly,
+              test_light_scan_checks_singularities_even_at_nonwinning_sites,
+              test_light_scan_does_not_hide_overflow_behind_a_finite_maximum,
+              test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
+              test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
+              test_zebra_correction_preserves_refined_fit_limits,
+              test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
+              test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net,
               test_light_refinement_still_checks_the_four_original_lights,
+              test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
+              test_peak_contacts_survive_knot_insertion_without_copying_rows_or_limits,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
+              test_backtracking_checks_the_triangle_peak_before_the_stripes,
+              test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows,
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
+              test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
+              test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
+              test_quartic_refinement_limits_local_variation_and_screens_turns,
+              test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit,
+              test_sextic_peak_check_includes_edges_without_changing_quadrature,
+              test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
+              test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
+              test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
+              test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
+              test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,

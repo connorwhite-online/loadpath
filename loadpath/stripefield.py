@@ -6,7 +6,8 @@ Its derivative is the covariant Hessian. In a tangent frame the squared
 norm splits into |grad k|^2 and k^2 times the squared rate of turn of
 the stripe direction. This stays meaningful as the frequency goes to
 zero. Evaluate on the surface, without wrapping or tracing stripe lines.
-Checked on a cylindrical section, a rippled graph and six Carrera scans.
+Checked on a cylindrical section, a stationary phase on a cubic graph,
+partly singular light directions and six reopened Carrera scans.
 """
 import numpy as np
 
@@ -24,7 +25,7 @@ def _unit(vector):
 def _shape_square(b):
     u, v, w = b.T
     vv = v*v
-    return np.stack((u*u + vv, v*(u+w), vv + w*w), 1)
+    return np.stack((u*u + vv, v*(u+w), vv + w*w)).T
 
 
 def _normal_projection(t, frame, ray, square=None):
@@ -44,7 +45,7 @@ def _normal_projection(t, frame, ray, square=None):
 def _sym(a, b):
     """Sum of the two outer products, upper triangle."""
     return np.stack((2*a[:, 0]*b[:, 0], a[:, 0]*b[:, 1] + a[:, 1]*b[:, 0],
-                     2*a[:, 1]*b[:, 1]), 1)
+                     2*a[:, 1]*b[:, 1])).T
 
 
 def _view_terms(view):
@@ -99,6 +100,11 @@ class Field:
     def _per_light(self, t, frame, measure):
         # Share only within this frame. Each complex step changes the
         # derivatives, and different cage chunks may run concurrently.
+        # Keep each derivative component contiguous across samples for
+        # the broadcasts in _normal_projection and _phase. Leave the
+        # three frame vectors in their original order for dot products.
+        t = np.asfortranarray(t)
+        frame = (*frame[:3], np.asfortranarray(frame[3]))
         square = _shape_square(frame[3])
         view = _normal_projection(t, frame, self.view, square)
         terms = _view_terms(view)
@@ -111,16 +117,54 @@ class Field:
 
         return [evaluate(axis) for axis in self.across]
 
-    def residual(self, t, frame):
+    def _weights(self):
         # Weight the Hessian by m². Lights parallel to the reflection
         # have undefined phase and contribute zero. The scale makes two
         # crossed lights agree with |grad B| for a nearly flat mirror.
         scale = np.sqrt(self.strength / (2 * len(self.across)))
-        weights = np.array([scale, np.sqrt(2)*scale, scale])
+        return np.array([scale, np.sqrt(2)*scale, scale])
+
+    def residual(self, t, frame):
+        weights = self._weights()
         return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
 
+    def _fixed_frame_partials(self, frame, B, dB, dt, out):
+        """Differentiate the stripe Hessian through B and its gradient t.
+
+        On the unit sphere of normals, _phase gives g and K scaled by m
+        and m² respectively. Pull back along the normal map (dn = -B).
+        The weighted surface Hessian is B K B - m (t contracted with g).
+        At fixed slopes only B and t change. Never divide by m, even for
+        singular reflections. Checked against direct complex steps.
+        """
+        n, e, f = frame
+
+        def sphere(ray):
+            # Hessian of a linear function on the sphere is -value * I.
+            value = (n @ ray)[:, None]
+            return value, np.column_stack((e @ ray, f @ ray)), -value * [1., 0., 1.]
+
+        view = sphere(self.view)
+        terms = _view_terms(view)
+        weights = self._weights()
+        u, v, w = B
+        for i, axis in enumerate(self.across):
+            g, K, m = _phase(view, sphere(axis), terms)
+            rows = out[3*i:3*i+3]
+            gx, gy = (-m*g).T
+            rows[:] = gx*dt[:3] + gy*dt[1:]
+            # Add dB K B and its transpose in packed symmetric order.
+            # Only xx, xy and yy affect B.
+            a, b, c = K.T
+            m00, m01 = a*u + b*v, a*v + b*w
+            m10, m11 = b*u + c*v, b*v + c*w
+            rows[0, :3] += 2*(m00*dB[0] + m10*dB[1])
+            rows[1, :3] += m01*dB[0] + (m00+m11)*dB[1] + m10*dB[2]
+            rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
+            rows *= weights[:, None, None]
+
     def metrics(self, surface, n=65):
-        """Unweighted phase RMS (rad/mm²) in light order, independent of strength.
+        """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
         only its own singular phase directions from its area averages.
@@ -147,14 +191,23 @@ def _metrics(area, g, h, m):
     ok = m[:, 0] > np.finfo(float).eps
     if not np.isfinite(area).all() or not ok.any():
         raise ValueError("degenerate surface or singular reflected phase")
-    h = h[ok] / m[ok]**2
-    k = np.linalg.norm(g[ok], axis=1)
-    p, q = (g[ok] / np.where(k > 0, k, 1.)[:, None]).T
+    # Most lights have a defined phase at every sample. Only gather
+    # rows when a light loses area, once for all three RMS measures.
+    excluded = 0.
+    if not ok.all():
+        excluded = float(area[~ok].sum()/area.sum())
+        area, g, h, m = area[ok], g[ok], h[ok], m[ok]
+    # Keep the three Hessian columns together for the row-wise norm
+    # below, independent of whether boolean indexing copied the rows.
+    h = np.divide(h, m**2, order="C")
+    k = np.linalg.norm(g, axis=1)
+    p, q = (g / np.where(k > 0, k, 1.)[:, None]).T
     # Parallel and orthogonal projections of the two columns of H.
     # At a stationary point no direction exists, assign all to spacing.
     total = (h*h) @ [1., 2., 1.]
     direction = (q*h[:, 0]-p*h[:, 1])**2 + (q*h[:, 1]-p*h[:, 2])**2
     def rms(sq):
-        return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area[ok])))
-    return dict(fieldRms=rms(total), spacingRms=rms(total-direction), directionRms=rms(direction),
-                excludedArea=float(area[~ok].sum()/area.sum()))
+        return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area)))
+    return dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
+                spacingRms=rms(total-direction), directionRms=rms(direction),
+                excludedArea=excluded)

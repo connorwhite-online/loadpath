@@ -24,7 +24,9 @@ the same cage with
    and cylinder zero to rounding, a cubic graph's (a, b, c, d), the same
    through skewed parameters), the model's slope against a finite
    difference of the energy (1e-5), rigid motions free
-   (tests/test_fairfit.py). `"plate"` is thin-plate bending on the fine
+   (tests/test_fairfit.py). The packed calculation was checked against
+   the full curvature frame on skew charts and Carrera C3 grids.
+   `"plate"` is thin-plate bending on the fine
    limit mesh (cotangent operators) and `"bending"` is
    `subd.cage_bending`'s Laplacian squared on the cage, both kept for
    the comparison (below). No energy point lies on a face that touches a
@@ -175,6 +177,7 @@ the last.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 import time
 
@@ -366,6 +369,66 @@ def _stencils(c):
     return f, S.reshape(len(f), 16)
 
 
+def _curvature_components(E, F, da, b, u, v, third):
+    """Project the covariant derivative on one site or arrays of sites."""
+    # The derivative of the second form is symmetric in all three slots
+    # (Codazzi). Each pair of indices contributes one connection term.
+    b0, b1, b2 = b
+    u0, u1, u2 = u
+    v0, v1, v2 = v
+    c0 = third[0] - 3*(u0*b0 + v0*b1)
+    c1 = third[1] - (u0*b1 + v0*b2) - 2*(u1*b0 + v1*b1)
+    c2 = third[2] - (u2*b0 + v2*b1) - 2*(u1*b1 + v1*b2)
+    c3 = third[3] - 3*(u2*b1 + v2*b2)
+
+    # e = a Su, f = h Su + k Sv. Contract with f successively,
+    # avoiding the zero terms and repeated mixed partials.
+    a = 1 / np.sqrt(E)
+    k = 1 / (da * a)
+    h = -(F / E) * k
+    d0, d1, d2 = h*c0 + k*c1, h*c1 + k*c2, h*c2 + k*c3
+    g0, g1 = h*d0 + k*d1, h*d1 + k*d2
+    return (a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), (a, h, k)
+
+
+@lru_cache(maxsize=1)
+def _packed_tensor_kernel():
+    """Fuse the frame and projections on coordinate-major C3 grids."""
+    try:
+        from numba import config, njit
+        from numba.extending import register_jitable
+    except Exception:  # As in raster, a broken JIT installation leaves NumPy available.
+        return None
+    if config.DISABLE_JIT:
+        return None
+    register_jitable(_curvature_components)
+
+    @njit(cache=True, error_model="numpy")
+    def packed(D, E, F, N, da):
+        def dot(x, y):
+            return x[0]*y[0] + x[1]*y[1] + x[2]*y[2]
+
+        def dual(x, y, area):
+            return ((x[1]*y[2] - x[2]*y[1])/area,
+                    (x[2]*y[0] - x[0]*y[2])/area,
+                    (x[0]*y[1] - x[1]*y[0])/area)
+
+        t = np.empty((len(D), 4))
+        for i in range(len(D)):
+            d, area = D[i], da[i]
+            n = N[i, 0]/area, N[i, 1]/area, N[i, 2]/area
+            su, sv = dual(d[1], n, area), dual(n, d[0], area)
+            b = dot(n, d[2]), dot(n, d[3]), dot(n, d[4])
+            u = dot(su, d[2]), dot(su, d[3]), dot(su, d[4])
+            v = dot(sv, d[2]), dot(sv, d[3]), dot(sv, d[4])
+            third = dot(n, d[5]), dot(n, d[6]), dot(n, d[7]), dot(n, d[8])
+            row, _ = _curvature_components(E[i], F[i], area, b, u, v, third)
+            t[i, 0], t[i, 1], t[i, 2], t[i, 3] = row
+        return t
+
+    return packed
+
+
 class _Exact:
     """The limit surface's derivatives up to the third, exactly, at the
     Gauss points of every fine face that is one bicubic span (all but the
@@ -435,6 +498,21 @@ class _Exact:
         return np.einsum("ij,ij->i", a, b)
 
     @staticmethod
+    def _cross(a, b, order="C"):
+        """Cross products of paired 3-vectors, with a chosen output layout."""
+        if a.dtype != np.float64 or b.dtype != np.float64:
+            return np.cross(a, b)
+        # The axes and vector lengths are fixed here, even on a search
+        # with only two active sites. No axis moves or broadcasting needed.
+        x, y, z = a.T
+        u, v, w = b.T
+        out = np.empty(a.shape, order=order)
+        out[:, 0] = y*w - z*v
+        out[:, 1] = z*u - x*w
+        out[:, 2] = x*v - y*u
+        return out
+
+    @staticmethod
     def tensor(D, *, graph=False, frame=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
@@ -445,31 +523,38 @@ class _Exact:
         # On a skew span E G - F^2 loses the area to cancellation. Use
         # the cross product and reciprocal tangents directly, including
         # for the complex-step derivative of the connection.
-        N = np.cross(Su, Sv)
+        # Keep each normal together for the area dot product (packing
+        # changes its reduction order). Then follow the derivative layout:
+        # the C3 peak grids store a contiguous grid per coordinate.
+        N = _Exact._cross(Su, Sv)
         da = np.sqrt(dot(N, N))
-        n = N / da[:, None]
-        dual_u = np.cross(Sv, n) / da[:, None]
-        dual_v = np.cross(n, Su) / da[:, None]
-        # The covariant derivative of the second form is symmetric in
-        # all three slots (Codazzi). Each pair of indices contributes
-        # one connection term. Compute the four distinct entries once.
-        b0, b1, b2 = (dot(n, D[:, j]) for j in (2, 3, 4))
-        u0, u1, u2 = (dot(dual_u, D[:, j]) for j in (2, 3, 4))
-        v0, v1, v2 = (dot(dual_v, D[:, j]) for j in (2, 3, 4))
-        c0 = dot(n, D[:, 5]) - 3*(u0*b0 + v0*b1)
-        c1 = dot(n, D[:, 6]) - (u0*b1 + v0*b2) - 2*(u1*b0 + v1*b1)
-        c2 = dot(n, D[:, 7]) - (u2*b0 + v2*b1) - 2*(u1*b1 + v1*b2)
-        c3 = dot(n, D[:, 8]) - 3*(u2*b1 + v2*b2)
-
-        # e = a Su, f = h Su + k Sv. Contract with f successively,
-        # avoiding the zero terms and repeated mixed partials.
-        a = 1 / np.sqrt(E)
-        k = 1 / (da * a)
-        h = -(F / E) * k
-        d0, d1, d2 = h*c0 + k*c1, h*c1 + k*c2, h*c2 + k*c3
-        g0, g1 = h*d0 + k*d1, h*d1 + k*d2
-        t = np.stack((a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), 1)
+        order = "F" if Su.dtype == np.float64 and Su.flags.f_contiguous else "C"
+        # Only the packed layout sums the three coordinates in order.
+        # Keep NumPy's area reduction above, even on that layout. A
+        # finite result can mask underflow, so respect its diagnostics.
+        errors = np.geterr()
+        if (order == "F" and not (frame or graph) and len(D) > 1
+                and type(D) is np.ndarray and D.flags.aligned and D.shape[1:] == (9, 3)
+                and errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}):
+            packed = _packed_tensor_kernel()
+            if packed is not None:
+                t = packed(D, E, F, N, da)
+                if np.isfinite(t).all():
+                    return t, da
+                # Replay degenerate sites with the usual NumPy diagnostics.
+        n = np.divide(N, da[:, None], order=order)
+        dual_u = _Exact._cross(Sv, n, order)
+        dual_v = _Exact._cross(n, Su, order)
+        dual_u /= da[:, None]
+        dual_v /= da[:, None]
+        b = tuple(dot(n, D[:, j]) for j in (2, 3, 4))
+        u = tuple(dot(dual_u, D[:, j]) for j in (2, 3, 4))
+        v = tuple(dot(dual_v, D[:, j]) for j in (2, 3, 4))
+        third = tuple(dot(n, D[:, j]) for j in (5, 6, 7, 8))
+        components, (a, h, k) = _curvature_components(E, F, da, b, u, v, third)
+        t = np.stack(components, 1)
         if frame or graph:
+            b0, b1, b2 = b
             l, m = h*b0 + k*b1, h*b1 + k*b2
             B = np.stack((a*a*b0, a*l, h*l + k*m), 1)
             if graph:
@@ -569,6 +654,22 @@ class _Exact:
         return va, vh, w, area, h
 
 
+def _graph_metric(x, y):
+    # Orthonormal tangent directions (a, 0), (b, c) in graph coordinates.
+    E = 1 + x*x
+    G = E + y*y
+    return G, np.sqrt(G), 1 / np.sqrt(E), -x*y / np.sqrt(E*G), np.sqrt(E/G)
+
+
+def _graph_frame(x, y, area, a, b, c):
+    # Lift the tangent directions to the graph. The last coordinate of
+    # f simplifies to a*y/area even when b*x and c*y nearly cancel.
+    n = np.column_stack((-x, -y, np.ones_like(x))) / area[:, None]
+    e = np.column_stack((a, np.zeros_like(a), a*x))
+    f = np.column_stack((b, c, a*y/area))
+    return n, e, f
+
+
 def graph_variation(jet, weights=1., *, highlights=None):
     """variation_residual specialized to (x,y,z(x,y)).
 
@@ -579,8 +680,7 @@ def graph_variation(jet, weights=1., *, highlights=None):
     oblique strip lights and on the six Carrera height scans.
     """
     x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
-    E = 1 + x*x
-    G = E + y*y
+    G, area, a, b, c = _graph_metric(x, y)
     u = (x*xx + y*xy) / G
     v = (x*xy + y*yy) / G
     t0 = xxx - 3*u*xx
@@ -589,31 +689,70 @@ def graph_variation(jet, weights=1., *, highlights=None):
     t3 = yyy - 3*v*yy
     # Same orthonormal frame (a,0), (b,c) as _Exact.tensor. Include
     # the square root of the area weight in the normal factor.
-    a = 1 / np.sqrt(E)
-    b = -x*y / np.sqrt(E*G)
-    c = np.sqrt(E/G)
     p = b*t0 + c*t1
     q = b*t1 + c*t2
     r = b*t2 + c*t3
     m = b*p + c*q
     last = b*m + c*(b*q + c*r)
-    area = np.sqrt(G)
-    variation = np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
+    first = a**3*t0
+    variation = np.column_stack((first, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
     variation = variation * np.sqrt(weights / area)[:, None]
     if highlights is None:
         return variation
 
     # The stripe field needs the unweighted tensor and the same oriented
-    # frame as _Exact.tensor. Lift the two tangent directions above to
-    # the graph. The last coordinate of f simplifies to a*y/area, even
-    # when b*x and c*y nearly cancel on a steep graph.
-    n = np.column_stack((-x, -y, np.ones_like(x))) / area[:, None]
-    e = np.column_stack((a, np.zeros_like(a), a*x))
-    f = np.column_stack((b, c, a*y/area))
-    B = np.column_stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area[:, None]
-    t = np.column_stack((a**3*t0, a*a*p, a*m, last)) / area[:, None]
+    # frame as _Exact.tensor. Form its components in contiguous rows
+    # so Field._per_light can consume the transposed views directly.
+    from .stripefield import Field
+
+    n, e, f = _graph_frame(x, y, area, a, b, c)
+    B = (np.stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area).T
+    t = (np.stack((first, a*a*p, a*m, last)) / area).T
+    if type(highlights) is not Field:
+        B, t = np.ascontiguousarray(B), np.ascontiguousarray(t)
     stripes = highlights.residual(t, (n, e, f, B))
     return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
+
+
+def _graph_partials(jet, highlights, out):
+    """Differentiate graph_variation at fixed slopes, from xx through yyy.
+
+    Write (sample, residual, derivative) in place. Keep samples on the
+    last axis of the small tensor products to operate on whole columns.
+    """
+    x, y, xx, xy, yy = jet.T[:5]
+    G, area, a, b, c = _graph_metric(x, y)
+    # Change of basis for the four symmetric components of grad B.
+    # At fixed slopes this is also its derivative w.r.t. the third jet.
+    T = np.zeros((4, 4, len(x)))
+    T[0, 0] = a**3
+    T[1, 0], T[1, 1] = a*a*b, a*a*c
+    T[2, 0], T[2, 1], T[2, 2] = a*b*b, 2*a*b*c, a*c*c
+    T[3, 0], T[3, 1], T[3, 2], T[3, 3] = b**3, 3*b*b*c, 3*b*c*c, c**3
+    T /= area
+
+    # Differentiate t0..t3 above w.r.t. xx, xy, yy before changing frame.
+    p, q = x/G, y/G
+    u, v = p*xx + q*xy, p*xy + q*yy
+    d = np.zeros((4, 3, len(x)))
+    d[0, 0], d[0, 1] = -3*(u+p*xx), -3*q*xx
+    d[1, 0], d[1, 1], d[1, 2] = -2*p*xy-v, -2*(u+q*xy)-p*xx, -q*xx
+    d[2, 0], d[2, 1], d[2, 2] = -p*yy, -2*(v+p*xy)-q*yy, -2*q*xy-u
+    d[3, 1], d[3, 2] = -3*p*yy, -3*(v+q*yy)
+    dt = np.concatenate((np.einsum("ijn,jkn->ikn", T, d), T), axis=1)
+    rows = out.transpose(1, 2, 0)
+    rows[:4] = dt * np.sqrt([1., 3., 3., 1.])[:, None, None]
+    if highlights is not None:
+        # B is linear in the three second derivatives.
+        dB = np.zeros((3, 3, len(x)))
+        dB[0, 0] = a*a
+        dB[1, 0], dB[1, 1] = a*b, a*c
+        dB[2, 0], dB[2, 1], dB[2, 2] = b*b, 2*b*c, c*c
+        dB /= area
+        B = np.einsum("ijn,jn->in", dB, jet.T[2:5])
+        frame = _graph_frame(x, y, area, a, b, c)
+        highlights._fixed_frame_partials(frame, B, dB, dt, rows[4:])
+    rows *= np.sqrt(area)
 
 
 def variation_residual(D, energy="variation", weights=1., *, highlights=None):

@@ -14,6 +14,8 @@ does:
 - `Curve` / `Surface`: NURBS with explicit knots and positive weights.
   `arc` and `revolve` construct exact conics and surfaces of revolution.
   `Surface.insert_knots` adds local control without moving the skin.
+  Rational grid derivatives through third order checked against sparse
+  rows at repeated knots and the general quotient rule on Porsche blends.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -23,7 +25,8 @@ does:
   own to show;
 - `fit_panel`: minimize third derivatives within a measured RMS budget,
   optionally limiting peak error, checked on quadratic crowns and sampled
-  Porsche bodywork;
+  Porsche bodywork. Repeated height projections are checked against
+  fresh projections and the triangle bounds on six reopened Carrera windows;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
   `scattered_refinements` trades some fairness for lower peak error,
@@ -178,32 +181,37 @@ def _quadrature(breaks, order):
     return (breaks[:-1, None] + r * (1 + x)).ravel(), (r * w).ravel()
 
 
-def _coxdeboor(T, p, t, deriv=0):
+def _coxdeboor(T, p, t, deriv=0, *, through=False):
     """Every degree-p B-spline on the flat knots T at t (len(t), len(T)-p-1),
     or its derivative of order `deriv` (Cox-de Boor and its derivative
-    recurrence). The last non-empty span is closed on the right."""
-    if deriv > p:
+    recurrence). With through=True return orders 0..deriv in a list.
+    The last non-empty span is closed on the right."""
+    if deriv > p and not through:
         return np.zeros((len(t), len(T) - p - 1))
-    if deriv:
-        N = _coxdeboor(T, p - 1, t, deriv - 1)
-        a = T[p:-1] - T[:-p - 1]
-        b = T[p + 1:] - T[1:-p]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ia = np.where(a > 0, p / a, 0.0)
-            ib = np.where(b > 0, p / b, 0.0)
-        return N[:, :-1] * ia - N[:, 1:] * ib
+    # A k-th derivative starts at degree p-k. For a complete jet,
+    # propagate all active derivatives alongside the basis recurrence.
+    derivatives = []
     nT = len(T)
     N = np.zeros((len(t), nT - 1))
     span = np.nonzero(T[1:] > T[:-1])[0]
     j = span[np.clip(np.searchsorted(T[span], t, side="right") - 1, 0, len(span) - 1)]
     N[np.arange(len(t)), j] = 1.0
     for d in range(1, p + 1):
-        a = T[d:-1] - T[:-d - 1]
-        b = T[d + 1:] - T[1:-d]
+        # The two terms use adjacent entries of the same span widths.
+        widths = T[d:] - T[:-d]
         with np.errstate(divide="ignore", invalid="ignore"):
-            ia = np.where(a > 0, 1.0 / a, 0.0)
-            ib = np.where(b > 0, 1.0 / b, 0.0)
-        N = (t[:, None] - T[None, :-d - 1]) * ia * N[:, :-1] + (T[None, d + 1:] - t[:, None]) * ib * N[:, 1:]
+            if deriv > p - d:
+                scale = np.where(widths > 0, d / widths, 0.0)
+                if not through:
+                    N = N[:, :-1] * scale[:-1] - N[:, 1:] * scale[1:]
+                    continue
+                derivatives = [B[:, :-1] * scale[:-1] - B[:, 1:] * scale[1:]
+                               for B in (N, *derivatives)]
+            inv = np.where(widths > 0, 1.0 / widths, 0.0)
+        N = ((t[:, None] - T[None, :-d - 1]) * inv[:-1] * N[:, :-1]
+             + (T[None, d + 1:] - t[:, None]) * inv[1:] * N[:, 1:])
+    if through:
+        return [N, *derivatives, *(np.zeros_like(N) for _ in range(int(deriv)-p))]
     return N
 
 
@@ -631,6 +639,38 @@ def _surface_occ_knots(n, degree, periodic, knots):
     return _arr1(k), _arr1(m, "int")
 
 
+@lru_cache(maxsize=1)
+def _grid_quotient_kernel():
+    """Fuse the rational third-order recurrence to avoid full-grid temporaries."""
+    from .raster import njit
+
+    @njit(error_model="numpy", cache=True)
+    def quotient(data):
+        """Dehomogenize a complete third-order jet, retaining the final weight channel."""
+        # Each grid stores one derivative of (W P, W), channels first.
+        # Preserve the general Leibniz subtraction order for nearly cancelling terms.
+        P, V, VV, VVV, U, UV, UVV, UU, UUV, UUU = data
+        for c in range(P.shape[0]-1):
+            for k in range(P.shape[1]):
+                w, wu, wv = P[-1, k], U[-1, k], V[-1, k]
+                wuu, wuv, wvv = UU[-1, k], UV[-1, k], VV[-1, k]
+                p = P[c, k] / w
+                v = (V[c, k] - p*wv) / w
+                vv = (VV[c, k] - v*(2*wv) - p*wvv) / w
+                u = (U[c, k] - p*wu) / w
+                uv = (UV[c, k] - u*wv - v*wu - p*wuv) / w
+                uu = (UU[c, k] - u*(2*wu) - p*wuu) / w
+                P[c, k], V[c, k], VV[c, k] = p, v, vv
+                U[c, k], UV[c, k], UU[c, k] = u, uv, uu
+                VVV[c, k] = (VVV[c, k] - vv*(3*wv) - v*(3*wvv) - p*VVV[-1, k]) / w
+                UVV[c, k] = (UVV[c, k] - uv*(2*wv) - u*wvv - vv*wu - v*(2*wuv) - p*UVV[-1, k]) / w
+                UUV[c, k] = (UUV[c, k] - uu*wv - uv*(2*wu) - u*(2*wuv) - v*wuu - p*UUV[-1, k]) / w
+                UUU[c, k] = (UUU[c, k] - uu*(3*wu) - u*(3*wuu) - p*UUU[-1, k]) / w
+
+    # Use the vectorized recurrence when compilation is unavailable or disabled.
+    return quotient if hasattr(quotient, "py_func") else None
+
+
 class Surface:
     """A tensor-product B-spline or NURBS. Poles (nu,nv,3) are Cartesian.
     Optional positive weights have shape (nu,nv). Give full knot vectors
@@ -804,13 +844,14 @@ class Surface:
         Bv = {b: self._basis("v", v, b) for b in (range(dv + 1) if rational else [dv])}
         return self._partials(Bu, Bv, grid, rows, values=values)[du, dv]
 
-    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None):
-        """Contract precomputed basis derivatives, optionally for one total order.
+    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None, include_lower=False):
+        """Contract basis derivatives for one total order or through a given order.
 
-        For a rational grid, share the lower partials of the quotient across
-        all mixed derivatives of that order.
+        With order set, include_lower also returns the lower orders.
+        For rational grids these are already needed by the quotient rule.
         """
         from math import comb
+        quotient = None
         rational = self.weights is not None
         if rows:
             from scipy import sparse
@@ -821,11 +862,28 @@ class Surface:
             if rational:
                 w = self.weights[..., None]
                 P = np.concatenate((P * w, w), axis=2)
+            if grid:
+                planes = P.transpose(2, 0, 1)
+                if order is not None:
+                    # Multi-channel grid solves reuse each plane across
+                    # many partials. Pack it once before the products.
+                    planes = np.ascontiguousarray(planes)
+                # The kernel consumes a complete triangular set in insertion
+                # order, with the same number of sites in every grid.
+                if (rational and order == 3 and planes.dtype == np.float64
+                        and tuple(Bu) == tuple(Bv) == (0, 1, 2, 3)
+                        and all(type(x) is np.ndarray and x.ndim == 2 and x.dtype == np.float64
+                                and x.shape == basis[0].shape for basis in (Bu, Bv) for x in basis.values())
+                        and set(np.geterr().values()) <= {"warn", "ignore"}):
+                    quotient = _grid_quotient_kernel()
         W, R = {}, {}
         for a, A in Bu.items():
+            if grid and not rows:
+                contracted = A @ planes
             for b, B in Bv.items():
-                if order is not None and (a+b > order or (not rational and a+b < order)):
-                    continue
+                if order is not None:
+                    if a+b > order or (a+b < order and not (rational or include_lower)):
+                        continue
                 if rows:
                     x = _rowkron(A, B)
                     if not rational:
@@ -837,20 +895,36 @@ class Surface:
                     # Contract one direction first for grids, so cost grows
                     # with the sum and not the product of the pole counts.
                     if grid:
-                        x = np.moveaxis((A @ P.transpose(2, 0, 1)) @ B.T, 0, -1)
+                        x = contracted @ B.T
+                        if quotient is not None:
+                            R[a, b] = x
+                            continue
+                        x = np.moveaxis(x, 0, -1)
                     else:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
                         R[a, b] = x
                         continue
                     W[a, b], x = x[..., -1:], x[..., :-1]
-                for i, j in np.ndindex(a + 1, b + 1):
-                    if i or j:
+                # The dense numerator is a fresh contraction, disjoint from
+                # its last (weight) channel. Accumulate directly into it.
+                for i in range(a + 1):
+                    for j in range(0 if i else 1, b + 1):
                         factor = comb(a, i) * comb(b, j) * W[i, j]
                         r = R[a - i, b - j]
-                        x = x - (r.multiply(factor) if rows else r * factor)
-                R[a, b] = x.multiply(1 / W[0, 0]).tocsr() if rows else x / W[0, 0]
-        if order is not None:
+                        if rows:
+                            x = x - r.multiply(factor)
+                        else:
+                            x -= r * factor
+                if rows:
+                    R[a, b] = x.multiply(1 / W[0, 0]).tocsr()
+                else:
+                    x /= W[0, 0]
+                    R[a, b] = x
+        if quotient is not None:
+            quotient(tuple(x.reshape(len(planes), -1) for x in R.values()))
+            R = {key: np.moveaxis(x[:-1], 0, -1) for key, x in R.items()}
+        if order is not None and not include_lower:
             return {key: value for key, value in R.items() if sum(key) == order}
         return R
 
@@ -1652,7 +1726,19 @@ def _height_rows(X, ku, kv, samples):
     return probe_axis(ku, samples[:, 0]), probe_axis(kv, samples[:, 1])
 
 
-def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
+class _HeightActiveSet:
+    """Active constraints for repeated projections on one height grid.
+
+    Keep the grid basis, existing probe rows and each mode matrix fixed.
+    New witnesses may be appended. Pass a new matrix when changing modes.
+    The weights and free net can change on every call.
+    """
+
+    def __init__(self):
+        self.modes = self.rows = self.signs = self.projected = None
+
+
+def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
     """Project the heights into slabs using only active point constraints.
 
     XY is reproduced by the affine part of the spline. Each bound is
@@ -1662,32 +1748,68 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
 
-    def residual(z):
+    def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()
+        # A grid violation already rules out the free net. The predicted
+        # first batch is independent of which probes violate the limit.
+        # Always scan every probe before accepting a net.
+        if predicting and np.any(np.abs(a) > peak):
+            return a
         b = np.einsum('ij,ij->i', U @ z, W) - probes
         return np.concatenate((a, b))
 
-    start = error = residual(P)
+    reuse = warm is not None and warm.modes is modes
+    start = error = residual(P, predicting=reuse)
     Z = P
     active = np.empty(0, dtype=int)
     target = peak * (1 - np.sqrt(np.finfo(float).eps))
-    for _ in range(P.size + 1):
+    for iteration in range(P.size + 1):
         new = np.flatnonzero(np.abs(error) > peak)
         if len(new) == 0:
+            # A single cold batch already costs the minimum. Only start
+            # predicting after a projection needed more than one batch.
+            if warm is not None and (iteration > 1 or (reuse and iteration)):
+                warm.modes = modes
+                warm.rows = active
+                warm.signs = sign[alpha > 0]
+                warm.projected = M if len(active) == len(M) else M[alpha > 0]
             return Z
-        # Cap work on dense scans. Check every point again after each
-        # batch, retaining previous rows only for positive multipliers.
-        batch = P.size // 2
-        if len(new) > batch:
-            new = new[np.argpartition(np.abs(error[new]), -batch)[-batch:]]
-        sel = np.union1d(active, new) if len(active) else new
-        i, j = np.divmod(sel[sel < grid.size], grid.shape[1])
-        k = sel[sel >= grid.size] - grid.size
-        U0 = np.concatenate((Bu[i], U[k]))
-        V0 = np.concatenate((Bv[j], W[k]))
-        sign = np.sign(error[sel])
-        rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
-        M = (rows * sign[:, None]) @ modes
+        predicted = reuse and iteration == 0
+        if predicted:
+            # Solve the restricted problem with the current weights. If its
+            # optimum satisfies every slab it also solves the full problem.
+            # Otherwise the next batch adds the newly violated points.
+            sel, sign = warm.rows, warm.signs
+        else:
+            # Cap work on dense scans. Check every point again after each
+            # batch, retaining previous rows only for positive multipliers.
+            batch = P.size // 2
+            if len(new) > batch:
+                new = new[np.argpartition(np.abs(error[new]), -batch)[-batch:]]
+                # Partitioning can interleave grid and probe indices.
+                # Match the grid-first order of U0 and V0 below.
+                new.sort()
+            sel = np.union1d(active, new) if len(active) else new
+            sign = np.sign(error[sel])
+        # Selection is sorted with grid rows first. Reuse the signed
+        # projected rows while the basis and mode matrix are fixed.
+        ng = sel.searchsorted(grid.size)
+        k = sel[ng:] - grid.size
+        if predicted:
+            M = warm.projected
+        else:
+            i, j = np.divmod(sel[:ng], grid.shape[1])
+            U0 = np.concatenate((Bu[i], U[k]))
+            V0 = np.concatenate((Bv[j], W[k]))
+            rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
+            M = (rows * sign[:, None]) @ modes
+        if len(start) == grid.size and len(k):
+            # Only these probe values enter the dual right-hand side.
+            # Use the original free net even after adding more violations.
+            b = np.einsum('ij,ij->i', U[k] @ P, W[k]) - probes[k]
+            initial = np.concatenate((start[sel[:ng]], b))
+        else:
+            initial = start[sel]
         H = (M * keep) @ M.T
         # The dual minimizes .5 a' H a - rhs' a for nonnegative a.
         # Cholesky converts that to nonnegative least squares. Damp
@@ -1695,18 +1817,23 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak):
         H.flat[::len(H)+1] += np.finfo(float).eps * len(H) * H.diagonal().max()
         try:
             L = np.linalg.cholesky(H)
-            a = solve_triangular(L, sign * start[sel] - target, lower=True, check_finite=False)
+            a = solve_triangular(L, sign * initial - target, lower=True, check_finite=False)
             alpha = nnls(L.T, a)[0]
         except (np.linalg.LinAlgError, RuntimeError):
-            return None
+            break
         active = sel[alpha > 0]
         if len(active) > P.size:
-            return None
+            break
         previous = Z
         Z = P - (modes @ (keep * (alpha @ M))).reshape(P.shape)
         if not np.isfinite(Z).all() or np.array_equal(Z, previous):
-            return None
+            break
         error = residual(Z)
+    if reuse:
+        # A bad prediction (including a reversal of all active signs)
+        # must not turn a feasible projection into a failed solve.
+        warm.modes = None
+        return _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, warm=warm)
     return None
 
 

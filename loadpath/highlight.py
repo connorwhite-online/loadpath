@@ -5,9 +5,26 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+The separable fit and refinement equations are checked against dense Kronecker
+products and complex steps on rectangular quintic nets.
+Reusing active constraints is checked against fresh projections and the
+triangle bounds of six reopened Carrera windows.
+The optional rim loss is checked against line integrals on a tilted
+graph and independent reflection scans of the reopened windows.
+The optional focus step assumes that larger local variation at a scan
+edge warrants more weight. Repeated steps and perimeter backtracking
+were checked on the same reopened scans and synthetic height fields.
+Reuse of the last real sixth-power evaluation assumes fixed lighting and
+basis within a fit. Checked against fresh evaluations through a rejected
+step and a retry with different edge weights.
+Fixed-slope derivatives are checked against nine complex steps on flat,
+steep and obliquely lit graphs, including singular strip directions.
+Optional curvature comb repair is checked on projected height scans
+and the six reopened Carrera windows with screen-space reflection losses.
 """
 import numpy as np
 from . import fairfit, surfacing as S
+from .stripefield import Field
 
 
 def field(jet, pitch=np.sin(np.deg2rad(5.))):
@@ -77,7 +94,7 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _matrix(poles, lengths, axes, transforms=None):
+def _axes(poles, lengths, axes, transforms):
     # Transform each 1D derivative before forming the tensor product.
     basis = []
     for axis, (n, length, t) in enumerate(zip(poles, lengths, axes)):
@@ -85,26 +102,265 @@ def _matrix(poles, lengths, axes, transforms=None):
         if transforms is not None:
             values = [B @ transforms[axis] for B in values]
         basis.append(values)
+    return basis
 
-    def rows(i, j):
-        return np.kron(basis[0][i], basis[1][j])
 
-    return np.stack([rows(i, j) for i, j in fairfit._DERIVS], axis=1)
+def _matrix(poles, lengths, axes, transforms=None):
+    # Fill the final tensor in (sample, derivative, pole) order. Stacking
+    # nine full Kronecker products would duplicate the largest basis.
+    u, v = _axes(poles, lengths, axes, transforms)
+    mu, nu = u[0].shape
+    mv, nv = v[0].shape
+    rows = np.empty((mu, mv, len(fairfit._DERIVS), nu, nv), dtype=np.result_type(u[0], v[0]))
+    for k, (i, j) in enumerate(fairfit._DERIVS):
+        np.multiply(u[i][:, None, :, None], v[j][None, :, None, :], out=rows[:, :, k])
+    return rows.reshape(mu*mv, len(fairfit._DERIVS), nu*nv)
+
+
+class _TensorBasis:
+    """Keep the two spline axes separate on tensor quadrature grids."""
+
+    def __init__(self, poles, lengths, nodes, transforms):
+        self.u, self.v = _axes(poles, lengths, nodes, transforms)
+        self.grid = tuple(map(len, nodes))
+        self.poles = poles
+
+    def __matmul__(self, c):
+        net = c.reshape(self.poles)
+        jets = [self.u[i] @ net @ self.v[j].T for i, j in fairfit._DERIVS]
+        return np.stack(jets, axis=-1).reshape(-1, len(jets))
+
+    def normal_equations(self, partials, delta, r):
+        """Compute J.T @ J and J.T @ (J @ delta - r) without forming J.
+
+        At a sample, J is the product of the local residual derivatives
+        and the nine tensor basis rows. Contract the residual components
+        first, leaving one small Gram matrix per sample.
+        """
+        derivs = fairfit._DERIVS
+        local = partials.swapaxes(1, 2) @ partials
+        error = (partials @ (self @ delta)[:, :, None]).ravel() - r
+        projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
+        nu, nv = self.poles
+        rhs = np.zeros(self.poles)
+        for a, (i, j) in enumerate(derivs):
+            rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
+
+        # Contract the shorter pole axis first. Its pair products occur
+        # once per derivative pair, the longer ones only once per group.
+        local = local.reshape(*self.grid, len(derivs), len(derivs))
+        if nu > nv:
+            reversed_orders = [(j, i) for i, j in derivs]
+            gram = self._gram(self.v, self.u, reversed_orders, local.swapaxes(0, 1)).T
+        else:
+            gram = self._gram(self.u, self.v, derivs, local)
+        # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
+        H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
+        return H + H.T, rhs.ravel()
+
+    @staticmethod
+    def _gram(u, v, derivs, local):
+        nu, nv = u[0].shape[1], v[0].shape[1]
+        gram = np.zeros((nu*nu, nv*nv))
+
+        def pairs(x, y):
+            return (x[:, :, None] * y[:, None, :]).reshape(len(x), -1)
+
+        # Take one triangle in (v order, u order). All terms with the
+        # same pair of v derivatives share the right factor, so sum their
+        # u contractions first. This leaves 10 right factors for 45 terms.
+        groups = {}
+        for a, (i, j) in enumerate(derivs):
+            for b, (k, l) in enumerate(derivs):
+                if (j, i) >= (l, k):
+                    groups.setdefault((j, l), []).append((a, b, i, k))
+
+        # Each extra v pole expands to one whole axis matrix of products.
+        # Bound the temporary even for long, narrow control nets.
+        width = max(1, S._BASIS_CACHE_MAX_ENTRY // v[0].nbytes)
+        for (j, l), terms in groups.items():
+            block = np.zeros((nu*nu, local.shape[1]))
+            for a, b, i, k in terms:
+                weight = local[:, :, a, b].copy()
+                if a == b:
+                    weight *= .5  # Add the transpose once at the end.
+                block += pairs(u[i], u[k]).T @ weight
+            for start in range(0, nv, width):
+                gram[:, start*nv:(start+width)*nv] += block @ pairs(v[j][:, start:start+width], v[l])
+        return gram
+
+
+def _partials(residual, jet):
+    # Each perturbation and the graph formulas read one column at a time.
+    # Custom fields may change the residual, so differentiate those in full.
+    graph = isinstance(residual, _GraphLoss) and (residual.field is None or type(residual.field) is Field)
+    perturbed = jet.astype(complex, order="F")
+    for i in range(2 if graph else jet.shape[1]):
+        perturbed[:, i] += 1e-30j
+        values = residual(perturbed).imag
+        if i == 0:
+            # The analytic derivatives fill entire sample columns. Keep
+            # them contiguous until the per-sample matrix products below.
+            if graph:
+                columns = np.empty((values.shape[1], jet.shape[1], len(jet)), dtype=values.dtype)
+                partials = columns.transpose(2, 0, 1)
+            else:
+                partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
+        np.multiply(values, 1e30, out=partials[:, :, i])
+        perturbed[:, i] -= 1e-30j
+    if graph:
+        residual.fixed_slope_partials(jet, partials[:, :, 2:])
+    return np.ascontiguousarray(partials)
 
 
 def _linearise(residual, jet, basis):
-    perturbed = jet.astype(complex)
-    partials = []
-    for i in range(jet.shape[1]):
-        perturbed[:, i] += 1e-30j
-        partials.append(residual(perturbed).imag * 1e30)
-        perturbed[:, i] -= 1e-30j
-    J = np.stack(partials, axis=2) @ basis
+    J = _partials(residual, jet) @ basis
     return J.reshape(-1, basis.shape[-1])
 
 
+def _normal_equations(basis, residual, jet, delta, r):
+    if isinstance(basis, _TensorBasis):
+        return basis.normal_equations(_partials(residual, jet), delta, r)
+    J = _linearise(residual, jet, basis)
+    return J.T @ J, J.T @ (J @ delta - r)
+
+
+def _quadrature(poles, order, *, boundary=False):
+    q, weights = np.polynomial.legendre.leggauss(order)
+    nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
+    axes = [np.tile(weights, n-5) for n in poles]
+    if boundary:
+        # Include all four edges and corners in the peak check without
+        # assigning surface area to the extra samples.
+        nodes = [np.r_[0., t, 1.] for t in nodes]
+        axes = [np.pad(w, 1) for w in axes]
+    return nodes, np.sqrt(np.kron(*axes))[:, None]
+
+
+def _variation(jet, highlights):
+    """Area-weighted residual and squared local norm before quadrature."""
+    r = fairfit.graph_variation(jet, highlights=highlights)
+    # r already contains sqrt(dA). Remove it from the local norm so
+    # higher powers still integrate against one factor of area. Use
+    # products without conjugation for the complex-step Jacobian.
+    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+    return r, np.sum(r*r, axis=1, keepdims=True) / area
+
+
+def _quartic(jet, highlights):
+    """Residual for the area integral of the fourth power of local variation."""
+    r, square = _variation(jet, highlights)
+    return r * np.sqrt(square)
+
+
+def _sextic(jet, highlights):
+    """Residual for the area integral of the sixth power of local variation."""
+    r, square = _variation(jet, highlights)
+    return r * square
+
+
+def _rim_rule(poles, order):
+    """Line quadrature on the four edges of the padded quintic grid.
+
+    Give each edge the projected width of its clamped end basis function.
+    Its integral across a span of width h is h/(degree+1). In the same
+    [-1,1] coordinates as the area weights this is 2/(degree+1).
+    Corners enter the peak check but carry no point mass.
+    """
+    degree = 5
+    nu, nv = (n - degree for n in poles)
+    u, v = order*nu, order*nv
+    grid = np.arange((u+2)*(v+2)).reshape(u+2, v+2)
+    rows = np.r_[grid[1:-1, 0], grid[1:-1, -1], grid[0, 1:-1], grid[-1, 1:-1]]
+    tangent = np.repeat([0, 1], [2*u, 2*v])
+    q = np.polynomial.legendre.leggauss(order)[1]
+    return rows, tangent, np.sqrt(np.tile(q, 2*(nu+nv)) * (2/(degree+1)))
+
+
+def _sixth_weights(jet, weights, rim):
+    if rim is not None:
+        # Replace sqrt(surface area) by sqrt(arc length) on edge rows.
+        # Keep the slope dependence in the complex-step derivative.
+        rows, tangent, w = rim
+        slope = jet[rows, :2]
+        area = np.sqrt(1 + np.sum(slope*slope, axis=1))
+        speed = np.sqrt(1 + jet[rows, tangent]**2)
+        weights = weights.astype(np.result_type(jet, weights))
+        weights[rows, 0] = w * np.sqrt(speed/area)
+    return weights
+
+
+def _weighted_sixth(jet, highlights, weights, rim):
+    return _sextic(jet, highlights) * _sixth_weights(jet, weights, rim)
+
+
+def _sixth_sampler(basis, field):
+    """Share unweighted samples between trial solves and the area/peak check."""
+    previous = None
+    fixed = field is None or type(field) is Field
+
+    def sample(c):
+        nonlocal previous
+        # A line search or certificate can reject the most recent trial.
+        # Match the actual QR coordinates, independent of acceptance order.
+        key = c.tobytes() if fixed and c.dtype == np.float64 else None
+        if previous is not None and previous[0] == key:
+            return previous[1]
+        jet = basis @ c
+        r, square = _variation(jet, field)
+        values = jet, r * square, square
+        if key is not None and len(key) + sum(x.nbytes for x in values) <= S._BASIS_CACHE_MAX_ENTRY:
+            previous = key, values
+        return values
+
+    return sample
+
+
+class _GraphLoss:
+    """Area or rim weighted curvature and reflection variation."""
+
+    def __init__(self, field, weights, power=2, rim=None):
+        self.field, self.weights = field, weights
+        self.power, self.rim = power, rim
+
+    def __call__(self, jet):
+        if self.power == 6:
+            return _weighted_sixth(jet, self.field, self.weights, self.rim)
+        if self.power == 4:
+            return _quartic(jet, self.field) * self.weights
+        return fairfit.graph_variation(jet, highlights=self.field) * self.weights
+
+    def fixed_slope_partials(self, jet, out):
+        # At fixed slopes the frame, surface area and arc length are
+        # constant. Both slope columns still use the complete loss above.
+        fairfit._graph_partials(jet, self.field, out)
+        weights = self.weights
+        if self.power > 2:
+            # For s = (r.r)/area the residual is r sqrt(s) or r s.
+            # At r=0 the derivative of either product is zero.
+            # At fixed slopes each component is quadratic in the second
+            # derivatives plus linear in the thirds, including the stripe
+            # Hessian. Scaling these by t and t² scales r by t². Its
+            # derivative at t=1 recovers 2r without revisiting the lights.
+            direction = jet[:, 2:] * [.5, .5, .5, 1., 1., 1., 1.]
+            r = np.einsum("ijk,ik->ij", out, direction)
+            area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+            square = np.sum(r*r, axis=1, keepdims=True) / area
+            dot = np.einsum("ij,ijk->ik", r, out) / area
+            if self.power == 4:
+                scale = np.sqrt(square)
+                change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
+            else:
+                scale, change = square, 2*dot
+                weights = _sixth_weights(jet, weights, self.rim)
+            out *= scale[:, :, None]
+            out += r[:, :, None] * change[:, None, :]
+        out *= weights[:, :, None]
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
-        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None):
+        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
+        focus_steps=1):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -126,8 +382,38 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     fairing metric. This can consume additional RMS. Check the resulting
     ripple and between-sample error independently. With peak_samples,
     refine sets the maximum number of further Gauss-Newton steps. These
-    must reduce the combined energy within the projected training RMS
+    must reduce the selected loss within the projected training RMS
     and point limits. The point limits alone leave gaps between probes.
+    With refine_loss='repair', leave a regular projected net unchanged.
+    Otherwise spend one step reducing curvature variation alone to remove
+    extra comb turns. Use remaining steps on the original combined loss,
+    keeping the sampled comb regular and the three-point Gauss integral
+    of curvature variation below its starting value. Stripe energy can
+    increase relative to the irregular fit.
+    repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
+    returns the original projected net, which may still have extra turns.
+    With 'angular' or 'fairfit', refine_loss='quartic' targets local
+    concentrations by integrating the fourth power of the combined
+    variation norm during refinement. 'sextic' spends the first
+    refine // 2 rounds on quartic refinement and the rest on the
+    sixth power. Keep the quartic result unless the sampled maximum
+    of the same local norm also falls, including the boundary. 'rim'
+    adds a perimeter integral to the sixth power when the quartic
+    maximum lies on an edge. The surface integral alone must still
+    decrease relative to the quartic result. In rim mode, rimStatus is
+    'interior' for ordinary sextic refinement, 'accepted' for an accepted
+    edge trial or 'fallback' when an edge trial keeps the quartic net.
+    'focus' reserves the last focus_steps rounds (default one) for
+    successive reweighting after at least two rounds of 'rim'. Only
+    continue while an accepted net peaks on the perimeter. Each step
+    must reduce both the area integral and closed-grid peak, preserving
+    corner derivatives through order three. A retry with half the edge
+    penalty also consumes a round. focusStatus reports 'skipped' if
+    no step was tried, 'accepted' if any succeeded or 'fallback' if
+    none succeeded. focusAttempts and focusAccepted give the counts.
+    These options use OpenCascade to screen faces for curvature wiggles.
+    RMS variation and individual light peaks can increase.
+    Checked on a rippled height scan and six reopened Carrera windows.
 
     To bound error over whole source triangles, pass triples of
     zero-based indices into peak_samples as peak_triangles, and a positive
@@ -145,12 +431,26 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
+    if refine_loss not in ("quadratic", "repair", "quartic", "sextic", "rim", "focus"):
+        raise ValueError("expected quadratic, repair, quartic, sextic, rim or focus refine_loss")
+    if refine_loss == "repair" and not refine:
+        raise ValueError("repair refine_loss requires positive refine")
+    if refine_loss not in ("quadratic", "repair") and (not refine or energy not in ("angular", "fairfit")):
+        raise ValueError(f"{refine_loss} refine_loss requires positive refine and angular or fairfit energy")
+    if refine_loss in ("sextic", "rim") and refine < 2:
+        raise ValueError(f"{refine_loss} refine_loss requires at least two refinement rounds")
+    if refine_loss == "focus" and refine < 3:
+        raise ValueError("focus refine_loss requires at least three refinement rounds")
+    if (not isinstance(focus_steps, (int, np.integer)) or isinstance(focus_steps, bool)
+            or focus_steps < 1 or (focus_steps != 1 and refine_loss != "focus")):
+        raise ValueError("focus_steps must be a positive integer and requires focus when changed")
+    if refine_loss == "focus" and int(focus_steps) > int(refine) - 2:
+        raise ValueError("focus_steps must leave at least two refinement rounds for rim")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
             raise ValueError("expected peak_triangles indexing peak_samples")
         panelerror._check_precision(triangle_precision, band)
-    from .stripefield import Field
     if energy == "angular":
         if highlights is None:
             highlights = Field()
@@ -165,6 +465,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if len(poles) != 2 or any(not isinstance(n, (int, np.integer)) or not 6 <= n <= m
                               for n, m in zip(poles, X.shape)):
         raise ValueError("need six to sample-count poles on each axis")
+    # Products and squared axis sizes can exceed a narrow NumPy integer.
+    poles = tuple(map(int, poles))
     if (poles[0]*poles[1])**2 * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
         raise ValueError("highlight fitting requires a modest dense net")
     x, y = [i for i in range(3) if i != axis]
@@ -177,9 +479,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     diagonal = np.hypot(*lengths)
     # Three-point Gauss integrates the squared second-degree
     # third derivative of each quintic along the differentiated axis.
-    q, weights = np.polynomial.legendre.leggauss(3)
-    nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
-    quadrature = np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
+    nodes, quadrature = _quadrature(poles, 3)
     # QR of a tensor product factors into two small, independent QRs.
     # Forming the full tall design matrix and factoring it dominates
     # large scans. Apply Q and its adjoint by axis as well, so increasing
@@ -205,7 +505,13 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     # unavoidable scatter does not consume the smoothing allowance.
     power = S._peak_allowance(z.size, band) + np.sum(excess(origin)**2)
     inv = [np.linalg.inv(t) for t in Ts]
-    basis = _matrix(poles, lengths, nodes, inv)
+    # Keep the dense solve for small grids. For a larger derivative
+    # basis, use the same separable equations as high-order refinement.
+    entries = len(quadrature) * len(fairfit._DERIVS) * poles[0] * poles[1]
+    if entries * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
+        basis = _TensorBasis(poles, lengths, nodes, inv)
+    else:
+        basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
@@ -215,22 +521,18 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         return _residual(jet, diagonal, crossed=energy == "highlight4")
 
     jet = basis @ c
-    if energy not in ("fairfit", "angular"):
+    if energy in ("fairfit", "angular"):
+        residual = _GraphLoss(highlights, quadrature)
+    else:
         stripe = np.linalg.norm(stripe_loss(jet) * quadrature)
         weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
 
-    def residual(jet):
-        variation = fairfit.graph_variation(jet, highlights=highlights)
-        if energy not in ("fairfit", "angular"):
-            variation = np.column_stack((variation, weight * stripe_loss(jet)))
-        return variation * quadrature
+        def residual(jet):
+            return np.column_stack((fairfit.graph_variation(jet), weight * stripe_loss(jet))) * quadrature
 
     multiplier = None
     r = residual(jet).ravel()
     for _ in range(rounds):
-        J = _linearise(residual, jet, basis)
-        w, V = np.linalg.eigh(J.T @ J)
-        w = np.maximum(w, 0.)
         # The source penalty is ||c - origin||² + ||excess(c)||².
         # Its Hessian is bounded by 4I because Q has orthonormal columns.
         # Complete the square in this tangent upper bound. Its ball is
@@ -239,7 +541,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         slack = power - np.sum((c - origin)**2) - extra @ extra
         offset = (c - origin + adjoint(extra)) / 2
         radius = np.sqrt(max(0., slack/2 + offset @ offset))
-        rhs = V.T @ (J.T @ (J @ offset - r))
+        H, g = _normal_equations(basis, residual, jet, offset, r)
+        w, V = np.linalg.eigh(H)
+        w = np.maximum(w, 0.)
+        rhs = V.T @ g
+        del H, g  # Release the soft system before assembling the next one.
         if radius == 0 or not np.any(rhs):
             break
 
@@ -314,8 +620,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 values = np.append(values, peak["point"][axis])
                 return False
 
+        warm = None
+
         def project(trial, directions, weights):
-            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit)
+            return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit, warm=warm)
 
         for _ in range(modes.shape[0] + 1):
             # Project from the soft net each time. A new constraint can
@@ -328,8 +636,122 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
-            heights = _refine(heights, project, basis, residual, origin, Ts, transform,
-                              refine, multiplier, certify)
+            # Predict active points during the multiplier search only,
+            # after fixing the initial RMS ceiling.
+            warm = S._HeightActiveSet()
+            if refine_loss != "quadratic":
+                from .paneltrim import _regular_trim
+
+                def regular(candidate):
+                    # Spreading a local peak out can add a curvature turn
+                    # elsewhere. Check before committing a triangle bound.
+                    trial = net.copy()
+                    trial[:, :, axis] = candidate
+                    return _regular_trim(S.Surface(trial, 5, 5).face(), nested_comb=True)
+
+            if refine_loss == "quadratic":
+                heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                                  refine, multiplier, certify)
+            elif refine_loss == "repair":
+                repair_status = "skipped"
+                if not regular(heights):
+                    # A relative stripe loss can favour extra curvature
+                    # turns. First find a regular point inside the same
+                    # RMS ball and slabs, resetting the loss multiplier.
+                    curvature = _GraphLoss(None, quadrature)
+                    start = heights
+                    heights = _refine(start, project, basis, curvature, origin, Ts, transform,
+                                      1, None, certify, screen=regular)
+                    repair_status = "fallback" if heights is start else "accepted"
+                    if heights is not start and refine > 1:
+                        def variation(h):
+                            c = (Ts[0] @ h @ Ts[1].T).ravel()
+                            return np.sum(curvature(basis @ c)**2)
+
+                        ceiling = variation(start)
+
+                        def preserve(h):
+                            return variation(h) < ceiling and regular(h)
+
+                        heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                                          refine - 1, None, certify, screen=preserve)
+            else:
+                # Start with the fourth power. A direct jump to the sixth
+                # can concentrate the correction at a few extreme samples.
+                nodes, weights = _quadrature(poles, 6)
+                basis = _TensorBasis(poles, lengths, nodes, inv)
+                loss = _GraphLoss(highlights, weights, 4)
+
+                # Reset the multiplier when changing physical units.
+                staged = int(refine) - int(focus_steps) if refine_loss == "focus" else refine
+                first = staged if refine_loss == "quartic" else staged // 2
+                heights = _refine(heights, project, basis, loss, origin, Ts, transform,
+                                  first, None, certify, screen=regular)
+                if refine_loss in ("sextic", "rim", "focus"):
+                    nodes, weights = _quadrature(poles, 9, boundary=True)
+                    basis = _TensorBasis(poles, lengths, nodes, inv)
+                    sample = _sixth_sampler(basis, highlights)
+
+                    def measures(h):
+                        _, powered, square = sample((Ts[0] @ h @ Ts[1].T).ravel())
+                        return square, np.sum((powered * weights)**2)
+
+                    def at_edge(square):
+                        return square[weights == 0].max() == square.max()
+
+                    def attempt(h, square, integral, rule, count, *, hold_corners=False):
+                        nonlocal check
+
+                        def evaluate(c):
+                            # Only real trials share samples. Complex slope
+                            # steps still differentiate the complete loss.
+                            jet, powered, _ = sample(c)
+                            return jet, powered * _sixth_weights(jet, weights, rule)
+
+                        previous = check
+                        sixth = _GraphLoss(highlights, weights, 6, rule)
+                        candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
+                                            count, None, certify, screen=regular, hold_corners=hold_corners,
+                                            evaluate=evaluate)
+                        lower_peak = False
+                        if candidate is not h:
+                            trial, energy6 = measures(candidate)
+                            lower_peak = trial.max() < square.max()
+                            if lower_peak and energy6 < integral:
+                                return candidate, trial, energy6, False
+                        # A smaller integral can still hide a sharper local
+                        # peak. Restore the matching triangle bound on fallback.
+                        check = previous
+                        # Only a peak decrease rejected by the area test
+                        # calls for a smaller perimeter penalty.
+                        return h, square, integral, lower_peak
+
+                    square, integral = measures(heights)
+                    rim = None
+                    if refine_loss in ("rim", "focus") and at_edge(square):
+                        rim = _rim_rule(poles, 9)
+                    start = heights
+                    heights, square, integral, _ = attempt(start, square, integral, rim, staged - first)
+                    accepted = heights is not start
+                    if refine_loss == "focus":
+                        attempts = successes = 0
+                        if rim is not None and accepted:
+                            rows, tangent, w = rim
+                            retry = False
+                            while attempts < focus_steps and square.max() > 0 and at_edge(square):
+                                # Accumulate relative norms only from accepted
+                                # nets. On retry halve the squared edge weights
+                                # without concentrating them a second time.
+                                scale = np.sqrt(.5) if retry else np.sqrt(square[rows, 0] / square.max())
+                                w = w * scale
+                                start = heights
+                                attempts += 1
+                                heights, square, integral, retry = attempt(
+                                    start, square, integral, (rows, tangent, w), 1, hold_corners=True)
+                                if heights is not start:
+                                    successes += 1
+                                elif not retry:
+                                    break
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -342,10 +764,20 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             surface.fit.update(trianglePeak=check, triangleWitnessUV=witnesses)
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
+    if refine_loss != "quadratic":
+        surface.fit["refineLoss"] = refine_loss
+    if refine_loss == "repair":
+        surface.fit["repairStatus"] = repair_status
+    if refine_loss == "focus":
+        status = "accepted" if successes else "fallback" if attempts else "skipped"
+        surface.fit.update(focusStatus=status, focusAttempts=attempts, focusAccepted=successes)
+    if refine_loss in ("rim", "focus"):
+        surface.fit["rimStatus"] = "interior" if rim is None else ("accepted" if accepted else "fallback")
     return surface
 
 
-def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify):
+def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
+            screen=None, hold_corners=False, evaluate=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -359,6 +791,11 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
 
     def coordinates(net):
         return (Ts[0] @ net @ Ts[1].T).ravel()
+
+    if evaluate is None:
+        def evaluate(c):
+            jet = basis @ c
+            return jet, residual(jet)
 
     def solve(multiplier):
         # Bracket from the soft solve's multiplier, then use the
@@ -375,8 +812,10 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         def excess(alpha):
             nonlocal best, hi
             damped = w + alpha
-            free = origin + V @ (rhs / damped)
+            free = centre + V @ (rhs / damped)
             trial = (transform @ free).reshape(heights.shape)
+            if hold_corners:
+                trial[fixed] = heights[fixed]
             candidate = project(trial, modes, alpha / damped)
             if candidate is None:
                 return np.nan
@@ -413,14 +852,36 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     budget = np.linalg.norm(c - origin)
     if budget <= np.finfo(float).eps * np.linalg.norm(origin):
         return heights
-    jet = basis @ c
-    r = residual(jet).ravel()
+    centre = origin
+    if hold_corners:
+        # At a clamped corner derivatives through order three use only
+        # poles i+j <= 3 counted from that corner. Restrict motion to
+        # the null space of those rows of the QR-to-pole transform.
+        i, j = np.indices(heights.shape)
+        fixed = np.minimum(i, heights.shape[0]-1-i) + np.minimum(j, heights.shape[1]-1-j) <= 3
+        if fixed.all():
+            return heights
+        Q = np.linalg.qr(transform[fixed.ravel()].T, mode="complete")[0]
+        space = Q[:, fixed.sum():]
+        # Closest point to the RMS centre on the allowed affine plane.
+        # Test feasibility against the original ball throughout.
+        centre = c + space @ (space.T @ (origin - c))
+
+    jet, values = evaluate(c)
+    r = values.ravel()
     for _ in range(count):
-        J = _linearise(residual, jet, basis)
-        w, V = np.linalg.eigh(J.T @ J)
+        H, g = _normal_equations(basis, residual, jet, c - centre, r)
+        if hold_corners:
+            w, V = np.linalg.eigh(space.T @ H @ space)
+            V = space @ V
+        else:
+            w, V = np.linalg.eigh(H)
         w = np.maximum(w, 0.)
         modes = transform @ V
-        rhs = V.T @ (J.T @ (J @ (c - origin) - r))
+        if hold_corners:
+            # Enforce exact zeros even after the basis changes.
+            modes[fixed.ravel()] = 0.
+        rhs = V.T @ g
         if not np.any(rhs):
             break
 
@@ -436,9 +897,8 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 trial = coordinates(best)
                 if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
                     return heights
-                next_jet = basis @ trial
-                values = residual(next_jet)
-                if np.sum(values**2) < r @ r:
+                next_jet, values = evaluate(trial)
+                if np.sum(values**2) < r @ r and (screen is None or screen(best)):
                     break
                 best = (heights + best)/2
             else:

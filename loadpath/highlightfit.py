@@ -12,9 +12,40 @@ integration against a piecewise degree-twenty polynomial, and the
 whole-triangle peak term on a crest between samples. Reusing trial
 results on a fixed projection is checked against the six Carrera nets.
 The optional light refinement is checked on an oblique stripe maximum
-and on the six trimmed Carrera faces after STEP readback.
+and on the six trimmed Carrera faces after STEP readback. Screening
+steps by distance first is checked on a crest between vertices.
+The all-angle peak search is checked against analytic oblique maxima
+and direct light sweeps on the reopened Carrera panels.
+The optional peak correction trains on triangle centroids. It is checked
+at separate interior points on the six trimmed faces after STEP readback.
+The blocked Jacobians and separate peak reductions are checked against
+the same six control nets, their solver histories and STEP measurements.
+Optional span refinement keeps the original projection and trim. Its
+distance and reflection checks are compared on those reopened panels.
+Reusing quadratic products and releasing the coarse working arrays are
+checked against both distance losses on all six nets and STEP exports.
+Further corrections on that net treat each trim loop separately. Their
+peaks are checked on denser edge samples after reopening the STEP files.
+Matching each fitting light separately is checked against moving peaks
+and one-degree light sweeps on those same six faces.
+The shared quadrant search is checked against explicit reflected control
+nets and the peak values, witnesses and fits on both Carrera losses.
+Reusing peak locations after knot insertion is checked on a quintic
+crown and the six reopened Carrera panels with both distance losses.
+The optional one-degree trim sweep is checked against peaks moving
+between lights and finer angular scans on the reopened Carrera faces.
+The fused sweep is checked against full fields, tied and singular
+directions, and both swept Carrera fits and their STEP measurements.
+The one-third-degree sweep is checked at a crossing of two peak sites,
+and between its lights on the six reopened Carrera faces.
+Vectorizing across lights and reusing repeated trial scans are checked
+against the full field, both Carrera losses and the reopened STEP faces.
+Common light coordinates for comparing peak envelopes are checked on
+analytic switches of the winning site and on reopened Carrera trims.
 """
 import numpy as np
+from numba import config, njit
+from numba.extending import register_jitable
 
 from . import classa, fairfit, surfacing as S
 
@@ -23,6 +54,18 @@ _ANGLES = np.arange(4)*np.pi/4
 # Trisect each light interval. This keeps the original directions at
 # every third index and leaves their midpoints for independent checks.
 _REFINED_ANGLES = (_ANGLES[:, None] + np.arange(3)*np.pi/12).ravel()
+# Start each interval at the exact fitting angle. This leaves the
+# half-degree inspection lights between samples.
+_SWEEP = (_REFINED_ANGLES[:, None] + np.deg2rad(np.arange(15))).ravel()
+# Retain every whole degree exactly. As in the first refinement, keep
+# midpoints free for inspection, including the interval across 180°.
+_THIRDS = (_SWEEP[:, None] + np.deg2rad(np.arange(3)/3)).ravel()
+
+
+def _trim_angles(sweep_lights):
+    if sweep_lights == "thirds":
+        return _THIRDS
+    return _SWEEP if sweep_lights else _REFINED_ANGLES
 
 
 def zebra_field(jets, size, angles=_ANGLES):
@@ -35,19 +78,36 @@ def zebra_field(jets, size, angles=_ANGLES):
     """
     jets = np.asarray(jets)
     angles = np.atleast_1d(angles)
+    _check_field(jets, size, angles)
+    terms = _stripe_terms(jets.T[:, :, None], np.cos(angles), np.sin(angles),
+                          (classa.STRIPE_PITCH/size)**2, not jets[:, :2].any())
+    d = terms[-1]
+    return np.stack(terms[:-1], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+
+
+def _check_field(jets, size, angles):
     if jets.ndim != 2 or jets.shape[1] != 9 or not np.isfinite(jets).all():
         raise ValueError("expected a finite (points, 9) array of height derivatives")
     if not np.isfinite(size) or size <= 0:
         raise ValueError("expected a positive finite panel size")
     if angles.ndim != 1 or not len(angles) or not np.isfinite(angles).all():
         raise ValueError("expected finite strip orientations")
-    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T[:, :, None]
-    c, s = np.cos(angles), np.sin(angles)
+
+
+@register_jitable
+def _phase_cutoff(p, q):
+    return (np.finfo(np.float64).eps * np.abs(1 + p*p + q*q))**2
+
+
+@register_jitable(inline="always")
+def _stripe_terms(derivatives, c, s, pitch2, normal, check_phase=True):
+    """The same mirror law for a vectorized field or a single site and light."""
+    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = derivatives
     ax, ay = -2*(xx*c + xy*s), -2*(xy*c + yy*s)
     # In fairfit's tangent frames both slopes vanish identically. At
     # normal incidence the phase through second order is just a.
-    if not (p.any() or q.any()):
-        return _stripe_rates(size, ax, ay, -2*(xxx*c + xxy*s), -2*(xxy*c + xyy*s), -2*(xyy*c + yyy*s))
+    if normal:
+        return _stripe_rates(pitch2, ax, ay, -2*(xxx*c + xxy*s), -2*(xxy*c + xyy*s), -2*(xyy*c + yyy*s))
     # A reflected ray is (-2p, -2q, 1-p²-q²) up to scale. The light's
     # angular phase is atan2(a, b), its projected gradient g = N/L.
     a, b = -2*(p*c + q*s), 1 - p*p - q*q
@@ -55,7 +115,7 @@ def zebra_field(jets, size, angles=_ANGLES):
     L = a*a + b*b
     # When the ray points along the strip, both coordinates of atan2
     # vanish and there is no phase to differentiate.
-    if (np.abs(L) <= (np.finfo(float).eps * np.abs(1 + p*p + q*q))**2).any():
+    if check_phase and np.any(np.abs(L) <= _phase_cutoff(p, q)):
         raise ValueError("singular reflection phase: ray parallel to strip")
     gx, gy = (b*ax - a*bx)/L, (b*ay - a*by)/L
     # Differentiate g. The mixed entry uses d(gx)/dy.
@@ -67,15 +127,220 @@ def zebra_field(jets, size, angles=_ANGLES):
     hxx = (second(xxx, xxy, xx*xx + xy*xy) - gx*lx)/L
     hxy = (second(xxy, xyy, xx*xy + xy*yy) + by*ax - ay*bx - gx*ly)/L
     hyy = (second(xyy, yyy, xy*xy + yy*yy) - gy*ly)/L
-    return _stripe_rates(size, gx, gy, hxx, hxy, hyy)
+    return _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy)
 
 
-def _stripe_rates(size, gx, gy, hxx, hxy, hyy):
+@register_jitable
+def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     # The stripe tangent is perpendicular to g. Its angle changes at
     # det(g, dg)/|g|² and its spacing is pitch/|g|.
-    d = gx*gx + gy*gy + (classa.STRIPE_PITCH/size)**2
-    return np.stack([gx*hxy - gy*hxx, gx*hyy - gy*hxy,
-                     -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+    d = gx*gx + gy*gy + pitch2
+    return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
+
+
+def _zebra_controls(jets, size, *, common_frame=False):
+    """Homogeneous Bezier controls on one quadrant for both stripe rates.
+
+    Let (u,v) be an unnormalized light, S = u²+v², D = a²+b²S and
+    N = b∇a - a∇b, with a linear in the light. The phase gradient is
+    √S N/D. Its direction and log-spacing rates share the positive
+    degree-six denominator D (S |N|² + (pitch/size)² D²). Return squared
+    norms in each site's slope frame for maxima. For peak differences
+    keep the vectors in one common frame until after subdivision.
+    """
+    from math import comb
+
+    # Rows store coefficients in increasing powers of v, one column
+    # per probe. Set u=1-t and v=t after multiplying the polynomials.
+    def mul(a, b):
+        result = np.zeros((len(a)+len(b)-1, len(jets)))
+        for i, row in enumerate(a):
+            result[i:i+len(b)] += row*b
+        return result
+
+    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T
+    b = 1-p*p-q*q
+    if (abs(b) <= np.finfo(float).eps*(1+p*p+q*q)).any():
+        raise ValueError("singular reflection phase for a light perpendicular to the slope")
+    if common_frame:
+        # Comparing two maxima at the same light requires the same
+        # angular parameter at every site. D can now have a mixed term.
+        c, s = 1., 0.
+        a = -2*np.array([p, q])
+    else:
+        # Put u along the slope so D has no mixed term. This avoids
+        # cancellation near unit slope. Hold this frame fixed in x and y.
+        length = np.hypot(p, q)
+        c = np.divide(p, length, out=np.ones_like(p), where=length != 0)
+        s = np.divide(q, length, out=np.zeros_like(p), where=length != 0)
+        a = -2*np.array([length, np.zeros_like(p)])
+
+    def project(x, y):
+        return np.array([c*x+s*y, c*y-s*x])
+
+    S = np.array([[1.], [0.], [1.]])
+    ax, ay = -2*project(xx, xy), -2*project(xy, yy)
+    bx, by = -2*(p*xx+q*xy), -2*(p*xy+q*yy)
+    nx, ny = b*ax-a*bx, b*ay-a*by
+    D = mul(a, a) + S*b**2
+    norm2 = mul(nx, nx) + mul(ny, ny)
+    W = mul(S, norm2) + (classa.STRIPE_PITCH/size)**2*mul(D, D)
+
+    def second(x, y, product):
+        return 2*(a*(p*x+q*y+product) - b*project(x, y))
+
+    nxx = second(xxx, xxy, xx*xx+xy*xy)
+    mixed = second(xxy, xyy, xx*xy+xy*yy)
+    nyy = second(xyy, yyy, xy*xy+yy*yy)
+    skew = by*ax-bx*ay
+
+    def rates(dx, dy, da, db):
+        # Direction uses det(N, dN). The derivative of D cancels
+        # there, but remains in the log spacing.
+        det = mul(nx, dy) - mul(ny, dx)
+        dot = mul(nx, dx) + mul(ny, dy)
+        dD = 2*(mul(a, da) + S*(b*db))
+        return mul(S, mul(D, det)), mul(S, mul(norm2, dD) - mul(D, dot))
+
+    dx, sx = rates(nxx, mixed-skew, ax, bx)
+    dy, sy = rates(mixed+skew, nyy, ay, by)
+    den = mul(D, W)
+    if common_frame:
+        vectors = np.stack((dx.T, dy.T, sx.T, sy.T, den.T, abs(den.T)), axis=2)
+        vectors /= np.array([comb(6, i) for i in range(7)])[None, :, None]
+        return vectors
+    # Bound the squared norms directly. A constant rate can have a
+    # rotating vector, whose component hull would need many splits.
+    # Keep each probe's controls together for the hull scan and splits.
+    net = np.empty((len(jets), 13, 3))
+    net[:, :, 0] = (mul(dx, dx) + mul(dy, dy)).T
+    net[:, :, 1] = (mul(sx, sx) + mul(sy, sy)).T
+    net[:, :, 2] = mul(den, den).T
+    net /= np.array([comb(12, i) for i in range(13)])[None, :, None]
+    return net
+
+
+@njit(cache=True)
+def _zebra_arcs(net, both, best, upper, factor):
+    """Update squared peak bounds and return winning ends and arcs to split.
+
+    At the root only, cover both quadrants with one set of controls.
+    Reflection negates each odd coefficient in all three polynomials.
+    The two quotients and both endpoints are therefore unchanged, but
+    the sign test for positive rational weights differs by quadrant.
+    """
+    n = len(net)
+    ends = np.full(2, -1, dtype=np.intp)
+    for i in range(n):
+        for j in (0, 12):
+            w = net[i, j, 2]
+            if w <= 0:
+                raise ValueError("unresolved stripe denominator")
+            for k in range(2):
+                value = net[i, j, k] / w
+                if value > best[k]:  # Keep the first endpoint on ties.
+                    best[k] = value
+                    ends[k] = 2*i + j//12
+
+    # Reduce against the best endpoints of the entire batch.
+    limit = best*factor
+    keep = np.empty(2*n if both else n, dtype=np.bool_)
+    for i in range(n):
+        direct, reflected = True, both
+        direction = spacing = -np.inf
+        for j in range(13):
+            x, y, w = net[i, j]
+            if not (np.isfinite(x) and np.isfinite(y) and np.isfinite(w)):
+                raise ValueError("unresolved stripe denominator")
+            direct = direct and w > 0
+            reflected = reflected and (w < 0 if j % 2 else w > 0)
+            if direct or reflected:
+                direction = max(direction, x/w)
+                spacing = max(spacing, y/w)
+        # Only a positive-weight hull can retire an arc. A nonpositive
+        # interior weight always forces subdivision, even on a flat field.
+        small = direction <= limit[0] and spacing <= limit[1]
+        keep[i] = not (direct and small)
+        if both:
+            keep[i+n] = not (reflected and small)
+        if small and (direct or reflected):
+            upper[0] = max(upper[0], direction)
+            upper[1] = max(upper[1], spacing)
+    return ends, np.flatnonzero(keep)
+
+
+def zebra_peaks(jets, size, rtol):
+    """Bound the maximum of each zebra_field rate over all light angles.
+
+    The view and supplied spatial probes are fixed. Each result gives
+    an attained lower rate at a probe index and angle in radians modulo
+    π, and an upper rate within relative tolerance rtol. Units are rad/mm
+    for direction and 1/mm for log spacing, as in zebra_field. Raise
+    ValueError for a singular phase or if the requested relative accuracy
+    cannot be reproduced in the original frame (e.g. cancellation near
+    zero). These are floating-point bounds on rates, not angle errors.
+    """
+    jets = np.asarray(jets)
+    if (jets.ndim != 2 or jets.shape[1] != 9 or not len(jets)
+            or not np.isrealobj(jets) or not np.isfinite(jets).all()):
+        raise ValueError("expected a nonempty finite real (points, 9) array of height derivatives")
+    if not np.isfinite(size) or size <= 0:
+        raise ValueError("expected a positive finite panel size")
+    if not np.isfinite(rtol) or not 0 < rtol < 1:
+        raise ValueError("expected 0 < rtol < 1")
+    jets = jets.astype(float, copy=False)
+    net = _zebra_controls(jets, size)
+    ids = np.tile(np.arange(len(jets)), 2)
+    sign = np.repeat([1, -1], len(jets))
+    start = np.zeros(len(ids))
+    halves = classa._halves(12)
+    # Applying rtol to the squares leaves room for the original-frame
+    # check. Form the factor in the caller's precision, then pass it in
+    # the same float64 format as the controls, including for float16.
+    factor = float(1 + rtol)
+    best, upper = np.full(2, -1.), np.zeros(2)
+    witness = [None, None]
+    pending = [(net, ids, sign, start, 0)]
+    while pending:
+        net, ids, sign, start, depth = pending.pop()
+        ends, active = _zebra_arcs(net, depth == 0, best, upper, factor)
+        for k, i in enumerate(ends):
+            if i >= 0:
+                j, end = divmod(i, 2)
+                t = start[j] + end*2.**-depth
+                p, q = jets[ids[j], :2]
+                angle = (np.arctan2(q, p) + np.arctan2(sign[j]*t, 1-t)) % np.pi
+                witness[k] = int(ids[j]), float(angle) if angle < np.pi else 0.
+        if not len(active):
+            continue
+        if depth >= np.finfo(float).nmant:
+            raise ValueError("could not resolve stripe peaks at this tolerance")
+        # Limit breadth for large sets of equally competitive probes.
+        for i in range(0, len(active), len(jets)):
+            rows = active[i:i+len(jets)]
+            if depth == 0:
+                # Active rows are sorted, with reflected arcs last.
+                parents = net[ids[rows]]
+                parents[rows.searchsorted(len(jets)):, 1::2] *= -1.
+            else:
+                parents = net[rows]
+            children = (halves @ parents).reshape(-1, 13, 3)
+            del parents
+            offsets = np.repeat(start[rows], 2)
+            offsets[1::2] += 2.**(-depth-1)
+            pending.append((children, np.repeat(ids[rows], 2), np.repeat(sign[rows], 2), offsets, depth+1))
+
+    result = {}
+    for k, name in enumerate(("direction", "logSpacing")):
+        index, angle = witness[k]
+        value = zebra_field(jets[index:index+1], size, [angle])[0, 0, k]
+        lower = float(np.hypot(*value))
+        bound = float(np.sqrt(upper[k]))
+        if (not np.isfinite(lower) or not bound <= lower*(1+rtol)
+                or not abs(np.sqrt(best[k])-lower) <= lower*rtol):
+            raise ValueError("could not reproduce stripe peak in the original frame")
+        result[name] = dict(lower=lower, upper=max(lower, bound), index=index, angle=angle)
+    return result
 
 
 def _zebra_jacobian(jets, size, angles=_ANGLES):
@@ -140,10 +405,25 @@ def _axes(uv, poles, span):
             for n, t, length in zip(poles, uv.T, span)]
 
 
+def _tensor_jets(U, V):
+    # Keep the dense reference fit's summation order without retaining
+    # nine separate tensor products alongside the stacked matrix.
+    n = len(U[0])
+    W = np.empty((n, len(fairfit._DERIVS), U[0].shape[1], V[0].shape[1]))
+    for k, (i, j) in enumerate(fairfit._DERIVS):
+        np.multiply(U[i][:, :, None], V[j][:, None, :], out=W[:, k])
+    return W.reshape(n, len(fairfit._DERIVS), -1)
+
+
 def _jets(uv, poles, span):
-    U, V = _axes(uv, poles, span)
-    return np.stack([(U[i][:, :, None] * V[j][:, None, :]).reshape(len(uv), -1)
-                     for i, j in fairfit._DERIVS], axis=1)
+    return _tensor_jets(*_axes(uv, poles, span))
+
+
+def _cell_indices(uv, poles):
+    # Only interior knots separate the clamped spans. At 1 the
+    # last span stays active, as in the basis evaluator.
+    return tuple(np.searchsorted(S._flat_knots(n, 5, False)[6:-6], t, side="right")
+                 for n, t in zip(poles, uv.T))
 
 
 class _JetBasis:
@@ -154,10 +434,7 @@ class _JetBasis:
 
     def __init__(self, uv, poles, span):
         U, V = _axes(uv, poles, span)
-        # Only interior knots separate the clamped spans. At 1 the
-        # last span stays active, as in the basis evaluator.
-        i, j = (np.searchsorted(S._flat_knots(n, 5, False)[6:-6], t, side="right")
-                for n, t in zip(poles, uv.T))
+        i, j = _cell_indices(uv, poles)
         self.count = len(uv)
         self.n = poles[0] * poles[1]
         self.cells = []
@@ -166,10 +443,9 @@ class _JetBasis:
         for ids in np.split(order, np.flatnonzero(np.diff(keys[order])) + 1):
             a, b = i[ids[0]], j[ids[0]]
             cols = ((a + np.arange(6))[:, None]*poles[1] + b + np.arange(6)).ravel()
-            left = [row[ids, a:a+6, None] for row in U]
-            right = [row[ids, None, b:b+6] for row in V]
-            W = np.stack([left[k]*right[l] for k, l in fairfit._DERIVS], axis=1)
-            self.cells.append((ids, cols, W.reshape(len(ids), len(fairfit._DERIVS), len(cols))))
+            left = [row[ids, a:a+6] for row in U]
+            right = [row[ids, b:b+6] for row in V]
+            self.cells.append((ids, cols, _tensor_jets(left, right)))
 
     def __matmul__(self, h):
         jets = np.empty((self.count, len(fairfit._DERIVS)), dtype=np.result_type(h, float))
@@ -182,7 +458,10 @@ class _JetBasis:
         H = np.zeros((self.n, self.n))
         g = np.zeros(self.n)
         for ids, cols, W in self.cells:
-            local = (dr[ids] @ W).reshape(-1, len(cols))
+            # A single rate across multiple lights is a strided view.
+            # Gather the current cell before flattening light and axis.
+            slopes = dr[ids].reshape(len(ids), -1, dr.shape[-1])
+            local = (slopes @ W).reshape(-1, len(cols))
             H[np.ix_(cols, cols)] += local.T @ local
             g[cols] += local.T @ r[ids].ravel()
         return H, g
@@ -339,6 +618,22 @@ class _PeakObjective:
         self.contacts[tuple(sample[:3])] = self.mesh.row(sample)
         self._trial = None
 
+    def seed_contacts(self, points):
+        """Keep source (u, v, height) contacts, rebuilding rows in this basis."""
+        for point in points:
+            if point not in self.contacts:
+                self.contacts[point] = self.mesh.row(point)
+
+    def seed_vertices(self, h, R):
+        # Seed the worst vertex of each occupied span pair, then
+        # separate against the complete triangles as usual.
+        used = np.unique(self.mesh.triangles)
+        i, j = _cell_indices(self.mesh.uv[used], self.mesh.shape)
+        keys = i*self.mesh.shape[1] + j
+        order = np.lexsort((-abs(R @ h - self.mesh.z)[used], keys))
+        first = order[np.r_[True, np.diff(keys[order]) != 0]]
+        self.seed_contacts((*self.mesh.uv[k], self.mesh.z[k]) for k in used[first])
+
     def constraints(self, h, Q):
         B = np.array(list(self.contacts.values()))
         d = (B @ h - np.array(list(self.contacts))[:, 2])/self.limit
@@ -369,16 +664,239 @@ def _peak_inequalities(A, upper, lower=None):
     first, as in LinearConstraint, and build the constant Jacobian once
     for all iterates and subsequent exchanges in this local solve.
     """
+    # SLSQP copies these rows into a column-major matrix each iteration.
     if lower is None:
-        J = -A
+        J = np.negative(A, order="F")
         return dict(type="ineq", fun=lambda x: upper - A @ x, jac=lambda x: J)
 
     def margins(x):
         y = A @ x
         return np.concatenate((y - lower, upper - y))
 
-    J = np.vstack((A, -A))
+    J = np.asfortranarray(np.vstack((A, -A)))
     return dict(type="ineq", fun=margins, jac=lambda x: J)
+
+
+def _quadratic_callbacks(H, g, slack=None):
+    """Value and gradient of xᵀ H x + 2 gᵀ x, or slack minus these costs.
+
+    SLSQP requests values at trial points and gradients at accepted
+    iterates. Share just the most recent product for this fixed model.
+    The solver's float64 vector can change in place between callbacks.
+    """
+    linear = 2*g
+    previous = saved = None
+
+    def product(x):
+        nonlocal previous, saved
+        key = x.tobytes()
+        if previous != key:
+            saved = H @ x
+            previous = key
+        return saved
+
+    def value(x):
+        cost = (product(x) + linear) @ x
+        return cost if slack is None else slack - cost
+
+    def gradient(x):
+        return (2 if slack is None else -2)*(product(x) + g)
+
+    return value, gradient
+
+
+@njit(cache=True, error_model="numpy")
+def _scan_lights(jets, c, s, pitch2, normal):
+    """Reduce the two squared rates without materializing the light field."""
+    # Keep each rate contiguous across lights for the vectorized loop.
+    maxima = np.full((2, len(c)), -np.inf)
+    sites = np.zeros((2, len(c)), dtype=np.intp)
+    for i in range(len(jets)):
+        row = jets[i]
+        # For real jets b² bounds L = a² + b² from below at every light.
+        # Near unit slope check the actual lights before entering the
+        # exception-free loop, even if this site never wins a maximum.
+        p, q = row[0], row[1]
+        b = 1 - p*p - q*q
+        if b*b <= _phase_cutoff(p, q):
+            for j in range(len(c)):
+                _stripe_terms(row, c[j], s[j], pitch2, normal)
+        for j in range(len(c)):
+            x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal, False)
+            # Normalize before squaring, in the same order as zebra_field.
+            x, y, u, v = x/d, y/d, u/d, v/d
+            direction = x*x + y*y
+            spacing = u*u + v*v
+            # Preserve the first winner on a tie. A nonfinite value
+            # must never disappear behind a finite maximum.
+            if direction > maxima[0, j] or np.isnan(direction):
+                maxima[0, j] = direction
+                sites[0, j] = i
+            if spacing > maxima[1, j] or np.isnan(spacing):
+                maxima[1, j] = spacing
+                sites[1, j] = i
+    return maxima.T, sites.T
+
+
+def _light_maxima(jets, size, angles):
+    """Squared rates and first maximizing site per light and rate.
+
+    Real double sweeps need only the running maxima. Keep the blocked
+    NumPy reduction for other precisions and when JIT is disabled.
+    """
+    jets, angles = np.asarray(jets), np.asarray(angles)
+    if (not config.DISABLE_JIT and jets.dtype == angles.dtype == np.float64
+            and np.asarray(size).dtype == np.float64):
+        _check_field(jets, size, angles)
+        # Use NumPy's original light vectors and pitch. One ulp can
+        # change the active site or the outcome of a tight comparison.
+        pitch2 = (classa.STRIPE_PITCH/size)**2
+        maxima, sites = _scan_lights(np.ascontiguousarray(jets), np.cos(angles), np.sin(angles),
+                                     pitch2, not jets[:, :2].any())
+        if np.isfinite(maxima).all():
+            return maxima, sites
+    maxima = np.full((len(angles), 2), -np.inf)
+    sites = np.zeros_like(maxima, dtype=np.intp)
+    block = max(1, S._BASIS_CACHE_MAX_ENTRY // (4*len(angles)*max(8, jets.itemsize)))
+    for start in range(0, len(jets), block):
+        field = zebra_field(jets[start:start+block], size, angles)
+        squared = (field*field).sum(axis=-1)
+        local = squared.max(axis=0)
+        sites = np.where(local > maxima, start + squared.argmax(axis=0), sites)
+        np.maximum(maxima, local, out=maxima)
+    return maxima, sites
+
+
+def _light_slopes(jets, uv, poles, span, size, angles, kind, weights):
+    # Each active site needs only its own light, even on a dense sweep.
+    dr = _zebra_jacobian(jets, size, angles[:, None])
+    J = dr.reshape(len(jets), 2, 2, 9)[np.arange(len(jets)), kind]
+    return np.einsum("ij,ijk,ikl->il", weights, J, _jets(uv, poles, span))
+
+
+class _ZebraObjective:
+    """Linearize both worst rates at their own sample and light.
+
+    A local model can move the peak to another light or triangle. Only
+    a fresh all-angle search can accept the trial. Use the same relative
+    resolution as the roundoff margin in the quadratic constraints.
+    """
+
+    def __init__(self, jets, uv, poles, span, *, match_lights=False, sweep_lights=False):
+        self.size = np.linalg.norm(span)
+        self.rtol = np.sqrt(np.finfo(float).eps)
+        self.reference = self._peaks(jets)
+        self.forms = []
+        self.light_limits = None
+        if not self.reference or not all(p["lower"] for p in self.reference.values()):
+            return
+        if match_lights:
+            field = zebra_field(jets, self.size, _REFINED_ANGLES)
+            squared = (field*field).sum(axis=-1)
+            self.light_limits = squared.max(axis=0)
+            if not np.isfinite(self.light_limits).all() or self.light_limits.min() <= 0:
+                return
+            # At each light's active site, d||r||/||r|| = r·dr / ||r||².
+            # The maximizer can differ for every light and either rate.
+            sites = squared.argmax(axis=0).ravel()
+            light, kind = np.indices(self.light_limits.shape).reshape(2, -1)
+            w = field[sites, light, kind] / self.light_limits.reshape(-1, 1)
+            W = _jets(uv[sites], poles, span)
+            dr = _zebra_jacobian(jets[sites], self.size, _REFINED_ANGLES)
+            J = dr.reshape(len(sites), -1, 2, 2, 9)[np.arange(len(sites)), light, kind]
+            self.light_slopes = np.einsum("ij,ijk,ikl->il", w, J, W)
+            if not np.isfinite(self.light_slopes).all():
+                return
+            self.angles = _trim_angles(sweep_lights)
+            if sweep_lights:
+                # Seed the same twelve directions. The intervening lights
+                # only add solver rows when a trial increases a maximum.
+                self.skip_active = sweep_lights == "thirds"
+                self.light_limits, self.sites = _light_maxima(jets, self.size, self.angles)
+                if not np.isfinite(self.light_limits).all() or self.light_limits.min() <= 0:
+                    return
+                self.stride = len(self.angles) // len(_REFINED_ANGLES)
+                self.base = jets, uv, poles, span
+                self.active = set(zip(sites, light*self.stride, kind))
+                self._last_scan = None
+        for k, key in enumerate(("direction", "logSpacing")):
+            peak = self.reference[key]
+            i, angle, rate = peak["index"], peak["angle"], peak["lower"]
+            # Only these two samples need full quadratic forms.
+            W = _jets(uv[[i]], poles, span)[0]
+            r = zebra_field(jets[[i]], self.size, [angle])[0, 0, k] / rate
+            dr = _zebra_jacobian(jets[[i]], self.size, [angle]).reshape(2, 2, 9)[k]
+            J = dr @ W / rate
+            self.forms.append((J.T @ J, J.T @ r, r @ r))
+
+    def separate_lights(self, trial, Q):
+        """Add both sites at the worst relative rise in each light interval."""
+        # A new constraint can leave the proposed step unchanged. Only
+        # the field is reusable. The active sites change on each exchange.
+        key = trial.shape, trial.dtype, trial.tobytes()
+        if self._last_scan is None or key != self._last_scan[0]:
+            try:
+                scan = _light_maxima(trial, self.size, self.angles)
+            except ValueError:
+                # A singular full step may still admit a shorter valid step.
+                return None
+            self._last_scan = key, scan
+        peaks, sites = self._last_scan[1]
+        ratio = peaks / self.light_limits
+        if self.skip_active:
+            # A full step can still violate an active linearization.
+            # Don't let it hide another rising light in the same interval.
+            # If the trial winner moved, its new row is still needed.
+            for point, light, kind in self.active:
+                if (self.sites[light, kind] == point and
+                        (sites[light, kind], light, kind) in self.active):
+                    ratio[light, kind] = 0.
+        ratio = ratio.reshape(-1, self.stride, 2)
+        interval, kind = np.where(ratio.max(axis=1) > 1)
+        light = interval*self.stride + ratio.argmax(axis=1)[interval, kind]
+        contacts = []
+        for source in (self.sites, sites):
+            for point in zip(source[light, kind], light, kind):
+                if point not in self.active:
+                    self.active.add(point)
+                    contacts.append(point)
+        if not contacts:
+            return None
+        index, light, kind = map(np.asarray, zip(*contacts))
+        jets, uv, poles, span = self.base
+        field = zebra_field(jets[index], self.size, self.angles)
+        r = field[np.arange(len(index)), light, kind]
+        # A newly dominant site's original norm can be strictly below
+        # the loop limit L. Linearize ||r||/L there, preserving the slack.
+        # At zero the norm has no unique slope. Backtracking still checks it.
+        norm = np.linalg.norm(r, axis=1)
+        limit = np.sqrt(self.light_limits[light, kind])
+        den = (norm*limit)[:, None]
+        w = np.divide(r, den, out=np.zeros_like(r), where=den > 0)
+        rows = _light_slopes(jets[index], uv[index], poles, span, self.size, self.angles[light], kind, w) @ Q
+        if not np.isfinite(rows).all():
+            return None
+        rows[:, -1] = -1.
+        return _peak_inequalities(rows, -norm/limit)
+
+    def _peaks(self, jets):
+        try:
+            return zebra_peaks(jets, self.size, self.rtol)
+        except ValueError:
+            # The optional pass cannot establish improvement for a
+            # singular light or a rate lost to numerical cancellation.
+            return None
+
+    def accepts(self, jets):
+        peaks = self._peaks(jets)
+        if not (peaks and self.forms) or not all(
+                peaks[k]["upper"] < p["lower"] for k, p in self.reference.items()):
+            return False
+        if self.light_limits is None:
+            return True
+        # Check every site again, including peaks absent from the model.
+        peaks, _ = _light_maxima(jets, self.size, self.angles)
+        return bool((peaks <= self.light_limits).all())
 
 
 class _Guard:
@@ -387,9 +905,14 @@ class _Guard:
     and trim weights to avoid foreshortening in the projection plane.
     """
 
-    def __init__(self, h, R, z, P, uv, tri, poles, triangle_precision=None):
+    def __init__(self, h, R, z, P, uv, tri, poles, triangle_precision=None, *, parent_poles=None):
         self.samples = []
         self.original_ratio = None
+        self.refining = parent_poles is not None
+        self.rim_groups = None
+        self.match_lights = False
+        self.sweep_lights = False
+        self.zebra = None
         self.peak = None
         if triangle_precision is not None:
             self.peak = _PeakObjective(h, z, uv, tri, poles, triangle_precision)
@@ -412,11 +935,56 @@ class _Guard:
         E = S._rowbasis(*poles, 5, *((uv[i] + uv[j])/2).T).toarray()
         lengths = np.linalg.norm(P[i] - P[j], axis=1)
         add(E, (z[i] + z[j])/2, lengths)
+        if self.refining:
+            self.peak.seed_vertices(h, R)
+            rim = np.unique(pairs[counts == 1])
+            # Midpoint knots move the Gauss stations. The new rule still
+            # integrates the squared error exactly, but its maximum need
+            # not protect the maximum at the original stations.
+            edge, t, _ = _edge_rule(uv[i], uv[j], parent_poles)
+            a, b = i[edge], j[edge]
+            q = uv[a] + t[:, None]*(uv[b] - uv[a])
+            B = S._rowbasis(*poles, 5, *q.T)
+            y = z[a] + t*(z[b] - z[a])
+            self.parent_trim = B, y, abs(B @ h - y).max()
         edge, t, w = _edge_rule(uv[i], uv[j], poles)
         i, j = i[edge], j[edge]
         q = uv[i] + t[:, None]*(uv[j] - uv[i])
         G = S._rowbasis(*poles, 5, *q.T).toarray()
         add(G, z[i] + t*(z[j] - z[i]), lengths[edge]*w)
+        if self.refining:
+            # A corner can have much steeper reflection changes than
+            # the nearest centroid. Include trim vertices and the Gauss
+            # stations of every new knot cell, including holes.
+            self.rim_uv = np.vstack((uv[rim], q))
+            self.rim_basis = None
+            # The first vertex of each sampled segment identifies its loop.
+            self.rim_sources = np.r_[rim, i]
+
+    def split_rim(self, uv, loops, *, match_lights=False, sweep_lights=False):
+        """Keep an improving outer edge from masking a worsening cutout."""
+        self.match_lights = match_lights
+        self.sweep_lights = sweep_lights
+        if len(loops) == 1:
+            self.rim_groups = [slice(None)]
+            return
+        # The trim walk returns the original projected vertices exactly.
+        owner = {tuple(q): k for k, loop in enumerate(loops) for q in loop}
+        groups = np.array([owner[tuple(q)] for q in uv[self.rim_sources]])
+        self.rim_groups = [np.flatnonzero(groups == k) for k in range(len(loops))]
+
+    def guard_rim(self, h, poles, span):
+        if self.rim_basis is None:
+            self.rim_basis = _JetBasis(self.rim_uv, poles, span)
+        jets = self.rim_basis @ h
+        self.rims = [(rows, _ZebraObjective(jets[rows], self.rim_uv[rows], poles, span,
+                                          match_lights=self.match_lights, sweep_lights=self.sweep_lights))
+                     for rows in self.rim_groups or [slice(None)]]
+        return all(obj.forms for _, obj in self.rims)
+
+    def accepts_rim(self, h):
+        jets = self.rim_basis @ h
+        return all(obj.accepts(jets[rows]) for rows, obj in self.rims)
 
     def tighten(self, h, original_ratio):
         """Start light refinement at the achieved distance limits.
@@ -426,11 +994,18 @@ class _Guard:
         """
         self.original_ratio = original_ratio
         self.peak.reset(h)
+        if self.refining:
+            B, y, _ = self.parent_trim
+            self.parent_trim = B, y, abs(B @ h - y).max()
         for i, (B, y, w, _, _, gram) in enumerate(self.samples):
             d = B @ h - y
             self.samples[i] = B, y, w, w @ (d*d), abs(d).max(), gram
 
     def accepts(self, h, field):
+        if self.refining:
+            B, y, peak = self.parent_trim
+            if not abs(B @ h - y).max() <= peak:
+                return False
         if self.original_ratio is not None:
             original = field.reshape(len(field), -1, 2, 2)[:, ::3] * self.original_ratio[:, None]
             if not (np.sum(original**2, axis=(0, 1, 3)) <= 1).all():
@@ -442,7 +1017,7 @@ class _Guard:
         return True
 
     def step(self, h, W, dr, r):
-        """Minimise both stripe models plus the optional squared peak,
+        """Minimise the two stripe energies and optional peak terms,
         constraining the stripes individually and the quadratic data losses.
         Each loss divided by its reference is xᵀ H x + 2 gᵀ x + cost.
         """
@@ -453,16 +1028,21 @@ class _Guard:
         def stripes(slopes, values):
             for k in range(2):
                 # Keep each light's x and y components for one stripe term.
-                J = slopes[:, :, k].reshape(len(r), -1, dr.shape[-1])
-                H, g = W.normal_equations(J, values[:, :, k])
+                H, g = W.normal_equations(slopes[:, :, k], values[:, :, k])
                 forms.append((H, g, np.sum(values[:, :, k]**2)))
 
         slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])
         values = r.reshape(len(r), -1, 2, 2)
         stripes(slopes, values)
+        energies = len(forms)
+        if self.zebra is not None:
+            forms.extend(self.zebra.forms)
+            if self.refining:
+                for _, obj in self.rims:
+                    forms.extend(obj.forms)
+        terms = len(forms)
         if self.original_ratio is not None:
-            # The first two forms set the objective. Retain the original
-            # four-light limits separately as constraints in their own units.
+            # Retain the original four-light limits as constraints only.
             ratio = self.original_ratio
             stripes(slopes[:, ::3]*ratio[:, None, None], values[:, ::3]*ratio[:, None])
         for B, y, w, limit, _, gram in self.samples:
@@ -471,6 +1051,7 @@ class _Guard:
             d = B @ h - y
             forms.append((gram/limit, B.T @ (w*d)/limit, w @ (d*d)/limit))
         H, g, cost = map(np.asarray, zip(*forms))
+        forms.clear()  # The stacked arrays now own the model.
         # Use the joint quadratic metric for scaling. Drop unsupported
         # control directions at the numerical rank of the joint form.
         e, Q = np.linalg.eigh(H.sum(axis=0))
@@ -483,30 +1064,60 @@ class _Guard:
             # The last variable t bounds the absolute height error divided
             # by the reference peak. It has no effect on the control net.
             Q = np.column_stack((Q, np.zeros(len(h))))
-        H, g = Q.T @ H @ Q, g @ Q
-        A, b = H[:2].sum(axis=0), g[:2].sum(axis=0)
+        # Release the unprojected stack before the second multiplication.
+        H = Q.T @ H
+        H, g = H @ Q, g @ Q
+        A, b = H[:terms].sum(axis=0), g[:terms].sum(axis=0)
         initial = np.zeros(Q.shape[1])
         if self.peak is not None:
             A[-1, -1] = 1.
             initial[-1] = 1.
-
-        def objective(x):
-            a = A @ x
-            return (a + 2*b) @ x, 2*(a + b)
+        if self.zebra is not None:
+            # Scale the concentrated peak objective per height control.
+            # Leave constraints and the actual acceptance tests unscaled.
+            A /= h.size
+            b /= h.size
+            if self.refining:
+                # Spend the extra spans on the whole-triangle error.
+                # Keep its normalized squared peak at unit weight.
+                A[-1, -1] = 1.
 
         # Leave roundoff room inside each model constraint. Backtracking
         # still checks the original bounds against the actual trial.
         cap = 1 - np.sqrt(eps)
-        bounds = [dict(type="ineq", fun=lambda x: cap - cost - (H @ x + 2*g) @ x,
-                       jac=lambda x: -2*(H @ x + g))]
+        objective, gradient = _quadratic_callbacks(A, b)
+        if self.rim_groups is not None:
+            # Share the normalized distance bound t with every local
+            # stripe peak. Require its predicted squared ratio <= 2t-1,
+            # the tangent below t² at t=1. This keeps the constraints
+            # convex and asks for the same fractional gain on each loop.
+            # The line search still remeasures all angles at every site.
+            g[energies:terms, -1] -= 1
+            cost[energies:terms] += 2
+        margins, jacobian = _quadratic_callbacks(H, g, cap - cost)
+        bounds = [dict(type="ineq", fun=margins, jac=jacobian)]
         active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
         if self.peak is not None:
             bounds.append(self.peak.constraints(h, Q))
+            if self.zebra is not None:
+                # Reserve one interval for contact separation and another
+                # for the final upper bound against the attained distance.
+                target = 1 - 2*self.peak.mesh.gap/self.peak.limit
+                if target <= 0:
+                    return np.zeros_like(h)
+                # The initial vector is the unit vector along t.
+                bounds.append(_peak_inequalities(initial[None, :], target))
+                if self.match_lights:
+                    # Ask for the same fractional gain at each light as
+                    # at the all-angle peaks: 1 + slope @ step <= t.
+                    rows = np.vstack([obj.light_slopes for _, obj in self.rims]) @ Q
+                    rows[:, -1] = -1.
+                    bounds.append(_peak_inequalities(rows, -1.))
             # Limit exchanges per model to the number of height controls.
             # Backtracking still checks the actual peak if this is reached.
             remaining = h.size
         while True:
-            fit = minimize(objective, initial, method="SLSQP", jac=True,
+            fit = minimize(objective, initial, method="SLSQP", jac=gradient,
                            constraints=bounds, options=dict(ftol=eps**.75))
             # A stalled model solve can still give a descent direction.
             # Only the exact checks below and in the line search accept it.
@@ -525,6 +1136,24 @@ class _Guard:
             if len(bounds) != count:
                 continue
             if self.peak is None or not remaining or not self.peak.separate(h + step, fit.x[-1]):
+                if self.sweep_lights and remaining:
+                    # Share the distance exchange budget. A re-solve can
+                    # move either peak, so repeat all separation checks.
+                    jets = self.rim_basis @ (h + step)
+                    for rows, obj in self.rims:
+                        extra = obj.separate_lights(jets[rows], Q)
+                        if extra is not None:
+                            bounds.append(extra)
+                    if len(bounds) != count:
+                        initial = fit.x
+                        remaining -= 1
+                        continue
+                # The final correction starts on every RMS limit. If a
+                # stalled solve moves outward, convexity rules out even
+                # a shortened step along that direction.
+                if self.zebra is not None and any(
+                        (w*(B @ h - y)) @ (B @ step) > 0 for B, y, w, *_ in self.samples):
+                    return np.zeros_like(h)
                 return step
             bounds[1] = self.peak.constraints(h, Q)
             remaining -= 1
@@ -563,6 +1192,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
             else:
                 step = _balanced_step(h, J, r.ravel(), R, delta, band, peak)
             del J
+        del dr
         if not step.any():
             break
         value = np.sum(r*r)
@@ -571,26 +1201,40 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         fraction = 1.
         while fraction > np.sqrt(np.finfo(float).eps):
             trial = h + fraction*step
+            fraction /= 2
+            if peak is not None:
+                error = R @ trial - z
+                if not (abs(error).max() <= peak and np.mean(error**2) <= band**2):
+                    continue
+            if objective is not None:
+                # Separation usually has the full step's bound already.
+                # Check each shorter step on its own before evaluating
+                # every stripe when the distance budget is tight.
+                upper = objective.upper_bound(trial)
+                if not upper <= objective.limit:
+                    continue
             jets = W @ trial
             field = residual(jets)
-            cost = np.sum(field**2)
+            squared = field**2
+            cost = np.sum(squared)
+            if not cost < value:
+                continue
+            if peak is None:
+                break
+            # Neither component may exceed its starting energy.
+            terms = np.sum(squared.reshape(len(field), -1, 2, 2), axis=(0, 1, 3))
+            if not terms.max() <= 1 or (guard is not None and not guard.accepts(trial, field)):
+                continue
+            if objective is None:
+                break
+            cost += (upper/objective.limit)**2
             if cost < value:
-                if peak is None:
-                    break
-                # Neither component may exceed its starting energy.
-                terms = np.sum(field.reshape(len(field), -1, 2, 2)**2, axis=(0, 1, 3))
-                error = R @ trial - z
-                if (terms.max() <= 1 and abs(error).max() <= peak
-                        and np.mean(error**2) <= band**2
-                        and (guard is None or guard.accepts(trial, field))):
-                    if objective is None:
-                        break
-                    upper = objective.upper_bound(trial)
-                    cost += (upper/objective.limit)**2
-                    if upper <= objective.limit and cost < value:
-                        objective.upper = upper
-                        break
-            fraction /= 2
+                if guard.zebra is not None and not guard.zebra.accepts(jets):
+                    continue
+                if guard.refining and not guard.accepts_rim(trial):
+                    continue
+                objective.upper = upper
+                break
         else:
             break
         h, r = trial, field
@@ -600,15 +1244,32 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     return h, trail
 
 
-def _check_light_rounds(light_rounds, triangle_precision):
+def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, span_refine=False,
+                        trim_rounds=0, match_lights=False, sweep_lights=False):
     if isinstance(light_rounds, bool) or not isinstance(light_rounds, (int, np.integer)) or light_rounds < 0:
         raise ValueError("light_rounds must be a nonnegative integer")
     if light_rounds and triangle_precision is None:
         raise ValueError("light_rounds requires guarded fitting with triangle_precision")
+    if not isinstance(zebra_refine, (bool, np.bool_)):
+        raise ValueError("zebra_refine must be a boolean")
+    if zebra_refine and not light_rounds:
+        raise ValueError("zebra_refine requires positive light_rounds")
+    if not isinstance(span_refine, (bool, np.bool_)) or (span_refine and not zebra_refine):
+        raise ValueError("span_refine must be a boolean and requires zebra_refine when enabled")
+    if isinstance(trim_rounds, bool) or not isinstance(trim_rounds, (int, np.integer)) or trim_rounds < 0:
+        raise ValueError("trim_rounds must be a nonnegative integer")
+    if trim_rounds and not span_refine:
+        raise ValueError("trim_rounds requires span_refine")
+    if not isinstance(match_lights, (bool, np.bool_)) or (match_lights and not trim_rounds):
+        raise ValueError("match_lights must be a boolean and requires positive trim_rounds when enabled")
+    thirds = isinstance(sweep_lights, str) and sweep_lights == "thirds"
+    if not (isinstance(sweep_lights, (bool, np.bool_)) or thirds) or (sweep_lights and not match_lights):
+        raise ValueError("sweep_lights must be a boolean or 'thirds' and requires match_lights when enabled")
 
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
-              triangle_precision=None, light_rounds=0):
+              triangle_precision=None, light_rounds=0, zebra_refine=False, span_refine=False,
+              trim_rounds=0, match_lights=False, sweep_lights=False):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -634,6 +1295,30 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     tighten all distance budgets to the peak fit and normalize the new
     stripe and peak terms at that fit. 'lightTrail' records the separate
     objective history. Zero leaves the original four-light fit unchanged.
+    With positive light_rounds, zebra_refine tries one further step against
+    the two worst rates over all light angles at the centroids. Require
+    both peaks to fall while holding the achieved distance limits and
+    both four- and twelve-light energies. See zebraAccepted for the result.
+    With zebra_refine, span_refine tries another correction after inserting
+    one midpoint knot per span in both directions. It prioritizes the
+    normalized peak distance and keeps the same checks relative to the
+    current fit. Both all-angle peaks must also fall on the trim vertices
+    and new trim quadrature stations considered together. These sampled
+    checks do not bound peaks between stations. Only a successful step
+    increases the control count.
+    spanAccepted reports that decision independently of zebraAccepted.
+    After successful span refinement, trim_rounds allows further steps
+    on that same net. Both peaks must fall at the centroids and on each
+    sampled trim loop separately. Tighten all budgets after each accepted
+    step and stop on the first failure. With this option trimPeakTrailMm
+    lists the 3D distance upper bounds of the accepted extra steps.
+    With match_lights, those steps must also preserve or lower each
+    loop's two sampled maxima at each of the twelve fitting lights.
+    Set sweep_lights=True to extend this check to every whole degree in
+    the half turn. With sweep_lights='thirds', protect every third of a
+    degree and keep adding rows for rising lights hidden by active ones
+    within the same exchange budget. This can require more solves.
+    Rates at intermediate angles or between trim samples can still rise.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -648,11 +1333,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
-    _check_light_rounds(light_rounds, triangle_precision)
+    _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds,
+                        match_lights, sweep_lights)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
-    S._panel_loops(uv, triangles)
+    loops, _ = S._panel_loops(uv, triangles)
     origin = start.poles[0, 0]
     U, V = start.poles[-1, 0] - origin, start.poles[0, -1] - origin
     # Use the same principal frame as the initial fit, independent of
@@ -686,6 +1372,8 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
                         jacobian=jacobian if energy == "highlight" else None, loss=loss)
     light_trail = []
+    zebra_accepted = False
+    correct = None
     if energy in ("balanced", "guarded"):
         # Set relative weights from training samples alone. A spacing
         # field with a high absolute rate must not drown out direction.
@@ -710,9 +1398,19 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                 guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles, triangle_precision)
 
                 def guarded_jacobian(jets):
-                    dr = _zebra_jacobian(jets, size, angles)
+                    # Bound the mirror-law temporaries by processing a
+                    # block of samples at a time. Write the weighted rows
+                    # in place in the final light, rate, axis order.
+                    dr = np.empty((len(jets), len(angles)*4, 9))
+                    block = max(1, S._BASIS_CACHE_MAX_ENTRY // dr[0].nbytes)
                     factors = (weights / scale[:, None])[..., None]
-                    return (dr.reshape(len(jets), -1, 2, 2, 9) * factors).reshape(dr.shape)
+                    for start in range(0, len(jets), block):
+                        rows = slice(start, start+block)
+                        slopes = _zebra_jacobian(jets[rows], size, angles)
+                        np.multiply(slopes.reshape(-1, len(angles), 2, 2, 9), factors[rows],
+                                    out=dr[rows].reshape(-1, len(angles), 2, 2, 9))
+                        del slopes
+                    return dr
 
                 h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak,
                                     jacobian=guarded_jacobian, guard=guard)
@@ -725,19 +1423,92 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                         guard.tighten(h, scale / original)
                         h, light_trail = _iterate(h, W, R, z, rms, balanced, light_rounds, peak,
                                                  jacobian=guarded_jacobian, guard=guard)
+                if zebra_refine:
+                    def correct(current, basis, rows, checks, shape):
+                        nonlocal scale
+                        jets = basis @ current
+                        field = weights * zebra_field(jets, size, angles)
+                        scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
+                        four = np.sqrt(np.sum(field[:, ::3]**2, axis=(0, 1, 3)))
+                        checks.zebra = _ZebraObjective(jets, centres, shape, span)
+                        del jets, field
+                        if not (four.min() > 0 and checks.zebra.forms):
+                            return current, False
+                        if checks.refining and not checks.guard_rim(current, shape, span):
+                            return current, False
+                        if checks.refining and checks.rim_groups is None:
+                            # A new guard already has the current distances.
+                            checks.original_ratio = scale / four
+                        else:
+                            checks.tighten(current, scale / four)
+                        trial, accepted = _iterate(current, basis, rows, z, rms, balanced, 1, peak,
+                                                   jacobian=guarded_jacobian, guard=checks)
+                        return trial, bool(accepted)
+
+                    h, zebra_accepted = correct(h, W, R, guard, poles)
             else:
                 if loss == "cubic":
                     W = _jets(centres, poles, span)
                 h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak)
 
-    result = start.with_poles(start.poles + (h-h0).reshape(*poles, 1)*normal)
-    result.sample_uv = uv
-    error = np.abs(R @ h - z)
-    result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail, maxDeviation=float(error.max()),
-                      rmsDeviation=float(np.sqrt(np.mean(error**2))), meanDeviation=float(error.mean()))
-    if triangle_precision is not None:
-        from .panelerror import triangle_peak
-        result.fit["trianglePeak"] = triangle_peak(result.face(), P, triangles, uv, triangle_precision)
+    def finish(base, initial, heights, rows):
+        shape = base.poles.shape[:2]
+        result = base.with_poles(base.poles + (heights-initial).reshape(*shape, 1)*normal)
+        result.sample_uv = uv
+        error = np.abs(rows @ heights - z)
+        result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail, poles=list(shape),
+                          maxDeviation=float(error.max()), rmsDeviation=float(np.sqrt(np.mean(error**2))),
+                          meanDeviation=float(error.mean()))
+        if triangle_precision is not None:
+            from .panelerror import triangle_peak
+            result.fit["trianglePeak"] = triangle_peak(result.face(), P, triangles, uv, triangle_precision)
+        return result
+
+    result = finish(start, h0, h, R)
+    trim_trail = []
+    if span_refine:
+        result.fit["spanAccepted"] = False
+    if span_refine and correct is not None:
+        # The projection and source triangles stay fixed across insertion.
+        # Keep their contact locations, including peaks between vertices.
+        # The coarse basis rows and distance bounds do not transfer.
+        contacts = tuple(guard.peak.contacts)
+        # The finished surface is the fallback. Drop the coarse sample
+        # matrices and jets before building their larger replacements.
+        del guard, W, R, field
+        # The odd knots of the doubled uniform grid split each quintic
+        # span without changing the surface or moving any UV station.
+        knots = [S._knots(2*n-5, 5, False)[0][1::2] for n in poles]
+        fine = result.insert_knots(*knots)
+        shape = fine.poles.shape[:2]
+        initial = ((fine.poles - origin) @ normal).ravel()
+        rows = S._rowbasis(*shape, 5, *uv.T).toarray()
+        basis = _JetBasis(centres, shape, span)
+        checks = _Guard(initial, rows, z, P, uv, np.asarray(triangles), shape,
+                        triangle_precision, parent_poles=poles)
+        checks.peak.seed_contacts(contacts)
+        current = initial
+        for iteration in range(1 + int(trim_rounds)):
+            if iteration == 1:
+                checks.split_rim(uv, loops, match_lights=match_lights, sweep_lights=sweep_lights)
+            trial, accepted = correct(current, basis, rows, checks, shape)
+            if not accepted:
+                break
+            # Recheck in 3D against the last accepted surface. Subdivision
+            # on the new knots can change the interval at the same shape.
+            candidate = finish(fine, initial, trial, rows)
+            if not (candidate.fit["trianglePeak"]["upper"] < result.fit["trianglePeak"]["lower"]
+                    and candidate.fit["maxDeviation"] <= result.fit["maxDeviation"]
+                    and candidate.fit["rmsDeviation"] <= result.fit["rmsDeviation"]):
+                break
+            current, result = trial, candidate
+            result.fit["spanAccepted"] = True
+            if iteration:
+                trim_trail.append(result.fit["trianglePeak"]["upper"])
+    if trim_rounds:
+        result.fit["trimPeakTrailMm"] = trim_trail
     if light_rounds:
         result.fit["lightTrail"] = light_trail
+    if zebra_refine:
+        result.fit["zebraAccepted"] = zebra_accepted
     return result

@@ -853,6 +853,37 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
         assert screened == classa._comb_metrics(face, 72, [face])
 
 
+def test_nested_comb_reuses_only_the_unchanged_face():
+    from unittest.mock import patch
+    from loadpath import classa, paneltrim, surfacing
+
+    # Use the same support with two different outlines. The hole still
+    # needs a fresh inside mask at each density, even on a flat surface.
+    sheet = _panel_sheet(np.arange(9.), np.zeros(9), 7, omit=[(3, 5)])
+    support = surfacing.fit_scattered_panel(sheet.vertices, .01)
+    trim, loops = surfacing._trim_panel_with_loops(support, sheet.faces)
+    grids = (12, 36, 72, 143)
+    for face, outline in ((support.face(), None), (trim, loops)):
+        expected = [classa._comb_metrics(face, g, [face], panel_loops=outline) for g in grids]
+        actual = []
+        evaluate = classa._comb_metrics
+
+        def record(shape, grid, faces, **kw):
+            metrics = evaluate(shape, grid, faces, **kw)
+            actual.append((grid, metrics))
+            return metrics
+
+        with (patch.object(classa, "_comb_metrics", record),
+              patch.object(classa, "_face_eval", wraps=classa._face_eval) as read,
+              patch.object(classa, "_uv_rectangle", wraps=classa._uv_rectangle) as rectangle,
+              patch.object(classa, "_panel_inside", wraps=classa._panel_inside) as classify):
+            assert paneltrim._regular_trim(face, nested_comb=True, loops=outline)
+        read.assert_called_once_with(face)
+        rectangle.assert_called_once()
+        assert classify.call_count == (len(grids) if outline is not None else 0)
+        assert actual == list(zip(grids, expected))
+
+
 def test_panel_comb_classification_preserves_short_open_sections():
     """A small sheet can fit inside the unscaled gap but still be open."""
     from unittest.mock import patch

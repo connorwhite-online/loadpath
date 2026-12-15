@@ -1494,6 +1494,50 @@ and both joins meet G2. All three cases reopen at A+. The original
 sharp rim lies outside these edits. Both complete door windows and the
 network roof window exceed the same 0.5 mm movement budget.
 
+### Repairing curvature turns after projection
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb repair --triangle-precision .0001 --refine 2 --repair --repeats 4
+```
+
+Projection can introduce an extra curvature turn even when every
+distance is inside the band. In `highlight.fit`, pass `peak_samples`,
+`refine_loss="repair"` and a positive `refine` count to check the projected
+net with OpenCascade at 12, 36, 72 and 143 stations. If it already passes,
+keep it exactly (`repairStatus="skipped"`). Otherwise spend one step on
+curvature variation alone. Require a regular comb, the projected RMS
+ceiling, all point limits and any requested triangle bound. Failure keeps
+the original net and reports `"fallback"`. On success (`"accepted"`),
+spend remaining steps reducing the original combined loss while keeping
+the comb regular and curvature variation below its pre-repair value.
+Check the grade on the delivered surface separately.
+
+On the pinned Carrera only the windshield changed. For each screen fit,
+five of six reopened windows graded A+ before and six after at grids
+65, 129 and 257. The turn count is the worst significant count at 257.
+Shallow undulations remain. Peak variation is the largest angular stripe
+Hessian norm over 32 lights on 512 × 512 midpoints on the windshield,
+in µrad/mm². CPU sums six per-window medians over 14 alternating warm
+runs with one BLAS thread, excluding input preparation, STEP and grading.
+
+| Screen fit | Windshield turns | Windshield peak | Six fits CPU, ms |
+|---|---:|---:|---:|
+| Two axes | 5 → 1 | 34.353 → 23.748 | 325 → 505 |
+| Four axes | 3 → 1 | 32.528 → 23.739 | 381 → 554 |
+| All angles | 3 → 1 | 33.069 → 24.110 | 328 → 509 |
+| Guarded fairfit reference | 2 | 22.918 | 201 |
+
+The two-axis windshield's spacing RMS fell from 3.278 to 3.011 µrad/mm²
+while direction RMS rose from 1.821 to 1.862. Its relative screen energy,
+which divides by local stripe frequency, rose 16.6% but remained 14.8%
+below guarded fairfit on 16-point Gauss quadrature per span. Across all
+six windows, two-axis position RMS went from 0.142363 to 0.142309 mm on
+221,184 independent rays. The maximum at the original 6,144 withheld
+centres rose from 0.47525 to 0.47838 mm. Every repaired triangle bound
+stayed below 0.499918 mm at 0.00001 mm precision. The windows are open
+and separate. The largest reflection peaks across the car windows are
+still on the doors.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`
@@ -1663,6 +1707,587 @@ With one BLAS thread and 16 alternating warm pairs, the sum of six
 per-window median CPU times for refined fitting fell from 769 to 737 ms.
 The hood rose from 107 to 108 ms. All 30 control nets, reported scores
 and both zebra sheets matched exactly.
+
+### Reducing local peaks in reflection variation
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 2 --quartic --repeats 1
+```
+
+Compare two refinement rounds from the same guarded angular net.
+`highlight.fit(..., energy="angular", refine_loss="quartic")` requires
+positive `refine` and `peak_samples`. It integrates the fourth power of
+the local combined curvature and stripe variation norm, with one factor
+of surface area. For `energy="fairfit"` the norm contains only curvature
+variation. Six Gauss points per span in each direction resolve the
+higher powers during refinement. The original soft fit, grid RMS ceiling,
+point limits and optional triangle checks stay in place.
+
+Spreading out a peak can introduce new curvature turns. The first
+unscreened experiment added a third significant turn on the rear glass.
+Quartic refinement now backtracks on steps that fail the existing
+OpenCascade comb checks at 12, 36, 72 and 143 samples per axis. If no
+step succeeds the incoming net remains, with no guarantee of a grade.
+Recheck the delivered STEP. The two zebra sheets compare the sampled
+peak (`fieldPeak`) at 35° and 80° on a 65 × 65 field grid.
+
+For a separate check, call `stripefield.Field(angles=(np.arange(16) +
+.5)*180/16).metrics(surface, n=256)` on each reopened face. These lights
+omit the fitted 35° and 125° directions. Take the largest `fieldPeak`
+and the root mean square of `fieldRms` over lights and windows. Both
+measure the unweighted phase Hessian in µrad/mm² after multiplying by
+10⁶. The sampled peaks are sensitive to angle and grid density.
+
+| Two rounds | Worst of 16 lights | Field RMS | Withheld centre RMS mm | Centre max mm | A+ at 65 and 129 |
+|---|---:|---:|---:|---:|---:|
+| Quadratic | 68.76 | 7.69 | 0.14275 | 0.47586 | 6/6 |
+| Quartic | 55.60 | 8.33 | 0.14417 | 0.47153 | 6/6 |
+
+Each window's worst peak over the 16 lights fell. The −X door went
+from 68.76 to 52.13 and the +X door from 66.10 to 55.60. Individual
+lights can worsen, including 80° on the hood. All 6,144 withheld
+centres and all 43,630 probes stayed within 0.5 mm. At 0.00001 mm
+precision the largest fixed-UV triangle upper bound was below 0.49993 mm
+for both fits. These are six open windows, with no join assessment.
+Keep the default quadratic loss for lower RMS variation.
+
+With one BLAS thread and eight warm runs in rotating order, the sum
+of six median CPU fit times was 777 ms for quadratic and 1,832 ms for
+quartic, excluding STEP, grading and mesh preparation. The latter
+includes the extra quadrature and trial comb checks. Keeping derivative
+components contiguous across samples reduced those times from 838 ms
+on `0e9e982` and 1,898 ms on `0eea1b4`, respectively, with identical
+control nets. Checking the 35°, 125° and 80° fields on all 36 reopened
+faces at 65 × 65 took 109 ms median CPU, down from 151 ms, with
+identical scores.
+
+### Memory during guarded fitting
+
+On the same `--refine 2 --quartic` command, the solver now writes the
+tensor products and complex-step derivatives directly into their final
+arrays. It releases each Jacobian after forming the local system. Against
+`f6ce390`, all 36 reopened control nets, knots, numerical triangle bounds
+and both PNGs matched exactly.
+
+| Two rounds | Six fits CPU, before → after | Largest traced peak per fit, before → after |
+|---|---:|---:|
+| Quadratic | 812 → 787 ms | 21.3 → 11.3 MiB |
+| Quartic | 2,016 → 1,920 ms | 65.6 → 40.5 MiB |
+
+CPU sums the six per-window medians from ten alternating warm pairs
+with one BLAS thread, excluding input preparation, STEP and grading.
+The quadratic roof and rear glass each took about 1 ms longer. Memory
+uses the largest of six median `tracemalloc` peaks from three separate
+warm pairs per window. This measures traced allocations during a fit.
+Across three fresh Linux processes per version, median peak resident
+memory including imports, prepared inputs and all six quartic fits fell
+from 556 to 513 MiB.
+
+### Inspecting many lights on the reopened surfaces
+
+For the 16-light sweep above, `stripefield.Field.metrics` now skips
+copying the samples when every phase is defined. If a light is parallel
+to a reflected ray, its valid rows and area weights are selected once
+for the peak and all three RMS measures. A stationary phase still
+contributes to spacing variation and can set the peak.
+
+Against `2b71fe0`, median CPU time for the six quartic faces at 256 × 256
+fell from 989 to 579 ms. The 35°, 125° and 80° check on all 36 faces
+at 65 × 65 fell from 148 to 117 ms. These are ten alternating warm
+pairs with one BLAS thread, including spline sampling and excluding
+STEP import, fitting and rendering. All five reported values matched
+exactly for every light and face. Peak traced memory for the dense
+sweep stayed at about 43 MiB.
+
+### A second pass for concentrated reflection peaks
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb start --triangle-precision .0001 --refine 2 --quartic --repeats 1
+python bench/porsche_reflection.py porsche.glb staged --triangle-precision .0001 --refine 4 --sextic --repeats 1
+```
+
+For a guarded angular or fairfit scan, `refine_loss="sextic"` spends
+the first `refine // 2` rounds on quartic refinement. The remaining
+rounds minimize the integral of the sixth power of local variation.
+At least two rounds are required in total. Each stage inherits the
+previous net's training RMS ceiling. The point limits, triangle bounds
+when requested and curvature comb checks apply to both stages.
+
+The higher power puts more weight on isolated peaks. Use nine Gauss
+points per span in each direction and count surface area once. A smaller
+integral can still hide a sharper peak at the rim. Also sample the edges
+and corners with zero quadrature weight. Keep the quartic net and its
+triangle bound unless the maximum local norm over this closed grid falls.
+This guard measures the combined fit objective. It does not bound the
+unweighted reflection variation at every light or between samples.
+
+The second command renders four quartic rounds beside two quartic plus
+two sextic rounds. The first command supplies the intermediate two-round
+baseline. On each reopened STEP face, repeat the 16-light sweep above,
+then use `Field(angles=(np.arange(32)+.5)*180/32).metrics(surface, n=512)`
+for a separate check. Field values are in µrad/mm².
+
+| Rounds | 16-light peak | 32-light peak | 32-light RMS | Withheld centre RMS mm | Six fits CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 2 quartic | 55.60 | 55.92 | 8.33 | 0.14417 | 1.74 | 40.5 |
+| 4 quartic | 56.01 | 56.25 | 8.26 | 0.14410 | 2.69 | 41.7 |
+| 2 quartic + 2 sextic | 52.10 | 52.33 | 8.73 | 0.14442 | 3.73 | 96.1 |
+
+Against two quartic rounds, the worst of 32 lights fell on five windows.
+The roof kept its two-round net. The +X door peak moved from 81.5625°
+to 75.9375°. The −X door fell from 52.26 to 50.36. RMS variation rose
+on every changed window, and some individual peaks rose, including the
+hood at 80°. Use this option when the worst reflection matters more
+than average variation. All six stayed A+ at 65, 129 and 257. No misses
+exceeded 0.5 mm at 6,144 withheld centres or 43,630 probes. Rechecking
+the staged fits against the clipped triangles at 0.00001 mm precision
+gave a largest upper bound below 0.499918 mm. These windows have no joins.
+
+CPU sums per-face medians of eight alternating warm runs on one BLAS
+thread, including trial comb and triangle checks. Mesh preparation, STEP
+and final grading are separate. Memory is the largest per-face median
+peak traced allocation over three additional runs.
+
+### Reducing the cost of high-order reflection fitting
+
+Repeat the `--refine 4 --sextic` command above to measure both losses.
+The quartic and sextic stages now keep the two spline axes separate.
+Each quadrature sample contributes a 9 × 9 matrix of products of residual
+derivatives. Summing those products along each axis gives the same
+Gauss–Newton system without storing the full derivative basis or the
+sample-by-control Jacobian. In this comparison the soft fit and ordinary
+quadratic refinement used the dense basis.
+
+Against `f14e50a`, using the same timing and allocation protocol as above,
+all 48 paired CPU measurements per method were faster.
+
+| Four rounds | Six fits CPU, before → after | Largest traced peak per fit, before → after |
+|---|---:|---:|
+| Quartic | 2.563 → 2.043 s | 41.7 → 9.8 MiB |
+| Quartic then sextic | 3.741 → 2.453 s | 96.1 → 13.6 MiB |
+
+Across three fresh Linux processes per revision, median peak resident
+memory for the staged fit fell from 595 to 482 MiB, including imports,
+prepared inputs and all six fits. The new summation order can change
+roundoff. On the reopened STEP windows, no pole moved by more than
+7 × 10⁻¹⁰ mm. Both methods retained six A+ grades at 65, 129 and 257
+and a worst triangle upper bound below 0.499918 mm. The two zebra sheets
+matched byte for byte. The staged 32-light peak stayed at 52.33 µrad/mm²
+and the field RMS at 8.73 µrad/mm².
+
+### Reusing active height constraints
+
+When a projection has too many violations for one batch, selecting the
+largest can interleave grid points and mesh probes. Sort the selected
+indices to match the grid-first spline rows before applying their signs
+and distances. A mismatch can produce a feasible net that moves farther
+than necessary.
+
+Within a refinement round the RMS multiplier search often hits the same
+limits repeatedly. After a multi-batch projection, try the previous
+active rows and signs first. Recompute their multipliers with the current
+weights and free net, then check **every** point, including new triangle
+witnesses. Add violations as usual. If that solve fails, restart without
+the prediction. A new eigensystem starts a fresh search.
+
+Repeat the four-round `--sextic` benchmark above. Against `9343482`,
+sum the per-window CPU medians of eight alternating warm pairs on one
+BLAS thread. The three solve counts below are calls to nonnegative least
+squares for one pass over all six windows. The middle count isolates
+the row correction with reuse disabled.
+
+| Four rounds | Six fits CPU, before → after | Before | Rows corrected | With reuse |
+|---|---:|---:|---:|---:|
+| Quartic | 2.088 → 1.721 s | 984 | 856 | 375 |
+| Quartic then sextic | 2.530 → 2.119 s | 1,127 | 993 | 433 |
+
+Most savings came from the windshield and doors. In the staged run
+the hood and rear glass took 6.4% and 2.5% longer. The rear glass
+needed no constraint solves in either revision.
+
+Both methods kept six A+ grades at 65, 129 and 257 on STEP readback.
+The largest triangle upper bound stayed below 0.499918 mm at 0.00001 mm
+precision. At 128 × 128 fresh midpoint rays per window, no error exceeded
+0.5 mm. The largest change in position was on the hood, 0.000102 mm
+for quartic and 0.000067 mm for staged. Across 32 independent lights
+on a 512 × 512 grid, no individual peak changed by more than 0.0006
+µrad/mm². After correcting the rows, enabling reuse left both zebra
+sheets byte-identical. These checks cover open windows without joins.
+
+### Reducing reflection peaks at window edges
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb rim --triangle-precision .0001 --refine 4 --rim --repeats 8
+```
+
+Compare the staged sextic fit with `highlight.fit(..., energy="angular",
+refine=4, refine_loss="rim")`. Both start with two quartic rounds.
+Check the combined variation norm on the closed nine-point-per-span
+grid. An interior maximum keeps the usual sextic objective. If the
+maximum lies on the boundary, add the sixth-power integral along all
+four edges to the surface integral. Use physical arc length and multiply
+each line integral by the projected width of the clamped end basis in
+the transverse direction. For a quintic with outer span width h that
+width is h/6. This gives the edge term the same units as the area term,
+and it shrinks as the net gets finer. Corners have no point mass.
+
+Keep the quartic net and its certificate unless both the area integral
+alone and the closed-grid maximum decrease from that net. The usual RMS,
+point, triangle and comb checks still apply. The benchmark records
+`rimStatus` as `interior`, `accepted` or `fallback`. On the Carrera both
+doors accepted the perimeter term. The four other windows had interior
+maxima and reproduced the staged STEP poles exactly.
+
+| Reopened STEP, four rounds | Staged sextic | Adaptive rim |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 52.551 | 51.880 |
+| −X door edge peak, µrad/mm² | 50.456 | 50.236 |
+| Six windows, 32-light peak, µrad/mm² | 52.330 | 51.734 |
+| Six windows, 32-light RMS, µrad/mm² | 8.728 | 8.712 |
+| Withheld centre RMS, mm | 0.144416 | 0.144368 |
+| Six fits CPU, s | 2.062 | 2.179 |
+
+CPU sums per-window medians over two blocks of eight alternating warm
+pairs against `90e98ab`, excluding mesh preparation, STEP and grading.
+The individual blocks measured 5.6% and 2.4% more CPU time respectively.
+
+Use the 32-light sweep above for interiors. For edges, evaluate the
+same field at 1,024 midpoints along each side, with the other parameter
+fixed to 0 or 1, at angles `np.arange(180) + .25` degrees. Take the
+largest peak over all four sides for each light. It fell for 180 of
+180 lights on +X and 150 on −X. The other 30 on −X rose by up to
+0.301 µrad/mm². These are sampled peaks. The guard compares the
+combined fit objective with the intermediate quartic net, so individual
+lights can increase relative to ordinary staged sextic. With separate
+16-point Gauss quadrature per span, the area integral of the sixth
+power increased 1.73% on +X and 0.24% on −X relative to staged sextic.
+
+Both methods held six A+ grades at 65, 129 and 257. Across 192 × 192
+fresh midpoint rays per window, the largest error fell from 0.499361
+to 0.499333 mm. The worst triangle upper bound remained below 0.499918
+mm at 0.00001 mm precision. Window edges here are rectangular scan
+limits. These measurements do not establish continuity across joins.
+
+### Differentiating reflection fits at fixed slopes
+
+The `--rim` benchmark above also exercises the derivatives in
+`highlight.fit`. A height graph has nine local derivatives through
+third order. Use a complex step for each slope, including the change
+in surface area and edge speed. With slopes fixed, the normal and
+tangent frame stay fixed too. The second form is linear in the three
+second derivatives. Its covariant gradient is quadratic in those
+derivatives and linear in the four third derivatives.
+
+For the angular term, evaluate the existing phase derivatives on the
+unit sphere of normals. The derivative of the normal along the surface
+is minus the shape operator. Applying the chain rule gives the seven
+remaining columns without dividing by a vanishing phase denominator.
+Screen-space losses and custom `Field` subclasses retain all nine
+complex steps. The quadrature, objectives and acceptance checks are
+unchanged.
+
+Against `0f041e5`, sum the six per-window median CPU times of eight
+alternating warm pairs, with a second eight pairs for adaptive rim.
+Use one BLAS thread. Include trial comb and triangle checks and exclude
+mesh preparation, STEP and grading.
+
+| Guarded fit | Previous | Current |
+|---|---:|---:|
+| Fairfit | 0.246 s | 0.231 s |
+| Angular | 0.497 s | 0.379 s |
+| Four quadratic rounds | 0.812 s | 0.674 s |
+| Four quartic rounds | 1.807 s | 1.562 s |
+| Two quartic then two sextic | 2.179 s | 1.911 s |
+| Adaptive rim | 2.241 s | 1.981 s |
+
+Adaptive rim used 11.6% less CPU overall. The windshield ran 2.3%
+slower in the first block but 1.9% faster over all 16 pairs. The
+largest per-window median traced peak stayed at 13.6 MiB across three
+separate warm pairs. Floating-point differences can change individual
+solver steps. On the 192 × 192 midpoint checks, no position moved by
+more than 0.00000022 mm across the six methods above.
+
+For adaptive rim, all six reopened windows stayed A+ at 65, 129 and
+257 and the largest triangle upper bound stayed below 0.499918 mm.
+The 32-light peak remained 51.734 µrad/mm². The 80° zebra sheet matched
+byte for byte. On the 35° sheet, two pixels out of 7,533,760 changed
+by one intensity level.
+
+### Focusing a final step on the largest rim variations
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb focus --triangle-precision .0001 --refine 4 --focus --repeats 8
+```
+
+The benchmark compares four adaptive rim rounds with the same four
+rounds plus one optional step. In the fitter the count includes that
+last step, so use `highlight.fit(..., energy="angular", refine=5,
+refine_loss="focus")`. Try it only when the rim stage succeeded and
+the combined variation still peaks on the perimeter. Read `focusStatus`
+separately from `rimStatus`. A skipped step or a rejected trial keeps
+the preceding result and its triangle certificate.
+
+At each edge sample multiply the residual weight by the ratio of its
+local variation norm to the closed-grid maximum. Freeze that ratio for
+one solve. This emphasizes the largest edge variations while retaining
+the usual sixth-power area term. Require a further decrease in both
+the area term alone and the closed-grid maximum. Keep the usual RMS,
+point, triangle and comb checks.
+
+Neither integral gives the four endpoints any point mass. In a trial
+with free corners a peak moved to the end of the −X door edge.
+Hold the position and all derivatives through order three fixed at
+each corner during this step. These determine the reflection Hessian.
+On a clamped net it suffices to fix poles with i + j ≤ 3 counted from
+each corner. Solve in the null space of those constraints in the QR
+coordinates used for RMS. Both doors accepted the step. All 40 fixed
+poles on each door matched exactly after STEP import. The other four
+windows skipped the step and retained every pole.
+
+| Reopened STEP | Adaptive rim | With focus |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 51.881 | 51.675 |
+| −X door edge peak, µrad/mm² | 50.236 | 49.939 |
+| Six windows, 32-light peak, µrad/mm² | 51.734 | 51.540 |
+| Six windows, 32-light RMS, µrad/mm² | 8.712 | 8.738 |
+| Withheld centre RMS, mm | 0.144368 | 0.144375 |
+| Six fits CPU, s | 1.817 | 1.881 |
+
+For a separate edge check use 2,048 midpoints per side and angles
+`np.arange(180) + 1/3` degrees. With five ordinary rim rounds the
+two peaks were 51.832 and 50.214 µrad/mm². Compared with four rim
+rounds, focus lowered the peak at 137 of 180 angles on +X and 132 on
+−X. Individual increases reached 0.304 and 0.083 µrad/mm² respectively.
+The combined area integral fell by 0.49% and 0.06% under 16-point
+Gauss quadrature per span. The higher reflection RMS makes this
+a tradeoff for cases where the largest variations matter.
+
+All six windows kept A+ grades at 65, 129 and 257. Among 221,184
+independent midpoint rays the distance RMS went from 0.145508 to
+0.145514 mm with no misses outside 0.5 mm. The largest triangle upper
+bound stayed below 0.499918 mm at 0.00001 mm precision. CPU sums
+per-window medians of eight alternating warm pairs against `5eb6c94`
+with one BLAS thread, excluding mesh preparation, STEP and grading.
+The constraints preserve each window's own corners. Continuity between
+windows remains untested.
+
+### Assembling the reflection fit with fewer matrix products
+
+Repeat the `--focus` command above. The fitting objective, quadrature
+and guards are unchanged. The nine graph derivatives give 45 pairs
+in one triangle of the local Gram matrix. Call the axis with fewer
+poles u and group the pairs by their two v derivative orders. Sum the
+u contractions in each group before multiplying by the common v
+factor. There are ten such factors, one per unordered pair of orders
+from zero to three. Form long factors in blocks to limit temporary
+storage. The soft and quadratic rounds now use the same separable
+system when their dense derivative basis would exceed the existing
+2 MiB basis budget. Smaller grids retain the dense path.
+
+For the built-in graph residuals, keep samples contiguous while filling
+the seven fixed-slope derivative columns. These columns also recover
+the residual needed by the fourth- and sixth-power product rules.
+At fixed slopes, multiplying second derivatives by t and third
+derivatives by t² scales the curvature gradient and the stripe Hessian
+by t². Differentiate at t = 1 and divide by two to recover the residual
+without evaluating the lights again. Custom fields keep their full
+complex-step derivatives.
+
+Against `21e829b`, sum the per-window median CPU times of eight alternating
+warm pairs with one BLAS thread. Include the trial comb checks and
+source triangle bounds. Exclude input preparation, STEP export, final
+grading and rendering.
+
+| Guarded fit | Before | After | CPU saved |
+|---|---:|---:|---:|
+| Fairfit | 0.225 s | 0.197 s | 12.4% |
+| Angular | 0.380 s | 0.244 s | 35.6% |
+| Screen stripes | 0.479 s | 0.318 s | 33.6% |
+| Isotropic | 0.480 s | 0.321 s | 33.1% |
+| Four quadratic rounds | 0.659 s | 0.446 s | 32.3% |
+| Four quartic rounds | 1.523 s | 1.327 s | 12.9% |
+| Focused rim | 1.978 s | 1.735 s | 12.3% |
+
+In three separate warm pairs with tracemalloc, the largest per-window
+median traced peak for angular fitting fell from 9.8 to 3.4 MiB.
+For focused rim the peak stayed at 13.6 MiB to one decimal place.
+These are Python allocation measurements. Native process memory
+can differ.
+
+All six focused windows stayed A+ at 65, 129 and 257 on STEP
+readback. The worst triangle upper bound stayed below 0.499918 mm.
+The 32-light peak and RMS were unchanged to three decimals at
+51.540 and 8.738 µrad/mm². Both zebra sheets matched byte for byte.
+Among 221,184 independent rays, the distance RMS remained 0.145514 mm.
+Summation order can change solver steps. Across all nine fit modes the
+largest measured position change was below 0.00000025 mm.
+
+### Skipping redundant probe scans in height projection
+
+Repeat the guarded `--focus` benchmark above. During the multiplier
+search the free control net and weights can change while the grid,
+existing probes and mode matrix stay fixed. Keep the signed active
+rows multiplied by that matrix. Rebuild the weighted system on every
+solve and discard the prediction when the modes change.
+
+If even one grid point exceeds the limit, the free net needs correction.
+For a predicted first batch we already know which rows to try. Evaluate
+only the selected probes of the free net, including any rows added in
+later batches. Check **all** probes on every corrected net and whenever
+the free grid is inside the band. A failed prediction still retries
+from scratch.
+
+Across the six focused fits this cut full probe scans from 962 to 698.
+Counting the 8,575 rows evaluated separately, probe evaluations fell
+from 5,613,894 to 4,393,580. Both versions made 504 nonnegative
+least-squares solves. Replaying all 458 projections in order took
+274 → 242 ms CPU. The windshield and both doors accounted for the
+savings. No scans were skipped on the roof, hood or rear glass.
+
+For both replay and fitting, sum per-window CPU medians from 16
+alternating warm pairs on one logical CPU and one BLAS thread.
+Fitting includes constraints and trial checks but excludes input
+preparation, STEP I/O, grading and rendering. Against `ad9de13`,
+four quadratic rounds took 466 → 463 ms, four quartic rounds
+1,342 → 1,302 ms and focused rim 1,869 → 1,835 ms. Resampling
+the pairs within each window 20,000 times gave a 95% percentile
+interval of 9.0% to 15.6% CPU saved for projection alone. All three
+full-fit intervals included zero.
+
+The 54 reopened STEP surfaces across nine methods matched `ad9de13`
+pole for pole. Both zebra sheets matched byte for byte. All six focused
+windows kept A+ at 65, 129 and 257, a worst triangle upper bound below
+0.499918 mm and 0.145514 mm RMS over 221,184 independent rays. These
+are separate open windows. Subset matrix products can round differently
+on other problems or BLAS implementations.
+
+### Repeating focused steps on a persistent edge peak
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --repeats 10
+```
+
+The benchmark keeps four rim rounds and compares one focused step
+with up to three. The fitter counts both stages in `refine`, so the
+second fit uses `energy="angular", refine=7, refine_loss="focus",
+focus_steps=3`. Leave at least two rounds for the rim stage. The
+default remains one focused step.
+
+After each accepted step, multiply the current edge weights by the
+new local-to-peak norm ratios. Stop if the maximum moves inside.
+If the peak falls but the sixth-power area integral fails to fall,
+restore the previous net and triangle bound. Retry from there with
+half the edge penalty (multiply residual weights by √½), without
+reapplying the ratios. Other rejections end the search. Every retry
+uses one of the `focusAttempts`. Read `focusAccepted` for the number
+kept. Each accepted step still has to improve both measures, preserve
+the corner derivatives and pass the RMS, source and comb checks.
+
+| Reopened STEP | One step | Up to three |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 51.675 | 51.432 |
+| −X door edge peak, µrad/mm² | 49.939 | 49.863 |
+| Six windows, 32-light peak, µrad/mm² | 51.540 | 51.291 |
+| Six windows, 32-light RMS, µrad/mm² | 8.7377 | 8.7371 |
+| RMS over 221,184 independent rays, mm | 0.145514 | 0.145528 |
+| Six fits CPU, s | 1.727 | 1.953 |
+
+The +X door accepted three steps and −X accepted two including a
+retry. The other four windows skipped focus. All 40 fixed poles per
+door survived STEP exactly. The area integral fell 0.228% and 0.049%
+on +X and −X under independent 16-point Gauss quadrature per span.
+On the 180-light edge check above, peaks fell at 141 and 98 angles.
+The largest increases were 0.263 and 0.109 µrad/mm². At the same
+seven-round budget, six rim rounds plus one focused step gave edge
+peaks of 51.643 and 49.826, slightly better on −X. These are sampled
+peaks. The 32-light check uses 512 × 512 midpoints per window.
+
+All six open windows kept A+ at 65, 129 and 257. The worst triangle
+upper bound went from 0.499918 to 0.499924 mm at 0.00001 mm precision.
+No independent ray exceeded 0.5 mm. CPU sums per-window medians of
+ten alternating warm pairs on one logical CPU, excluding mesh setup,
+STEP, grading and renders. All nine earlier methods matched `1f662a8`
+pole for pole. This comparison measures no joins.
+
+### Reusing face geometry across curvature checks
+
+Repeat the `--focus-steps 3` benchmark above. A trial face stays fixed
+while its comb is checked at 12, 36, 72 and 143 stations. Read its
+evaluator, trim bounds and rectangle classification once per trial.
+Recompute the trim mask, derivatives and turns at each density. On a
+rectangular spline the two parameter axes suffice. If no pair of
+section endpoints meets the distance limit, none can close, so skip
+the tangent angles for that direction.
+
+| Six windows, CPU ms | `51de156` | Reuse | Saved |
+|---|---:|---:|---:|
+| One focused step, comb checks | 557 | 411 | 26.2% |
+| One focused step, full fits | 1,732 | 1,569 | 9.4% |
+| Up to three steps, comb checks | 590 | 448 | 24.1% |
+| Up to three steps, full fits | 1,916 | 1,773 | 7.5% |
+
+Sum the six per-window medians over 12 alternating warm pairs on one
+logical CPU with one BLAS thread. Full fits include the checks and
+triangle bounds, excluding input preparation, STEP, final grading and
+rendering. Resampling the pairs within each window 20,000 times gave
+95% percentile intervals for full-fit CPU saved of 6.6–11.2% and
+3.9–9.9% respectively.
+
+With up to three steps, face reads fell from 314 to 85. All 314 grid
+reports matched, including the 26 rejected trials. With one step,
+reads fell from 294 to 80 with the same 294 reports. Across ten
+methods the 60 STEP data sections and both zebra sheets matched
+byte for byte. The repeated fit retained A+ on all six open windows
+at 65, 129 and 257, a 32-light peak of 51.291 µrad/mm² and distance
+RMS of 0.145528 mm on 221,184 independent rays.
+
+### Sharing reflection samples between the solve and its checks
+
+Repeat the `--focus-steps 3` comparison above. With fixed lighting and
+quadrature, a trial solve, its area and peak checks, and the next
+reweighted step can all use the same graph derivatives. Keep the
+last evaluation within a fit, keyed by the bytes of the real QR
+coordinates, subject to the 2 MiB entry limit. Reapply the line and area
+weights on every use. A rejected trial can leave different coordinates
+in the cache, so check the key even after a failed search. Custom
+fields and complex derivative steps always evaluate afresh.
+
+The built-in lighting calculation also takes the second fundamental
+form and its gradient with each component contiguous across samples.
+Construct those arrays in that order to avoid copying both per call.
+
+| Six windows | `308bdca` | Reuse |
+|---|---:|---:|
+| One focus step, real sixth-power evaluations | 74 | 58 |
+| Up to three steps, real sixth-power evaluations | 89 | 66 |
+| One step, graph variation CPU, ms | 292.8 | 268.6 |
+| Up to three steps, graph variation CPU, ms | 335.7 | 300.7 |
+
+Time all calls to `fairfit.graph_variation` across the fit, including
+complex derivatives. Sum per-window medians over 18 alternating warm
+pairs on one logical CPU with one BLAS thread. Resampling the pairs
+within each window 20,000 times gave 95% percentile intervals for CPU
+saved of 6.5–10.6% with one step and 8.2–12.5% with up to three.
+For the complete fits in that run, both intervals included zero.
+
+Separately, time all six fits together without internal timers. Over
+20 alternating warm pairs, median CPU fell from 1.761 to 1.686 s with
+up to three steps (17 faster pairs). The one-step median went from
+1.550 to 1.541 s (12 faster pairs). Resample adjacent pairs of opposite
+orders together to keep the order balanced. The corresponding 95%
+intervals for CPU saved were 0.8–6.4% and −1.4–4.6%. The one-step
+change is within timing noise.
+
+In three separate warm pairs with up to three steps, the largest
+per-window median peak measured by tracemalloc went from 13.48 to
+13.45 MiB. Native process memory can differ.
+
+Across ten methods all 60 STEP data sections and both zebra sheets
+matched byte for byte. With up to three focused steps the six open
+windows retained A+ at 65, 129 and 257 stations, a 32-light peak of
+51.291 µrad/mm² and a triangle upper bound below 0.499925 mm. None
+of 221,184 independent rays exceeded 0.5 mm.
 
 ## Reducing peak error on the six trimmed faces
 

@@ -943,6 +943,21 @@ def _ellipse(a, b, bump=0.0, lobes=0):
     return lambda t: np.column_stack([a * np.cos(t), b * np.sin(t)]) * (1.0 + bump * np.sin(lobes * t))[:, None]
 
 
+def test_comb_closure_checks_tangents_only_when_endpoints_can_meet():
+    from unittest.mock import patch
+
+    points = np.zeros((3, 4, 3))
+    points[:, -1, 0] = [.01, 0., .02]
+    tangents = np.zeros_like(points)
+    tangents[:, :, 0] = 1.
+    tangents[1, -1, 0] = -1.
+    # One meeting right at the gap limit, one reversed, one too far.
+    np.testing.assert_array_equal(C._closed(points, tangents, .01, .1), [True, False, False])
+    with patch.object(np, "cross", wraps=np.cross) as cross:
+        assert not C._closed(points[2:], tangents[2:], .01, .1).any()
+        cross.assert_not_called()
+
+
 def test_candidate_comb_checks_use_the_full_closure_decision():
     from unittest.mock import patch
 
@@ -1132,6 +1147,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
+         test_comb_closure_checks_tangents_only_when_endpoints_can_meet,
          test_candidate_comb_checks_use_the_full_closure_decision,
          test_a_closed_section_is_allowed_the_four_extrema_closure_forces, test_g3_matches_a_numeric_plane_section,
          test_native_plane_and_cylinder_derivatives_match_occ, test_native_narrow_annulus_gets_real_interior_comb_sections,

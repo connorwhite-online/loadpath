@@ -244,6 +244,345 @@ def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
         snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="unknown")
 
 
+def test_band_solve_carries_partial_qr_across_strips():
+    from unittest.mock import patch
+
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    source = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    g = source.with_poles(source.poles + [0., 0., .08]).geom.Copy()
+    g.IncreaseDegree(10, 10)
+    target = S.Surface.from_geom(g)
+    kw = dict(u=(.25, .65), v=(.2, .75), continuity=3, tolerance=.5, fair="hermite")
+    expected, _, limit = snapblend.reblend(source, target, **kw)
+    # The first strips have fewer equations than columns. Later strips
+    # must include their rectangular R together with the new weighted rows.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 1024):
+        actual, _, bound = snapblend.reblend(source, target, **kw)
+    np.testing.assert_allclose(actual.poles, expected.poles, atol=1.e-10, rtol=0)
+    np.testing.assert_allclose(bound, limit, atol=1.e-10, rtol=0)
+
+
+def test_peak_search_recovers_plane_between_opposite_crowns():
+    crown = _crown()
+    plane = snapblend.plane_target(crown, (0, 0, 5), (0, 0, 1))
+    hollow = crown.with_poles(2*plane.poles - crown.poles)
+    result = snapblend._peak_blend(crown, hollow, (.25, .75), (.25, .75))
+    np.testing.assert_allclose(result.poles, plane.poles, atol=1.e-10, rtol=0)
+
+
+def _height_peak(s, t):
+    # Independent small-slope check on a shallow 100 x 50 height graph.
+    return np.sqrt(sum(c*s.derivative(t, t, i, j)[..., 2]**2
+                       for i, j, c in S._energy_terms("jerk", 100., 50.))).max()
+
+
+def test_peak_band_reduces_local_rate_without_changing_degree_or_core():
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    flat = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    target = flat.with_poles(flat.poles + [0., 0., .08]).geom.Copy()
+    target.IncreaseDegree(11, 11)
+    raised = S.Surface.from_geom(target)
+    kw = dict(u=(.25, .65), v=(.2, .75), tolerance=.5)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(flat, raised, fair="peak", **kw)
+    with np.testing.assert_raises_regex(ValueError, 'fair="polish" needs continuity=3'):
+        snapblend.reblend(flat, raised, fair="polish", **kw)
+    kw["continuity"] = 3
+    ref, _, _ = snapblend.reblend(flat, raised, fair="hermite", **kw)
+    new, patches, bound = snapblend.reblend(flat, raised, fair="peak", **kw)
+    # No spare control rows beyond the ordinary peak fit at degree 11.
+    unchanged, _, _ = snapblend.reblend(flat, raised, fair="refined", **kw)
+    np.testing.assert_array_equal(unchanged.poles, new.poles)
+    polished, _, _ = snapblend.reblend(flat, raised, fair="polish", **kw)
+    np.testing.assert_array_equal(polished.poles, new.poles)
+    assert (new.udeg, new.vdeg) == (ref.udeg, ref.vdeg)
+    t = np.linspace(0., 1., 113)
+    assert np.linalg.norm(new(t, t)-flat(t, t), axis=2).max() <= bound <= kw["tolerance"]
+    np.testing.assert_allclose(patches[1][1](t, t)[..., 2], 5.08, atol=1.e-10, rtol=0)
+
+    assert _height_peak(new, t) < _height_peak(ref, t)
+    # Extra knots split quadrature without restarting the endpoint weight.
+    refined = raised.insert_knots(u=[.08, .08, .5, .9], v=[.12, .85, .85])
+    other, _, _ = snapblend.reblend(flat, refined, fair="peak", **kw)
+    np.testing.assert_allclose(other(t, t), new(t, t), atol=1.e-10, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(flat, raised, fair="peak", **dict(kw, tolerance=.001))
+
+
+def test_refined_peak_uses_spare_band_rows_and_respects_movement_limit():
+    crown = _crown()
+    source = crown.with_poles(crown.poles * [50., 12.5, 1.])
+    g = snapblend.plane_target(source, (0, 0, 5), (0, 0, 1)).geom.Copy()
+    g.IncreaseDegree(13, 14)
+    target = S.Surface.from_geom(g)
+    kw = dict(u=(.25, .65), v=(.2, .75), continuity=3)
+    ref, _, limit = snapblend.reblend(source, target, fair="peak", tolerance=.5, **kw)
+    fine, faces, bound = snapblend.reblend(source, target, fair="refined", tolerance=.5, **kw)
+    t = np.linspace(0., 1., 161)
+
+    assert _height_peak(fine, t) < _height_peak(ref, t)
+    assert np.linalg.norm(fine(t, t)-source(t, t), axis=2).max() <= bound <= .5
+    np.testing.assert_allclose(faces[1][1](t, t)[..., 2], 5., atol=1e-10, rtol=0)
+    for a, b in (([0., 1.], t), (t, [0., 1.])):
+        for i in range(4):
+            np.testing.assert_allclose(fine.derivative(a, b, i, 3-i),
+                                       ref.derivative(a, b, i, 3-i), atol=1.e-8, rtol=0)
+    # The finer solution has a wider control hull. Recheck the original
+    # peak fit under a tighter limit and reject if neither fits.
+    assert limit < bound
+    other, _, actual = snapblend.reblend(source, target, fair="refined", tolerance=(limit+bound)/2, **kw)
+    np.testing.assert_array_equal(other.poles, ref.poles)
+    assert actual == limit
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(source, target, fair="refined", tolerance=.001, **kw)
+
+
+def test_peak_grid_preserves_sample_and_channel_order():
+    from loadpath.fairfit import _DERIVS
+
+    poles = _crown().poles
+    s = S.Surface(poles, weights=1. + .03*poles[..., 0]*poles[..., 1]).insert_knots(v=[.6])
+    x, y = np.array([.13, .79]), np.array([.21, .48, .77])
+    U, V = [{d: s._basis(axis, t, d) for d in range(4)} for axis, t in (("u", x), ("v", y))]
+    # The minimax solve uses one field. Its line search packs a second
+    # field alongside it and indexes the result by flattened grid site.
+    change = s.poles[..., ::-1] * [.1, -.2, .3]
+    single = snapblend._peak_jets(s, U, V, s.poles)
+    pair = snapblend._peak_jets(s, U, V, np.dstack((s.poles, change)))
+    np.testing.assert_array_equal(single, pair[..., :3])
+    for field, surface in ((single, s), (pair[..., 3:], s.with_poles(change))):
+        for k, (i, j) in enumerate(_DERIVS):
+            expected = surface.derivative(x, y, i, j).reshape(-1, 3)
+            np.testing.assert_allclose(field[:, k], expected, atol=1.e-11)
+
+
+def test_peak_gradients_follow_a_rational_correction():
+    from loadpath.fairfit import _DERIVS
+
+    # Check paired samples on a skew chart with a repeated knot.
+    s = _crown()
+    poles = s.poles.copy()
+    poles[..., 0] += .2*poles[..., 1]
+    weights = 1. + .03*poles[..., 0]*poles[..., 1]
+    s = S.Surface(poles, weights=weights).insert_knots(u=[.4, .4])
+    x, y = np.array([.22, .57, .71]), np.array([.79, .35, .58])
+    U, V = [{d: s._basis(axis, t, d) for d in range(4)} for axis, t in (("u", x), ("v", y))]
+
+    def jets(surface):
+        return np.stack([surface.derivative(x, y, i, j, grid=False) for i, j in _DERIVS], axis=1)
+
+    modes = np.random.default_rng(17).normal(size=(*s.poles.shape[:2], 2))
+    direction = np.array([[.2, -.1, .3], [-.15, .5, .2]])
+    grad = snapblend._peak_gradients(s, modes, jets(s), U, V)
+    h = 1.e-6
+    step = h*(modes @ direction)
+    a, b = [snapblend._rates(jets(s.with_poles(s.poles + sign*step))) for sign in (1., -1.)]
+    np.testing.assert_allclose(np.einsum("ijk,jk->i", grad, direction), (a-b)/(2*h), rtol=1.e-6)
+
+
+def test_band_rank_certifies_only_well_separated_modes():
+    from unittest.mock import patch
+
+    R = np.asfortranarray([[2., -1., 3.], [0., 4., .5], [0., 0., -2.]])
+    original = R.copy()
+    with patch.object(np.linalg, "matrix_rank", wraps=np.linalg.matrix_rank) as svd:
+        assert snapblend._full_band_rank(R)
+        svd.assert_not_called()
+        np.testing.assert_array_equal(R, original)
+
+        # The last mode can be dependent despite a nonzero diagonal.
+        # Defer both sides of the numerical cutoff to the original SVD.
+        for scale, full in ((0., False), (1., False), (100., True)):
+            R[-1, -1] = scale * np.finfo(float).eps
+            assert snapblend._full_band_rank(R) == full
+        assert svd.call_count == 3
+
+    # A small candidate inverse alone is insufficient. Its residual
+    # must expose a bad factorization even if LAPACK reports success.
+    R[-1, -1] = 0.
+    with patch("scipy.linalg.lapack.dtrtri", return_value=(np.eye(3), 0)):
+        assert not snapblend._full_band_rank(R)
+
+
+def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    flat = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    g = flat.with_poles(flat.poles + [0., 0., .08]).geom.Copy()
+    g.IncreaseDegree(15, 15)
+    target = S.Surface.from_geom(g)
+    u, v = (.25, .65), (.2, .75)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(flat, target, u=u, v=v, tolerance=.5, fair="balanced")
+    kw = dict(u=u, v=v, continuity=3)
+    ref, _, limit = snapblend.reblend(flat, target, **kw, tolerance=.5, fair="refined")
+    new, faces, bound = snapblend.reblend(flat, target, **kw, tolerance=.5, fair="balanced")
+    t = np.linspace(0., 1., 161)
+
+    def peaks(s):
+        # Independent third derivatives in physical coordinates on the shallow graph.
+        def rate(x, y):
+            return np.sqrt(sum(c*s.derivative(x, y, i, j)[..., 2]**2
+                               for i, j, c in S._energy_terms("jerk", 100., 50.))).max()
+        return np.array([rate(t, t), max(rate(u, t), rate(t, v))])
+
+    assert np.all(peaks(new) < peaks(ref))
+    np.testing.assert_allclose(faces[1][1](t, t)[..., 2], 5.08, atol=1.e-10, rtol=0)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      ref.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+    assert limit < bound <= .5
+    other, _, actual = snapblend.reblend(flat, target, **kw, tolerance=(limit+bound)/2, fair="balanced")
+    np.testing.assert_array_equal(other.poles, ref.poles)
+    assert actual == limit
+
+    # Both chord lengths are positive, but collinear tangents leave no
+    # normal for the curvature correction. Keep the input to that step.
+    poles = np.zeros_like(ref.poles)
+    poles[..., 0] = ref.poles[..., 0] + ref.poles[..., 1]
+    singular = ref.with_poles(poles)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        assert snapblend._balanced_band(singular, u, v) is singular
+
+
+def test_local_can_recover_an_over_budget_cylinder():
+    arc = S.arc((0, 0, 0), 50., angle=.51)
+    p = np.stack((arc.poles, arc.poles + [0., 0., 32.]), axis=1)
+    source = S.Surface(p + [.026, .018, .066], 2, 1)
+    cylinder = S.Surface(p, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    g = cylinder.geom.Copy()
+    g.IncreaseDegree(13, 13)
+    u, v = (.34, .70), (.29, .67)
+    kw = dict(u=u, v=v, continuity=3)
+    target = snapblend.place_target(source, S.Surface.from_geom(g), **kw)
+
+    # Near the left transition, even the Balanced fit misses this budget.
+    limit = .090009
+    balanced, _, _ = snapblend.reblend(source, target, **kw, tolerance=.5, fair="balanced")
+    x, y = [.2784], [.655]
+    assert np.linalg.norm(balanced(x, y) - source(x, y)) > limit
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(source, target, **kw, tolerance=limit, fair="balanced")
+    new, faces, bound = snapblend.reblend(source, target, **kw, tolerance=limit, fair="local")
+    t = np.linspace(0., 1., 97)
+    assert np.linalg.norm(new(t, t) - source(t, t), axis=2).max() <= bound <= limit
+    np.testing.assert_allclose(faces[1][1](t, t), target(np.linspace(*u, 97), np.linspace(*v, 97)),
+                               atol=1.e-10, rtol=0)
+
+
+def test_local_shortens_a_step_to_preserve_the_movement_bound():
+    saddle = S.Surface([[[x, y, .2*(x/50.)*(y/25.)] for y in (-25., 25.)]
+                        for x in (-50., 50.)], 1, 1)
+    g = snapblend.plane_target(saddle, (0, 0, 0), (0, 0, 1)).geom.Copy()
+    g.IncreaseDegree(16, 16)
+    target = S.Surface.from_geom(g)
+    kw = dict(u=(.375, .625), v=(.375, .625), continuity=3)
+    start, _, low = snapblend.reblend(saddle, target, **kw, tolerance=.5, fair="balanced")
+    full, _, high = snapblend.reblend(saddle, target, **kw, tolerance=.5, fair="local")
+    # Enough room for a half step but not the full Local correction.
+    limit = (low + 2*high)/3
+    fit, _, bound = snapblend.reblend(saddle, target, **kw, tolerance=limit, fair="local")
+    assert low < bound <= limit < high
+    np.testing.assert_allclose(fit.poles, (start.poles + full.poles)/2, atol=1.e-10, rtol=0)
+
+    # Now even half is over budget. Recover the midpoint between a
+    # quarter and a half while retaining the same core and rim.
+    tighter = low + 7*(high - low)/16
+    shorter, _, actual = snapblend.reblend(saddle, target, **kw, tolerance=tighter, fair="local")
+    assert low < actual <= tighter < bound
+    np.testing.assert_allclose(shorter.poles, start.poles + 3*(full.poles - start.poles)/8,
+                               atol=1.e-10, rtol=0)
+
+
+def test_local_step_reduces_each_transition_and_free_join_peak():
+    crown = _crown()
+    source = crown.with_poles(crown.poles * [50., 12.5, 1.])
+    flat = snapblend.plane_target(source, (0, 0, 5), (0, 0, 1))
+    g = flat.geom.Copy()
+    g.IncreaseDegree(15, 15)
+    target = S.Surface.from_geom(g)
+    u, v = (.25, .65), (.2, .75)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="local")
+    kw = dict(u=u, v=v, continuity=3, tolerance=.5)
+    ref, _, _ = snapblend.reblend(source, target, **kw, fair="balanced")
+    new, faces, bound = snapblend.reblend(source, target, **kw, fair="local")
+
+    # Independent samples on the split faces of this shallow graph.
+    # Scale z derivatives to physical lengths, including on the shared edges.
+    def peaks(s):
+        t = np.linspace(0., 1., 98)
+        result = []
+        for i, (a, b) in enumerate(zip((0., *u), (*u, 1.))):
+            for j, (c, d) in enumerate(zip((0., *v), (*v, 1.))):
+                if i == j == 1:
+                    continue
+                x, y = a+(b-a)*t, c+(d-c)*t
+                q = sum(w*s.derivative(x, y, m, n)[..., 2]**2
+                        for m, n, w in S._energy_terms("jerk", 100., 50.))
+                result.append(q.max())
+                if i == 1:
+                    result.extend((q[0].max(), q[-1].max()))
+                if j == 1:
+                    result.extend((q[:, 0].max(), q[:, -1].max()))
+        return np.array(result)
+
+    local_peaks = peaks(new)
+    assert np.all(local_peaks < peaks(ref))
+    assert bound <= .5
+    np.testing.assert_allclose(faces[1][1].poles[..., 2], 5., atol=1.e-10, rtol=0)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      ref.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+
+    # With room for two full interior jets, another regional solve
+    # improves the same sixteen peaks without enlarging the bound.
+    polished, parts, limit = snapblend.reblend(source, target, **kw, fair="polish")
+    assert np.all(peaks(polished) < local_peaks)
+    assert limit <= bound
+    assert np.linalg.norm(polished.poles - new.poles, axis=2).max() <= kw["tolerance"]
+    np.testing.assert_array_equal(parts[1][1].poles, faces[1][1].poles)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(polished.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+
+
+def test_polish_recovers_peaks_after_shortening_the_chart_step():
+    from unittest.mock import patch
+
+    crown = _crown()
+    source = crown.with_poles(crown.poles * [80., 30., 1.])
+    flat = snapblend.plane_target(source, (0, 0, 5), (0, 0, 1)).geom.Copy()
+    flat.IncreaseDegree(15, 15)
+    target = S.Surface.from_geom(flat)
+    u, v = (.25, .65), (.2, .75)
+    kw = dict(u=u, v=v, continuity=3, tolerance=.5)
+    propose = snapblend._balanced_proposal
+    with patch.object(snapblend, "_balanced_proposal", wraps=propose) as calls:
+        result, parts, bound = snapblend.reblend(source, target, **kw, fair="polish")
+    # Balanced, Local, then two searches sharing the same Polish factor.
+    assert calls.call_count == 4
+    local, _, _, (_, factor, _), _ = calls.call_args_list[-2].args
+    accepted, _, _, (_, reused, _), _, missed = calls.call_args_list[-1].args
+    assert reused is factor and missed.any()
+    assert accepted is not local and bound <= kw["tolerance"]
+    assert np.linalg.norm(result.poles - local.poles, axis=2).max() <= kw["tolerance"]
+    np.testing.assert_allclose(parts[1][1].poles[..., 2], 5., atol=1.e-10, rtol=0)
+
+    # Independent third derivatives on the shallow 160 x 120 graph.
+    t = np.linspace(0., 1., 161)
+
+    def peaks(s):
+        def rate(x, y):
+            return sum(c*s.derivative(x, y, i, j)[..., 2]**2
+                       for i, j, c in S._energy_terms("jerk", 160., 120.)).max()
+        return np.array([rate(t, t), rate(u, t), rate(t, v)])
+
+    assert np.all(peaks(result) < peaks(accepted))
+    origin = accepted.poles.mean(axis=(0, 1))
+    assert np.all(snapblend._region_peaks(result, u, v, origin)
+                  < snapblend._region_peaks(accepted, u, v, origin))
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -288,5 +627,17 @@ if __name__ == "__main__":
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_placement_is_stationary_for_a_mixed_weight_c3_splice()
     test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets()
+    test_band_solve_carries_partial_qr_across_strips()
+    test_peak_search_recovers_plane_between_opposite_crowns()
+    test_peak_band_reduces_local_rate_without_changing_degree_or_core()
+    test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
+    test_peak_grid_preserves_sample_and_channel_order()
+    test_peak_gradients_follow_a_rational_correction()
+    test_band_rank_certifies_only_well_separated_modes()
+    test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
+    test_local_can_recover_an_over_budget_cylinder()
+    test_local_shortens_a_step_to_preserve_the_movement_bound()
+    test_local_step_reduces_each_transition_and_free_join_peak()
+    test_polish_recovers_peaks_after_shortening_the_chart_step()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

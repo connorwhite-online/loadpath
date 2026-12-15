@@ -12,6 +12,15 @@ Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
 With --guard --refine N, also fit N constrained angular refinement
 rounds and render the angular pair before and after refinement.
+Add --quartic to compare quadratic and quartic refinement from the
+same guarded fit. Both use the same number of refinement rounds.
+Use --sextic to compare quartic with staged quartic then sextic
+refinement at the same total round count (at least two).
+Use --rim to compare staged sextic with adaptive perimeter weighting.
+Use --focus to compare the rim fit with one extra reweighted edge step.
+Add --focus-steps N above one to compare one step with up to N steps.
+Use --repair with positive --refine to compare all three screen fits
+before and after optional curvature comb repair.
 --triangle-precision also bounds the interiors of clipped GLB triangles
 and repeats the bound after STEP import.
 
@@ -84,9 +93,12 @@ def timed(points, band, methods, repeats, probes, triangles=None, precision=None
             options = methods[key].copy()
             energy = options.pop("energy", key)
             refine = options.pop("refine", 0)
+            loss = options.pop("refine_loss", "quadratic")
+            focus_steps = options.pop("focus_steps", 1)
             field = Field(**options) if energy == "angular" else None
             surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
-                                peak_samples=probes, peak_triangles=triangles, triangle_precision=precision)
+                                peak_samples=probes, peak_triangles=triangles, triangle_precision=precision,
+                                refine_loss=loss, focus_steps=focus_steps)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
     for key in methods:
@@ -156,7 +168,8 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
     sheets(rows, {angle: path}, band, guard, refine, bounded)
 
 
-def sheets(rows, paths, band, guard, refine=0, bounded=False):
+def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False, focus=False,
+           repair=None, focus_steps=1):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -177,10 +190,11 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False):
     rendered = [(name, extent, [(tiles(s, extent), row) for s, row in pair])
                 for name, extent, pair in rows]
     for angle, path in paths.items():
-        _sheet(rendered, path, band, angle, guard, refine, bounded)
+        _sheet(rendered, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair, focus_steps)
 
 
-def _sheet(rows, path, band, angle, guard, refine, bounded):
+def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair=None,
+           focus_steps=1):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -196,11 +210,26 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
     label(60, 52, "LOADPATH     /     REFLECTION STUDY", 25, accent, True)
     label(60, 116, "Porsche 911 Carrera 4S", 56, bold=True)
     axis = "fit axis" if angle == 35 else "unseen axis"
+    if repair:
+        axis = "lighting"
     limit = "triangle limit" if bounded else "probe limit" if guard else "soft band"
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
-    label(846, 222, "Guarded angular" if refine else "Fairfit curvature energy", 33, bold=True, anchor="mt")
-    label(1640, 222, "Refined angular" if refine else "With angular energy", 33, accent, True, "mt")
+    titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
+    if repair:
+        titles = (repair, "With comb repair")
+    elif focus_steps > 1:
+        titles = ("One focused step", f"Up to {focus_steps} focused steps")
+    elif focus:
+        titles = ("Adaptive rim weighting", "Focused rim step")
+    elif rim:
+        titles = ("Quartic then sextic", "Adaptive rim weighting")
+    elif sextic:
+        titles = ("Quartic refinement", "Quartic then sextic")
+    elif quartic:
+        titles = ("Quadratic refinement", "Quartic refinement")
+    label(846, 222, titles[0], 33, bold=True, anchor="mt")
+    label(1640, 222, titles[1], 33, accent, True, "mt")
     y = 300
     for index, (name, extent, pair) in enumerate(rows, 1):
         bottom = y + pair[0][0][angle].height
@@ -209,8 +238,9 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
         label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
         label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
-        label(60, y + 238, "Field RMS", 27, muted)
-        a, b = (1e6 * row[f"field{angle}"]["fieldRms"] for _, row in pair)
+        label(60, y + 238, "Sampled field peak" if quartic or sextic or rim or focus else "Field RMS", 27, muted)
+        metric = "fieldPeak" if quartic or sextic or rim or focus else "fieldRms"
+        a, b = (1e6 * row[f"field{angle}"][metric] for _, row in pair)
         label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
         label(60, y + 337, "µrad/mm²", 23, muted)
         for cx, (tiles, row) in zip((846, 1640), pair):
@@ -225,7 +255,12 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
     image.crop((0, 0, image.width, y + 140)).save(path)
 
 
-def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None):
+def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
+              quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1):
+    if (not isinstance(focus_steps, (int, np.integer)) or isinstance(focus_steps, bool)
+            or focus_steps < 1 or (focus_steps != 1 and not focus)):
+        raise ValueError("focus_steps must be a positive integer and needs focus when changed")
+    focus_steps = int(focus_steps)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if meshes is not None and (probes is None or precision is None):
@@ -233,13 +268,40 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
     rows, panels = [], {}
     methods = {"fairfit": {}, "angular": dict(strength=strength, angles=[35., 125.]), "highlight": {}, "isotropic": {}}
     render = ("fairfit", "angular")
-    if refine:
+    if repair:
+        if refine < 1 or probes is None or quartic or sextic or rim or focus:
+            raise ValueError("comb repair needs probes, positive refinement and no other comparison")
+        labels = {"highlight": "Two screen axes", "highlight4": "Four screen axes", "isotropic": "All screen angles"}
+        methods["highlight4"] = {}
+        for energy in labels:
+            methods[energy + "Repair"] = dict(energy=energy, refine=refine, refine_loss="repair")
+    elif refine:
         if probes is None:
             raise ValueError("refinement needs mesh probes")
         methods["refined"] = dict(methods["angular"], energy="angular", refine=refine)
         render = ("angular", "refined")
+    rim = rim or focus
+    if (sextic or rim) and refine < 2:
+        raise ValueError("sextic comparison requires at least two refinement rounds")
+    if quartic or sextic or rim:
+        if not refine:
+            raise ValueError("quartic comparison requires refinement")
+        methods["quartic"] = dict(methods["refined"], refine_loss="quartic")
+        render = ("refined", "quartic")
+    if sextic or rim:
+        methods["sextic"] = dict(methods["refined"], refine_loss="sextic")
+        render = ("quartic", "sextic")
+    if rim:
+        methods["rim"] = dict(methods["refined"], refine_loss="rim")
+        render = ("sextic", "rim")
+    if focus:
+        methods["focus"] = dict(methods["refined"], refine_loss="focus", refine=refine+1)
+        render = ("rim", "focus")
+        if focus_steps > 1:
+            methods["continued"] = dict(methods["focus"], refine=refine+focus_steps, focus_steps=focus_steps)
+            render = ("focus", "continued")
     for name, grid in grids.items():
-        pair, panels[name] = [], {}
+        views, panels[name] = {}, {}
         samples = None if probes is None else probes[name]
         mesh = triangles = None
         if meshes is not None:
@@ -262,18 +324,31 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
                 quality.update(probes=len(extra), probeMaxMm=float(delta.max()),
                                probeAboveBand=int((delta > band).sum()))
             stats.update(quality)
+            if "repairStatus" in s.fit:
+                stats["repairStatus"] = s.fit["repairStatus"]
+            if key in ("focus", "continued"):
+                for field in ("focusStatus", "focusAttempts", "focusAccepted"):
+                    stats[field] = s.fit[field]
+            if key in ("rim", "focus", "continued"):
+                stats["rimStatus"] = s.fit["rimStatus"]
             panels[name][key] = stats
-            if key in render:
-                pair.append((back, stats))
+            views[key] = back, stats
             print(name, key, json.dumps(stats, allow_nan=False), flush=True)
-        rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), pair))
+        rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), views))
     results = dict(softBandMm=band, guarded=probes is not None, strength=strength, warmRepeats=repeats, trainGrid=33,
                    testCentresPerFace=1024, methods=methods, panels=panels)
     if meshes is not None:
         results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
-    paths = {angle: out / f"zebra-{angle}.png" for angle in (35, 80)}
-    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None)
+    comparisons = [(render, None)]
+    if repair:
+        comparisons = [((key, key + "Repair"), title) for key, title in labels.items()]
+    for keys, title in comparisons:
+        pairs = [(name, extent, [views[k] for k in keys]) for name, extent, views in rows]
+        prefix = f"zebra-{keys[0]}" if repair else "zebra"
+        paths = {angle: out / f"{prefix}-{angle}.png" for angle in (35, 80)}
+        sheets(pairs, paths, band, probes is not None, refine, bounded=meshes is not None,
+               quartic=quartic, sextic=sextic, rim=rim, focus=focus, repair=title, focus_steps=focus_steps)
     return results
 
 
@@ -285,12 +360,31 @@ if __name__ == "__main__":
     parser.add_argument("--strength", type=float, default=1.)
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
-    parser.add_argument("--refine", type=int, default=0, help="additional constrained angular rounds with --guard")
+    parser.add_argument("--refine", type=int, default=0, help="additional constrained rounds with --guard")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--repair", action="store_true", help="compare comb repair on screen fits")
+    comparison.add_argument("--quartic", action="store_true", help="compare quartic and quadratic refinement")
+    comparison.add_argument("--sextic", action="store_true", help="compare quartic and staged sextic refinement")
+    comparison.add_argument("--rim", action="store_true", help="compare staged sextic with adaptive rim weighting")
+    comparison.add_argument("--focus", action="store_true", help="compare rim with one extra focused edge step")
+    parser.add_argument("--focus-steps", type=int, default=1, help="compare one with up to N focused steps")
     parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     args = parser.parse_args()
     guard = args.guard or args.triangle_precision is not None
     if args.refine < 0 or (args.refine and not guard):
         parser.error("--refine needs a nonnegative count and --guard when positive")
+    if args.repair and not args.refine:
+        parser.error("--repair needs positive --refine")
+    if args.quartic and not args.refine:
+        parser.error("--quartic needs positive --refine")
+    if args.sextic and args.refine < 2:
+        parser.error("--sextic needs --refine of at least two")
+    if args.rim and args.refine < 2:
+        parser.error("--rim needs --refine of at least two")
+    if args.focus and args.refine < 2:
+        parser.error("--focus needs --refine of at least two")
+    if args.focus_steps < 1 or (args.focus_steps != 1 and not args.focus):
+        parser.error("--focus-steps must be positive and needs --focus when changed")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     grids, probes = six_faces(args.glb, guard=True) if guard else (six_faces(args.glb), None)
@@ -302,4 +396,6 @@ if __name__ == "__main__":
             from porsche_window_mesh import meshes
         source = meshes(args.glb, grids)
     benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats,
-              probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision)
+              probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision,
+              quartic=args.quartic, sextic=args.sextic, rim=args.rim, focus=args.focus, repair=args.repair,
+              focus_steps=args.focus_steps)

@@ -115,6 +115,32 @@ def test_nurbs_jets_and_knot_insertion_match_opencascade():
     assert np.isclose(s.gram(0, 0).sum(), 1)
 
 
+def test_grid_partials_through_order_three_match_paired_rows():
+    # The peak search contracts both the starting poles and a change field.
+    rng = np.random.default_rng(13)
+    poles = rng.normal(size=(7, 4, 3))
+    fields = np.dstack((poles, rng.normal(size=poles.shape)))
+    fields.setflags(write=False)
+    x, y = np.insert(np.linspace(0, 1, 7), 1, .12), np.linspace(0, 1, 5)
+    uv = np.repeat(x, len(y)), np.tile(y, len(x))
+    for weights in (None, rng.uniform(.5, 1.5, (7, 4))):
+        s = S.Surface(poles, 3, 2, weights=weights, uknots=[0]*4 + [.12, .12, .76] + [1]*4)
+        U = {d: s._basis("u", x, d) for d in range(4)}
+        V = {d: s._basis("v", y, d) for d in range(4)}
+        jets = s._partials(U, V, values=fields, order=3, include_lower=True)
+        top = s._partials(U, V, values=fields, order=3)
+        assert set(jets) == {(i, j) for i in U for j in V if i+j <= 3}
+        assert set(top) == {(i, j) for i, j in jets if i+j == 3}
+        # Include fourth-order mixed partials to exercise the general quotient rule.
+        general = s._partials(U, V, values=fields, order=4, include_lower=True)
+        for (i, j), block in jets.items():
+            np.testing.assert_array_equal(block, general[i, j])
+            ref = s.rows(*uv, i, j) @ fields.reshape(-1, 6)
+            np.testing.assert_allclose(block.reshape(-1, 6), ref, atol=1e-9, rtol=1e-10)
+            if i+j == 3:
+                np.testing.assert_array_equal(block, top[i, j])
+
+
 def test_from_geom_normalizes_a_private_copy_with_repeated_knots():
     rng = np.random.default_rng(19)
     g = S.Surface(rng.normal(size=(7, 4, 3)), 3, 2, weights=rng.uniform(.5, 1.5, (7, 4)),
@@ -947,6 +973,101 @@ def test_sparse_peak_projection_when_quadratic_already_meets_rms():
     assert d.max() <= .15 and np.sqrt(np.mean(d**2)) < 1.
 
 
+def test_height_projection_aligns_mixed_rows_after_partition():
+    from unittest.mock import patch
+    grid = np.array([[.8, .6, 0.], [0., 0., 0.]])
+    probes = np.array([.68, .55])
+    U = np.array([[1., 0.], [1., 0.]])
+    W = np.array([[.6, .4, 0.], [.7, .3, 0.]])
+    # A valid top-three partition interleaves grid, probe, grid. Both
+    # probes are satisfied by the minimum displacement of the grid alone.
+    with patch.object(np, "argpartition", return_value=np.array([3, 1, 2, 0])):
+        Z = S._limit_heights(grid, np.eye(2), np.eye(3), probes, U, W,
+                             np.zeros_like(grid), np.eye(6), np.ones(6), .5)
+    target = .5 * (1 - np.sqrt(np.finfo(float).eps))
+    np.testing.assert_allclose(Z, np.maximum(grid - target, 0), rtol=0, atol=1e-14)
+
+
+def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
+    from unittest.mock import patch
+    from scipy.optimize import nnls
+    grid = np.zeros((2, 3))
+    grid[0, 0] = -.49
+    probes = np.array([.6, -.65])
+    U = np.array([[.5, .5], [1., 0.]])
+    W = np.array([[1., 0., 0.], [0., 1., 0.]])
+    modes = np.eye(6)
+    keep = np.ones(6)
+    P = np.zeros_like(grid)
+    warm = S._HeightActiveSet()
+
+    def project(n):
+        args = grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n], P, modes, keep, .5
+        with patch("scipy.optimize.nnls", wraps=nnls) as solve:
+            Z = S._limit_heights(*args, warm=warm)
+        np.testing.assert_allclose(Z, S._limit_heights(*args), rtol=0, atol=1e-13)
+        return solve.call_count
+
+    # Enforcing the probe exposes a second, grid constraint.
+    assert project(1) == 2
+    assert project(1) == 1
+    keep[0] = .01  # The first grid point is now free.
+    project(1)
+    np.testing.assert_array_equal(warm.projected, [[-.5, 0., 0., -.5, 0., 0.]])
+    assert project(1) == 1
+    project(2)  # The appended witness must be checked too.
+    # Both old inequalities are now slack, so the prediction gives a
+    # zero step. A fresh solve must enforce the opposite side instead.
+    P[:, 0] = 1.3
+    P[0, 1] = -.65
+    project(2)
+
+
+def test_height_projection_defers_only_the_free_net_probe_scan():
+    from unittest.mock import patch
+    grid = np.zeros((2, 3))
+    grid[0, 0] = -.49
+    probes = np.array([.6, 0., 0., -.65])
+    U = np.array([[.5, .5], [1., 0.], [0., 1.], [1., 0.]])
+    W = np.array([[1., 0., 0.], [0., 0., 1.], [0., 0., 1.], [0., 1., 0.]])
+    P = np.zeros_like(grid)
+    modes = np.eye(6)
+    warm = S._HeightActiveSet()
+
+    def project(n):
+        return S._limit_heights(grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n],
+                                P, modes, np.ones(6), .5, warm=warm)
+
+    project(3)  # The first probe brings the first grid point into the active set.
+    projected = warm.projected
+    P[0, 0] = .02  # The grid alone now proves the free net infeasible.
+    with patch.object(np, "einsum", wraps=np.einsum) as dot:
+        Z = project(3)
+    # Evaluate the predicted probe, then check all three on the correction.
+    assert warm.projected is projected
+    assert [c.args[1].shape[0] for c in dot.call_args_list if c.args[0] == "ij,ij->i"] == [1, 3]
+    target = .5 * (1 - np.sqrt(np.finfo(float).eps))
+    expected = np.zeros_like(P)
+    expected[0, 0] = target - .49
+    expected[1, 0] = 2 * (.6 - target) - expected[0, 0]
+    np.testing.assert_allclose(Z, expected, rtol=0, atol=1e-13)
+
+    # A new witness outside the prediction needs another batch. Both
+    # probe residuals must still be taken relative to the original P.
+    expected[0, 1] = target - .65
+    np.testing.assert_allclose(project(4), expected, rtol=0, atol=1e-13)
+    P[:, 0] = [.01, .19]
+    P[0, 1] = -.15
+    assert project(4) is P  # Feasible at the limit, no inward correction.
+
+    # A different metric moves the second height more cheaply. Reusing
+    # the previous projected rows would give the wrong displacement.
+    modes = np.diag([1., 1., 1., 5., 1., 1.])
+    P.fill(0.)
+    expected[:, 0] = 2 * (.6 - target) * np.array([1., 25.]) / 26
+    np.testing.assert_allclose(project(4), expected, rtol=0, atol=1e-13)
+
+
 def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
     x, y = np.mgrid[-8:8:17j, 6:-6:13j]
     X = np.stack((x, y, x + 2*y), axis=-1)
@@ -1006,6 +1127,23 @@ def test_panel_grid_seams_and_budget():
     assert len(rows) == 3 and all(len(row) == 1 for row in rows)
     np.testing.assert_allclose(rows[1][0].poles[-1], rows[2][0].poles[0])
     assert whole.fit["rmsDeviation"] <= 0.7
+
+
+def test_shared_basis_derivatives_at_repeated_knots():
+    from scipy.interpolate import BSpline
+
+    for p in (2, 7, 15):
+        knots = np.repeat([0., .17, .53, .81, 1.], [p+1, 1, p, min(p, 3), p+1])
+        t = np.r_[np.linspace(0., 1., 31), np.unique(knots)]
+        ref = BSpline(knots, np.eye(len(knots)-p-1), p)
+        jet = S._coxdeboor(knots, p, t, 3, through=True)
+        assert len(jet) == 4
+        for d, block in enumerate(jet):
+            np.testing.assert_array_equal(block, S._coxdeboor(knots, p, t, d))
+            if d <= p:
+                np.testing.assert_allclose(block, ref(t, nu=d), atol=1.e-9, rtol=1.e-12)
+            else:
+                assert not block.any()
 
 
 def test_basis_matches_opencascade():

@@ -109,3 +109,5 @@ Parts from the eval suite (15/15 pass on a fresh analysis of the delivered mesh)
 ## License
 
 MIT
+
+<!-- mcp-name: io.github.connorwhite-online/loadpath -->
