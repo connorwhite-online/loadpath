@@ -34,9 +34,12 @@ Reusing peak locations after knot insertion is checked on a quintic
 crown and the six reopened Carrera panels with both distance losses.
 The optional one-degree trim sweep is checked against peaks moving
 between lights and finer angular scans on the reopened Carrera faces.
+The fused sweep is checked against full fields, tied and singular
+directions, and both swept Carrera fits and their STEP measurements.
 """
 import numpy as np
-from numba import njit
+from numba import config, njit
+from numba.extending import register_jitable
 
 from . import classa, fairfit, surfacing as S
 
@@ -60,19 +63,31 @@ def zebra_field(jets, size, angles=_ANGLES):
     """
     jets = np.asarray(jets)
     angles = np.atleast_1d(angles)
+    _check_field(jets, size, angles)
+    terms = _stripe_terms(jets.T[:, :, None], np.cos(angles), np.sin(angles),
+                          (classa.STRIPE_PITCH/size)**2, not jets[:, :2].any())
+    d = terms[-1]
+    return np.stack(terms[:-1], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+
+
+def _check_field(jets, size, angles):
     if jets.ndim != 2 or jets.shape[1] != 9 or not np.isfinite(jets).all():
         raise ValueError("expected a finite (points, 9) array of height derivatives")
     if not np.isfinite(size) or size <= 0:
         raise ValueError("expected a positive finite panel size")
     if angles.ndim != 1 or not len(angles) or not np.isfinite(angles).all():
         raise ValueError("expected finite strip orientations")
-    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T[:, :, None]
-    c, s = np.cos(angles), np.sin(angles)
+
+
+@register_jitable
+def _stripe_terms(derivatives, c, s, pitch2, normal):
+    """The same mirror law for a vectorized field or a single site and light."""
+    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = derivatives
     ax, ay = -2*(xx*c + xy*s), -2*(xy*c + yy*s)
     # In fairfit's tangent frames both slopes vanish identically. At
     # normal incidence the phase through second order is just a.
-    if not (p.any() or q.any()):
-        return _stripe_rates(size, ax, ay, -2*(xxx*c + xxy*s), -2*(xxy*c + xyy*s), -2*(xyy*c + yyy*s))
+    if normal:
+        return _stripe_rates(pitch2, ax, ay, -2*(xxx*c + xxy*s), -2*(xxy*c + xyy*s), -2*(xyy*c + yyy*s))
     # A reflected ray is (-2p, -2q, 1-p²-q²) up to scale. The light's
     # angular phase is atan2(a, b), its projected gradient g = N/L.
     a, b = -2*(p*c + q*s), 1 - p*p - q*q
@@ -80,7 +95,7 @@ def zebra_field(jets, size, angles=_ANGLES):
     L = a*a + b*b
     # When the ray points along the strip, both coordinates of atan2
     # vanish and there is no phase to differentiate.
-    if (np.abs(L) <= (np.finfo(float).eps * np.abs(1 + p*p + q*q))**2).any():
+    if np.any(np.abs(L) <= (np.finfo(np.float64).eps * np.abs(1 + p*p + q*q))**2):
         raise ValueError("singular reflection phase: ray parallel to strip")
     gx, gy = (b*ax - a*bx)/L, (b*ay - a*by)/L
     # Differentiate g. The mixed entry uses d(gx)/dy.
@@ -92,15 +107,15 @@ def zebra_field(jets, size, angles=_ANGLES):
     hxx = (second(xxx, xxy, xx*xx + xy*xy) - gx*lx)/L
     hxy = (second(xxy, xyy, xx*xy + xy*yy) + by*ax - ay*bx - gx*ly)/L
     hyy = (second(xyy, yyy, xy*xy + yy*yy) - gy*ly)/L
-    return _stripe_rates(size, gx, gy, hxx, hxy, hyy)
+    return _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy)
 
 
-def _stripe_rates(size, gx, gy, hxx, hxy, hyy):
+@register_jitable
+def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     # The stripe tangent is perpendicular to g. Its angle changes at
     # det(g, dg)/|g|² and its spacing is pitch/|g|.
-    d = gx*gx + gy*gy + (classa.STRIPE_PITCH/size)**2
-    return np.stack([gx*hxy - gy*hxx, gx*hyy - gy*hxy,
-                     -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+    d = gx*gx + gy*gy + pitch2
+    return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
 
 
 def _zebra_controls(jets, size):
@@ -658,12 +673,47 @@ def _quadratic_callbacks(H, g, slack=None):
     return value, gradient
 
 
+@njit(cache=True, error_model="numpy")
+def _scan_lights(jets, c, s, pitch2, normal):
+    """Reduce the two squared rates without materializing the light field."""
+    maxima = np.full((len(c), 2), -np.inf)
+    sites = np.zeros((len(c), 2), dtype=np.intp)
+    for i in range(len(jets)):
+        row = jets[i]
+        for j in range(len(c)):
+            x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal)
+            # Normalize before squaring, in the same order as zebra_field.
+            x, y, u, v = x/d, y/d, u/d, v/d
+            direction = x*x + y*y
+            spacing = u*u + v*v
+            # Preserve the first winner on a tie. A nonfinite value
+            # must never disappear behind a finite maximum.
+            if direction > maxima[j, 0] or np.isnan(direction):
+                maxima[j, 0] = direction
+                sites[j, 0] = i
+            if spacing > maxima[j, 1] or np.isnan(spacing):
+                maxima[j, 1] = spacing
+                sites[j, 1] = i
+    return maxima, sites
+
+
 def _light_maxima(jets, size, angles):
     """Squared rates and first maximizing site per light and rate.
 
-    Bound the field array independently of the number of trim sites.
-    A tie across two blocks keeps the earlier site, as for argmax.
+    Real double sweeps need only the running maxima. Keep the blocked
+    NumPy reduction for other precisions and when JIT is disabled.
     """
+    jets, angles = np.asarray(jets), np.asarray(angles)
+    if (not config.DISABLE_JIT and jets.dtype == angles.dtype == np.float64
+            and np.asarray(size).dtype == np.float64):
+        _check_field(jets, size, angles)
+        # Use NumPy's original light vectors and pitch. One ulp can
+        # change the active site or the outcome of a tight comparison.
+        pitch2 = (classa.STRIPE_PITCH/size)**2
+        maxima, sites = _scan_lights(np.ascontiguousarray(jets), np.cos(angles), np.sin(angles),
+                                     pitch2, not jets[:, :2].any())
+        if np.isfinite(maxima).all():
+            return maxima, sites
     maxima = np.full((len(angles), 2), -np.inf)
     sites = np.zeros_like(maxima, dtype=np.intp)
     block = max(1, S._BASIS_CACHE_MAX_ENTRY // (4*len(angles)*max(8, jets.itemsize)))

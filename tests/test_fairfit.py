@@ -1061,10 +1061,60 @@ def test_trim_sweep_keeps_first_maximum_across_site_blocks():
     jets = np.vstack((jets, jets))
     field = hf.zebra_field(jets, 1., np.deg2rad(np.arange(180)))
     peaks = (field*field).sum(axis=-1)
-    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3*180*4*jets.itemsize):
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3*180*4*jets.itemsize), \
+            patch.object(hf.config, "DISABLE_JIT", True):
         values, sites = hf._light_maxima(jets, 1., hf._SWEEP)
     np.testing.assert_allclose(values, peaks.max(axis=0), rtol=1e-12)
     np.testing.assert_array_equal(sites, peaks.argmax(axis=0))
+
+
+def test_light_scan_matches_full_fields_and_first_sites_exactly():
+    from loadpath import highlightfit as hf
+
+    rng = np.random.default_rng(82)
+    jets = rng.normal(size=(41, 9))*.03
+    jets[::3, :2] = 0.
+    flat = jets.copy()
+    flat[:, :2] = 0.
+    for rows in (jets, flat, jets.astype(np.float32)):
+        # Duplicate every winning site in a reversed, non-contiguous view.
+        rows = np.tile(rows, (2, 1))[::-1]
+        for angles in (hf._SWEEP, hf._REFINED_ANGLES, np.array([.17, .93, .17])):
+            field = hf.zebra_field(rows, 713., angles)
+            squared = (field*field).sum(axis=-1)
+            values, sites = hf._light_maxima(rows, 713., angles)
+            np.testing.assert_array_equal(values, squared.max(axis=0))
+            np.testing.assert_array_equal(sites, squared.argmax(axis=0))
+
+
+def test_light_scan_checks_singularities_even_at_nonwinning_sites():
+    from loadpath import highlightfit as hf
+
+    jets = np.zeros((2, 9))
+    jets[1, 1] = 1.
+    eps = np.finfo(float).eps
+    # L = 4 sin²(angle) at the second site. Equality at the singular
+    # cutoff must fail, even though the first site already attains zero.
+    with np.testing.assert_raises_regex(ValueError, "singular reflection"):
+        hf._light_maxima(jets, 1., np.array([.3, eps]))
+    values, sites = hf._light_maxima(jets, 1., np.array([.3, np.nextafter(eps, np.inf)]))
+    assert not values.any() and not sites.any()
+    with np.testing.assert_raises_regex(ValueError, "height derivatives"):
+        hf._light_maxima(jets[:, :-1], 1., hf._SWEEP)
+    with np.testing.assert_raises_regex(ValueError, "strip orientations"):
+        hf._light_maxima(jets, 1., np.array([0., np.nan]))
+
+
+def test_light_scan_does_not_hide_overflow_behind_a_finite_maximum():
+    from loadpath import highlightfit as hf
+
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    jets[1, 5] = np.finfo(float).max
+    # A strict greater-than reduction alone would ignore the NaN.
+    with np.errstate(over="ignore", invalid="ignore"):
+        values, _ = hf._light_maxima(jets, 1., np.array([0.]))
+    assert np.isnan(values[0, 0]) and np.isinf(values[0, 1])
 
 
 def test_trim_sweep_rows_use_each_sites_own_angle_and_rate():
@@ -2592,6 +2642,9 @@ if __name__ == "__main__":
               test_trim_light_slopes_predict_relative_changes_on_the_net,
               test_trim_sweep_finds_a_new_site_between_improving_lights,
               test_trim_sweep_keeps_first_maximum_across_site_blocks,
+              test_light_scan_matches_full_fields_and_first_sites_exactly,
+              test_light_scan_checks_singularities_even_at_nonwinning_sites,
+              test_light_scan_does_not_hide_overflow_behind_a_finite_maximum,
               test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
               test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
