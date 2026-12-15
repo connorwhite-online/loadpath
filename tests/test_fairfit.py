@@ -1486,6 +1486,49 @@ def test_highlight_tensor_refinement_matches_dense_normal_equations():
         highlight.fit(np.zeros((24, 24, 3)), 2, poles=np.array([24, 24], np.int8))
 
 
+def test_highlight_blocked_products_match_both_rectangular_orientations():
+    from unittest.mock import patch
+    from loadpath import highlight, surfacing as S
+
+    rng = np.random.default_rng(705)
+    for poles in [(7, 11), (11, 7)]:
+        nodes, _ = highlight._quadrature(poles, 6)
+        tensor = highlight._TensorBasis(poles, (50., 90.), nodes, None)
+        basis = highlight._matrix(poles, (50., 90.), nodes)
+        partials = rng.normal(size=(len(basis), 4, 9))
+        J = (partials @ basis).reshape(-1, np.prod(poles))
+        delta = rng.normal(size=J.shape[1])
+        r = rng.normal(size=J.shape[0])
+        # Block the longer axis in pairs, leaving a one-pole tail.
+        budget = 2 * max(tensor.u[0].nbytes, tensor.v[0].nbytes)
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+            H, g = tensor.normal_equations(partials, delta, r)
+        np.testing.assert_array_equal(H, H.T)
+        for result, reference in [(H, J.T @ J), (g, J.T @ (J @ delta - r))]:
+            np.testing.assert_allclose(result, reference, rtol=0, atol=1e-13*np.max(abs(reference)))
+
+
+def test_highlight_soft_and_refined_tensor_solves_match_dense_scan():
+    from unittest.mock import patch
+    from loadpath import highlight, surfacing as S
+
+    u, v = np.mgrid[0.:1.:19j, 0.:1.:21j]
+    points = np.stack((60*u, np.sin(6*u)*np.cos(4*v), 80*v), axis=-1)
+    probes = np.dstack((u, v, points)).reshape(-1, 5)
+    poles = (8, 9)
+    options = dict(axis=1, poles=poles, peak_samples=probes, refine=2)
+    for energy in ("angular", "isotropic"):
+        reference = highlight.fit(points, energy=energy, **options)
+        # Allow the normal matrix but no full sample-by-jet basis. This
+        # exercises both the soft rounds and the quadratic refinement.
+        budget = np.prod(poles)**2 * points.itemsize
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(highlight, "_matrix", side_effect=AssertionError):
+            result = highlight.fit(points, energy=energy, **options)
+        np.testing.assert_allclose(result.poles, reference.poles, rtol=0, atol=1e-9)
+        assert result.fit["maxProbeDeviation"] <= .5
+
+
 def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     from loadpath import highlight, stripefield
 
@@ -1565,6 +1608,27 @@ def test_graph_loss_partials_match_nine_independent_complex_steps():
             np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-12)
             if power > 2 and not isinstance(field, CustomField):
                 np.testing.assert_array_equal(actual[[flat, tilted]], 0.)
+
+
+def test_higher_graph_powers_recover_residual_without_revisiting_lights():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield
+
+    jet = np.random.default_rng(901).normal(size=(29, 9))
+    jet[0] = 0.
+    jet[1, 2:5] = 0.    # Purely linear third derivative contribution.
+    jet[2, 5:] = 0.     # Purely quadratic second derivative contribution.
+    jet.flags.writeable = False
+    field = stripefield.Field(angles=[12., 81., 132.], view=[1., 0., 2.])
+    for power in (4, 6):
+        loss = highlight._GraphLoss(field, np.ones((len(jet), 1)), power)
+        direction = np.random.default_rng(84).normal(size=jet.shape)
+        expected = loss(jet + 1.e-30j*direction).imag * 1.e30
+        with patch.object(field, "residual", wraps=field.residual) as evaluate:
+            partials = highlight._partials(loss, jet)
+        assert evaluate.call_count == 2  # Only the two complex slope steps.
+        actual = np.einsum("ijk,ik->ij", partials, direction)
+        np.testing.assert_allclose(actual, expected, rtol=1.e-11, atol=1.e-12)
 
 
 def test_reflection_phase_derivatives_match_the_mirror_law():
@@ -2335,8 +2399,11 @@ if __name__ == "__main__":
               test_height_graph_variation_and_jacobian_match_fairfit,
               test_highlight_rectangular_basis_and_quartic_derivatives,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
+              test_highlight_blocked_products_match_both_rectangular_orientations,
+              test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_loss_partials_match_nine_independent_complex_steps,
+              test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,

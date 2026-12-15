@@ -5,7 +5,7 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
-The separable refinement equations are checked against dense Kronecker
+The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Reusing active constraints is checked against fresh projections and the
 triangle bounds of six reopened Carrera windows.
@@ -112,7 +112,7 @@ def _matrix(poles, lengths, axes, transforms=None):
 
 
 class _TensorBasis:
-    """Keep the two spline axes separate on high-order quadrature grids."""
+    """Keep the two spline axes separate on tensor quadrature grids."""
 
     def __init__(self, poles, lengths, nodes, transforms):
         self.u, self.v = _axes(poles, lengths, nodes, transforms)
@@ -137,23 +137,51 @@ class _TensorBasis:
         projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
         nu, nv = self.poles
         rhs = np.zeros(self.poles)
+        for a, (i, j) in enumerate(derivs):
+            rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
+
+        # Contract the shorter pole axis first. Its pair products occur
+        # once per derivative pair, the longer ones only once per group.
+        local = local.reshape(*self.grid, len(derivs), len(derivs))
+        if nu > nv:
+            reversed_orders = [(j, i) for i, j in derivs]
+            gram = self._gram(self.v, self.u, reversed_orders, local.swapaxes(0, 1)).T
+        else:
+            gram = self._gram(self.u, self.v, derivs, local)
+        # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
+        H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
+        return H + H.T, rhs.ravel()
+
+    @staticmethod
+    def _gram(u, v, derivs, local):
+        nu, nv = u[0].shape[1], v[0].shape[1]
         gram = np.zeros((nu*nu, nv*nv))
 
         def pairs(x, y):
             return (x[:, :, None] * y[:, None, :]).reshape(len(x), -1)
 
+        # Take one triangle in (v order, u order). All terms with the
+        # same pair of v derivatives share the right factor, so sum their
+        # u contractions first. This leaves 10 right factors for 45 terms.
+        groups = {}
         for a, (i, j) in enumerate(derivs):
-            rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
-            for b, (k, l) in enumerate(derivs[:a+1]):
-                # Each term separates into products of two u rows and
-                # two v rows, weighted by this derivative pair's grid.
-                weight = local[:, a, b].copy().reshape(self.grid)
+            for b, (k, l) in enumerate(derivs):
+                if (j, i) >= (l, k):
+                    groups.setdefault((j, l), []).append((a, b, i, k))
+
+        # Each extra v pole expands to one whole axis matrix of products.
+        # Bound the temporary even for long, narrow control nets.
+        width = max(1, S._BASIS_CACHE_MAX_ENTRY // v[0].nbytes)
+        for (j, l), terms in groups.items():
+            block = np.zeros((nu*nu, local.shape[1]))
+            for a, b, i, k in terms:
+                weight = local[:, :, a, b].copy()
                 if a == b:
                     weight *= .5  # Add the transpose once at the end.
-                gram += pairs(self.u[i], self.u[k]).T @ weight @ pairs(self.v[j], self.v[l])
-        # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
-        H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
-        return H + H.T, rhs.ravel()
+                block += pairs(u[i], u[k]).T @ weight
+            for start in range(0, nv, width):
+                gram[:, start*nv:(start+width)*nv] += block @ pairs(v[j][:, start:start+width], v[l])
+        return gram
 
 
 def _partials(residual, jet):
@@ -165,17 +193,30 @@ def _partials(residual, jet):
         perturbed[:, i] += 1e-30j
         values = residual(perturbed).imag
         if i == 0:
-            partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
+            # The analytic derivatives fill entire sample columns. Keep
+            # them contiguous until the per-sample matrix products below.
+            if graph:
+                columns = np.empty((values.shape[1], jet.shape[1], len(jet)), dtype=values.dtype)
+                partials = columns.transpose(2, 0, 1)
+            else:
+                partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
         np.multiply(values, 1e30, out=partials[:, :, i])
         perturbed[:, i] -= 1e-30j
     if graph:
         residual.fixed_slope_partials(jet, partials[:, :, 2:])
-    return partials
+    return np.ascontiguousarray(partials)
 
 
 def _linearise(residual, jet, basis):
     J = _partials(residual, jet) @ basis
     return J.reshape(-1, basis.shape[-1])
+
+
+def _normal_equations(basis, residual, jet, delta, r):
+    if isinstance(basis, _TensorBasis):
+        return basis.normal_equations(_partials(residual, jet), delta, r)
+    J = _linearise(residual, jet, basis)
+    return J.T @ J, J.T @ (J @ delta - r)
 
 
 def _quadrature(poles, order, *, boundary=False):
@@ -269,8 +310,14 @@ class _GraphLoss:
         if self.power > 2:
             # For s = (r.r)/area the residual is r sqrt(s) or r s.
             # At r=0 the derivative of either product is zero.
-            r, square = _variation(jet, self.field)
+            # At fixed slopes each component is quadratic in the second
+            # derivatives plus linear in the thirds, including the stripe
+            # Hessian. Scaling these by t and t² scales r by t². Its
+            # derivative at t=1 recovers 2r without revisiting the lights.
+            direction = jet[:, 2:] * [.5, .5, .5, 1., 1., 1., 1.]
+            r = np.einsum("ijk,ik->ij", out, direction)
             area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+            square = np.sum(r*r, axis=1, keepdims=True) / area
             dot = np.einsum("ij,ijk->ik", r, out) / area
             if self.power == 4:
                 scale = np.sqrt(square)
@@ -413,7 +460,13 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     # unavoidable scatter does not consume the smoothing allowance.
     power = S._peak_allowance(z.size, band) + np.sum(excess(origin)**2)
     inv = [np.linalg.inv(t) for t in Ts]
-    basis = _matrix(poles, lengths, nodes, inv)
+    # Keep the dense solve for small grids. For a larger derivative
+    # basis, use the same separable equations as high-order refinement.
+    entries = len(quadrature) * len(fairfit._DERIVS) * poles[0] * poles[1]
+    if entries * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
+        basis = _TensorBasis(poles, lengths, nodes, inv)
+    else:
+        basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()
     # Give the two terms equal importance at the shared least-squares
     # start. Only the training grid enters this normalization.
@@ -435,9 +488,6 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     multiplier = None
     r = residual(jet).ravel()
     for _ in range(rounds):
-        J = _linearise(residual, jet, basis)
-        w, V = np.linalg.eigh(J.T @ J)
-        w = np.maximum(w, 0.)
         # The source penalty is ||c - origin||² + ||excess(c)||².
         # Its Hessian is bounded by 4I because Q has orthonormal columns.
         # Complete the square in this tangent upper bound. Its ball is
@@ -446,8 +496,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         slack = power - np.sum((c - origin)**2) - extra @ extra
         offset = (c - origin + adjoint(extra)) / 2
         radius = np.sqrt(max(0., slack/2 + offset @ offset))
-        rhs = V.T @ (J.T @ (J @ offset - r))
-        del J  # Release before the next round or denser quartic quadrature.
+        H, g = _normal_equations(basis, residual, jet, offset, r)
+        w, V = np.linalg.eigh(H)
+        w = np.maximum(w, 0.)
+        rhs = V.T @ g
+        del H, g  # Release the soft system before assembling the next one.
         if radius == 0 or not np.any(rhs):
             break
 
@@ -721,12 +774,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     jet = basis @ c
     r = residual(jet).ravel()
     for _ in range(count):
-        if isinstance(basis, _TensorBasis):
-            H, g = basis.normal_equations(_partials(residual, jet), c - centre, r)
-        else:
-            J = _linearise(residual, jet, basis)
-            H, g = J.T @ J, J.T @ (J @ (c - centre) - r)
-            del J
+        H, g = _normal_equations(basis, residual, jet, c - centre, r)
         if hold_corners:
             w, V = np.linalg.eigh(space.T @ H @ space)
             V = space @ V

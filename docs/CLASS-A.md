@@ -1812,8 +1812,8 @@ The quartic and sextic stages now keep the two spline axes separate.
 Each quadrature sample contributes a 9 × 9 matrix of products of residual
 derivatives. Summing those products along each axis gives the same
 Gauss–Newton system without storing the full derivative basis or the
-sample-by-control Jacobian. The soft fit and ordinary quadratic
-refinement still use the dense basis.
+sample-by-control Jacobian. In this comparison the soft fit and ordinary
+quadratic refinement used the dense basis.
 
 Against `f14e50a`, using the same timing and allocation protocol as above,
 all 48 paired CPU measurements per method were faster.
@@ -2027,6 +2027,57 @@ per-window medians of eight alternating warm pairs against `5eb6c94`
 with one BLAS thread, excluding mesh preparation, STEP and grading.
 The constraints preserve each window's own corners. Continuity between
 windows remains untested.
+
+### Assembling the reflection fit with fewer matrix products
+
+Repeat the `--focus` command above. The fitting objective, quadrature
+and guards are unchanged. The nine graph derivatives give 45 pairs
+in one triangle of the local Gram matrix. Call the axis with fewer
+poles u and group the pairs by their two v derivative orders. Sum the
+u contractions in each group before multiplying by the common v
+factor. There are ten such factors, one per unordered pair of orders
+from zero to three. Form long factors in blocks to limit temporary
+storage. The soft and quadratic rounds now use the same separable
+system when their dense derivative basis would exceed the existing
+2 MiB basis budget. Smaller grids retain the dense path.
+
+For the built-in graph residuals, keep samples contiguous while filling
+the seven fixed-slope derivative columns. These columns also recover
+the residual needed by the fourth- and sixth-power product rules.
+At fixed slopes, multiplying second derivatives by t and third
+derivatives by t² scales the curvature gradient and the stripe Hessian
+by t². Differentiate at t = 1 and divide by two to recover the residual
+without evaluating the lights again. Custom fields keep their full
+complex-step derivatives.
+
+Against `21e829b`, sum the per-window median CPU times of eight alternating
+warm pairs with one BLAS thread. Include the trial comb checks and
+source triangle bounds. Exclude input preparation, STEP export, final
+grading and rendering.
+
+| Guarded fit | Before | After | CPU saved |
+|---|---:|---:|---:|
+| Fairfit | 0.225 s | 0.197 s | 12.4% |
+| Angular | 0.380 s | 0.244 s | 35.6% |
+| Screen stripes | 0.479 s | 0.318 s | 33.6% |
+| Isotropic | 0.480 s | 0.321 s | 33.1% |
+| Four quadratic rounds | 0.659 s | 0.446 s | 32.3% |
+| Four quartic rounds | 1.523 s | 1.327 s | 12.9% |
+| Focused rim | 1.978 s | 1.735 s | 12.3% |
+
+In three separate warm pairs with tracemalloc, the largest per-window
+median traced peak for angular fitting fell from 9.8 to 3.4 MiB.
+For focused rim the peak stayed at 13.6 MiB to one decimal place.
+These are Python allocation measurements. Native process memory
+can differ.
+
+All six focused windows stayed A+ at 65, 129 and 257 on STEP
+readback. The worst triangle upper bound stayed below 0.499918 mm.
+The 32-light peak and RMS were unchanged to three decimals at
+51.540 and 8.738 µrad/mm². Both zebra sheets matched byte for byte.
+Among 221,184 independent rays, the distance RMS remained 0.145514 mm.
+Summation order can change solver steps. Across all nine fit modes the
+largest measured position change was below 0.00000025 mm.
 
 ## Reducing peak error on the six trimmed faces
 
