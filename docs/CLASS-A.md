@@ -1805,6 +1805,33 @@ thread, including trial comb and triangle checks. Mesh preparation, STEP
 and final grading are separate. Memory is the largest per-face median
 peak traced allocation over three additional runs.
 
+### Reducing the cost of high-order reflection fitting
+
+Repeat the `--refine 4 --sextic` command above to measure both losses.
+The quartic and sextic stages now keep the two spline axes separate.
+Each quadrature sample contributes a 9 × 9 matrix of products of residual
+derivatives. Summing those products along each axis gives the same
+Gauss–Newton system without storing the full derivative basis or the
+sample-by-control Jacobian. The soft fit and ordinary quadratic
+refinement still use the dense basis.
+
+Against `f14e50a`, using the same timing and allocation protocol as above,
+all 48 paired CPU measurements per method were faster.
+
+| Four rounds | Six fits CPU, before → after | Largest traced peak per fit, before → after |
+|---|---:|---:|
+| Quartic | 2.563 → 2.043 s | 41.7 → 9.8 MiB |
+| Quartic then sextic | 3.741 → 2.453 s | 96.1 → 13.6 MiB |
+
+Across three fresh Linux processes per revision, median peak resident
+memory for the staged fit fell from 595 to 482 MiB, including imports,
+prepared inputs and all six fits. The new summation order can change
+roundoff. On the reopened STEP windows, no pole moved by more than
+7 × 10⁻¹⁰ mm. Both methods retained six A+ grades at 65, 129 and 257
+and a worst triangle upper bound below 0.499918 mm. The two zebra sheets
+matched byte for byte. The staged 32-light peak stayed at 52.33 µrad/mm²
+and the field RMS at 8.73 µrad/mm².
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

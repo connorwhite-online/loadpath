@@ -1170,6 +1170,44 @@ def test_highlight_rectangular_basis_and_quartic_derivatives():
     np.testing.assert_allclose(J @ direction, expected, rtol=1e-11, atol=1e-12)
 
 
+def test_highlight_tensor_refinement_matches_dense_normal_equations():
+    from loadpath import highlight, stripefield
+
+    # Different counts on each axis catch swapped pole or sample indices.
+    rng = np.random.default_rng(451)
+    poles, lengths = (7, 9), (60., 140.)
+    transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+    c, delta = rng.normal(size=(2, np.prod(poles)))
+    lights = stripefield.Field(angles=[18., 58., 129.], view=[1., -2., 3.])
+    for order, loss, field in [(6, highlight._quartic, None), (9, highlight._sextic, lights)]:
+        nodes, weights = highlight._quadrature(poles, order, boundary=order == 9)
+        tensor = highlight._TensorBasis(poles, lengths, nodes, transforms)
+        dense = highlight._matrix(poles, lengths, nodes, transforms)
+        jet = dense @ c
+        np.testing.assert_allclose(tensor @ c, jet, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(tensor @ delta, dense @ delta, rtol=1e-12, atol=1e-15)
+
+        def residual(values):
+            return loss(values, field) * weights
+
+        r = residual(jet).ravel()
+        J = highlight._linearise(residual, jet, dense)
+        partials = highlight._partials(residual, jet)
+        r.flags.writeable = partials.flags.writeable = False
+        for step in (delta, np.zeros_like(delta)):
+            H, g = tensor.normal_equations(partials, step, r)
+            np.testing.assert_array_equal(H, H.T)
+            # Compare at the scale of each system. The new reductions
+            # sum the sample and derivative axes in a different order.
+            for result, reference in [(H, J.T @ J), (g, J.T @ (J @ step - r))]:
+                np.testing.assert_allclose(result, reference, rtol=0, atol=1e-13*np.max(abs(reference)))
+
+    # The size guard must run before building a grid even when the
+    # supplied pole counts would overflow in an 8-bit product.
+    with np.testing.assert_raises_regex(ValueError, "modest dense net"):
+        highlight.fit(np.zeros((24, 24, 3)), 2, poles=np.array([24, 24], np.int8))
+
+
 def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     from loadpath import highlight, stripefield
 
@@ -1834,6 +1872,7 @@ if __name__ == "__main__":
     for f in (test_isotropic_light_integral_and_derivative,
               test_height_graph_variation_and_jacobian_match_fairfit,
               test_highlight_rectangular_basis_and_quartic_derivatives,
+              test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,

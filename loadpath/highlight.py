@@ -5,8 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
-The dense derivative layout is checked against individual Kronecker
-products and complex steps on a rectangular quintic net.
+The separable refinement equations are checked against dense Kronecker
+products and complex steps on rectangular quintic nets.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -79,7 +79,7 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _matrix(poles, lengths, axes, transforms=None):
+def _axes(poles, lengths, axes, transforms):
     # Transform each 1D derivative before forming the tensor product.
     basis = []
     for axis, (n, length, t) in enumerate(zip(poles, lengths, axes)):
@@ -87,10 +87,13 @@ def _matrix(poles, lengths, axes, transforms=None):
         if transforms is not None:
             values = [B @ transforms[axis] for B in values]
         basis.append(values)
+    return basis
 
+
+def _matrix(poles, lengths, axes, transforms=None):
     # Fill the final tensor in (sample, derivative, pole) order. Stacking
     # nine full Kronecker products would duplicate the largest basis.
-    u, v = basis
+    u, v = _axes(poles, lengths, axes, transforms)
     mu, nu = u[0].shape
     mv, nv = v[0].shape
     rows = np.empty((mu, mv, len(fairfit._DERIVS), nu, nv), dtype=np.result_type(u[0], v[0]))
@@ -99,7 +102,52 @@ def _matrix(poles, lengths, axes, transforms=None):
     return rows.reshape(mu*mv, len(fairfit._DERIVS), nu*nv)
 
 
-def _linearise(residual, jet, basis):
+class _TensorBasis:
+    """Keep the two spline axes separate on high-order quadrature grids."""
+
+    def __init__(self, poles, lengths, nodes, transforms):
+        self.u, self.v = _axes(poles, lengths, nodes, transforms)
+        self.grid = tuple(map(len, nodes))
+        self.poles = poles
+
+    def __matmul__(self, c):
+        net = c.reshape(self.poles)
+        jets = [self.u[i] @ net @ self.v[j].T for i, j in fairfit._DERIVS]
+        return np.stack(jets, axis=-1).reshape(-1, len(jets))
+
+    def normal_equations(self, partials, delta, r):
+        """Compute J.T @ J and J.T @ (J @ delta - r) without forming J.
+
+        At a sample, J is the product of the local residual derivatives
+        and the nine tensor basis rows. Contract the residual components
+        first, leaving one small Gram matrix per sample.
+        """
+        derivs = fairfit._DERIVS
+        local = partials.swapaxes(1, 2) @ partials
+        error = (partials @ (self @ delta)[:, :, None]).ravel() - r
+        projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
+        nu, nv = self.poles
+        rhs = np.zeros(self.poles)
+        gram = np.zeros((nu*nu, nv*nv))
+
+        def pairs(x, y):
+            return (x[:, :, None] * y[:, None, :]).reshape(len(x), -1)
+
+        for a, (i, j) in enumerate(derivs):
+            rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
+            for b, (k, l) in enumerate(derivs[:a+1]):
+                # Each term separates into products of two u rows and
+                # two v rows, weighted by this derivative pair's grid.
+                weight = local[:, a, b].copy().reshape(self.grid)
+                if a == b:
+                    weight *= .5  # Add the transpose once at the end.
+                gram += pairs(self.u[i], self.u[k]).T @ weight @ pairs(self.v[j], self.v[l])
+        # From (u,u',v,v') to the flattened pole order (u,v),(u',v').
+        H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
+        return H + H.T, rhs.ravel()
+
+
+def _partials(residual, jet):
     # Each perturbation and the graph formulas read one column at a time.
     perturbed = jet.astype(complex, order="F")
     for i in range(jet.shape[1]):
@@ -109,7 +157,11 @@ def _linearise(residual, jet, basis):
             partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
         np.multiply(values, 1e30, out=partials[:, :, i])
         perturbed[:, i] -= 1e-30j
-    J = partials @ basis
+    return partials
+
+
+def _linearise(residual, jet, basis):
+    J = _partials(residual, jet) @ basis
     return J.reshape(-1, basis.shape[-1])
 
 
@@ -224,6 +276,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if len(poles) != 2 or any(not isinstance(n, (int, np.integer)) or not 6 <= n <= m
                               for n, m in zip(poles, X.shape)):
         raise ValueError("need six to sample-count poles on each axis")
+    # Products and squared axis sizes can exceed a narrow NumPy integer.
+    poles = tuple(map(int, poles))
     if (poles[0]*poles[1])**2 * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
         raise ValueError("highlight fitting requires a modest dense net")
     x, y = [i for i in range(3) if i != axis]
@@ -395,7 +449,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 # Start with the fourth power. A direct jump to the sixth
                 # can concentrate the correction at a few extreme samples.
                 nodes, weights = _quadrature(poles, 6)
-                basis = _matrix(poles, lengths, nodes, inv)
+                basis = _TensorBasis(poles, lengths, nodes, inv)
 
                 def loss(jet):
                     return _quartic(jet, highlights) * weights
@@ -413,7 +467,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                   first, None, certify, screen=regular)
                 if refine_loss == "sextic":
                     nodes, weights = _quadrature(poles, 9, boundary=True)
-                    basis = _matrix(poles, lengths, nodes, inv)
+                    basis = _TensorBasis(poles, lengths, nodes, inv)
 
                     def sixth(jet):
                         return _sextic(jet, highlights) * weights
@@ -519,12 +573,16 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     jet = basis @ c
     r = residual(jet).ravel()
     for _ in range(count):
-        J = _linearise(residual, jet, basis)
-        w, V = np.linalg.eigh(J.T @ J)
+        if isinstance(basis, _TensorBasis):
+            H, g = basis.normal_equations(_partials(residual, jet), c - origin, r)
+        else:
+            J = _linearise(residual, jet, basis)
+            H, g = J.T @ J, J.T @ (J @ (c - origin) - r)
+            del J
+        w, V = np.linalg.eigh(H)
         w = np.maximum(w, 0.)
         modes = transform @ V
-        rhs = V.T @ (J.T @ (J @ (c - origin) - r))
-        del J
+        rhs = V.T @ g
         if not np.any(rhs):
             break
 
