@@ -1552,8 +1552,11 @@ maps affinely from source XYZ to the scan UV. Bound the 3D deviation
 at corresponding points using `panelerror.triangle_peak`. Add the worst
 miss as a height constraint and project again from the soft fit. Reserve
 one precision interval inside the band for subdivision and STEP checks.
-With `refine`, keep the first bounded fit if the refined one loses the
-bound. The default soft fit and probe-only option remain available.
+With `refine`, check each energy-decreasing step over the full mesh.
+If the worst miss moves, add its location and solve the same local
+quadratic again, keeping the original training RMS ceiling. A failed
+retry leaves the last certified net and its bound intact. The default
+soft fit and probe-only option remain available.
 
 The second command includes the probes, checks that 3,396 clipped source
 triangles tile the six rectangles, then checks each reopened STEP face
@@ -1599,6 +1602,24 @@ warmup. Across 50 alternating warm runs, rechecking 30 imported faces at
 fitting changed little over ten alternating repeats. The sum of median
 CPU times went from 273 to 268 ms for fairfit and 594 to 596 ms for
 angular. The bounds, reopened control nets and zebra sheets matched exactly.
+
+### Following a moving peak
+
+With `--triangle-precision .0001 --refine 1`, the windshield was the
+only refined STEP window that changed from `144fe49`. Three additional
+constraints recovered a step that the final check used to discard.
+On the reopened windshield, the combined curvature and angular energy
+fell 0.48% using ten Gauss points per knot span in each direction.
+All six refined faces kept A+ at both grids. The largest triangle upper
+bound at 0.00001 mm precision went from 0.499927 to 0.499920 mm.
+
+The change was small and depended on the light. Windshield field RMS
+fell from 2.879 to 2.847 µrad/mm² at 35° and rose from 4.429 to 4.446
+at 80°. Over the 6,144 withheld centres, distance RMS rose from 0.14266
+to 0.14275 mm and the maximum rose from 0.47166 to 0.47586 mm. With one
+BLAS thread and ten alternating warm fits per version, the sum of the
+six median CPU times rose from 740 to 808 ms, excluding mesh preparation
+and STEP. Refinement remains optional.
 
 ## Reducing peak error on the six trimmed faces
 

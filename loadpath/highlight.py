@@ -133,7 +133,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     zero-based indices into peak_samples as peak_triangles, and a positive
     triangle_precision below band in model units. UV and XYZ are affine
     across each triangle. The caller is responsible for domain coverage.
-    Keep the bounded net if refinement would lose the triangle bound.
+    Recheck the full triangle bound on each refinement. If the peak moves,
+    constrain the new location and retry from the last certified net.
     """
     from scipy.optimize import brentq
     X = np.asarray(points, float)
@@ -281,6 +282,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
         values = probes[:, 4]
         limit = band
+        certify = check = None
         if peak_triangles is not None:
             from .classa import _BSplineFace
             faces = panelerror._indices(peak_triangles, len(samples))
@@ -294,10 +296,23 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             # as for a fresh face, including all three error components.
             ev = _BSplineFace.from_surface(surface)
 
-            def bound(heights):
+            def certify(heights):
+                nonlocal check, U, W, values
                 ev.origin[axis] = heights[0, 0]
                 ev.A[:, :, axis] = heights - ev.origin[axis]
-                return panelerror._triangle_peak(ev, *mesh, triangle_precision/2)
+                peak = panelerror._triangle_peak(ev, *mesh, triangle_precision/2)
+                # Leave half the interval for a separate STEP readback check.
+                if peak["upper"] <= band - triangle_precision/2:
+                    check = peak
+                    return True
+                # The lower bound at this witness exceeds the projection
+                # limit. Feed it back to the next constrained solve.
+                witnesses.append(peak["uv"])
+                u, v = peak["uv"]
+                U = np.vstack((U, S.basis(poles[0], 5, False, [u])))
+                W = np.vstack((W, S.basis(poles[1], 5, False, [v])))
+                values = np.append(values, peak["point"][axis])
+                return False
 
         def project(trial, directions, weights):
             return S._limit_heights(z, Bu, Bv, values, U, W, trial, directions, weights, limit)
@@ -308,28 +323,13 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             heights = project(net[:, :, axis], modes, keep)
             if heights is None:
                 raise ValueError("cannot satisfy peak_samples on this control net")
-            if peak_triangles is None:
+            if certify is None or certify(heights):
                 break
-            check = bound(heights)
-            # Leave half the interval for a separate STEP readback check.
-            if check["upper"] <= band - triangle_precision/2:
-                break
-            witnesses.append(check["uv"])
-            u, v = check["uv"]
-            U = np.vstack((U, S.basis(poles[0], 5, False, [u])))
-            W = np.vstack((W, S.basis(poles[1], 5, False, [v])))
-            values = np.append(values, check["point"][axis])
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
-            trial = _refine(heights, project, basis, residual, origin, Ts, transform, refine, multiplier)
-            if peak_triangles is None:
-                heights = trial
-            else:
-                # The witnesses alone need not catch a moving maximum.
-                refined = bound(trial)
-                if refined["upper"] <= band - triangle_precision/2:
-                    heights, check = trial, refined
+            heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                              refine, multiplier, certify)
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -345,7 +345,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     return surface
 
 
-def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier):
+def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -359,21 +359,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     def coordinates(net):
         return (Ts[0] @ net @ Ts[1].T).ravel()
 
-    c = coordinates(heights)
-    budget = np.linalg.norm(c - origin)
-    if budget <= np.finfo(float).eps * np.linalg.norm(origin):
-        return heights
-    for _ in range(count):
-        jet = basis @ c
-        r = residual(jet).ravel()
-        J = _linearise(residual, jet, basis)
-        w, V = np.linalg.eigh(J.T @ J)
-        w = np.maximum(w, 0.)
-        modes = transform @ V
-        rhs = V.T @ (J.T @ (J @ (c - origin) - r))
-        if not np.any(rhs):
-            break
-
+    def solve(multiplier):
         # Bracket from the soft solve's multiplier, then use the
         # monotone distance residual to avoid repeated dense projections.
         lo = np.finfo(float).eps * w[-1]
@@ -407,7 +393,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             else:
                 alpha = max(lo, alpha/2)
         if best is None:
-            break
+            return None, multiplier
         if gap > 0 and lo < hi:
             try:
                 brentq(excess, lo, hi, xtol=np.finfo(float).tiny,
@@ -415,16 +401,50 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             except ValueError:
                 # The projection can become singular within the bracket.
                 pass
-        multiplier = hi
-        # Convex combinations preserve both the point limits and RMS.
-        for _ in range(32):
-            trial = coordinates(best)
-            if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
+        return best, hi
+
+    c = coordinates(heights)
+    budget = np.linalg.norm(c - origin)
+    if budget <= np.finfo(float).eps * np.linalg.norm(origin):
+        return heights
+    for _ in range(count):
+        jet = basis @ c
+        r = residual(jet).ravel()
+        J = _linearise(residual, jet, basis)
+        w, V = np.linalg.eigh(J.T @ J)
+        w = np.maximum(w, 0.)
+        modes = transform @ V
+        rhs = V.T @ (J.T @ (J @ (c - origin) - r))
+        if not np.any(rhs):
+            break
+
+        # A moving peak adds a point constraint, not a new linearization.
+        # Reuse the Jacobian, eigensystem and original RMS budget. Limit
+        # retries as in the initial projection and retain the last safe net.
+        for _ in range(c.size + 1):
+            best, multiplier = solve(multiplier)
+            if best is None:
                 return heights
-            if np.sum(residual(basis @ trial)**2) < r @ r:
-                c, heights = trial, best
-                break
-            best = (heights + best)/2
+            # Convex combinations preserve both the point limits and RMS.
+            for _ in range(32):
+                trial = coordinates(best)
+                if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
+                    return heights
+                if np.sum(residual(basis @ trial)**2) < r @ r:
+                    break
+                best = (heights + best)/2
+            else:
+                return heights
+            if certify is not None:
+                try:
+                    if not certify(best):
+                        continue
+                except ValueError:
+                    # Subdivision may exhaust its working set or precision
+                    # on this trial. Only the previous net has a bound.
+                    return heights
+            c, heights = trial, best
+            break
         else:
             break
     return heights

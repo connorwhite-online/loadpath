@@ -1028,6 +1028,60 @@ def test_triangle_guard_catches_a_bow_between_side_panel_probes():
         fit(scan, **options, peak_triangles=triangles, triangle_precision=.0001)
 
 
+def test_triangle_refinement_follows_a_moving_peak():
+    from unittest.mock import patch
+    from loadpath import fairfit, highlight, panelerror
+    from loadpath.stripefield import Field
+
+    # The skew moves the crest away from the first active constraints.
+    # Simply discarding the trial here would leave the initial loss.
+    x, y = np.mgrid[-40.:40.:19j, -30.:30.:15j]
+    z = .4*(2 - (x/40)**2 - (y/30)**2)*(1 + x/80)
+    scan = np.stack((x, z, y), axis=-1)
+    samples = np.array([[0., 0., -40., 0., -30.], [1., 0., 40., 0., -30.],
+                        [0., 1., -40., 0., 30.], [1., 1., 40., 0., 30.]])
+    triangles = [[0, 1, 2], [1, 2, 3]]
+    options = dict(axis=1, energy="angular", poles=(7, 8), peak_samples=samples,
+                   peak_triangles=triangles, triangle_precision=.0001)
+    initial = highlight.fit(scan, **options)
+    refined = highlight.fit(scan, **options, refine=2)
+    assert len(refined.fit["triangleWitnessUV"]) > len(initial.fit["triangleWitnessUV"])
+    assert refined.fit["rmsDeviation"] <= initial.fit["rmsDeviation"]
+    assert refined.fit["maxDeviation"] <= .5 and refined.fit["maxProbeDeviation"] <= .5
+    gap = options["triangle_precision"]/2
+    peak = panelerror.triangle_peak(refined.face(), samples[:, 2:], triangles, samples[:, :2], gap)
+    assert refined.fit["trianglePeak"] == peak and peak["upper"] <= .5 - gap
+    check = panelerror.triangle_peak(refined.face(), samples[:, 2:], triangles, samples[:, :2], 1e-6)
+    assert check["upper"] <= .5
+
+    # Integrate on different Gauss nodes from the three-point fit.
+    q, w = np.polynomial.legendre.leggauss(6)
+    nodes = [(np.arange(n)[:, None] + (1+q)/2).ravel()/n for n in (2, 3)]
+    basis = highlight._matrix(options["poles"], (80., 60.), nodes)
+    def loss(s):
+        r = fairfit.graph_variation(basis @ s.poles[:, :, 1].ravel(), highlights=Field())
+        return np.kron(np.tile(w, 2), np.tile(w, 3)) @ np.sum(r*r, axis=1)
+
+    assert loss(refined) < loss(initial)
+
+    # If subdivision runs out of room on a later trial, preserve the
+    # previous successful step and its certificate.
+    first = highlight.fit(scan, **options, refine=1)
+    evaluate = panelerror._triangle_peak
+    last = None
+    def limited(*args):
+        nonlocal last
+        if last == first.fit["trianglePeak"]:
+            raise ValueError("triangle peak refinement exceeded the working set")
+        last = evaluate(*args)
+        return last
+
+    with patch.object(panelerror, "_triangle_peak", limited):
+        fallback = highlight.fit(scan, **options, refine=2)
+    np.testing.assert_array_equal(fallback.poles, first.poles)
+    assert fallback.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+
 def test_control_prior_interpolates_taper_and_tracks_mesh_scale():
     from types import SimpleNamespace
     from loadpath.benchmarks.control_prior import _features, _ridge, predict
@@ -1171,6 +1225,7 @@ if __name__ == "__main__":
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
+              test_triangle_refinement_follows_a_moving_peak,
               test_control_prior_interpolates_taper_and_tracks_mesh_scale,
               test_averaging_control_keeps_geometry_without_vertex_pairing,
               test_ripple_band_separates_a_wave_from_a_constant_offset_and_fine_jitter):
