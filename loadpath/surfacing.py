@@ -16,6 +16,8 @@ does:
   `Surface.insert_knots` adds local control without moving the skin.
   Rational grid derivatives through third order checked against sparse
   rows at repeated knots and the general quotient rule on Porsche blends.
+  Packed derivative grids checked against separate products on polynomial
+  and rational charts, including the Carrera C3 peak searches.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -844,11 +846,14 @@ class Surface:
         Bv = {b: self._basis("v", v, b) for b in (range(dv + 1) if rational else [dv])}
         return self._partials(Bu, Bv, grid, rows, values=values)[du, dv]
 
-    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None, include_lower=False):
+    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None, include_lower=False,
+                  planes_out=None):
         """Contract basis derivatives for one total order or through a given order.
 
         With order set, include_lower also returns the lower orders.
         For rational grids these are already needed by the quotient rule.
+        For dense grids, planes_out can supply disjoint channel-first
+        buffers keyed by derivative, including a final plane for weights.
         """
         from math import comb
         quotient = None
@@ -859,12 +864,20 @@ class Surface:
             Bv = {b: sparse.csr_matrix(x) for b, x in Bv.items()}
         else:
             P = self.poles if values is None else values
-            if rational:
+            if rational and (not grid or order is None):
                 w = self.weights[..., None]
                 P = np.concatenate((P * w, w), axis=2)
             if grid:
                 planes = P.transpose(2, 0, 1)
-                if order is not None:
+                if rational and order is not None:
+                    # Weight directly in the layout consumed by both
+                    # contractions, avoiding two full copies of the net.
+                    weighted = np.empty((len(planes)+1, *self.weights.shape),
+                                        dtype=np.result_type(planes, self.weights))
+                    np.multiply(planes, self.weights, out=weighted[:-1])
+                    weighted[-1] = self.weights
+                    planes = weighted
+                elif order is not None:
                     # Multi-channel grid solves reuse each plane across
                     # many partials. Pack it once before the products.
                     planes = np.ascontiguousarray(planes)
@@ -895,7 +908,8 @@ class Surface:
                     # Contract one direction first for grids, so cost grows
                     # with the sum and not the product of the pole counts.
                     if grid:
-                        x = contracted @ B.T
+                        out = None if planes_out is None else planes_out.get((a, b))
+                        x = np.matmul(contracted, B.T, out=out)
                         if quotient is not None:
                             R[a, b] = x
                             continue

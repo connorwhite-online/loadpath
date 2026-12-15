@@ -512,10 +512,16 @@ def _minimax_step(R, centre, rates, gradients):
 
 def _peak_jets(surface, U, V, poles):
     from .fairfit import _DERIVS
-    data = surface._partials(U, V, values=poles, order=3, include_lower=True)
-    # Keep each derivative together across the grid for tensor().
-    jets = np.stack([data[k].reshape(-1, poles.shape[-1]) for k in _DERIVS])
-    return jets.transpose(1, 0, 2)
+    # Write the nine derivatives directly in tensor() order. Each
+    # coordinate stays contiguous across the grid. The quotient rule
+    # needs a weight plane per derivative until the last subtraction.
+    channels = poles.shape[-1]
+    count = channels + int(surface.weights is not None)
+    planes = np.empty((len(_DERIVS), count, len(U[0]), len(V[0])),
+                      dtype=np.result_type(poles, float))
+    surface._partials(U, V, values=poles, order=3, include_lower=True,
+                      planes_out=dict(zip(_DERIVS, planes)))
+    return planes[:, :channels].reshape(len(_DERIVS), channels, -1).transpose(2, 0, 1)
 
 
 def _transition_regions(x, y):

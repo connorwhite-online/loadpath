@@ -350,6 +350,16 @@ def test_peak_grid_preserves_sample_and_channel_order():
     single = snapblend._peak_jets(s, U, V, s.poles)
     pair = snapblend._peak_jets(s, U, V, np.dstack((s.poles, change)))
     np.testing.assert_array_equal(single, pair[..., :3])
+    # The tensor kernel consumes one contiguous sample grid per
+    # coordinate, including when a strip has only one row.
+    A = {k: a[:1] for k, a in U.items()}
+    for surface in (s, S.Surface(s.poles, vknots=s.vknots)):
+        with np.errstate(all="raise"):
+            actual = snapblend._peak_jets(surface, A, V, surface.poles)
+            separate = surface._partials(A, V, order=3, include_lower=True)
+        assert actual[:, 0].flags.f_contiguous
+        for k, ij in enumerate(_DERIVS):
+            np.testing.assert_array_equal(actual[:, k], separate[ij][0])
     for field, surface in ((single, s), (pair[..., 3:], s.with_poles(change))):
         for k, (i, j) in enumerate(_DERIVS):
             expected = surface.derivative(x, y, i, j).reshape(-1, 3)

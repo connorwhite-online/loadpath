@@ -129,6 +129,13 @@ def test_grid_partials_through_order_three_match_paired_rows():
         V = {d: s._basis("v", y, d) for d in range(4)}
         jets = s._partials(U, V, values=fields, order=3, include_lower=True)
         top = s._partials(U, V, values=fields, order=3)
+        # Supply only some of the destinations. Lower orders still
+        # participate in the quotient even when the caller omits them.
+        buffers = {k: np.empty((6 + int(weights is not None), len(x), len(y))) for k in top}
+        packed = s._partials(U, V, values=fields, order=3, planes_out=buffers)
+        for k, dest in buffers.items():
+            assert np.shares_memory(packed[k], dest)
+            np.testing.assert_array_equal(np.moveaxis(dest[:6], 0, -1), top[k])
         assert set(jets) == {(i, j) for i in U for j in V if i+j <= 3}
         assert set(top) == {(i, j) for i, j in jets if i+j == 3}
         # Include fourth-order mixed partials to exercise the general quotient rule.
