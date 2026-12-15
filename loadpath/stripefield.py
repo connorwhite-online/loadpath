@@ -120,7 +120,7 @@ class Field:
         return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
 
     def metrics(self, surface, n=65):
-        """Unweighted phase RMS (rad/mm²) in light order, independent of strength.
+        """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
         only its own singular phase directions from its area averages.
@@ -156,5 +156,6 @@ def _metrics(area, g, h, m):
     direction = (q*h[:, 0]-p*h[:, 1])**2 + (q*h[:, 1]-p*h[:, 2])**2
     def rms(sq):
         return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area[ok])))
-    return dict(fieldRms=rms(total), spacingRms=rms(total-direction), directionRms=rms(direction),
+    return dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
+                spacingRms=rms(total-direction), directionRms=rms(direction),
                 excludedArea=float(area[~ok].sum()/area.sum()))

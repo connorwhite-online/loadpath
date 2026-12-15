@@ -878,6 +878,14 @@ def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     np.testing.assert_allclose(highlight._linearise(graph, jet, basis), np.column_stack(columns),
                                rtol=1e-11, atol=1e-12)
 
+    # The quartic integrand gets one factor of area even on the steep
+    # third jet. The zero jet must have a well-defined zero Jacobian.
+    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1))
+    expected = np.sum(reference(jet)**2, axis=1)**2 / (weights**2 * area)
+    np.testing.assert_allclose(np.sum(highlight._quartic(jet, field)**2, axis=1), expected, rtol=1e-12)
+    jac = highlight._linearise(lambda z: highlight._quartic(z, field), jet[:1], basis[:1])
+    assert np.all(jac == 0.)
+
 
 def test_reflection_phase_derivatives_match_the_mirror_law():
     from loadpath.highlight import field
@@ -1046,6 +1054,7 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
         assert sample.call_count == len(ff._DERIVS)
     assert rows == [h.metrics(surface, n=5, angle=a) for a in angles]
     assert rows[0]["excludedArea"] == rows[2]["excludedArea"] == 0.
+    assert all(row["fieldPeak"] >= row["fieldRms"] > 0. for row in rows)
     u = (np.arange(5) + .5)/5
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
@@ -1138,6 +1147,43 @@ def test_highlight_refine_preserves_point_and_rms_limits():
     assert np.linalg.norm(refined(*probe[:2]) - probe[2:]) <= .5
     assert refined.fit["rmsDeviation"] <= initial.fit["rmsDeviation"]
     assert loss(refined) < loss(initial)
+
+
+def test_quartic_refinement_limits_local_variation_and_screens_turns():
+    from unittest.mock import patch
+    from loadpath import highlight, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(3.), 36.]
+    options = dict(axis=1, poles=(7, 8), peak_samples=[probe])
+    with np.testing.assert_raises_regex(ValueError, "refine_loss"):
+        highlight.fit(points, energy="angular", refine_loss="quartic", **options)
+    with np.testing.assert_raises_regex(ValueError, "refine_loss"):
+        highlight.fit(points, refine=1, refine_loss="quartic", **options)
+
+    # A separate midpoint grid and the full surface tensor, in the
+    # panel's local frame. Integrate the fourth power with area once.
+    u = (np.arange(57) + .5)/57
+    def measure(s, field):
+        d = np.stack([s.derivative(u, u, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=field)
+        square = np.sum(r*r, axis=1) / area
+        return np.array([np.mean(square**2 * area), square.max()])
+
+    for energy, field in (("fairfit", None), ("angular", stripefield.Field())):
+        start = highlight.fit(points, energy=energy, **options)
+        result = highlight.fit(points, energy=energy, refine=2, refine_loss="quartic", **options)
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        assert result.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+        assert np.all(measure(result, field) < measure(start, field))
+    # Failed comb checks must leave the last guarded net intact.
+    with patch("loadpath.paneltrim._regular_trim", return_value=False) as screen:
+        kept = highlight.fit(points, energy="angular", refine=1, refine_loss="quartic", **options)
+    assert screen.call_count > 1
+    np.testing.assert_array_equal(kept.poles, start.poles)
 
 
 def test_highlight_refine_reuses_bracket_projections():
@@ -1408,6 +1454,7 @@ if __name__ == "__main__":
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
+              test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,

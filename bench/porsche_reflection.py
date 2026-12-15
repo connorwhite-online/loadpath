@@ -12,6 +12,8 @@ Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
 With --guard --refine N, also fit N constrained angular refinement
 rounds and render the angular pair before and after refinement.
+Add --quartic to compare quadratic and quartic refinement from the
+same guarded fit. Both use the same number of refinement rounds.
 --triangle-precision also bounds the interiors of clipped GLB triangles
 and repeats the bound after STEP import.
 
@@ -84,9 +86,11 @@ def timed(points, band, methods, repeats, probes, triangles=None, precision=None
             options = methods[key].copy()
             energy = options.pop("energy", key)
             refine = options.pop("refine", 0)
+            loss = options.pop("refine_loss", "quadratic")
             field = Field(**options) if energy == "angular" else None
             surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
-                                peak_samples=probes, peak_triangles=triangles, triangle_precision=precision)
+                                peak_samples=probes, peak_triangles=triangles, triangle_precision=precision,
+                                refine_loss=loss)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
     for key in methods:
@@ -156,7 +160,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
     sheets(rows, {angle: path}, band, guard, refine, bounded)
 
 
-def sheets(rows, paths, band, guard, refine=0, bounded=False):
+def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -177,10 +181,10 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False):
     rendered = [(name, extent, [(tiles(s, extent), row) for s, row in pair])
                 for name, extent, pair in rows]
     for angle, path in paths.items():
-        _sheet(rendered, path, band, angle, guard, refine, bounded)
+        _sheet(rendered, path, band, angle, guard, refine, bounded, quartic)
 
 
-def _sheet(rows, path, band, angle, guard, refine, bounded):
+def _sheet(rows, path, band, angle, guard, refine, bounded, quartic):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -199,8 +203,11 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
     limit = "triangle limit" if bounded else "probe limit" if guard else "soft band"
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
-    label(846, 222, "Guarded angular" if refine else "Fairfit curvature energy", 33, bold=True, anchor="mt")
-    label(1640, 222, "Refined angular" if refine else "With angular energy", 33, accent, True, "mt")
+    titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
+    if quartic:
+        titles = ("Quadratic refinement", "Quartic refinement")
+    label(846, 222, titles[0], 33, bold=True, anchor="mt")
+    label(1640, 222, titles[1], 33, accent, True, "mt")
     y = 300
     for index, (name, extent, pair) in enumerate(rows, 1):
         bottom = y + pair[0][0][angle].height
@@ -209,8 +216,9 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
         label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
         label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
-        label(60, y + 238, "Field RMS", 27, muted)
-        a, b = (1e6 * row[f"field{angle}"]["fieldRms"] for _, row in pair)
+        label(60, y + 238, "Sampled field peak" if quartic else "Field RMS", 27, muted)
+        metric = "fieldPeak" if quartic else "fieldRms"
+        a, b = (1e6 * row[f"field{angle}"][metric] for _, row in pair)
         label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
         label(60, y + 337, "µrad/mm²", 23, muted)
         for cx, (tiles, row) in zip((846, 1640), pair):
@@ -225,7 +233,8 @@ def _sheet(rows, path, band, angle, guard, refine, bounded):
     image.crop((0, 0, image.width, y + 140)).save(path)
 
 
-def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None):
+def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
+              quartic=False):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if meshes is not None and (probes is None or precision is None):
@@ -238,6 +247,11 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
             raise ValueError("refinement needs mesh probes")
         methods["refined"] = dict(methods["angular"], energy="angular", refine=refine)
         render = ("angular", "refined")
+    if quartic:
+        if not refine:
+            raise ValueError("quartic comparison requires refinement")
+        methods["quartic"] = dict(methods["refined"], refine_loss="quartic")
+        render = ("refined", "quartic")
     for name, grid in grids.items():
         pair, panels[name] = [], {}
         samples = None if probes is None else probes[name]
@@ -273,7 +287,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     paths = {angle: out / f"zebra-{angle}.png" for angle in (35, 80)}
-    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None)
+    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None, quartic=quartic)
     return results
 
 
@@ -286,11 +300,14 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
     parser.add_argument("--refine", type=int, default=0, help="additional constrained angular rounds with --guard")
+    parser.add_argument("--quartic", action="store_true", help="compare quartic and quadratic refinement")
     parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     args = parser.parse_args()
     guard = args.guard or args.triangle_precision is not None
     if args.refine < 0 or (args.refine and not guard):
         parser.error("--refine needs a nonnegative count and --guard when positive")
+    if args.quartic and not args.refine:
+        parser.error("--quartic needs positive --refine")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     grids, probes = six_faces(args.glb, guard=True) if guard else (six_faces(args.glb), None)
@@ -302,4 +319,4 @@ if __name__ == "__main__":
             from porsche_window_mesh import meshes
         source = meshes(args.glb, grids)
     benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats,
-              probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision)
+              probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision, quartic=args.quartic)

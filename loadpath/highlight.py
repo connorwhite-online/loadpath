@@ -103,8 +103,24 @@ def _linearise(residual, jet, basis):
     return J.reshape(-1, basis.shape[-1])
 
 
+def _quadrature(poles, order):
+    q, weights = np.polynomial.legendre.leggauss(order)
+    nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
+    return nodes, np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
+
+
+def _quartic(jet, highlights):
+    """Residual for the area integral of the fourth power of local variation."""
+    r = fairfit.graph_variation(jet, highlights=highlights)
+    # r already contains sqrt(dA). Multiply by the local norm before
+    # applying quadrature so neither area nor Gauss weights are squared.
+    # Use products without conjugation for the complex-step Jacobian.
+    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+    return r * np.sqrt(np.sum(r*r, axis=1, keepdims=True) / area)
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
-        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None):
+        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic"):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -128,6 +144,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     refine sets the maximum number of further Gauss-Newton steps. These
     must reduce the combined energy within the projected training RMS
     and point limits. The point limits alone leave gaps between probes.
+    With 'angular' or 'fairfit', refine_loss='quartic' targets local
+    concentrations by integrating the fourth power of the combined
+    variation norm during refinement. This option uses OpenCascade and
+    screens candidate faces for curvature wiggles before accepting a
+    step. RMS variation can increase. Checked on a rippled height scan
+    and six reopened Carrera windows.
 
     To bound error over whole source triangles, pass triples of
     zero-based indices into peak_samples as peak_triangles, and a positive
@@ -145,6 +167,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
+    if refine_loss not in ("quadratic", "quartic"):
+        raise ValueError("expected quadratic or quartic refine_loss")
+    if refine_loss == "quartic" and (not refine or energy not in ("angular", "fairfit")):
+        raise ValueError("quartic refine_loss requires positive refine and angular or fairfit energy")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -177,9 +203,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     diagonal = np.hypot(*lengths)
     # Three-point Gauss integrates the squared second-degree
     # third derivative of each quintic along the differentiated axis.
-    q, weights = np.polynomial.legendre.leggauss(3)
-    nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
-    quadrature = np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
+    nodes, quadrature = _quadrature(poles, 3)
     # QR of a tensor product factors into two small, independent QRs.
     # Forming the full tall design matrix and factoring it dominates
     # large scans. Apply Q and its adjoint by axis as well, so increasing
@@ -328,8 +352,29 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
-            heights = _refine(heights, project, basis, residual, origin, Ts, transform,
-                              refine, multiplier, certify)
+            if refine_loss == "quartic":
+                from .paneltrim import _regular_trim
+
+                # Double the quadrature order for the higher powers.
+                # The quadratic multiplier has different physical units.
+                nodes, weights = _quadrature(poles, 6)
+                basis = _matrix(poles, lengths, nodes, inv)
+                multiplier = None
+
+                def loss(jet):
+                    return _quartic(jet, highlights) * weights
+
+                def regular(candidate):
+                    # Spreading a local peak out can add a curvature turn
+                    # elsewhere. Check before committing a triangle bound.
+                    trial = net.copy()
+                    trial[:, :, axis] = candidate
+                    return _regular_trim(S.Surface(trial, 5, 5).face(), nested_comb=True)
+            else:
+                loss, regular = residual, None
+
+            heights = _refine(heights, project, basis, loss, origin, Ts, transform,
+                              refine, multiplier, certify, screen=regular)
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -342,10 +387,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             surface.fit.update(trianglePeak=check, triangleWitnessUV=witnesses)
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
+    if refine_loss == "quartic":
+        surface.fit["refineLoss"] = refine_loss
     return surface
 
 
-def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify):
+def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *, screen=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -438,7 +485,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                     return heights
                 next_jet = basis @ trial
                 values = residual(next_jet)
-                if np.sum(values**2) < r @ r:
+                if np.sum(values**2) < r @ r and (screen is None or screen(best)):
                     break
                 best = (heights + best)/2
             else:

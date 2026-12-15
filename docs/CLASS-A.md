@@ -1664,6 +1664,49 @@ per-window median CPU times for refined fitting fell from 769 to 737 ms.
 The hood rose from 107 to 108 ms. All 30 control nets, reported scores
 and both zebra sheets matched exactly.
 
+### Reducing local peaks in reflection variation
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 2 --quartic --repeats 1
+```
+
+Compare two refinement rounds from the same guarded angular net.
+`highlight.fit(..., energy="angular", refine_loss="quartic")` requires
+positive `refine` and `peak_samples`. It integrates the fourth power of
+the local combined curvature and stripe variation norm, with one factor
+of surface area. For `energy="fairfit"` the norm contains only curvature
+variation. Six Gauss points per span in each direction resolve the
+higher powers during refinement. The original soft fit, grid RMS ceiling,
+point limits and optional triangle checks stay in place.
+
+Spreading out a peak can introduce new curvature turns. The first
+unscreened experiment added a third significant turn on the rear glass.
+Quartic refinement now backtracks on steps that fail the existing
+OpenCascade comb checks at 12, 36, 72 and 143 samples per axis. If no
+step succeeds the incoming net remains, with no guarantee of a grade.
+Recheck the delivered STEP. The two zebra sheets compare the sampled
+peak (`fieldPeak`) at 35° and 80° on a 65 × 65 field grid.
+
+For a separate check, call `stripefield.Field(angles=(np.arange(16) +
+.5)*180/16).metrics(surface, n=256)` on each reopened face. These lights
+omit the fitted 35° and 125° directions. Take the largest `fieldPeak`
+and the root mean square of `fieldRms` over lights and windows. Both
+measure the unweighted phase Hessian in µrad/mm² after multiplying by
+10⁶. The sampled peaks are sensitive to angle and grid density.
+
+| Two rounds | Worst of 16 lights | Field RMS | Withheld centre RMS mm | Centre max mm | A+ at 65 and 129 |
+|---|---:|---:|---:|---:|---:|
+| Quadratic | 68.76 | 7.69 | 0.14275 | 0.47586 | 6/6 |
+| Quartic | 55.60 | 8.33 | 0.14417 | 0.47153 | 6/6 |
+
+Each window's worst peak over the 16 lights fell. The −X door went
+from 68.76 to 52.13 and the +X door from 66.10 to 55.60. Individual
+lights can worsen, including 80° on the hood. All 6,144 withheld
+centres and all 43,630 probes stayed within 0.5 mm. At 0.00001 mm
+precision the largest fixed-UV triangle upper bound was below 0.49993 mm
+for both fits. These are six open windows, with no join assessment.
+Keep the default quadratic loss for lower RMS variation.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
