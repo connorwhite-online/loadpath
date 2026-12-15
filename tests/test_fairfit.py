@@ -708,6 +708,8 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
         # Split within edges, including the short hole loop.
         with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 37*len(ff._DERIVS)*points.itemsize):
             blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing, match_lights=True)
+        swept = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
+                         match_lights=True, sweep_lights=True)
 
     boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
     assert len(report["trimLoops"]) == 2
@@ -727,6 +729,10 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
         angles = _zebra_scores(points, panel.faces, surface, probes, by_light=True)
         np.testing.assert_allclose(lights["directionRadPerM"], 1000*angles[:, 0], rtol=1e-9)
         np.testing.assert_allclose(lights["logSpacingPerM"], 1000*angles[:, 1], rtol=1e-9)
+        dense = swept["trimLoops"][number]["lightPeaks"]
+        expected = _zebra_scores(points, panel.faces, surface, probes, by_light=True, sweep=True)
+        np.testing.assert_allclose(dense["directionRadPerM"], 1000*expected[:, 0], rtol=1e-9)
+        np.testing.assert_allclose(dense["logSpacingPerM"], 1000*expected[:, 1], rtol=1e-9)
         expected = _zebra_scores(points, panel.faces, surface, probes)
         for key, units in (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM")):
             r = loop["zebraPeaks"][units]
@@ -1013,7 +1019,77 @@ def test_trim_light_slopes_predict_relative_changes_on_the_net():
     np.testing.assert_allclose(objective.light_slopes @ change, slope, atol=1e-8, rtol=1e-8)
 
 
-def _zebra_scores(points, faces, surface, rim=None, *, by_light=False):
+def test_trim_sweep_finds_a_new_site_between_improving_lights():
+    from loadpath import highlightfit as hf
+
+    np.testing.assert_array_equal(hf._SWEEP[::15], hf._REFINED_ANGLES)
+    np.testing.assert_allclose(np.rad2deg(hf._SWEEP), np.arange(180))
+    uv = np.linspace(.15, .85, 6).reshape(-1, 2)
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    # The third site's original stripe rates are one tenth of the first.
+    # Moving its third derivatives spoils direction or spacing between
+    # the twelve lights even as the global peaks and all twelve improve.
+    for base, moved, kind in (([[0, -3, -1, 4], [0, -4, 0, -3]], [-2, 3, 1, 0], 0),
+                              ([[2, 4, 4, 1], [3, -1, -3, 0]], [-3, -3, 0, 0], 1)):
+        jets[:2, 5:] = base
+        jets[2, 5:] = jets[0, 5:]/10
+        trial = jets.copy()
+        trial[:, 5:] *= .5
+        args = jets, uv, (6, 6), np.array([.6, .8])
+        obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights=True)
+        assert obj.accepts(trial)
+        trial[2, 5:] = moved
+        assert hf._ZebraObjective(*args, match_lights=True).accepts(trial)
+        assert not obj.accepts(trial)
+        Q = np.eye(36, 37)
+        extra = obj.separate_lights(trial, Q)
+        assert any(i == 2 and k == kind and j % 15 for i, j, k in obj.active)
+        # Both sites get rows. Only the incumbent starts at the limit.
+        slack = extra["fun"](np.r_[np.zeros(36), 1.])
+        current, new = np.split(slack, 2)
+        np.testing.assert_allclose(current, 0., atol=1e-14)
+        np.testing.assert_allclose(new, .9, atol=1e-14)
+        assert obj.separate_lights(trial, Q) is None
+
+
+def test_trim_sweep_keeps_first_maximum_across_site_blocks():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    jets = np.random.default_rng(18).normal(size=(7, 9))*.01
+    jets = np.vstack((jets, jets))
+    field = hf.zebra_field(jets, 1., np.deg2rad(np.arange(180)))
+    peaks = (field*field).sum(axis=-1)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3*180*4*jets.itemsize):
+        values, sites = hf._light_maxima(jets, 1., hf._SWEEP)
+    np.testing.assert_allclose(values, peaks.max(axis=0), rtol=1e-12)
+    np.testing.assert_array_equal(sites, peaks.argmax(axis=0))
+
+
+def test_trim_sweep_rows_use_each_sites_own_angle_and_rate():
+    from loadpath import highlightfit as hf
+
+    uv = np.array([[0., .2], [.25, .5], [.6, .9], [1., .7]])
+    poles, span = (8, 7), np.array([.6, .8])
+    W = hf._jets(uv, poles, span)
+    h, step = np.random.default_rng(15).normal(size=(2, 56))*.01
+    angles = np.deg2rad([1, 89, 97, 179])
+    kind = np.array([1, 0, 0, 1])
+
+    def rates(t):
+        field = hf.zebra_field(W @ (h + t*step), 1., angles)
+        return field[np.arange(len(uv)), np.arange(len(uv)), kind]
+
+    r = rates(0)
+    weights = r/np.linalg.norm(r, axis=1, keepdims=True)
+    rows = hf._light_slopes(W @ h, uv, poles, span, 1., angles, kind, weights)
+    dt = 1e-6
+    diff = (np.linalg.norm(rates(dt), axis=1) - np.linalg.norm(rates(-dt), axis=1))/(2*dt)
+    np.testing.assert_allclose(rows @ step, diff, atol=1e-8, rtol=1e-8)
+
+
+def _zebra_scores(points, faces, surface, rim=None, *, by_light=False, sweep=False):
     """Independently differentiate the returned face in physical units."""
     from loadpath import classa, highlightfit as hf
 
@@ -1026,7 +1102,8 @@ def _zebra_scores(points, faces, surface, rim=None, *, by_light=False):
     D = classa._face_eval(surface.face()).derivs(uv.mean(1) if rim is None else rim)
     jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
     if by_light:
-        field = hf.zebra_field(jets, np.hypot(sx, sy), hf._REFINED_ANGLES)
+        angles = np.deg2rad(np.arange(180)) if sweep else hf._REFINED_ANGLES
+        field = hf.zebra_field(jets, np.hypot(sx, sy), angles)
         return np.linalg.norm(field, axis=-1).max(axis=0)
     if rim is not None:
         return hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
@@ -1127,6 +1204,30 @@ def test_span_refinement_keeps_the_incumbent_limits_and_falls_back():
     np.testing.assert_array_equal(rejected.poles, base.poles)
 
 
+def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
+    from loadpath import highlightfit as hf, surfacing as S
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [54, 55], axis=0)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    base = hf.fit_panel(points, faces, .08, (7, 7), **options)
+    swept = hf.fit_panel(points, faces, .08, (7, 7), **options,
+                         trim_rounds=1, match_lights=True, sweep_lights=True)
+    assert swept.fit["trimPeakTrailMm"] == [swept.fit["trianglePeak"]["upper"]]
+    assert swept.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    loops, _ = S._panel_loops(base.sample_uv, faces)
+    assert len(loops) == 2
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
+        q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True, sweep=True) for s in (base, swept)]
+        assert (after <= before).all()
+
+
 def test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net():
     from unittest.mock import patch
     from loadpath import highlightfit as hf, panelerror, surfacing as S
@@ -1158,12 +1259,17 @@ def test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net():
     matched = hf.fit_panel(*args, **options, trim_rounds=1, match_lights=True)
     assert matched.fit["trimPeakTrailMm"] == [matched.fit["trianglePeak"]["upper"]]
     assert matched.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    swept = hf.fit_panel(*args, **options, trim_rounds=1, match_lights=True, sweep_lights=True)
+    if not swept.fit["trimPeakTrailMm"]:
+        np.testing.assert_array_equal(swept.poles, base.poles)
     for loop in loops:
         other = np.roll(loop, -1, axis=0)
         i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
         q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
         check_peaks(*[_zebra_scores(points, faces, s, q) for s in (base, one)])
         before, after = [_zebra_scores(points, faces, s, q, by_light=True) for s in (base, matched)]
+        assert (after <= before).all()
+        before, after = [_zebra_scores(points, faces, s, q, by_light=True, sweep=True) for s in (base, swept)]
         assert (after <= before).all()
 
     # The next step still beats the initial span fit. Make its final 3D
@@ -1397,6 +1503,11 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
         with np.testing.assert_raises_regex(ValueError, "match_lights"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
                                    zebra_refine=True, span_refine=True, trim_rounds=trim, match_lights=match)
+    for match, sweep in ((False, True), (True, 1)):
+        with np.testing.assert_raises_regex(ValueError, "sweep_lights"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                                   zebra_refine=True, span_refine=True, trim_rounds=1,
+                                   match_lights=match, sweep_lights=sweep)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -2479,6 +2590,10 @@ if __name__ == "__main__":
               test_zebra_correction_rechecks_both_peaks_after_they_move,
               test_trim_light_limits_follow_moving_peaks_at_intermediate_lights,
               test_trim_light_slopes_predict_relative_changes_on_the_net,
+              test_trim_sweep_finds_a_new_site_between_improving_lights,
+              test_trim_sweep_keeps_first_maximum_across_site_blocks,
+              test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
+              test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
               test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net,
