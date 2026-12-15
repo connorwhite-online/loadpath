@@ -596,7 +596,7 @@ def _balanced_proposal(surface, u, v, *, regional=False):
     return end, U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
 
 
-def _balanced_band(surface, u, v, *, regional=False):
+def _balanced_band(surface, u, v, *, regional=False, within_limit=None):
     """Propose one local minimax step, then check the actual nonlinear field."""
     from scipy.optimize import minimize_scalar
 
@@ -640,7 +640,10 @@ def _balanced_band(surface, u, v, *, regional=False):
         while True:
             current = _region_peaks(trial, u, v, origin)
             if current is not None and np.all(current < initial):
-                break
+                # A shorter step can retain some of the gain when the
+                # full correction would leave the movement budget.
+                if within_limit is None or within_limit(trial):
+                    break
             fraction *= .5
             end = surface.with_poles(surface.poles + .5*(trial.poles - surface.poles))
             if np.linalg.norm(end.poles - surface.poles) <= resolution or not worst(fraction) < join_peak:
@@ -778,8 +781,11 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     each of the eight transition patches and eight joins outside the
     fixed core. Require lower sampled peaks on every one of them at two
     resolutions. This adds a band solve, searches and per-span checks.
-    Retain Balanced if the local step fails or exceeds the movement limit.
-    The movement limit applies to the old support at corresponding UVs.
+    When Balanced fits, shorten the local step if necessary to stay
+    within the movement limit. Retain Balanced if the search fails.
+    If both starting fits exceed the budget, Balanced and Local can
+    still use the refined fit as a search origin. Only return a surface
+    bounded against the original support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
@@ -804,19 +810,34 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
             return rational_bound(source, surface, tolerance)
         return _bound(a, surface)
 
+    balance = fair in ("balanced", "local") and min(whole.udeg, whole.vdeg) >= 13
     bound = movement(whole)
     if fallback is not None and bound > tolerance:
-        whole = fallback
-        bound = movement(whole)
-    if not bound <= tolerance:
-        raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
-    if fair in ("balanced", "local") and min(whole.udeg, whole.vdeg) >= 13:
+        limit = movement(fallback)
+        if limit <= tolerance or not balance:
+            whole, bound = fallback, limit
+
+    # Movement is measured from the source, not accumulated over the
+    # search. An infeasible refined net may still lead to a feasible
+    # correction. Skip the retry if even a fixed core corner is too far.
+    if balance and bound > tolerance:
+        corners = np.linalg.norm(source(u, v) - target(u, v), axis=2)
+        balance = np.isfinite(bound) and corners.max() <= tolerance
+
+    def within_limit(candidate):
+        return movement(candidate) <= tolerance
+
+    if balance:
         for regional in ((False, True) if fair == "local" else (False,)):
-            trial = _balanced_band(whole, u, v, regional=regional)
+            # Only backtrack for movement towards a certified starting fit.
+            check = within_limit if regional and bound <= tolerance else None
+            trial = _balanced_band(whole, u, v, regional=regional, within_limit=check)
             if trial is not whole:
                 limit = movement(trial)
-                if limit <= tolerance:
+                if limit <= tolerance or bound > tolerance:
                     whole, bound = trial, limit
+    if not bound <= tolerance:
+        raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
     x, y = (0., *u, 1.), (0., *v, 1.)
     patches = [[_segment(whole, i, j, k, l) for k, l in zip(y, y[1:])] for i, j in zip(x, x[1:])]
     return whole, patches, bound

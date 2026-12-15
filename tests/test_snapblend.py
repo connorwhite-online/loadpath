@@ -416,6 +416,47 @@ def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
         assert snapblend._balanced_band(singular, u, v) is singular
 
 
+def test_local_can_recover_an_over_budget_cylinder():
+    arc = S.arc((0, 0, 0), 50., angle=.51)
+    p = np.stack((arc.poles, arc.poles + [0., 0., 32.]), axis=1)
+    source = S.Surface(p + [.026, .018, .066], 2, 1)
+    cylinder = S.Surface(p, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    g = cylinder.geom.Copy()
+    g.IncreaseDegree(13, 13)
+    u, v = (.34, .70), (.29, .67)
+    kw = dict(u=u, v=v, continuity=3)
+    target = snapblend.place_target(source, S.Surface.from_geom(g), **kw)
+
+    # Near the left transition, even the Balanced fit misses this budget.
+    limit = .090009
+    balanced, _, _ = snapblend.reblend(source, target, **kw, tolerance=.5, fair="balanced")
+    x, y = [.2784], [.655]
+    assert np.linalg.norm(balanced(x, y) - source(x, y)) > limit
+    with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+        snapblend.reblend(source, target, **kw, tolerance=limit, fair="balanced")
+    new, faces, bound = snapblend.reblend(source, target, **kw, tolerance=limit, fair="local")
+    t = np.linspace(0., 1., 97)
+    assert np.linalg.norm(new(t, t) - source(t, t), axis=2).max() <= bound <= limit
+    np.testing.assert_allclose(faces[1][1](t, t), target(np.linspace(*u, 97), np.linspace(*v, 97)),
+                               atol=1.e-10, rtol=0)
+
+
+def test_local_shortens_a_step_to_preserve_the_movement_bound():
+    saddle = S.Surface([[[x, y, .2*(x/50.)*(y/25.)] for y in (-25., 25.)]
+                        for x in (-50., 50.)], 1, 1)
+    g = snapblend.plane_target(saddle, (0, 0, 0), (0, 0, 1)).geom.Copy()
+    g.IncreaseDegree(16, 16)
+    target = S.Surface.from_geom(g)
+    kw = dict(u=(.375, .625), v=(.375, .625), continuity=3)
+    start, _, low = snapblend.reblend(saddle, target, **kw, tolerance=.5, fair="balanced")
+    full, _, high = snapblend.reblend(saddle, target, **kw, tolerance=.5, fair="local")
+    # Enough room for a half step but not the full Local correction.
+    limit = (low + 2*high)/3
+    fit, _, bound = snapblend.reblend(saddle, target, **kw, tolerance=limit, fair="local")
+    assert low < bound <= limit < high
+    np.testing.assert_allclose(fit.poles, (start.poles + full.poles)/2, atol=1.e-10, rtol=0)
+
+
 def test_local_step_reduces_each_transition_and_free_join_peak():
     crown = _crown()
     source = crown.with_poles(crown.poles * [50., 12.5, 1.])
@@ -508,6 +549,8 @@ if __name__ == "__main__":
     test_peak_grid_preserves_sample_and_channel_order()
     test_peak_gradients_follow_a_rational_correction()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
+    test_local_can_recover_an_over_budget_cylinder()
+    test_local_shortens_a_step_to_preserve_the_movement_bound()
     test_local_step_reduces_each_transition_and_free_join_peak()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")
