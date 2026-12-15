@@ -285,12 +285,16 @@ def test_peak_band_reduces_local_rate_without_changing_degree_or_core():
     kw = dict(u=(.25, .65), v=(.2, .75), tolerance=.5)
     with np.testing.assert_raises_regex(ValueError, "continuity=3"):
         snapblend.reblend(flat, raised, fair="peak", **kw)
+    with np.testing.assert_raises_regex(ValueError, 'fair="polish" needs continuity=3'):
+        snapblend.reblend(flat, raised, fair="polish", **kw)
     kw["continuity"] = 3
     ref, _, _ = snapblend.reblend(flat, raised, fair="hermite", **kw)
     new, patches, bound = snapblend.reblend(flat, raised, fair="peak", **kw)
     # No spare control rows beyond the ordinary peak fit at degree 11.
     unchanged, _, _ = snapblend.reblend(flat, raised, fair="refined", **kw)
     np.testing.assert_array_equal(unchanged.poles, new.poles)
+    polished, _, _ = snapblend.reblend(flat, raised, fair="polish", **kw)
+    np.testing.assert_array_equal(polished.poles, new.poles)
     assert (new.udeg, new.vdeg) == (ref.udeg, ref.vdeg)
     t = np.linspace(0., 1., 113)
     assert np.linalg.norm(new(t, t)-flat(t, t), axis=2).max() <= bound <= kw["tolerance"]
@@ -498,12 +502,24 @@ def test_local_step_reduces_each_transition_and_free_join_peak():
                     result.extend((q[:, 0].max(), q[:, -1].max()))
         return np.array(result)
 
-    assert np.all(peaks(new) < peaks(ref))
+    local_peaks = peaks(new)
+    assert np.all(local_peaks < peaks(ref))
     assert bound <= .5
     np.testing.assert_allclose(faces[1][1].poles[..., 2], 5., atol=1.e-10, rtol=0)
     for axis in (0, 1):
         np.testing.assert_array_equal(new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
                                       ref.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+
+    # With room for two full interior jets, another regional solve
+    # improves the same sixteen peaks without enlarging the bound.
+    polished, parts, limit = snapblend.reblend(source, target, **kw, fair="polish")
+    assert np.all(peaks(polished) < local_peaks)
+    assert limit <= bound
+    assert np.linalg.norm(polished.poles - new.poles, axis=2).max() <= kw["tolerance"]
+    np.testing.assert_array_equal(parts[1][1].poles, faces[1][1].poles)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(polished.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
 
 
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():

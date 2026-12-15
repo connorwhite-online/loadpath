@@ -4,6 +4,8 @@ Both supports use the same UV chart. Preserve the three boundary rows
 needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
 a rational frustum, a saddle, the generated remote and Carrera interiors.
+The wider C3 correction was checked on high-degree blends and reopened
+Carrera STEP faces.
 Distances are in source units. Check the STEP joins after sewing.
 """
 import numpy as np
@@ -530,16 +532,29 @@ def _region_peaks(surface, u, v, origin):
     return np.array(peaks)
 
 
-def _balanced_proposal(surface, u, v, *, regional=False):
+def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     """Keep only the seam derivatives live for the nonlinear checks."""
     from scipy.linalg import solve_triangular
     from scipy.ndimage import maximum_filter
 
-    modes, system = _band_problem(surface, surface, u, v, 4, 6, curvature=True)
+    freedom = 8 if polish_limit is not None else 6
+    modes, system = _band_problem(surface, surface, u, v, 4, freedom, curvature=True)
     if system is None:
         return None
     # Factor the three right-hand sides with the modes, without forming Q.
     n = modes.shape[2]
+    if polish_limit is not None:
+        # Extra modes can nearly cancel on the skin while pushing poles
+        # far apart. Charge an RMS displacement of one tolerance across
+        # movable poles the energy of the initial residual. Use the
+        # Cartesian mode map so weights and degree elevation count.
+        net = modes.reshape(-1, n)
+        active = net[np.any(net != 0., axis=1)]
+        weight = np.linalg.norm(system[:, -3:]) / np.sqrt(len(active)) / polish_limit
+        penalty = np.zeros((len(active), n+3))
+        np.multiply(active, weight, out=penalty[:, :n])
+        system = np.vstack((system, penalty))
+        del active, penalty
     reduced = np.linalg.qr(system, mode="r")[:n]
     del system  # Release the tall system before allocating the full grid.
     R, centre = reduced[:, :n], -reduced[:, n:]
@@ -596,11 +611,11 @@ def _balanced_proposal(surface, u, v, *, regional=False):
     return end, U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
 
 
-def _balanced_band(surface, u, v, *, regional=False, within_limit=None):
+def _balanced_band(surface, u, v, *, regional=False, within_limit=None, polish_limit=None):
     """Propose one local minimax step, then check the actual nonlinear field."""
     from scipy.optimize import minimize_scalar
 
-    proposal = _balanced_proposal(surface, u, v, regional=regional)
+    proposal = _balanced_proposal(surface, u, v, regional=regional, polish_limit=polish_limit)
     if proposal is None:
         return surface
     end, U, V, cuts, start, join_peak = proposal
@@ -802,6 +817,14 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     within the movement limit. When a step exceeds the limit, also
     try the midpoint to its half step, with the same peak checks.
     Retain Balanced if the search fails.
+    With fair="polish", start from a feasible Local result. At degree
+    fifteen or higher in both directions, try one more regional solve
+    with eight free coefficients per transition instead of six. Keep
+    Local unless the wider step passes the same movement, chart, join
+    and per-region checks. Penalise RMS pole displacement and limit each
+    pole's change from Local to the movement tolerance as well.
+    The extra solve and searches cost time even on rejection.
+    Polishing never raises the Local degree.
     If both starting fits exceed the budget, Balanced and Local can
     still use the refined fit as a search origin. Only return a surface
     bounded against the original support at corresponding UVs.
@@ -809,10 +832,13 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    if fair not in (False, True, "hermite", "peak", "refined", "balanced", "local"):
-        raise ValueError('expected fair=False, True, "hermite", "peak", "refined", "balanced" or "local"')
-    if fair in ("peak", "refined", "balanced", "local") and continuity != 3:
+    if fair not in (False, True, "hermite", "peak", "refined", "balanced", "local", "polish"):
+        raise ValueError('expected fair=False, True, "hermite", "peak", "refined", "balanced", "local" or "polish"')
+    if fair in ("peak", "refined", "balanced", "local", "polish") and continuity != 3:
         raise ValueError(f'fair="{fair}" needs continuity=3 for continuous third derivatives at the cuts')
+    polish = fair == "polish"
+    if polish:
+        fair = "local"
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
     fallback = None
@@ -855,6 +881,18 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
                 limit = movement(trial)
                 if limit <= tolerance or bound > tolerance:
                     whole, bound = trial, limit
+    # A C3 transition fixes four coefficients at each end. With eight
+    # more, two interior sites can each vary through third order.
+    if polish and bound <= tolerance and min(whole.udeg, whole.vdeg) >= 15:
+        def stable(candidate):
+            change = np.linalg.norm(candidate.poles - whole.poles, axis=2)
+            return change.max() <= tolerance and within_limit(candidate)
+
+        trial = _balanced_band(whole, u, v, regional=True, within_limit=stable, polish_limit=tolerance)
+        if trial is not whole:
+            limit = movement(trial)
+            if limit <= tolerance:
+                whole, bound = trial, limit
     if not bound <= tolerance:
         raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
     x, y = (0., *u, 1.), (0., *v, 1.)
