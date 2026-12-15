@@ -24,7 +24,7 @@ def _unit(vector):
 def _shape_square(b):
     u, v, w = b.T
     vv = v*v
-    return np.stack((u*u + vv, v*(u+w), vv + w*w), 1)
+    return np.stack((u*u + vv, v*(u+w), vv + w*w)).T
 
 
 def _normal_projection(t, frame, ray, square=None):
@@ -44,7 +44,7 @@ def _normal_projection(t, frame, ray, square=None):
 def _sym(a, b):
     """Sum of the two outer products, upper triangle."""
     return np.stack((2*a[:, 0]*b[:, 0], a[:, 0]*b[:, 1] + a[:, 1]*b[:, 0],
-                     2*a[:, 1]*b[:, 1]), 1)
+                     2*a[:, 1]*b[:, 1])).T
 
 
 def _view_terms(view):
@@ -99,6 +99,11 @@ class Field:
     def _per_light(self, t, frame, measure):
         # Share only within this frame. Each complex step changes the
         # derivatives, and different cage chunks may run concurrently.
+        # Keep each derivative component contiguous across samples for
+        # the broadcasts in _normal_projection and _phase. Leave the
+        # three frame vectors in their original order for dot products.
+        t = np.asfortranarray(t)
+        frame = (*frame[:3], np.asfortranarray(frame[3]))
         square = _shape_square(frame[3])
         view = _normal_projection(t, frame, self.view, square)
         terms = _view_terms(view)

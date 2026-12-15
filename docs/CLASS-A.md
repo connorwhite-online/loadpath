@@ -1707,6 +1707,16 @@ precision the largest fixed-UV triangle upper bound was below 0.49993 mm
 for both fits. These are six open windows, with no join assessment.
 Keep the default quadratic loss for lower RMS variation.
 
+With one BLAS thread and eight warm runs in rotating order, the sum
+of six median CPU fit times was 777 ms for quadratic and 1,832 ms for
+quartic, excluding STEP, grading and mesh preparation. The latter
+includes the extra quadrature and trial comb checks. Keeping derivative
+components contiguous across samples reduced those times from 838 ms
+on `0e9e982` and 1,898 ms on `0eea1b4`, respectively, with identical
+control nets. Checking the 35°, 125° and 80° fields on all 36 reopened
+faces at 65 × 65 took 109 ms median CPU, down from 151 ms, with
+identical scores.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
