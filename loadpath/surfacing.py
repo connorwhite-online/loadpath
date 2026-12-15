@@ -790,10 +790,10 @@ class Surface:
             return basis(self.poles.shape[0 if axis == "u" else 1], p, periodic, t, d)
         return _axis_basis(knots, p, periodic, t, d)
 
-    def _evaluate(self, u, v, du, dv, grid, rows):
+    def _evaluate(self, u, v, du, dv, grid, rows, *, values=None):
         # Differentiate W R = B w by Leibniz. R is either every control
         # coefficient (sparse, for editing) or its contraction with the
-        # poles (separable grid evaluation, no sample x pole tensor).
+        # poles or other per-pole channels in the same Cartesian basis.
         from math import comb
         if any(not isinstance(d, (int, np.integer)) or d < 0 for d in (du, dv)):
             raise ValueError("derivative orders must be nonnegative integers")
@@ -808,7 +808,7 @@ class Surface:
             Bu = {a: sparse.csr_matrix(x) for a, x in Bu.items()}
             Bv = {b: sparse.csr_matrix(x) for b, x in Bv.items()}
         else:
-            P = self.poles
+            P = self.poles if values is None else values
             if rational:
                 w = self.weights[..., None]
                 P = np.concatenate((P * w, w), axis=2)
@@ -830,7 +830,7 @@ class Surface:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
                         return x
-                    W[a, b], x = x[..., 3:], x[..., :3]
+                    W[a, b], x = x[..., -1:], x[..., :-1]
                 for i, j in np.ndindex(a + 1, b + 1):
                     if i or j:
                         factor = comb(a, i) * comb(b, j) * W[i, j]

@@ -145,6 +145,35 @@ def test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius():
     np.testing.assert_allclose(c3.weights, target.weights)
 
 
+def test_placement_is_stationary_for_a_mixed_weight_c3_splice():
+    arc = S.arc((0, 0, 0), 10., angle=.6)
+    net = np.stack((arc.poles, .8*arc.poles + [0., 0., 7.]), axis=1)
+    source = S.Surface(net, 2, 1).insert_knots(u=[.43])
+    target = S.Surface(net[..., [2, 0, 1]] + [7., 3., -2.], 2, 1,
+                       weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    kw = dict(u=(.25, .65), v=(.2, .75), continuity=3)
+    placed = snapblend.place_target(source, target, **kw)
+    old, new = snapblend._aligned(source, placed, **kw)
+    whole, f = snapblend._splice(old, new, **kw)
+
+    # Differentiate the actual edit energy for three translations and
+    # three rotations. Use paired basis rows independent of the grid solve.
+    u, wu = whole.quadrature("u")
+    v, wv = whole.quadrature("v")
+    uv = np.repeat(u, len(v)), np.tile(v, len(u))
+    a, b = [np.linalg.norm(p[-1]-p[0], axis=1).mean() for p in (old.poles, old.poles.swapaxes(0, 1))]
+    force, torque = np.zeros(3), np.zeros(3)
+    for i, count in enumerate((1, 3, 3, 1)):
+        j = 3-i
+        op = whole.rows(*uv, i, j)
+        delta = op @ whole.poles.reshape(-1, 3) - source.derivative(*uv, i, j, grid=False)
+        residual = delta * (count*np.outer(wu, wv).reshape(-1, 1) / (a**i*b**j)**2)
+        force += (op @ f.ravel()) @ residual
+        arm = op @ (f[..., None]*new.poles).reshape(-1, 3)
+        torque += np.cross(arm, residual).sum(0)
+    np.testing.assert_allclose([force, torque], 0., atol=1.e-10)
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -187,5 +216,6 @@ if __name__ == "__main__":
     test_c3_translation_spreads_across_the_band_independent_of_degree_and_knots()
     test_c3_blend_is_invariant_to_rational_weight_scale()
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
+    test_placement_is_stationary_for_a_mixed_weight_c3_splice()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

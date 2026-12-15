@@ -112,13 +112,15 @@ def place_target(source, target, *, u, v, continuity=2):
     # Each derivative of the splice is linear in the moving poles. Their
     # common rigid motion therefore maps a row to A R + w t + fixed.
     # Eliminate t orthogonally before solving the rotation by Procrustes.
+    # Centre each chart in its own frame. A constant offset has zero
+    # derivative, even when the splice and source have different weights.
     centre = new.poles.mean(axis=(0, 1))
-    inner = moving.ravel().astype(float)
-    outer = (old.poles.reshape(-1, 3) - centre) * (1-inner[:, None])
-    inside = (new.poles.reshape(-1, 3) - centre) * inner[:, None]
+    origin = old.poles.mean(axis=(0, 1))
+    source_net = old.poles - origin
+    f = moving[..., None]
+    fields = np.concatenate((f, f * (new.poles - centre), (1-f) * source_net), axis=2)
     x, wx = whole.quadrature("u")
     y, wy = whole.quadrature("v")
-    uv = np.repeat(x, len(y)), np.tile(y, len(x))
     lengths = [np.linalg.norm(p[-1] - p[0], axis=1).mean()
                for p in (old.poles, old.poles.swapaxes(0, 1))]
     if min(lengths) <= 0:
@@ -126,10 +128,13 @@ def place_target(source, target, *, u, v, continuity=2):
     rows = []
     for du, multiplicity in enumerate((1, 3, 3, 1)):
         dv = 3-du
-        op = whole.rows(*uv, du, dv)
-        weight = np.sqrt(multiplicity*np.outer(wx, wy)).ravel() / (lengths[0]**du * lengths[1]**dv)
-        goal = old.derivative(*uv, du, dv, grid=False) - op @ outer
-        rows.append(weight[:, None] * np.column_stack((op @ inner, op @ inside, goal)))
+        # Contract all seven channels on the tensor grid without building
+        # a sample-by-pole operator. The source keeps its own denominator.
+        block = whole._evaluate(x, y, du, dv, grid=True, rows=False, values=fields)
+        base = old._evaluate(x, y, du, dv, grid=True, rows=False, values=source_net)
+        block[..., 4:] = base - block[..., 4:]
+        weight = np.sqrt(multiplicity*np.outer(wx, wy)) / (lengths[0]**du * lengths[1]**dv)
+        rows.append((weight[..., None] * block).reshape(-1, 7))
     system = np.vstack(rows)
     w, a, b = system[:, 0], system[:, 1:4], system[:, 4:]
     if not w @ w:
@@ -138,7 +143,7 @@ def place_target(source, target, *, u, v, continuity=2):
     left, _, right = np.linalg.svd((a - w[:, None]*wa).T @ (b - w[:, None]*wb))
     if np.linalg.det(left @ right) < 0:
         left[:, -1] *= -1
-    return target.with_poles((target.poles - centre - wa) @ (left @ right) + wb + centre)
+    return target.with_poles((target.poles - centre - wa) @ (left @ right) + wb + origin)
 
 
 def _window(knots, p, lo, hi):
