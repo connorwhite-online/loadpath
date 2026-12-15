@@ -710,6 +710,8 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
             blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing, match_lights=True)
         swept = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
                          match_lights=True, sweep_lights=True)
+        thirds = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing,
+                          match_lights=True, sweep_lights="thirds")
 
     boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
     assert len(report["trimLoops"]) == 2
@@ -733,6 +735,9 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
         expected = _zebra_scores(points, panel.faces, surface, probes, by_light=True, sweep=True)
         np.testing.assert_allclose(dense["directionRadPerM"], 1000*expected[:, 0], rtol=1e-9)
         np.testing.assert_allclose(dense["logSpacingPerM"], 1000*expected[:, 1], rtol=1e-9)
+        for key, values in thirds["trimLoops"][number]["lightPeaks"].items():
+            assert len(values) == 540
+            np.testing.assert_array_equal(values[::3], dense[key])
         expected = _zebra_scores(points, panel.faces, surface, probes)
         for key, units in (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM")):
             r = loop["zebraPeaks"][units]
@@ -1051,6 +1056,45 @@ def test_trim_sweep_finds_a_new_site_between_improving_lights():
         np.testing.assert_allclose(current, 0., atol=1e-14)
         np.testing.assert_allclose(new, .9, atol=1e-14)
         assert obj.separate_lights(trial, Q) is None
+
+
+def test_trim_thirds_catch_a_peak_switch_across_the_last_degree():
+    from loadpath import highlightfit as hf
+
+    np.testing.assert_array_equal(hf._THIRDS[::3], hf._SWEEP)
+    np.testing.assert_allclose(np.rad2deg(hf._THIRDS), np.arange(540)/3)
+    # At normal incidence with identity Hessian, a rank-one cubic
+    # gives a spacing rate proportional to cos² of the angle offset.
+    # Two such peaks cross at 179.25°, each at half height. The third
+    # site supplies a direction floor, then overtakes both spacing peaks.
+    angles = np.deg2rad([134.25, 224.25, 179.25])
+    c, s = np.cos(angles), np.sin(angles)
+    cubic = np.column_stack([c**3, c*c*s, c*s*s, s**3])
+    jets = np.zeros((3, 9))
+    jets[:, 2] = jets[:, 4] = 1.
+    jets[:2, 5:] = cubic[:2]
+    jets[2, 5:] = [.4, 0, -.4, 0]
+    args = jets, np.linspace(.1, .9, 6).reshape(3, 2), (6, 6), np.array([.6, .8])
+    trial = jets.copy()
+    trial[:, 5:] = .503*cubic
+    assert hf._ZebraObjective(*args, match_lights=True, sweep_lights=True).accepts(trial)
+    obj = hf._ZebraObjective(*args, match_lights=True, sweep_lights="thirds")
+    assert not obj.accepts(trial)
+    Q = np.eye(36, 37)
+    assert obj.separate_lights(trial, Q) is not None
+    light = 3*179 + 1
+    assert (1, light, 1) in obj.active and (2, light, 1) in obj.active
+    assert obj.separate_lights(trial, Q) is None
+    # Widen the rise. The worst light already has both rows, but the
+    # next violation in the same interval must still get its own rows.
+    trial[:, 5:] = .512*cubic
+    assert obj.separate_lights(trial, Q) is not None
+    assert (0, light-1, 1) in obj.active and (2, light-1, 1) in obj.active
+    # A change of winner at an active light also needs a new row.
+    trial[[0, 2]] = trial[[2, 0]]
+    assert obj.separate_lights(trial, Q) is not None
+    assert (0, light, 1) in obj.active
+    assert not obj.accepts(trial)
 
 
 def test_trim_sweep_keeps_first_maximum_across_site_blocks():
@@ -1553,7 +1597,7 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
         with np.testing.assert_raises_regex(ValueError, "match_lights"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
                                    zebra_refine=True, span_refine=True, trim_rounds=trim, match_lights=match)
-    for match, sweep in ((False, True), (True, 1)):
+    for match, sweep in ((False, True), (True, 1), (False, "thirds"), (True, "unknown")):
         with np.testing.assert_raises_regex(ValueError, "sweep_lights"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1,
                                    zebra_refine=True, span_refine=True, trim_rounds=1,
@@ -2766,6 +2810,7 @@ if __name__ == "__main__":
               test_trim_light_limits_follow_moving_peaks_at_intermediate_lights,
               test_trim_light_slopes_predict_relative_changes_on_the_net,
               test_trim_sweep_finds_a_new_site_between_improving_lights,
+              test_trim_thirds_catch_a_peak_switch_across_the_last_degree,
               test_trim_sweep_keeps_first_maximum_across_site_blocks,
               test_light_scan_matches_full_fields_and_first_sites_exactly,
               test_light_scan_checks_singularities_even_at_nonwinning_sites,

@@ -36,6 +36,8 @@ The optional one-degree trim sweep is checked against peaks moving
 between lights and finer angular scans on the reopened Carrera faces.
 The fused sweep is checked against full fields, tied and singular
 directions, and both swept Carrera fits and their STEP measurements.
+The one-third-degree sweep is checked at a crossing of two peak sites,
+and between its lights on the six reopened Carrera faces.
 """
 import numpy as np
 from numba import config, njit
@@ -51,6 +53,15 @@ _REFINED_ANGLES = (_ANGLES[:, None] + np.arange(3)*np.pi/12).ravel()
 # Start each interval at the exact fitting angle. This leaves the
 # half-degree inspection lights between samples.
 _SWEEP = (_REFINED_ANGLES[:, None] + np.deg2rad(np.arange(15))).ravel()
+# Retain every whole degree exactly. As in the first refinement, keep
+# midpoints free for inspection, including the interval across 180°.
+_THIRDS = (_SWEEP[:, None] + np.deg2rad(np.arange(3)/3)).ravel()
+
+
+def _trim_angles(sweep_lights):
+    if sweep_lights == "thirds":
+        return _THIRDS
+    return _SWEEP if sweep_lights else _REFINED_ANGLES
 
 
 def zebra_field(jets, size, angles=_ANGLES):
@@ -766,15 +777,15 @@ class _ZebraObjective:
             self.light_slopes = np.einsum("ij,ijk,ikl->il", w, J, W)
             if not np.isfinite(self.light_slopes).all():
                 return
-            self.angles = _REFINED_ANGLES
+            self.angles = _trim_angles(sweep_lights)
             if sweep_lights:
                 # Seed the same twelve directions. The intervening lights
                 # only add solver rows when a trial increases a maximum.
-                self.angles = _SWEEP
+                self.skip_active = sweep_lights == "thirds"
                 self.light_limits, self.sites = _light_maxima(jets, self.size, self.angles)
                 if not np.isfinite(self.light_limits).all() or self.light_limits.min() <= 0:
                     return
-                self.stride = len(_SWEEP) // len(_REFINED_ANGLES)
+                self.stride = len(self.angles) // len(_REFINED_ANGLES)
                 self.base = jets, uv, poles, span
                 self.active = set(zip(sites, light*self.stride, kind))
         for k, key in enumerate(("direction", "logSpacing")):
@@ -794,7 +805,16 @@ class _ZebraObjective:
         except ValueError:
             # A singular full step may still admit a shorter valid step.
             return None
-        ratio = (peaks / self.light_limits).reshape(-1, self.stride, 2)
+        ratio = peaks / self.light_limits
+        if self.skip_active:
+            # A full step can still violate an active linearization.
+            # Don't let it hide another rising light in the same interval.
+            # If the trial winner moved, its new row is still needed.
+            for point, light, kind in self.active:
+                if (self.sites[light, kind] == point and
+                        (sites[light, kind], light, kind) in self.active):
+                    ratio[light, kind] = 0.
+        ratio = ratio.reshape(-1, self.stride, 2)
         interval, kind = np.where(ratio.max(axis=1) > 1)
         light = interval*self.stride + ratio.argmax(axis=1)[interval, kind]
         contacts = []
@@ -1205,8 +1225,9 @@ def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, sp
         raise ValueError("trim_rounds requires span_refine")
     if not isinstance(match_lights, (bool, np.bool_)) or (match_lights and not trim_rounds):
         raise ValueError("match_lights must be a boolean and requires positive trim_rounds when enabled")
-    if not isinstance(sweep_lights, (bool, np.bool_)) or (sweep_lights and not match_lights):
-        raise ValueError("sweep_lights must be a boolean and requires match_lights when enabled")
+    thirds = isinstance(sweep_lights, str) and sweep_lights == "thirds"
+    if not (isinstance(sweep_lights, (bool, np.bool_)) or thirds) or (sweep_lights and not match_lights):
+        raise ValueError("sweep_lights must be a boolean or 'thirds' and requires match_lights when enabled")
 
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
@@ -1256,8 +1277,10 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     lists the 3D distance upper bounds of the accepted extra steps.
     With match_lights, those steps must also preserve or lower each
     loop's two sampled maxima at each of the twelve fitting lights.
-    Add sweep_lights to extend this check to every whole degree in
-    the half turn. Only lights with rising maxima add new solver rows.
+    Set sweep_lights=True to extend this check to every whole degree in
+    the half turn. With sweep_lights='thirds', protect every third of a
+    degree and keep adding rows for rising lights hidden by active ones
+    within the same exchange budget. This can require more solves.
     Rates at intermediate angles or between trim samples can still rise.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.

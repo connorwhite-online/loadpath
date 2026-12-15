@@ -30,6 +30,10 @@ fitting lights during these extra steps, alongside the all-angle limits.
 Add --sweep-lights with --match-lights to include a separate swept
 fit guarding every whole degree. In this comparison all methods report
 the same 180 angles, including the twelve fitting lights.
+Use --sweep-thirds with --match-lights to compare both the one-degree
+and one-third-degree fits. Report all 540 lights for every method,
+keeping the four halfway test angles independent. Both sweep modes
+are checked on the six reopened Carrera faces.
 With trim spacing, each loop's lightPeaks then reports the two rates
 at the independent edge probes in matchedAnglesDeg order.
 Use --trim-spacing and --zebra-rtol for independent STEP inspection.
@@ -191,7 +195,7 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     if zebra_rtol is not None:
         result["zebraPeaks"] = peaks
         if trim_spacing is not None:
-            lights = highlightfit._SWEEP if sweep_lights else highlightfit._REFINED_ANGLES
+            lights = highlightfit._trim_angles(sweep_lights)
             trims = _trim_stripes(evaluate, loops, panel, surface.sample_uv, axes, span, trim_spacing, zebra_rtol,
                                   lights=lights if match_lights else None)
             result["trimLoops"] = trims
@@ -203,8 +207,8 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    swept = energy == "swept"
-    matched = energy == "matched" or swept
+    swept = "thirds" if energy == "thirds" else energy == "swept"
+    matched = energy in ("matched", "swept", "thirds")
     trim = trim_rounds if energy == "trim" or matched else 0
     span = energy in ("span", "trim") or matched
     zebra = energy == "zebra" or span
@@ -262,6 +266,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("matched",)
     if sweep_lights:
         methods += ("swept",)
+        if sweep_lights == "thirds":
+            methods += ("thirds",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -331,7 +337,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
     if trim_rounds:
         report["trimRounds"] = int(trim_rounds)
     if match_lights:
-        lights = highlightfit._SWEEP if sweep_lights else highlightfit._REFINED_ANGLES
+        lights = highlightfit._trim_angles(sweep_lights)
         report["matchedAnglesDeg"] = np.rad2deg(lights).tolist()
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
@@ -362,8 +368,11 @@ if __name__ == "__main__":
                         help="extra steps guarding each trim loop after --span-refine")
     parser.add_argument("--match-lights", action="store_true",
                         help="also protect individual light peaks on each loop during --trim-rounds")
-    parser.add_argument("--sweep-lights", action="store_true",
-                        help="also compare one-degree trim protection (requires --match-lights)")
+    sweep = parser.add_mutually_exclusive_group()
+    sweep.add_argument("--sweep-lights", action="store_true",
+                       help="also compare one-degree trim protection (requires --match-lights)")
+    sweep.add_argument("--sweep-thirds", dest="sweep_lights", action="store_const", const="thirds",
+                       help="compare one-degree and one-third-degree trim protection (requires --match-lights)")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
