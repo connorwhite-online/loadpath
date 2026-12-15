@@ -374,6 +374,7 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
         if rep.get(k):
             out[k] = rep[k]
     out["passes"] = bool(margin is not None and margin >= 1.0 and rep.get("bodies") == 1 and not lost
+                         and (rep.get("bodyIntrusion") or {}).get("ok", True)
                          and (rep.get("keepOutIntrusion") or 0) <= 1.0 and (rep.get("preserveMissing") or 0) <= 1.0)
     if lost:
         rep.setdefault("warnings", []).extend(lost)
