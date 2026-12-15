@@ -17,6 +17,13 @@ the peak term. Bound the worst deviation across all projected source
 triangles for every method after STEP readback.
 With --light-rounds and --triangle-precision, also refine the peak fit
 using 15-degree light intervals. The four test angles remain unseen.
+With --zebra-rtol, also search all light angles for the largest local
+direction and log-spacing rates at the same three probes per triangle.
+The angular bounds do not cover the space between probes. Witness angles
+are measured from the first principal axis toward the second modulo 180°.
+acrossStrips and viewNormal are unit vectors in model coordinates. Triangle and probe
+indices are zero-based. The summary locates the largest attained rate,
+with the upper bound and four-light maximum taken across all faces.
 """
 import argparse
 import json
@@ -28,7 +35,10 @@ import numpy as np
 from .. import classa, fairfit, highlightfit, paneltrim, step, surfacing as S, turned
 
 
-def _measure(panel, surface, path, rim=None, triangle_precision=None):
+_ZEBRA_RATES = (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM"))
+
+
+def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol=None):
     face = S.trim_panel(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
@@ -73,6 +83,19 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None):
     if triangle_precision is not None:
         from ..panelerror import triangle_peak
         result["trianglePeak"] = triangle_peak(face, P, panel.faces, surface.sample_uv, triangle_precision)
+    if zebra_rtol is not None:
+        peaks = highlightfit.zebra_peaks(jets, np.hypot(sx, sy), zebra_rtol)
+        result["zebraPeaks"] = {}
+        for k, (name, units) in enumerate(_ZEBRA_RATES):
+            r = peaks[name]
+            i = r["index"]
+            result["zebraPeaks"][units] = dict(
+                lower=1000*r["lower"], upper=1000*r["upper"],
+                fourLightMax=float(1000*np.linalg.norm(rates[:, :, k], axis=-1).max()),
+                angleDeg=float(np.rad2deg(r["angle"])), triangle=i//3, probe=i%3,
+                acrossStrips=(np.cos(r["angle"])*axes[0] + np.sin(r["angle"])*axes[1]).tolist(),
+                viewNormal=normal.tolist(),
+                uv=test[i].tolist(), pointMm=D[0, 0][i].tolist())
     return result
 
 
@@ -91,10 +114,12 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
-              triangle_precision=None, light_rounds=0):
+              triangle_precision=None, light_rounds=0, zebra_rtol=None):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision)
+    if zebra_rtol is not None and not 0 < zebra_rtol < 1:
+        raise ValueError("expected 0 < zebra_rtol < 1")
     if triangle_precision is not None:
         if not np.isfinite(triangle_precision) or triangle_precision <= 0:
             raise ValueError("expected positive finite triangle precision in mm")
@@ -140,7 +165,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
             fit = _fit(panel, method, band, triangle_precision, light_rounds)
-            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim, triangle_precision)
+            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim, triangle_precision, zebra_rtol)
             if "lightTrail" in fit.fit:
                 row[method]["lightTrail"] = fit.fit["lightTrail"]
         rows.append(row)
@@ -160,11 +185,21 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             summary[method]["maxTrimMm"] = max(v["trimMaxMm"] for v in values)
         if triangle_precision is not None:
             summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
+        if zebra_rtol is not None:
+            summary[method]["zebraPeaks"] = {}
+            for _, units in _ZEBRA_RATES:
+                peaks = [v["zebraPeaks"][units] for v in values]
+                i = max(range(len(peaks)), key=lambda j: peaks[j]["lower"])
+                summary[method]["zebraPeaks"][units] = dict(
+                    peaks[i], face=rows[i]["face"], upper=max(p["upper"] for p in peaks),
+                    fourLightMax=max(p["fourLightMax"] for p in peaks))
     report = dict(bandMm=band, testAnglesDeg=[22.5, 67.5, 112.5, 157.5], faces=rows, summary=summary)
     if triangle_precision is not None:
         report["trianglePrecisionMm"] = triangle_precision
     if light_rounds:
         report["lightRounds"] = int(light_rounds)
+    if zebra_rtol is not None:
+        report["zebraRtol"] = float(zebra_rtol)
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
 
@@ -182,10 +217,12 @@ if __name__ == "__main__":
                         help="compare whole-triangle peak fitting at this precision in mm")
     parser.add_argument("--light-rounds", type=int, default=0,
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
+    parser.add_argument("--zebra-rtol", type=float,
+                        help="bound local peaks across all light angles at fixed STEP probes to this relative tolerance")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
                        cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision,
-                       light_rounds=args.light_rounds)
+                       light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol)
     print(json.dumps(report["summary"], indent=2))

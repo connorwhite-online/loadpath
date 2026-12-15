@@ -507,6 +507,100 @@ def test_refined_lights_resolve_an_oblique_stripe_maximum():
     assert abs(turn).max() > 2*abs(turn[::3]).max()
 
 
+def test_zebra_peaks_bound_distinct_oblique_maxima():
+    from loadpath import classa, highlightfit as hf
+
+    f = classa.STRIPE_PITCH
+    k, rtol = 2*f, 1e-7
+    jets = np.zeros((3, 9))
+    jets[1:, 2] = k
+    jets[1, 8] = jets[2, 6] = 1.
+    # Add y³/6 or x²y/2 to k*x²/2 at the origin. For c=cos(angle),
+    # the largest direction and spacing numerators are 4k|c sin(angle)|
+    # and 4k|c| respectively, both over 4k²c² + f².
+    peaks = hf.zebra_peaks(jets, 1., rtol)
+    for i, (name, exact) in enumerate([("direction", 2*k/(f*np.sqrt(4*k*k + f*f))),
+                                        ("logSpacing", 1/f)]):
+        r = peaks[name]
+        assert r["index"] == i+1 and 0 <= r["angle"] < np.pi
+        assert r["lower"] <= exact <= r["upper"] <= r["lower"]*(1+rtol)
+        rate = hf.zebra_field(jets, 1., [r["angle"]])[i+1, 0, i]
+        np.testing.assert_allclose(np.linalg.norm(rate), r["lower"])
+    for r in hf.zebra_peaks(jets[:1], 1., rtol).values():
+        assert r["lower"] == r["upper"] == 0.
+
+    # Isotropic bowl plus (x³-3xy²)/6. Both rate vectors rotate at
+    # constant magnitude, even when many probes tie for the maximum.
+    tied = np.tile([0., 0, k, 0, k, 1, 0, -1, 0], (1024, 1))
+    for r in hf.zebra_peaks(tied, 1., rtol).values():
+        np.testing.assert_allclose([r["lower"], r["upper"]], 4*k/(4*k*k + f*f), rtol=rtol)
+
+
+def test_zebra_peaks_in_tilted_frames():
+    from math import comb
+    from loadpath import highlightfit as hf
+
+    jets = np.random.default_rng(23).normal(size=(7, 9))
+    jets[0, :2] = [.6, .8]
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        hf.zebra_peaks(jets, 2., 1e-6)
+    jets[0, :2] *= .9999
+    for bad in (0, -1., 1., np.nan, np.inf):
+        with np.testing.assert_raises_regex(ValueError, "rtol"):
+            hf.zebra_peaks(jets, 2., bad)
+
+    # Evaluate both signs of the rational Bezier polynomial directly
+    # and compare with the original mirror law in the fixed frame.
+    net = hf._zebra_controls(jets, 2.)
+    for angle in (.17, 1.1, 2.7):
+        a = angle - np.arctan2(jets[:, 1], jets[:, 0])
+        u, v = np.cos(a), np.sin(a)
+        weights = np.array([comb(12, i)*u**(12-i)*v**i for i in range(13)])
+        values = np.einsum("ij,jik->jk", weights, net)
+        field = hf.zebra_field(jets, 2., [angle])[:, 0]
+        np.testing.assert_allclose(values[:, :2]/values[:, 2:], (field**2).sum(-1), rtol=1e-10)
+
+    for probes in (jets, jets[1:]):
+        peaks = hf.zebra_peaks(probes, 2., 1e-6)
+        sweep = hf.zebra_field(probes, 2., np.linspace(0, np.pi, 4097))
+        for k, name in enumerate(("direction", "logSpacing")):
+            r = peaks[name]
+            assert np.linalg.norm(sweep[:, :, k], axis=-1).max() <= r["upper"] <= r["lower"]*(1+1e-6)
+
+
+def _cosine_panel():
+    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
+    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    return points, faces
+
+
+def test_zebra_peak_report_locates_the_step_probe():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure
+
+    points, faces = _cosine_panel()
+    panel = trimesh.Trimesh(points, faces, process=False)
+    surface = S.fit_scattered_panel(points, .08, (7, 7))
+    with TemporaryDirectory() as folder:
+        report = _measure(panel, surface, Path(folder)/"panel.step", zebra_rtol=1e-6)
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    for name in ("directionRadPerM", "logSpacingPerM"):
+        r = report["zebraPeaks"][name]
+        assert report[name] <= r["fourLightMax"] <= r["upper"] <= (1+1e-6)*r["lower"]
+        tri = surface.sample_uv[faces[r["triangle"]]]
+        uv = (tri.mean(0) + tri[r["probe"]])/2
+        np.testing.assert_allclose(r["uv"], uv)
+        np.testing.assert_allclose(r["pointMm"], surface(*uv, grid=False)[0], atol=1e-10)
+        angle = np.deg2rad(r["angleDeg"])
+        np.testing.assert_allclose(r["acrossStrips"], [np.cos(angle), np.sin(angle)] @ axes, atol=1e-12)
+        np.testing.assert_allclose(r["viewNormal"], np.cross(*axes), atol=1e-12)
+
+
 def test_trimmed_highlight_cell_assembly_matches_dense_spline():
     from loadpath import highlightfit as hf
     from loadpath import surfacing as S
@@ -773,10 +867,7 @@ def test_peak_inequalities_preserve_row_order_and_signs():
 def test_guarded_peak_fit_reduces_whole_triangle_error():
     from loadpath import highlightfit, panelerror
 
-    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
-    points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
-    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
-    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    points, faces = _cosine_panel()
     args = points, faces, .08, (7, 7)
     for bad in (0, -1., np.inf, np.nan, True):
         with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
@@ -1434,6 +1525,9 @@ if __name__ == "__main__":
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
               test_refined_lights_resolve_an_oblique_stripe_maximum,
+              test_zebra_peaks_bound_distinct_oblique_maxima,
+              test_zebra_peaks_in_tilted_frames,
+              test_zebra_peak_report_locates_the_step_probe,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,

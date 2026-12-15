@@ -14,6 +14,8 @@ results on a fixed projection is checked against the six Carrera nets.
 The optional light refinement is checked on an oblique stripe maximum
 and on the six trimmed Carrera faces after STEP readback. Screening
 steps by distance first is checked on a crest between vertices.
+The all-angle peak search is checked against analytic oblique maxima
+and direct light sweeps on the reopened Carrera panels.
 """
 import numpy as np
 
@@ -77,6 +79,152 @@ def _stripe_rates(size, gx, gy, hxx, hxy, hyy):
     d = gx*gx + gy*gy + (classa.STRIPE_PITCH/size)**2
     return np.stack([gx*hxy - gy*hxx, gx*hyy - gy*hxy,
                      -gx*hxx - gy*hxy, -gx*hxy - gy*hyy], -1).reshape(*d.shape, 2, 2) / d[..., None, None]
+
+
+def _zebra_controls(jets, size):
+    """Homogeneous Bezier controls for both squared rates on one quadrant.
+
+    Let (u,v) be an unnormalized light, S = u²+v², D = a²+b²S and
+    N = b∇a - a∇b, with a linear in the light. The phase gradient is
+    √S N/D. Its direction and log-spacing rates share the positive
+    degree-six denominator D (S |N|² + (pitch/size)² D²).
+    """
+    from math import comb
+
+    # Rows store coefficients in increasing powers of v, one column
+    # per probe. Set u=1-t and v=t after multiplying the polynomials.
+    def mul(a, b):
+        result = np.zeros((len(a)+len(b)-1, len(jets)))
+        for i, row in enumerate(a):
+            result[i:i+len(b)] += row*b
+        return result
+
+    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T
+    b = 1-p*p-q*q
+    if (abs(b) <= np.finfo(float).eps*(1+p*p+q*q)).any():
+        raise ValueError("singular reflection phase for a light perpendicular to the slope")
+    # Put u along the slope so D has no mixed term. This avoids
+    # cancellation near unit slope. Hold this frame fixed in x and y.
+    length = np.hypot(p, q)
+    c = np.divide(p, length, out=np.ones_like(p), where=length != 0)
+    s = np.divide(q, length, out=np.zeros_like(p), where=length != 0)
+
+    def project(x, y):
+        return np.array([c*x+s*y, c*y-s*x])
+
+    S = np.array([[1.], [0.], [1.]])
+    a = -2*np.array([length, np.zeros_like(p)])
+    ax, ay = -2*project(xx, xy), -2*project(xy, yy)
+    bx, by = -2*(p*xx+q*xy), -2*(p*xy+q*yy)
+    nx, ny = b*ax-a*bx, b*ay-a*by
+    D = mul(a, a) + S*b**2
+    norm2 = mul(nx, nx) + mul(ny, ny)
+    W = mul(S, norm2) + (classa.STRIPE_PITCH/size)**2*mul(D, D)
+
+    def second(x, y, product):
+        return 2*(a*(p*x+q*y+product) - b*project(x, y))
+
+    nxx = second(xxx, xxy, xx*xx+xy*xy)
+    mixed = second(xxy, xyy, xx*xy+xy*yy)
+    nyy = second(xyy, yyy, xy*xy+yy*yy)
+    skew = by*ax-bx*ay
+
+    def rates(dx, dy, da, db):
+        # Direction uses det(N, dN). The derivative of D cancels
+        # there, but remains in the log spacing.
+        det = mul(nx, dy) - mul(ny, dx)
+        dot = mul(nx, dx) + mul(ny, dy)
+        dD = 2*(mul(a, da) + S*(b*db))
+        return mul(S, mul(D, det)), mul(S, mul(norm2, dD) - mul(D, dot))
+
+    dx, sx = rates(nxx, mixed-skew, ax, bx)
+    dy, sy = rates(mixed+skew, nyy, ay, by)
+    # Bound the squared norms directly. A constant rate can have a
+    # rotating vector, whose component hull would need many splits.
+    den = mul(D, W)
+    net = np.stack((mul(dx, dx) + mul(dy, dy), mul(sx, sx) + mul(sy, sy), mul(den, den)), axis=-1)
+    net /= np.array([comb(12, i) for i in range(13)])[:, None, None]
+    return net.transpose(1, 0, 2)
+
+
+def zebra_peaks(jets, size, rtol):
+    """Bound the maximum of each zebra_field rate over all light angles.
+
+    The view and supplied spatial probes are fixed. Each result gives
+    an attained lower rate at a probe index and angle in radians modulo
+    π, and an upper rate within relative tolerance rtol. Units are rad/mm
+    for direction and 1/mm for log spacing, as in zebra_field. Raise
+    ValueError for a singular phase or if the requested relative accuracy
+    cannot be reproduced in the original frame (e.g. cancellation near
+    zero). These are floating-point bounds on rates, not angle errors.
+    """
+    jets = np.asarray(jets)
+    if (jets.ndim != 2 or jets.shape[1] != 9 or not len(jets)
+            or not np.isrealobj(jets) or not np.isfinite(jets).all()):
+        raise ValueError("expected a nonempty finite real (points, 9) array of height derivatives")
+    if not np.isfinite(size) or size <= 0:
+        raise ValueError("expected a positive finite panel size")
+    if not np.isfinite(rtol) or not 0 < rtol < 1:
+        raise ValueError("expected 0 < rtol < 1")
+    jets = jets.astype(float, copy=False)
+    base = _zebra_controls(jets, size)
+    # Opposite lights give the same rates. Negating the odd powers
+    # of v covers the other quadrant of the half-turn.
+    net = np.concatenate((base, base * (-1.)**np.arange(13)[:, None]))
+    ids = np.tile(np.arange(len(jets)), 2)
+    sign = np.repeat([1, -1], len(jets))
+    start = np.zeros(len(net))
+    halves = classa._halves(12)
+    best, upper = np.full(2, -1.), np.zeros(2)
+    witness = [None, None]
+    pending = [(net, ids, sign, start, 0)]
+    while pending:
+        net, ids, sign, start, depth = pending.pop()
+        w = net[:, :, 2]
+        if not np.isfinite(net).all() or (w[:, ::12] <= 0).any():
+            raise ValueError("unresolved stripe denominator")
+        # Positive rational weights make each squared rate a convex
+        # combination of its control values. Force subdivision for
+        # any nonpositive interior weight before using the hull.
+        mag2 = net[:, :, :2] / np.where(w > 0, w, np.inf)[:, :, None]
+        ends = mag2[:, ::12].reshape(-1, 2)
+        for k, i in enumerate(ends.argmax(axis=0)):
+            if ends[i, k] > best[k]:
+                best[k] = ends[i, k]
+                j, end = divmod(i, 2)
+                t = start[j] + end*2.**-depth
+                p, q = jets[ids[j], :2]
+                angle = (np.arctan2(q, p) + np.arctan2(sign[j]*t, 1-t)) % np.pi
+                witness[k] = int(ids[j]), float(angle) if angle < np.pi else 0.
+        hull = mag2.max(axis=1)
+        # Applying rtol to the squares leaves room to re-evaluate the
+        # witness with the original mirror law in the caller's frame.
+        keep = (w <= 0).any(axis=1) | (hull > best*(1+rtol)).any(axis=1)
+        upper = np.maximum(upper, hull[~keep].max(axis=0, initial=0.))
+        if not keep.any():
+            continue
+        if depth >= np.finfo(float).nmant:
+            raise ValueError("could not resolve stripe peaks at this tolerance")
+        # Limit breadth for large sets of equally competitive probes.
+        active = np.flatnonzero(keep)
+        for i in range(0, len(active), len(base)):
+            rows = active[i:i+len(base)]
+            children = (halves @ net[rows]).reshape(-1, 13, 3)
+            offsets = np.repeat(start[rows], 2)
+            offsets[1::2] += 2.**(-depth-1)
+            pending.append((children, np.repeat(ids[rows], 2), np.repeat(sign[rows], 2), offsets, depth+1))
+
+    result = {}
+    for k, name in enumerate(("direction", "logSpacing")):
+        index, angle = witness[k]
+        value = zebra_field(jets[index:index+1], size, [angle])[0, 0, k]
+        lower = float(np.hypot(*value))
+        bound = float(np.sqrt(upper[k]))
+        if (not np.isfinite(lower) or not bound <= lower*(1+rtol)
+                or not abs(np.sqrt(best[k])-lower) <= lower*rtol):
+            raise ValueError("could not reproduce stripe peak in the original frame")
+        result[name] = dict(lower=lower, upper=max(lower, bound), index=index, angle=angle)
+    return result
 
 
 def _zebra_jacobian(jets, size, angles=_ANGLES):
