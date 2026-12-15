@@ -1717,6 +1717,28 @@ control nets. Checking the 35°, 125° and 80° fields on all 36 reopened
 faces at 65 × 65 took 109 ms median CPU, down from 151 ms, with
 identical scores.
 
+### Memory during guarded fitting
+
+On the same `--refine 2 --quartic` command, the solver now writes the
+tensor products and complex-step derivatives directly into their final
+arrays. It releases each Jacobian after forming the local system. Against
+`f6ce390`, all 36 reopened control nets, knots, numerical triangle bounds
+and both PNGs matched exactly.
+
+| Two rounds | Six fits CPU, before → after | Largest traced peak per fit, before → after |
+|---|---:|---:|
+| Quadratic | 812 → 787 ms | 21.3 → 11.3 MiB |
+| Quartic | 2,016 → 1,920 ms | 65.6 → 40.5 MiB |
+
+CPU sums the six per-window medians from ten alternating warm pairs
+with one BLAS thread, excluding input preparation, STEP and grading.
+The quadratic roof and rear glass each took about 1 ms longer. Memory
+uses the largest of six median `tracemalloc` peaks from three separate
+warm pairs per window. This measures traced allocations during a fit.
+Across three fresh Linux processes per version, median peak resident
+memory including imports, prepared inputs and all six quartic fits fell
+from 556 to 513 MiB.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

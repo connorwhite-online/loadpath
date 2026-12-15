@@ -941,6 +941,32 @@ def test_height_graph_variation_and_jacobian_match_fairfit():
                                highlight._linearise(full, jet, basis), rtol=1e-11, atol=1e-12)
 
 
+def test_highlight_rectangular_basis_and_quartic_derivatives():
+    from loadpath import highlight, stripefield, surfacing
+
+    # Use different sample and pole counts in each direction. The solver
+    # works in transformed coordinates, with the v index changing fastest.
+    rng = np.random.default_rng(362)
+    poles, lengths = (7, 9), (70., 110.)
+    axes = [np.linspace(0., 1., n) for n in (8, 13)]
+    transforms = [np.linalg.qr(rng.normal(size=(n, n)))[0] for n in poles]
+    basis = highlight._matrix(poles, lengths, axes, transforms)
+    for k, (i, j) in enumerate(ff._DERIVS):
+        u, v = [(surfacing.basis(n, 5, False, t, d) / length**d) @ transform
+                for n, length, t, d, transform in zip(poles, lengths, axes, (i, j), transforms)]
+        np.testing.assert_array_equal(basis[:, k], np.kron(u, v))
+
+    field = stripefield.Field(angles=[11., 52., 121.])
+    def residual(jet):
+        return highlight._quartic(jet, field)
+
+    jet = basis @ rng.normal(size=basis.shape[-1])
+    direction = rng.normal(size=basis.shape[-1])
+    expected = residual(jet + 1e-30j * (basis @ direction)).imag.ravel() * 1e30
+    J = highlight._linearise(residual, jet, basis)
+    np.testing.assert_allclose(J @ direction, expected, rtol=1e-11, atol=1e-12)
+
+
 def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     from loadpath import highlight, stripefield
 
@@ -1505,6 +1531,7 @@ if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,
               test_height_graph_variation_and_jacobian_match_fairfit,
+              test_highlight_rectangular_basis_and_quartic_derivatives,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,

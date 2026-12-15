@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+The dense derivative layout is checked against individual Kronecker
+products and complex steps on a rectangular quintic net.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -86,20 +88,28 @@ def _matrix(poles, lengths, axes, transforms=None):
             values = [B @ transforms[axis] for B in values]
         basis.append(values)
 
-    def rows(i, j):
-        return np.kron(basis[0][i], basis[1][j])
-
-    return np.stack([rows(i, j) for i, j in fairfit._DERIVS], axis=1)
+    # Fill the final tensor in (sample, derivative, pole) order. Stacking
+    # nine full Kronecker products would duplicate the largest basis.
+    u, v = basis
+    mu, nu = u[0].shape
+    mv, nv = v[0].shape
+    rows = np.empty((mu, mv, len(fairfit._DERIVS), nu, nv), dtype=np.result_type(u[0], v[0]))
+    for k, (i, j) in enumerate(fairfit._DERIVS):
+        np.multiply(u[i][:, None, :, None], v[j][None, :, None, :], out=rows[:, :, k])
+    return rows.reshape(mu*mv, len(fairfit._DERIVS), nu*nv)
 
 
 def _linearise(residual, jet, basis):
-    perturbed = jet.astype(complex)
-    partials = []
+    # Each perturbation and the graph formulas read one column at a time.
+    perturbed = jet.astype(complex, order="F")
     for i in range(jet.shape[1]):
         perturbed[:, i] += 1e-30j
-        partials.append(residual(perturbed).imag * 1e30)
+        values = residual(perturbed).imag
+        if i == 0:
+            partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
+        np.multiply(values, 1e30, out=partials[:, :, i])
         perturbed[:, i] -= 1e-30j
-    J = np.stack(partials, axis=2) @ basis
+    J = partials @ basis
     return J.reshape(-1, basis.shape[-1])
 
 
@@ -264,6 +274,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         offset = (c - origin + adjoint(extra)) / 2
         radius = np.sqrt(max(0., slack/2 + offset @ offset))
         rhs = V.T @ (J.T @ (J @ offset - r))
+        del J  # Release before the next round or denser quartic quadrature.
         if radius == 0 or not np.any(rhs):
             break
 
@@ -468,6 +479,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         w = np.maximum(w, 0.)
         modes = transform @ V
         rhs = V.T @ (J.T @ (J @ (c - origin) - r))
+        del J
         if not np.any(rhs):
             break
 
