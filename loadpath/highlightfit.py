@@ -26,6 +26,8 @@ Reusing quadratic products and releasing the coarse working arrays are
 checked against both distance losses on all six nets and STEP exports.
 Further corrections on that net treat each trim loop separately. Their
 peaks are checked on denser edge samples after reopening the STEP files.
+Matching each fitting light separately is checked against moving peaks
+and one-degree light sweeps on those same six faces.
 """
 import numpy as np
 
@@ -614,17 +616,35 @@ class _ZebraObjective:
     resolution as the roundoff margin in the quadratic constraints.
     """
 
-    def __init__(self, jets, uv, poles, span):
+    def __init__(self, jets, uv, poles, span, *, match_lights=False):
         self.size = np.linalg.norm(span)
         self.rtol = np.sqrt(np.finfo(float).eps)
         self.reference = self._peaks(jets)
         self.forms = []
+        self.light_limits = None
         if not self.reference or not all(p["lower"] for p in self.reference.values()):
             return
+        if match_lights:
+            field = zebra_field(jets, self.size, _REFINED_ANGLES)
+            squared = (field*field).sum(axis=-1)
+            self.light_limits = squared.max(axis=0)
+            if not np.isfinite(self.light_limits).all() or self.light_limits.min() <= 0:
+                return
+            # At each light's active site, d||r||/||r|| = r·dr / ||r||².
+            # The maximizer can differ for every light and either rate.
+            sites = squared.argmax(axis=0).ravel()
+            light, kind = np.indices(self.light_limits.shape).reshape(2, -1)
+            w = field[sites, light, kind] / self.light_limits.reshape(-1, 1)
+            W = _jets(uv[sites], poles, span)
+            dr = _zebra_jacobian(jets[sites], self.size, _REFINED_ANGLES)
+            J = dr.reshape(len(sites), -1, 2, 2, 9)[np.arange(len(sites)), light, kind]
+            self.light_slopes = np.einsum("ij,ijk,ikl->il", w, J, W)
+            if not np.isfinite(self.light_slopes).all():
+                return
         for k, key in enumerate(("direction", "logSpacing")):
             peak = self.reference[key]
             i, angle, rate = peak["index"], peak["angle"], peak["lower"]
-            # Only these two samples need dense rows over the whole net.
+            # Only these two samples need full quadratic forms.
             W = _jets(uv[[i]], poles, span)[0]
             r = zebra_field(jets[[i]], self.size, [angle])[0, 0, k] / rate
             dr = _zebra_jacobian(jets[[i]], self.size, [angle]).reshape(2, 2, 9)[k]
@@ -641,8 +661,14 @@ class _ZebraObjective:
 
     def accepts(self, jets):
         peaks = self._peaks(jets)
-        return bool(peaks and self.forms) and all(
-            peaks[k]["upper"] < p["lower"] for k, p in self.reference.items())
+        if not (peaks and self.forms) or not all(
+                peaks[k]["upper"] < p["lower"] for k, p in self.reference.items()):
+            return False
+        if self.light_limits is None:
+            return True
+        # Check every site again, including peaks absent from the model.
+        field = zebra_field(jets, self.size, _REFINED_ANGLES)
+        return bool(((field*field).sum(axis=-1).max(axis=0) <= self.light_limits).all())
 
 
 class _Guard:
@@ -656,6 +682,7 @@ class _Guard:
         self.original_ratio = None
         self.refining = parent_poles is not None
         self.rim_groups = None
+        self.match_lights = False
         self.zebra = None
         self.peak = None
         if triangle_precision is not None:
@@ -705,8 +732,9 @@ class _Guard:
             # The first vertex of each sampled segment identifies its loop.
             self.rim_sources = np.r_[rim, i]
 
-    def split_rim(self, uv, loops):
+    def split_rim(self, uv, loops, *, match_lights=False):
         """Keep an improving outer edge from masking a worsening cutout."""
+        self.match_lights = match_lights
         if len(loops) == 1:
             self.rim_groups = [slice(None)]
             return
@@ -719,7 +747,8 @@ class _Guard:
         if self.rim_basis is None:
             self.rim_basis = _JetBasis(self.rim_uv, poles, span)
         jets = self.rim_basis @ h
-        self.rims = [(rows, _ZebraObjective(jets[rows], self.rim_uv[rows], poles, span))
+        self.rims = [(rows, _ZebraObjective(jets[rows], self.rim_uv[rows], poles, span,
+                                          match_lights=self.match_lights))
                      for rows in self.rim_groups or [slice(None)]]
         return all(obj.forms for _, obj in self.rims)
 
@@ -848,6 +877,12 @@ class _Guard:
                     return np.zeros_like(h)
                 # The initial vector is the unit vector along t.
                 bounds.append(_peak_inequalities(initial[None, :], target))
+                if self.match_lights:
+                    # Ask for the same fractional gain at each light as
+                    # at the all-angle peaks: 1 + slope @ step <= t.
+                    rows = np.vstack([obj.light_slopes for _, obj in self.rims]) @ Q
+                    rows[:, -1] = -1.
+                    bounds.append(_peak_inequalities(rows, -1.))
             # Limit exchanges per model to the number of height controls.
             # Backtracking still checks the actual peak if this is reached.
             remaining = h.size
@@ -967,7 +1002,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     return h, trail
 
 
-def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, span_refine=False, trim_rounds=0):
+def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, span_refine=False,
+                        trim_rounds=0, match_lights=False):
     if isinstance(light_rounds, bool) or not isinstance(light_rounds, (int, np.integer)) or light_rounds < 0:
         raise ValueError("light_rounds must be a nonnegative integer")
     if light_rounds and triangle_precision is None:
@@ -982,10 +1018,13 @@ def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, sp
         raise ValueError("trim_rounds must be a nonnegative integer")
     if trim_rounds and not span_refine:
         raise ValueError("trim_rounds requires span_refine")
+    if not isinstance(match_lights, (bool, np.bool_)) or (match_lights and not trim_rounds):
+        raise ValueError("match_lights must be a boolean and requires positive trim_rounds when enabled")
 
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
-              triangle_precision=None, light_rounds=0, zebra_refine=False, span_refine=False, trim_rounds=0):
+              triangle_precision=None, light_rounds=0, zebra_refine=False, span_refine=False,
+              trim_rounds=0, match_lights=False):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -1028,6 +1067,9 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     sampled trim loop separately. Tighten all budgets after each accepted
     step and stop on the first failure. With this option trimPeakTrailMm
     lists the 3D distance upper bounds of the accepted extra steps.
+    With match_lights, those steps must also preserve or lower each
+    loop's two sampled maxima at each of the twelve fitting lights.
+    Rates at intermediate angles or between trim samples can still rise.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -1042,7 +1084,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
-    _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds)
+    _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds, match_lights)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
@@ -1193,7 +1235,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         current = initial
         for iteration in range(1 + int(trim_rounds)):
             if iteration == 1:
-                checks.split_rim(uv, loops)
+                checks.split_rim(uv, loops, match_lights=match_lights)
             trial, accepted = correct(current, basis, rows, checks, shape)
             if not accepted:
                 break
