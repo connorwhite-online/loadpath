@@ -28,6 +28,16 @@ pip install "loadpath[mcp]"
 claude mcp add loadpath -- loadpath mcp   # or any MCP client: {"command": "loadpath", "args": ["mcp"]}
 ```
 
+No install step is needed with `uvx` (the MCP server is also listed in the official registry as
+`io.github.connorwhite-online/loadpath`):
+
+```bash
+claude mcp add loadpath -- uvx --from "loadpath[mcp]" loadpath mcp
+# Claude Code plugin (server + ship-documentation skill):
+# /plugin marketplace add connorwhite-online/loadpath
+# /plugin install loadpath@loadpath
+```
+
 Then ask your agent:
 
 > I need a hook to hang my bike on the garage wall.
