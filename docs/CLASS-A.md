@@ -1494,6 +1494,50 @@ and both joins meet G2. All three cases reopen at A+. The original
 sharp rim lies outside these edits. Both complete door windows and the
 network roof window exceed the same 0.5 mm movement budget.
 
+### Repairing curvature turns after projection
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb repair --triangle-precision .0001 --refine 2 --repair --repeats 4
+```
+
+Projection can introduce an extra curvature turn even when every
+distance is inside the band. In `highlight.fit`, pass `peak_samples`,
+`refine_loss="repair"` and a positive `refine` count to check the projected
+net with OpenCascade at 12, 36, 72 and 143 stations. If it already passes,
+keep it exactly (`repairStatus="skipped"`). Otherwise spend one step on
+curvature variation alone. Require a regular comb, the projected RMS
+ceiling, all point limits and any requested triangle bound. Failure keeps
+the original net and reports `"fallback"`. On success (`"accepted"`),
+spend remaining steps reducing the original combined loss while keeping
+the comb regular and curvature variation below its pre-repair value.
+Check the grade on the delivered surface separately.
+
+On the pinned Carrera only the windshield changed. For each screen fit,
+five of six reopened windows graded A+ before and six after at grids
+65, 129 and 257. The turn count is the worst significant count at 257.
+Shallow undulations remain. Peak variation is the largest angular stripe
+Hessian norm over 32 lights on 512 × 512 midpoints on the windshield,
+in µrad/mm². CPU sums six per-window medians over 14 alternating warm
+runs with one BLAS thread, excluding input preparation, STEP and grading.
+
+| Screen fit | Windshield turns | Windshield peak | Six fits CPU, ms |
+|---|---:|---:|---:|
+| Two axes | 5 → 1 | 34.353 → 23.748 | 325 → 505 |
+| Four axes | 3 → 1 | 32.528 → 23.739 | 381 → 554 |
+| All angles | 3 → 1 | 33.069 → 24.110 | 328 → 509 |
+| Guarded fairfit reference | 2 | 22.918 | 201 |
+
+The two-axis windshield's spacing RMS fell from 3.278 to 3.011 µrad/mm²
+while direction RMS rose from 1.821 to 1.862. Its relative screen energy,
+which divides by local stripe frequency, rose 16.6% but remained 14.8%
+below guarded fairfit on 16-point Gauss quadrature per span. Across all
+six windows, two-axis position RMS went from 0.142363 to 0.142309 mm on
+221,184 independent rays. The maximum at the original 6,144 withheld
+centres rose from 0.47525 to 0.47838 mm. Every repaired triangle bound
+stayed below 0.499918 mm at 0.00001 mm precision. The windows are open
+and separate. The largest reflection peaks across the car windows are
+still on the doors.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

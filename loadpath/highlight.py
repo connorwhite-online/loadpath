@@ -15,6 +15,8 @@ The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. It was checked on the same reopened scans.
 Fixed-slope derivatives are checked against nine complex steps on flat,
 steep and obliquely lit graphs, including singular strip directions.
+Optional curvature comb repair is checked on projected height scans
+and the six reopened Carrera windows with screen-space reflection losses.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -353,8 +355,16 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     fairing metric. This can consume additional RMS. Check the resulting
     ripple and between-sample error independently. With peak_samples,
     refine sets the maximum number of further Gauss-Newton steps. These
-    must reduce the combined energy within the projected training RMS
+    must reduce the selected loss within the projected training RMS
     and point limits. The point limits alone leave gaps between probes.
+    With refine_loss='repair', leave a regular projected net unchanged.
+    Otherwise spend one step reducing curvature variation alone to remove
+    extra comb turns. Use remaining steps on the original combined loss,
+    keeping the sampled comb regular and the three-point Gauss integral
+    of curvature variation below its starting value. Stripe energy can
+    increase relative to the irregular fit.
+    repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
+    returns the original projected net, which may still have extra turns.
     With 'angular' or 'fairfit', refine_loss='quartic' targets local
     concentrations by integrating the fourth power of the combined
     variation norm during refinement. 'sextic' spends the first
@@ -393,9 +403,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
-    if refine_loss not in ("quadratic", "quartic", "sextic", "rim", "focus"):
-        raise ValueError("expected quadratic, quartic, sextic, rim or focus refine_loss")
-    if refine_loss != "quadratic" and (not refine or energy not in ("angular", "fairfit")):
+    if refine_loss not in ("quadratic", "repair", "quartic", "sextic", "rim", "focus"):
+        raise ValueError("expected quadratic, repair, quartic, sextic, rim or focus refine_loss")
+    if refine_loss == "repair" and not refine:
+        raise ValueError("repair refine_loss requires positive refine")
+    if refine_loss not in ("quadratic", "repair") and (not refine or energy not in ("angular", "fairfit")):
         raise ValueError(f"{refine_loss} refine_loss requires positive refine and angular or fairfit energy")
     if refine_loss in ("sextic", "rim") and refine < 2:
         raise ValueError(f"{refine_loss} refine_loss requires at least two refinement rounds")
@@ -594,18 +606,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             # Predict active points during the multiplier search only,
             # after fixing the initial RMS ceiling.
             warm = S._HeightActiveSet()
-            if refine_loss == "quadratic":
-                heights = _refine(heights, project, basis, residual, origin, Ts, transform,
-                                  refine, multiplier, certify)
-            else:
+            if refine_loss != "quadratic":
                 from .paneltrim import _regular_trim
-
-                # Start with the fourth power. A direct jump to the sixth
-                # can concentrate the correction at a few extreme samples.
-                nodes, weights = _quadrature(poles, 6)
-                basis = _TensorBasis(poles, lengths, nodes, inv)
-
-                loss = _GraphLoss(highlights, weights, 4)
 
                 def regular(candidate):
                     # Spreading a local peak out can add a curvature turn
@@ -613,6 +615,39 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     trial = net.copy()
                     trial[:, :, axis] = candidate
                     return _regular_trim(S.Surface(trial, 5, 5).face(), nested_comb=True)
+
+            if refine_loss == "quadratic":
+                heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                                  refine, multiplier, certify)
+            elif refine_loss == "repair":
+                repair_status = "skipped"
+                if not regular(heights):
+                    # A relative stripe loss can favour extra curvature
+                    # turns. First find a regular point inside the same
+                    # RMS ball and slabs, resetting the loss multiplier.
+                    curvature = _GraphLoss(None, quadrature)
+                    start = heights
+                    heights = _refine(start, project, basis, curvature, origin, Ts, transform,
+                                      1, None, certify, screen=regular)
+                    repair_status = "fallback" if heights is start else "accepted"
+                    if heights is not start and refine > 1:
+                        def variation(h):
+                            c = (Ts[0] @ h @ Ts[1].T).ravel()
+                            return np.sum(curvature(basis @ c)**2)
+
+                        ceiling = variation(start)
+
+                        def preserve(h):
+                            return variation(h) < ceiling and regular(h)
+
+                        heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                                          refine - 1, None, certify, screen=preserve)
+            else:
+                # Start with the fourth power. A direct jump to the sixth
+                # can concentrate the correction at a few extreme samples.
+                nodes, weights = _quadrature(poles, 6)
+                basis = _TensorBasis(poles, lengths, nodes, inv)
+                loss = _GraphLoss(highlights, weights, 4)
 
                 # Reset the multiplier when changing physical units.
                 staged = refine - 1 if refine_loss == "focus" else refine
@@ -678,6 +713,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         surface.fit["highlightStrength"] = highlights.strength
     if refine_loss != "quadratic":
         surface.fit["refineLoss"] = refine_loss
+    if refine_loss == "repair":
+        surface.fit["repairStatus"] = repair_status
     if refine_loss == "focus":
         surface.fit["focusStatus"] = focus_status
     if refine_loss in ("rim", "focus"):

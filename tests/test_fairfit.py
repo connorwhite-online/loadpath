@@ -2121,6 +2121,88 @@ def test_highlight_refine_preserves_point_and_rms_limits():
     assert loss(refined) < loss(initial)
 
 
+def test_comb_repair_removes_a_turn_added_by_an_off_grid_probe():
+    from loadpath import classa, highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, np.sin(2.25)*np.cos(3.) - .65, 36.]
+    options = dict(axis=1, poles=(7, 8), energy="isotropic")
+    soft = highlight.fit(points, **options)
+    options["peak_samples"] = [probe]
+    guarded = highlight.fit(points, **options)
+    with np.testing.assert_raises_regex(ValueError, "positive refine"):
+        highlight.fit(points, refine_loss="repair", **options)
+    anchor = highlight.fit(points, refine=1, refine_loss="repair", **options)
+    repaired = highlight.fit(points, refine=2, refine_loss="repair", **options)
+
+    # Separate stations and quadrature from the internal comb and fit.
+    def wiggle(s):
+        check = classa.check(s.face(), target="A+", grid=65, samples=65, detail=True)
+        return check["faceMetrics"][0]["wiggle"]
+
+    assert not wiggle(soft) and wiggle(guarded)
+    nodes, weights = highlight._quadrature(options["poles"], 6)
+    basis = highlight._matrix(options["poles"], (60., 80.), nodes)
+    def losses(s):
+        jet = basis @ s.poles[:, :, 1].ravel()
+        return (np.sum((weights * ff.graph_variation(jet))**2),
+                np.sum((weights * highlight._isotropic(jet, 100.))**2))
+
+    for s in (anchor, repaired):
+        assert s.fit["repairStatus"] == "accepted" and not wiggle(s)
+        assert s.fit["rmsDeviation"] <= guarded.fit["rmsDeviation"]
+        assert s.fit["maxDeviation"] <= .5 and np.linalg.norm(s(*probe[:2]) - probe[2:]) <= .5
+        assert losses(s)[0] < losses(guarded)[0]
+    assert losses(repaired)[1] < losses(anchor)[1]
+
+
+def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, .4*np.sin(x/6)*np.cos(y/9), y), -1)
+    samples = np.array([[0., 0., 0., 0., 0.], [0., 1., 0., 0., 80.],
+                        [1., 0., 60., 0., 0.], [1., 1., 60., 0., 80.],
+                        [.375, .45, 22.5, .65 + .4*np.sin(3.75)*np.cos(4.), 36.]])
+    triangles = [[0, 1, 2], [1, 2, 3]]
+    opts = dict(axis=1, poles=(7, 8), peak_samples=samples, peak_triangles=triangles, triangle_precision=.0001)
+    original = highlight.fit(points, **opts)
+    opts.update(refine_loss="repair", refine=2)
+    result = highlight.fit(points, **opts)
+    assert result.fit["repairStatus"] == "accepted"
+    peak = panelerror.triangle_peak(result.face(), samples[:4, 2:], triangles, samples[:4, :2], .00005)
+    assert result.fit["trianglePeak"] == peak and peak["upper"] <= .5
+    assert peak != original.fit["trianglePeak"]
+    for regular, status in [(True, "skipped"), (False, "fallback")]:
+        with patch("loadpath.paneltrim._regular_trim", return_value=regular):
+            kept = highlight.fit(points, **opts)
+        assert kept.fit["repairStatus"] == status
+        np.testing.assert_array_equal(kept.poles, original.poles)
+        assert kept.fit["trianglePeak"] == original.fit["trianglePeak"]
+
+    # Exhausting the triangle check on the combined loss keeps the
+    # first step and its certificate.
+    first = highlight.fit(points, **dict(opts, refine=1))
+    evaluate = panelerror._triangle_peak
+    last = None
+
+    def limited(*args):
+        nonlocal last
+        if last == first.fit["trianglePeak"]:
+            raise ValueError("triangle peak refinement exceeded the working set")
+        last = evaluate(*args)
+        return last
+
+    assert result.fit["trianglePeak"] != first.fit["trianglePeak"]
+    with patch.object(panelerror, "_triangle_peak", limited):
+        kept = highlight.fit(points, **opts)
+    assert kept.fit["repairStatus"] == "accepted"
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+
 def test_quartic_refinement_limits_local_variation_and_screens_turns():
     from unittest.mock import patch
     from loadpath import highlight, stripefield
@@ -2667,6 +2749,8 @@ if __name__ == "__main__":
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
+              test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
+              test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_sextic_peak_check_includes_edges_without_changing_quadrature,
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
