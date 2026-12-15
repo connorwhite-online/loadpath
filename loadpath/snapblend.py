@@ -125,16 +125,20 @@ def place_target(source, target, *, u, v, continuity=2):
                for p in (old.poles, old.poles.swapaxes(0, 1))]
     if min(lengths) <= 0:
         raise ValueError("primitive placement needs two nonzero chord lengths")
+    # Both charts are clamped on the same knots. Build the basis once,
+    # then use each chart's denominator for all four third partials.
+    U = dict(enumerate(S._coxdeboor(whole.uknots, whole.udeg, x, 3, through=True)))
+    V = dict(enumerate(S._coxdeboor(whole.vknots, whole.vdeg, y, 3, through=True)))
+    splice = whole._partials(U, V, values=fields, order=3)
+    base = old._partials(U, V, values=source_net, order=3)
     rows = []
     for du, multiplicity in enumerate((1, 3, 3, 1)):
         dv = 3-du
-        # Contract all seven channels on the tensor grid without building
-        # a sample-by-pole operator. The source keeps its own denominator.
-        block = whole._evaluate(x, y, du, dv, grid=True, rows=False, values=fields)
-        base = old._evaluate(x, y, du, dv, grid=True, rows=False, values=source_net)
-        block[..., 4:] = base - block[..., 4:]
+        block = splice[du, dv]
+        block[..., 4:] = base.pop((du, dv)) - block[..., 4:]
         weight = np.sqrt(multiplicity*np.outer(wx, wy)) / (lengths[0]**du * lengths[1]**dv)
-        rows.append((weight[..., None] * block).reshape(-1, 7))
+        block *= weight[..., None]
+        rows.append(block.reshape(-1, 7))
     system = np.vstack(rows)
     w, a, b = system[:, 0], system[:, 1:4], system[:, 4:]
     if not w @ w:
@@ -251,7 +255,7 @@ def _band_intervals(surface, axis, cuts, modes, chebyshev=False):
     step = max(1, S._BASIS_CACHE_MAX_ENTRY // (x.itemsize * len(modes)))
     for start in range(0, len(x), step):
         t = x[start:start+step]
-        basis = [surface._basis(axis, t, d) for d in range(4)]
+        basis = S._coxdeboor(knots, p, t, 3, through=True)
         bounds = (0, *np.searchsorted(t, cuts), len(t))
         for lo, hi, a, b in zip((0., *cuts), (*cuts, 1.), bounds, bounds[1:]):
             if a < b:
@@ -367,13 +371,13 @@ def _peak_blend(left, right, u, v):
     # Sample the physical tensor independently of either edit objective.
     # The two fits share every weight, so their jets interpolate linearly.
     def basis(axis, knots):
-        _, degree, _ = left._axis(axis)
+        T, degree, _ = left._axis(axis)
         # Resolve squared derivatives, doubling for rational spans as in
         # Surface.quadrature. Include every cut in both nested grids.
         count = 2 * degree * (2 if left.weights is not None else 1)
         t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
         x = np.r_[t.T.ravel(), knots[-1]]
-        return {d: left._basis(axis, x, d) for d in range(4)}
+        return dict(enumerate(S._coxdeboor(T, degree, x, 3, through=True)))
 
     change = right.poles - left.poles
     values = np.dstack((left.poles - left.poles.mean(axis=(0, 1)), change))

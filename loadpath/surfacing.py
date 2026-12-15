@@ -178,32 +178,37 @@ def _quadrature(breaks, order):
     return (breaks[:-1, None] + r * (1 + x)).ravel(), (r * w).ravel()
 
 
-def _coxdeboor(T, p, t, deriv=0):
+def _coxdeboor(T, p, t, deriv=0, *, through=False):
     """Every degree-p B-spline on the flat knots T at t (len(t), len(T)-p-1),
     or its derivative of order `deriv` (Cox-de Boor and its derivative
-    recurrence). The last non-empty span is closed on the right."""
-    if deriv > p:
+    recurrence). With through=True return orders 0..deriv in a list.
+    The last non-empty span is closed on the right."""
+    if deriv > p and not through:
         return np.zeros((len(t), len(T) - p - 1))
-    if deriv:
-        N = _coxdeboor(T, p - 1, t, deriv - 1)
-        a = T[p:-1] - T[:-p - 1]
-        b = T[p + 1:] - T[1:-p]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            ia = np.where(a > 0, p / a, 0.0)
-            ib = np.where(b > 0, p / b, 0.0)
-        return N[:, :-1] * ia - N[:, 1:] * ib
+    # A k-th derivative starts at degree p-k. For a complete jet,
+    # propagate all active derivatives alongside the basis recurrence.
+    derivatives = []
     nT = len(T)
     N = np.zeros((len(t), nT - 1))
     span = np.nonzero(T[1:] > T[:-1])[0]
     j = span[np.clip(np.searchsorted(T[span], t, side="right") - 1, 0, len(span) - 1)]
     N[np.arange(len(t)), j] = 1.0
     for d in range(1, p + 1):
-        a = T[d:-1] - T[:-d - 1]
-        b = T[d + 1:] - T[1:-d]
+        # The two terms use adjacent entries of the same span widths.
+        widths = T[d:] - T[:-d]
         with np.errstate(divide="ignore", invalid="ignore"):
-            ia = np.where(a > 0, 1.0 / a, 0.0)
-            ib = np.where(b > 0, 1.0 / b, 0.0)
-        N = (t[:, None] - T[None, :-d - 1]) * ia * N[:, :-1] + (T[None, d + 1:] - t[:, None]) * ib * N[:, 1:]
+            if deriv > p - d:
+                scale = np.where(widths > 0, d / widths, 0.0)
+                if not through:
+                    N = N[:, :-1] * scale[:-1] - N[:, 1:] * scale[1:]
+                    continue
+                derivatives = [B[:, :-1] * scale[:-1] - B[:, 1:] * scale[1:]
+                               for B in (N, *derivatives)]
+            inv = np.where(widths > 0, 1.0 / widths, 0.0)
+        N = ((t[:, None] - T[None, :-d - 1]) * inv[:-1] * N[:, :-1]
+             + (T[None, d + 1:] - t[:, None]) * inv[1:] * N[:, 1:])
+    if through:
+        return [N, *derivatives, *(np.zeros_like(N) for _ in range(int(deriv)-p))]
     return N
 
 

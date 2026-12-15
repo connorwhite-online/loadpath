@@ -1031,6 +1031,23 @@ def test_panel_grid_seams_and_budget():
     assert whole.fit["rmsDeviation"] <= 0.7
 
 
+def test_shared_basis_derivatives_at_repeated_knots():
+    from scipy.interpolate import BSpline
+
+    for p in (2, 7, 15):
+        knots = np.repeat([0., .17, .53, .81, 1.], [p+1, 1, p, min(p, 3), p+1])
+        t = np.r_[np.linspace(0., 1., 31), np.unique(knots)]
+        ref = BSpline(knots, np.eye(len(knots)-p-1), p)
+        jet = S._coxdeboor(knots, p, t, 3, through=True)
+        assert len(jet) == 4
+        for d, block in enumerate(jet):
+            np.testing.assert_array_equal(block, S._coxdeboor(knots, p, t, d))
+            if d <= p:
+                np.testing.assert_allclose(block, ref(t, nu=d), atol=1.e-9, rtol=1.e-12)
+            else:
+                assert not block.any()
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)
