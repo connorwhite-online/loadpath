@@ -1059,6 +1059,7 @@ def test_trim_sweep_finds_a_new_site_between_improving_lights():
 
 
 def test_trim_thirds_catch_a_peak_switch_across_the_last_degree():
+    from unittest.mock import patch
     from loadpath import highlightfit as hf
 
     np.testing.assert_array_equal(hf._THIRDS[::3], hf._SWEEP)
@@ -1088,12 +1089,20 @@ def test_trim_thirds_catch_a_peak_switch_across_the_last_degree():
     # Widen the rise. The worst light already has both rows, but the
     # next violation in the same interval must still get its own rows.
     trial[:, 5:] = .512*cubic
-    assert obj.separate_lights(trial, Q) is not None
-    assert (0, light-1, 1) in obj.active and (2, light-1, 1) in obj.active
-    # A change of winner at an active light also needs a new row.
-    trial[[0, 2]] = trial[[2, 0]]
-    assert obj.separate_lights(trial, Q) is not None
-    assert (0, light, 1) in obj.active
+    with patch.object(hf, "_light_maxima", wraps=hf._light_maxima) as scan:
+        assert obj.separate_lights(trial, Q) is not None
+        assert (0, light-1, 1) in obj.active and (2, light-1, 1) in obj.active
+        # Repeating the same step should find the next light without
+        # another scan, even when the solver returns a fresh array.
+        assert obj.separate_lights(trial.copy(), Q) is not None
+        assert (1, light+1, 1) in obj.active and (2, light+1, 1) in obj.active
+        assert scan.call_count == 1
+        # In-place changes must invalidate the scan. The winner at an
+        # already active light moved, so this site needs its own row.
+        trial[[0, 2]] = trial[[2, 0]]
+        assert obj.separate_lights(trial, Q) is not None
+        assert (0, light, 1) in obj.active
+        assert scan.call_count == 2
     assert not obj.accepts(trial)
 
 
@@ -1123,7 +1132,7 @@ def test_light_scan_matches_full_fields_and_first_sites_exactly():
     for rows in (jets, flat, jets.astype(np.float32)):
         # Duplicate every winning site in a reversed, non-contiguous view.
         rows = np.tile(rows, (2, 1))[::-1]
-        for angles in (hf._SWEEP, hf._REFINED_ANGLES, np.array([.17, .93, .17])):
+        for angles in (hf._THIRDS, hf._SWEEP, hf._REFINED_ANGLES, np.array([.17, .93, .17])):
             field = hf.zebra_field(rows, 713., angles)
             squared = (field*field).sum(axis=-1)
             values, sites = hf._light_maxima(rows, 713., angles)
@@ -1143,6 +1152,14 @@ def test_light_scan_checks_singularities_even_at_nonwinning_sites():
         hf._light_maxima(jets, 1., np.array([.3, eps]))
     values, sites = hf._light_maxima(jets, 1., np.array([.3, np.nextafter(eps, np.inf)]))
     assert not values.any() and not sites.any()
+    # A nonzero b can still be inside the phase cutoff. Check both
+    # sides of unit slope, with the critical light last in a long scan.
+    for q in (np.nextafter(1., 0.), np.nextafter(1., 2.)):
+        jets[1, 1] = q
+        with np.testing.assert_raises_regex(ValueError, "singular reflection"):
+            hf._light_maxima(jets, 1., hf._THIRDS[::-1])
+        values, sites = hf._light_maxima(jets, 1., hf._THIRDS[1:])
+        assert not values.any() and not sites.any()
     with np.testing.assert_raises_regex(ValueError, "height derivatives"):
         hf._light_maxima(jets[:, :-1], 1., hf._SWEEP)
     with np.testing.assert_raises_regex(ValueError, "strip orientations"):

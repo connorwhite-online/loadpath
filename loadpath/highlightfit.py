@@ -38,6 +38,8 @@ The fused sweep is checked against full fields, tied and singular
 directions, and both swept Carrera fits and their STEP measurements.
 The one-third-degree sweep is checked at a crossing of two peak sites,
 and between its lights on the six reopened Carrera faces.
+Vectorizing across lights and reusing repeated trial scans are checked
+against the full field, both Carrera losses and the reopened STEP faces.
 """
 import numpy as np
 from numba import config, njit
@@ -91,7 +93,12 @@ def _check_field(jets, size, angles):
 
 
 @register_jitable
-def _stripe_terms(derivatives, c, s, pitch2, normal):
+def _phase_cutoff(p, q):
+    return (np.finfo(np.float64).eps * np.abs(1 + p*p + q*q))**2
+
+
+@register_jitable(inline="always")
+def _stripe_terms(derivatives, c, s, pitch2, normal, check_phase=True):
     """The same mirror law for a vectorized field or a single site and light."""
     p, q, xx, xy, yy, xxx, xxy, xyy, yyy = derivatives
     ax, ay = -2*(xx*c + xy*s), -2*(xy*c + yy*s)
@@ -106,7 +113,7 @@ def _stripe_terms(derivatives, c, s, pitch2, normal):
     L = a*a + b*b
     # When the ray points along the strip, both coordinates of atan2
     # vanish and there is no phase to differentiate.
-    if np.any(np.abs(L) <= (np.finfo(np.float64).eps * np.abs(1 + p*p + q*q))**2):
+    if check_phase and np.any(np.abs(L) <= _phase_cutoff(p, q)):
         raise ValueError("singular reflection phase: ray parallel to strip")
     gx, gy = (b*ax - a*bx)/L, (b*ay - a*by)/L
     # Differentiate g. The mixed entry uses d(gx)/dy.
@@ -687,25 +694,34 @@ def _quadratic_callbacks(H, g, slack=None):
 @njit(cache=True, error_model="numpy")
 def _scan_lights(jets, c, s, pitch2, normal):
     """Reduce the two squared rates without materializing the light field."""
-    maxima = np.full((len(c), 2), -np.inf)
-    sites = np.zeros((len(c), 2), dtype=np.intp)
+    # Keep each rate contiguous across lights for the vectorized loop.
+    maxima = np.full((2, len(c)), -np.inf)
+    sites = np.zeros((2, len(c)), dtype=np.intp)
     for i in range(len(jets)):
         row = jets[i]
+        # For real jets b² bounds L = a² + b² from below at every light.
+        # Near unit slope check the actual lights before entering the
+        # exception-free loop, even if this site never wins a maximum.
+        p, q = row[0], row[1]
+        b = 1 - p*p - q*q
+        if b*b <= _phase_cutoff(p, q):
+            for j in range(len(c)):
+                _stripe_terms(row, c[j], s[j], pitch2, normal)
         for j in range(len(c)):
-            x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal)
+            x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal, False)
             # Normalize before squaring, in the same order as zebra_field.
             x, y, u, v = x/d, y/d, u/d, v/d
             direction = x*x + y*y
             spacing = u*u + v*v
             # Preserve the first winner on a tie. A nonfinite value
             # must never disappear behind a finite maximum.
-            if direction > maxima[j, 0] or np.isnan(direction):
-                maxima[j, 0] = direction
-                sites[j, 0] = i
-            if spacing > maxima[j, 1] or np.isnan(spacing):
-                maxima[j, 1] = spacing
-                sites[j, 1] = i
-    return maxima, sites
+            if direction > maxima[0, j] or np.isnan(direction):
+                maxima[0, j] = direction
+                sites[0, j] = i
+            if spacing > maxima[1, j] or np.isnan(spacing):
+                maxima[1, j] = spacing
+                sites[1, j] = i
+    return maxima.T, sites.T
 
 
 def _light_maxima(jets, size, angles):
@@ -788,6 +804,7 @@ class _ZebraObjective:
                 self.stride = len(self.angles) // len(_REFINED_ANGLES)
                 self.base = jets, uv, poles, span
                 self.active = set(zip(sites, light*self.stride, kind))
+                self._last_scan = None
         for k, key in enumerate(("direction", "logSpacing")):
             peak = self.reference[key]
             i, angle, rate = peak["index"], peak["angle"], peak["lower"]
@@ -800,11 +817,17 @@ class _ZebraObjective:
 
     def separate_lights(self, trial, Q):
         """Add both sites at the worst relative rise in each light interval."""
-        try:
-            peaks, sites = _light_maxima(trial, self.size, self.angles)
-        except ValueError:
-            # A singular full step may still admit a shorter valid step.
-            return None
+        # A new constraint can leave the proposed step unchanged. Only
+        # the field is reusable. The active sites change on each exchange.
+        key = trial.shape, trial.dtype, trial.tobytes()
+        if self._last_scan is None or key != self._last_scan[0]:
+            try:
+                scan = _light_maxima(trial, self.size, self.angles)
+            except ValueError:
+                # A singular full step may still admit a shorter valid step.
+                return None
+            self._last_scan = key, scan
+        peaks, sites = self._last_scan[1]
         ratio = peaks / self.light_limits
         if self.skip_active:
             # A full step can still violate an active linearization.
