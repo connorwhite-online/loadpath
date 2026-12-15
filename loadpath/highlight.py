@@ -12,7 +12,8 @@ triangle bounds of six reopened Carrera windows.
 The optional rim loss is checked against line integrals on a tilted
 graph and independent reflection scans of the reopened windows.
 The optional focus step assumes that larger local variation at a scan
-edge warrants more weight. It was checked on the same reopened scans.
+edge warrants more weight. Repeated steps and perimeter backtracking
+were checked on the same reopened scans and synthetic height fields.
 Fixed-slope derivatives are checked against nine complex steps on flat,
 steep and obliquely lit graphs, including singular strip directions.
 Optional curvature comb repair is checked on projected height scans
@@ -333,7 +334,8 @@ class _GraphLoss:
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
-        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic"):
+        peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
+        focus_steps=1):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -376,13 +378,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     decrease relative to the quartic result. In rim mode, rimStatus is
     'interior' for ordinary sextic refinement, 'accepted' for an accepted
     edge trial or 'fallback' when an edge trial keeps the quartic net.
-    'focus' reserves the last round for one reweighted step after
-    refine-1 rounds of 'rim'. Only try it if an accepted rim result
-    still peaks on the perimeter. Require both the area integral and
-    closed-grid peak to fall again. Preserve the corner derivatives
-    through order three so the step cannot increase variation at
-    the corners. focusStatus reports 'skipped',
-    'accepted' or 'fallback' independently of the earlier rimStatus.
+    'focus' reserves the last focus_steps rounds (default one) for
+    successive reweighting after at least two rounds of 'rim'. Only
+    continue while an accepted net peaks on the perimeter. Each step
+    must reduce both the area integral and closed-grid peak, preserving
+    corner derivatives through order three. A retry with half the edge
+    penalty also consumes a round. focusStatus reports 'skipped' if
+    no step was tried, 'accepted' if any succeeded or 'fallback' if
+    none succeeded. focusAttempts and focusAccepted give the counts.
     These options use OpenCascade to screen faces for curvature wiggles.
     RMS variation and individual light peaks can increase.
     Checked on a rippled height scan and six reopened Carrera windows.
@@ -413,6 +416,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError(f"{refine_loss} refine_loss requires at least two refinement rounds")
     if refine_loss == "focus" and refine < 3:
         raise ValueError("focus refine_loss requires at least three refinement rounds")
+    if (not isinstance(focus_steps, (int, np.integer)) or isinstance(focus_steps, bool)
+            or focus_steps < 1 or (focus_steps != 1 and refine_loss != "focus")):
+        raise ValueError("focus_steps must be a positive integer and requires focus when changed")
+    if refine_loss == "focus" and int(focus_steps) > int(refine) - 2:
+        raise ValueError("focus_steps must leave at least two refinement rounds for rim")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -650,7 +658,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 loss = _GraphLoss(highlights, weights, 4)
 
                 # Reset the multiplier when changing physical units.
-                staged = refine - 1 if refine_loss == "focus" else refine
+                staged = int(refine) - int(focus_steps) if refine_loss == "focus" else refine
                 first = staged if refine_loss == "quartic" else staged // 2
                 heights = _refine(heights, project, basis, loss, origin, Ts, transform,
                                   first, None, certify, screen=regular)
@@ -672,33 +680,45 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                         sixth = _GraphLoss(highlights, weights, 6, rule)
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
                                             count, None, certify, screen=regular, hold_corners=hold_corners)
+                        lower_peak = False
                         if candidate is not h:
                             trial, energy6 = measures(candidate)
-                            if trial.max() < square.max() and energy6 < integral:
-                                return candidate, trial, energy6
+                            lower_peak = trial.max() < square.max()
+                            if lower_peak and energy6 < integral:
+                                return candidate, trial, energy6, False
                         # A smaller integral can still hide a sharper local
                         # peak. Restore the matching triangle bound on fallback.
                         check = previous
-                        return h, square, integral
+                        # Only a peak decrease rejected by the area test
+                        # calls for a smaller perimeter penalty.
+                        return h, square, integral, lower_peak
 
                     square, integral = measures(heights)
                     rim = None
                     if refine_loss in ("rim", "focus") and at_edge(square):
                         rim = _rim_rule(poles, 9)
                     start = heights
-                    heights, square, integral = attempt(start, square, integral, rim, staged - first)
+                    heights, square, integral, _ = attempt(start, square, integral, rim, staged - first)
                     accepted = heights is not start
                     if refine_loss == "focus":
-                        focus_status = "skipped"
-                        if rim is not None and accepted and square.max() > 0 and at_edge(square):
-                            # Freeze the local norm relative to its peak for
-                            # one step. This shifts the edge term toward the
-                            # eighth power without increasing any line weight.
+                        attempts = successes = 0
+                        if rim is not None and accepted:
                             rows, tangent, w = rim
-                            rule = rows, tangent, w * np.sqrt(square[rows, 0] / square.max())
-                            start = heights
-                            heights, _, _ = attempt(start, square, integral, rule, 1, hold_corners=True)
-                            focus_status = "accepted" if heights is not start else "fallback"
+                            retry = False
+                            while attempts < focus_steps and square.max() > 0 and at_edge(square):
+                                # Accumulate relative norms only from accepted
+                                # nets. On retry halve the squared edge weights
+                                # without concentrating them a second time.
+                                scale = np.sqrt(.5) if retry else np.sqrt(square[rows, 0] / square.max())
+                                w = w * scale
+                                start = heights
+                                attempts += 1
+                                heights, square, integral, retry = attempt(
+                                    start, square, integral, (rows, tangent, w), 1, hold_corners=True)
+                                if heights is not start:
+                                    successes += 1
+                                elif not retry:
+                                    break
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -716,7 +736,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if refine_loss == "repair":
         surface.fit["repairStatus"] = repair_status
     if refine_loss == "focus":
-        surface.fit["focusStatus"] = focus_status
+        status = "accepted" if successes else "fallback" if attempts else "skipped"
+        surface.fit.update(focusStatus=status, focusAttempts=attempts, focusAccepted=successes)
     if refine_loss in ("rim", "focus"):
         surface.fit["rimStatus"] = "interior" if rim is None else ("accepted" if accepted else "fallback")
     return surface

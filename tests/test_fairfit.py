@@ -2391,21 +2391,46 @@ def test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards():
     assert result.fit["trianglePeak"] == start.fit["trianglePeak"]
 
 
-def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
-    from loadpath import highlight, panelerror, stripefield
-
-    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+def _focus_window(x, y, z):
+    points = np.stack((x, z, y), -1)
+    samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
     i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
     triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+    return dict(points=points, axis=1, poles=(8, 9), energy="angular", peak_samples=samples,
+                peak_triangles=triangles, triangle_precision=.0001)
+
+
+def _focus_measures(s):
+    from loadpath import stripefield
+
+    # Independent area midpoints plus a closed peak scan through
+    # corners and knot lines. Evaluate the full tensor in local XYZ.
+    def field(u, v):
+        d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=stripefield.Field())
+        return np.sum(r*r, axis=1)/area, area
+
+    t = (np.arange(88) + .5)/88
+    square, area = field(t, t)
+    closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
+    return np.mean(square**3 * area), closed.max()
+
+
+def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
 
     def compare(z, status):
-        points = np.stack((x, z, y), -1)
-        samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
-        opts = dict(axis=1, poles=(8, 9), peak_samples=samples, energy="angular",
-                    peak_triangles=triangles, triangle_precision=.0001)
-        rim = highlight.fit(points, refine_loss="rim", refine=4, **opts)
-        result = highlight.fit(points, refine_loss="focus", refine=5, **opts)
+        opts = _focus_window(x, y, z)
+        samples, triangles = opts["peak_samples"], opts["peak_triangles"]
+        rim = highlight.fit(refine_loss="rim", refine=4, **opts)
+        result = highlight.fit(refine_loss="focus", refine=5, **opts)
         assert result.fit["focusStatus"] == status
+        assert result.fit["focusAttempts"] == int(status != "skipped")
+        assert result.fit["focusAccepted"] == int(status == "accepted")
         assert result.fit["rimStatus"] == rim.fit["rimStatus"] == "accepted"
         if status != "accepted":
             np.testing.assert_array_equal(result.poles, rim.poles)
@@ -2415,21 +2440,6 @@ def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
         check = panelerror.triangle_peak(result.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
         assert result.fit["trianglePeak"] == check and check["upper"] <= .5
         return rim, result
-
-    def measure(s):
-        # Independent area midpoints plus a closed peak scan through
-        # corners and knot lines. Evaluate the full tensor in local XYZ.
-        def field(u, v):
-            d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
-                          for a, b in ff._DERIVS], axis=1)
-            area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
-            r = ff.variation_residual(d, highlights=stripefield.Field())
-            return np.sum(r*r, axis=1)/area, area
-
-        t = (np.arange(88) + .5)/88
-        square, area = field(t, t)
-        closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
-        return np.mean(square**3 * area), closed.max()
 
     with np.testing.assert_raises_regex(ValueError, "at least three"):
         highlight.fit(np.stack((x, y, x), -1), 2, energy="angular", refine=2,
@@ -2441,12 +2451,45 @@ def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
     for a, b in ff._DERIVS:
         np.testing.assert_array_equal(result.derivative(corners, corners, a, b),
                                       rim.derivative(corners, corners, a, b))
-    energy, peak = measure(result)
-    old_energy, old_peak = measure(rim)
+    energy, peak = _focus_measures(result)
+    old_energy, old_peak = _focus_measures(rim)
     assert energy < old_energy and peak < old_peak
     compare(3*(y/80)**4, "fallback")
     # The rim stage already moved the maximum into the interior.
     compare(1.5*np.exp(-y/17)*np.sin(x/13), "skipped")
+
+
+def test_focus_retry_counts_against_budget_and_keeps_last_certified_net():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 3*np.exp(-((x-30)/15)**2-y/27))
+    samples, triangles = opts["peak_samples"], opts["peak_triangles"]
+    for loss, n in (("rim", 2), ("focus", 0), ("focus", True), ("focus", 1.5), ("focus", 4)):
+        with np.testing.assert_raises_regex(ValueError, "focus_steps"):
+            highlight.fit(refine=5, refine_loss=loss, focus_steps=n, **opts)
+
+    # After two improvements, the third trial lowers the peak but
+    # increases the integral. A smaller edge penalty improves both.
+    second, rejected, retried = [
+        highlight.fit(refine=4+n, refine_loss="focus", focus_steps=n, **opts)
+        for n in (2, 3, 4)]
+    for s, attempts, accepted in ((second, 2, 2), (rejected, 3, 2), (retried, 4, 3)):
+        assert s.fit["focusStatus"] == "accepted"
+        assert (s.fit["focusAttempts"], s.fit["focusAccepted"]) == (attempts, accepted)
+        check = panelerror.triangle_peak(s.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert s.fit["trianglePeak"] == check and check["upper"] <= .5
+    np.testing.assert_array_equal(rejected.poles, second.poles)
+    assert rejected.fit["trianglePeak"] == second.fit["trianglePeak"]
+    assert not np.array_equal(retried.poles, second.poles)
+    assert retried.fit["rmsDeviation"] <= second.fit["rmsDeviation"]
+    energy, peak = _focus_measures(retried)
+    old_energy, old_peak = _focus_measures(second)
+    assert energy < old_energy and peak < old_peak
+    corners = [0., 1.]
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(retried.derivative(corners, corners, a, b),
+                                      second.derivative(corners, corners, a, b))
 
 
 def test_highlight_refine_reuses_bracket_projections():
@@ -2757,6 +2800,7 @@ if __name__ == "__main__":
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
+              test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,

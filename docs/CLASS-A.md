@@ -2162,6 +2162,54 @@ windows kept A+ at 65, 129 and 257, a worst triangle upper bound below
 are separate open windows. Subset matrix products can round differently
 on other problems or BLAS implementations.
 
+### Repeating focused steps on a persistent edge peak
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --repeats 10
+```
+
+The benchmark keeps four rim rounds and compares one focused step
+with up to three. The fitter counts both stages in `refine`, so the
+second fit uses `energy="angular", refine=7, refine_loss="focus",
+focus_steps=3`. Leave at least two rounds for the rim stage. The
+default remains one focused step.
+
+After each accepted step, multiply the current edge weights by the
+new local-to-peak norm ratios. Stop if the maximum moves inside.
+If the peak falls but the sixth-power area integral fails to fall,
+restore the previous net and triangle bound. Retry from there with
+half the edge penalty (multiply residual weights by √½), without
+reapplying the ratios. Other rejections end the search. Every retry
+uses one of the `focusAttempts`. Read `focusAccepted` for the number
+kept. Each accepted step still has to improve both measures, preserve
+the corner derivatives and pass the RMS, source and comb checks.
+
+| Reopened STEP | One step | Up to three |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 51.675 | 51.432 |
+| −X door edge peak, µrad/mm² | 49.939 | 49.863 |
+| Six windows, 32-light peak, µrad/mm² | 51.540 | 51.291 |
+| Six windows, 32-light RMS, µrad/mm² | 8.7377 | 8.7371 |
+| RMS over 221,184 independent rays, mm | 0.145514 | 0.145528 |
+| Six fits CPU, s | 1.727 | 1.953 |
+
+The +X door accepted three steps and −X accepted two including a
+retry. The other four windows skipped focus. All 40 fixed poles per
+door survived STEP exactly. The area integral fell 0.228% and 0.049%
+on +X and −X under independent 16-point Gauss quadrature per span.
+On the 180-light edge check above, peaks fell at 141 and 98 angles.
+The largest increases were 0.263 and 0.109 µrad/mm². At the same
+seven-round budget, six rim rounds plus one focused step gave edge
+peaks of 51.643 and 49.826, slightly better on −X. These are sampled
+peaks. The 32-light check uses 512 × 512 midpoints per window.
+
+All six open windows kept A+ at 65, 129 and 257. The worst triangle
+upper bound went from 0.499918 to 0.499924 mm at 0.00001 mm precision.
+No independent ray exceeded 0.5 mm. CPU sums per-window medians of
+ten alternating warm pairs on one logical CPU, excluding mesh setup,
+STEP, grading and renders. All nine earlier methods matched `1f662a8`
+pole for pole. This comparison measures no joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
