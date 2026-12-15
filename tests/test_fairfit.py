@@ -490,6 +490,23 @@ def test_zebra_rates_match_reflected_light_differences_and_a_cylinder():
         highlightfit.zebra_field([[0, 1, 0, 0, 0, 0, 0, 0, 0]], 1., [0.])
 
 
+def test_refined_lights_resolve_an_oblique_stripe_maximum():
+    from loadpath import classa, highlightfit as hf
+
+    # At the origin of z = k*x²/2 + t*y³/6 only the y rate of direction
+    # survives. It peaks at cos²(angle) = f²/(4k² + 2f²), near 76 degrees.
+    f = classa.STRIPE_PITCH
+    k, t = 2*f, 1.
+    angles = hf._REFINED_ANGLES
+    np.testing.assert_array_equal(angles[::3], hf._ANGLES)
+    np.testing.assert_allclose(np.min(abs(angles[:, None] - (hf._ANGLES + np.pi/8)), axis=0), np.pi/24)
+    field = hf.zebra_field([[0, 0, k, 0, 0, 0, 0, 0, t]], 1., angles)
+    turn = field[0, :, 0, 1]
+    c = np.cos(angles)
+    np.testing.assert_allclose(turn, 4*k*t*c*np.sin(angles) / (4*k*k*c*c + f*f))
+    assert abs(turn).max() > 2*abs(turn[::3]).max()
+
+
 def test_trimmed_highlight_cell_assembly_matches_dense_spline():
     from loadpath import highlightfit as hf
     from loadpath import surfacing as S
@@ -622,6 +639,19 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
         return np.array([*at(np.arange(len(points))[:, None], None),
                          *at(faces, panel.area_faces), *at(edges, lengths), integral])
 
+    def stripes(surface, angles):
+        # Evaluate the physical spline derivatives independently of the
+        # local Jacobian, using the training centroids and projected areas.
+        axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+        span = np.ptp(points @ axes.T, axis=0)
+        uv = surface.sample_uv[faces]
+        a, b, c = uv.transpose(1, 0, 2)
+        areas = abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
+        W = highlightfit._jets(uv.mean(1), surface.poles.shape[:2], span)
+        h = (surface.poles - surface.poles[0, 0]) @ np.cross(*axes)
+        field = highlightfit.zebra_field(W @ h.ravel(), np.linalg.norm(span), angles)
+        return np.average(np.sum(field**2, axis=(1, 3)), axis=0, weights=areas)
+
     for loss in ("quadratic", "cubic"):
         base = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="variation", loss=loss)
         edit = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="guarded", loss=loss)
@@ -633,6 +663,32 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
         reference = panelerror.triangle_peak(base.face(), points, faces, base.sample_uv, 1e-5)
         assert bounded.fit["trianglePeak"]["upper"] <= reference["lower"]
         assert bounded.fit["trail"] and (np.diff([3., *bounded.fit["trail"]]) < 0).all()
+        refined = highlightfit.fit_panel(points, faces, .08, (8, 7), energy="guarded", loss=loss,
+                                         triangle_precision=1e-5, light_rounds=2)
+        assert refined.fit["trail"] == bounded.fit["trail"]
+        assert refined.fit["lightTrail"] and (np.diff([3., *refined.fit["lightTrail"]]) < 0).all()
+        assert (errors(refined) <= errors(bounded) + 1e-12).all()
+        assert refined.fit["trianglePeak"]["upper"] <= bounded.fit["trianglePeak"]["lower"]
+        for source, angles in ((base, highlightfit._ANGLES), (bounded, highlightfit._REFINED_ANGLES)):
+            assert (stripes(refined, angles) <= stripes(source, angles) + 1e-12).all()
+
+
+def test_light_refinement_still_checks_the_four_original_lights():
+    from loadpath import highlightfit as hf, surfacing as S
+
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    z = np.zeros(3)
+    h = np.ones(36)
+    R = S._rowbasis(6, 6, 5, *uv.T).toarray()
+    guard = hf._Guard(h, R, z, np.column_stack((uv, z)), uv, np.array([[0, 1, 2]]), (6, 6), 1e-5)
+    guard.tighten(h, np.array([2., 3.]))
+    # Equal twelve-light costs can hide a violation concentrated at 45°.
+    # Only the original directions get the extra component-wise check.
+    for k, value in enumerate((.6, .4)):
+        field = np.zeros((1, 12, 2, 2))
+        field[0, 3, k, 0] = value
+        assert not guard.accepts(h, field.reshape(1, -1))
+        assert guard.accepts(h, np.roll(field, 1, axis=1).reshape(1, -1))
 
 
 def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
@@ -692,6 +748,11 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=bad)
     with np.testing.assert_raises_regex(ValueError, "guarded"):
         highlightfit.fit_panel(*args, energy="balanced", triangle_precision=1e-5)
+    for bad in (-1, .5, True):
+        with np.testing.assert_raises_regex(ValueError, "light_rounds"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=bad)
+    with np.testing.assert_raises_regex(ValueError, "triangle_precision"):
+        highlightfit.fit_panel(*args, energy="guarded", light_rounds=1)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -1291,6 +1352,7 @@ if __name__ == "__main__":
               test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
+              test_refined_lights_resolve_an_oblique_stripe_maximum,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
@@ -1298,6 +1360,7 @@ if __name__ == "__main__":
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
+              test_light_refinement_still_checks_the_four_original_lights,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
               test_peak_inequalities_preserve_row_order_and_signs,
               test_guarded_peak_fit_reduces_whole_triangle_error,

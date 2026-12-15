@@ -11,6 +11,8 @@ is checked on a nonuniform triangulation with a hole, the trim
 integration against a piecewise degree-twenty polynomial, and the
 whole-triangle peak term on a crest between samples. Reusing trial
 results on a fixed projection is checked against the six Carrera nets.
+The optional light refinement is checked on an oblique stripe maximum
+and on the six trimmed Carrera faces after STEP readback.
 """
 import numpy as np
 
@@ -18,6 +20,9 @@ from . import classa, fairfit, surfacing as S
 
 
 _ANGLES = np.arange(4)*np.pi/4
+# Trisect each light interval. This keeps the original directions at
+# every third index and leaves their midpoints for independent checks.
+_REFINED_ANGLES = (_ANGLES[:, None] + np.arange(3)*np.pi/12).ravel()
 
 
 def zebra_field(jets, size, angles=_ANGLES):
@@ -324,10 +329,14 @@ class _PeakObjective:
         from .panelerror import _HeightPeak
 
         self.mesh = _HeightPeak(uv, z, tri, poles, precision)
+        self.contacts = {}
+        self.reset(h)
+
+    def reset(self, h):
         # Compare every trial's upper bound to an attained distance on
         # the reference. Subdivision uncertainty cannot buy a worse fit.
         self.limit, self.upper, _, sample, _ = self.mesh.bound(h)
-        self.contacts = {tuple(sample[:3]): self.mesh.row(sample)}
+        self.contacts[tuple(sample[:3])] = self.mesh.row(sample)
         self._trial = None
 
     def constraints(self, h, Q):
@@ -380,6 +389,7 @@ class _Guard:
 
     def __init__(self, h, R, z, P, uv, tri, poles, triangle_precision=None):
         self.samples = []
+        self.original_ratio = None
         self.peak = None
         if triangle_precision is not None:
             self.peak = _PeakObjective(h, z, uv, tri, poles, triangle_precision)
@@ -408,7 +418,23 @@ class _Guard:
         G = S._rowbasis(*poles, 5, *q.T).toarray()
         add(G, z[i] + t*(z[j] - z[i]), lengths[edge]*w)
 
-    def accepts(self, h):
+    def tighten(self, h, original_ratio):
+        """Start light refinement at the achieved distance limits.
+
+        Sample locations, Gram matrices and signed peak contacts are
+        independent of the fitted heights. Only their budgets change.
+        """
+        self.original_ratio = original_ratio
+        self.peak.reset(h)
+        for i, (B, y, w, _, _, gram) in enumerate(self.samples):
+            d = B @ h - y
+            self.samples[i] = B, y, w, w @ (d*d), abs(d).max(), gram
+
+    def accepts(self, h, field):
+        if self.original_ratio is not None:
+            original = field.reshape(len(field), -1, 2, 2)[:, ::3] * self.original_ratio[:, None]
+            if not (np.sum(original**2, axis=(0, 1, 3)) <= 1).all():
+                return False
         for B, y, w, limit, peak, _ in self.samples:
             d = B @ h - y
             if not (abs(d).max() <= peak and w @ (d*d) <= limit):
@@ -423,12 +449,22 @@ class _Guard:
         from scipy.optimize import minimize
 
         forms = []
-        for k in range(2):
-            # Keep each light's x and y components for one stripe term.
-            slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])[:, :, k]
-            values = r.reshape(len(r), -1, 2, 2)[:, :, k]
-            H, g = W.normal_equations(slopes.reshape(len(r), -1, dr.shape[-1]), values)
-            forms.append((H, g, np.sum(values**2)))
+
+        def stripes(slopes, values):
+            for k in range(2):
+                # Keep each light's x and y components for one stripe term.
+                J = slopes[:, :, k].reshape(len(r), -1, dr.shape[-1])
+                H, g = W.normal_equations(J, values[:, :, k])
+                forms.append((H, g, np.sum(values[:, :, k]**2)))
+
+        slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])
+        values = r.reshape(len(r), -1, 2, 2)
+        stripes(slopes, values)
+        if self.original_ratio is not None:
+            # The first two forms set the objective. Retain the original
+            # four-light limits separately as constraints in their own units.
+            ratio = self.original_ratio
+            stripes(slopes[:, ::3]*ratio[:, None, None], values[:, ::3]*ratio[:, None])
         for B, y, w, limit, _, gram in self.samples:
             if not limit:
                 return np.zeros_like(h)
@@ -546,7 +582,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                 error = R @ trial - z
                 if (terms.max() <= 1 and abs(error).max() <= peak
                         and np.mean(error**2) <= band**2
-                        and (guard is None or guard.accepts(trial))):
+                        and (guard is None or guard.accepts(trial, field))):
                     if objective is None:
                         break
                     upper = objective.upper_bound(trial)
@@ -564,8 +600,15 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     return h, trail
 
 
+def _check_light_rounds(light_rounds, triangle_precision):
+    if isinstance(light_rounds, bool) or not isinstance(light_rounds, (int, np.integer)) or light_rounds < 0:
+        raise ValueError("light_rounds must be a nonnegative integer")
+    if light_rounds and triangle_precision is None:
+        raise ValueError("light_rounds requires guarded fitting with triangle_precision")
+
+
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
-              triangle_precision=None):
+              triangle_precision=None, light_rounds=0):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -586,6 +629,11 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     squared peak height error across whole source triangles, normalized
     by the variation peak squared. Bound that error at fixed projected
     coordinates to the requested precision. Otherwise peaks are sampled.
+    With a triangle precision, 'light_rounds' adds up to that many steps
+    with twelve light directions. Keep the four-light curvature limits,
+    tighten all distance budgets to the peak fit and normalize the new
+    stripe and peak terms at that fit. 'lightTrail' records the separate
+    objective history. Zero leaves the original four-light fit unchanged.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -600,6 +648,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
+    _check_light_rounds(light_rounds, triangle_precision)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
@@ -636,6 +685,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
 
     h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
                         jacobian=jacobian if energy == "highlight" else None, loss=loss)
+    light_trail = []
     if energy in ("balanced", "guarded"):
         # Set relative weights from training samples alone. A spacing
         # field with a high absolute rate must not drown out direction.
@@ -644,11 +694,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         rms = float(np.sqrt(np.mean(diff**2)))
         size = np.linalg.norm(span)
         weights = np.sqrt(area[:, None, None, None])
-        field = weights * zebra_field(W @ h, size)
+        angles = _ANGLES
+        field = weights * zebra_field(W @ h, size, angles)
         scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
 
         def balanced(jets):
-            values = weights * zebra_field(jets, size) / scale[:, None]
+            values = weights * zebra_field(jets, size, angles) / scale[:, None]
             return values.reshape(len(area), -1)
 
         trail = []
@@ -659,12 +710,21 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                 guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles, triangle_precision)
 
                 def guarded_jacobian(jets):
-                    dr = _zebra_jacobian(jets, size)
+                    dr = _zebra_jacobian(jets, size, angles)
                     factors = (weights / scale[:, None])[..., None]
                     return (dr.reshape(len(jets), -1, 2, 2, 9) * factors).reshape(dr.shape)
 
                 h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak,
                                     jacobian=guarded_jacobian, guard=guard)
+                if light_rounds:
+                    angles = _REFINED_ANGLES
+                    field = weights * zebra_field(W @ h, size, angles)
+                    original = scale
+                    scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
+                    if scale.min() > 0:
+                        guard.tighten(h, scale / original)
+                        h, light_trail = _iterate(h, W, R, z, rms, balanced, light_rounds, peak,
+                                                 jacobian=guarded_jacobian, guard=guard)
             else:
                 if loss == "cubic":
                     W = _jets(centres, poles, span)
@@ -678,4 +738,6 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     if triangle_precision is not None:
         from .panelerror import triangle_peak
         result.fit["trianglePeak"] = triangle_peak(result.face(), P, triangles, uv, triangle_precision)
+    if light_rounds:
+        result.fit["lightTrail"] = light_trail
     return result
