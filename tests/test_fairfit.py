@@ -759,6 +759,50 @@ def test_zebra_change_matches_tilted_fields_and_checks_singularities():
         zebra_change(jets, jets*.5, 1000., 1e-9)
 
 
+def test_zebra_change_keeps_the_first_site_and_winning_light():
+    from loadpath import classa
+    from loadpath.zebradelta import zebra_change
+
+    # Different probe counts bypass the identical-input shortcut. With
+    # both envelopes zero even the first arc has a zero denominator B+A.
+    base = np.zeros((4, 9))
+    trial = np.zeros((3, 9))
+    for r in zebra_change(base, trial, 1., 1e-9).values():
+        assert r["lower"] == r["upper"] == r["angle"] == 0.
+        assert r["referenceIndex"] == r["candidateIndex"] == 0
+
+    # Duplicated rank-one tensors have a cos² spacing peak at the
+    # dyadic split t = 7/16. Check the reflected quadrant as well.
+    for sign in (1, -1):
+        theta = np.arctan2(sign*7., 9.) % np.pi
+        c, s = np.cos(theta), np.sin(theta)
+        trial[1:] = [0., 0., 1., 0., 1., c**3, c*c*s, c*s*s, s**3]
+        r = zebra_change(base, trial, 1., 1e-9)["logSpacing"]
+        assert r["angle"] == theta
+        assert r["referenceIndex"] == 0 and r["candidateIndex"] == 1
+        np.testing.assert_allclose(r["candidate"], 4/(4 + classa.STRIPE_PITCH**2), rtol=1e-14)
+
+
+def test_zebra_change_only_counts_bounds_on_final_arcs():
+    from loadpath.zebradelta import _visit
+
+    # Unit weights, constant direction, spacing with an interior peak.
+    # Direction can settle immediately but spacing requires subdivision.
+    a = np.zeros((1, 7, 6))
+    a[:, :, 4:] = 1.
+    b = a.copy()
+    b[:, :, 0] = 1.
+    b[:, 3, 2] = 1.
+    best = np.full(2, -np.inf)
+    upper = best.copy()
+    lights = np.empty((2, 2))
+    active = _visit(a, b, 0., 1., 1, 1e-9, best, upper, lights)
+    assert active is not None
+    np.testing.assert_array_equal(best, [1., 0.])
+    np.testing.assert_array_equal(lights, [[0., 1.], [0., 1.]])
+    assert np.isneginf(upper).all()
+
+
 def test_zebra_peak_report_locates_the_step_probe():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -3114,6 +3158,8 @@ if __name__ == "__main__":
               test_zebra_peak_report_locates_the_step_probe,
               test_zebra_change_finds_switches_missed_by_540_lights,
               test_zebra_change_matches_tilted_fields_and_checks_singularities,
+              test_zebra_change_keeps_the_first_site_and_winning_light,
+              test_zebra_change_only_counts_bounds_on_final_arcs,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,

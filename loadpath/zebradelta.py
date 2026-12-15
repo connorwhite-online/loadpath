@@ -2,6 +2,8 @@
 
 Checked against analytic crossings missed by a 540-light sweep, direct
 field samples, and the six reopened Carrera paint faces including cutouts.
+The fused arc checks are compared with the original bounds and winning
+lights on real fit trials and on those faces at two edge densities.
 """
 from math import comb
 
@@ -100,47 +102,73 @@ def _residual_bound(net, keep, line, lower):
     return result
 
 
+@njit(cache=True)
+def _visit(x, y, start, width, sign, margin, best, upper, lights):
+    """Update both witnesses and return the sites to subdivide, if any.
+
+    Keep the small hull reductions and endpoint comparisons together.
+    A tie retains the first endpoint visited, including at quadrant seams.
+    """
+    a, b = _squares(x), _squares(y)
+    al, ah, ae, ai = _envelope(a)
+    bl, bh, be, bi = _envelope(b)
+    for end in range(2):
+        for k in range(2):
+            change = np.sqrt(be[end, k]) - np.sqrt(ae[end, k])
+            if change > best[k]:
+                t = start + end*width
+                lights[k, 0], lights[k, 1] = sign*t, 1-t
+                best[k] = change
+    if not (np.isfinite(ah).all() and np.isfinite(bh).all()):
+        return ai, bi
+
+    # For nearly parallel envelopes A and B, subtract the chord of A²
+    # from both squares before bounding B² - A². Divide by B + A,
+    # using its upper bound for a negative numerator. The independent
+    # bound also covers zero sums.
+    delta = _residual_bound(b, bi, ae, False) - _residual_bound(a, ai, ae, True)
+    cap = bh - al
+    for k in range(2):
+        den = ah[k] + bh[k] if delta[k] < 0 else al[k] + bl[k]
+        if den > 0:
+            cap[k] = np.minimum(cap[k], delta[k]/den)
+        if not cap[k] <= best[k] + margin:
+            return ai, bi
+    # Only a leaf contributes to the final upper bounds.
+    for k in range(2):
+        upper[k] = max(upper[k], cap[k])
+    return None
+
+
 def _changes(before, after, atol):
     halves = classa._halves(6)
     best = np.full(2, -np.inf)
     upper = best.copy()
-    angles = np.zeros(2)
+    lights = np.empty((2, 2))
+    margin = float(atol/2)
     for sign in (1, -1):
         if sign < 0:
             # Reflect the second light coordinate for the other quadrant.
             for net in (before, after):
                 net[:, 1::2, :5] *= -1
-        pending = [(before, after, 0., 0)]
+        pending = [(before, after, 0., 1.)]
         while pending:
-            x, y, start, depth = pending.pop()
-            a, b = _squares(x), _squares(y)
-            al, ah, ae, ai = _envelope(a)
-            bl, bh, be, bi = _envelope(b)
-            for end, change in enumerate(np.sqrt(be) - np.sqrt(ae)):
-                won = change > best
-                if won.any():
-                    t = start + end*2.**-depth
-                    angle = np.arctan2(sign*t, 1-t) % np.pi
-                    angles[won] = angle if angle < np.pi else 0.
-                    best[won] = change[won]
-            if np.isfinite(ah).all() and np.isfinite(bh).all():
-                # For nearly parallel envelopes A and B, subtract the
-                # chord of A² from both squares before bounding B² - A².
-                # Divide by B + A, using its upper bound for a negative
-                # numerator. The independent bound also covers zero sums.
-                delta = _residual_bound(b, bi, ae, False) - _residual_bound(a, ai, ae, True)
-                den = np.where(delta < 0, ah + bh, al + bl)
-                relative = np.divide(delta, den, out=np.full(2, np.inf), where=den > 0)
-                cap = np.minimum(bh - al, relative)
-                if (cap <= best + atol/2).all():
-                    upper = np.maximum(upper, cap)
-                    continue
-            if depth >= np.finfo(float).nmant:
+            x, y, start, width = pending.pop()
+            active = _visit(x, y, start, width, sign, margin, best, upper, lights)
+            if active is None:
+                continue
+            if width <= np.finfo(float).eps:
                 raise ValueError("could not resolve peak change at this tolerance")
-            left, right = np.split(halves @ x[ai], 2, axis=1)
-            first, second = np.split(halves @ y[bi], 2, axis=1)
-            mid = start + 2.**(-depth-1)
-            pending.extend([(right, second, mid, depth+1), (left, first, start, depth+1)])
+            ai, bi = active
+            # Keep NumPy's batched products and visit the left half first.
+            a, b = halves @ x[ai], halves @ y[bi]
+            width *= .5
+            pending.append((a[:, 7:], b[:, 7:], start + width, width))
+            pending.append((a[:, :7], b[:, :7], start, width))
+
+    # Preserve NumPy's scalar arctan2 rounding for the mirror-law recheck.
+    angles = np.array([np.arctan2(v, u) % np.pi for v, u in lights])
+    angles[angles >= np.pi] = 0.
     return best, upper, angles
 
 
