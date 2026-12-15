@@ -103,6 +103,9 @@ boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
 Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
+While screening one unchanged face, its evaluator and UV outline are
+shared across densities. Checked against separate rectangular and trimmed
+comb grids and the six reopened Carrera windows.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
@@ -1133,6 +1136,20 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None
     return _comb_metrics(shape, grid, faces, size, form=form, reference=reference)
 
 
+class _CombFace:
+    """Grid-independent data for one unchanged face during comb screening."""
+
+    def __init__(self, face):
+        from OCP.BRepTools import BRepTools
+
+        self.face = face
+        self.evaluator = e = _face_eval(face)
+        # A spline evaluator already reads the outline to choose one-sided
+        # derivatives. Use those same bounds, including for partial trims.
+        self.bounds = e.bounds if isinstance(e, _BSplineFace) else BRepTools.UVBounds_s(face)
+        self.rectangle = _uv_rectangle(face, *self.bounds)
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
@@ -1140,7 +1157,6 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     absolute G0 cap still needs the same size-dependent closure decision
     as a full report. Checked on open graphs and periodic tubes.
     """
-    from OCP.BRepTools import BRepTools
     eps = np.radians(KINK_DEG)
     checks_only = size is None
     gap = CLASSES["A"]["G0"] if checks_only else thresholds("A", size)["G0"]
@@ -1149,12 +1165,16 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     g = grid
     if not isinstance(g, (int, np.integer)) or g < 3:
         raise ValueError("comb grid needs at least three points per axis")
-    for fi, f in enumerate(faces):
-        e = _face_eval(f)
-        u0, u1, v0, v1 = BRepTools.UVBounds_s(f)      # the box of the face's own outline, not of its surface:
-        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)   # a trimmed face is graded on what it keeps
-        uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
-        if _uv_rectangle(f, u0, u1, v0, v1):
+    for fi, face in enumerate(faces):
+        panel = face if isinstance(face, _CombFace) else _CombFace(face)
+        f, e = panel.face, panel.evaluator
+        u0, u1, v0, v1 = panel.bounds
+        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+        # Rectangular splines use the two axes directly. A trim mask or
+        # a pointwise evaluator still needs the full set of UV pairs.
+        if not panel.rectangle or not isinstance(e, _BSplineFace):
+            uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
+        if panel.rectangle:
             inside = np.ones(g * g, bool)
         elif checks_only and panel_loops is not None and len(faces) == 1:
             inside = _panel_inside(f, uv, us, vs, panel_loops)
@@ -1370,9 +1390,12 @@ def _closed(P, T, gap, bend):
     """Which iso-curves close on themselves: rows of P (m, g, 3) whose first
     and last points meet within `gap` (mm), with the tangents T there
     (along the rows) within `bend` degrees."""
+    near = np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap
+    if not near.any():
+        return near
     a, b = T[:, 0], T[:, -1]
     ang = np.degrees(np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), _dot(a, b)))
-    return (np.linalg.norm(P[:, 0] - P[:, -1], axis=1) <= gap) & (ang <= bend)
+    return near & (ang <= bend)
 
 
 def _inflection_mask(k, ds, eps):

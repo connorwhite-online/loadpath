@@ -2210,6 +2210,38 @@ ten alternating warm pairs on one logical CPU, excluding mesh setup,
 STEP, grading and renders. All nine earlier methods matched `1f662a8`
 pole for pole. This comparison measures no joins.
 
+### Reusing face geometry across curvature checks
+
+Repeat the `--focus-steps 3` benchmark above. A trial face stays fixed
+while its comb is checked at 12, 36, 72 and 143 stations. Read its
+evaluator, trim bounds and rectangle classification once per trial.
+Recompute the trim mask, derivatives and turns at each density. On a
+rectangular spline the two parameter axes suffice. If no pair of
+section endpoints meets the distance limit, none can close, so skip
+the tangent angles for that direction.
+
+| Six windows, CPU ms | `51de156` | Reuse | Saved |
+|---|---:|---:|---:|
+| One focused step, comb checks | 557 | 411 | 26.2% |
+| One focused step, full fits | 1,732 | 1,569 | 9.4% |
+| Up to three steps, comb checks | 590 | 448 | 24.1% |
+| Up to three steps, full fits | 1,916 | 1,773 | 7.5% |
+
+Sum the six per-window medians over 12 alternating warm pairs on one
+logical CPU with one BLAS thread. Full fits include the checks and
+triangle bounds, excluding input preparation, STEP, final grading and
+rendering. Resampling the pairs within each window 20,000 times gave
+95% percentile intervals for full-fit CPU saved of 6.6–11.2% and
+3.9–9.9% respectively.
+
+With up to three steps, face reads fell from 314 to 85. All 314 grid
+reports matched, including the 26 rejected trials. With one step,
+reads fell from 294 to 80 with the same 294 reports. Across ten
+methods the 60 STEP data sections and both zebra sheets matched
+byte for byte. The repeated fit retained A+ on all six open windows
+at 65, 129 and 257, a 32-light peak of 51.291 µrad/mm² and distance
+RMS of 0.145528 mm on 221,184 independent rays.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

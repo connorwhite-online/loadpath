@@ -577,8 +577,9 @@ def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None):
         # Insert a midpoint between each pair of stations. Sampling
         # exactly twice as many points would shift the original lines.
         grids += (2 * (grids[-1] - 1) + 1,)
+    panel = classa._CombFace(face)
     for grid in grids:
-        metrics = classa._comb_metrics(face, grid, [face], panel_loops=loops)
+        metrics = classa._comb_metrics(face, grid, [panel], panel_loops=loops)
         if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
             return False
         if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:
