@@ -94,7 +94,15 @@ def _rational_second(cells, p, q):
     return uu, vv, uv
 
 
-def _curvature(U, V, net, vertices, finer=False):
+def _triangle_boxes(u, v, uv, triangles):
+    """Span ranges depend on the projection, independent of pole heights."""
+    i = u[1:-1].searchsorted(uv[:, 0])[triangles]
+    j = v[1:-1].searchsorted(uv[:, 1])[triangles]
+    x, y = i.min(axis=1), j.min(axis=1)
+    return x, y, i.max(axis=1)-x, j.max(axis=1)-y
+
+
+def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
     """Bound directional second derivatives on each Bezier rectangle."""
     rational = net.shape[-1] == 4
     u, Bu = _spans(U, finer, rational)
@@ -117,11 +125,9 @@ def _curvature(U, V, net, vertices, finer=False):
         vv = q*(q-1)*maximum(np.diff(cells, 2, axis=-1))/dv**2
         uv = p*q*maximum(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
         bounds = np.stack((uu+uv, vv+uv), axis=-1)
-    i = u[1:-1].searchsorted(vertices[:, :, 0])
-    j = v[1:-1].searchsorted(vertices[:, :, 1])
-    x, y = i.min(axis=1), j.min(axis=1)
-    nx, ny = i.max(axis=1)-x, j.max(axis=1)-y
-    return _box_maxima(bounds, x, y, nx, ny)
+    if boxes is None:
+        boxes = _triangle_boxes(u, v, samples, triangles)
+    return _box_maxima(bounds, *boxes)
 
 
 def _box_maxima(bounds, x, y, nx, ny):
@@ -206,25 +212,25 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
     return count, retired
 
 
-def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
+def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None):
     """Enclose the largest corresponding-point distance and return a witness."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     rational = net.shape[-1] == 4
-    curvature = _curvature(U, V, net, uv[triangles])
+    curvature = _curvature(U, V, net, uv, triangles, boxes=boxes)
     finer = curvature[:0]
     samples = 0
 
-    def evaluate(x):
+    def evaluate(x, weights=None):
         nonlocal samples
         samples += len(x)
-        positions = (U(x[:, 0]) @ net.transpose(2, 0, 1))
-        value = np.einsum('cij,ij->ic', positions, V(x[:, 1]))
+        positions = (U(x[:, 0]) if weights is None else weights[0]) @ net.transpose(2, 0, 1)
+        value = np.einsum('cij,ij->ic', positions, V(x[:, 1]) if weights is None else weights[1])
         if rational:
             value = value[:, :3] / value[:, 3:]
         return np.column_stack((x, value - x[:, 2:]))
 
-    corners = evaluate(np.column_stack((uv, points)))
+    corners = evaluate(np.column_stack((uv, points)), basis)
     offset = 2 + points.shape[1]
     cells = corners[triangles]
     ids = np.arange(len(cells))
@@ -240,7 +246,7 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
         # again to discard cells that cannot beat an attained distance.
         # Keep the original bisection order on all surviving cells.
         if limit is not None and not len(finer) and max(best, retired) > limit and len(ids) > len(triangles):
-            finer = _curvature(U, V, net, uv[triangles], finer=True)
+            finer = _curvature(U, V, net, uv, triangles, finer=True)
         # Most levels discard cells. Grow only if both halves survive
         # often enough to exceed the previous capacity.
         if work is None or work.shape[1] < len(ids):
@@ -320,16 +326,23 @@ class _HeightPeak:
 
     def __init__(self, uv, z, triangles, shape, precision):
         from scipy.interpolate import BSpline
-        from .surfacing import _flat_knots
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY, _flat_knots
 
         self.U, self.V = [BSpline(_flat_knots(n, 5, False), np.eye(n), 5) for n in shape]
         self.shape, self.triangles = shape, triangles
         self.uv, self.z = uv, z
         self.gap = precision
+        # Repeated trials share only the original vertex weights and coarse
+        # span ranges. Recompute the hulls and adaptive samples for every net.
+        self.basis = self.boxes = None
+        if len(uv)*sum(shape)*np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
+            self.basis = self.U(uv[:, 0]), self.V(uv[:, 1])
+        if 4*len(triangles)*np.dtype(np.intp).itemsize <= _BASIS_CACHE_MAX_ENTRY:
+            self.boxes = _triangle_boxes(_spans(self.U)[0], _spans(self.V)[0], uv, triangles)
 
     def bound(self, h, *, limit=None):
         return _bound(self.U, self.V, h.reshape(*self.shape, 1), self.uv, self.z[:, None],
-                      self.triangles, self.gap, limit=limit)
+                      self.triangles, self.gap, limit=limit, boxes=self.boxes, basis=self.basis)
 
     def row(self, sample):
         return np.outer(self.U(sample[0]), self.V(sample[1])).ravel()

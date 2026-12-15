@@ -571,6 +571,27 @@ def test_triangle_boxes_cover_every_span_even_with_a_large_gather():
     np.testing.assert_array_equal(_box_maxima(bounds, *broad), np.tile(expected[0], (n, 1)))
 
 
+def test_triangle_height_cache_preserves_bounds_and_witnesses_across_steps():
+    from unittest.mock import patch
+    from loadpath.panelerror import _HeightPeak
+
+    # Unequal knot grids, a point on a knot and a vertex outside the trim.
+    uv = np.array([[0., 0.], [.5, .15], [.8, .8], [.1, .9], [1., 1.]])
+    triangles = np.array([[0, 1, 3], [1, 2, 3]])
+    args = uv, np.array([0., .1, -.04, .03, 5.]), triangles, (7, 9), 1.e-5
+    cached = _HeightPeak(*args)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        plain = _HeightPeak(*args)
+    assert cached.basis is not None and cached.boxes is not None
+    assert plain.basis is None and plain.boxes is None
+    rng = np.random.default_rng(813)
+    for net in rng.normal(size=(3, 63)):
+        for limit in (None, .1):
+            a, b = cached.bound(net, limit=limit), plain.bound(net, limit=limit)
+            assert a[:3] == b[:3] and a[4] == b[4]
+            np.testing.assert_array_equal(a[3], b[3])
+
+
 def test_triangle_edge_selection_matches_bernstein_coefficients():
     from loadpath.panelerror import _split_edges
 

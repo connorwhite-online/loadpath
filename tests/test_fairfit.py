@@ -636,6 +636,7 @@ def test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole():
 
 
 def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
+    from unittest.mock import patch
     from loadpath.highlightfit import _PeakObjective
 
     # In degree five, i(5-i)/20 are the Bernstein coefficients of u(1-u).
@@ -649,11 +650,33 @@ def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
     crown = 16*np.outer(b, b).ravel()
     assert peak.separate(crown, .75)
     assert not peak.separate(crown, 1.)
-    rows = peak.constraints(reference, np.eye(36, 37))
+    # The full step has just been bounded. Backtracking must check the
+    # shortened net even when the original trial is modified in place.
+    with patch.object(peak.mesh, "bound", wraps=peak.mesh.bound) as bound:
+        np.testing.assert_allclose(peak.upper_bound(crown.copy()), 1., atol=1e-5)
+        bound.assert_not_called()
+        crown *= .5
+        np.testing.assert_allclose(peak.upper_bound(crown), .5, atol=1e-5)
+        bound.assert_called_once()
+        crown *= 2
+    margins = peak.constraints(reference, np.eye(36, 37))["fun"]
     for sign in (-1, 1):
         step = sign*crown - reference
-        np.testing.assert_allclose((rows.A @ np.r_[step, .75] - rows.ub).max(), .25, atol=1e-12)
-        np.testing.assert_allclose((rows.A @ np.r_[step, 1.] - rows.ub).max(), 0., atol=1e-12)
+        np.testing.assert_allclose(-margins(np.r_[step, .75]).min(), .25, atol=1e-12)
+        np.testing.assert_allclose(-margins(np.r_[step, 1.]).min(), 0., atol=1e-12)
+
+
+def test_peak_inequalities_preserve_row_order_and_signs():
+    from loadpath.highlightfit import _peak_inequalities
+
+    A = np.array([[1., -2.], [-3., 1.]])
+    lo, hi = np.array([-2., -1.]), np.array([4., 3.])
+    x = np.array([1., 2.])
+    for lower in (None, lo):
+        rows = _peak_inequalities(A, hi, lower)
+        np.testing.assert_array_equal(rows["fun"](x), [7., 4.] if lower is None else [-1., 0., 7., 4.])
+        np.testing.assert_array_equal(rows["jac"](x), -A if lower is None else np.vstack((A, -A)))
+        np.testing.assert_array_equal(rows["fun"](-x) - rows["fun"](x), rows["jac"](x) @ (-2*x))
 
 
 def test_guarded_peak_fit_reduces_whole_triangle_error():
@@ -1239,6 +1262,7 @@ if __name__ == "__main__":
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
+              test_peak_inequalities_preserve_row_order_and_signs,
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,

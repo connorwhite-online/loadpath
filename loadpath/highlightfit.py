@@ -9,7 +9,8 @@ Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
 is checked on a nonuniform triangulation with a hole, the trim
 integration against a piecewise degree-twenty polynomial, and the
-whole-triangle peak term on a crest between samples.
+whole-triangle peak term on a crest between samples. Reusing trial
+results on a fixed projection is checked against the six Carrera nets.
 """
 import numpy as np
 
@@ -327,24 +328,48 @@ class _PeakObjective:
         # the reference. Subdivision uncertainty cannot buy a worse fit.
         self.limit, self.upper, _, sample, _ = self.mesh.bound(h)
         self.contacts = {tuple(sample[:3]): self.mesh.row(sample)}
+        self._trial = None
 
     def constraints(self, h, Q):
-        from scipy.optimize import LinearConstraint
-
         B = np.array(list(self.contacts.values()))
         d = (B @ h - np.array(list(self.contacts))[:, 2])/self.limit
         M = B @ Q / self.limit
         rows = np.vstack((M, -M))
         rows[:, -1] = -1.
-        return LinearConstraint(rows, -np.inf, np.r_[-d, d])
+        return _peak_inequalities(rows, np.r_[-d, d])
 
     def separate(self, trial, t):
-        lo, _, _, sample, _ = self.mesh.bound(trial)
+        lo, hi, _, sample, _ = self.mesh.bound(trial)
         point = tuple(sample[:3])
         if lo <= t*self.limit + self.mesh.gap or point in self.contacts:
+            self._trial = trial.copy(), hi
             return False
         self.contacts[point] = self.mesh.row(sample)
         return True
+
+    def upper_bound(self, trial):
+        # Separation already bounded the complete step on this fixed mesh.
+        # A shortened step or an exhausted exchange budget may need a new bound.
+        if self._trial is not None and np.array_equal(trial, self._trial[0]):
+            return self._trial[1]
+        return self.mesh.bound(trial)[1]
+
+
+def _peak_inequalities(A, upper, lower=None):
+    """SLSQP form for upper or two-sided peak rows. Keep the lower rows
+    first, as in LinearConstraint, and build the constant Jacobian once
+    for all iterates and subsequent exchanges in this local solve.
+    """
+    if lower is None:
+        J = -A
+        return dict(type="ineq", fun=lambda x: upper - A @ x, jac=lambda x: J)
+
+    def margins(x):
+        y = A @ x
+        return np.concatenate((y - lower, upper - y))
+
+    J = np.vstack((A, -A))
+    return dict(type="ineq", fun=margins, jac=lambda x: J)
 
 
 class _Guard:
@@ -395,7 +420,7 @@ class _Guard:
         constraining the stripes individually and the quadratic data losses.
         Each loss divided by its reference is xᵀ H x + 2 gᵀ x + cost.
         """
-        from scipy.optimize import LinearConstraint, minimize
+        from scipy.optimize import minimize
 
         forms = []
         for k in range(2):
@@ -460,7 +485,7 @@ class _Guard:
                 if add.any():
                     mask |= add
                     d = (B[add] @ h - y[add])/peak
-                    bounds.append(LinearConstraint(B[add] @ Q / peak, -cap-d, cap-d))
+                    bounds.append(_peak_inequalities(B[add] @ Q / peak, cap-d, -cap-d))
             if len(bounds) != count:
                 continue
             if self.peak is None or not remaining or not self.peak.separate(h + step, fit.x[-1]):
@@ -474,9 +499,9 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
     """Gauss-Newton and backtracking for each of the panel energies."""
     trail = []
     objective = guard.peak if guard is not None else None
+    jets = W @ h
+    r = residual(jets)
     for _ in range(rounds):
-        jets = W @ h
-        r = residual(jets)
         # All points are independent. Differentiate with respect to
         # nine jet entries, then apply the exact spline chain rule.
         if jacobian is not None:
@@ -510,7 +535,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         fraction = 1.
         while fraction > np.sqrt(np.finfo(float).eps):
             trial = h + fraction*step
-            field = residual(W @ trial)
+            jets = W @ trial
+            field = residual(jets)
             cost = np.sum(field**2)
             if cost < value:
                 if peak is None:
@@ -523,7 +549,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                         and (guard is None or guard.accepts(trial))):
                     if objective is None:
                         break
-                    _, upper, _, _, _ = objective.mesh.bound(trial)
+                    upper = objective.upper_bound(trial)
                     cost += (upper/objective.limit)**2
                     if upper <= objective.limit and cost < value:
                         objective.upper = upper
@@ -531,7 +557,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
             fraction /= 2
         else:
             break
-        h = trial
+        h, r = trial, field
         trail.append(float(cost))
         if value - cost <= np.sqrt(np.finfo(float).eps)*value:
             break
