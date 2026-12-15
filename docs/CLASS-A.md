@@ -2344,6 +2344,45 @@ the same hood, windshield and roof poles as the three-step option.
 Only the rear glass accepted multiple interior steps. Timings exclude
 mesh preparation, STEP, final grading and rendering.
 
+### Screening both curvature directions together
+
+Repeat the `--focus-interior` run above. For a full rectangular
+B-spline grid the candidate screen can compute both tangent speeds
+and normal curvatures together. Each direction has its own speed
+scale. If the minimum speed clears the singularity threshold against
+the maximum, it also clears it against the median. Check that the
+physical spans rule out a collapsed end as well. Uncertain grids
+use the original median and limiting normals. Trim masks, closure,
+turn counts and full dimensional grading keep their existing checks.
+
+| Six windows, warm CPU | `c05ded9` | Both directions together | Saved |
+|---|---:|---:|---:|
+| Edge focus, comb checks | 466.0 ms | 317.7 ms | 31.8% |
+| Interior focus, comb checks | 585.5 ms | 396.9 ms | 32.2% |
+| Edge focus, six fits | 1.735 s | 1.550 s | 10.7% |
+| Interior focus, six fits | 2.188 s | 2.004 s | 8.4% |
+
+Both options allow three focused steps. Comb times sum per-window
+medians over 12 alternating pairs. Separately time the six fits
+together over 16 alternating pairs on one logical CPU with one BLAS
+thread, excluding mesh preparation, STEP, final grading and rendering.
+Both options were faster in all 16 pairs. Resampling adjacent pairs
+of opposite order together gave 95% intervals for full-fit CPU savings
+of 8.0–12.3% and 5.2–12.4%, respectively.
+
+Compilation costs time on first use. With an empty Numba cache, the
+first four-grid roof check rose from 0.450 to 1.037 s across six fresh
+processes per version. A stretched patch that needed the median took
+5.71 → 6.17 ms over 60 warm pairs. All 360 reports on 120 additional
+polynomial and rational patches agreed, including 299 fallback grids.
+
+With interior focus, both directions matched the original calculation
+at all 2,177,351 samples over 409 grids. The same 48 of 115 trials
+were rejected. All 66 STEP data sections and both zebra sheets matched
+byte for byte. The six open windows retained A+ at 65, 129 and 257,
+with 0.145528 mm RMS on 221,184 independent rays and the same
+51.291 µrad/mm² peak on the 32-light scan. No joins were measured.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

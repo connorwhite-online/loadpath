@@ -123,6 +123,8 @@ the same rows with a trimmed end, including turns at the angular limit.
 Candidate panel grid masks are checked against pointwise classification
 on notched and perforated sheets. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
+The regular-grid comb shortcut is checked against the directional
+calculation on skewed patches and every trial of six Carrera window fits.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces.
@@ -1150,6 +1152,48 @@ class _CombFace:
         self.rectangle = _uv_rectangle(face, *self.bounds)
 
 
+@njit(cache=True, error_model="numpy")
+def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular):
+    """Both combs in one pass, or None if a sample might need masking.
+
+    Keep the XYZ reduction order of _dot and normalize the cross product
+    before projecting. A last-bit difference can change a turn at the limit.
+    """
+    def dot(a, b):
+        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+    su, ku = np.empty(len(u)), np.empty(len(u))
+    sv, kv = np.empty(len(v)), np.empty(len(v))
+    umin = vmin = np.inf
+    umax = vmax = 0.
+    for i in range(len(u)):
+        a, b = u[i], v[i]
+        E, G = dot(a, a), dot(b, b)
+        x = a[1]*b[2] - a[2]*b[1]
+        y = a[2]*b[0] - a[0]*b[2]
+        z = a[0]*b[1] - a[1]*b[0]
+        length = np.sqrt(x*x + y*y + z*z)
+        if not (length > 0 and np.isfinite(length) and E > 0 and G > 0):
+            return None
+        n = x/length, y/length, z/length
+        su[i], sv[i] = np.sqrt(E), np.sqrt(G)
+        ku[i], kv[i] = dot(uu[i], n)/E, dot(vv[i], n)/G
+        if not (np.isfinite(ku[i]) and np.isfinite(kv[i])):
+            return None
+        umin, umax = min(umin, E), max(umax, E)
+        vmin, vmax = min(vmin, G), max(vmax, G)
+
+    # Every boundary speed must clear the pole test in _comb_frame.
+    # Each direction's maximum bounds its median from above. If this
+    # stronger test fails, defer to the actual median and pole limits.
+    if not (umin*du2 > confusion2 and vmin*dv2 > confusion2
+            and np.isfinite(umax*du2) and np.isfinite(vmax*dv2)
+            and np.sqrt(umin) >= singular*np.sqrt(umax)
+            and np.sqrt(vmin) >= singular*np.sqrt(vmax)):
+        return None
+    return (su, ku), (sv, kv)
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
@@ -1199,7 +1243,15 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
         else:
             D = e.derivs(uv)
-        shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
+        combs = None
+        if (checks_only and panel.rectangle and isinstance(e, _BSplineFace)
+                and hasattr(_regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore"):
+            from OCP.Precision import Precision
+
+            combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2], (u1-u0)**2, (v1-v0)**2,
+                                       Precision.Confusion_s()**2, SINGULAR)
+        if combs is None:
+            shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -1208,20 +1260,24 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a]
-            Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
-            n, dn = _comb_frame(D, tag, g, width, shared, derivative=not checks_only)
-            Ea = _dot(Sa, Sa)
-            sp = np.sqrt(Ea)
-            # U and V can have arbitrary, independent parameter units.
-            # Pooling speeds can hide the entire comb across a narrow strip.
-            med = np.median(sp[inside])
-            ok = inside & (sp > 0) & (sp >= SINGULAR * med) & (_dot(n, n) > 0)
-            masked[tag] = int(np.count_nonzero(inside & ~ok))
-            if not ok.any():
-                continue
-            Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
-            kn = _dot(Saa, n) / Ea
             ax = 0 if tag == "u" else 1
+            if combs is not None:
+                sp, kn = combs[ax]
+                masked[tag] = 0
+            else:
+                Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
+                n, dn = _comb_frame(D, tag, g, width, shared, derivative=not checks_only)
+                Ea = _dot(Sa, Sa)
+                sp = np.sqrt(Ea)
+                # U and V can have arbitrary, independent parameter units.
+                # Pooling speeds can hide the entire comb across a narrow strip.
+                med = np.median(sp[inside])
+                ok = inside & (sp > 0) & (sp >= SINGULAR * med) & (_dot(n, n) > 0)
+                masked[tag] = int(np.count_nonzero(inside & ~ok))
+                if not ok.any():
+                    continue
+                Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
+                kn = _dot(Saa, n) / Ea
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
             SP = np.moveaxis(sp.reshape(g, g), ax, -1)

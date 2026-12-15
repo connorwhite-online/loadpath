@@ -439,6 +439,61 @@ def test_shared_comb_normals_match_each_direction_on_a_rational_patch():
         np.testing.assert_array_equal(derivative, dn)
 
 
+def test_regular_comb_grid_matches_both_directions_on_a_skew_patch():
+    from OCP.Precision import Precision
+
+    panel = _graph(lambda x, y: .03*x*x*y - .02*y**3, -1, 2, -2, 1)
+    panel.geom.SetWeight(2, 3, .75)
+    t = np.linspace(0, 1, 17)
+    D = C._face_eval(panel.face()).grid_derivs(t, t, order=2)
+    # Skew the patch and put the parameter axes in very different units.
+    skew = np.array([[1., .2, -.1], [.5, 1., .35], [.1, -.2, 1.]])
+    du, dv = 1.e-4, 1.e3
+    u, v, uu, vv = [D[a, b] @ skew / (du**a * dv**b) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))]
+    combs = C._regular_comb_grid(u, v, uu, vv, du**2, dv**2, Precision.Confusion_s()**2, C.SINGULAR)
+    assert combs is not None
+    normal, _ = C._comb_normal(np.cross(u, v))
+    for (speed, curvature), a, aa in zip(combs, (u, v), (uu, vv)):
+        square = C._dot(a, a)
+        np.testing.assert_array_equal(speed, np.sqrt(square))
+        np.testing.assert_array_equal(curvature, C._dot(aa, normal) / square)
+
+
+def test_regular_comb_grid_defers_uncertain_speeds_and_poles():
+    from OCP.Precision import Precision
+
+    u = np.tile([1., 0., 0.], (9, 1))
+    v = np.tile([0., 1., 0.], (9, 1))
+    zero = np.zeros_like(u)
+    confusion = Precision.Confusion_s()
+
+    def screen(du=1., dv=1.):
+        return C._regular_comb_grid(u, v, zero, zero, du**2, dv**2, confusion**2, C.SINGULAR)
+
+    assert screen() is not None
+    assert screen(du=confusion) is None and screen(dv=confusion) is None
+    for tangent, col in ((u, 0), (v, 1)):
+        tangent[0, col] = C.SINGULAR
+        assert screen() is not None
+        tangent[0, col] = np.nextafter(C.SINGULAR, 0.)
+        assert screen() is None
+        # The median still passes. The cheaper sufficient test cannot
+        # decide and must leave the mask to the directional calculation.
+        tangent[0, col] = 2 / C.SINGULAR
+        assert screen() is None
+        tangent[0, col] = 0.
+        assert screen() is None
+        tangent[0, col] = 1.
+    v[4] = u[4]
+    assert screen() is None
+    # The parameter span can overflow the pole check even when the
+    # speed squared is finite. Keep NumPy's diagnostic on that path.
+    v[4] = v[0]
+    u[:, 0] = 1.e153
+    with np.errstate(over="ignore"):
+        assert screen(du=100.) is None
+
+
 def test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole():
     """Tensor product of two exact rational arcs. The meridians keep
     curvature 1/R and zero curvature derivative right up to the pole."""
@@ -1135,6 +1190,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
+         test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
+         test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
