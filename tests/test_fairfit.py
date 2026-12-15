@@ -619,6 +619,72 @@ def test_zebra_peak_report_locates_the_step_probe():
         angle = np.deg2rad(r["angleDeg"])
         np.testing.assert_allclose(r["acrossStrips"], [np.cos(angle), np.sin(angle)] @ axes, atol=1e-12)
         np.testing.assert_allclose(r["viewNormal"], np.cross(*axes), atol=1e-12)
+    assert "trimLoops" not in report and "trimZebraPeaks" not in report
+
+
+def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure
+
+    points, faces = _cosine_panel()
+    x, y, _ = points.T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    # Remove one cell near the crest. Both trim peaks occur at a
+    # hole corner while the outer peaks lie between mesh vertices.
+    hole = np.unique(faces[[54, 55]])
+    panel = trimesh.Trimesh(points, np.delete(faces, [54, 55], axis=0), process=False)
+    surface = S.fit_scattered_panel(points, .001, (9, 9))
+    spacing = .16
+    with TemporaryDirectory() as folder:
+        path = Path(folder)/"panel.step"
+        report = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing)
+        # Split within edges, including the short hole loop.
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 37*len(ff._DERIVS)*points.itemsize):
+            blocked = _measure(panel, surface, path, zebra_rtol=1e-6, trim_spacing=spacing)
+
+    boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
+    assert len(report["trimLoops"]) == 2
+    for number, loop in enumerate(report["trimLoops"]):
+        edges = boundary[np.isin(boundary, hole).all(axis=1) == bool(number)]
+        assert loop["edges"] == len(edges)
+        # Independently sample undirected edges and include each corner once.
+        q = surface.sample_uv
+        probes = [q[np.unique(edges)]]
+        for i, j in edges:
+            count = int(np.ceil(np.linalg.norm(points[i] - points[j])/spacing))
+            probes.append(np.linspace(q[i], q[j], count+1)[1:-1])
+        probes = np.vstack(probes)
+        assert loop["probes"] == len(probes)
+        expected = _zebra_scores(points, panel.faces, surface, probes)
+        for key, units in (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM")):
+            r = loop["zebraPeaks"][units]
+            other = blocked["trimLoops"][number]["zebraPeaks"][units]
+            assert r["loop"] == number and report["trimZebraPeaks"][units]["loop"] == 1
+            i, j = r["edge"]
+            assert ((edges == sorted((i, j))).all(axis=1)).any()
+            t = r["fraction"]
+            assert (t == 0) if number else (0 < t < 1)
+            uv = (1-t)*q[i] + t*q[j]
+            np.testing.assert_allclose(r["uv"], uv)
+            np.testing.assert_allclose(r["pointMm"], surface(*uv, grid=False)[0], atol=1e-10)
+            witness = _zebra_scores(points, panel.faces, surface, uv[None, :])
+            np.testing.assert_allclose(r["lower"], 1000*witness[key]["lower"], rtol=1e-6)
+            for rate in (r, other):
+                assert rate["fourLightMax"] <= rate["upper"] <= rate["lower"]*(1+1e-6)
+                np.testing.assert_allclose(rate["lower"], 1000*expected[key]["lower"], rtol=1e-6)
+            np.testing.assert_allclose(other["fourLightMax"], r["fourLightMax"], rtol=1e-10)
+
+
+def test_trim_zebra_spacing_requires_a_light_search_and_positive_distance():
+    from loadpath.benchmarks.highlightfit import benchmark
+
+    for spacing, rtol in ((1., None), (0., 1e-6), (-1., 1e-6), (np.inf, 1e-6), (np.nan, 1e-6)):
+        with np.testing.assert_raises_regex(ValueError, "trim spacing"):
+            benchmark(None, None, zebra_rtol=rtol, trim_spacing=spacing)
 
 
 def test_trimmed_highlight_cell_assembly_matches_dense_spline():
@@ -1931,6 +1997,8 @@ if __name__ == "__main__":
               test_zebra_peaks_in_tilted_frames,
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_peak_report_locates_the_step_probe,
+              test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
+              test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,

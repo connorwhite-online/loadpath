@@ -25,11 +25,19 @@ correction after bisecting each knot span. Report the resulting pole
 counts and whether the larger net was accepted on each face.
 With --zebra-rtol, also search all light angles for the largest local
 direction and log-spacing rates at the same three probes per triangle.
+With --trim-spacing in mm and --zebra-rtol, inspect the outer trim and
+each hole separately on the reopened STEP. Split each source edge into
+equal intervals no longer than the requested spacing, including each
+vertex once. This uses the same probes across control net resolutions.
+Loop zero is the outer boundary. Edge indices refer to the two source
+vertices in traversal order and fraction runs from the first to the second.
 The angular bounds do not cover the space between probes. Witness angles
 are measured from the first principal axis toward the second modulo 180°.
 acrossStrips and viewNormal are unit vectors in model coordinates. Triangle and probe
 indices are zero-based. The summary locates the largest attained rate,
 with the upper bound and four-light maximum taken across all faces.
+Trim witnesses are checked against a panel with a hole and denser
+edge sweeps on the six Carrera faces.
 """
 import argparse
 import json
@@ -44,8 +52,83 @@ from .. import classa, fairfit, highlightfit, paneltrim, step, surfacing as S, t
 _ZEBRA_RATES = (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM"))
 
 
-def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol=None):
-    face = S.trim_panel(surface, panel.faces)
+def _stripes(evaluate, uv, axes, span, rtol, locate):
+    """Read physical height derivatives and locate each peak in model space."""
+    D = evaluate.derivs(uv)
+    normal = np.cross(*axes)
+    sx, sy = span
+    jets = np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
+    angles = (np.arange(4) + .5) * np.pi/4
+    rates = highlightfit.zebra_field(jets, np.hypot(sx, sy), angles)
+    result = {}
+    if rtol is not None:
+        peaks = highlightfit.zebra_peaks(jets, np.hypot(sx, sy), rtol)
+        for k, (name, units) in enumerate(_ZEBRA_RATES):
+            r = peaks[name]
+            i = r["index"]
+            result[units] = dict(
+                lower=1000*r["lower"], upper=1000*r["upper"],
+                fourLightMax=float(1000*np.linalg.norm(rates[:, :, k], axis=-1).max()),
+                angleDeg=float(np.rad2deg(r["angle"])), **locate(i),
+                acrossStrips=(np.cos(r["angle"])*axes[0] + np.sin(r["angle"])*axes[1]).tolist(),
+                viewNormal=normal.tolist(), uv=uv[i].tolist(), pointMm=D[0, 0][i].tolist())
+    return rates, result
+
+
+def _combine_peaks(groups, faces=None):
+    """The witness, angular upper bound and four-light maximum can differ."""
+    result = {}
+    for _, units in _ZEBRA_RATES:
+        peaks = [group[units] for group in groups]
+        i = max(range(len(peaks)), key=lambda j: peaks[j]["lower"])
+        result[units] = dict(peaks[i], upper=max(p["upper"] for p in peaks),
+                             fourLightMax=max(p["fourLightMax"] for p in peaks))
+        if faces is not None:
+            result[units]["face"] = faces[i]
+    return result
+
+
+def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol):
+    """Sample straight UV trims by 3D source edge length, including corners.
+
+    The trim builder returns the original projected vertices in loop
+    order. Use their exact indices to locate each witness on the mesh.
+    """
+    ids = {tuple(uv[i]): i for i in np.unique(panel.faces)}
+    # Bound the jet array even for very fine spatial spacing.
+    block = max(1, S._BASIS_CACHE_MAX_ENTRY // (len(fairfit._DERIVS)*uv.itemsize))
+    result = []
+    for number, loop in enumerate(loops):
+        a = np.array([ids[tuple(q)] for q in loop])
+        b = np.roll(a, -1)
+        lengths = np.linalg.norm(panel.vertices[b] - panel.vertices[a], axis=1)
+        with np.errstate(over="ignore"):
+            counts = np.ceil(lengths / spacing)
+            if not counts.sum() < np.iinfo(np.intp).max:
+                raise ValueError("too many trim probes for this spacing")
+        offsets = np.r_[0, np.cumsum(counts, dtype=np.intp)]
+        total = int(offsets[-1])
+        peaks = []
+        for start in range(0, total, block):
+            # Each segment owns its first vertex. The following segment
+            # contributes its last, including the wrap back to vertex zero.
+            station = np.arange(start, min(start + block, total))
+            edge = np.searchsorted(offsets[1:], station, side="right")
+            t = (station - offsets[edge]) / counts[edge]
+            i, j = a[edge], b[edge]
+            q = uv[i] + t[:, None]*(uv[j] - uv[i])
+
+            def locate(k):
+                return dict(loop=number, edge=[int(i[k]), int(j[k])], fraction=float(t[k]))
+
+            _, group = _stripes(evaluate, q, axes, span, rtol, locate)
+            peaks.append(group)
+        result.append(dict(edges=len(loop), probes=total, zebraPeaks=_combine_peaks(peaks)))
+    return result
+
+
+def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol=None, trim_spacing=None):
+    face, loops = S._trim_panel_with_loops(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
         raise ValueError(f"invalid STEP on readback: {path}")
@@ -55,14 +138,11 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     # The 3-point degree-two triangle rule, disjoint from training centroids.
     test = ((uv.sum(1, keepdims=True) + 3*uv)/6).reshape(-1, 2)
     evaluate = classa._face_eval(face)
-    D = evaluate.derivs(test)
     P = panel.vertices
     axes = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][:2]
-    normal = np.cross(*axes)
-    sx, sy = np.ptp(P @ axes.T, axis=0)
-    jets = np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
-    angles = (np.arange(4) + .5) * np.pi/4
-    rates = highlightfit.zebra_field(jets, np.hypot(sx, sy), angles)
+    span = np.ptp(P @ axes.T, axis=0)
+    rates, peaks = _stripes(evaluate, test, axes, span, zebra_rtol,
+                            lambda i: dict(triangle=i//3, probe=i%3))
     squared = (rates**2).sum(axis=-1).mean(axis=1).reshape(len(uv), 3, 2).mean(axis=1)
     direction, spacing = np.sqrt(np.average(squared, axis=0, weights=panel.area_faces))
     centres = evaluate.derivs(uv.mean(1), order=0)[0, 0]
@@ -90,18 +170,11 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
         from ..panelerror import triangle_peak
         result["trianglePeak"] = triangle_peak(face, P, panel.faces, surface.sample_uv, triangle_precision)
     if zebra_rtol is not None:
-        peaks = highlightfit.zebra_peaks(jets, np.hypot(sx, sy), zebra_rtol)
-        result["zebraPeaks"] = {}
-        for k, (name, units) in enumerate(_ZEBRA_RATES):
-            r = peaks[name]
-            i = r["index"]
-            result["zebraPeaks"][units] = dict(
-                lower=1000*r["lower"], upper=1000*r["upper"],
-                fourLightMax=float(1000*np.linalg.norm(rates[:, :, k], axis=-1).max()),
-                angleDeg=float(np.rad2deg(r["angle"])), triangle=i//3, probe=i%3,
-                acrossStrips=(np.cos(r["angle"])*axes[0] + np.sin(r["angle"])*axes[1]).tolist(),
-                viewNormal=normal.tolist(),
-                uv=test[i].tolist(), pointMm=D[0, 0][i].tolist())
+        result["zebraPeaks"] = peaks
+        if trim_spacing is not None:
+            trims = _trim_stripes(evaluate, loops, panel, surface.sample_uv, axes, span, trim_spacing, zebra_rtol)
+            result["trimLoops"] = trims
+            result["trimZebraPeaks"] = _combine_peaks([loop["zebraPeaks"] for loop in trims])
     return result
 
 
@@ -122,12 +195,16 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
-              triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False):
+              triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
+              trim_spacing=None):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
+    if trim_spacing is not None:
+        if zebra_rtol is None or not np.isfinite(trim_spacing) or trim_spacing <= 0:
+            raise ValueError("trim spacing needs a positive finite distance in mm and zebra_rtol")
     if triangle_precision is not None:
         if not np.isfinite(triangle_precision) or triangle_precision <= 0:
             raise ValueError("expected positive finite triangle precision in mm")
@@ -177,7 +254,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
             fit = _fit(panel, method, band, triangle_precision, light_rounds)
-            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim, triangle_precision, zebra_rtol)
+            row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim,
+                                   triangle_precision, zebra_rtol, trim_spacing)
             if "lightTrail" in fit.fit:
                 row[method]["lightTrail"] = fit.fit["lightTrail"]
             if "zebraAccepted" in fit.fit:
@@ -202,13 +280,10 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         if triangle_precision is not None:
             summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
         if zebra_rtol is not None:
-            summary[method]["zebraPeaks"] = {}
-            for _, units in _ZEBRA_RATES:
-                peaks = [v["zebraPeaks"][units] for v in values]
-                i = max(range(len(peaks)), key=lambda j: peaks[j]["lower"])
-                summary[method]["zebraPeaks"][units] = dict(
-                    peaks[i], face=rows[i]["face"], upper=max(p["upper"] for p in peaks),
-                    fourLightMax=max(p["fourLightMax"] for p in peaks))
+            faces = [row["face"] for row in rows]
+            summary[method]["zebraPeaks"] = _combine_peaks([v["zebraPeaks"] for v in values], faces)
+            if trim_spacing is not None:
+                summary[method]["trimZebraPeaks"] = _combine_peaks([v["trimZebraPeaks"] for v in values], faces)
     report = dict(bandMm=band, testAnglesDeg=[22.5, 67.5, 112.5, 157.5], faces=rows, summary=summary)
     if triangle_precision is not None:
         report["trianglePrecisionMm"] = triangle_precision
@@ -216,6 +291,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["lightRounds"] = int(light_rounds)
     if zebra_rtol is not None:
         report["zebraRtol"] = float(zebra_rtol)
+    if trim_spacing is not None:
+        report["trimSpacingMm"] = float(trim_spacing)
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
 
@@ -235,6 +312,8 @@ if __name__ == "__main__":
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
     parser.add_argument("--zebra-rtol", type=float,
                         help="bound local peaks across all light angles at fixed STEP probes to this relative tolerance")
+    parser.add_argument("--trim-spacing", type=float,
+                        help="maximum distance in mm between source trim probes (requires --zebra-rtol)")
     parser.add_argument("--zebra-refine", action="store_true",
                         help="try a guarded all-angle peak correction after --light-rounds")
     parser.add_argument("--span-refine", action="store_true",
@@ -245,5 +324,5 @@ if __name__ == "__main__":
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
                        cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision,
                        light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine,
-                       span_refine=args.span_refine)
+                       span_refine=args.span_refine, trim_spacing=args.trim_spacing)
     print(json.dumps(report["summary"], indent=2))
