@@ -576,41 +576,54 @@ def test_local_step_reduces_each_transition_and_free_join_peak():
                                       new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
 
 
-def test_polish_recovers_peaks_after_shortening_the_chart_step():
+def _check_polish_retry(width, height, u, v, *, chart_limited):
     from unittest.mock import patch
 
     crown = _crown()
-    source = crown.with_poles(crown.poles * [80., 30., 1.])
+    source = crown.with_poles(crown.poles * [width/2, height/4, 1.])
     flat = snapblend.plane_target(source, (0, 0, 5), (0, 0, 1)).geom.Copy()
     flat.IncreaseDegree(15, 15)
     target = S.Surface.from_geom(flat)
-    u, v = (.25, .65), (.2, .75)
     kw = dict(u=u, v=v, continuity=3, tolerance=.5)
     propose = snapblend._balanced_proposal
-    with patch.object(snapblend, "_balanced_proposal", wraps=propose) as calls:
+    with (patch.object(snapblend, "_balanced_proposal", wraps=propose) as calls,
+          patch.object(snapblend, "_check_band", wraps=snapblend._check_band) as checks):
         result, parts, bound = snapblend.reblend(source, target, **kw, fair="polish")
     # Balanced, Local, then two searches sharing the same Polish factor.
     assert calls.call_count == 4
     local, _, _, (_, factor, _), _ = calls.call_args_list[-2].args
     accepted, _, _, (_, reused, _), _, missed = calls.call_args_list[-1].args
     assert reused is factor and missed.any()
+    # Distinguish a peak that limits the line search from a later guard
+    # shortening the selected step.
+    start, trial = checks.call_args_list[-2].args[:2]
+    assert start is local
+    assert (accepted is trial) == chart_limited
     assert accepted is not local and bound <= kw["tolerance"]
     assert np.linalg.norm(result.poles - local.poles, axis=2).max() <= kw["tolerance"]
     np.testing.assert_allclose(parts[1][1].poles[..., 2], 5., atol=1.e-10, rtol=0)
 
-    # Independent third derivatives on the shallow 160 x 120 graph.
+    # Independent third derivatives on the shallow graph.
     t = np.linspace(0., 1., 161)
 
     def peaks(s):
         def rate(x, y):
             return sum(c*s.derivative(x, y, i, j)[..., 2]**2
-                       for i, j, c in S._energy_terms("jerk", 160., 120.)).max()
+                       for i, j, c in S._energy_terms("jerk", width, height)).max()
         return np.array([rate(t, t), rate(u, t), rate(t, v)])
 
     assert np.all(peaks(result) < peaks(accepted))
     origin = accepted.poles.mean(axis=(0, 1))
     assert np.all(snapblend._region_peaks(result, u, v, origin)
                   < snapblend._region_peaks(accepted, u, v, origin))
+
+
+def test_polish_recovers_peaks_after_shortening_the_chart_step():
+    _check_polish_retry(160., 120., (.25, .65), (.2, .75), chart_limited=False)
+
+
+def test_polish_relinearises_a_peak_limiting_the_chart_search():
+    _check_polish_retry(50., 60., (.375, .625), (.375, .625), chart_limited=True)
 
 
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
@@ -670,5 +683,6 @@ if __name__ == "__main__":
     test_local_shortens_a_step_to_preserve_the_movement_bound()
     test_local_step_reduces_each_transition_and_free_join_peak()
     test_polish_recovers_peaks_after_shortening_the_chart_step()
+    test_polish_relinearises_a_peak_limiting_the_chart_search()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

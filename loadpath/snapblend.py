@@ -5,7 +5,8 @@ needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
 a rational frustum, a saddle, the generated remote and Carrera interiors.
 The wider C3 correction and its second search after a shortened step
-were checked on high-degree blends and reopened Carrera STEP faces.
+were checked on high-degree blends and reopened Carrera STEP faces,
+including a door where the limiting curvature peak moved during the search.
 Peak grids and sparse mode projections were compared with fresh grids
 and dense projections on rational and polynomial charts.
 The triangular rank check was compared with SVD on these solves and
@@ -694,19 +695,29 @@ def _balanced_band(surface, u, v, *, regional=False, within_limit=None, polish_l
     end, delta, limits, guard = proposal
     best = _peak_blend(surface, end, u, v)
     fit = _check_band(surface, best, u, v, guard, regional, within_limit)
-    if model is None or fit is surface or fit is best:
+    if model is None or fit is surface or fit is end:
         return fit
 
-    # The seam, regional or movement guard shortened the chart optimum.
-    # Keep peaks over the regional limits at the full proposal when
-    # linearising again. The basis, cuts and sample indices are unchanged.
+    # A full step can overshoot a regional limit. The basis, cuts and
+    # sample indices stay fixed along the line, but the maxima can move.
     U, V = guard[:2]
     poles = end.poles - surface.poles.mean(axis=(0, 1))
     q = _rates(_peak_jets(surface, U, V, poles)).reshape(limits.shape)
     if not np.isfinite(q).all():
         return fit
-    edges, maxima = _grid_peaks(q)
-    missed = (edges | maxima) & (q > limits)
+    if fit is best:
+        # The chart search itself stopped short. Only retry if a peak
+        # limiting the accepted step would overshoot at the full step.
+        # It need not be a local maximum at either endpoint.
+        poles = fit.poles - fit.poles.mean(axis=(0, 1))
+        current = _rates(_peak_jets(fit, U, V, poles)).reshape(limits.shape)
+        if not np.isfinite(current).all():
+            return fit
+        missed = (current == current.max()) & (q > limits)
+    else:
+        # A seam, regional or movement guard shortened the chart optimum.
+        edges, maxima = _grid_peaks(q)
+        missed = (edges | maxima) & (q > limits)
     if not missed.any():
         return fit
 
@@ -943,9 +954,10 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     Local unless the wider step passes the same movement, chart, join
     and per-region checks. Penalise RMS pole displacement and limit each
     pole's change from Local to the movement tolerance as well.
-    If these checks shorten the chart optimum, try one further step
-    from the accepted fit, accounting for peaks exposed by the first
-    proposal. Both steps share the original energy and movement limits.
+    Try one further step if the checks shorten the chart optimum or
+    if a peak limiting that optimum would exceed its regional limit at
+    the full proposal. Linearise again from the accepted fit. Both steps
+    share the original energy and movement limits.
     The extra solve and searches cost time even on rejection.
     Polishing never raises the Local degree.
     If both starting fits exceed the budget, Balanced and Local can
