@@ -44,6 +44,8 @@ Common light coordinates for comparing peak envelopes are checked on
 analytic switches of the winning site and on reopened Carrera trims.
 The optional continuous trim guard is checked on peak switches in
 one-third-degree gaps and on denser edge probes of those six STEP faces.
+Blocked stripe controls are checked against whole-array coefficients
+and peak witnesses in both frames on the reopened Carrera trims.
 """
 import numpy as np
 from numba import config, njit
@@ -140,6 +142,14 @@ def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
 
 
+def _zebra_blocks(net, count):
+    """Slices covering count probe rows within the matrix cache budget."""
+    row_bytes = net.shape[1]*net.shape[2]*net.itemsize
+    block = max(1, S._BASIS_CACHE_MAX_ENTRY // row_bytes)
+    for start in range(0, count, block):
+        yield slice(start, start+block)
+
+
 def _zebra_controls(jets, size, *, common_frame=False):
     """Homogeneous Bezier controls on one quadrant for both stripe rates.
 
@@ -150,6 +160,20 @@ def _zebra_controls(jets, size, *, common_frame=False):
     norms in each site's slope frame for maxima. For peak differences
     keep the vectors in one common frame until after subdivision.
     """
+    # The polynomial products need several times the size of the final
+    # net. Build independent rows in blocks, then search the complete
+    # net so a block boundary cannot change a tied winner or a bound.
+    if common_frame:
+        net = np.empty((7, len(jets), 6)).swapaxes(0, 1)
+    else:
+        net = np.empty((len(jets), 13, 3))
+    for rows in _zebra_blocks(net, len(jets)):
+        _write_zebra_controls(jets[rows], size, common_frame, net[rows])
+    return net
+
+
+def _write_zebra_controls(jets, size, common_frame, net):
+    """Write one block of homogeneous stripe controls in probe order."""
     from math import comb
 
     # Rows store coefficients in increasing powers of v, one column
@@ -158,6 +182,13 @@ def _zebra_controls(jets, size, *, common_frame=False):
         result = np.zeros((len(a)+len(b)-1, len(jets)))
         for i, row in enumerate(a):
             result[i:i+len(b)] += row*b
+        return result
+
+    def mul_s(a):
+        # Multiplication by u²+v² only shifts and adds coefficients.
+        result = np.zeros((len(a)+2, len(jets)))
+        result[:-2] += a
+        result[2:] += a
         return result
 
     p, q, xx, xy, yy, xxx, xxy, xyy, yyy = jets.T
@@ -186,7 +217,7 @@ def _zebra_controls(jets, size, *, common_frame=False):
     nx, ny = b*ax-a*bx, b*ay-a*by
     D = mul(a, a) + S*b**2
     norm2 = mul(nx, nx) + mul(ny, ny)
-    W = mul(S, norm2) + (classa.STRIPE_PITCH/size)**2*mul(D, D)
+    W = mul_s(norm2) + (classa.STRIPE_PITCH/size)**2*mul(D, D)
 
     def second(x, y, product):
         return 2*(a*(p*x+q*y+product) - b*project(x, y))
@@ -202,24 +233,22 @@ def _zebra_controls(jets, size, *, common_frame=False):
         det = mul(nx, dy) - mul(ny, dx)
         dot = mul(nx, dx) + mul(ny, dy)
         dD = 2*(mul(a, da) + S*(b*db))
-        return mul(S, mul(D, det)), mul(S, mul(norm2, dD) - mul(D, dot))
+        return mul_s(mul(D, det)), mul_s(mul(norm2, dD) - mul(D, dot))
 
     dx, sx = rates(nxx, mixed-skew, ax, bx)
     dy, sy = rates(mixed+skew, nyy, ay, by)
     den = mul(D, W)
     if common_frame:
-        vectors = np.stack((dx.T, dy.T, sx.T, sy.T, den.T, abs(den.T)), axis=2)
-        vectors /= np.array([comb(6, i) for i in range(7)])[None, :, None]
-        return vectors
+        np.stack((dx.T, dy.T, sx.T, sy.T, den.T, abs(den.T)), axis=2, out=net)
+        net /= np.array([comb(6, i) for i in range(7)])[None, :, None]
+        return
     # Bound the squared norms directly. A constant rate can have a
     # rotating vector, whose component hull would need many splits.
     # Keep each probe's controls together for the hull scan and splits.
-    net = np.empty((len(jets), 13, 3))
     net[:, :, 0] = (mul(dx, dx) + mul(dy, dy)).T
     net[:, :, 1] = (mul(sx, sx) + mul(sy, sy)).T
     net[:, :, 2] = mul(den, den).T
     net /= np.array([comb(12, i) for i in range(13)])[None, :, None]
-    return net
 
 
 @njit(cache=True)
@@ -271,6 +300,23 @@ def _zebra_arcs(net, both, best, upper, factor):
     return ends, np.flatnonzero(keep)
 
 
+def _zebra_children(net, rows, halves, both):
+    """Bound the parent copies while preserving the complete child order."""
+    children = np.empty((len(rows), 26, 3))
+    for block in _zebra_blocks(net, len(rows)):
+        selected = rows[block]
+        if both:
+            # At the root the second quadrant reuses the first net.
+            # Within each sorted block the reflected rows still come last.
+            parents = net[selected % len(net)]
+            parents[selected.searchsorted(len(net)):, 1::2] *= -1.
+        else:
+            parents = net[selected]
+        np.matmul(halves, parents, out=children[block])
+        del parents
+    return children.reshape(-1, 13, 3)
+
+
 def zebra_peaks(jets, size, rtol):
     """Bound the maximum of each zebra_field rate over all light angles.
 
@@ -320,14 +366,7 @@ def zebra_peaks(jets, size, rtol):
         # Limit breadth for large sets of equally competitive probes.
         for i in range(0, len(active), len(jets)):
             rows = active[i:i+len(jets)]
-            if depth == 0:
-                # Active rows are sorted, with reflected arcs last.
-                parents = net[ids[rows]]
-                parents[rows.searchsorted(len(jets)):, 1::2] *= -1.
-            else:
-                parents = net[rows]
-            children = (halves @ parents).reshape(-1, 13, 3)
-            del parents
+            children = _zebra_children(net, rows, halves, depth == 0)
             offsets = np.repeat(start[rows], 2)
             offsets[1::2] += 2.**(-depth-1)
             pending.append((children, np.repeat(ids[rows], 2), np.repeat(sign[rows], 2), offsets, depth+1))
