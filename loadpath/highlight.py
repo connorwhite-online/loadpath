@@ -11,9 +11,12 @@ Reusing active constraints is checked against fresh projections and the
 triangle bounds of six reopened Carrera windows.
 The optional rim loss is checked against line integrals on a tilted
 graph and independent reflection scans of the reopened windows.
+Fixed-slope derivatives are checked against nine complex steps on flat,
+steep and obliquely lit graphs, including singular strip directions.
 """
 import numpy as np
 from . import fairfit, surfacing as S
+from .stripefield import Field
 
 
 def field(jet, pitch=np.sin(np.deg2rad(5.))):
@@ -153,14 +156,18 @@ class _TensorBasis:
 
 def _partials(residual, jet):
     # Each perturbation and the graph formulas read one column at a time.
+    # Custom fields may change the residual, so differentiate those in full.
+    graph = isinstance(residual, _GraphLoss) and (residual.field is None or type(residual.field) is Field)
     perturbed = jet.astype(complex, order="F")
-    for i in range(jet.shape[1]):
+    for i in range(2 if graph else jet.shape[1]):
         perturbed[:, i] += 1e-30j
         values = residual(perturbed).imag
         if i == 0:
             partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
         np.multiply(values, 1e30, out=partials[:, :, i])
         perturbed[:, i] -= 1e-30j
+    if graph:
+        residual.fixed_slope_partials(jet, partials[:, :, 2:])
     return partials
 
 
@@ -221,9 +228,7 @@ def _rim_rule(poles, order):
     return rows, tangent, np.sqrt(np.tile(q, 2*(nu+nv)) * (2/(degree+1)))
 
 
-def _weighted_sixth(jet, highlights, weights, rim):
-    values = _sextic(jet, highlights)
-    result = values * weights
+def _sixth_weights(jet, weights, rim):
     if rim is not None:
         # Replace sqrt(surface area) by sqrt(arc length) on edge rows.
         # Keep the slope dependence in the complex-step derivative.
@@ -231,8 +236,49 @@ def _weighted_sixth(jet, highlights, weights, rim):
         slope = jet[rows, :2]
         area = np.sqrt(1 + np.sum(slope*slope, axis=1))
         speed = np.sqrt(1 + jet[rows, tangent]**2)
-        result[rows] = values[rows] * (w * np.sqrt(speed/area))[:, None]
-    return result
+        weights = weights.astype(np.result_type(jet, weights))
+        weights[rows, 0] = w * np.sqrt(speed/area)
+    return weights
+
+
+def _weighted_sixth(jet, highlights, weights, rim):
+    return _sextic(jet, highlights) * _sixth_weights(jet, weights, rim)
+
+
+class _GraphLoss:
+    """Area or rim weighted curvature and reflection variation."""
+
+    def __init__(self, field, weights, power=2, rim=None):
+        self.field, self.weights = field, weights
+        self.power, self.rim = power, rim
+
+    def __call__(self, jet):
+        if self.power == 6:
+            return _weighted_sixth(jet, self.field, self.weights, self.rim)
+        if self.power == 4:
+            return _quartic(jet, self.field) * self.weights
+        return fairfit.graph_variation(jet, highlights=self.field) * self.weights
+
+    def fixed_slope_partials(self, jet, out):
+        # At fixed slopes the frame, surface area and arc length are
+        # constant. Both slope columns still use the complete loss above.
+        fairfit._graph_partials(jet, self.field, out)
+        weights = self.weights
+        if self.power > 2:
+            # For s = (r.r)/area the residual is r sqrt(s) or r s.
+            # At r=0 the derivative of either product is zero.
+            r, square = _variation(jet, self.field)
+            area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+            dot = np.einsum("ij,ijk->ik", r, out) / area
+            if self.power == 4:
+                scale = np.sqrt(square)
+                change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
+            else:
+                scale, change = square, 2*dot
+                weights = _sixth_weights(jet, weights, self.rim)
+            out *= scale[:, :, None]
+            out += r[:, :, None] * change[:, None, :]
+        out *= weights[:, :, None]
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
@@ -302,7 +348,6 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         if peak_triangles is None or peak_samples is None:
             raise ValueError("expected peak_triangles indexing peak_samples")
         panelerror._check_precision(triangle_precision, band)
-    from .stripefield import Field
     if energy == "angular":
         if highlights is None:
             highlights = Field()
@@ -367,15 +412,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         return _residual(jet, diagonal, crossed=energy == "highlight4")
 
     jet = basis @ c
-    if energy not in ("fairfit", "angular"):
+    if energy in ("fairfit", "angular"):
+        residual = _GraphLoss(highlights, quadrature)
+    else:
         stripe = np.linalg.norm(stripe_loss(jet) * quadrature)
         weight = np.linalg.norm(fairfit.graph_variation(jet) * quadrature) / stripe if stripe else 0.
 
-    def residual(jet):
-        variation = fairfit.graph_variation(jet, highlights=highlights)
-        if energy not in ("fairfit", "angular"):
-            variation = np.column_stack((variation, weight * stripe_loss(jet)))
-        return variation * quadrature
+        def residual(jet):
+            return np.column_stack((fairfit.graph_variation(jet), weight * stripe_loss(jet))) * quadrature
 
     multiplier = None
     r = residual(jet).ravel()
@@ -497,8 +541,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 nodes, weights = _quadrature(poles, 6)
                 basis = _TensorBasis(poles, lengths, nodes, inv)
 
-                def loss(jet):
-                    return _quartic(jet, highlights) * weights
+                loss = _GraphLoss(highlights, weights, 4)
 
                 def regular(candidate):
                     # Spreading a local peak out can add a curvature turn
@@ -525,8 +568,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     if refine_loss == "rim" and edge_peak == start_peak:
                         rim = _rim_rule(poles, 9)
 
-                    def sixth(jet):
-                        return _weighted_sixth(jet, highlights, weights, rim)
+                    sixth = _GraphLoss(highlights, weights, 6, rim)
 
                     def improved(h):
                         peak, integral, _ = measures(h)

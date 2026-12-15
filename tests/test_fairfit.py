@@ -1414,6 +1414,37 @@ def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     np.testing.assert_allclose(jac, np.column_stack(columns), rtol=1e-11, atol=1e-12)
 
 
+def test_graph_loss_partials_match_nine_independent_complex_steps():
+    from loadpath import highlight, stripefield
+
+    poles, order = (6, 7), 3
+    _, weights = highlight._quadrature(poles, order, boundary=True)
+    rim = highlight._rim_rule(poles, order)
+    jet = np.random.default_rng(723).normal(size=(len(weights), 9))
+    # Keep these special cases off the zero-weight boundary.
+    flat, tilted, stationary, steep, singular = np.flatnonzero(weights[:, 0])[:5]
+    jet[flat] = 0.
+    jet[tilted, 2:] = 0.
+    jet[stationary, :2] = 0.
+    jet[steep, :2] = [-12., 8.]
+    jet[singular, :2] = [1., 0.]  # A 0° strip parallel to the reflection.
+
+    class CustomField(stripefield.Field):
+        def residual(self, t, frame):
+            return t[:, :2]**2  # Different formula and number of components.
+
+    fields = [None, stripefield.Field(angles=[0., 90.]), stripefield.Field(0.),
+              stripefield.Field(.7, [13., 49., 155.], [1., -2., 3.], [2., 1., 1.]), CustomField()]
+    for field in fields:
+        for power, edges in [(2, None), (4, None), (6, None), (6, rim)]:
+            loss = highlight._GraphLoss(field, weights, power, edges)
+            expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)], axis=2)
+            actual = highlight._partials(loss, jet)
+            np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-12)
+            if power > 2 and not isinstance(field, CustomField):
+                np.testing.assert_array_equal(actual[[flat, tilted]], 0.)
+
+
 def test_reflection_phase_derivatives_match_the_mirror_law():
     from loadpath.highlight import field
     # z=x^3/6+x*y^2/2+y^2/2. Independent ray reflection on z's unit normals.
@@ -2125,6 +2156,7 @@ if __name__ == "__main__":
               test_highlight_rectangular_basis_and_quartic_derivatives,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
+              test_graph_loss_partials_match_nine_independent_complex_steps,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,

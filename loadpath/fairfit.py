@@ -569,6 +569,22 @@ class _Exact:
         return va, vh, w, area, h
 
 
+def _graph_metric(x, y):
+    # Orthonormal tangent directions (a, 0), (b, c) in graph coordinates.
+    E = 1 + x*x
+    G = E + y*y
+    return G, np.sqrt(G), 1 / np.sqrt(E), -x*y / np.sqrt(E*G), np.sqrt(E/G)
+
+
+def _graph_frame(x, y, area, a, b, c):
+    # Lift the tangent directions to the graph. The last coordinate of
+    # f simplifies to a*y/area even when b*x and c*y nearly cancel.
+    n = np.column_stack((-x, -y, np.ones_like(x))) / area[:, None]
+    e = np.column_stack((a, np.zeros_like(a), a*x))
+    f = np.column_stack((b, c, a*y/area))
+    return n, e, f
+
+
 def graph_variation(jet, weights=1., *, highlights=None):
     """variation_residual specialized to (x,y,z(x,y)).
 
@@ -579,8 +595,7 @@ def graph_variation(jet, weights=1., *, highlights=None):
     oblique strip lights and on the six Carrera height scans.
     """
     x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
-    E = 1 + x*x
-    G = E + y*y
+    G, area, a, b, c = _graph_metric(x, y)
     u = (x*xx + y*xy) / G
     v = (x*xy + y*yy) / G
     t0 = xxx - 3*u*xx
@@ -589,31 +604,64 @@ def graph_variation(jet, weights=1., *, highlights=None):
     t3 = yyy - 3*v*yy
     # Same orthonormal frame (a,0), (b,c) as _Exact.tensor. Include
     # the square root of the area weight in the normal factor.
-    a = 1 / np.sqrt(E)
-    b = -x*y / np.sqrt(E*G)
-    c = np.sqrt(E/G)
     p = b*t0 + c*t1
     q = b*t1 + c*t2
     r = b*t2 + c*t3
     m = b*p + c*q
     last = b*m + c*(b*q + c*r)
-    area = np.sqrt(G)
     variation = np.column_stack((a**3*t0, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
     variation = variation * np.sqrt(weights / area)[:, None]
     if highlights is None:
         return variation
 
     # The stripe field needs the unweighted tensor and the same oriented
-    # frame as _Exact.tensor. Lift the two tangent directions above to
-    # the graph. The last coordinate of f simplifies to a*y/area, even
-    # when b*x and c*y nearly cancel on a steep graph.
-    n = np.column_stack((-x, -y, np.ones_like(x))) / area[:, None]
-    e = np.column_stack((a, np.zeros_like(a), a*x))
-    f = np.column_stack((b, c, a*y/area))
+    # frame as _Exact.tensor.
+    n, e, f = _graph_frame(x, y, area, a, b, c)
     B = np.column_stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area[:, None]
     t = np.column_stack((a**3*t0, a*a*p, a*m, last)) / area[:, None]
     stripes = highlights.residual(t, (n, e, f, B))
     return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
+
+
+def _graph_partials(jet, highlights, out):
+    """Differentiate graph_variation at fixed slopes, from xx through yyy.
+
+    Write (sample, residual, derivative) in place. Keep samples on the
+    last axis of the small tensor products to operate on whole columns.
+    """
+    x, y, xx, xy, yy = jet.T[:5]
+    G, area, a, b, c = _graph_metric(x, y)
+    # Change of basis for the four symmetric components of grad B.
+    # At fixed slopes this is also its derivative w.r.t. the third jet.
+    T = np.zeros((4, 4, len(x)))
+    T[0, 0] = a**3
+    T[1, 0], T[1, 1] = a*a*b, a*a*c
+    T[2, 0], T[2, 1], T[2, 2] = a*b*b, 2*a*b*c, a*c*c
+    T[3, 0], T[3, 1], T[3, 2], T[3, 3] = b**3, 3*b*b*c, 3*b*c*c, c**3
+    T /= area
+
+    # Differentiate t0..t3 above w.r.t. xx, xy, yy before changing frame.
+    p, q = x/G, y/G
+    u, v = p*xx + q*xy, p*xy + q*yy
+    d = np.zeros((4, 3, len(x)))
+    d[0, 0], d[0, 1] = -3*(u+p*xx), -3*q*xx
+    d[1, 0], d[1, 1], d[1, 2] = -2*p*xy-v, -2*(u+q*xy)-p*xx, -q*xx
+    d[2, 0], d[2, 1], d[2, 2] = -p*yy, -2*(v+p*xy)-q*yy, -2*q*xy-u
+    d[3, 1], d[3, 2] = -3*p*yy, -3*(v+q*yy)
+    dt = np.concatenate((np.einsum("ijn,jkn->ikn", T, d), T), axis=1)
+    rows = out.transpose(1, 2, 0)
+    rows[:4] = dt * np.sqrt([1., 3., 3., 1.])[:, None, None]
+    if highlights is not None:
+        # B is linear in the three second derivatives.
+        dB = np.zeros((3, 3, len(x)))
+        dB[0, 0] = a*a
+        dB[1, 0], dB[1, 1] = a*b, a*c
+        dB[2, 0], dB[2, 1], dB[2, 2] = b*b, 2*b*c, c*c
+        dB /= area
+        B = np.einsum("ijn,jn->in", dB, jet.T[2:5])
+        frame = _graph_frame(x, y, area, a, b, c)
+        highlights._fixed_frame_partials(frame, B, dB, dt, rows[4:])
+    rows *= np.sqrt(area)
 
 
 def variation_residual(D, energy="variation", weights=1., *, highlights=None):

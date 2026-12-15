@@ -117,13 +117,51 @@ class Field:
 
         return [evaluate(axis) for axis in self.across]
 
-    def residual(self, t, frame):
+    def _weights(self):
         # Weight the Hessian by m². Lights parallel to the reflection
         # have undefined phase and contribute zero. The scale makes two
         # crossed lights agree with |grad B| for a nearly flat mirror.
         scale = np.sqrt(self.strength / (2 * len(self.across)))
-        weights = np.array([scale, np.sqrt(2)*scale, scale])
+        return np.array([scale, np.sqrt(2)*scale, scale])
+
+    def residual(self, t, frame):
+        weights = self._weights()
         return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
+
+    def _fixed_frame_partials(self, frame, B, dB, dt, out):
+        """Differentiate the stripe Hessian through B and its gradient t.
+
+        On the unit sphere of normals, _phase gives g and K scaled by m
+        and m² respectively. Pull back along the normal map (dn = -B).
+        The weighted surface Hessian is B K B - m (t contracted with g).
+        At fixed slopes only B and t change. Never divide by m, even for
+        singular reflections. Checked against direct complex steps.
+        """
+        n, e, f = frame
+
+        def sphere(ray):
+            # Hessian of a linear function on the sphere is -value * I.
+            value = (n @ ray)[:, None]
+            return value, np.column_stack((e @ ray, f @ ray)), -value * [1., 0., 1.]
+
+        view = sphere(self.view)
+        terms = _view_terms(view)
+        weights = self._weights()
+        u, v, w = B
+        for i, axis in enumerate(self.across):
+            g, K, m = _phase(view, sphere(axis), terms)
+            rows = out[3*i:3*i+3]
+            gx, gy = (-m*g).T
+            rows[:] = gx*dt[:3] + gy*dt[1:]
+            # Add dB K B and its transpose in packed symmetric order.
+            # Only xx, xy and yy affect B.
+            a, b, c = K.T
+            m00, m01 = a*u + b*v, a*v + b*w
+            m10, m11 = b*u + c*v, b*v + c*w
+            rows[0, :3] += 2*(m00*dB[0] + m10*dB[1])
+            rows[1, :3] += m01*dB[0] + (m00+m11)*dB[1] + m10*dB[2]
+            rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
+            rows *= weights[:, None, None]
 
     def metrics(self, surface, n=65):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.

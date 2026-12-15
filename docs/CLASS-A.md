@@ -1925,6 +1925,51 @@ to 0.499333 mm. The worst triangle upper bound remained below 0.499918
 mm at 0.00001 mm precision. Window edges here are rectangular scan
 limits. These measurements do not establish continuity across joins.
 
+### Differentiating reflection fits at fixed slopes
+
+The `--rim` benchmark above also exercises the derivatives in
+`highlight.fit`. A height graph has nine local derivatives through
+third order. Use a complex step for each slope, including the change
+in surface area and edge speed. With slopes fixed, the normal and
+tangent frame stay fixed too. The second form is linear in the three
+second derivatives. Its covariant gradient is quadratic in those
+derivatives and linear in the four third derivatives.
+
+For the angular term, evaluate the existing phase derivatives on the
+unit sphere of normals. The derivative of the normal along the surface
+is minus the shape operator. Applying the chain rule gives the seven
+remaining columns without dividing by a vanishing phase denominator.
+Screen-space losses and custom `Field` subclasses retain all nine
+complex steps. The quadrature, objectives and acceptance checks are
+unchanged.
+
+Against `0f041e5`, sum the six per-window median CPU times of eight
+alternating warm pairs, with a second eight pairs for adaptive rim.
+Use one BLAS thread. Include trial comb and triangle checks and exclude
+mesh preparation, STEP and grading.
+
+| Guarded fit | Previous | Current |
+|---|---:|---:|
+| Fairfit | 0.246 s | 0.231 s |
+| Angular | 0.497 s | 0.379 s |
+| Four quadratic rounds | 0.812 s | 0.674 s |
+| Four quartic rounds | 1.807 s | 1.562 s |
+| Two quartic then two sextic | 2.179 s | 1.911 s |
+| Adaptive rim | 2.241 s | 1.981 s |
+
+Adaptive rim used 11.6% less CPU overall. The windshield ran 2.3%
+slower in the first block but 1.9% faster over all 16 pairs. The
+largest per-window median traced peak stayed at 13.6 MiB across three
+separate warm pairs. Floating-point differences can change individual
+solver steps. On the 192 × 192 midpoint checks, no position moved by
+more than 0.00000022 mm across the six methods above.
+
+For adaptive rim, all six reopened windows stayed A+ at 65, 129 and
+257 and the largest triangle upper bound stayed below 0.499918 mm.
+The 32-light peak remained 51.734 µrad/mm². The 80° zebra sheet matched
+byte for byte. On the 35° sheet, two pixels out of 7,533,760 changed
+by one intensity level.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
