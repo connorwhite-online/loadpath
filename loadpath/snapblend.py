@@ -197,13 +197,16 @@ def _splice(a, b, u, v, continuity):
     return whole, change
 
 
-def _band_basis(knots, degree, cuts, jets):
-    """Lift the lowest-degree free transition modes to one aligned axis."""
+def _band_basis(knots, degree, cuts, jets, freedom=1):
+    """Lift the transition modes to one aligned axis."""
     # Two ends each consume 'jets' coefficients, including position.
-    # Degree 2*jets leaves one free coefficient per transition span.
-    p = 2*jets
-    t = np.repeat([0., *cuts, 1.], [p+1, jets+1, jets+1, p+1])
-    # Drop the outer rim jets. The first and last remaining functions
+    # With one coefficient left, the numerator correction on a band
+    # is proportional to (t*(1-t))**jets. A second coefficient lets
+    # it also vary by a linear factor, freeing the midpoint slope.
+    p = 2*jets + freedom - 1
+    mult = p+1-jets
+    t = np.repeat([0., *cuts, 1.], [p+1, mult, mult, p+1])
+    # Drop the outer rim jets. The first and last 'freedom' functions
     # are supported entirely outside the core. Elevate all columns at
     # once as independent control lines of a polynomial surface.
     columns = np.eye(len(t)-p-1)[:, jets:-jets]
@@ -268,24 +271,25 @@ def _band_system(old, whole, u, v, fields, source_net, lengths):
     return np.vstack(blocks)
 
 
-def _fair_band(old, whole, u, v, continuity):
+def _fair_band(old, whole, u, v, continuity, freedom=1):
     """Minimise scaled third derivatives of the edit in the free band."""
     jets = int(continuity) + 1
-    if min(whole.udeg, whole.vdeg) < 2*jets:
+    degree = 2*jets + freedom - 1
+    if min(whole.udeg, whole.vdeg) < degree:
         # Elevate after splicing so the starting edit and exact core stay
         # the same. Keep both bases aligned for the movement hull.
         def raise_degree(s):
             g = s.geom.Copy()
-            g.IncreaseDegree(max(s.udeg, 2*jets), max(s.vdeg, 2*jets))
+            g.IncreaseDegree(max(s.udeg, degree), max(s.vdeg, degree))
             return S.Surface.from_geom(g)
         old, whole = raise_degree(old), raise_degree(whole)
 
-    A = _band_basis(whole.uknots, whole.udeg, u, jets)
-    B = _band_basis(whole.vknots, whole.vdeg, v, jets)
+    A = _band_basis(whole.uknots, whole.udeg, u, jets, freedom)
+    B = _band_basis(whole.vknots, whole.vdeg, v, jets, freedom)
     # At least one factor must vanish throughout the core. Apply the
     # correction to the numerator, keeping the splice denominator fixed.
     free = np.ones((A.shape[1], B.shape[1]), dtype=bool)
-    free[1:-1, 1:-1] = False
+    free[freedom:-freedom, freedom:-freedom] = False
     i, j = np.nonzero(free)
     modes = A[:, None, i] * B[None, :, j]
     if whole.weights is not None:
@@ -319,15 +323,20 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     With fair=True, minimise the integrated squared third derivatives
     of the edit in a transition basis that preserves the core and rim
     jets. This may raise the degree to six for C2 or eight for C3.
+    With fair="hermite", allow independent midpoint displacement and
+    slope across each transition for the same objective. This costs a
+    larger solve and requires at least degree seven for C2 or nine for C3.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
+    if fair not in (False, True, "hermite"):
+        raise ValueError('expected fair=False, True or "hermite"')
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
     if fair:
-        a, whole = _fair_band(a, whole, u, v, continuity)
+        a, whole = _fair_band(a, whole, u, v, continuity, freedom=2 if fair == "hermite" else 1)
     if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
         # A pole-by-pole comparison can charge for a change of rational
         # basis even when the two arcs nearly coincide. Bound the actual

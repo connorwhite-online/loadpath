@@ -174,7 +174,7 @@ def test_placement_is_stationary_for_a_mixed_weight_c3_splice():
     np.testing.assert_allclose([force, torque], 0., atol=1.e-10)
 
 
-def _check_band_stationarity(source, fair, u, v, order):
+def _check_band_stationarity(source, fair, u, v, order, freedom=1):
     # Check the global energy gradient using paired basis rows, without
     # support masks, shared grid derivatives or per-rectangle QR.
     old, _ = snapblend._aligned(source, fair, u, v, order)
@@ -189,13 +189,14 @@ def _check_band_stationarity(source, fair, u, v, order):
         residual = op @ net - source.derivative(*uv, i, j, grid=False)
         gradient += op.T @ (residual * (c*np.outer(wx, wy).reshape(-1, 1)))
 
-    # Only products with a first or last factor on either axis are free.
-    A = snapblend._band_basis(fair.uknots, fair.udeg, u, order+1)
-    B = snapblend._band_basis(fair.vknots, fair.vdeg, v, order+1)
+    # Project onto every mode supported outside the exact core.
+    A = snapblend._band_basis(fair.uknots, fair.udeg, u, order+1, freedom)
+    B = snapblend._band_basis(fair.vknots, fair.vdeg, v, order+1, freedom)
     g = gradient.reshape(fair.poles.shape) / fair.weights[..., None]
     projected = A.T @ g.transpose(2, 0, 1) @ B
-    np.testing.assert_allclose(projected[:, [0, -1], :], 0., atol=1.e-10)
-    np.testing.assert_allclose(projected[:, :, [0, -1]], 0., atol=1.e-10)
+    edges = np.arange(-freedom, freedom)
+    np.testing.assert_allclose(projected[:, edges, :], 0., atol=1.e-10)
+    np.testing.assert_allclose(projected[:, :, edges], 0., atol=1.e-10)
 
 
 def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
@@ -224,16 +225,23 @@ def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
 
         assert energy(fair) < energy(plain)
         _check_band_stationarity(source, fair, u, v, order)
-        assert np.linalg.norm(fair(t, t)-source(t, t), axis=2).max() <= bound <= .5
+        hermite, ring, limit = snapblend.reblend(source, target, **kw, tolerance=.5, fair="hermite")
+        assert hermite.udeg == hermite.vdeg == 2*order + 3
+        assert energy(hermite) < energy(fair)
+        _check_band_stationarity(source, hermite, u, v, order, freedom=2)
         core = target(np.linspace(*u, len(t)), np.linspace(*v, len(t)))
-        np.testing.assert_allclose(patches[1][1](t, t), core, atol=1.e-10, rtol=0)
-        for a, b in (([0., 1.], t), (t, [0., 1.])):
-            for i in range(order+1):
-                for j in range(order+1-i):
-                    np.testing.assert_allclose(fair.derivative(a, b, i, j),
-                                               source.derivative(a, b, i, j), atol=1.e-8, rtol=0)
-        with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
-            snapblend.reblend(source, target, **kw, tolerance=.001, fair=True)
+        for mode, result, faces, movement in ((True, fair, patches, bound), ("hermite", hermite, ring, limit)):
+            assert np.linalg.norm(result(t, t)-source(t, t), axis=2).max() <= movement <= .5
+            np.testing.assert_allclose(faces[1][1](t, t), core, atol=1.e-10, rtol=0)
+            for a, b in (([0., 1.], t), (t, [0., 1.])):
+                for i in range(order+1):
+                    for j in range(order+1-i):
+                        np.testing.assert_allclose(result.derivative(a, b, i, j),
+                                                   source.derivative(a, b, i, j), atol=1.e-8, rtol=0)
+            with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+                snapblend.reblend(source, target, **kw, tolerance=.001, fair=mode)
+    with np.testing.assert_raises_regex(ValueError, "expected fair"):
+        snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="unknown")
 
 
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
