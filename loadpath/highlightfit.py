@@ -30,6 +30,8 @@ Matching each fitting light separately is checked against moving peaks
 and one-degree light sweeps on those same six faces.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
+Reusing peak locations after knot insertion is checked on a quintic
+crown and the six reopened Carrera panels with both distance losses.
 """
 import numpy as np
 from numba import njit
@@ -564,18 +566,21 @@ class _PeakObjective:
         self.contacts[tuple(sample[:3])] = self.mesh.row(sample)
         self._trial = None
 
+    def seed_contacts(self, points):
+        """Keep source (u, v, height) contacts, rebuilding rows in this basis."""
+        for point in points:
+            if point not in self.contacts:
+                self.contacts[point] = self.mesh.row(point)
+
     def seed_vertices(self, h, R):
-        # After inserting knots there are no previous contacts in this
-        # basis. Seed the worst vertex of each occupied span pair, then
+        # Seed the worst vertex of each occupied span pair, then
         # separate against the complete triangles as usual.
         used = np.unique(self.mesh.triangles)
         i, j = _cell_indices(self.mesh.uv[used], self.mesh.shape)
         keys = i*self.mesh.shape[1] + j
         order = np.lexsort((-abs(R @ h - self.mesh.z)[used], keys))
         first = order[np.r_[True, np.diff(keys[order]) != 0]]
-        for k in used[first]:
-            point = (*self.mesh.uv[k], self.mesh.z[k])
-            self.contacts[point] = self.mesh.row(point)
+        self.seed_contacts((*self.mesh.uv[k], self.mesh.z[k]) for k in used[first])
 
     def constraints(self, h, Q):
         B = np.array(list(self.contacts.values()))
@@ -1259,6 +1264,10 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     if span_refine:
         result.fit["spanAccepted"] = False
     if span_refine and correct is not None:
+        # The projection and source triangles stay fixed across insertion.
+        # Keep their contact locations, including peaks between vertices.
+        # The coarse basis rows and distance bounds do not transfer.
+        contacts = tuple(guard.peak.contacts)
         # The finished surface is the fallback. Drop the coarse sample
         # matrices and jets before building their larger replacements.
         del guard, W, R, field
@@ -1272,6 +1281,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         basis = _JetBasis(centres, shape, span)
         checks = _Guard(initial, rows, z, P, uv, np.asarray(triangles), shape,
                         triangle_precision, parent_poles=poles)
+        checks.peak.seed_contacts(contacts)
         current = initial
         for iteration in range(1 + int(trim_rounds)):
             if iteration == 1:

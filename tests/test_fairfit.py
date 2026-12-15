@@ -1216,6 +1216,43 @@ def test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell():
     assert set(peak.contacts) == {(*uv[k], z[k]) for k in (1, 2, 3, 4)}
 
 
+def test_peak_contacts_survive_knot_insertion_without_copying_rows_or_limits():
+    from loadpath.highlightfit import _PeakObjective
+
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    z = np.full(4, 2.)
+    parent = _PeakObjective(np.full(36, 3.), z, uv, tri, (6, 6), 1e-5)
+    # The maximum of 16u(1-u)v(1-v) is interior to the shared edge.
+    i = np.arange(6)
+    b = i*(5-i)/20
+    coarse = 2 + 16*np.outer(b, b).ravel()
+    assert parent.separate(coarse, .75)
+    point = (.5, .5, 2.)
+    assert point in parent.contacts
+
+    initial = np.full(49, 2.5)
+    child = _PeakObjective(initial, z, uv, tri, (7, 7), 1e-5)
+    limits = child.limit, child.upper
+    child.seed_contacts(tuple(parent.contacts))
+    assert (child.limit, child.upper) == limits and child.limit < parent.limit
+    # Inserting 1/2 in a single Bezier span averages adjacent controls.
+    fine = np.r_[b[0], (b[1:]+b[:-1])/2, b[-1]]
+    crown = 16*np.outer(fine, fine).ravel()
+    for pt, row in parent.contacts.items():
+        np.testing.assert_allclose(child.contacts[pt] @ (2+crown), row @ coarse)
+    margins = child.constraints(initial, np.eye(49, 50))["fun"]
+    for sign in (-1, 1):
+        move = 2 + sign*crown - initial
+        np.testing.assert_allclose(-margins(np.r_[move, 1.]).min(), 1., atol=1e-12)
+
+    # The inherited set is only a starting point. Find a new maximum.
+    trial = np.full(49, 2.)
+    trial[-1] += 1.
+    assert child.separate(trial, 1.)
+    assert (1., 1., 2.) in child.contacts and (1., 1., 2.) not in parent.contacts
+
+
 def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
     from unittest.mock import patch
     from loadpath.highlightfit import _PeakObjective
@@ -2447,6 +2484,7 @@ if __name__ == "__main__":
               test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net,
               test_light_refinement_still_checks_the_four_original_lights,
               test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
+              test_peak_contacts_survive_knot_insertion_without_copying_rows_or_limits,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_quadratic_callbacks_share_only_the_current_solver_product,
