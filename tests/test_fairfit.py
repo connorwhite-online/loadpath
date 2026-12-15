@@ -625,6 +625,48 @@ def test_zebra_peaks_in_tilted_frames():
             assert np.linalg.norm(sweep[:, :, k], axis=-1).max() <= r["upper"] <= r["lower"]*(1+1e-6)
 
 
+def test_zebra_control_blocks_keep_ties_and_check_the_last_probe():
+    from math import comb
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+    from loadpath.zebradelta import zebra_change
+
+    jets = np.random.default_rng(911).normal(0., .01, (14, 9))[::-2]
+    # A constant-rate bowl ties the first probe with the singleton tail.
+    jets[0] = jets[-1] = [0., 0., 1., 0., 1., 1., 0., -1., 0.]
+    base = np.zeros((2, 9))
+    nets = [hf._zebra_controls(jets, 2., common_frame=c) for c in (False, True)]
+    peaks = hf.zebra_peaks(jets, 2., 1e-6)
+    changes = zebra_change(base, jets, 2., 1e-9)
+    assert all(r["index"] == 0 for r in peaks.values())
+    assert all(r["candidateIndex"] == 0 for r in changes.values())
+
+    with patch.object(hf.S, "_BASIS_CACHE_MAX_ENTRY", 3*nets[1][0].nbytes):
+        for common, expected in zip((False, True), nets):
+            with patch.object(hf, "_write_zebra_controls", wraps=hf._write_zebra_controls) as write:
+                got = hf._zebra_controls(jets, 2., common_frame=common)
+            assert [len(call.args[0]) for call in write.call_args_list] == [3, 3, 1]
+            np.testing.assert_array_equal(got, expected)
+        assert hf.zebra_peaks(jets, 2., 1e-6) == peaks
+        assert zebra_change(base, jets, 2., 1e-9) == changes
+
+        # Evaluate the signed degree-six vectors in both quadrants
+        # independently of the common-frame subdivision.
+        net = nets[1]
+        np.testing.assert_array_equal(net[:, :, 5], abs(net[:, :, 4]))
+        for angle in (.17, 1.1, 2.7):
+            u, v = np.cos(angle), np.sin(angle)
+            weights = np.array([comb(6, i)*u**(6-i)*v**i for i in range(7)])
+            values = weights @ net
+            field = hf.zebra_field(jets, 2., [angle]).reshape(-1, 4)
+            np.testing.assert_allclose(values[:, :4]/values[:, 4:5], field, atol=1e-14)
+
+        jets[-1, :2] = [.6, .8]
+        for common in (False, True):
+            with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+                hf._zebra_controls(jets, 2., common_frame=common)
+
+
 def _cosine_panel():
     x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-5, 5, 8))
     points = np.column_stack((x.ravel(), y.ravel(), (.8*np.cos(x*.3) + y*y/20).ravel()))
@@ -654,7 +696,9 @@ def test_zebra_peak_hulls_reflect_both_rates_independently():
 
 
 def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
-    from loadpath.highlightfit import _zebra_arcs
+    from unittest.mock import patch
+    from loadpath import classa, surfacing as S
+    from loadpath.highlightfit import _zebra_arcs, _zebra_children
 
     # Rows 0 and 1 can retire in opposite quadrants. An interior zero
     # forces both signs to split, as does a large hull in either rate.
@@ -674,6 +718,14 @@ def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
         np.testing.assert_array_equal(best, [4., 9.])
         np.testing.assert_array_equal(upper, best)
         np.testing.assert_array_equal(active, [1, 2, 3, 4, 5, 7, 8, 9])
+        # The middle block straddles the quadrant seam. The last one
+        # contains reflected rows only. Neither may reorder the children.
+        halves = classa._halves(12)
+        expected = (halves @ explicit[active]).reshape(-1, 13, 3)
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3*net[0].nbytes):
+            children = _zebra_children(controls, active, halves, both)
+        np.testing.assert_array_equal(children, expected)
+        np.testing.assert_array_equal(net, explicit[:len(net)])
         # A tie in a later batch must not replace the existing witness.
         ends, _ = _zebra_arcs(controls, both, best, upper, 1+1e-6)
         np.testing.assert_array_equal(ends, [-1, -1])
@@ -3183,6 +3235,7 @@ if __name__ == "__main__":
               test_refined_lights_resolve_an_oblique_stripe_maximum,
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
+              test_zebra_control_blocks_keep_ties_and_check_the_last_probe,
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
               test_zebra_peak_report_locates_the_step_probe,

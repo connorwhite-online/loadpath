@@ -1,0 +1,17 @@
+# loadpath
+
+> Agent-driven generative design for 3D printed parts. Give it a JSON study (interfaces, keep-outs, loads, material, process); it grows the lightest part that holds a stated safety factor, cuts mounts and holes exactly, re-checks the delivered mesh with an independent analysis, and returns STL/3MF/STEP plus a pass/fail report. Python package `loadpath` (MIT), CLI `python -m loadpath`, local MCP server `loadpath mcp`. Runs on your machine.
+
+Install: `pip install "loadpath[mcp]"` (current: 0.1.7, Python >=3.10). No-install MCP: `uvx --from "loadpath[mcp]" loadpath mcp`. Claude Code: `claude mcp add loadpath -- loadpath mcp`. MCP registry name: io.github.connorwhite-online/loadpath.
+
+## Docs
+- [README](https://github.com/connorwhite-online/loadpath/blob/main/README.md): quick start and examples
+- [Agent guide](https://github.com/connorwhite-online/loadpath/blob/main/docs/agents.md): the MCP tools and the study loop
+- [Skill](https://github.com/connorwhite-online/loadpath/blob/main/loadpath/SKILL.md): how to turn a part request into a study
+- [Capabilities](https://github.com/connorwhite-online/loadpath/blob/main/docs/CAPABILITIES.md)
+- [Study schemas](https://github.com/connorwhite-online/loadpath/tree/main/schema)
+- [Physics and validation](https://github.com/connorwhite-online/loadpath/blob/main/docs/VALIDATION.md)
+
+## Optional
+- [Enclosures inside a fixed exterior](https://github.com/connorwhite-online/loadpath/blob/main/docs/ENCLOSURE.md)
+- [Issues](https://github.com/connorwhite-online/loadpath/issues)
