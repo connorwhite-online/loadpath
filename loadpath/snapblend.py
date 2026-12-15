@@ -6,10 +6,14 @@ false crown, rational arcs, a translated plane with repeated knots,
 a rational frustum, a saddle, the generated remote and Carrera interiors.
 The wider C3 correction and its second search after a shortened step
 were checked on high-degree blends and reopened Carrera STEP faces.
+Peak grids and sparse mode projections were compared with fresh grids
+and dense projections on rational and polynomial charts.
 The triangular rank check was compared with SVD on these solves and
 on nearly dependent modes.
 Distances are in source units. Check the STEP joins after sewing.
 """
+from functools import lru_cache
+
 import numpy as np
 
 from . import surfacing as S
@@ -398,6 +402,15 @@ def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
     return whole.with_poles(whole.poles + modes @ delta)
 
 
+@lru_cache(maxsize=6)  # Two axes on the cut, span and refined span grids.
+def _peak_tables(knots, degree, samples):
+    """Only the basis is shared. Each trial still evaluates its own poles and weights."""
+    tables = S._coxdeboor(np.frombuffer(knots), degree, np.frombuffer(samples), 3, through=True)
+    for table in tables:
+        table.setflags(write=False)
+    return tuple(tables)
+
+
 def _peak_basis(surface, axis, knots, *, refinement=1):
     T, degree, _ = surface._axis(axis)
     # Resolve squared derivatives, doubling for rational spans as in
@@ -405,6 +418,13 @@ def _peak_basis(surface, axis, knots, *, refinement=1):
     count = refinement * 2 * degree * (2 if surface.weights is not None else 1)
     t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
     x = np.r_[t.T.ravel(), knots[-1]]
+    # Include knot multiplicities and the actual sample coordinates, even
+    # when two grids have the same size. Keep large scans streaming.
+    errors = np.geterr()
+    if (T.dtype == x.dtype == np.float64 and errors["under"] == "ignore"
+            and set(errors.values()) <= {"warn", "ignore"}
+            and 4 * x.nbytes * (len(T) - degree - 1) <= S._BASIS_CACHE_MAX_ENTRY):
+        return dict(enumerate(_peak_tables(T.tobytes(), degree, x.tobytes())))
     return dict(enumerate(S._coxdeboor(T, degree, x, 3, through=True)))
 
 
@@ -432,6 +452,7 @@ def _normal_rates(data):
 
 def _peak_gradients(surface, modes, jets, U, V):
     """Complex-step derivative of each limiting rate in every free band mode."""
+    from scipy.sparse import csr_matrix
     from .fairfit import _DERIVS
     D = jets.astype(complex)
     grad = np.empty_like(jets)
@@ -441,9 +462,15 @@ def _peak_gradients(surface, modes, jets, U, V):
             grad[:, j, k] = _rates(D).imag / 1.e-30
             D[:, j, k] -= 1.e-30j
     rows = surface._partials(U, V, grid=False, rows=True, order=3, include_lower=True)
-    # The sparse products flatten their right operand in row-major order.
-    # Pack the strided modes once for all nine derivatives.
-    net = np.ascontiguousarray(modes.reshape(-1, modes.shape[2]))
+    # Each band mode touches few poles. Scan the contiguous pole grids
+    # once, retaining every nonzero coefficient in the nine projections.
+    net = modes.reshape(-1, modes.shape[2])
+    col, row = np.divmod(np.flatnonzero(net.T != 0), len(net))
+    active = csr_matrix((net[row, col], (row, col)), shape=net.shape)
+    if np.isfinite(active.data).all() and all(np.isfinite(rows[k].data).all() for k in _DERIVS):
+        return np.stack([(rows[k] @ active).toarray() for k in _DERIVS], axis=2) @ grad
+    # Keep zero times a nonfinite coefficient visible to the solver.
+    net = np.ascontiguousarray(net)
     return np.stack([rows[k] @ net for k in _DERIVS], axis=2) @ grad
 
 

@@ -356,6 +356,24 @@ def test_peak_grid_preserves_sample_and_channel_order():
             np.testing.assert_allclose(field[:, k], expected, atol=1.e-11)
 
 
+def test_peak_tables_distinguish_knots_and_sample_sites():
+    # Identical dimensions and breaks, but the double knot moves.
+    for inserted in ([.3, .3, .6], [.3, .6, .6]):
+        s = _crown().insert_knots(u=inserted)
+        for cuts in ((0., .2, .8, 1.), (0., .25, .8, 1.)):
+            with np.errstate(all="warn", under="ignore"):
+                a = snapblend._peak_basis(s, "u", cuts)
+                b = snapblend._peak_basis(s, "u", cuts)
+            with np.errstate(all="raise"):
+                fresh = snapblend._peak_basis(s, "u", cuts)
+            t = np.r_[np.linspace(cuts[:-1], cuts[1:], 2*s.udeg, endpoint=False).T.ravel(), 1.]
+            for d in range(4):
+                assert a[d] is b[d] and not a[d].flags.writeable
+                assert fresh[d] is not a[d]
+                np.testing.assert_array_equal(a[d], fresh[d])
+                np.testing.assert_array_equal(a[d], s._basis("u", t, d))
+
+
 def test_peak_gradients_follow_a_rational_correction():
     from loadpath.fairfit import _DERIVS
 
@@ -373,11 +391,23 @@ def test_peak_gradients_follow_a_rational_correction():
 
     modes = np.random.default_rng(17).normal(size=(*s.poles.shape[:2], 2))
     direction = np.array([[.2, -.1, .3], [-.15, .5, .2]])
-    grad = snapblend._peak_gradients(s, modes, jets(s), U, V)
-    h = 1.e-6
-    step = h*(modes @ direction)
-    a, b = [snapblend._rates(jets(s.with_poles(s.poles + sign*step))) for sign in (1., -1.)]
-    np.testing.assert_allclose(np.einsum("ijk,jk->i", grad, direction), (a-b)/(2*h), rtol=1.e-6)
+    sparse = np.zeros_like(modes)
+    sparse[1:3, 1, 0] = [1., -.5]
+    sparse[-2, 2, 1] = 1.
+    for net in (modes, sparse[..., ::-1]):
+        grad = snapblend._peak_gradients(s, net, jets(s), U, V)
+        h = 1.e-6
+        step = h*(net @ direction)
+        a, b = [snapblend._rates(jets(s.with_poles(s.poles + sign*step))) for sign in (1., -1.)]
+        np.testing.assert_allclose(np.einsum("ijk,jk->i", grad, direction), (a-b)/(2*h), rtol=1.e-6)
+
+    # A bad derivative outside both mode supports must still invalidate
+    # this site, even though all its products are with zero.
+    bad = dict(U)
+    bad[3] = U[3].copy()
+    bad[3][0, 0] = np.nan
+    grad = snapblend._peak_gradients(s, sparse, jets(s), bad, V)
+    assert np.isnan(grad[0]).all() and np.isfinite(grad[1:]).all()
 
 
 def test_band_rank_certifies_only_well_separated_modes():
@@ -632,6 +662,7 @@ if __name__ == "__main__":
     test_peak_band_reduces_local_rate_without_changing_degree_or_core()
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
     test_peak_grid_preserves_sample_and_channel_order()
+    test_peak_tables_distinguish_knots_and_sample_sites()
     test_peak_gradients_follow_a_rational_correction()
     test_band_rank_certifies_only_well_separated_modes()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
