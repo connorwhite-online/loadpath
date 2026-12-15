@@ -794,7 +794,6 @@ class Surface:
         # Differentiate W R = B w by Leibniz. R is either every control
         # coefficient (sparse, for editing) or its contraction with the
         # poles or other per-pole channels in the same Cartesian basis.
-        from math import comb
         if any(not isinstance(d, (int, np.integer)) or d < 0 for d in (du, dv)):
             raise ValueError("derivative orders must be nonnegative integers")
         u, v = (np.atleast_1d(np.asarray(x, float)) for x in (u, v))
@@ -803,6 +802,16 @@ class Surface:
         rational = self.weights is not None
         Bu = {a: self._basis("u", u, a) for a in (range(du + 1) if rational else [du])}
         Bv = {b: self._basis("v", v, b) for b in (range(dv + 1) if rational else [dv])}
+        return self._partials(Bu, Bv, grid, rows, values=values)[du, dv]
+
+    def _partials(self, Bu, Bv, grid=True, rows=False, *, values=None, order=None):
+        """Contract precomputed basis derivatives, optionally for one total order.
+
+        For a rational grid, share the lower partials of the quotient across
+        all mixed derivatives of that order.
+        """
+        from math import comb
+        rational = self.weights is not None
         if rows:
             from scipy import sparse
             Bu = {a: sparse.csr_matrix(x) for a, x in Bu.items()}
@@ -815,10 +824,13 @@ class Surface:
         W, R = {}, {}
         for a, A in Bu.items():
             for b, B in Bv.items():
+                if order is not None and (a+b > order or (not rational and a+b < order)):
+                    continue
                 if rows:
                     x = _rowkron(A, B)
                     if not rational:
-                        return x
+                        R[a, b] = x
+                        continue
                     x = x.multiply(self.weights.ravel()).tocsr()
                     W[a, b] = np.asarray(x.sum(axis=1))
                 else:
@@ -829,7 +841,8 @@ class Surface:
                     else:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
-                        return x
+                        R[a, b] = x
+                        continue
                     W[a, b], x = x[..., -1:], x[..., :-1]
                 for i, j in np.ndindex(a + 1, b + 1):
                     if i or j:
@@ -837,7 +850,9 @@ class Surface:
                         r = R[a - i, b - j]
                         x = x - (r.multiply(factor) if rows else r * factor)
                 R[a, b] = x.multiply(1 / W[0, 0]).tocsr() if rows else x / W[0, 0]
-        return R[du, dv]
+        if order is not None:
+            return {key: value for key, value in R.items() if sum(key) == order}
+        return R
 
     def rows(self, u, v, du=0, dv=0):
         """CSR operator on flattened Cartesian poles, one row per (u,v) pair."""

@@ -174,6 +174,30 @@ def test_placement_is_stationary_for_a_mixed_weight_c3_splice():
     np.testing.assert_allclose([force, torque], 0., atol=1.e-10)
 
 
+def _check_band_stationarity(source, fair, u, v, order):
+    # Check the global energy gradient using paired basis rows, without
+    # support masks, shared grid derivatives or per-rectangle QR.
+    old, _ = snapblend._aligned(source, fair, u, v, order)
+    lengths = [np.linalg.norm(p[-1]-p[0], axis=1).mean() for p in (old.poles, old.poles.swapaxes(0, 1))]
+    x, wx = fair.quadrature("u")
+    y, wy = fair.quadrature("v")
+    uv = np.repeat(x, len(y)), np.tile(y, len(x))
+    net = fair.poles.reshape(-1, 3)
+    gradient = np.zeros_like(net)
+    for i, j, c in S._energy_terms("jerk", *lengths):
+        op = fair.rows(*uv, i, j)
+        residual = op @ net - source.derivative(*uv, i, j, grid=False)
+        gradient += op.T @ (residual * (c*np.outer(wx, wy).reshape(-1, 1)))
+
+    # Only products with a first or last factor on either axis are free.
+    A = snapblend._band_basis(fair.uknots, fair.udeg, u, order+1)
+    B = snapblend._band_basis(fair.vknots, fair.vdeg, v, order+1)
+    g = gradient.reshape(fair.poles.shape) / fair.weights[..., None]
+    projected = A.T @ g.transpose(2, 0, 1) @ B
+    np.testing.assert_allclose(projected[:, [0, -1], :], 0., atol=1.e-10)
+    np.testing.assert_allclose(projected[:, :, [0, -1]], 0., atol=1.e-10)
+
+
 def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
     radius, angle, height = 50., .5, 37.
     arc = S.arc((0, 0, 0), radius, angle=angle)
@@ -199,6 +223,7 @@ def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
             return total
 
         assert energy(fair) < energy(plain)
+        _check_band_stationarity(source, fair, u, v, order)
         assert np.linalg.norm(fair(t, t)-source(t, t), axis=2).max() <= bound <= .5
         core = target(np.linspace(*u, len(t)), np.linspace(*v, len(t)))
         np.testing.assert_allclose(patches[1][1](t, t), core, atol=1.e-10, rtol=0)

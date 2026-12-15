@@ -216,6 +216,58 @@ def _band_basis(knots, degree, cuts, jets):
     return lifted.poles[..., 0]
 
 
+def _band_intervals(surface, axis, cuts, modes):
+    """Quadrature, basis derivatives and supported modes on each side of the cuts."""
+    knots, p, _ = surface._axis(axis)
+    x, w = surface.quadrature(axis)
+    # Stream long axes so the collocation matrices on a finely knotted
+    # chart need not contain every sample against every pole at once.
+    step = max(1, S._BASIS_CACHE_MAX_ENTRY // (x.itemsize * len(modes)))
+    for start in range(0, len(x), step):
+        t = x[start:start+step]
+        basis = [surface._basis(axis, t, d) for d in range(4)]
+        bounds = (0, *np.searchsorted(t, cuts), len(t))
+        for lo, hi, a, b in zip((0., *cuts), (*cuts, 1.), bounds, bounds[1:]):
+            if a < b:
+                active = (knots[:-p-1] < hi) & (knots[p+1:] > lo)
+                yield w[start+a:start+b], {d: B[a:b] for d, B in enumerate(basis)}, np.any(modes[active], axis=0)
+
+
+def _band_system(old, whole, u, v, fields, source_net, lengths):
+    """Reduce each rectangle locally, keeping a single global solve across cuts."""
+    factors = list(S._energy_terms("jerk", *lengths))
+    blocks = []
+    for wx, U, active_u in u:
+        for wy, V, active_v in v:
+            active = active_u & active_v
+            if not active.any():
+                continue  # The fixed core adds only a constant to the objective.
+            keep = np.r_[active, True, True, True]
+            local = fields[..., keep]
+            n = local.shape[2]
+            step = max(1, S._BASIS_CACHE_MAX_ENTRY // (wy.nbytes * n))
+            R = np.empty((0, n))
+            for start in range(0, len(wx), step):
+                k = slice(start, start+step)
+                Bu = {d: B[k] for d, B in U.items()}
+                # The two charts share knots, but each has its own denominator.
+                edit = whole._partials(Bu, V, values=local, order=3)
+                base = old._partials(Bu, V, values=source_net, order=3)
+                rows = [R]
+                for du, dv, c in factors:
+                    block = edit[du, dv]
+                    block[..., -3:] -= base[du, dv]
+                    block *= np.sqrt(c*np.outer(wx[k], wy))[..., None]
+                    rows.append(block.reshape(-1, n))
+                R = np.linalg.qr(np.vstack(rows), mode="r")
+            # QR preserves the norm for any coefficients. Restore the zero
+            # columns so modes shared by adjacent rectangles stay coupled.
+            full = np.zeros((len(R), fields.shape[2]))
+            full[:, keep] = R
+            blocks.append(full)
+    return np.vstack(blocks)
+
+
 def _fair_band(old, whole, u, v, continuity):
     """Minimise scaled third derivatives of the edit in the free band."""
     jets = int(continuity) + 1
@@ -246,20 +298,9 @@ def _fair_band(old, whole, u, v, continuity):
     origin = old.poles.mean(axis=(0, 1))
     source_net = old.poles - origin
     fields = np.concatenate((modes, whole.poles - origin), axis=2)
-    x, wx = whole.quadrature("u")
-    y, wy = whole.quadrature("v")
-    # Accumulate the weighted least squares problem by strip. Orthogonal
-    # reduction keeps all quadrature nodes without storing the full grid.
-    n = fields.shape[2]
-    step = max(1, S._BASIS_CACHE_MAX_ENTRY // (y.nbytes * n))
-    R = np.empty((0, n))
-    for du, dv, c in S._energy_terms("jerk", *lengths):
-        for start in range(0, len(x), step):
-            k = slice(start, start+step)
-            block = whole._evaluate(x[k], y, du, dv, grid=True, rows=False, values=fields)
-            block[..., -3:] -= old._evaluate(x[k], y, du, dv, grid=True, rows=False, values=source_net)
-            block *= np.sqrt(c*np.outer(wx[k], wy))[..., None]
-            R = np.linalg.qr(np.vstack((R, block.reshape(-1, n))), mode="r")
+    us = _band_intervals(whole, "u", u, A[:, i])
+    vs = list(_band_intervals(whole, "v", v, B[:, j]))
+    R = _band_system(old, whole, us, vs, fields, source_net, lengths)
     delta = np.linalg.lstsq(R[:, :-3], -R[:, -3:], rcond=None)[0]
     return old, whole.with_poles(whole.poles + modes @ delta)
 
