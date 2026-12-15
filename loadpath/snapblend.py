@@ -419,7 +419,9 @@ def _peak_gradients(surface, modes, jets, U, V):
             grad[:, j, k] = _rates(D).imag / 1.e-30
             D[:, j, k] -= 1.e-30j
     rows = surface._partials(U, V, grid=False, rows=True, order=3, include_lower=True)
-    net = modes.reshape(-1, modes.shape[2])
+    # The sparse products flatten their right operand in row-major order.
+    # Pack the strided modes once for all nine derivatives.
+    net = np.ascontiguousarray(modes.reshape(-1, modes.shape[2]))
     return np.stack([rows[k] @ net for k in _DERIVS], axis=2) @ grad
 
 
@@ -458,27 +460,30 @@ def _minimax_step(R, centre, rates, gradients):
     return solve_triangular(R, centre - radius*direction/size)
 
 
-def _balanced_band(surface, u, v):
-    """Propose one local minimax step, then check the actual nonlinear field."""
+def _peak_jets(surface, U, V, poles):
+    from .fairfit import _DERIVS
+    data = surface._partials(U, V, values=poles, order=3, include_lower=True)
+    # Keep each derivative together across the grid for tensor().
+    jets = np.stack([data[k].reshape(-1, poles.shape[-1]) for k in _DERIVS])
+    return jets.transpose(1, 0, 2)
+
+
+def _balanced_proposal(surface, u, v):
+    """Keep only the seam derivatives live for the nonlinear checks."""
     from scipy.linalg import solve_triangular
     from scipy.ndimage import maximum_filter
-    from scipy.optimize import minimize_scalar
-    from .fairfit import _DERIVS
 
     modes, system = _band_problem(surface, surface, u, v, 4, 6, curvature=True)
     # Factor the three right-hand sides with the modes, without forming Q.
     n = modes.shape[2]
     reduced = np.linalg.qr(system, mode="r")[:n]
+    del system  # Release the tall system before allocating the full grid.
     R, centre = reduced[:, :n], -reduced[:, n:]
     if not np.isfinite(reduced).all() or np.linalg.matrix_rank(R) != n:
-        return surface
+        return None
     U, V = _peak_basis(surface, "u", (0., *u, 1.)), _peak_basis(surface, "v", (0., *v, 1.))
     shape = (len(U[0]), len(V[0]))
     nu, nv = ((n-1)//3 for n in shape)
-
-    def field(poles):
-        data = surface._partials(U, V, values=poles, order=3, include_lower=True)
-        return np.stack([data[k].reshape(-1, 3) for k in _DERIVS], axis=1)
 
     def peaks(q):
         seam = np.zeros(shape, bool)
@@ -488,12 +493,12 @@ def _balanced_band(surface, u, v):
 
     # Include potential new maxima from the unconstrained least-squares fit.
     poles = surface.poles - surface.poles.mean(axis=(0, 1))
-    jets = field(poles)
+    jets = _peak_jets(surface, U, V, poles)
     q = _rates(jets).reshape(shape)
     unconstrained = poles + modes @ solve_triangular(R, centre)
-    other = _rates(field(unconstrained)).reshape(shape)
+    other = _rates(_peak_jets(surface, U, V, unconstrained)).reshape(shape)
     if not np.isfinite(q).all() or not np.isfinite(other).all():
-        return surface
+        return None
     seam, local = peaks(q)
     extra, shifted = peaks(other)
     join_peak = q[seam].max()
@@ -504,24 +509,35 @@ def _balanced_band(surface, u, v):
     # every site, including those outside the linearised problem.
     i, j = np.nonzero(selected & (q > 0.))
     if not len(i) or not join_peak > 0 or len(i) > modes.shape[2]:
-        return surface
+        return None
     rows = [{d: a[k] for d, a in basis.items()} for basis, k in ((U, i), (V, j))]
     G = _peak_gradients(surface, modes, jets[i*shape[1]+j], *rows)
     # Seek the same fractional reduction at the joins and across the chart.
     scale = np.where(seam[i, j], q.max()/join_peak, 1.)
     delta = _minimax_step(R, centre, q[i, j]*scale, G*scale[:, None, None])
     if delta is None:
+        return None
+    cuts = np.zeros(shape, bool)
+    cuts[nu:-1:nu] = cuts[:, nv:-1:nv] = True
+    end = surface.with_poles(surface.poles + modes @ delta)
+    return end, U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
+
+
+def _balanced_band(surface, u, v):
+    """Propose one local minimax step, then check the actual nonlinear field."""
+    from scipy.optimize import minimize_scalar
+
+    proposal = _balanced_proposal(surface, u, v)
+    if proposal is None:
         return surface
-    trial = _peak_blend(surface, surface.with_poles(surface.poles + modes @ delta), u, v)
+    end, U, V, cuts, start, join_peak = proposal
+    trial = _peak_blend(surface, end, u, v)
     if trial is surface:
         return surface
 
     # A new limiting point can appear between the selected seam maxima.
     # Shorten the step on the actual seam field, then repeat the grid guard.
-    cuts = np.zeros(shape, bool)
-    cuts[nu:-1:nu] = cuts[:, nv:-1:nv] = True
-    start = jets[cuts.ravel()]
-    change = field(trial.poles - surface.poles)[cuts.ravel()]
+    change = _peak_jets(surface, U, V, trial.poles - surface.poles)[cuts]
 
     def worst(t):
         return _rates(start + t*change).max()
@@ -547,8 +563,7 @@ def _balanced_band(surface, u, v):
 
         def span_peak(s):
             net = s.poles - s.poles.mean(axis=(0, 1))
-            data = s._partials(A, B, values=net, order=3, include_lower=True)
-            return _rates(np.stack([data[k].reshape(-1, 3) for k in _DERIVS], axis=1)).max()
+            return _rates(_peak_jets(s, A, B, net)).max()
 
         if not span_peak(trial) <= span_peak(surface):
             return surface
@@ -558,7 +573,6 @@ def _balanced_band(surface, u, v):
 def _peak_blend(left, right, u, v):
     """Search between same-basis fits for a lower peak of the curvature rate."""
     from scipy.optimize import minimize_scalar
-    from .fairfit import _DERIVS
 
     # Sample the physical tensor independently of either edit objective.
     # The two fits share every weight, so their jets interpolate linearly.
@@ -576,10 +590,7 @@ def _peak_blend(left, right, u, v):
         def strips():
             for start in range(0, len(U[0]), step):
                 rows = {d: B[start:start+step] for d, B in U.items()}
-                data = left._partials(rows, V, values=values, order=3, include_lower=True)
-                # Keep each derivative together across the grid for tensor().
-                jets = np.stack([data[k].reshape(-1, 6) for k in _DERIVS])
-                yield start, jets.transpose(1, 0, 2)
+                yield start, _peak_jets(left, rows, V, values)
 
         cached = list(strips()) if len(U[0]) <= step else None
 

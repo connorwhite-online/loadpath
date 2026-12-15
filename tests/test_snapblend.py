@@ -315,6 +315,25 @@ def test_refined_peak_uses_spare_band_rows_and_respects_movement_limit():
         snapblend.reblend(source, target, fair="refined", tolerance=.001, **kw)
 
 
+def test_peak_grid_preserves_sample_and_channel_order():
+    from loadpath.fairfit import _DERIVS
+
+    poles = _crown().poles
+    s = S.Surface(poles, weights=1. + .03*poles[..., 0]*poles[..., 1]).insert_knots(v=[.6])
+    x, y = np.array([.13, .79]), np.array([.21, .48, .77])
+    U, V = [{d: s._basis(axis, t, d) for d in range(4)} for axis, t in (("u", x), ("v", y))]
+    # The minimax solve uses one field. Its line search packs a second
+    # field alongside it and indexes the result by flattened grid site.
+    change = s.poles[..., ::-1] * [.1, -.2, .3]
+    single = snapblend._peak_jets(s, U, V, s.poles)
+    pair = snapblend._peak_jets(s, U, V, np.dstack((s.poles, change)))
+    np.testing.assert_array_equal(single, pair[..., :3])
+    for field, surface in ((single, s), (pair[..., 3:], s.with_poles(change))):
+        for k, (i, j) in enumerate(_DERIVS):
+            expected = surface.derivative(x, y, i, j).reshape(-1, 3)
+            np.testing.assert_allclose(field[:, k], expected, atol=1.e-11)
+
+
 def test_peak_gradients_follow_a_rational_correction():
     from loadpath.fairfit import _DERIVS
 
@@ -418,6 +437,7 @@ if __name__ == "__main__":
     test_peak_search_recovers_plane_between_opposite_crowns()
     test_peak_band_reduces_local_rate_without_changing_degree_or_core()
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
+    test_peak_grid_preserves_sample_and_channel_order()
     test_peak_gradients_follow_a_rational_correction()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
