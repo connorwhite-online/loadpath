@@ -4,9 +4,10 @@ Both supports use the same UV chart. Preserve the three boundary rows
 needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
 a rational frustum, a saddle, the generated remote and Carrera interiors.
-The wider C3 correction was checked on high-degree blends and reopened
-Carrera STEP faces. The triangular rank check was compared with SVD
-on these solves and on nearly dependent modes.
+The wider C3 correction and its second search after a shortened step
+were checked on high-degree blends and reopened Carrera STEP faces.
+The triangular rank check was compared with SVD on these solves and
+on nearly dependent modes.
 Distances are in source units. Check the STEP joins after sewing.
 """
 import numpy as np
@@ -556,11 +557,8 @@ def _full_band_rank(R):
     return np.linalg.matrix_rank(R) == n
 
 
-def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
-    """Keep only the seam derivatives live for the nonlinear checks."""
-    from scipy.linalg import solve_triangular
-    from scipy.ndimage import maximum_filter
-
+def _balanced_model(surface, u, v, polish_limit):
+    """Factor the band energy once, including the optional pole penalty."""
     freedom = 8 if polish_limit is not None else 6
     modes, system = _band_problem(surface, surface, u, v, 4, freedom, curvature=True)
     if system is None:
@@ -584,15 +582,28 @@ def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     R, centre = reduced[:, :n], -reduced[:, n:]
     if not np.isfinite(reduced).all() or not _full_band_rank(R):
         return None
+    return modes, R, centre
+
+
+def _grid_peaks(q):
+    """Local maxima on the two cuts in each direction and over the grid."""
+    from scipy.ndimage import maximum_filter
+
+    nu, nv = ((n-1)//3 for n in q.shape)
+    seam = np.zeros(q.shape, bool)
+    seam[nu:-1:nu] = (q == maximum_filter(q, size=(1, 3)))[nu:-1:nu]
+    seam[:, nv:-1:nv] |= (q == maximum_filter(q, size=(3, 1)))[:, nv:-1:nv]
+    return seam, q == maximum_filter(q, size=3)
+
+
+def _balanced_proposal(surface, u, v, model, regional, missed=None):
+    """Linearise the peaks at the current fit in the original band basis."""
+    from scipy.linalg import solve_triangular
+
+    modes, R, centre = model
     U, V = _peak_basis(surface, "u", (0., *u, 1.)), _peak_basis(surface, "v", (0., *v, 1.))
     shape = (len(U[0]), len(V[0]))
     nu, nv = ((n-1)//3 for n in shape)
-
-    def peaks(q):
-        seam = np.zeros(shape, bool)
-        seam[nu:-1:nu] = (q == maximum_filter(q, size=(1, 3)))[nu:-1:nu]
-        seam[:, nv:-1:nv] |= (q == maximum_filter(q, size=(3, 1)))[:, nv:-1:nv]
-        return seam, q == maximum_filter(q, size=3)
 
     # Include potential new maxima from the unconstrained least-squares fit.
     poles = surface.poles - surface.poles.mean(axis=(0, 1))
@@ -602,12 +613,15 @@ def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     other = _rates(_peak_jets(surface, U, V, unconstrained)).reshape(shape)
     if not np.isfinite(q).all() or not np.isfinite(other).all():
         return None
-    seam, local = peaks(q)
-    extra, shifted = peaks(other)
+    seam, local = _grid_peaks(q)
+    extra, shifted = _grid_peaks(other)
     join_peak = q[seam].max()
     seam |= extra
     rms = np.sqrt(np.mean(q*q))
     selected = ((local | seam) & (q > rms)) | (shifted & (other > rms))
+    if missed is not None:
+        selected |= missed
+    limits = None
     if regional:
         # Compare predicted peaks relative to each patch and each movable
         # join. At a shared site use the most restrictive of these scales.
@@ -632,21 +646,76 @@ def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     cuts = np.zeros(shape, bool)
     cuts[nu:-1:nu] = cuts[:, nv:-1:nv] = True
     end = surface.with_poles(surface.poles + modes @ delta)
-    return end, U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
+    guard = U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
+    return end, delta, limits, guard
+
+
+class _NonFiniteRate(ValueError):
+    """A singular trial during a chart search."""
 
 
 def _balanced_band(surface, u, v, *, regional=False, within_limit=None, polish_limit=None):
-    """Propose one local minimax step, then check the actual nonlinear field."""
-    from scipy.optimize import minimize_scalar
-
-    proposal = _balanced_proposal(surface, u, v, regional=regional, polish_limit=polish_limit)
+    """Keep the first feasible correction if a second search fails."""
+    model = _balanced_model(surface, u, v, polish_limit)
+    if model is None:
+        return surface
+    proposal = _balanced_proposal(surface, u, v, model, regional)
+    if not regional or polish_limit is None:
+        model = None  # Only Polish can reuse the modes and QR factor.
     if proposal is None:
         return surface
-    end, U, V, cuts, start, join_peak = proposal
-    trial = _peak_blend(surface, end, u, v)
+    end, delta, limits, guard = proposal
+    best = _peak_blend(surface, end, u, v)
+    fit = _check_band(surface, best, u, v, guard, regional, within_limit)
+    if model is None or fit is surface or fit is best:
+        return fit
+
+    # The seam, regional or movement guard shortened the chart optimum.
+    # Keep peaks over the regional limits at the full proposal when
+    # linearising again. The basis, cuts and sample indices are unchanged.
+    U, V = guard[:2]
+    poles = end.poles - surface.poles.mean(axis=(0, 1))
+    q = _rates(_peak_jets(surface, U, V, poles)).reshape(limits.shape)
+    if not np.isfinite(q).all():
+        return fit
+    edges, maxima = _grid_peaks(q)
+    missed = (edges | maxima) & (q > limits)
+    if not missed.any():
+        return fit
+
+    # All searches above are on the same line. Project the accepted
+    # pole change onto it to recover the net fraction after backtracking.
+    # Translate the model ||R d - centre|| to the accepted point so the
+    # second step spends only the remaining energy, including the original
+    # pole penalty. The movement check still measures from the same source.
+    change = end.poles - surface.poles
+    squared = np.sum(change*change)
+    if not squared > 0.:
+        return fit
+    fraction = np.sum(change*(fit.poles - surface.poles)) / squared
+    if not 0. < fraction < 1.:
+        return fit
+    modes, R, centre = model
+    shifted = modes, R, centre - fraction*(R @ delta)
+    retry = _balanced_proposal(fit, u, v, shifted, regional, missed)
+    del model, modes, R, shifted
+    if retry is None:
+        return fit
+    end, _, _, guard = retry
+    try:
+        best = _peak_blend(fit, end, u, v)
+        return _check_band(fit, best, u, v, guard, regional, within_limit)
+    except _NonFiniteRate:
+        return fit
+
+
+def _check_band(surface, trial, u, v, guard, regional, within_limit):
+    """Check the actual nonlinear field, shortening the trial if needed."""
+    from scipy.optimize import minimize_scalar
+
     if trial is surface:
         return surface
-
+    U, V, cuts, start, join_peak = guard
     # A new limiting point can appear between the selected seam maxima.
     # Shorten the step on the actual seam field, then repeat the grid guard.
     change = _peak_jets(surface, U, V, trial.poles - surface.poles)[cuts]
@@ -756,7 +825,7 @@ def _peak_blend(left, right, u, v):
             for start, jets in cached or strips():
                 q = rates(t, jets)
                 if not np.all(np.isfinite(q)):
-                    raise ValueError("non-finite curvature rate in transition")
+                    raise _NonFiniteRate("non-finite curvature rate in transition")
                 coarse = max(coarse, q.reshape(-1, len(V[0]))[start%2::2, ::2].max(initial=0.))
                 i = q.argmax()
                 if q[i] > peak:
@@ -847,6 +916,9 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     Local unless the wider step passes the same movement, chart, join
     and per-region checks. Penalise RMS pole displacement and limit each
     pole's change from Local to the movement tolerance as well.
+    If these checks shorten the chart optimum, try one further step
+    from the accepted fit, accounting for peaks exposed by the first
+    proposal. Both steps share the original energy and movement limits.
     The extra solve and searches cost time even on rejection.
     Polishing never raises the Local degree.
     If both starting fits exceed the budget, Balanced and Local can
