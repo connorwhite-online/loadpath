@@ -637,13 +637,26 @@ def _balanced_band(surface, u, v, *, regional=False, within_limit=None):
         # Stop halving once the squared correction is at roundoff
         # relative to the centred net.
         resolution = np.sqrt(np.finfo(float).eps)*np.linalg.norm(surface.poles - origin)
+
+        def improves(candidate):
+            current = _region_peaks(candidate, u, v, origin)
+            return current is not None and np.all(current < initial)
+
         while True:
-            current = _region_peaks(trial, u, v, origin)
-            if current is not None and np.all(current < initial):
-                # A shorter step can retain some of the gain when the
-                # full correction would leave the movement budget.
-                if within_limit is None or within_limit(trial):
+            if within_limit is None or within_limit(trial):
+                if improves(trial):
                     break
+            else:
+                # Halving can discard nearly half the admissible correction.
+                # Test the midpoint between this step and its half, checking
+                # movement before the expensive scans. A failed midpoint
+                # leaves the original backtracking sequence intact.
+                mid = surface.with_poles(surface.poles + .75*(trial.poles - surface.poles))
+                if (np.linalg.norm(mid.poles - surface.poles) > resolution
+                        and within_limit(mid) and worst(.75*fraction) < join_peak
+                        and improves(mid) and _peak_blend(surface, mid, u, v) is mid
+                        and _passes_span_peaks(surface, mid, u, v)):
+                    return mid
             fraction *= .5
             end = surface.with_poles(surface.poles + .5*(trial.poles - surface.poles))
             if np.linalg.norm(end.poles - surface.poles) <= resolution or not worst(fraction) < join_peak:
@@ -651,6 +664,10 @@ def _balanced_band(surface, u, v, *, regional=False, within_limit=None):
             trial = _peak_blend(surface, end, u, v)
             if trial is not end:
                 return surface
+    return trial if _passes_span_peaks(surface, trial, u, v) else surface
+
+
+def _passes_span_peaks(surface, trial, u, v):
     # An extra knot may hide a narrow spike on a join even when the
     # largest rate on the whole chart improves. Resolve those spans too.
     for axis, cross, fixed in (("u", "v", v), ("v", "u", u)):
@@ -667,8 +684,8 @@ def _balanced_band(surface, u, v, *, regional=False, within_limit=None):
             return _rates(_peak_jets(s, A, B, net)).max()
 
         if not span_peak(trial) <= span_peak(surface):
-            return surface
-    return trial
+            return False
+    return True
 
 
 def _peak_blend(left, right, u, v):
@@ -782,7 +799,9 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     fixed core. Require lower sampled peaks on every one of them at two
     resolutions. This adds a band solve, searches and per-span checks.
     When Balanced fits, shorten the local step if necessary to stay
-    within the movement limit. Retain Balanced if the search fails.
+    within the movement limit. When a step exceeds the limit, also
+    try the midpoint to its half step, with the same peak checks.
+    Retain Balanced if the search fails.
     If both starting fits exceed the budget, Balanced and Local can
     still use the refined fit as a search origin. Only return a surface
     bounded against the original support at corresponding UVs.

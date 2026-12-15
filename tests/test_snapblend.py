@@ -456,6 +456,14 @@ def test_local_shortens_a_step_to_preserve_the_movement_bound():
     assert low < bound <= limit < high
     np.testing.assert_allclose(fit.poles, (start.poles + full.poles)/2, atol=1.e-10, rtol=0)
 
+    # Now even half is over budget. Recover the midpoint between a
+    # quarter and a half while retaining the same core and rim.
+    tighter = low + 7*(high - low)/16
+    shorter, _, actual = snapblend.reblend(saddle, target, **kw, tolerance=tighter, fair="local")
+    assert low < actual <= tighter < bound
+    np.testing.assert_allclose(shorter.poles, start.poles + 3*(full.poles - start.poles)/8,
+                               atol=1.e-10, rtol=0)
+
 
 def test_local_step_reduces_each_transition_and_free_join_peak():
     crown = _crown()
