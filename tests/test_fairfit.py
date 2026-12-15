@@ -1125,6 +1125,19 @@ def test_height_graph_lighting_matches_full_surface_and_control_derivatives():
     jac = highlight._linearise(lambda z: highlight._quartic(z, field), jet[:1], basis[:1])
     assert np.all(jac == 0.)
 
+    # Sixth powers still integrate with a single factor of area. Check
+    # the Jacobian independently via the full third-order surface jets.
+    def sixth(z):
+        r = reference(z) / np.sqrt(weights[:, None])
+        da = np.sqrt(1 + np.sum(z[:, :2]**2, axis=1, keepdims=True))
+        return r * (np.sum(r*r, axis=1, keepdims=True) / da)
+
+    expected = np.sum(reference(jet)**2, axis=1)**3 / (weights**3 * area**2)
+    np.testing.assert_allclose(np.sum(highlight._sextic(jet, field)**2, axis=1), expected, rtol=1e-12)
+    jac = highlight._linearise(lambda z: highlight._sextic(z, field), jet, basis)
+    columns = [sixth(jet + 1e-30j * v).imag.ravel() * 1e30 for v in basis.transpose(2, 0, 1)]
+    np.testing.assert_allclose(jac, np.column_stack(columns), rtol=1e-11, atol=1e-12)
+
 
 def test_reflection_phase_derivatives_match_the_mirror_law():
     from loadpath.highlight import field
@@ -1455,6 +1468,62 @@ def test_quartic_refinement_limits_local_variation_and_screens_turns():
     np.testing.assert_array_equal(kept.poles, start.poles)
 
 
+def test_sextic_peak_check_includes_edges_without_changing_quadrature():
+    from loadpath import highlight
+
+    nodes, weights = highlight._quadrature((7, 8), 9)
+    closed, padded = highlight._quadrature((7, 8), 9, boundary=True)
+    for t, full in zip(nodes, closed):
+        np.testing.assert_array_equal(full, np.r_[0., t, 1.])
+    expected = np.pad(weights.reshape(len(nodes[0]), len(nodes[1])), 1)
+    np.testing.assert_array_equal(padded.reshape(expected.shape), expected)
+
+
+def test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound():
+    from loadpath import highlight, panelerror, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/12), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(3.), 36.]
+    samples = np.vstack((np.dstack((x/60, y/80, points)).reshape(-1, 5), probe))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+    options = dict(axis=1, poles=(7, 8), peak_samples=samples,
+                   peak_triangles=triangles, triangle_precision=.0001)
+    with np.testing.assert_raises_regex(ValueError, "at least two"):
+        highlight.fit(points, energy="angular", refine_loss="sextic", refine=1, **options)
+    with np.testing.assert_raises_regex(ValueError, "angular or fairfit"):
+        highlight.fit(points, refine_loss="sextic", refine=2, **options)
+
+    # Evaluate the combined norm at independent cell centres in the
+    # local viewing frame, including the actual surface area element.
+    def measure(s, field):
+        t = (np.arange(88) + .5)/88
+        d = np.stack([s.derivative(t, t, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                      for a, b in ff._DERIVS], axis=1)
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        r = ff.variation_residual(d, highlights=field)
+        square = np.sum(r*r, axis=1) / area
+        return np.array([np.mean(square**3 * area), square.max()])
+
+    for energy, field in (("fairfit", None), ("angular", stripefield.Field())):
+        first = highlight.fit(points, energy=energy, refine_loss="quartic", refine=1, **options)
+        result = highlight.fit(points, energy=energy, refine_loss="sextic", refine=2, **options)
+        assert result.fit["refineLoss"] == "sextic"
+        assert np.all(measure(result, field) < measure(first, field))
+        assert result.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        peak = panelerror.triangle_peak(result.face(), samples[:-1, 2:], triangles, samples[:-1, :2], .00005)
+        assert result.fit["trianglePeak"] == peak and peak["upper"] <= .5
+
+    # Starting from two quartic rounds instead, the sixth-power trial
+    # sharpens the sampled peak. Its triangle bound must be discarded too.
+    start = highlight.fit(points, energy="angular", refine_loss="quartic", refine=2, **options)
+    kept = highlight.fit(points, energy="angular", refine_loss="sextic", refine=4, **options)
+    np.testing.assert_array_equal(kept.poles, start.poles)
+    assert kept.fit["trianglePeak"] == start.fit["trianglePeak"]
+
+
 def test_highlight_refine_reuses_bracket_projections():
     from loadpath.highlight import _refine
 
@@ -1733,6 +1802,8 @@ if __name__ == "__main__":
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
+              test_sextic_peak_check_includes_edges_without_changing_quadrature,
+              test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,

@@ -1755,6 +1755,56 @@ STEP import, fitting and rendering. All five reported values matched
 exactly for every light and face. Peak traced memory for the dense
 sweep stayed at about 43 MiB.
 
+### A second pass for concentrated reflection peaks
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb start --triangle-precision .0001 --refine 2 --quartic --repeats 1
+python bench/porsche_reflection.py porsche.glb staged --triangle-precision .0001 --refine 4 --sextic --repeats 1
+```
+
+For a guarded angular or fairfit scan, `refine_loss="sextic"` spends
+the first `refine // 2` rounds on quartic refinement. The remaining
+rounds minimize the integral of the sixth power of local variation.
+At least two rounds are required in total. Each stage inherits the
+previous net's training RMS ceiling. The point limits, triangle bounds
+when requested and curvature comb checks apply to both stages.
+
+The higher power puts more weight on isolated peaks. Use nine Gauss
+points per span in each direction and count surface area once. A smaller
+integral can still hide a sharper peak at the rim. Also sample the edges
+and corners with zero quadrature weight. Keep the quartic net and its
+triangle bound unless the maximum local norm over this closed grid falls.
+This guard measures the combined fit objective. It does not bound the
+unweighted reflection variation at every light or between samples.
+
+The second command renders four quartic rounds beside two quartic plus
+two sextic rounds. The first command supplies the intermediate two-round
+baseline. On each reopened STEP face, repeat the 16-light sweep above,
+then use `Field(angles=(np.arange(32)+.5)*180/32).metrics(surface, n=512)`
+for a separate check. Field values are in µrad/mm².
+
+| Rounds | 16-light peak | 32-light peak | 32-light RMS | Withheld centre RMS mm | Six fits CPU s | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 2 quartic | 55.60 | 55.92 | 8.33 | 0.14417 | 1.74 | 40.5 |
+| 4 quartic | 56.01 | 56.25 | 8.26 | 0.14410 | 2.69 | 41.7 |
+| 2 quartic + 2 sextic | 52.10 | 52.33 | 8.73 | 0.14442 | 3.73 | 96.1 |
+
+Against two quartic rounds, the worst of 32 lights fell on five windows.
+The roof kept its two-round net. The +X door peak moved from 81.5625°
+to 75.9375°. The −X door fell from 52.26 to 50.36. RMS variation rose
+on every changed window, and some individual peaks rose, including the
+hood at 80°. Use this option when the worst reflection matters more
+than average variation. All six stayed A+ at 65, 129 and 257. No misses
+exceeded 0.5 mm at 6,144 withheld centres or 43,630 probes. Rechecking
+the staged fits against the clipped triangles at 0.00001 mm precision
+gave a largest upper bound below 0.499918 mm. These windows have no joins.
+
+CPU sums per-face medians of eight alternating warm runs on one BLAS
+thread, including trial comb and triangle checks. Mesh preparation, STEP
+and final grading are separate. Memory is the largest per-face median
+peak traced allocation over three additional runs.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

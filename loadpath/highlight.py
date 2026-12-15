@@ -113,20 +113,38 @@ def _linearise(residual, jet, basis):
     return J.reshape(-1, basis.shape[-1])
 
 
-def _quadrature(poles, order):
+def _quadrature(poles, order, *, boundary=False):
     q, weights = np.polynomial.legendre.leggauss(order)
     nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
-    return nodes, np.sqrt(np.kron(*[np.tile(weights, n-5) for n in poles]))[:, None]
+    axes = [np.tile(weights, n-5) for n in poles]
+    if boundary:
+        # Include all four edges and corners in the peak check without
+        # assigning surface area to the extra samples.
+        nodes = [np.r_[0., t, 1.] for t in nodes]
+        axes = [np.pad(w, 1) for w in axes]
+    return nodes, np.sqrt(np.kron(*axes))[:, None]
+
+
+def _variation(jet, highlights):
+    """Area-weighted residual and squared local norm before quadrature."""
+    r = fairfit.graph_variation(jet, highlights=highlights)
+    # r already contains sqrt(dA). Remove it from the local norm so
+    # higher powers still integrate against one factor of area. Use
+    # products without conjugation for the complex-step Jacobian.
+    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+    return r, np.sum(r*r, axis=1, keepdims=True) / area
 
 
 def _quartic(jet, highlights):
     """Residual for the area integral of the fourth power of local variation."""
-    r = fairfit.graph_variation(jet, highlights=highlights)
-    # r already contains sqrt(dA). Multiply by the local norm before
-    # applying quadrature so neither area nor Gauss weights are squared.
-    # Use products without conjugation for the complex-step Jacobian.
-    area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
-    return r * np.sqrt(np.sum(r*r, axis=1, keepdims=True) / area)
+    r, square = _variation(jet, highlights)
+    return r * np.sqrt(square)
+
+
+def _sextic(jet, highlights):
+    """Residual for the area integral of the sixth power of local variation."""
+    r, square = _variation(jet, highlights)
+    return r * square
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
@@ -156,10 +174,13 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     and point limits. The point limits alone leave gaps between probes.
     With 'angular' or 'fairfit', refine_loss='quartic' targets local
     concentrations by integrating the fourth power of the combined
-    variation norm during refinement. This option uses OpenCascade and
-    screens candidate faces for curvature wiggles before accepting a
-    step. RMS variation can increase. Checked on a rippled height scan
-    and six reopened Carrera windows.
+    variation norm during refinement. 'sextic' spends the first
+    refine // 2 rounds on quartic refinement and the rest on the
+    sixth power. Keep the quartic result unless the sampled maximum
+    of the same local norm also falls, including the boundary. Both
+    options use OpenCascade to screen candidate faces for curvature
+    wiggles. RMS variation and individual light peaks can increase.
+    Checked on a rippled height scan and six reopened Carrera windows.
 
     To bound error over whole source triangles, pass triples of
     zero-based indices into peak_samples as peak_triangles, and a positive
@@ -177,10 +198,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
-    if refine_loss not in ("quadratic", "quartic"):
-        raise ValueError("expected quadratic or quartic refine_loss")
-    if refine_loss == "quartic" and (not refine or energy not in ("angular", "fairfit")):
-        raise ValueError("quartic refine_loss requires positive refine and angular or fairfit energy")
+    if refine_loss not in ("quadratic", "quartic", "sextic"):
+        raise ValueError("expected quadratic, quartic or sextic refine_loss")
+    if refine_loss != "quadratic" and (not refine or energy not in ("angular", "fairfit")):
+        raise ValueError(f"{refine_loss} refine_loss requires positive refine and angular or fairfit energy")
+    if refine_loss == "sextic" and refine < 2:
+        raise ValueError("sextic refine_loss requires at least two refinement rounds")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -363,14 +386,16 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
-            if refine_loss == "quartic":
+            if refine_loss == "quadratic":
+                heights = _refine(heights, project, basis, residual, origin, Ts, transform,
+                                  refine, multiplier, certify)
+            else:
                 from .paneltrim import _regular_trim
 
-                # Double the quadrature order for the higher powers.
-                # The quadratic multiplier has different physical units.
+                # Start with the fourth power. A direct jump to the sixth
+                # can concentrate the correction at a few extreme samples.
                 nodes, weights = _quadrature(poles, 6)
                 basis = _matrix(poles, lengths, nodes, inv)
-                multiplier = None
 
                 def loss(jet):
                     return _quartic(jet, highlights) * weights
@@ -381,11 +406,31 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     trial = net.copy()
                     trial[:, :, axis] = candidate
                     return _regular_trim(S.Surface(trial, 5, 5).face(), nested_comb=True)
-            else:
-                loss, regular = residual, None
 
-            heights = _refine(heights, project, basis, loss, origin, Ts, transform,
-                              refine, multiplier, certify, screen=regular)
+                # Reset the multiplier when changing physical units.
+                first = refine if refine_loss == "quartic" else refine // 2
+                heights = _refine(heights, project, basis, loss, origin, Ts, transform,
+                                  first, None, certify, screen=regular)
+                if refine_loss == "sextic":
+                    nodes, weights = _quadrature(poles, 9, boundary=True)
+                    basis = _matrix(poles, lengths, nodes, inv)
+
+                    def sixth(jet):
+                        return _sextic(jet, highlights) * weights
+
+                    def peak(h):
+                        jet = basis @ (Ts[0] @ h @ Ts[1].T).ravel()
+                        return _variation(jet, highlights)[1].max()
+
+                    # A smaller integral can still hide a sharper local
+                    # peak. Restore the matching triangle bound on fallback.
+                    previous = check
+                    candidate = _refine(heights, project, basis, sixth, origin, Ts, transform,
+                                        refine - first, None, certify, screen=regular)
+                    if candidate is not heights and peak(candidate) < peak(heights):
+                        heights = candidate
+                    else:
+                        check = previous
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
@@ -398,7 +443,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             surface.fit.update(trianglePeak=check, triangleWitnessUV=witnesses)
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
-    if refine_loss == "quartic":
+    if refine_loss != "quadratic":
         surface.fit["refineLoss"] = refine_loss
     return surface
 
