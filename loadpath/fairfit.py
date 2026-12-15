@@ -24,7 +24,9 @@ the same cage with
    and cylinder zero to rounding, a cubic graph's (a, b, c, d), the same
    through skewed parameters), the model's slope against a finite
    difference of the energy (1e-5), rigid motions free
-   (tests/test_fairfit.py). `"plate"` is thin-plate bending on the fine
+   (tests/test_fairfit.py). The packed calculation was checked against
+   the full curvature frame on skew charts and Carrera C3 grids.
+   `"plate"` is thin-plate bending on the fine
    limit mesh (cotangent operators) and `"bending"` is
    `subd.cage_bending`'s Laplacian squared on the cage, both kept for
    the comparison (below). No energy point lies on a face that touches a
@@ -175,6 +177,7 @@ the last.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 import time
 
@@ -366,6 +369,66 @@ def _stencils(c):
     return f, S.reshape(len(f), 16)
 
 
+def _curvature_components(E, F, da, b, u, v, third):
+    """Project the covariant derivative on one site or arrays of sites."""
+    # The derivative of the second form is symmetric in all three slots
+    # (Codazzi). Each pair of indices contributes one connection term.
+    b0, b1, b2 = b
+    u0, u1, u2 = u
+    v0, v1, v2 = v
+    c0 = third[0] - 3*(u0*b0 + v0*b1)
+    c1 = third[1] - (u0*b1 + v0*b2) - 2*(u1*b0 + v1*b1)
+    c2 = third[2] - (u2*b0 + v2*b1) - 2*(u1*b1 + v1*b2)
+    c3 = third[3] - 3*(u2*b1 + v2*b2)
+
+    # e = a Su, f = h Su + k Sv. Contract with f successively,
+    # avoiding the zero terms and repeated mixed partials.
+    a = 1 / np.sqrt(E)
+    k = 1 / (da * a)
+    h = -(F / E) * k
+    d0, d1, d2 = h*c0 + k*c1, h*c1 + k*c2, h*c2 + k*c3
+    g0, g1 = h*d0 + k*d1, h*d1 + k*d2
+    return (a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), (a, h, k)
+
+
+@lru_cache(maxsize=1)
+def _packed_tensor_kernel():
+    """Fuse the frame and projections on coordinate-major C3 grids."""
+    try:
+        from numba import config, njit
+        from numba.extending import register_jitable
+    except Exception:  # As in raster, a broken JIT installation leaves NumPy available.
+        return None
+    if config.DISABLE_JIT:
+        return None
+    register_jitable(_curvature_components)
+
+    @njit(cache=True, error_model="numpy")
+    def packed(D, E, F, N, da):
+        def dot(x, y):
+            return x[0]*y[0] + x[1]*y[1] + x[2]*y[2]
+
+        def dual(x, y, area):
+            return ((x[1]*y[2] - x[2]*y[1])/area,
+                    (x[2]*y[0] - x[0]*y[2])/area,
+                    (x[0]*y[1] - x[1]*y[0])/area)
+
+        t = np.empty((len(D), 4))
+        for i in range(len(D)):
+            d, area = D[i], da[i]
+            n = N[i, 0]/area, N[i, 1]/area, N[i, 2]/area
+            su, sv = dual(d[1], n, area), dual(n, d[0], area)
+            b = dot(n, d[2]), dot(n, d[3]), dot(n, d[4])
+            u = dot(su, d[2]), dot(su, d[3]), dot(su, d[4])
+            v = dot(sv, d[2]), dot(sv, d[3]), dot(sv, d[4])
+            third = dot(n, d[5]), dot(n, d[6]), dot(n, d[7]), dot(n, d[8])
+            row, _ = _curvature_components(E[i], F[i], area, b, u, v, third)
+            t[i, 0], t[i, 1], t[i, 2], t[i, 3] = row
+        return t
+
+    return packed
+
+
 class _Exact:
     """The limit surface's derivatives up to the third, exactly, at the
     Gauss points of every fine face that is one bicubic span (all but the
@@ -466,31 +529,32 @@ class _Exact:
         N = _Exact._cross(Su, Sv)
         da = np.sqrt(dot(N, N))
         order = "F" if Su.dtype == np.float64 and Su.flags.f_contiguous else "C"
+        # Only the packed layout sums the three coordinates in order.
+        # Keep NumPy's area reduction above, even on that layout. A
+        # finite result can mask underflow, so respect its diagnostics.
+        errors = np.geterr()
+        if (order == "F" and not (frame or graph) and len(D) > 1
+                and type(D) is np.ndarray and D.flags.aligned and D.shape[1:] == (9, 3)
+                and errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}):
+            packed = _packed_tensor_kernel()
+            if packed is not None:
+                t = packed(D, E, F, N, da)
+                if np.isfinite(t).all():
+                    return t, da
+                # Replay degenerate sites with the usual NumPy diagnostics.
         n = np.divide(N, da[:, None], order=order)
         dual_u = _Exact._cross(Sv, n, order)
         dual_v = _Exact._cross(n, Su, order)
         dual_u /= da[:, None]
         dual_v /= da[:, None]
-        # The covariant derivative of the second form is symmetric in
-        # all three slots (Codazzi). Each pair of indices contributes
-        # one connection term. Compute the four distinct entries once.
-        b0, b1, b2 = (dot(n, D[:, j]) for j in (2, 3, 4))
-        u0, u1, u2 = (dot(dual_u, D[:, j]) for j in (2, 3, 4))
-        v0, v1, v2 = (dot(dual_v, D[:, j]) for j in (2, 3, 4))
-        c0 = dot(n, D[:, 5]) - 3*(u0*b0 + v0*b1)
-        c1 = dot(n, D[:, 6]) - (u0*b1 + v0*b2) - 2*(u1*b0 + v1*b1)
-        c2 = dot(n, D[:, 7]) - (u2*b0 + v2*b1) - 2*(u1*b1 + v1*b2)
-        c3 = dot(n, D[:, 8]) - 3*(u2*b1 + v2*b2)
-
-        # e = a Su, f = h Su + k Sv. Contract with f successively,
-        # avoiding the zero terms and repeated mixed partials.
-        a = 1 / np.sqrt(E)
-        k = 1 / (da * a)
-        h = -(F / E) * k
-        d0, d1, d2 = h*c0 + k*c1, h*c1 + k*c2, h*c2 + k*c3
-        g0, g1 = h*d0 + k*d1, h*d1 + k*d2
-        t = np.stack((a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), 1)
+        b = tuple(dot(n, D[:, j]) for j in (2, 3, 4))
+        u = tuple(dot(dual_u, D[:, j]) for j in (2, 3, 4))
+        v = tuple(dot(dual_v, D[:, j]) for j in (2, 3, 4))
+        third = tuple(dot(n, D[:, j]) for j in (5, 6, 7, 8))
+        components, (a, h, k) = _curvature_components(E, F, da, b, u, v, third)
+        t = np.stack(components, 1)
         if frame or graph:
+            b0, b1, b2 = b
             l, m = h*b0 + k*b1, h*b1 + k*b2
             B = np.stack((a*a*b0, a*l, h*l + k*m), 1)
             if graph:

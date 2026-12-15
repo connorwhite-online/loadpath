@@ -9,6 +9,8 @@ from loadpath.benchmarks import generated as g
 
 
 def test_curvature_frame_on_packed_grids_and_active_sites():
+    import warnings
+
     rng = np.random.default_rng(24)
     # A skew tangent frame with both normal and tangential higher derivatives.
     rows = rng.normal(size=(37, 9, 3))
@@ -22,6 +24,11 @@ def test_curvature_frame_on_packed_grids_and_active_sites():
         normal = np.cross(su, sv)
         area = np.sqrt(np.einsum("ij,ij->i", normal, normal))
         t, da, (n, e, f, form) = ff._Exact.tensor(jets, frame=True)
+        # C3 peak searches use just the tensor. The packed loop must
+        # agree with the full NumPy frame down to the reduction order.
+        tensor, weight = ff._Exact.tensor(jets)
+        np.testing.assert_array_equal(tensor, t)
+        np.testing.assert_array_equal(weight, da)
         np.testing.assert_array_equal(da, area)
         np.testing.assert_array_equal(n, normal / area[:, None])
         np.testing.assert_allclose(np.cross(e, f), n, atol=1.e-14, rtol=1.e-14)
@@ -30,6 +37,26 @@ def test_curvature_frame_on_packed_grids_and_active_sites():
         graph, _ = ff._Exact.tensor(np.ascontiguousarray(jets), graph=True)
         np.testing.assert_allclose(form, graph[:, 2:5], atol=1.e-14, rtol=1.e-13)
         np.testing.assert_allclose(t, graph[:, 5:], atol=1.e-14, rtol=1.e-13)
+
+    singular = grid.copy(order="K")
+    singular[3, 1] = singular[3, 0]
+    with np.errstate(invalid="raise"), np.testing.assert_raises(FloatingPointError):
+        ff._Exact.tensor(singular)
+    with np.errstate(invalid="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        bad, _ = ff._Exact.tensor(singular)
+    assert any(r.category == RuntimeWarning for r in reports)
+    assert np.isnan(bad[3]).all()
+
+    # The connection term can underflow even when every result is finite.
+    tiny = np.zeros_like(grid)
+    tiny[:, 0, 0] = tiny[:, 1, 1] = 1.
+    tiny[:, 2, 0] = tiny[:, 2, 2] = 1.e-240
+    with np.errstate(under="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        flat, _ = ff._Exact.tensor(tiny)
+    assert any("underflow" in str(r.message) for r in reports)
+    assert np.isfinite(flat).all()
 
 
 def test_cage_highlight_gradient_and_skew_frame():
