@@ -315,6 +315,62 @@ def test_refined_peak_uses_spare_band_rows_and_respects_movement_limit():
         snapblend.reblend(source, target, fair="refined", tolerance=.001, **kw)
 
 
+def test_peak_gradients_follow_a_rational_correction():
+    from loadpath.fairfit import _DERIVS
+
+    # Check paired samples on a skew chart with a repeated knot.
+    s = _crown()
+    poles = s.poles.copy()
+    poles[..., 0] += .2*poles[..., 1]
+    weights = 1. + .03*poles[..., 0]*poles[..., 1]
+    s = S.Surface(poles, weights=weights).insert_knots(u=[.4, .4])
+    x, y = np.array([.22, .57, .71]), np.array([.79, .35, .58])
+    U, V = [{d: s._basis(axis, t, d) for d in range(4)} for axis, t in (("u", x), ("v", y))]
+
+    def jets(surface):
+        return np.stack([surface.derivative(x, y, i, j, grid=False) for i, j in _DERIVS], axis=1)
+
+    modes = np.random.default_rng(17).normal(size=(*s.poles.shape[:2], 2))
+    direction = np.array([[.2, -.1, .3], [-.15, .5, .2]])
+    grad = snapblend._peak_gradients(s, modes, jets(s), U, V)
+    h = 1.e-6
+    step = h*(modes @ direction)
+    a, b = [snapblend._rates(jets(s.with_poles(s.poles + sign*step))) for sign in (1., -1.)]
+    np.testing.assert_allclose(np.einsum("ijk,jk->i", grad, direction), (a-b)/(2*h), rtol=1.e-6)
+
+
+def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
+    flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
+    flat = flat.with_poles(flat.poles * [50., 12.5, 1.])
+    g = flat.with_poles(flat.poles + [0., 0., .08]).geom.Copy()
+    g.IncreaseDegree(15, 15)
+    target = S.Surface.from_geom(g)
+    u, v = (.25, .65), (.2, .75)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(flat, target, u=u, v=v, tolerance=.5, fair="balanced")
+    kw = dict(u=u, v=v, continuity=3)
+    ref, _, limit = snapblend.reblend(flat, target, **kw, tolerance=.5, fair="refined")
+    new, faces, bound = snapblend.reblend(flat, target, **kw, tolerance=.5, fair="balanced")
+    t = np.linspace(0., 1., 161)
+
+    def peaks(s):
+        # Independent third derivatives in physical coordinates on the shallow graph.
+        def rate(x, y):
+            return np.sqrt(sum(c*s.derivative(x, y, i, j)[..., 2]**2
+                               for i, j, c in S._energy_terms("jerk", 100., 50.))).max()
+        return np.array([rate(t, t), max(rate(u, t), rate(t, v))])
+
+    assert np.all(peaks(new) < peaks(ref))
+    np.testing.assert_allclose(faces[1][1](t, t)[..., 2], 5.08, atol=1.e-10, rtol=0)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      ref.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+    assert limit < bound <= .5
+    other, _, actual = snapblend.reblend(flat, target, **kw, tolerance=(limit+bound)/2, fair="balanced")
+    np.testing.assert_array_equal(other.poles, ref.poles)
+    assert actual == limit
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -362,5 +418,7 @@ if __name__ == "__main__":
     test_peak_search_recovers_plane_between_opposite_crowns()
     test_peak_band_reduces_local_rate_without_changing_degree_or_core()
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
+    test_peak_gradients_follow_a_rational_correction()
+    test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

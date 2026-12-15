@@ -263,7 +263,7 @@ def _band_intervals(surface, axis, cuts, modes, chebyshev=False):
                 yield w[start+a:start+b], {d: B[a:b] for d, B in enumerate(basis)}, np.any(modes[active], axis=0)
 
 
-def _band_system(old, whole, u, v, fields, source_net, lengths):
+def _band_system(old, whole, u, v, fields, source_net, lengths, curvature=False):
     """Reduce each rectangle locally, keeping a single global solve across cuts."""
     factors = list(S._energy_terms("jerk", *lengths))
     blocks = []
@@ -281,12 +281,21 @@ def _band_system(old, whole, u, v, fields, source_net, lengths):
                 k = slice(start, start+step)
                 Bu = {d: B[k] for d, B in U.items()}
                 # The two charts share knots, but each has its own denominator.
-                edit = whole._partials(Bu, V, values=local, order=3)
-                base = old._partials(Bu, V, values=source_net, order=3)
+                edit = whole._partials(Bu, V, values=local, order=3, include_lower=curvature)
+                if curvature:
+                    # Freeze the frame and lower derivatives. The principal
+                    # term in the curvature-rate change is the normal part
+                    # of the third derivative of the correction.
+                    rates = _normal_rates(edit)
+                else:
+                    base = old._partials(Bu, V, values=source_net, order=3)
                 rows = [R]
                 for du, dv, c in factors:
                     block = edit[du, dv]
-                    block[..., -3:] -= base[du, dv]
+                    if curvature:
+                        block[..., -3:] = rates[du, dv]
+                    else:
+                        block[..., -3:] -= base[du, dv]
                     block *= np.sqrt(c*np.outer(wx[k], wy))[..., None]
                     rows.append(block.reshape(-1, n))
                 R = np.linalg.qr(np.vstack(rows), mode="r")
@@ -337,7 +346,7 @@ def _fair_band(old, whole, u, v, continuity, fair):
     return old, result, fallback
 
 
-def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
+def _band_problem(old, whole, u, v, jets, freedom, chebyshev=False, curvature=False):
     A = _band_basis(whole.uknots, whole.udeg, u, jets, freedom)
     B = _band_basis(whole.vknots, whole.vdeg, v, jets, freedom)
     # At least one factor must vanish throughout the core. Apply the
@@ -358,33 +367,206 @@ def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
     fields = np.concatenate((modes, whole.poles - origin), axis=2)
     us = _band_intervals(whole, "u", u, A[:, i], chebyshev)
     vs = list(_band_intervals(whole, "v", v, B[:, j], chebyshev))
-    R = _band_system(old, whole, us, vs, fields, source_net, lengths)
+    return modes, _band_system(old, whole, us, vs, fields, source_net, lengths, curvature)
+
+
+def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
+    modes, R = _band_problem(old, whole, u, v, jets, freedom, chebyshev)
     delta = np.linalg.lstsq(R[:, :-3], -R[:, -3:], rcond=None)[0]
     return whole.with_poles(whole.poles + modes @ delta)
+
+
+def _peak_basis(surface, axis, knots):
+    T, degree, _ = surface._axis(axis)
+    # Resolve squared derivatives, doubling for rational spans as in
+    # Surface.quadrature. Include every cut in both nested grids.
+    count = 2 * degree * (2 if surface.weights is not None else 1)
+    t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
+    x = np.r_[t.T.ravel(), knots[-1]]
+    return dict(enumerate(S._coxdeboor(T, degree, x, 3, through=True)))
+
+
+def _rates(jets):
+    from .fairfit import _Exact
+    tensor, _ = _Exact.tensor(jets)
+    return np.sqrt((tensor*tensor) @ [1., 3., 3., 1.])
+
+
+def _normal_rates(data):
+    """Lift the physical curvature derivative back to normal vectors in the UV chart."""
+    from .fairfit import _DERIVS, _Exact
+    jets = np.stack([data[k][..., -3:].reshape(-1, 3) for k in _DERIVS], axis=1)
+    tensor, _, (n, e, f, _) = _Exact.tensor(jets, frame=True)
+    # Su = a e, Sv = b e + c f. Contract the symmetric cubic in each slot.
+    a = _Exact._dot(e, jets[:, 0])
+    b, c = _Exact._dot(e, jets[:, 1]), _Exact._dot(f, jets[:, 1])
+    x, y, z, w = tensor.T
+    xy, yz, zw = b*x + c*y, b*y + c*z, b*z + c*w
+    l, m = b*xy + c*yz, b*yz + c*zw
+    rates = (a*a*a*x, a*a*xy, a*l, b*l + c*m)
+    shape = (*data[0, 0].shape[:2], 3)
+    return {k: (r[:, None]*n).reshape(shape) for k, r in zip(_DERIVS[-4:], rates)}
+
+
+def _peak_gradients(surface, modes, jets, U, V):
+    """Complex-step derivative of each limiting rate in every free band mode."""
+    from .fairfit import _DERIVS
+    D = jets.astype(complex)
+    grad = np.empty_like(jets)
+    for j in range(len(_DERIVS)):
+        for k in range(3):
+            D[:, j, k] += 1.e-30j
+            grad[:, j, k] = _rates(D).imag / 1.e-30
+            D[:, j, k] -= 1.e-30j
+    rows = surface._partials(U, V, grid=False, rows=True, order=3, include_lower=True)
+    net = modes.reshape(-1, modes.shape[2])
+    return np.stack([rows[k] @ net for k in _DERIVS], axis=2) @ grad
+
+
+def _minimax_step(R, centre, rates, gradients):
+    """Minimise the largest linearised rate on a ball in QR coordinates.
+
+    A correction d costs ||R d - centre||² plus a constant in the local
+    least-squares model. Use the cost of no change as the radius limit.
+    The dual maximises the minimum of a convex combination of the rate
+    planes. Its dimension is the number of selected peaks.
+    """
+    from scipy.linalg import solve_triangular
+    from scipy.optimize import minimize
+
+    radius = np.linalg.norm(centre)
+    g = solve_triangular(R, gradients.transpose(1, 0, 2).reshape(len(R), -1), trans="T")
+    g = g.reshape(len(R), len(rates), 3).transpose(1, 0, 2)
+    intercept = (rates + np.einsum("ijk,jk->i", g, centre)) / rates.max()
+    H = (g * (radius / rates.max())).reshape(len(rates), -1)
+    if not np.isfinite(H).all() or not np.isfinite(intercept).all():
+        return None
+    gram = H @ H.T
+
+    def objective(w):
+        t = gram @ w
+        norm = np.sqrt(max(w @ t, 0.))
+        return norm - w @ intercept, t / max(norm, np.finfo(float).eps) - intercept
+
+    simplex = dict(type="eq", fun=lambda w: w.sum()-1, jac=lambda w: np.ones_like(w))
+    fit = minimize(objective, np.full(len(rates), 1./len(rates)), jac=True, method="SLSQP",
+                   bounds=[(0., None)]*len(rates), constraints=simplex, options={"ftol": 1.e-10})
+    direction = (fit.x @ H).reshape(centre.shape)
+    size = np.linalg.norm(direction)
+    if not fit.success or not np.isfinite(size) or size <= np.finfo(float).eps:
+        return None
+    return solve_triangular(R, centre - radius*direction/size)
+
+
+def _balanced_band(surface, u, v):
+    """Propose one local minimax step, then check the actual nonlinear field."""
+    from scipy.linalg import solve_triangular
+    from scipy.ndimage import maximum_filter
+    from scipy.optimize import minimize_scalar
+    from .fairfit import _DERIVS
+
+    modes, system = _band_problem(surface, surface, u, v, 4, 6, curvature=True)
+    # Factor the three right-hand sides with the modes, without forming Q.
+    n = modes.shape[2]
+    reduced = np.linalg.qr(system, mode="r")[:n]
+    R, centre = reduced[:, :n], -reduced[:, n:]
+    if not np.isfinite(reduced).all() or np.linalg.matrix_rank(R) != n:
+        return surface
+    U, V = _peak_basis(surface, "u", (0., *u, 1.)), _peak_basis(surface, "v", (0., *v, 1.))
+    shape = (len(U[0]), len(V[0]))
+    nu, nv = ((n-1)//3 for n in shape)
+
+    def field(poles):
+        data = surface._partials(U, V, values=poles, order=3, include_lower=True)
+        return np.stack([data[k].reshape(-1, 3) for k in _DERIVS], axis=1)
+
+    def peaks(q):
+        seam = np.zeros(shape, bool)
+        seam[nu:-1:nu] = (q == maximum_filter(q, size=(1, 3)))[nu:-1:nu]
+        seam[:, nv:-1:nv] |= (q == maximum_filter(q, size=(3, 1)))[:, nv:-1:nv]
+        return seam, q == maximum_filter(q, size=3)
+
+    # Include potential new maxima from the unconstrained least-squares fit.
+    poles = surface.poles - surface.poles.mean(axis=(0, 1))
+    jets = field(poles)
+    q = _rates(jets).reshape(shape)
+    unconstrained = poles + modes @ solve_triangular(R, centre)
+    other = _rates(field(unconstrained)).reshape(shape)
+    if not np.isfinite(q).all() or not np.isfinite(other).all():
+        return surface
+    seam, local = peaks(q)
+    extra, shifted = peaks(other)
+    join_peak = q[seam].max()
+    seam |= extra
+    rms = np.sqrt(np.mean(q*q))
+    selected = ((local | seam) & (q > rms)) | (shifted & (other > rms))
+    # Bound the dense dual on noisy surfaces. The full scan still checks
+    # every site, including those outside the linearised problem.
+    i, j = np.nonzero(selected & (q > 0.))
+    if not len(i) or not join_peak > 0 or len(i) > modes.shape[2]:
+        return surface
+    rows = [{d: a[k] for d, a in basis.items()} for basis, k in ((U, i), (V, j))]
+    G = _peak_gradients(surface, modes, jets[i*shape[1]+j], *rows)
+    # Seek the same fractional reduction at the joins and across the chart.
+    scale = np.where(seam[i, j], q.max()/join_peak, 1.)
+    delta = _minimax_step(R, centre, q[i, j]*scale, G*scale[:, None, None])
+    if delta is None:
+        return surface
+    trial = _peak_blend(surface, surface.with_poles(surface.poles + modes @ delta), u, v)
+    if trial is surface:
+        return surface
+
+    # A new limiting point can appear between the selected seam maxima.
+    # Shorten the step on the actual seam field, then repeat the grid guard.
+    cuts = np.zeros(shape, bool)
+    cuts[nu:-1:nu] = cuts[:, nv:-1:nv] = True
+    start = jets[cuts.ravel()]
+    change = field(trial.poles - surface.poles)[cuts.ravel()]
+
+    def worst(t):
+        return _rates(start + t*change).max()
+
+    if not worst(1.) < join_peak:
+        best = minimize_scalar(worst, bounds=(0., 1.), method="bounded")
+        if not best.success or not best.fun < join_peak:
+            return surface
+        end = surface.with_poles(surface.poles + best.x*(trial.poles - surface.poles))
+        trial = _peak_blend(surface, end, u, v)
+        if trial is not end:
+            return surface
+    # An extra knot may hide a narrow spike on a join even when the
+    # largest rate on the whole chart improves. Resolve those spans too.
+    for axis, cross, fixed in (("u", "v", v), ("v", "u", u)):
+        knots = surface.breaks(axis)
+        if len(knots) <= 4:
+            continue
+        along = _peak_basis(surface, axis, knots)
+        T, p, _ = surface._axis(cross)
+        across = dict(enumerate(S._coxdeboor(T, p, np.asarray(fixed), 3, through=True)))
+        A, B = (along, across) if axis == "u" else (across, along)
+
+        def span_peak(s):
+            net = s.poles - s.poles.mean(axis=(0, 1))
+            data = s._partials(A, B, values=net, order=3, include_lower=True)
+            return _rates(np.stack([data[k].reshape(-1, 3) for k in _DERIVS], axis=1)).max()
+
+        if not span_peak(trial) <= span_peak(surface):
+            return surface
+    return trial
 
 
 def _peak_blend(left, right, u, v):
     """Search between same-basis fits for a lower peak of the curvature rate."""
     from scipy.optimize import minimize_scalar
-    from .fairfit import _DERIVS, _Exact
+    from .fairfit import _DERIVS
 
     # Sample the physical tensor independently of either edit objective.
     # The two fits share every weight, so their jets interpolate linearly.
-    def basis(axis, knots):
-        T, degree, _ = left._axis(axis)
-        # Resolve squared derivatives, doubling for rational spans as in
-        # Surface.quadrature. Include every cut in both nested grids.
-        count = 2 * degree * (2 if left.weights is not None else 1)
-        t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
-        x = np.r_[t.T.ravel(), knots[-1]]
-        return dict(enumerate(S._coxdeboor(T, degree, x, 3, through=True)))
-
     change = right.poles - left.poles
     values = np.dstack((left.poles - left.poles.mean(axis=(0, 1)), change))
 
     def rates(t, samples):
-        tensor, _ = _Exact.tensor(samples[..., :3] + t*samples[..., 3:])
-        return np.sqrt((tensor*tensor) @ [1., 3., 3., 1.])
+        return _rates(samples[..., :3] + t*samples[..., 3:])
 
     def scanner(U, V):
         # Both endpoints and all trials use the same derivative fields.
@@ -417,7 +599,7 @@ def _peak_blend(left, right, u, v):
 
     # Anchor the search to the cuts so inserting a redundant knot does
     # not shift the trial sites.
-    worst = scanner(basis("u", (0., *u, 1.)), basis("v", (0., *v, 1.)))
+    worst = scanner(_peak_basis(left, "u", (0., *u, 1.)), _peak_basis(left, "v", (0., *v, 1.)))
     a, da, first = worst(0.)
     b, db, last = worst(1.)
     # Search on just the limiting sites, adding any new maximizer found
@@ -442,7 +624,7 @@ def _peak_blend(left, right, u, v):
     # narrow features between the search sites.
     x, y = left.breaks("u"), left.breaks("v")
     if len(x) > 4 or len(y) > 4:
-        worst = scanner(basis("u", x), basis("v", y))
+        worst = scanner(_peak_basis(left, "u", x), _peak_basis(left, "v", y))
         a, da, _ = worst(0.)
         b, db, _ = worst(fraction)
         if a - b <= da + db:
@@ -478,20 +660,26 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     solve and up to two searches. At lower degrees the two peak
     modes coincide. Recheck peaks on STEP readback because the search
     grid can miss local maxima.
+    With fair="balanced", start from refined. At degree thirteen or
+    higher in both directions, also try a local minimax correction
+    targeting relative curvature-rate peaks across the chart and along
+    the joins. It costs an extra band solve and search. Keep the earlier
+    fit if the step fails its peak or movement checks.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    if fair not in (False, True, "hermite", "peak", "refined"):
-        raise ValueError('expected fair=False, True, "hermite", "peak" or "refined"')
-    if fair in ("peak", "refined") and continuity != 3:
+    if fair not in (False, True, "hermite", "peak", "refined", "balanced"):
+        raise ValueError('expected fair=False, True, "hermite", "peak", "refined" or "balanced"')
+    if fair in ("peak", "refined", "balanced") and continuity != 3:
         raise ValueError(f'fair="{fair}" needs continuity=3 for continuous third derivatives at the cuts')
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
     fallback = None
     if fair:
-        a, whole, fallback = _fair_band(a, whole, u, v, continuity, fair)
+        mode = "refined" if fair == "balanced" else fair
+        a, whole, fallback = _fair_band(a, whole, u, v, continuity, mode)
 
     def movement(surface):
         if continuity == 3 and not np.array_equal(_weights(a), _weights(surface)):
@@ -508,6 +696,12 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
         bound = movement(whole)
     if not bound <= tolerance:
         raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
+    if fair == "balanced" and min(whole.udeg, whole.vdeg) >= 13:
+        trial = _balanced_band(whole, u, v)
+        if trial is not whole:
+            limit = movement(trial)
+            if limit <= tolerance:
+                whole, bound = trial, limit
     x, y = (0., *u, 1.), (0., *v, 1.)
     patches = [[_segment(whole, i, j, k, l) for k, l in zip(y, y[1:])] for i, j in zip(x, x[1:])]
     return whole, patches, bound
