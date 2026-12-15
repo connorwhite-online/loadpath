@@ -1970,6 +1970,64 @@ The 32-light peak remained 51.734 µrad/mm². The 80° zebra sheet matched
 byte for byte. On the 35° sheet, two pixels out of 7,533,760 changed
 by one intensity level.
 
+### Focusing a final step on the largest rim variations
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb focus --triangle-precision .0001 --refine 4 --focus --repeats 8
+```
+
+The benchmark compares four adaptive rim rounds with the same four
+rounds plus one optional step. In the fitter the count includes that
+last step, so use `highlight.fit(..., energy="angular", refine=5,
+refine_loss="focus")`. Try it only when the rim stage succeeded and
+the combined variation still peaks on the perimeter. Read `focusStatus`
+separately from `rimStatus`. A skipped step or a rejected trial keeps
+the preceding result and its triangle certificate.
+
+At each edge sample multiply the residual weight by the ratio of its
+local variation norm to the closed-grid maximum. Freeze that ratio for
+one solve. This emphasizes the largest edge variations while retaining
+the usual sixth-power area term. Require a further decrease in both
+the area term alone and the closed-grid maximum. Keep the usual RMS,
+point, triangle and comb checks.
+
+Neither integral gives the four endpoints any point mass. In a trial
+with free corners a peak moved to the end of the −X door edge.
+Hold the position and all derivatives through order three fixed at
+each corner during this step. These determine the reflection Hessian.
+On a clamped net it suffices to fix poles with i + j ≤ 3 counted from
+each corner. Solve in the null space of those constraints in the QR
+coordinates used for RMS. Both doors accepted the step. All 40 fixed
+poles on each door matched exactly after STEP import. The other four
+windows skipped the step and retained every pole.
+
+| Reopened STEP | Adaptive rim | With focus |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 51.881 | 51.675 |
+| −X door edge peak, µrad/mm² | 50.236 | 49.939 |
+| Six windows, 32-light peak, µrad/mm² | 51.734 | 51.540 |
+| Six windows, 32-light RMS, µrad/mm² | 8.712 | 8.738 |
+| Withheld centre RMS, mm | 0.144368 | 0.144375 |
+| Six fits CPU, s | 1.817 | 1.881 |
+
+For a separate edge check use 2,048 midpoints per side and angles
+`np.arange(180) + 1/3` degrees. With five ordinary rim rounds the
+two peaks were 51.832 and 50.214 µrad/mm². Compared with four rim
+rounds, focus lowered the peak at 137 of 180 angles on +X and 132 on
+−X. Individual increases reached 0.304 and 0.083 µrad/mm² respectively.
+The combined area integral fell by 0.49% and 0.06% under 16-point
+Gauss quadrature per span. The higher reflection RMS makes this
+a tradeoff for cases where the largest variations matter.
+
+All six windows kept A+ grades at 65, 129 and 257. Among 221,184
+independent midpoint rays the distance RMS went from 0.145508 to
+0.145514 mm with no misses outside 0.5 mm. The largest triangle upper
+bound stayed below 0.499918 mm at 0.00001 mm precision. CPU sums
+per-window medians of eight alternating warm pairs against `5eb6c94`
+with one BLAS thread, excluding mesh preparation, STEP and grading.
+The constraints preserve each window's own corners. Continuity between
+windows remains untested.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

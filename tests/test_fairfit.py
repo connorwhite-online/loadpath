@@ -2008,6 +2008,64 @@ def test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards():
     assert result.fit["trianglePeak"] == start.fit["trianglePeak"]
 
 
+def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
+    from loadpath import highlight, panelerror, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+
+    def compare(z, status):
+        points = np.stack((x, z, y), -1)
+        samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
+        opts = dict(axis=1, poles=(8, 9), peak_samples=samples, energy="angular",
+                    peak_triangles=triangles, triangle_precision=.0001)
+        rim = highlight.fit(points, refine_loss="rim", refine=4, **opts)
+        result = highlight.fit(points, refine_loss="focus", refine=5, **opts)
+        assert result.fit["focusStatus"] == status
+        assert result.fit["rimStatus"] == rim.fit["rimStatus"] == "accepted"
+        if status != "accepted":
+            np.testing.assert_array_equal(result.poles, rim.poles)
+            assert result.fit["trianglePeak"] == rim.fit["trianglePeak"]
+        assert result.fit["rmsDeviation"] <= rim.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+        return rim, result
+
+    def measure(s):
+        # Independent area midpoints plus a closed peak scan through
+        # corners and knot lines. Evaluate the full tensor in local XYZ.
+        def field(u, v):
+            d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                          for a, b in ff._DERIVS], axis=1)
+            area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+            r = ff.variation_residual(d, highlights=stripefield.Field())
+            return np.sum(r*r, axis=1)/area, area
+
+        t = (np.arange(88) + .5)/88
+        square, area = field(t, t)
+        closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
+        return np.mean(square**3 * area), closed.max()
+
+    with np.testing.assert_raises_regex(ValueError, "at least three"):
+        highlight.fit(np.stack((x, y, x), -1), 2, energy="angular", refine=2,
+                      refine_loss="focus", peak_samples=np.zeros((1, 5)))
+    rim, result = compare(3*np.exp(-((x-30)/15)**2-y/27), "accepted")
+    assert not np.array_equal(rim.poles, result.poles)
+    corners = [0., 1.]
+    np.testing.assert_array_equal(result(corners, corners), rim(corners, corners))
+    for a, b in ff._DERIVS:
+        np.testing.assert_array_equal(result.derivative(corners, corners, a, b),
+                                      rim.derivative(corners, corners, a, b))
+    energy, peak = measure(result)
+    old_energy, old_peak = measure(rim)
+    assert energy < old_energy and peak < old_peak
+    compare(3*(y/80)**4, "fallback")
+    # The rim stage already moved the maximum into the interior.
+    compare(1.5*np.exp(-y/17)*np.sin(x/13), "skipped")
+
+
 def test_highlight_refine_reuses_bracket_projections():
     from loadpath.highlight import _refine
 
@@ -2301,6 +2359,7 @@ if __name__ == "__main__":
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
+              test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,
