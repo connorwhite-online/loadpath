@@ -416,6 +416,47 @@ def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
         assert snapblend._balanced_band(singular, u, v) is singular
 
 
+def test_local_step_reduces_each_transition_and_free_join_peak():
+    crown = _crown()
+    source = crown.with_poles(crown.poles * [50., 12.5, 1.])
+    flat = snapblend.plane_target(source, (0, 0, 5), (0, 0, 1))
+    g = flat.geom.Copy()
+    g.IncreaseDegree(15, 15)
+    target = S.Surface.from_geom(g)
+    u, v = (.25, .65), (.2, .75)
+    with np.testing.assert_raises_regex(ValueError, "continuity=3"):
+        snapblend.reblend(source, target, u=u, v=v, tolerance=.5, fair="local")
+    kw = dict(u=u, v=v, continuity=3, tolerance=.5)
+    ref, _, _ = snapblend.reblend(source, target, **kw, fair="balanced")
+    new, faces, bound = snapblend.reblend(source, target, **kw, fair="local")
+
+    # Independent samples on the split faces of this shallow graph.
+    # Scale z derivatives to physical lengths, including on the shared edges.
+    def peaks(s):
+        t = np.linspace(0., 1., 98)
+        result = []
+        for i, (a, b) in enumerate(zip((0., *u), (*u, 1.))):
+            for j, (c, d) in enumerate(zip((0., *v), (*v, 1.))):
+                if i == j == 1:
+                    continue
+                x, y = a+(b-a)*t, c+(d-c)*t
+                q = sum(w*s.derivative(x, y, m, n)[..., 2]**2
+                        for m, n, w in S._energy_terms("jerk", 100., 50.))
+                result.append(q.max())
+                if i == 1:
+                    result.extend((q[0].max(), q[-1].max()))
+                if j == 1:
+                    result.extend((q[:, 0].max(), q[:, -1].max()))
+        return np.array(result)
+
+    assert np.all(peaks(new) < peaks(ref))
+    assert bound <= .5
+    np.testing.assert_allclose(faces[1][1].poles[..., 2], 5., atol=1.e-10, rtol=0)
+    for axis in (0, 1):
+        np.testing.assert_array_equal(new.poles.swapaxes(0, axis)[np.r_[:4, -4:0]],
+                                      ref.poles.swapaxes(0, axis)[np.r_[:4, -4:0]])
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -467,5 +508,6 @@ if __name__ == "__main__":
     test_peak_grid_preserves_sample_and_channel_order()
     test_peak_gradients_follow_a_rational_correction()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
+    test_local_step_reduces_each_transition_and_free_join_peak()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")

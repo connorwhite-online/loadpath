@@ -394,11 +394,11 @@ def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
     return whole.with_poles(whole.poles + modes @ delta)
 
 
-def _peak_basis(surface, axis, knots):
+def _peak_basis(surface, axis, knots, *, refinement=1):
     T, degree, _ = surface._axis(axis)
     # Resolve squared derivatives, doubling for rational spans as in
     # Surface.quadrature. Include every cut in both nested grids.
-    count = 2 * degree * (2 if surface.weights is not None else 1)
+    count = refinement * 2 * degree * (2 if surface.weights is not None else 1)
     t = np.linspace(knots[:-1], knots[1:], count, endpoint=False)
     x = np.r_[t.T.ravel(), knots[-1]]
     return dict(enumerate(S._coxdeboor(T, degree, x, 3, through=True)))
@@ -486,7 +486,51 @@ def _peak_jets(surface, U, V, poles):
     return jets.transpose(1, 0, 2)
 
 
-def _balanced_proposal(surface, u, v):
+def _transition_regions(x, y):
+    """Eight closed patches and eight joins outside the fixed core."""
+    rows, cols = [[slice(a, b+1) for a, b in zip(t, t[1:])] for t in (x, y)]
+    for i, row in enumerate(rows):
+        for j, col in enumerate(cols):
+            if i != 1 or j != 1:
+                yield row, col
+    for i in (1, 2):
+        for j in (0, 2):
+            yield slice(x[i], x[i]+1), cols[j]
+            yield rows[j], slice(y[i], y[i]+1)
+
+
+def _region_peaks(surface, u, v, origin):
+    """Check each editable region on nested grids resolving every knot span."""
+    from .fairfit import _DERIVS
+
+    def axis(name, cuts):
+        knots = surface.breaks(name)
+        B = _peak_basis(surface, name, knots, refinement=2)
+        per_span = (len(B[0])-1) // (len(knots)-1)
+        return B, per_span * np.searchsorted(knots, (0., *cuts, 1.))
+
+    U, x = axis("u", u)
+    V, y = axis("v", v)
+    poles = surface.poles - origin
+    peaks = []
+    for row, col in _transition_regions(x, y):
+        B = {d: a[col] for d, a in V.items()}
+        # Stream the grid, including when a short band has many knots.
+        width = len(B[0])
+        step = max(1, S._BASIS_CACHE_MAX_ENTRY // (width*len(_DERIVS)*3*poles.itemsize))
+        peak = coarse = 0.
+        for start in range(row.start, row.stop, step):
+            A = {d: a[start:min(start+step, row.stop)] for d, a in U.items()}
+            q = _rates(_peak_jets(surface, A, B, poles)).reshape(-1, width)
+            if not np.isfinite(q).all():
+                return None
+            peak = max(peak, q.max())
+            coarse = max(coarse, q[(start-row.start)%2::2, ::2].max(initial=0.))
+        peaks.append((coarse, peak))
+    return np.array(peaks)
+
+
+def _balanced_proposal(surface, u, v, *, regional=False):
     """Keep only the seam derivatives live for the nonlinear checks."""
     from scipy.linalg import solve_triangular
     from scipy.ndimage import maximum_filter
@@ -525,6 +569,15 @@ def _balanced_proposal(surface, u, v):
     seam |= extra
     rms = np.sqrt(np.mean(q*q))
     selected = ((local | seam) & (q > rms)) | (shifted & (other > rms))
+    if regional:
+        # Compare predicted peaks relative to each patch and each movable
+        # join. At a shared site use the most restrictive of these scales.
+        limits = np.where(seam, join_peak, q.max())
+        for k in _transition_regions(np.arange(4)*nu, np.arange(4)*nv):
+            peak = q[k].max()
+            if peak > 0:
+                limits[k] = np.minimum(limits[k], peak)
+                selected[k] |= (q[k] == peak) | ((other[k] == other[k].max()) & (other[k] > rms))
     # Bound the dense dual on noisy surfaces. The full scan still checks
     # every site, including those outside the linearised problem.
     i, j = np.nonzero(selected & (q > 0.))
@@ -533,7 +586,7 @@ def _balanced_proposal(surface, u, v):
     rows = [{d: a[k] for d, a in basis.items()} for basis, k in ((U, i), (V, j))]
     G = _peak_gradients(surface, modes, jets[i*shape[1]+j], *rows)
     # Seek the same fractional reduction at the joins and across the chart.
-    scale = np.where(seam[i, j], q.max()/join_peak, 1.)
+    scale = q.max()/limits[i, j] if regional else np.where(seam[i, j], q.max()/join_peak, 1.)
     delta = _minimax_step(R, centre, q[i, j]*scale, G*scale[:, None, None])
     if delta is None:
         return None
@@ -543,11 +596,11 @@ def _balanced_proposal(surface, u, v):
     return end, U, V, cuts.ravel(), jets[cuts.ravel()], join_peak
 
 
-def _balanced_band(surface, u, v):
+def _balanced_band(surface, u, v, *, regional=False):
     """Propose one local minimax step, then check the actual nonlinear field."""
     from scipy.optimize import minimize_scalar
 
-    proposal = _balanced_proposal(surface, u, v)
+    proposal = _balanced_proposal(surface, u, v, regional=regional)
     if proposal is None:
         return surface
     end, U, V, cuts, start, join_peak = proposal
@@ -562,14 +615,39 @@ def _balanced_band(surface, u, v):
     def worst(t):
         return _rates(start + t*change).max()
 
-    if not worst(1.) < join_peak:
+    fraction = 1.
+    if not worst(fraction) < join_peak:
         best = minimize_scalar(worst, bounds=(0., 1.), method="bounded")
         if not best.success or not best.fun < join_peak:
             return surface
-        end = surface.with_poles(surface.poles + best.x*(trial.poles - surface.poles))
+        fraction = best.x
+        end = surface.with_poles(surface.poles + fraction*(trial.poles - surface.poles))
         trial = _peak_blend(surface, end, u, v)
         if trial is not end:
             return surface
+    if regional:
+        # The global maximum can drop while a quieter patch gets worse.
+        # Backtrack until every region improves on both grids. Shorter
+        # steps must pass the original chart and join guards too.
+        # A common origin keeps fixed endpoints numerically identical.
+        origin = surface.poles.mean(axis=(0, 1))
+        initial = _region_peaks(surface, u, v, origin)
+        if initial is None or initial.min() <= 0:
+            return surface
+        # Stop halving once the squared correction is at roundoff
+        # relative to the centred net.
+        resolution = np.sqrt(np.finfo(float).eps)*np.linalg.norm(surface.poles - origin)
+        while True:
+            current = _region_peaks(trial, u, v, origin)
+            if current is not None and np.all(current < initial):
+                break
+            fraction *= .5
+            end = surface.with_poles(surface.poles + .5*(trial.poles - surface.poles))
+            if np.linalg.norm(end.poles - surface.poles) <= resolution or not worst(fraction) < join_peak:
+                return surface
+            trial = _peak_blend(surface, end, u, v)
+            if trial is not end:
+                return surface
     # An extra knot may hide a narrow spike on a join even when the
     # largest rate on the whole chart improves. Resolve those spans too.
     for axis, cross, fixed in (("u", "v", v), ("v", "u", u)):
@@ -696,20 +774,25 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     targeting relative curvature-rate peaks across the chart and along
     the joins. It costs an extra band solve and search. Keep the earlier
     fit if the step fails its peak or movement checks.
+    With fair="local", try a second correction from Balanced targeting
+    each of the eight transition patches and eight joins outside the
+    fixed core. Require lower sampled peaks on every one of them at two
+    resolutions. This adds a band solve, searches and per-span checks.
+    Retain Balanced if the local step fails or exceeds the movement limit.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    if fair not in (False, True, "hermite", "peak", "refined", "balanced"):
-        raise ValueError('expected fair=False, True, "hermite", "peak", "refined" or "balanced"')
-    if fair in ("peak", "refined", "balanced") and continuity != 3:
+    if fair not in (False, True, "hermite", "peak", "refined", "balanced", "local"):
+        raise ValueError('expected fair=False, True, "hermite", "peak", "refined", "balanced" or "local"')
+    if fair in ("peak", "refined", "balanced", "local") and continuity != 3:
         raise ValueError(f'fair="{fair}" needs continuity=3 for continuous third derivatives at the cuts')
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
     fallback = None
     if fair:
-        mode = "refined" if fair == "balanced" else fair
+        mode = "refined" if fair in ("balanced", "local") else fair
         a, whole, fallback = _fair_band(a, whole, u, v, continuity, mode)
 
     def movement(surface):
@@ -727,12 +810,13 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
         bound = movement(whole)
     if not bound <= tolerance:
         raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
-    if fair == "balanced" and min(whole.udeg, whole.vdeg) >= 13:
-        trial = _balanced_band(whole, u, v)
-        if trial is not whole:
-            limit = movement(trial)
-            if limit <= tolerance:
-                whole, bound = trial, limit
+    if fair in ("balanced", "local") and min(whole.udeg, whole.vdeg) >= 13:
+        for regional in ((False, True) if fair == "local" else (False,)):
+            trial = _balanced_band(whole, u, v, regional=regional)
+            if trial is not whole:
+                limit = movement(trial)
+                if limit <= tolerance:
+                    whole, bound = trial, limit
     x, y = (0., *u, 1.), (0., *v, 1.)
     patches = [[_segment(whole, i, j, k, l) for k, l in zip(y, y[1:])] for i, j in zip(x, x[1:])]
     return whole, patches, bound
