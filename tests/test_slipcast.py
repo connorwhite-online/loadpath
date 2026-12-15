@@ -147,11 +147,23 @@ def test_mold_dfm_finds_grip_and_thin_plaster():
     plain = trimesh.creation.revolve(np.array([(0, 0), (30, 0), (38, 90), (0, 90)], float), sections=64)
     grooved = trimesh.creation.revolve(np.array([(0, 0), (30, 0), (33.0, 40), (29.0, 40), (29.0, 42), (33.2, 42),
                                                  (38, 90), (0, 90)], float), sections=64)
-    for name, cup in (("footed", _cup()), ("grooved", grooved), ("plain", plain)):
+    # two blind holes in the side, one along x and one along y: whichever way the mold splits, one is plugged
+    holed = plain.copy()
+    for axis, at in (((0, 1, 0), (8, 22, 45)), ((1, 0, 0), (22, -8, 45))):
+        cyl = trimesh.creation.cylinder(radius=4.0, height=28.0)
+        cyl.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], axis))
+        cyl.apply_translation(at)
+        holed = trimesh.boolean.difference([holed, cyl], engine="manifold")
+    for name, cup in (("footed", _cup()), ("grooved", grooved), ("holed", holed), ("plain", plain)):
         rep, f = S.slipcast_part(cup, "porcelain", wall=3.0, pitch=1.2, check_sag=False)
         d = castmold.slip_mold(cup, rep, f)["info"]["dfm"]
         s = rep["mold"]["scale"]
-        assert d["undercut"]["share"] < 0.002, (name, d["undercut"])
+        if name == "holed":
+            # the plug of plaster in the hole across the pull is 8 mm deep (mold size); the shrink-back is far less
+            assert d["undercut"]["area"] > 50 and d["undercut"]["maxInterference"] > 6.0, d["undercut"]
+            assert any("lean against" in w for w in d["warnings"])
+            continue
+        assert d["undercut"]["area"] == 0, (name, d["undercut"])
         if name == "footed":
             # the ledge at z = 3 is pushed into the plaster by s_dry times its height under the centre
             want = rep["shrinkage"]["drying"] * (d["grip"]["centre"][2] - 3 * s)

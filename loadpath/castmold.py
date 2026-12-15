@@ -31,7 +31,12 @@ surface at mold size:
 
 - *Undercut faces*, per half: a cavity face whose outward normal leans
   against its half's pull (n . pull < 0) is plaster that has to pass
-  through the part. Mesh-exact, where `parting` counts voxels.
+  through the part: pulled out along the part's chord from that face, it
+  pushes into the face by chord |n . pull|. It holds only if that is more
+  than the cast has shrunk back from the face before demolding (s_dry
+  times (x - c) . n, nothing on a face that looks toward the centre): a
+  thread's flank leaning a degree at the parting line frees itself, a
+  hole across the pull does not. Mesh-exact, where `parting` counts voxels.
 - *Grip*: the cast dries and shrinks in the mold before it is demolded, all
   of it toward its own centre (s_dry from slipcast.shrinkage, the whole
   drying share: an upper bound, since part of it happens after demolding).
@@ -245,6 +250,26 @@ def mold_dfm(mesh, report, fields, axis: int, level: float, up=(2, 1), min_fin: 
     # grip: the drying shrinkage before demolding moves the cast toward its centre
     s_dry = float(report["shrinkage"]["drying"])
     c = part.center_mass
+    # an undercut only holds if it is deeper than the cast shrinks back from that half along its pull:
+    # the depth is the part's chord along the pull from the face (the plaster would have to pass it)
+    depth = np.zeros(len(x))
+    if under.any():
+        idx = np.nonzero(under)[0]
+        dirs = np.zeros((len(idx), 3))
+        dirs[:, axis] = pull[idx]
+        org_ = x[idx] - dirs * tol                      # just in the plaster: the first hit is the face
+        locs, ray, _ = part.ray.intersects_location(org_, dirs, multiple_hits=True)
+        for k in range(len(idx)):
+            t = np.sort(np.einsum("ij,j->i", locs[ray == k] - org_[k], dirs[k]))
+            t = t[t > 0]
+            if len(t) >= 2:
+                depth[idx[k]] = t[1] - t[0]
+        # sliding the plaster out by that chord pushes it into the face by chord |n . pull|; the cast has
+        # shrunk back from an outward face by s_dry (x - c) . n before demolding
+        interference = depth * np.abs(lean)
+        clearance = s_dry * np.maximum(0.0, np.einsum("ij,ij->i", x - c, n))
+        under &= interference > clearance
+        depth = np.where(under, interference, 0.0)
     d = np.einsum("ij,ij->i", x - c, n)
     grip = walls & (d < -tol)
     interference = s_dry * np.where(grip, -d, 0.0)
@@ -280,7 +305,8 @@ def mold_dfm(mesh, report, fields, axis: int, level: float, up=(2, 1), min_fin: 
             spots.append({"volume": float(sizes[k] * pitch ** 3),
                           "centre": (org + (cells.mean(0) + 0.5) * pitch).round(1).tolist()})
     thin_vol = float(thin.sum() * pitch ** 3)
-    out = {"undercut": {"area": float(area[under].sum()), "share": float(area[under].sum() / area[walls].sum())},
+    out = {"undercut": {"area": float(area[under].sum()), "share": float(area[under].sum() / area[walls].sum()),
+                        "maxInterference": float(depth[under].max(initial=0.0))},
            "grip": {"area": float(area[grip].sum()), "maxInterference": float(interference.max(initial=0.0)),
                     "dryingShrinkage": s_dry, "centre": c.round(1).tolist(),
                     "basis": "the whole drying shrinkage toward the cast's centre of mass: an upper bound"},
