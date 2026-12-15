@@ -576,6 +576,26 @@ def _cosine_panel():
     return points, faces
 
 
+def test_zebra_peak_hulls_reflect_both_rates_independently():
+    from loadpath import highlightfit as hf
+
+    # The two maxima occur at different probes. Reflecting y reverses
+    # the light angle and switches which quadrant needs subdivision
+    # before its rational control values can bound the rates.
+    jets = np.array([[.1, .2, .7, .4, .8, .3, .4, -.9, .2],
+                     [.3, -.2, .5, .1, -.7, .6, -.8, .6, .1]])
+    mirror = jets * [1, -1, 1, -1, 1, 1, -1, 1, -1]
+    assert (hf._zebra_controls(jets, 2.)[:, :, 2].min(axis=1) < 0).all()
+    assert (hf._zebra_controls(mirror, 2.)[:, :, 2] > 0).all()
+    peaks = hf.zebra_peaks(jets, 2., 1e-7)
+    reflected = hf.zebra_peaks(mirror, 2., 1e-7)
+    for key, index in (("direction", 1), ("logSpacing", 0)):
+        a, b = peaks[key], reflected[key]
+        assert a["index"] == b["index"] == index
+        np.testing.assert_allclose([a["lower"], a["upper"], np.pi - a["angle"]],
+                                   [b["lower"], b["upper"], b["angle"]], rtol=1e-12)
+
+
 def test_zebra_peak_report_locates_the_step_probe():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -627,6 +647,35 @@ def test_trimmed_highlight_cell_assembly_matches_dense_spline():
         H, g = cells.normal_equations(dr, r)
         np.testing.assert_allclose(H, J.T @ J, rtol=1e-12, atol=1e-12)
         np.testing.assert_allclose(g, J.T @ r.ravel(), rtol=1e-12, atol=1e-12)
+        # The guarded pass takes one rate across the lights without
+        # flattening the full derivative array before gathering each cell.
+        for k in (0, 1):
+            slopes = dr.reshape(len(uv), 4, 2, 2, 9)[:, :, k]
+            values = r.reshape(len(uv), 4, 2, 2)[:, :, k]
+            expected = cells.normal_equations(slopes.reshape(len(uv), 8, 9), values)
+            actual = cells.normal_equations(slopes, values)
+            for a, b in zip(actual, expected):
+                np.testing.assert_array_equal(a, b)
+
+
+def test_guarded_light_blocks_match_one_pass():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    points, faces = _cosine_panel()
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1)
+    args = points, faces, .08, (7, 7)
+    whole = hf.fit_panel(*args, **options)
+    # Fit 112 centroids in uneven groups for both four and twelve lights.
+    block = 17
+    budget = block * len(hf._REFINED_ANGLES) * 4 * 9 * np.dtype(float).itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), \
+            patch.object(hf, "_zebra_jacobian", wraps=hf._zebra_jacobian) as jac:
+        blocked = hf.fit_panel(*args, **options)
+    sizes = [len(call.args[0]) for call in jac.call_args_list if len(call.args[2]) == 12]
+    assert sizes == [block]*(len(faces)//block) + [len(faces) % block]
+    np.testing.assert_array_equal(blocked.poles, whole.poles)
+    assert blocked.fit == whole.fit
 
 
 def test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives():
@@ -1657,11 +1706,13 @@ if __name__ == "__main__":
               test_refined_lights_resolve_an_oblique_stripe_maximum,
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
+              test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_peak_report_locates_the_step_probe,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
+              test_guarded_light_blocks_match_one_pass,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
               test_guarded_trim_integrates_across_knots_in_both_directions,
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,

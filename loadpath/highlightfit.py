@@ -18,6 +18,8 @@ The all-angle peak search is checked against analytic oblique maxima
 and direct light sweeps on the reopened Carrera panels.
 The optional peak correction trains on triangle centroids. It is checked
 at separate interior points on the six trimmed faces after STEP readback.
+The blocked Jacobians and separate peak reductions are checked against
+the same six control nets, their solver histories and STEP measurements.
 """
 import numpy as np
 
@@ -172,7 +174,9 @@ def zebra_peaks(jets, size, rtol):
     base = _zebra_controls(jets, size)
     # Opposite lights give the same rates. Negating the odd powers
     # of v covers the other quadrant of the half-turn.
-    net = np.concatenate((base, base * (-1.)**np.arange(13)[:, None]))
+    net = np.concatenate((base, base))
+    del base
+    net[len(jets):, 1::2] *= -1.
     ids = np.tile(np.arange(len(jets)), 2)
     sign = np.repeat([1, -1], len(jets))
     start = np.zeros(len(net))
@@ -188,20 +192,28 @@ def zebra_peaks(jets, size, rtol):
         # Positive rational weights make each squared rate a convex
         # combination of its control values. Force subdivision for
         # any nonpositive interior weight before using the hull.
-        mag2 = net[:, :, :2] / np.where(w > 0, w, np.inf)[:, :, None]
-        ends = mag2[:, ::12].reshape(-1, 2)
-        for k, i in enumerate(ends.argmax(axis=0)):
-            if ends[i, k] > best[k]:
-                best[k] = ends[i, k]
+        # Reduce each rate separately. Reuse the quotient buffer instead
+        # of reducing across thirteen pairs of interleaved controls.
+        invalid = w <= 0
+        weights = np.where(invalid, np.inf, w)
+        mag2 = np.empty_like(weights)
+        hull = np.empty((len(net), 2))
+        for k in range(2):
+            np.divide(net[:, :, k], weights, out=mag2)
+            hull[:, k] = mag2.max(axis=1)
+            ends = mag2[:, ::12].ravel()
+            i = ends.argmax()
+            if ends[i] > best[k]:
+                best[k] = ends[i]
                 j, end = divmod(i, 2)
                 t = start[j] + end*2.**-depth
                 p, q = jets[ids[j], :2]
                 angle = (np.arctan2(q, p) + np.arctan2(sign[j]*t, 1-t)) % np.pi
                 witness[k] = int(ids[j]), float(angle) if angle < np.pi else 0.
-        hull = mag2.max(axis=1)
+        del weights, mag2, ends
         # Applying rtol to the squares leaves room to re-evaluate the
         # witness with the original mirror law in the caller's frame.
-        keep = (w <= 0).any(axis=1) | (hull > best*(1+rtol)).any(axis=1)
+        keep = invalid.any(axis=1) | (hull > best*(1+rtol)).any(axis=1)
         upper = np.maximum(upper, hull[~keep].max(axis=0, initial=0.))
         if not keep.any():
             continue
@@ -209,8 +221,8 @@ def zebra_peaks(jets, size, rtol):
             raise ValueError("could not resolve stripe peaks at this tolerance")
         # Limit breadth for large sets of equally competitive probes.
         active = np.flatnonzero(keep)
-        for i in range(0, len(active), len(base)):
-            rows = active[i:i+len(base)]
+        for i in range(0, len(active), len(jets)):
+            rows = active[i:i+len(jets)]
             children = (halves @ net[rows]).reshape(-1, 13, 3)
             offsets = np.repeat(start[rows], 2)
             offsets[1::2] += 2.**(-depth-1)
@@ -291,10 +303,18 @@ def _axes(uv, poles, span):
             for n, t, length in zip(poles, uv.T, span)]
 
 
+def _tensor_jets(U, V):
+    # Keep the dense reference fit's summation order without retaining
+    # nine separate tensor products alongside the stacked matrix.
+    n = len(U[0])
+    W = np.empty((n, len(fairfit._DERIVS), U[0].shape[1], V[0].shape[1]))
+    for k, (i, j) in enumerate(fairfit._DERIVS):
+        np.multiply(U[i][:, :, None], V[j][:, None, :], out=W[:, k])
+    return W.reshape(n, len(fairfit._DERIVS), -1)
+
+
 def _jets(uv, poles, span):
-    U, V = _axes(uv, poles, span)
-    return np.stack([(U[i][:, :, None] * V[j][:, None, :]).reshape(len(uv), -1)
-                     for i, j in fairfit._DERIVS], axis=1)
+    return _tensor_jets(*_axes(uv, poles, span))
 
 
 class _JetBasis:
@@ -317,10 +337,9 @@ class _JetBasis:
         for ids in np.split(order, np.flatnonzero(np.diff(keys[order])) + 1):
             a, b = i[ids[0]], j[ids[0]]
             cols = ((a + np.arange(6))[:, None]*poles[1] + b + np.arange(6)).ravel()
-            left = [row[ids, a:a+6, None] for row in U]
-            right = [row[ids, None, b:b+6] for row in V]
-            W = np.stack([left[k]*right[l] for k, l in fairfit._DERIVS], axis=1)
-            self.cells.append((ids, cols, W.reshape(len(ids), len(fairfit._DERIVS), len(cols))))
+            left = [row[ids, a:a+6] for row in U]
+            right = [row[ids, b:b+6] for row in V]
+            self.cells.append((ids, cols, _tensor_jets(left, right)))
 
     def __matmul__(self, h):
         jets = np.empty((self.count, len(fairfit._DERIVS)), dtype=np.result_type(h, float))
@@ -333,7 +352,10 @@ class _JetBasis:
         H = np.zeros((self.n, self.n))
         g = np.zeros(self.n)
         for ids, cols, W in self.cells:
-            local = (dr[ids] @ W).reshape(-1, len(cols))
+            # A single rate across multiple lights is a strided view.
+            # Gather the current cell before flattening light and axis.
+            slopes = dr[ids].reshape(len(ids), -1, dr.shape[-1])
+            local = (slopes @ W).reshape(-1, len(cols))
             H[np.ix_(cols, cols)] += local.T @ local
             g[cols] += local.T @ r[ids].ravel()
         return H, g
@@ -644,8 +666,7 @@ class _Guard:
         def stripes(slopes, values):
             for k in range(2):
                 # Keep each light's x and y components for one stripe term.
-                J = slopes[:, :, k].reshape(len(r), -1, dr.shape[-1])
-                H, g = W.normal_equations(J, values[:, :, k])
+                H, g = W.normal_equations(slopes[:, :, k], values[:, :, k])
                 forms.append((H, g, np.sum(values[:, :, k]**2)))
 
         slopes = dr.reshape(len(r), -1, 2, 2, dr.shape[-1])
@@ -782,6 +803,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
             else:
                 step = _balanced_step(h, J, r.ravel(), R, delta, band, peak)
             del J
+        del dr
         if not step.any():
             break
         value = np.sum(r*r)
@@ -950,9 +972,18 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
                 guard = _Guard(h, R, z, P, uv, np.asarray(triangles), poles, triangle_precision)
 
                 def guarded_jacobian(jets):
-                    dr = _zebra_jacobian(jets, size, angles)
+                    # Bound the mirror-law temporaries by processing a
+                    # block of samples at a time. Write the weighted rows
+                    # in place in the final light, rate, axis order.
+                    dr = np.empty((len(jets), len(angles)*4, 9))
+                    block = max(1, S._BASIS_CACHE_MAX_ENTRY // dr[0].nbytes)
                     factors = (weights / scale[:, None])[..., None]
-                    return (dr.reshape(len(jets), -1, 2, 2, 9) * factors).reshape(dr.shape)
+                    for start in range(0, len(jets), block):
+                        rows = slice(start, start+block)
+                        slopes = _zebra_jacobian(jets[rows], size, angles)
+                        np.multiply(slopes.reshape(-1, len(angles), 2, 2, 9), factors[rows],
+                                    out=dr[rows].reshape(-1, len(angles), 2, 2, 9))
+                    return dr
 
                 h, trail = _iterate(h, W, R, z, rms, balanced, rounds, peak,
                                     jacobian=guarded_jacobian, guard=guard)
