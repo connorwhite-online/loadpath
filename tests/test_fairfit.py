@@ -1743,6 +1743,101 @@ def test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound():
     assert kept.fit["trianglePeak"] == start.fit["trianglePeak"]
 
 
+def test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows():
+    from loadpath import highlight, stripefield
+
+    poles, order = (7, 9), 9
+    axes, weights = highlight._quadrature(poles, order, boundary=True)
+    u, v = np.meshgrid(*axes, indexing="ij")
+    rim = highlight._rim_rule(poles, order)
+    field = stripefield.Field(angles=[13., 56.], view=[1., -2., 3.])
+
+    # Prescribe local jets with a common tilt and zero second derivatives.
+    # Scaling the third derivatives by (1 + u) scales the energy by (1 + u)^6.
+    unit = np.array([[3., -4., 0., 0., 0., 1., -.5, .3, .8]])
+    jet = np.repeat(unit, u.size, axis=0)
+    jet[:, 5:] *= 1 + u.reshape(-1, 1)
+    norm = highlight._variation(unit, field)[1].item()
+    result = highlight._weighted_sixth(jet, field, weights, rim)
+    density = (np.sum(result**2, axis=1) / norm**3).reshape(u.shape)
+    integral = (2**7 - 1) / 7
+    # There are two spans along u and four along v. A clamped quintic
+    # end blends across 1/6 of a span in the transverse direction.
+    for side in (0, -1):
+        np.testing.assert_allclose(density[1:-1, side].sum(), 4*integral*np.sqrt(10)/3, rtol=1e-12)
+        value = (1 + axes[0][side])**6
+        np.testing.assert_allclose(density[side, 1:-1].sum(), 8*value*np.sqrt(17)/3, rtol=1e-12)
+    np.testing.assert_array_equal(density[np.ix_([0, -1], [0, -1])], 0.)
+    interior = weights[:, 0] > 0
+    area = highlight._sextic(jet, field) * weights
+    np.testing.assert_array_equal(result[interior], area[interior])
+
+    # Independently differentiate arc length and the unweighted residual
+    # together by perturbing both slopes on every side.
+    direction = np.zeros_like(jet)
+    direction[:, :2] = [.4, .7]
+
+    def loss(z):
+        return highlight._weighted_sixth(z, field, weights, rim)
+
+    step = 1.e-5
+    reference = (loss(jet + step*direction) - loss(jet - step*direction)) / (2*step)
+    np.testing.assert_allclose(loss(jet + 1.e-30j*direction).imag*1.e30, reference, rtol=1.e-7, atol=1.e-12)
+
+
+def test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards():
+    from loadpath import highlight, panelerror, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1, None, None]
+    triangles = (i + [[0, 15, 16], [16, 1, 0]]).reshape(-1, 3)
+
+    def compare(z):
+        points = np.stack((x, z, y), -1)
+        samples = np.dstack((x/60, y/80, points)).reshape(-1, 5)
+        opts = dict(axis=1, poles=(7, 8), peak_samples=samples, energy="angular",
+                    peak_triangles=triangles, triangle_precision=.0001)
+        start = highlight.fit(points, refine_loss="quartic", refine=2, **opts)
+        staged = highlight.fit(points, refine_loss="sextic", refine=4, **opts)
+        result = highlight.fit(points, refine_loss="rim", refine=4, **opts)
+        assert result.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+        assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], triangles, samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+        return start, staged, result
+
+    start, staged, result = compare(1.5*np.exp(-y/17)*np.sin(x/13))
+    assert result.fit["rimStatus"] == "accepted"
+
+    # Use separate midpoint samples and the full tensor in local XYZ.
+    def measure(s):
+        def sample(u, v):
+            d = np.stack([s.derivative(u, v, a, b).reshape(-1, 3)[:, [0, 2, 1]]
+                          for a, b in ff._DERIVS], axis=1)
+            area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+            r = ff.variation_residual(d, highlights=stripefield.Field())
+            return np.sum(r*r, axis=1)/area, area
+
+        t = (np.arange(88) + .5)/88
+        square, area = sample(t, t)
+        edge = max(sample(u, v)[0].max() for k in ([0.], [1.]) for u, v in [(k, t), (t, k)])
+        return np.mean(square**3 * area), max(square.max(), edge), edge
+
+    energy, peak, edge = measure(result)
+    old_energy, old_peak, _ = measure(start)
+    assert energy < old_energy and peak < old_peak
+    assert edge < measure(staged)[2]
+    # A maximum inside the scan takes the regular sextic path.
+    _, staged, result = compare(3*np.sin(x/25)*np.exp(-y/19))
+    assert result.fit["rimStatus"] == "interior"
+    np.testing.assert_array_equal(result.poles, staged.poles)
+    # If the edge trial fails a guard, keep the matching quartic certificate.
+    start, _, result = compare(np.sin(x/10)*np.cos(y/12))
+    assert result.fit["rimStatus"] == "fallback"
+    np.testing.assert_array_equal(result.poles, start.poles)
+    assert result.fit["trianglePeak"] == start.fit["trianglePeak"]
+
+
 def test_highlight_refine_reuses_bracket_projections():
     from loadpath.highlight import _refine
 
@@ -2029,6 +2124,8 @@ if __name__ == "__main__":
               test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_sextic_peak_check_includes_edges_without_changing_quadrature,
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
+              test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
+              test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
               test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,

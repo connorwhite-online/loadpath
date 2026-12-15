@@ -16,6 +16,7 @@ Add --quartic to compare quadratic and quartic refinement from the
 same guarded fit. Both use the same number of refinement rounds.
 Use --sextic to compare quartic with staged quartic then sextic
 refinement at the same total round count (at least two).
+Use --rim to compare staged sextic with adaptive perimeter weighting.
 --triangle-precision also bounds the interiors of clipped GLB triangles
 and repeats the bound after STEP import.
 
@@ -162,7 +163,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
     sheets(rows, {angle: path}, band, guard, refine, bounded)
 
 
-def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False):
+def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -183,10 +184,10 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sex
     rendered = [(name, extent, [(tiles(s, extent), row) for s, row in pair])
                 for name, extent, pair in rows]
     for angle, path in paths.items():
-        _sheet(rendered, path, band, angle, guard, refine, bounded, quartic, sextic)
+        _sheet(rendered, path, band, angle, guard, refine, bounded, quartic, sextic, rim)
 
 
-def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic):
+def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -206,7 +207,9 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic):
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
     titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
-    if sextic:
+    if rim:
+        titles = ("Quartic then sextic", "Adaptive rim weighting")
+    elif sextic:
         titles = ("Quartic refinement", "Quartic then sextic")
     elif quartic:
         titles = ("Quadratic refinement", "Quartic refinement")
@@ -220,8 +223,8 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic):
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
         label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
         label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
-        label(60, y + 238, "Sampled field peak" if quartic or sextic else "Field RMS", 27, muted)
-        metric = "fieldPeak" if quartic or sextic else "fieldRms"
+        label(60, y + 238, "Sampled field peak" if quartic or sextic or rim else "Field RMS", 27, muted)
+        metric = "fieldPeak" if quartic or sextic or rim else "fieldRms"
         a, b = (1e6 * row[f"field{angle}"][metric] for _, row in pair)
         label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
         label(60, y + 337, "µrad/mm²", 23, muted)
@@ -238,7 +241,7 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic):
 
 
 def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
-              quartic=False, sextic=False):
+              quartic=False, sextic=False, rim=False):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     if meshes is not None and (probes is None or precision is None):
@@ -251,16 +254,19 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
             raise ValueError("refinement needs mesh probes")
         methods["refined"] = dict(methods["angular"], energy="angular", refine=refine)
         render = ("angular", "refined")
-    if sextic and refine < 2:
+    if (sextic or rim) and refine < 2:
         raise ValueError("sextic comparison requires at least two refinement rounds")
-    if quartic or sextic:
+    if quartic or sextic or rim:
         if not refine:
             raise ValueError("quartic comparison requires refinement")
         methods["quartic"] = dict(methods["refined"], refine_loss="quartic")
         render = ("refined", "quartic")
-    if sextic:
+    if sextic or rim:
         methods["sextic"] = dict(methods["refined"], refine_loss="sextic")
         render = ("quartic", "sextic")
+    if rim:
+        methods["rim"] = dict(methods["refined"], refine_loss="rim")
+        render = ("sextic", "rim")
     for name, grid in grids.items():
         pair, panels[name] = [], {}
         samples = None if probes is None else probes[name]
@@ -285,6 +291,8 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
                 quality.update(probes=len(extra), probeMaxMm=float(delta.max()),
                                probeAboveBand=int((delta > band).sum()))
             stats.update(quality)
+            if key == "rim":
+                stats["rimStatus"] = s.fit["rimStatus"]
             panels[name][key] = stats
             if key in render:
                 pair.append((back, stats))
@@ -296,7 +304,8 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     paths = {angle: out / f"zebra-{angle}.png" for angle in (35, 80)}
-    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None, quartic=quartic, sextic=sextic)
+    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None,
+           quartic=quartic, sextic=sextic, rim=rim)
     return results
 
 
@@ -312,6 +321,7 @@ if __name__ == "__main__":
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument("--quartic", action="store_true", help="compare quartic and quadratic refinement")
     comparison.add_argument("--sextic", action="store_true", help="compare quartic and staged sextic refinement")
+    comparison.add_argument("--rim", action="store_true", help="compare staged sextic with adaptive rim weighting")
     parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     args = parser.parse_args()
     guard = args.guard or args.triangle_precision is not None
@@ -321,6 +331,8 @@ if __name__ == "__main__":
         parser.error("--quartic needs positive --refine")
     if args.sextic and args.refine < 2:
         parser.error("--sextic needs --refine of at least two")
+    if args.rim and args.refine < 2:
+        parser.error("--rim needs --refine of at least two")
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     grids, probes = six_faces(args.glb, guard=True) if guard else (six_faces(args.glb), None)
@@ -333,4 +345,4 @@ if __name__ == "__main__":
         source = meshes(args.glb, grids)
     benchmark(grids, args.out, band=args.band, strength=args.strength, repeats=args.repeats,
               probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision,
-              quartic=args.quartic, sextic=args.sextic)
+              quartic=args.quartic, sextic=args.sextic, rim=args.rim)

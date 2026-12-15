@@ -1871,6 +1871,60 @@ on a 512 × 512 grid, no individual peak changed by more than 0.0006
 µrad/mm². After correcting the rows, enabling reuse left both zebra
 sheets byte-identical. These checks cover open windows without joins.
 
+### Reducing reflection peaks at window edges
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb rim --triangle-precision .0001 --refine 4 --rim --repeats 8
+```
+
+Compare the staged sextic fit with `highlight.fit(..., energy="angular",
+refine=4, refine_loss="rim")`. Both start with two quartic rounds.
+Check the combined variation norm on the closed nine-point-per-span
+grid. An interior maximum keeps the usual sextic objective. If the
+maximum lies on the boundary, add the sixth-power integral along all
+four edges to the surface integral. Use physical arc length and multiply
+each line integral by the projected width of the clamped end basis in
+the transverse direction. For a quintic with outer span width h that
+width is h/6. This gives the edge term the same units as the area term,
+and it shrinks as the net gets finer. Corners have no point mass.
+
+Keep the quartic net and its certificate unless both the area integral
+alone and the closed-grid maximum decrease from that net. The usual RMS,
+point, triangle and comb checks still apply. The benchmark records
+`rimStatus` as `interior`, `accepted` or `fallback`. On the Carrera both
+doors accepted the perimeter term. The four other windows had interior
+maxima and reproduced the staged STEP poles exactly.
+
+| Reopened STEP, four rounds | Staged sextic | Adaptive rim |
+|---|---:|---:|
+| +X door edge peak, µrad/mm² | 52.551 | 51.880 |
+| −X door edge peak, µrad/mm² | 50.456 | 50.236 |
+| Six windows, 32-light peak, µrad/mm² | 52.330 | 51.734 |
+| Six windows, 32-light RMS, µrad/mm² | 8.728 | 8.712 |
+| Withheld centre RMS, mm | 0.144416 | 0.144368 |
+| Six fits CPU, s | 2.062 | 2.179 |
+
+CPU sums per-window medians over two blocks of eight alternating warm
+pairs against `90e98ab`, excluding mesh preparation, STEP and grading.
+The individual blocks measured 5.6% and 2.4% more CPU time respectively.
+
+Use the 32-light sweep above for interiors. For edges, evaluate the
+same field at 1,024 midpoints along each side, with the other parameter
+fixed to 0 or 1, at angles `np.arange(180) + .25` degrees. Take the
+largest peak over all four sides for each light. It fell for 180 of
+180 lights on +X and 150 on −X. The other 30 on −X rose by up to
+0.301 µrad/mm². These are sampled peaks. The guard compares the
+combined fit objective with the intermediate quartic net, so individual
+lights can increase relative to ordinary staged sextic. With separate
+16-point Gauss quadrature per span, the area integral of the sixth
+power increased 1.73% on +X and 0.24% on −X relative to staged sextic.
+
+Both methods held six A+ grades at 65, 129 and 257. Across 192 × 192
+fresh midpoint rays per window, the largest error fell from 0.499361
+to 0.499333 mm. The worst triangle upper bound remained below 0.499918
+mm at 0.00001 mm precision. Window edges here are rectangular scan
+limits. These measurements do not establish continuity across joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

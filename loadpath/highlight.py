@@ -9,6 +9,8 @@ The separable refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Reusing active constraints is checked against fresh projections and the
 triangle bounds of six reopened Carrera windows.
+The optional rim loss is checked against line integrals on a tilted
+graph and independent reflection scans of the reopened windows.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -201,6 +203,38 @@ def _sextic(jet, highlights):
     return r * square
 
 
+def _rim_rule(poles, order):
+    """Line quadrature on the four edges of the padded quintic grid.
+
+    Give each edge the projected width of its clamped end basis function.
+    Its integral across a span of width h is h/(degree+1). In the same
+    [-1,1] coordinates as the area weights this is 2/(degree+1).
+    Corners enter the peak check but carry no point mass.
+    """
+    degree = 5
+    nu, nv = (n - degree for n in poles)
+    u, v = order*nu, order*nv
+    grid = np.arange((u+2)*(v+2)).reshape(u+2, v+2)
+    rows = np.r_[grid[1:-1, 0], grid[1:-1, -1], grid[0, 1:-1], grid[-1, 1:-1]]
+    tangent = np.repeat([0, 1], [2*u, 2*v])
+    q = np.polynomial.legendre.leggauss(order)[1]
+    return rows, tangent, np.sqrt(np.tile(q, 2*(nu+nv)) * (2/(degree+1)))
+
+
+def _weighted_sixth(jet, highlights, weights, rim):
+    values = _sextic(jet, highlights)
+    result = values * weights
+    if rim is not None:
+        # Replace sqrt(surface area) by sqrt(arc length) on edge rows.
+        # Keep the slope dependence in the complex-step derivative.
+        rows, tangent, w = rim
+        slope = jet[rows, :2]
+        area = np.sqrt(1 + np.sum(slope*slope, axis=1))
+        speed = np.sqrt(1 + jet[rows, tangent]**2)
+        result[rows] = values[rows] * (w * np.sqrt(speed/area))[:, None]
+    return result
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic"):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
@@ -231,9 +265,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     variation norm during refinement. 'sextic' spends the first
     refine // 2 rounds on quartic refinement and the rest on the
     sixth power. Keep the quartic result unless the sampled maximum
-    of the same local norm also falls, including the boundary. Both
-    options use OpenCascade to screen candidate faces for curvature
-    wiggles. RMS variation and individual light peaks can increase.
+    of the same local norm also falls, including the boundary. 'rim'
+    adds a perimeter integral to the sixth power when the quartic
+    maximum lies on an edge. The surface integral alone must still
+    decrease relative to the quartic result. In rim mode, rimStatus is
+    'interior' for ordinary sextic refinement, 'accepted' for an accepted
+    edge trial or 'fallback' when an edge trial keeps the quartic net.
+    These options use OpenCascade to screen faces for curvature wiggles.
+    RMS variation and individual light peaks can increase.
     Checked on a rippled height scan and six reopened Carrera windows.
 
     To bound error over whole source triangles, pass triples of
@@ -252,12 +291,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
-    if refine_loss not in ("quadratic", "quartic", "sextic"):
-        raise ValueError("expected quadratic, quartic or sextic refine_loss")
+    if refine_loss not in ("quadratic", "quartic", "sextic", "rim"):
+        raise ValueError("expected quadratic, quartic, sextic or rim refine_loss")
     if refine_loss != "quadratic" and (not refine or energy not in ("angular", "fairfit")):
         raise ValueError(f"{refine_loss} refine_loss requires positive refine and angular or fairfit energy")
-    if refine_loss == "sextic" and refine < 2:
-        raise ValueError("sextic refine_loss requires at least two refinement rounds")
+    if refine_loss in ("sextic", "rim") and refine < 2:
+        raise ValueError(f"{refine_loss} refine_loss requires at least two refinement rounds")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -472,23 +511,34 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 first = refine if refine_loss == "quartic" else refine // 2
                 heights = _refine(heights, project, basis, loss, origin, Ts, transform,
                                   first, None, certify, screen=regular)
-                if refine_loss == "sextic":
+                if refine_loss in ("sextic", "rim"):
                     nodes, weights = _quadrature(poles, 9, boundary=True)
                     basis = _TensorBasis(poles, lengths, nodes, inv)
 
-                    def sixth(jet):
-                        return _sextic(jet, highlights) * weights
-
-                    def peak(h):
+                    def measures(h):
                         jet = basis @ (Ts[0] @ h @ Ts[1].T).ravel()
-                        return _variation(jet, highlights)[1].max()
+                        r, square = _variation(jet, highlights)
+                        return square.max(), np.sum((r * square * weights)**2), square[weights == 0].max()
+
+                    start_peak, start_energy, edge_peak = measures(heights)
+                    rim = None
+                    if refine_loss == "rim" and edge_peak == start_peak:
+                        rim = _rim_rule(poles, 9)
+
+                    def sixth(jet):
+                        return _weighted_sixth(jet, highlights, weights, rim)
+
+                    def improved(h):
+                        peak, integral, _ = measures(h)
+                        return peak < start_peak and integral < start_energy
 
                     # A smaller integral can still hide a sharper local
                     # peak. Restore the matching triangle bound on fallback.
                     previous = check
                     candidate = _refine(heights, project, basis, sixth, origin, Ts, transform,
                                         refine - first, None, certify, screen=regular)
-                    if candidate is not heights and peak(candidate) < peak(heights):
+                    accepted = candidate is not heights and improved(candidate)
+                    if accepted:
                         heights = candidate
                     else:
                         check = previous
@@ -506,6 +556,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         surface.fit["highlightStrength"] = highlights.strength
     if refine_loss != "quadratic":
         surface.fit["refineLoss"] = refine_loss
+    if refine_loss == "rim":
+        surface.fit["rimStatus"] = "interior" if rim is None else ("accepted" if accepted else "fallback")
     return surface
 
 
