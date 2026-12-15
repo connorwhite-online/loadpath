@@ -572,6 +572,12 @@ def test_zebra_peaks_in_tilted_frames():
     for bad in (0, -1., 1., np.nan, np.inf):
         with np.testing.assert_raises_regex(ValueError, "rtol"):
             hf.zebra_peaks(jets, 2., bad)
+    # The same representable tolerance across scalar types, including
+    # precisions unsupported by the compiled control-hull scan.
+    rtol = 2.**-10
+    reference = hf.zebra_peaks(jets, 2., rtol)
+    for scalar in (np.float16, np.float32, np.longdouble):
+        assert hf.zebra_peaks(jets, 2., scalar(rtol)) == reference
 
     # Evaluate both signs of the rational Bezier polynomial directly
     # and compare with the original mirror law in the fixed frame.
@@ -618,6 +624,39 @@ def test_zebra_peak_hulls_reflect_both_rates_independently():
         assert a["index"] == b["index"] == index
         np.testing.assert_allclose([a["lower"], a["upper"], np.pi - a["angle"]],
                                    [b["lower"], b["upper"], b["angle"]], rtol=1e-12)
+
+
+def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
+    from loadpath.highlightfit import _zebra_arcs
+
+    # Rows 0 and 1 can retire in opposite quadrants. An interior zero
+    # forces both signs to split, as does a large hull in either rate.
+    net = np.ones((5, 13, 3))
+    net[0, 12, 0] = net[1, 0, 0] = 4.
+    net[1, 12, 1] = 9.
+    net[1, 1::2] *= -1
+    net[2, 5, 2] = 0.
+    net[3, 7, 0] = 5.
+    net[4, 6, 1] = 10.
+    explicit = np.concatenate((net, net))
+    explicit[len(net):, 1::2] *= -1
+    for controls, both in ((net, True), (explicit, False)):
+        best, upper = np.full(2, -1.), np.zeros(2)
+        ends, active = _zebra_arcs(controls, both, best, upper, 1+1e-6)
+        np.testing.assert_array_equal(ends, [1, 3])
+        np.testing.assert_array_equal(best, [4., 9.])
+        np.testing.assert_array_equal(upper, best)
+        np.testing.assert_array_equal(active, [1, 2, 3, 4, 5, 7, 8, 9])
+        # A tie in a later batch must not replace the existing witness.
+        ends, _ = _zebra_arcs(controls, both, best, upper, 1+1e-6)
+        np.testing.assert_array_equal(ends, [-1, -1])
+
+    # Check even the controls after a forced split for nonfinite values.
+    for j, k, bad in ((0, 2, 0.), (12, 2, -1.), (8, 1, np.nan)):
+        broken = net.copy()
+        broken[2, j, k] = bad
+        with np.testing.assert_raises_regex(ValueError, "unresolved stripe denominator"):
+            _zebra_arcs(broken, True, best, upper, 1+1e-6)
 
 
 def test_zebra_peak_report_locates_the_step_probe():
@@ -2321,6 +2360,7 @@ if __name__ == "__main__":
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
               test_zebra_peak_hulls_reflect_both_rates_independently,
+              test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
               test_zebra_peak_report_locates_the_step_probe,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,

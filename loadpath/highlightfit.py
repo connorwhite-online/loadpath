@@ -28,8 +28,11 @@ Further corrections on that net treat each trim loop separately. Their
 peaks are checked on denser edge samples after reopening the STEP files.
 Matching each fitting light separately is checked against moving peaks
 and one-degree light sweeps on those same six faces.
+The shared quadrant search is checked against explicit reflected control
+nets and the peak values, witnesses and fits on both Carrera losses.
 """
 import numpy as np
+from numba import njit
 
 from . import classa, fairfit, surfacing as S
 
@@ -154,9 +157,62 @@ def _zebra_controls(jets, size):
     # Bound the squared norms directly. A constant rate can have a
     # rotating vector, whose component hull would need many splits.
     den = mul(D, W)
-    net = np.stack((mul(dx, dx) + mul(dy, dy), mul(sx, sx) + mul(sy, sy), mul(den, den)), axis=-1)
-    net /= np.array([comb(12, i) for i in range(13)])[:, None, None]
-    return net.transpose(1, 0, 2)
+    # Keep each probe's controls together for the hull scan and splits.
+    net = np.empty((len(jets), 13, 3))
+    net[:, :, 0] = (mul(dx, dx) + mul(dy, dy)).T
+    net[:, :, 1] = (mul(sx, sx) + mul(sy, sy)).T
+    net[:, :, 2] = mul(den, den).T
+    net /= np.array([comb(12, i) for i in range(13)])[None, :, None]
+    return net
+
+
+@njit(cache=True)
+def _zebra_arcs(net, both, best, upper, factor):
+    """Update squared peak bounds and return winning ends and arcs to split.
+
+    At the root only, cover both quadrants with one set of controls.
+    Reflection negates each odd coefficient in all three polynomials.
+    The two quotients and both endpoints are therefore unchanged, but
+    the sign test for positive rational weights differs by quadrant.
+    """
+    n = len(net)
+    ends = np.full(2, -1, dtype=np.intp)
+    for i in range(n):
+        for j in (0, 12):
+            w = net[i, j, 2]
+            if w <= 0:
+                raise ValueError("unresolved stripe denominator")
+            for k in range(2):
+                value = net[i, j, k] / w
+                if value > best[k]:  # Keep the first endpoint on ties.
+                    best[k] = value
+                    ends[k] = 2*i + j//12
+
+    # Reduce against the best endpoints of the entire batch.
+    limit = best*factor
+    keep = np.empty(2*n if both else n, dtype=np.bool_)
+    for i in range(n):
+        direct, reflected = True, both
+        direction = spacing = -np.inf
+        for j in range(13):
+            x, y, w = net[i, j]
+            if not (np.isfinite(x) and np.isfinite(y) and np.isfinite(w)):
+                raise ValueError("unresolved stripe denominator")
+            direct = direct and w > 0
+            reflected = reflected and (w < 0 if j % 2 else w > 0)
+            if direct or reflected:
+                direction = max(direction, x/w)
+                spacing = max(spacing, y/w)
+        # Only a positive-weight hull can retire an arc. A nonpositive
+        # interior weight always forces subdivision, even on a flat field.
+        small = direction <= limit[0] and spacing <= limit[1]
+        keep[i] = not (direct and small)
+        if both:
+            keep[i+n] = not (reflected and small)
+        if small and (direct or reflected):
+            upper[0] = max(upper[0], direction)
+            upper[1] = max(upper[1], spacing)
+    return ends, np.flatnonzero(keep)
 
 
 def zebra_peaks(jets, size, rtol):
@@ -179,59 +235,43 @@ def zebra_peaks(jets, size, rtol):
     if not np.isfinite(rtol) or not 0 < rtol < 1:
         raise ValueError("expected 0 < rtol < 1")
     jets = jets.astype(float, copy=False)
-    base = _zebra_controls(jets, size)
-    # Opposite lights give the same rates. Negating the odd powers
-    # of v covers the other quadrant of the half-turn.
-    net = np.concatenate((base, base))
-    del base
-    net[len(jets):, 1::2] *= -1.
+    net = _zebra_controls(jets, size)
     ids = np.tile(np.arange(len(jets)), 2)
     sign = np.repeat([1, -1], len(jets))
-    start = np.zeros(len(net))
+    start = np.zeros(len(ids))
     halves = classa._halves(12)
+    # Applying rtol to the squares leaves room for the original-frame
+    # check. Form the factor in the caller's precision, then pass it in
+    # the same float64 format as the controls, including for float16.
+    factor = float(1 + rtol)
     best, upper = np.full(2, -1.), np.zeros(2)
     witness = [None, None]
     pending = [(net, ids, sign, start, 0)]
     while pending:
         net, ids, sign, start, depth = pending.pop()
-        w = net[:, :, 2]
-        if not np.isfinite(net).all() or (w[:, ::12] <= 0).any():
-            raise ValueError("unresolved stripe denominator")
-        # Positive rational weights make each squared rate a convex
-        # combination of its control values. Force subdivision for
-        # any nonpositive interior weight before using the hull.
-        # Reduce each rate separately. Reuse the quotient buffer instead
-        # of reducing across thirteen pairs of interleaved controls.
-        invalid = w <= 0
-        weights = np.where(invalid, np.inf, w)
-        mag2 = np.empty_like(weights)
-        hull = np.empty((len(net), 2))
-        for k in range(2):
-            np.divide(net[:, :, k], weights, out=mag2)
-            hull[:, k] = mag2.max(axis=1)
-            ends = mag2[:, ::12].ravel()
-            i = ends.argmax()
-            if ends[i] > best[k]:
-                best[k] = ends[i]
+        ends, active = _zebra_arcs(net, depth == 0, best, upper, factor)
+        for k, i in enumerate(ends):
+            if i >= 0:
                 j, end = divmod(i, 2)
                 t = start[j] + end*2.**-depth
                 p, q = jets[ids[j], :2]
                 angle = (np.arctan2(q, p) + np.arctan2(sign[j]*t, 1-t)) % np.pi
                 witness[k] = int(ids[j]), float(angle) if angle < np.pi else 0.
-        del weights, mag2, ends
-        # Applying rtol to the squares leaves room to re-evaluate the
-        # witness with the original mirror law in the caller's frame.
-        keep = invalid.any(axis=1) | (hull > best*(1+rtol)).any(axis=1)
-        upper = np.maximum(upper, hull[~keep].max(axis=0, initial=0.))
-        if not keep.any():
+        if not len(active):
             continue
         if depth >= np.finfo(float).nmant:
             raise ValueError("could not resolve stripe peaks at this tolerance")
         # Limit breadth for large sets of equally competitive probes.
-        active = np.flatnonzero(keep)
         for i in range(0, len(active), len(jets)):
             rows = active[i:i+len(jets)]
-            children = (halves @ net[rows]).reshape(-1, 13, 3)
+            if depth == 0:
+                # Active rows are sorted, with reflected arcs last.
+                parents = net[ids[rows]]
+                parents[rows.searchsorted(len(jets)):, 1::2] *= -1.
+            else:
+                parents = net[rows]
+            children = (halves @ parents).reshape(-1, 13, 3)
+            del parents
             offsets = np.repeat(start[rows], 2)
             offsets[1::2] += 2.**(-depth-1)
             pending.append((children, np.repeat(ids[rows], 2), np.repeat(sign[rows], 2), offsets, depth+1))
