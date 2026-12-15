@@ -23,7 +23,8 @@ does:
   own to show;
 - `fit_panel`: minimize third derivatives within a measured RMS budget,
   optionally limiting peak error, checked on quadratic crowns and sampled
-  Porsche bodywork;
+  Porsche bodywork. Repeated height projections are checked against
+  fresh projections and the triangle bounds on six reopened Carrera windows;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
   `scattered_refinements` trades some fairness for lower peak error,
@@ -1676,14 +1677,15 @@ def _height_rows(X, ku, kv, samples):
 
 
 class _HeightActiveSet:
-    """Signed point indices for a run of projections on one height grid.
+    """Active constraints for repeated projections on one height grid.
 
-    Existing probe rows must stay in place. New witnesses may be appended.
+    Keep the grid basis, existing probe rows and each mode matrix fixed.
+    New witnesses may be appended. Pass a new matrix when changing modes.
     The weights and free net can change on every call.
     """
 
     def __init__(self):
-        self.modes = self.rows = self.signs = None
+        self.modes = self.rows = self.signs = self.projected = None
 
 
 def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
@@ -1696,16 +1698,21 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
 
-    def residual(z):
+    def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()
+        # A grid violation already rules out the free net. The predicted
+        # first batch is independent of which probes violate the limit.
+        # Always scan every probe before accepting a net.
+        if predicting and np.any(np.abs(a) > peak):
+            return a
         b = np.einsum('ij,ij->i', U @ z, W) - probes
         return np.concatenate((a, b))
 
-    start = error = residual(P)
+    reuse = warm is not None and warm.modes is modes
+    start = error = residual(P, predicting=reuse)
     Z = P
     active = np.empty(0, dtype=int)
     target = peak * (1 - np.sqrt(np.finfo(float).eps))
-    reuse = warm is not None and warm.modes is modes
     for iteration in range(P.size + 1):
         new = np.flatnonzero(np.abs(error) > peak)
         if len(new) == 0:
@@ -1715,8 +1722,10 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
                 warm.modes = modes
                 warm.rows = active
                 warm.signs = sign[alpha > 0]
+                warm.projected = M if len(active) == len(M) else M[alpha > 0]
             return Z
-        if reuse and iteration == 0:
+        predicted = reuse and iteration == 0
+        if predicted:
             # Solve the restricted problem with the current weights. If its
             # optimum satisfies every slab it also solves the full problem.
             # Otherwise the next batch adds the newly violated points.
@@ -1732,12 +1741,25 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
                 new.sort()
             sel = np.union1d(active, new) if len(active) else new
             sign = np.sign(error[sel])
-        i, j = np.divmod(sel[sel < grid.size], grid.shape[1])
-        k = sel[sel >= grid.size] - grid.size
-        U0 = np.concatenate((Bu[i], U[k]))
-        V0 = np.concatenate((Bv[j], W[k]))
-        rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
-        M = (rows * sign[:, None]) @ modes
+        # Selection is sorted with grid rows first. Reuse the signed
+        # projected rows while the basis and mode matrix are fixed.
+        ng = sel.searchsorted(grid.size)
+        k = sel[ng:] - grid.size
+        if predicted:
+            M = warm.projected
+        else:
+            i, j = np.divmod(sel[:ng], grid.shape[1])
+            U0 = np.concatenate((Bu[i], U[k]))
+            V0 = np.concatenate((Bv[j], W[k]))
+            rows = (U0[:, :, None] * V0[:, None, :]).reshape(len(sel), -1)
+            M = (rows * sign[:, None]) @ modes
+        if len(start) == grid.size and len(k):
+            # Only these probe values enter the dual right-hand side.
+            # Use the original free net even after adding more violations.
+            b = np.einsum('ij,ij->i', U[k] @ P, W[k]) - probes[k]
+            initial = np.concatenate((start[sel[:ng]], b))
+        else:
+            initial = start[sel]
         H = (M * keep) @ M.T
         # The dual minimizes .5 a' H a - rhs' a for nonnegative a.
         # Cholesky converts that to nonnegative least squares. Damp
@@ -1745,7 +1767,7 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         H.flat[::len(H)+1] += np.finfo(float).eps * len(H) * H.diagonal().max()
         try:
             L = np.linalg.cholesky(H)
-            a = solve_triangular(L, sign * start[sel] - target, lower=True, check_finite=False)
+            a = solve_triangular(L, sign * initial - target, lower=True, check_finite=False)
             alpha = nnls(L.T, a)[0]
         except (np.linalg.LinAlgError, RuntimeError):
             break

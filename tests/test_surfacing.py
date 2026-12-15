@@ -1010,12 +1010,59 @@ def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
     assert project(1) == 1
     keep[0] = .01  # The first grid point is now free.
     project(1)
+    np.testing.assert_array_equal(warm.projected, [[-.5, 0., 0., -.5, 0., 0.]])
+    assert project(1) == 1
     project(2)  # The appended witness must be checked too.
     # Both old inequalities are now slack, so the prediction gives a
     # zero step. A fresh solve must enforce the opposite side instead.
     P[:, 0] = 1.3
     P[0, 1] = -.65
     project(2)
+
+
+def test_height_projection_defers_only_the_free_net_probe_scan():
+    from unittest.mock import patch
+    grid = np.zeros((2, 3))
+    grid[0, 0] = -.49
+    probes = np.array([.6, 0., 0., -.65])
+    U = np.array([[.5, .5], [1., 0.], [0., 1.], [1., 0.]])
+    W = np.array([[1., 0., 0.], [0., 0., 1.], [0., 0., 1.], [0., 1., 0.]])
+    P = np.zeros_like(grid)
+    modes = np.eye(6)
+    warm = S._HeightActiveSet()
+
+    def project(n):
+        return S._limit_heights(grid, np.eye(2), np.eye(3), probes[:n], U[:n], W[:n],
+                                P, modes, np.ones(6), .5, warm=warm)
+
+    project(3)  # The first probe brings the first grid point into the active set.
+    projected = warm.projected
+    P[0, 0] = .02  # The grid alone now proves the free net infeasible.
+    with patch.object(np, "einsum", wraps=np.einsum) as dot:
+        Z = project(3)
+    # Evaluate the predicted probe, then check all three on the correction.
+    assert warm.projected is projected
+    assert [c.args[1].shape[0] for c in dot.call_args_list if c.args[0] == "ij,ij->i"] == [1, 3]
+    target = .5 * (1 - np.sqrt(np.finfo(float).eps))
+    expected = np.zeros_like(P)
+    expected[0, 0] = target - .49
+    expected[1, 0] = 2 * (.6 - target) - expected[0, 0]
+    np.testing.assert_allclose(Z, expected, rtol=0, atol=1e-13)
+
+    # A new witness outside the prediction needs another batch. Both
+    # probe residuals must still be taken relative to the original P.
+    expected[0, 1] = target - .65
+    np.testing.assert_allclose(project(4), expected, rtol=0, atol=1e-13)
+    P[:, 0] = [.01, .19]
+    P[0, 1] = -.15
+    assert project(4) is P  # Feasible at the limit, no inward correction.
+
+    # A different metric moves the second height more cheaply. Reusing
+    # the previous projected rows would give the wrong displacement.
+    modes = np.diag([1., 1., 1., 5., 1., 1.])
+    P.fill(0.)
+    expected[:, 0] = 2 * (.6 - target) * np.array([1., 25.]) / 26
+    np.testing.assert_allclose(project(4), expected, rtol=0, atol=1e-13)
 
 
 def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():

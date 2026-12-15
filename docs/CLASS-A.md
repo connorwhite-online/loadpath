@@ -2079,6 +2079,45 @@ Among 221,184 independent rays, the distance RMS remained 0.145514 mm.
 Summation order can change solver steps. Across all nine fit modes the
 largest measured position change was below 0.00000025 mm.
 
+### Skipping redundant probe scans in height projection
+
+Repeat the guarded `--focus` benchmark above. During the multiplier
+search the free control net and weights can change while the grid,
+existing probes and mode matrix stay fixed. Keep the signed active
+rows multiplied by that matrix. Rebuild the weighted system on every
+solve and discard the prediction when the modes change.
+
+If even one grid point exceeds the limit, the free net needs correction.
+For a predicted first batch we already know which rows to try. Evaluate
+only the selected probes of the free net, including any rows added in
+later batches. Check **all** probes on every corrected net and whenever
+the free grid is inside the band. A failed prediction still retries
+from scratch.
+
+Across the six focused fits this cut full probe scans from 962 to 698.
+Counting the 8,575 rows evaluated separately, probe evaluations fell
+from 5,613,894 to 4,393,580. Both versions made 504 nonnegative
+least-squares solves. Replaying all 458 projections in order took
+274 → 242 ms CPU. The windshield and both doors accounted for the
+savings. No scans were skipped on the roof, hood or rear glass.
+
+For both replay and fitting, sum per-window CPU medians from 16
+alternating warm pairs on one logical CPU and one BLAS thread.
+Fitting includes constraints and trial checks but excludes input
+preparation, STEP I/O, grading and rendering. Against `ad9de13`,
+four quadratic rounds took 466 → 463 ms, four quartic rounds
+1,342 → 1,302 ms and focused rim 1,869 → 1,835 ms. Resampling
+the pairs within each window 20,000 times gave a 95% percentile
+interval of 9.0% to 15.6% CPU saved for projection alone. All three
+full-fit intervals included zero.
+
+The 54 reopened STEP surfaces across nine methods matched `ad9de13`
+pole for pole. Both zebra sheets matched byte for byte. All six focused
+windows kept A+ at 65, 129 and 257, a worst triangle upper bound below
+0.499918 mm and 0.145514 mm RMS over 221,184 independent rays. These
+are separate open windows. Subset matrix products can round differently
+on other problems or BLAS implementations.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
