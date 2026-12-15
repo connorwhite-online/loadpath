@@ -380,6 +380,30 @@ def test_peak_gradients_follow_a_rational_correction():
     np.testing.assert_allclose(np.einsum("ijk,jk->i", grad, direction), (a-b)/(2*h), rtol=1.e-6)
 
 
+def test_band_rank_certifies_only_well_separated_modes():
+    from unittest.mock import patch
+
+    R = np.asfortranarray([[2., -1., 3.], [0., 4., .5], [0., 0., -2.]])
+    original = R.copy()
+    with patch.object(np.linalg, "matrix_rank", wraps=np.linalg.matrix_rank) as svd:
+        assert snapblend._full_band_rank(R)
+        svd.assert_not_called()
+        np.testing.assert_array_equal(R, original)
+
+        # The last mode can be dependent despite a nonzero diagonal.
+        # Defer both sides of the numerical cutoff to the original SVD.
+        for scale, full in ((0., False), (1., False), (100., True)):
+            R[-1, -1] = scale * np.finfo(float).eps
+            assert snapblend._full_band_rank(R) == full
+        assert svd.call_count == 3
+
+    # A small candidate inverse alone is insufficient. Its residual
+    # must expose a bad factorization even if LAPACK reports success.
+    R[-1, -1] = 0.
+    with patch("scipy.linalg.lapack.dtrtri", return_value=(np.eye(3), 0)):
+        assert not snapblend._full_band_rank(R)
+
+
 def test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back():
     flat = snapblend.plane_target(_crown(), (0, 0, 5), (0, 0, 1))
     flat = flat.with_poles(flat.poles * [50., 12.5, 1.])
@@ -572,6 +596,7 @@ if __name__ == "__main__":
     test_refined_peak_uses_spare_band_rows_and_respects_movement_limit()
     test_peak_grid_preserves_sample_and_channel_order()
     test_peak_gradients_follow_a_rational_correction()
+    test_band_rank_certifies_only_well_separated_modes()
     test_balanced_step_improves_chart_and_join_peaks_and_can_fall_back()
     test_local_can_recover_an_over_budget_cylinder()
     test_local_shortens_a_step_to_preserve_the_movement_bound()

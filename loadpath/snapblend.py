@@ -5,7 +5,8 @@ needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
 a rational frustum, a saddle, the generated remote and Carrera interiors.
 The wider C3 correction was checked on high-degree blends and reopened
-Carrera STEP faces.
+Carrera STEP faces. The triangular rank check was compared with SVD
+on these solves and on nearly dependent modes.
 Distances are in source units. Check the STEP joins after sewing.
 """
 import numpy as np
@@ -532,6 +533,29 @@ def _region_peaks(surface, u, v, origin):
     return np.array(peaks)
 
 
+def _full_band_rank(R):
+    """Certify a well-conditioned upper triangular QR factor, else use SVD."""
+    from scipy.linalg.blas import dtrmm
+    from scipy.linalg.lapack import dtrtri
+
+    n = R.shape[1]
+    if R.shape == (n, n) and R.dtype == np.float64:
+        # For any X, sigma_min(R) * ||X||_F >= 1 - ||I - R X||_F.
+        # With m = sqrt(n*eps), require ||R||_F ||X||_F < 1/m and
+        # residual < m. Then sigma_min / sigma_max > m*(1-m),
+        # well above NumPy's m**2 cutoff even allowing O(m)
+        # roundoff in the product. X is never used in the solve.
+        margin = np.sqrt(n * np.finfo(float).eps)
+        with np.errstate(all="ignore"):
+            X, info = dtrtri(R)
+            if not info and 0. < margin * np.linalg.norm(R) * np.linalg.norm(X) < 1.:
+                residual = dtrmm(1., R, X, overwrite_b=True)
+                residual.flat[::n+1] -= 1.
+                if np.linalg.norm(residual) < margin:
+                    return True
+    return np.linalg.matrix_rank(R) == n
+
+
 def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     """Keep only the seam derivatives live for the nonlinear checks."""
     from scipy.linalg import solve_triangular
@@ -558,7 +582,7 @@ def _balanced_proposal(surface, u, v, *, regional=False, polish_limit=None):
     reduced = np.linalg.qr(system, mode="r")[:n]
     del system  # Release the tall system before allocating the full grid.
     R, centre = reduced[:, :n], -reduced[:, n:]
-    if not np.isfinite(reduced).all() or np.linalg.matrix_rank(R) != n:
+    if not np.isfinite(reduced).all() or not _full_band_rank(R):
         return None
     U, V = _peak_basis(surface, "u", (0., *u, 1.)), _peak_basis(surface, "v", (0., *v, 1.))
     shape = (len(U[0]), len(V[0]))
