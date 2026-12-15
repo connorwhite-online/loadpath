@@ -121,6 +121,24 @@ def _curvature(U, V, net, vertices, finer=False):
     j = v[1:-1].searchsorted(vertices[:, :, 1])
     x, y = i.min(axis=1), j.min(axis=1)
     nx, ny = i.max(axis=1)-x, j.max(axis=1)-y
+    return _box_maxima(bounds, x, y, nx, ny)
+
+
+def _box_maxima(bounds, x, y, nx, ny):
+    """Maxima over inclusive span ranges, one pair per triangle."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Gather each touched cell once per triangle, in contiguous groups.
+    # Cap the gather for large meshes and triangles spanning many knots.
+    sizes = (nx + 1)*(ny + 1)
+    if sizes.sum() * bounds[0, 0].nbytes <= _BASIS_CACHE_MAX_ENTRY:
+        starts = np.cumsum(sizes) - sizes
+        owner = np.repeat(np.arange(len(x)), sizes)
+        local = np.arange(len(owner)) - starts[owner]
+        a, b = np.divmod(local, ny[owner] + 1)
+        cells = bounds[x[owner] + a, y[owner] + b]
+        return np.maximum.reduceat(cells, starts, axis=0)
+
     result = bounds[x, y]
     for a in range(nx.max()+1):
         for b in range(ny.max()+1):
@@ -130,13 +148,21 @@ def _curvature(U, V, net, vertices, finer=False):
     return result
 
 
+def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work=None):
+    """Select edges in source order, returning views into the selection buffer."""
+    if work is None:
+        work = np.empty((2, len(ids)), dtype=np.intp)
+    elif work.ndim != 2 or work.shape[0] != 2 or work.shape[1] < len(ids):
+        raise ValueError("invalid edge selection buffer")
+    count, retired = _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work)
+    return work[0, :count], work[1, :count], retired
+
+
 @njit(cache=True)
-def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired):
-    """Select the largest remaining edge per triangle without a rotated copy."""
+def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work):
+    """Compile only the numerical loop. NumPy owns the output arrays."""
     if not np.isfinite(best):
         raise ValueError("non-finite triangle bound")
-    rows = np.empty(len(ids), np.intp)
-    choices = np.empty(len(ids), np.intp)
     count = 0
     for i, owner in enumerate(ids):
         # Taylor-expand at the unknown maximizer. The linear terms cancel
@@ -172,12 +198,12 @@ def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired)
             # All three vertex coefficients are already bounded by best.
             upper = best
         if upper > best + precision:
-            rows[count] = i
-            choices[count] = choice
+            work[0, count] = i
+            work[1, count] = choice
             count += 1
         else:
             retired = max(retired, upper)
-    return rows[:count], choices[:count], retired
+    return count, retired
 
 
 def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
@@ -206,6 +232,7 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
     i, j = np.unravel_index(errors.argmax(), errors.shape)
     best, witness, owner = errors[i, j], cells[i, j].copy(), i
     retired = best
+    work = None
     rotations = np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
     for _ in range(np.finfo(float).nmant):
         # Once a fit needs another constraint, only its witness matters.
@@ -214,7 +241,11 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None):
         # Keep the original bisection order on all surviving cells.
         if limit is not None and not len(finer) and max(best, retired) > limit and len(ids) > len(triangles):
             finer = _curvature(U, V, net, uv[triangles], finer=True)
-        rows, k, retired = _split_edges(cells, offset, ids, curvature, finer, best, precision, retired)
+        # Most levels discard cells. Grow only if both halves survive
+        # often enough to exceed the previous capacity.
+        if work is None or work.shape[1] < len(ids):
+            work = np.empty((2, len(ids)), dtype=np.intp)
+        rows, k, retired = _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work)
         if not len(rows):
             return best, max(best, retired), int(owner), witness, samples
         # Fail closed before allocating children for a broad, flat ridge.

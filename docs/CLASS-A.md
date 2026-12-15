@@ -1586,6 +1586,20 @@ Short runs pay for Numba startup. After a probe-only warmup, the first
 bounded fairfit windshield took 720 ms with an empty compiler cache and
 192 ms in a new process with the cache populated, versus 124 ms before.
 
+The current implementation allocates the edge selection buffer in
+NumPy and reuses it across subdivision levels. It groups the span
+maxima by triangle when the gathered values fit the existing array
+budget. Larger gathers use the original traversal. Against `597f3aa`,
+the first bounded fairfit windshield took 693 ms CPU with an empty
+compiler cache, versus 739 ms. In fresh processes with populated caches
+the medians were 224 and 232 ms respectively, with mixed results across
+pairs. Each measurement used six processes per version after a probe-only
+warmup. Across 50 alternating warm runs, rechecking 30 imported faces at
+0.00001 mm precision took 55.3 ms median, versus 57.7 ms. Warm six-face
+fitting changed little over ten alternating repeats. The sum of median
+CPU times went from 273 to 268 ms for fairfit and 594 to 596 ms for
+angular. The bounds, reopened control nets and zebra sheets matched exactly.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

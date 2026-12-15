@@ -554,6 +554,23 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_boxes_cover_every_span_even_with_a_large_gather():
+    from loadpath.panelerror import _box_maxima
+
+    rng = np.random.default_rng(37)
+    bounds = rng.random((9, 15, 2))
+    x, y = np.array([0, 2, 5, 4]), np.array([0, 5, 1, 3])
+    nx, ny = np.array([8, 0, 0, 3]), np.array([14, 6, 0, 0])
+    expected = [bounds[i:i+w+1, j:j+h+1].max(axis=(0, 1))
+                for i, j, w, h in zip(x, y, nx, ny)]
+    np.testing.assert_array_equal(_box_maxima(bounds, x, y, nx, ny), expected)
+
+    # Cover enough large rectangles to exercise the bounded-memory path.
+    n = 1 + S._BASIS_CACHE_MAX_ENTRY // bounds.nbytes
+    broad = [np.full(n, v[0]) for v in (x, y, nx, ny)]
+    np.testing.assert_array_equal(_box_maxima(bounds, *broad), np.tile(expected[0], (n, 1)))
+
+
 def test_triangle_edge_selection_matches_bernstein_coefficients():
     from loadpath.panelerror import _split_edges
 
@@ -582,6 +599,17 @@ def test_triangle_edge_selection_matches_bernstein_coefficients():
             np.testing.assert_array_equal(rows, np.flatnonzero(keep))
             np.testing.assert_array_equal(edges, coeff[keep].argmax(axis=1))
             assert edges[0] == 1 and retired == upper[~keep].max(initial=best)
+        # A later level may need only a prefix of the same buffer, or
+        # retire every cell. Stale choices must not enter either result.
+        work = np.full((2, len(owners)), -1, dtype=np.intp)
+        for size, threshold in [(len(owners), 0.), (2, best), (1, coeff.max())]:
+            args = cells[:size], offset, owners[:size], curvature, curvature[:0], threshold, .001, threshold
+            rows, edges, _ = _split_edges(*args, work=work)
+            keep = coeff[:size].max(axis=1) > threshold + .001
+            np.testing.assert_array_equal(rows, np.flatnonzero(keep))
+            np.testing.assert_array_equal(edges, coeff[:size][keep].argmax(axis=1))
+        with np.testing.assert_raises_regex(ValueError, "buffer"):
+            _split_edges(*args, work=work[:, :0])
         cells[0, 1, -1] = np.nan
         with np.testing.assert_raises_regex(ValueError, "non-finite"):
             _split_edges(cells, offset, owners, curvature, curvature[:0], best, .001, best)
