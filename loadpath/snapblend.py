@@ -295,9 +295,9 @@ def _band_system(old, whole, u, v, fields, source_net, lengths):
 
 
 def _fair_band(old, whole, u, v, continuity, fair):
-    """Minimise scaled third derivatives of the edit in the free band."""
+    """Fair the free band, retaining the peak fit if refinement needs more movement."""
     jets = int(continuity) + 1
-    freedom = 2 if fair in ("hermite", "peak") else 1
+    freedom = 2 if fair in ("hermite", "peak", "refined") else 1
     degree = 2*jets + freedom - 1
     if min(whole.udeg, whole.vdeg) < degree:
         # Elevate after splicing so the starting edit and exact core stay
@@ -309,13 +309,28 @@ def _fair_band(old, whole, u, v, continuity, fair):
         old, whole = raise_degree(old), raise_degree(whole)
 
     result = _band_fit(old, whole, u, v, jets, freedom)
-    if fair == "peak":
+    fallback = None
+    if fair in ("peak", "refined"):
         # Use up to a full midpoint jet without raising the degree again.
         # Higher degrees magnify STEP rounding errors on short knot spans.
         available = min(whole.udeg, whole.vdeg) + 1 - 2*jets
         weighted = _band_fit(old, whole, u, v, jets, min(jets, available), chebyshev=True)
-        result = _peak_blend(result, weighted, u, v)
-    return old, result
+        hermite = result
+        result = _peak_blend(hermite, weighted, u, v)
+        if fair == "refined" and available > jets:
+            # Give the richer fit its own search from Hermite. The best
+            # fraction can shift when the limiting peak changes sides.
+            # Six free coefficients can carry a position, slope and
+            # second derivative at two interior sites. Using every spare
+            # row on higher degrees can produce large cancelling poles.
+            count = min(available, 2*int(continuity))
+            fine = _band_fit(old, whole, u, v, jets, count, chebyshev=True)
+            trial = _peak_blend(hermite, fine, u, v)
+            if trial is not hermite:
+                refined = _peak_blend(result, trial, u, v)
+                if refined is not result:
+                    fallback, result = result, refined
+    return old, result, fallback
 
 
 def _band_fit(old, whole, u, v, jets, freedom, chebyshev=False):
@@ -451,29 +466,42 @@ def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     With continuity=3 and fair="peak", search between the Hermite fit
     and a second fit weighted towards both ends of each interval. Select
     by sampled peak curvature rate. Both fits keep the Hermite degree.
-    This costs two solves and a search. Recheck peaks on STEP readback
-    because the search grid can miss local maxima.
+    This costs two solves and a search. With fair="refined" and degree
+    at least twelve in both directions, also try a weighted fit with
+    up to six free coefficients per transition in each direction. Compare
+    against the peak result with the same sampling guard. Keep the peak
+    fit if refinement exceeds the movement limit. This adds a larger
+    solve and up to two searches. At lower degrees the two peak
+    modes coincide. Recheck peaks on STEP readback because the search
+    grid can miss local maxima.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
     if not np.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("expected a finite positive movement tolerance")
-    if fair not in (False, True, "hermite", "peak"):
-        raise ValueError('expected fair=False, True, "hermite" or "peak"')
-    if fair == "peak" and continuity != 3:
-        raise ValueError('fair="peak" needs continuity=3 for continuous third derivatives at the cuts')
+    if fair not in (False, True, "hermite", "peak", "refined"):
+        raise ValueError('expected fair=False, True, "hermite", "peak" or "refined"')
+    if fair in ("peak", "refined") and continuity != 3:
+        raise ValueError(f'fair="{fair}" needs continuity=3 for continuous third derivatives at the cuts')
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
+    fallback = None
     if fair:
-        a, whole = _fair_band(a, whole, u, v, continuity, fair)
-    if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
-        # A pole-by-pole comparison can charge for a change of rational
-        # basis even when the two arcs nearly coincide. Bound the actual
-        # difference on each knot rectangle, using the original degree.
-        from .primitive_snap import _bound as rational_bound
-        bound = rational_bound(source, whole, tolerance)
-    else:
-        bound = _bound(a, whole)
+        a, whole, fallback = _fair_band(a, whole, u, v, continuity, fair)
+
+    def movement(surface):
+        if continuity == 3 and not np.array_equal(_weights(a), _weights(surface)):
+            # A pole-by-pole comparison can charge for a change of rational
+            # basis even when the two arcs nearly coincide. Bound the actual
+            # difference on each knot rectangle, using the original degree.
+            from .primitive_snap import _bound as rational_bound
+            return rational_bound(source, surface, tolerance)
+        return _bound(a, surface)
+
+    bound = movement(whole)
+    if fallback is not None and bound > tolerance:
+        whole = fallback
+        bound = movement(whole)
     if not bound <= tolerance:
         raise ValueError(f"reblend control hull {bound:g} exceeds movement tolerance {tolerance:g}")
     x, y = (0., *u, 1.), (0., *v, 1.)
