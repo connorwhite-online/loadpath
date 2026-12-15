@@ -722,6 +722,41 @@ def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
         np.testing.assert_allclose(-margins(np.r_[step, 1.]).min(), 0., atol=1e-12)
 
 
+def test_backtracking_checks_the_triangle_peak_before_the_stripes():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    tri = np.array([[0, 1, 2], [1, 3, 2]])
+    R = S._rowbasis(6, 6, 5, *uv.T).toarray()
+    z, h = np.zeros(4), np.ones(36)
+    guard = hf._Guard(h, R, z, np.column_stack((uv, z)), uv, tri, (6, 6), 1e-5)
+    # The full trial -32u(1-u)v(1-v) misses by two at the centre
+    # despite matching every vertex. Half the move lies inside the limit.
+    i = np.arange(6)
+    b = i*(5-i)/20
+    full = -32*np.outer(b, b).ravel()
+    np.testing.assert_array_equal(R @ full, z)
+    for target, expected in ((full, (h + full)/2), (-h, -h)):
+        seen = []
+
+        def residual(net):
+            seen.append(net)
+            return np.array([[(net[0] + 1)/2, 0., 0., 0.]])
+
+        # Prescribe the model step and exercise the actual distance
+        # guards. The second move lands exactly on the original bound.
+        guard.peak.reset(h)
+        with patch.object(guard, "step", return_value=target-h):
+            result, trail = hf._iterate(h, np.eye(len(h)), R, z, 1., residual, 1, peak=1.,
+                                        jacobian=lambda net: None, guard=guard)
+        np.testing.assert_array_equal(result, expected)
+        np.testing.assert_array_equal(seen, [h, expected])
+        upper = guard.peak.mesh.bound(expected)[1]
+        assert guard.peak.upper == upper
+        assert trail == [((expected[0] + 1)/2)**2 + upper**2]
+
+
 def test_peak_inequalities_preserve_row_order_and_signs():
     from loadpath.highlightfit import _peak_inequalities
 
@@ -1362,6 +1397,7 @@ if __name__ == "__main__":
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
               test_light_refinement_still_checks_the_four_original_lights,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
+              test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_peak_inequalities_preserve_row_order_and_signs,
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,

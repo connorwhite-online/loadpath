@@ -12,7 +12,8 @@ integration against a piecewise degree-twenty polynomial, and the
 whole-triangle peak term on a crest between samples. Reusing trial
 results on a fixed projection is checked against the six Carrera nets.
 The optional light refinement is checked on an oblique stripe maximum
-and on the six trimmed Carrera faces after STEP readback.
+and on the six trimmed Carrera faces after STEP readback. Screening
+steps by distance first is checked on a crest between vertices.
 """
 import numpy as np
 
@@ -490,14 +491,21 @@ class _Guard:
             A[-1, -1] = 1.
             initial[-1] = 1.
 
+        # The reduced matvec is cheap. Give SLSQP a separate gradient
+        # so a value-only trial needs no gradient or joint callback cache.
+        linear = 2*b
+
         def objective(x):
-            a = A @ x
-            return (a + 2*b) @ x, 2*(a + b)
+            return (A @ x + linear) @ x
+
+        def gradient(x):
+            return 2*(A @ x + b)
 
         # Leave roundoff room inside each model constraint. Backtracking
         # still checks the original bounds against the actual trial.
         cap = 1 - np.sqrt(eps)
-        bounds = [dict(type="ineq", fun=lambda x: cap - cost - (H @ x + 2*g) @ x,
+        slack, constraint_linear = cap - cost, 2*g
+        bounds = [dict(type="ineq", fun=lambda x: slack - (H @ x + constraint_linear) @ x,
                        jac=lambda x: -2*(H @ x + g))]
         active = [np.zeros(len(y), bool) for _, y, *_ in self.samples]
         if self.peak is not None:
@@ -506,7 +514,7 @@ class _Guard:
             # Backtracking still checks the actual peak if this is reached.
             remaining = h.size
         while True:
-            fit = minimize(objective, initial, method="SLSQP", jac=True,
+            fit = minimize(objective, initial, method="SLSQP", jac=gradient,
                            constraints=bounds, options=dict(ftol=eps**.75))
             # A stalled model solve can still give a descent direction.
             # Only the exact checks below and in the line search accept it.
@@ -571,26 +579,36 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         fraction = 1.
         while fraction > np.sqrt(np.finfo(float).eps):
             trial = h + fraction*step
+            fraction /= 2
+            if peak is not None:
+                error = R @ trial - z
+                if not (abs(error).max() <= peak and np.mean(error**2) <= band**2):
+                    continue
+            if objective is not None:
+                # Separation usually has the full step's bound already.
+                # Check each shorter step on its own before evaluating
+                # every stripe when the distance budget is tight.
+                upper = objective.upper_bound(trial)
+                if not upper <= objective.limit:
+                    continue
             jets = W @ trial
             field = residual(jets)
-            cost = np.sum(field**2)
+            squared = field**2
+            cost = np.sum(squared)
+            if not cost < value:
+                continue
+            if peak is None:
+                break
+            # Neither component may exceed its starting energy.
+            terms = np.sum(squared.reshape(len(field), -1, 2, 2), axis=(0, 1, 3))
+            if not terms.max() <= 1 or (guard is not None and not guard.accepts(trial, field)):
+                continue
+            if objective is None:
+                break
+            cost += (upper/objective.limit)**2
             if cost < value:
-                if peak is None:
-                    break
-                # Neither component may exceed its starting energy.
-                terms = np.sum(field.reshape(len(field), -1, 2, 2)**2, axis=(0, 1, 3))
-                error = R @ trial - z
-                if (terms.max() <= 1 and abs(error).max() <= peak
-                        and np.mean(error**2) <= band**2
-                        and (guard is None or guard.accepts(trial, field))):
-                    if objective is None:
-                        break
-                    upper = objective.upper_bound(trial)
-                    cost += (upper/objective.limit)**2
-                    if upper <= objective.limit and cost < value:
-                        objective.upper = upper
-                        break
-            fraction /= 2
+                objective.upper = upper
+                break
         else:
             break
         h, r = trial, field
