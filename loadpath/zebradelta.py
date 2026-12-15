@@ -4,13 +4,15 @@ Checked against analytic crossings missed by a 540-light sweep, direct
 field samples, and the six reopened Carrera paint faces including cutouts.
 The fused arc checks are compared with the original bounds and winning
 lights on real fit trials and on those faces at two edge densities.
+Deferred subdivisions and separate hull allocations are checked against
+the same searches, including ties and unresolved denominator controls.
 """
 from math import comb
 
 import numpy as np
 from numba import njit
 
-from . import classa, highlightfit
+from . import classa, highlightfit, surfacing as S
 
 
 _PRODUCT = np.array([[comb(6, i)*comb(6, j)/comb(12, i+j) for j in range(7)] for i in range(7)])
@@ -95,11 +97,21 @@ def _residual_bound(net, keep, line, lower):
                     n += (13-j)*(net[i, j, k] - line[0, k]*w)
                     d += (13-j)*w
                 if not np.isfinite(n) or not np.isfinite(d):
-                    raise ValueError("nonfinite stripe residual")
+                    # Only a resolved pair of hulls uses the residuals.
+                    return None
                 value = n/d
                 limit = min(limit, value) if lower else max(limit, value)
             result[k] = max(result[k], limit)
     return result
+
+
+@njit(cache=True)
+def _reference_bounds(x):
+    """Release the squared reference net before building the candidate's."""
+    a = _squares(x)
+    al, ah, ae, ai = _envelope(a)
+    floor = _residual_bound(a, ai, ae, True) if np.isfinite(ah).all() else None
+    return al, ah, ae, ai, floor
 
 
 @njit(cache=True)
@@ -109,8 +121,8 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
     Keep the small hull reductions and endpoint comparisons together.
     A tie retains the first endpoint visited, including at quadrant seams.
     """
-    a, b = _squares(x), _squares(y)
-    al, ah, ae, ai = _envelope(a)
+    al, ah, ae, ai, floor = _reference_bounds(x)
+    b = _squares(y)
     bl, bh, be, bi = _envelope(b)
     for end in range(2):
         for k in range(2):
@@ -126,7 +138,10 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
     # from both squares before bounding B² - A². Divide by B + A,
     # using its upper bound for a negative numerator. The independent
     # bound also covers zero sums.
-    delta = _residual_bound(b, bi, ae, False) - _residual_bound(a, ai, ae, True)
+    ceiling = _residual_bound(b, bi, ae, False)
+    if floor is None or ceiling is None:
+        raise ValueError("nonfinite stripe residual")
+    delta = ceiling - floor
     cap = bh - al
     for k in range(2):
         den = ah[k] + bh[k] if delta[k] < 0 else al[k] + bl[k]
@@ -140,8 +155,18 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
     return None
 
 
+def _child(matrix, net, indices):
+    """Subdivide one side, limiting temporary copies of active parents."""
+    out = np.empty((len(indices), *net.shape[1:]))
+    for block in highlightfit._zebra_blocks(net, len(indices)):
+        np.matmul(matrix, net[indices[block]], out=out[block])
+    return out
+
+
 def _changes(before, after, atol):
     halves = classa._halves(6)
+    left, right = halves[:7], halves[7:]
+    limit = S._BASIS_CACHE_MAX_ENTRY // before[0].nbytes
     best = np.full(2, -np.inf)
     upper = best.copy()
     lights = np.empty((2, 2))
@@ -151,20 +176,28 @@ def _changes(before, after, atol):
             # Reflect the second light coordinate for the other quadrant.
             for net in (before, after):
                 net[:, 1::2, :5] *= -1
-        pending = [(before, after, 0., 1.)]
+        pending = [(before, after, 0., 1., None)]
         while pending:
-            x, y, start, width = pending.pop()
+            x, y, start, width, deferred = pending.pop()
+            if deferred is not None:
+                x = _child(right, x, deferred[0])
+                y = _child(right, y, deferred[1])
             active = _visit(x, y, start, width, sign, margin, best, upper, lights)
             if active is None:
                 continue
             if width <= np.finfo(float).eps:
                 raise ValueError("could not resolve peak change at this tolerance")
             ai, bi = active
-            # Keep NumPy's batched products and visit the left half first.
-            a, b = halves @ x[ai], halves @ y[bi]
             width *= .5
-            pending.append((a[:, 7:], b[:, 7:], start + width, width))
-            pending.append((a[:, :7], b[:, :7], start, width))
+            # Visit the left half first. For large arcs retain the parents
+            # and active indices until the right half is actually needed.
+            if len(ai) + len(bi) > limit:
+                pending.append((x, y, start + width, width, active))
+                pending.append((_child(left, x, ai), _child(left, y, bi), start, width, None))
+            else:
+                a, b = halves @ x[ai], halves @ y[bi]
+                pending.append((a[:, 7:], b[:, 7:], start + width, width, None))
+                pending.append((a[:, :7], b[:, :7], start, width, None))
 
     # Preserve NumPy's scalar arctan2 rounding for the mirror-law recheck.
     angles = np.array([np.arctan2(v, u) % np.pi for v, u in lights])

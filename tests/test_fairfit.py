@@ -835,6 +835,62 @@ def test_zebra_change_keeps_the_first_site_and_winning_light():
         np.testing.assert_allclose(r["candidate"], 4/(4 + classa.STRIPE_PITCH**2), rtol=1e-14)
 
 
+def test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing as S, zebradelta as zd
+
+    # A sparse gather from a strided parent, with a singleton last block.
+    rng = np.random.default_rng(911)
+    net = rng.integers(-20, 20, (12, 14, 6)).astype(float)[:, ::2]
+    sites = np.array([0, 1, 4, 7, 11])
+    halves = classa._halves(6)
+    both = halves @ net[sites]
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 2*net[0].nbytes):
+        for start in (0, 7):
+            child = zd._child(halves[start:start+7], net, sites)
+            np.testing.assert_array_equal(child, both[:, start:start+7])
+
+    # The maximum at t=13/16 needs nested right children. Tied winners
+    # on unequal probe sets must agree with the eager traversal.
+    base = np.zeros((5, 9))
+    trial = np.zeros((7, 9))
+    for sign in (1, -1):
+        theta = np.arctan2(sign*13., 3.) % np.pi
+        c, s = np.cos(theta), np.sin(theta)
+        trial[[1, 6]] = [0., 0., 1., 0., 1., c**3, c*c*s, c*s*s, s**3]
+        expected = zd.zebra_change(base, trial, 1., 1e-9)
+        assert expected["logSpacing"]["angle"] == theta
+        assert expected["logSpacing"]["candidateIndex"] == 1
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 2*net[0].nbytes):
+            assert zd.zebra_change(base, trial, 1., 1e-9) == expected
+
+
+def test_zebra_change_checks_residuals_only_on_resolved_arcs():
+    from loadpath.zebradelta import _visit
+
+    # The squared weights fit, but their degree-13 elevation overflows.
+    a = np.zeros((1, 7, 6))
+    a[:, :, 4:] = np.sqrt(np.finfo(float).max/10)
+    b = np.zeros_like(a)
+    b[:, :, 4:] = 1.
+    best = np.full(2, -np.inf)
+    upper = best.copy()
+    args = a, b, 0., 1., 1, 1e-9, best, upper, np.empty((2, 2))
+    with np.errstate(over="ignore"):
+        with np.testing.assert_raises_regex(ValueError, "nonfinite stripe residual"):
+            _visit(*args)
+        # An unresolved interior weight needs subdivision before the
+        # residual can be used. An unresolved endpoint must still fail.
+        b[0, 1, 4] = 0.
+        ai, bi = _visit(*args)
+        np.testing.assert_array_equal(ai, [0])
+        np.testing.assert_array_equal(bi, [0])
+        assert np.isneginf(upper).all()
+        b[0, 0, 4] = 0.
+        with np.testing.assert_raises_regex(ValueError, "unresolved common-frame"):
+            _visit(*args)
+
+
 def test_zebra_change_only_counts_bounds_on_final_arcs():
     from loadpath.zebradelta import _visit
 
@@ -3276,6 +3332,8 @@ if __name__ == "__main__":
               test_zebra_change_finds_switches_missed_by_540_lights,
               test_zebra_change_matches_tilted_fields_and_checks_singularities,
               test_zebra_change_keeps_the_first_site_and_winning_light,
+              test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order,
+              test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
