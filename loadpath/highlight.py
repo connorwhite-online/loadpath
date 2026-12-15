@@ -354,6 +354,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     the optimal distance to origin. Keep the last feasible net if a
     projection fails or the multiplier search exhausts its budget.
     """
+    from functools import lru_cache
     from scipy.optimize import brentq
 
     def coordinates(net):
@@ -367,11 +368,16 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         best = None
         hi = np.inf
 
+        # Bracketing and Brent revisit the two endpoints. Keep only their
+        # scalar gaps. A feasible trial already updated best, and a new
+        # triangle constraint or linearization starts a fresh search.
+        @lru_cache(maxsize=2)
         def excess(alpha):
             nonlocal best, hi
-            free = origin + V @ (rhs / (w + alpha))
+            damped = w + alpha
+            free = origin + V @ (rhs / damped)
             trial = (transform @ free).reshape(heights.shape)
-            candidate = project(trial, modes, alpha / (w + alpha))
+            candidate = project(trial, modes, alpha / damped)
             if candidate is None:
                 return np.nan
             gap = np.linalg.norm(coordinates(candidate) - origin) - budget
@@ -407,9 +413,9 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
     budget = np.linalg.norm(c - origin)
     if budget <= np.finfo(float).eps * np.linalg.norm(origin):
         return heights
+    jet = basis @ c
+    r = residual(jet).ravel()
     for _ in range(count):
-        jet = basis @ c
-        r = residual(jet).ravel()
         J = _linearise(residual, jet, basis)
         w, V = np.linalg.eigh(J.T @ J)
         w = np.maximum(w, 0.)
@@ -430,7 +436,9 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 trial = coordinates(best)
                 if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
                     return heights
-                if np.sum(residual(basis @ trial)**2) < r @ r:
+                next_jet = basis @ trial
+                values = residual(next_jet)
+                if np.sum(values**2) < r @ r:
                     break
                 best = (heights + best)/2
             else:
@@ -444,6 +452,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                     # on this trial. Only the previous net has a bound.
                     return heights
             c, heights = trial, best
+            jet, r = next_jet, values.ravel()
             break
         else:
             break

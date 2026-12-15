@@ -1621,6 +1621,16 @@ BLAS thread and ten alternating warm fits per version, the sum of the
 six median CPU times rose from 740 to 808 ms, excluding mesh preparation
 and STEP. Refinement remains optional.
 
+The RMS search now reuses the two most recent multiplier evaluations.
+Each new triangle constraint or linearization starts a fresh search.
+Against `fbd937d`, the same six refined fits needed 67 point projections
+instead of 86. All 30 reopened STEP control nets, triangle bounds and
+both zebra sheets matched exactly. With one BLAS thread and 20 alternating
+warm pairs per window, the sum of median CPU times fell from 766 to
+736 ms. The windshield fell from 222 to 198 ms and was faster in 19
+pairs. Changes elsewhere were small and mixed, including a rise from
+115 to 119 ms on the roof.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

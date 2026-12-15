@@ -984,6 +984,28 @@ def test_highlight_refine_preserves_point_and_rms_limits():
     assert loss(refined) < loss(initial)
 
 
+def test_highlight_refine_reuses_bracket_projections():
+    from loadpath.highlight import _refine
+
+    # Fit a scalar target of 4 inside the unit RMS ball. Multipliers
+    # 2 and 4 bracket the solution with trial heights 4/3 and 4/5.
+    for singular in (False, True):
+        seen = []
+        def project(trial, modes, keep):
+            h = trial.item()
+            seen.append((h, keep.item()))
+            if singular and 4/5 < h < 4/3:
+                return None
+            return trial
+
+        unit = np.eye(1)
+        result = _refine(-unit, project, unit[None], lambda h: h - 4, np.zeros(1),
+                         (unit, unit), unit, count=1, multiplier=1., certify=None)
+        # An unsuccessful interior projection keeps the feasible endpoint.
+        np.testing.assert_allclose(result, [[4/5 if singular else 1.]])
+        assert len(seen) == len(set(seen))
+
+
 def test_triangle_guard_catches_a_bow_between_side_panel_probes():
     from loadpath.highlight import fit
 
@@ -1224,6 +1246,7 @@ if __name__ == "__main__":
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
+              test_highlight_refine_reuses_bracket_projections,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,
               test_control_prior_interpolates_taper_and_tracks_mesh_scale,
