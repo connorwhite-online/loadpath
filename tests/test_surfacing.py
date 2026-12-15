@@ -121,7 +121,7 @@ def test_grid_partials_through_order_three_match_paired_rows():
     poles = rng.normal(size=(7, 4, 3))
     fields = np.dstack((poles, rng.normal(size=poles.shape)))
     fields.setflags(write=False)
-    x, y = np.linspace(0, 1, 7), np.linspace(0, 1, 5)
+    x, y = np.insert(np.linspace(0, 1, 7), 1, .12), np.linspace(0, 1, 5)
     uv = np.repeat(x, len(y)), np.tile(y, len(x))
     for weights in (None, rng.uniform(.5, 1.5, (7, 4))):
         s = S.Surface(poles, 3, 2, weights=weights, uknots=[0]*4 + [.12, .12, .76] + [1]*4)
@@ -131,7 +131,10 @@ def test_grid_partials_through_order_three_match_paired_rows():
         top = s._partials(U, V, values=fields, order=3)
         assert set(jets) == {(i, j) for i in U for j in V if i+j <= 3}
         assert set(top) == {(i, j) for i, j in jets if i+j == 3}
+        # Include fourth-order mixed partials to exercise the general quotient rule.
+        general = s._partials(U, V, values=fields, order=4, include_lower=True)
         for (i, j), block in jets.items():
+            np.testing.assert_array_equal(block, general[i, j])
             ref = s.rows(*uv, i, j) @ fields.reshape(-1, 6)
             np.testing.assert_allclose(block.reshape(-1, 6), ref, atol=1e-9, rtol=1e-10)
             if i+j == 3:

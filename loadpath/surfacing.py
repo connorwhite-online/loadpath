@@ -14,6 +14,8 @@ does:
 - `Curve` / `Surface`: NURBS with explicit knots and positive weights.
   `arc` and `revolve` construct exact conics and surfaces of revolution.
   `Surface.insert_knots` adds local control without moving the skin.
+  Rational grid derivatives through third order checked against sparse
+  rows at repeated knots and the general quotient rule on Porsche blends.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -637,6 +639,38 @@ def _surface_occ_knots(n, degree, periodic, knots):
     return _arr1(k), _arr1(m, "int")
 
 
+@lru_cache(maxsize=1)
+def _grid_quotient_kernel():
+    """Fuse the rational third-order recurrence to avoid full-grid temporaries."""
+    from .raster import njit
+
+    @njit(error_model="numpy", cache=True)
+    def quotient(data):
+        """Dehomogenize a complete third-order jet, retaining the final weight channel."""
+        # Each grid stores one derivative of (W P, W), channels first.
+        # Preserve the general Leibniz subtraction order for nearly cancelling terms.
+        P, V, VV, VVV, U, UV, UVV, UU, UUV, UUU = data
+        for c in range(P.shape[0]-1):
+            for k in range(P.shape[1]):
+                w, wu, wv = P[-1, k], U[-1, k], V[-1, k]
+                wuu, wuv, wvv = UU[-1, k], UV[-1, k], VV[-1, k]
+                p = P[c, k] / w
+                v = (V[c, k] - p*wv) / w
+                vv = (VV[c, k] - v*(2*wv) - p*wvv) / w
+                u = (U[c, k] - p*wu) / w
+                uv = (UV[c, k] - u*wv - v*wu - p*wuv) / w
+                uu = (UU[c, k] - u*(2*wu) - p*wuu) / w
+                P[c, k], V[c, k], VV[c, k] = p, v, vv
+                U[c, k], UV[c, k], UU[c, k] = u, uv, uu
+                VVV[c, k] = (VVV[c, k] - vv*(3*wv) - v*(3*wvv) - p*VVV[-1, k]) / w
+                UVV[c, k] = (UVV[c, k] - uv*(2*wv) - u*wvv - vv*wu - v*(2*wuv) - p*UVV[-1, k]) / w
+                UUV[c, k] = (UUV[c, k] - uu*wv - uv*(2*wu) - u*(2*wuv) - v*wuu - p*UUV[-1, k]) / w
+                UUU[c, k] = (UUU[c, k] - uu*(3*wu) - u*(3*wuu) - p*UUU[-1, k]) / w
+
+    # Use the vectorized recurrence when compilation is unavailable or disabled.
+    return quotient if hasattr(quotient, "py_func") else None
+
+
 class Surface:
     """A tensor-product B-spline or NURBS. Poles (nu,nv,3) are Cartesian.
     Optional positive weights have shape (nu,nv). Give full knot vectors
@@ -817,6 +851,7 @@ class Surface:
         For rational grids these are already needed by the quotient rule.
         """
         from math import comb
+        quotient = None
         rational = self.weights is not None
         if rows:
             from scipy import sparse
@@ -833,6 +868,14 @@ class Surface:
                     # Multi-channel grid solves reuse each plane across
                     # many partials. Pack it once before the products.
                     planes = np.ascontiguousarray(planes)
+                # The kernel consumes a complete triangular set in insertion
+                # order, with the same number of sites in every grid.
+                if (rational and order == 3 and planes.dtype == np.float64
+                        and tuple(Bu) == tuple(Bv) == (0, 1, 2, 3)
+                        and all(type(x) is np.ndarray and x.ndim == 2 and x.dtype == np.float64
+                                and x.shape == basis[0].shape for basis in (Bu, Bv) for x in basis.values())
+                        and set(np.geterr().values()) <= {"warn", "ignore"}):
+                    quotient = _grid_quotient_kernel()
         W, R = {}, {}
         for a, A in Bu.items():
             if grid and not rows:
@@ -852,7 +895,11 @@ class Surface:
                     # Contract one direction first for grids, so cost grows
                     # with the sum and not the product of the pole counts.
                     if grid:
-                        x = np.moveaxis(contracted @ B.T, 0, -1)
+                        x = contracted @ B.T
+                        if quotient is not None:
+                            R[a, b] = x
+                            continue
+                        x = np.moveaxis(x, 0, -1)
                     else:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
@@ -874,6 +921,9 @@ class Surface:
                 else:
                     x /= W[0, 0]
                     R[a, b] = x
+        if quotient is not None:
+            quotient(tuple(x.reshape(len(planes), -1) for x in R.values()))
+            R = {key: np.moveaxis(x[:-1], 0, -1) for key, x in R.items()}
         if order is not None and not include_lower:
             return {key: value for key, value in R.items() if sum(key) == order}
         return R
