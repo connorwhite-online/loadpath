@@ -8,6 +8,30 @@ from loadpath import subd
 from loadpath.benchmarks import generated as g
 
 
+def test_curvature_frame_on_packed_grids_and_active_sites():
+    rng = np.random.default_rng(24)
+    # A skew tangent frame with both normal and tangential higher derivatives.
+    rows = rng.normal(size=(37, 9, 3))
+    rows[:, 0] += [5., 0., 1.]
+    rows[:, 1] += [2., 4., 0.]
+    grid = np.ascontiguousarray(rows.transpose(1, 2, 0)).transpose(2, 0, 1)
+    assert grid[:, 0].flags.f_contiguous
+    grid.setflags(write=False)
+    for jets in (grid, grid[::-2], rows[:2], rows + 1.e-30j*grid):
+        su, sv = jets[:, 0], jets[:, 1]
+        normal = np.cross(su, sv)
+        area = np.sqrt(np.einsum("ij,ij->i", normal, normal))
+        t, da, (n, e, f, form) = ff._Exact.tensor(jets, frame=True)
+        np.testing.assert_array_equal(da, area)
+        np.testing.assert_array_equal(n, normal / area[:, None])
+        np.testing.assert_allclose(np.cross(e, f), n, atol=1.e-14, rtol=1.e-14)
+        # The graph reports the same form and curvature rates in a local
+        # orthonormal basis. Feed it point-major jets as in a peak search.
+        graph, _ = ff._Exact.tensor(np.ascontiguousarray(jets), graph=True)
+        np.testing.assert_allclose(form, graph[:, 2:5], atol=1.e-14, rtol=1.e-13)
+        np.testing.assert_allclose(t, graph[:, 5:], atol=1.e-14, rtol=1.e-13)
+
+
 def test_cage_highlight_gradient_and_skew_frame():
     import trimesh
 
@@ -2220,6 +2244,7 @@ if __name__ == "__main__":
               test_extra_light_banks_use_their_own_frequencies,
               test_reflection_fit_keeps_plane_and_grid_and_checks_axes,
               test_scan_projection_avoids_a_dense_sample_by_pole_matrix,
+              test_curvature_frame_on_packed_grids_and_active_sites,
               test_cage_highlight_gradient_and_skew_frame,
               test_closer_to_truth_and_fairer_than_the_mesh_and_than_least_squares,
               test_lumps_are_read_from_the_data_and_from_the_mirror,

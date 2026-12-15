@@ -435,6 +435,21 @@ class _Exact:
         return np.einsum("ij,ij->i", a, b)
 
     @staticmethod
+    def _cross(a, b, order="C"):
+        """Cross products of paired 3-vectors, with a chosen output layout."""
+        if a.dtype != np.float64 or b.dtype != np.float64:
+            return np.cross(a, b)
+        # The axes and vector lengths are fixed here, even on a search
+        # with only two active sites. No axis moves or broadcasting needed.
+        x, y, z = a.T
+        u, v, w = b.T
+        out = np.empty(a.shape, order=order)
+        out[:, 0] = y*w - z*v
+        out[:, 1] = z*u - x*w
+        out[:, 2] = x*v - y*u
+        return out
+
+    @staticmethod
     def tensor(D, *, graph=False, frame=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
@@ -445,11 +460,17 @@ class _Exact:
         # On a skew span E G - F^2 loses the area to cancellation. Use
         # the cross product and reciprocal tangents directly, including
         # for the complex-step derivative of the connection.
-        N = np.cross(Su, Sv)
+        # Keep each normal together for the area dot product (packing
+        # changes its reduction order). Then follow the derivative layout:
+        # the C3 peak grids store a contiguous grid per coordinate.
+        N = _Exact._cross(Su, Sv)
         da = np.sqrt(dot(N, N))
-        n = N / da[:, None]
-        dual_u = np.cross(Sv, n) / da[:, None]
-        dual_v = np.cross(n, Su) / da[:, None]
+        order = "F" if Su.dtype == np.float64 and Su.flags.f_contiguous else "C"
+        n = np.divide(N, da[:, None], order=order)
+        dual_u = _Exact._cross(Sv, n, order)
+        dual_v = _Exact._cross(n, Su, order)
+        dual_u /= da[:, None]
+        dual_v /= da[:, None]
         # The covariant derivative of the second form is symmetric in
         # all three slots (Codazzi). Each pair of indices contributes
         # one connection term. Compute the four distinct entries once.
