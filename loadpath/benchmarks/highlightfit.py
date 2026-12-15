@@ -23,6 +23,9 @@ all light angles. The three interior test points remain independent.
 With --span-refine and --zebra-refine, also compare an optional distance
 correction after bisecting each knot span. Report the resulting pole
 counts and whether the larger net was accepted on each face.
+With --trim-rounds and --span-refine, compare further corrections on
+that net against separate peak limits for the outer trim and each hole.
+Use --trim-spacing and --zebra-rtol for independent STEP inspection.
 With --zebra-rtol, also search all light angles for the largest local
 direction and log-spacing rates at the same three probes per triangle.
 With --trim-spacing in mm and --zebra-rtol, inspect the outer trim and
@@ -178,12 +181,13 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     return result
 
 
-def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
+def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    span = energy == "span"
-    zebra = energy in ("zebra", "span")
+    trim = trim_rounds if energy == "trim" else 0
+    span = energy in ("span", "trim")
+    zebra = energy == "zebra" or span
     refine = light_rounds if energy == "refined" or zebra else 0
     if energy in ("peak", "refined") or zebra:
         energy = "guarded"
@@ -191,15 +195,15 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
         triangle_precision = None
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
-                                  light_rounds=refine, zebra_refine=zebra, span_refine=span)
+                                  light_rounds=refine, zebra_refine=zebra, span_refine=span, trim_rounds=trim)
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
-              trim_spacing=None):
+              trim_spacing=None, trim_rounds=0):
     import trimesh
 
-    highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine)
+    highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -230,6 +234,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("zebra",)
     if span_refine:
         methods += ("span",)
+    if trim_rounds:
+        methods += ("trim",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -240,7 +246,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             for method in methods[start:] + methods[:start]:
                 t = process_time()
                 for panel in panels:
-                    _fit(panel, method, band, triangle_precision, light_rounds)
+                    _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds)
                 if trial >= 0:
                     times[method].append(process_time() - t)
         (out / "fit-times.json").write_text(json.dumps(times, indent=2) + "\n")
@@ -253,7 +259,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
-            fit = _fit(panel, method, band, triangle_precision, light_rounds)
+            fit = _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds)
             row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim,
                                    triangle_precision, zebra_rtol, trim_spacing)
             if "lightTrail" in fit.fit:
@@ -262,6 +268,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                 row[method]["zebraAccepted"] = fit.fit["zebraAccepted"]
             if "spanAccepted" in fit.fit:
                 row[method].update(spanAccepted=fit.fit["spanAccepted"], poles=fit.fit["poles"])
+            if "trimPeakTrailMm" in fit.fit:
+                row[method]["trimPeakTrailMm"] = fit.fit["trimPeakTrailMm"]
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
@@ -293,6 +301,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["zebraRtol"] = float(zebra_rtol)
     if trim_spacing is not None:
         report["trimSpacingMm"] = float(trim_spacing)
+    if trim_rounds:
+        report["trimRounds"] = int(trim_rounds)
     (out / "highlight.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
 
@@ -318,11 +328,13 @@ if __name__ == "__main__":
                         help="try a guarded all-angle peak correction after --light-rounds")
     parser.add_argument("--span-refine", action="store_true",
                         help="try one more guarded correction on bisected spans after --zebra-refine")
+    parser.add_argument("--trim-rounds", type=int, default=0,
+                        help="extra steps guarding each trim loop after --span-refine")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
                        cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision,
                        light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine,
-                       span_refine=args.span_refine, trim_spacing=args.trim_spacing)
+                       span_refine=args.span_refine, trim_spacing=args.trim_spacing, trim_rounds=args.trim_rounds)
     print(json.dumps(report["summary"], indent=2))

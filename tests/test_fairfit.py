@@ -1014,6 +1014,58 @@ def test_span_refinement_keeps_the_incumbent_limits_and_falls_back():
     np.testing.assert_array_equal(rejected.poles, base.poles)
 
 
+def test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, panelerror, surfacing as S
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [54, 55], axis=0)
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    base = hf.fit_panel(*args, **options)
+    assert base.fit["spanAccepted"] and "trimPeakTrailMm" not in base.fit
+    one = hf.fit_panel(*args, **options, trim_rounds=1)
+    assert one.fit["trimPeakTrailMm"] == [one.fit["trianglePeak"]["upper"]]
+    assert one.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    assert one.poles.shape == base.poles.shape
+    np.testing.assert_array_equal(one.sample_uv, base.sample_uv)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert one.fit[key] <= base.fit[key]
+
+    def check_peaks(before, after):
+        for key in before:
+            assert after[key]["upper"] < before[key]["lower"]
+
+    (old, before), (new, after) = [_zebra_scores(points, faces, s) for s in (base, one)]
+    assert (new <= old).all()
+    check_peaks(before, after)
+    loops, _ = S._panel_loops(base.sample_uv, faces)
+    assert len(loops) == 2
+    for loop in loops:
+        other = np.roll(loop, -1, axis=0)
+        i, t, _ = hf._edge_rule(loop, other, base.poles.shape[:2])
+        q = np.vstack((loop, loop[i] + t[:, None]*(other[i] - loop[i])))
+        check_peaks(*[_zebra_scores(points, faces, s, q) for s in (base, one)])
+
+    # The next step still beats the initial span fit. Make its final 3D
+    # interval touch the latest incumbent so it cannot replace that net.
+    measure = panelerror.triangle_peak
+    tied = []
+
+    def touch(*args, **kwargs):
+        peak = measure(*args, **kwargs)
+        if peak["upper"] < one.fit["trianglePeak"]["lower"]:
+            tied.append(peak)
+            return dict(peak, upper=one.fit["trianglePeak"]["lower"])
+        return peak
+
+    with patch.object(panelerror, "triangle_peak", touch):
+        stopped = hf.fit_panel(*args, **options, trim_rounds=3)
+    assert len(tied) == 1 and stopped.fit == one.fit
+    np.testing.assert_array_equal(stopped.poles, one.poles)
+
+
 def test_light_refinement_still_checks_the_four_original_lights():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -1182,6 +1234,10 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
         with np.testing.assert_raises_regex(ValueError, "span_refine"):
             highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5,
                                    light_rounds=1, span_refine=bad, zebra_refine=zebra)
+    for bad, span in ((1, False), (-1, True), (True, True), (.5, True)):
+        with np.testing.assert_raises_regex(ValueError, "trim_rounds"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5,
+                                   light_rounds=1, zebra_refine=True, span_refine=span, trim_rounds=bad)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -2105,6 +2161,7 @@ if __name__ == "__main__":
               test_zebra_correction_rechecks_both_peaks_after_they_move,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
+              test_extra_trim_steps_protect_the_hole_and_keep_the_last_accepted_net,
               test_light_refinement_still_checks_the_four_original_lights,
               test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
