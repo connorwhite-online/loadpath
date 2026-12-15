@@ -20,6 +20,9 @@ using 15-degree light intervals. The four test angles remain unseen.
 With --zebra-refine and --light-rounds, also try to reduce the worst
 direction and spacing rates at the training centroids. That pass covers
 all light angles. The three interior test points remain independent.
+With --span-refine and --zebra-refine, also compare an optional distance
+correction after bisecting each knot span. Report the resulting pole
+counts and whether the larger net was accepted on each face.
 With --zebra-rtol, also search all light angles for the largest local
 direction and log-spacing rates at the same three probes per triangle.
 The angular bounds do not cover the space between probes. Witness angles
@@ -106,22 +109,23 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    zebra = energy == "zebra"
+    span = energy == "span"
+    zebra = energy in ("zebra", "span")
     refine = light_rounds if energy == "refined" or zebra else 0
-    if energy in ("peak", "refined", "zebra"):
+    if energy in ("peak", "refined") or zebra:
         energy = "guarded"
     else:
         triangle_precision = None
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
-                                  light_rounds=refine, zebra_refine=zebra)
+                                  light_rounds=refine, zebra_refine=zebra, span_refine=span)
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
-              triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False):
+              triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False):
     import trimesh
 
-    highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine)
+    highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if triangle_precision is not None:
@@ -147,6 +151,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("refined",)
     if zebra_refine:
         methods += ("zebra",)
+    if span_refine:
+        methods += ("span",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -176,6 +182,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                 row[method]["lightTrail"] = fit.fit["lightTrail"]
             if "zebraAccepted" in fit.fit:
                 row[method]["zebraAccepted"] = fit.fit["zebraAccepted"]
+            if "spanAccepted" in fit.fit:
+                row[method].update(spanAccepted=fit.fit["spanAccepted"], poles=fit.fit["poles"])
         rows.append(row)
     area = [row["areaMm2"] for row in rows]
     summary = {}
@@ -229,10 +237,13 @@ if __name__ == "__main__":
                         help="bound local peaks across all light angles at fixed STEP probes to this relative tolerance")
     parser.add_argument("--zebra-refine", action="store_true",
                         help="try a guarded all-angle peak correction after --light-rounds")
+    parser.add_argument("--span-refine", action="store_true",
+                        help="try one more guarded correction on bisected spans after --zebra-refine")
     args = parser.parse_args()
     if args.repeats < 0:
         parser.error("repeats must be nonnegative")
     report = benchmark(args.glb, args.out, args.band, args.repeats, balanced=args.balanced,
                        cubic=args.cubic, guarded=args.guarded, triangle_precision=args.triangle_precision,
-                       light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine)
+                       light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine,
+                       span_refine=args.span_refine)
     print(json.dumps(report["summary"], indent=2))

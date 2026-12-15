@@ -837,9 +837,28 @@ def test_zebra_correction_rechecks_both_peaks_after_they_move():
     assert not hf._ZebraObjective(np.zeros_like(jets), uv, (6, 6), np.ones(2)).forms
 
 
+def _zebra_scores(points, faces, surface, rim=None):
+    """Independently differentiate the returned face in physical units."""
+    from loadpath import classa, highlightfit as hf
+
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    sx, sy = np.ptp(points @ axes.T, axis=0)
+    uv = surface.sample_uv[faces]
+    a, b, c = uv.transpose(1, 0, 2)
+    area = abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
+
+    D = classa._face_eval(surface.face()).derivs(uv.mean(1) if rim is None else rim)
+    jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
+    if rim is not None:
+        return hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
+    field = hf.zebra_field(jets, np.hypot(sx, sy), hf._REFINED_ANGLES)
+    energy = [np.average((v*v).sum(axis=(1, 3)), axis=0, weights=area) for v in (field, field[:, ::3])]
+    return np.array(energy), hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
+
+
 def test_zebra_correction_preserves_refined_fit_limits():
     from unittest.mock import patch
-    from loadpath import classa, highlightfit as hf
+    from loadpath import highlightfit as hf
 
     x, y = np.meshgrid(np.linspace(-30, 30, 19), np.linspace(-20, 20, 13))
     z = x*x/300 + y**3/40000 + .1*np.cos((x+y)/8)
@@ -860,28 +879,72 @@ def test_zebra_correction_preserves_refined_fit_limits():
         assert edited.fit[key] == base.fit[key]
     np.testing.assert_array_equal(edited.sample_uv, base.sample_uv)
 
-    # Independently differentiate the returned faces in physical units.
-    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
-    sx, sy = np.ptp(points @ axes.T, axis=0)
-    uv = base.sample_uv[faces]
-    a, b, c = uv.transpose(1, 0, 2)
-    area = abs((b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0]))
-
-    def scores(surface):
-        D = classa._face_eval(surface.face()).derivs(uv.mean(1))
-        jets = np.column_stack([(D[i, j] @ np.cross(*axes))/(sx**i * sy**j) for i, j in ff._DERIVS])
-        field = hf.zebra_field(jets, np.hypot(sx, sy), hf._REFINED_ANGLES)
-        energy = [np.average((v*v).sum(axis=(1, 3)), axis=0, weights=area) for v in (field, field[:, ::3])]
-        return np.array(energy), hf.zebra_peaks(jets, np.hypot(sx, sy), 1e-6)
-
-    original, before = scores(base)
-    corrected, after = scores(edited)
+    original, before = _zebra_scores(points, faces, base)
+    corrected, after = _zebra_scores(points, faces, edited)
     assert (corrected <= original).all()
     for key in before:
         assert after[key]["upper"] < before[key]["lower"]
     with patch.object(hf._ZebraObjective, "accepts", return_value=False) as check:
         rejected = hf.fit_panel(*args, zebra_refine=True, **options)
     assert check.called and not rejected.fit["zebraAccepted"]
+    np.testing.assert_array_equal(rejected.poles, base.poles)
+
+
+def test_span_refinement_keeps_the_incumbent_limits_and_falls_back():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", triangle_precision=1e-5, light_rounds=1, zebra_refine=True)
+    base = hf.fit_panel(*args, **options)
+    fine = hf.fit_panel(*args, span_refine=True, **options)
+    assert "spanAccepted" not in base.fit and fine.fit["spanAccepted"]
+    assert fine.fit["poles"] == list(fine.poles.shape[:2]) == [9, 9]
+    assert fine.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert fine.fit[key] <= base.fit[key]
+    np.testing.assert_array_equal(fine.sample_uv, base.sample_uv)
+
+    original, before = _zebra_scores(points, faces, base)
+    improved, after = _zebra_scores(points, faces, fine)
+    assert (improved <= original).all()
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+
+    # The old and new knot cells use different trim quadrature stations.
+    # Check the original stations as well as the new integral.
+    edges = np.stack((faces.ravel(), np.roll(faces, -1, axis=1).ravel()), axis=1)
+    pairs, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+    i, j = pairs[counts == 1].T
+    for shape in (base.poles.shape[:2], fine.poles.shape[:2]):
+        edge, t, w = hf._edge_rule(base.sample_uv[i], base.sample_uv[j], shape)
+        a, b = i[edge], j[edge]
+        uv = (1-t[:, None])*base.sample_uv[a] + t[:, None]*base.sample_uv[b]
+        xyz = (1-t[:, None])*points[a] + t[:, None]*points[b]
+        old, new = [np.linalg.norm(s(*uv.T, grid=False) - xyz, axis=1) for s in (base, fine)]
+        assert new.max() <= old.max()
+        if shape == fine.poles.shape[:2]:
+            length = w * np.linalg.norm(points[a] - points[b], axis=1)
+            assert length @ (new**2) <= length @ (old**2)
+
+    rim = np.vstack((fine.sample_uv[np.unique(pairs[counts == 1])], uv))
+    before, after = [_zebra_scores(points, faces, s, rim) for s in (base, fine)]
+    for key in before:
+        assert after[key]["upper"] < before[key]["lower"]
+
+    # Reject only the rim check. A good interior is insufficient, and
+    # a failed fine solve must leave even the old control count intact.
+    accepts = hf._ZebraObjective.accepts
+
+    def reject_rim(objective, jets):
+        if len(jets) == len(rim):
+            return False
+        return accepts(objective, jets)
+
+    with patch.object(hf._ZebraObjective, "accepts", reject_rim):
+        rejected = hf.fit_panel(*args, span_refine=True, **options)
+    assert rejected.fit == dict(base.fit, spanAccepted=False)
     np.testing.assert_array_equal(rejected.poles, base.poles)
 
 
@@ -901,6 +964,20 @@ def test_light_refinement_still_checks_the_four_original_lights():
         field[0, 3, k, 0] = value
         assert not guard.accepts(h, field.reshape(1, -1))
         assert guard.accepts(h, np.roll(field, 1, axis=1).reshape(1, -1))
+
+
+def test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell():
+    from loadpath import highlightfit as hf, surfacing as S
+
+    # Four occupied cells, one extra vertex near the origin and one
+    # unreferenced outlier. The knot line belongs to the right span.
+    uv = np.array([[0., 0.], [1., 0.], [.5, 1.], [0., 1.], [.1, .1], [.8, .8]])
+    tri = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    z = np.array([1., 2., 3., 4., -5., 50.])
+    h = np.zeros(49)
+    peak = hf._PeakObjective(h, z, uv, tri, (7, 7), 1e-5)
+    peak.seed_vertices(h, S._rowbasis(7, 7, 5, *uv.T).toarray())
+    assert set(peak.contacts) == {(*uv[k], z[k]) for k in (1, 2, 3, 4)}
 
 
 def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
@@ -1001,6 +1078,10 @@ def test_guarded_peak_fit_reduces_whole_triangle_error():
         highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, zebra_refine=True)
     with np.testing.assert_raises_regex(ValueError, "zebra_refine"):
         highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5, light_rounds=1, zebra_refine=1)
+    for bad, zebra in ((True, False), (1, True), ("yes", True)):
+        with np.testing.assert_raises_regex(ValueError, "span_refine"):
+            highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5,
+                                   light_rounds=1, span_refine=bad, zebra_refine=zebra)
     sampled = highlightfit.fit_panel(*args, energy="guarded")
     bounded = highlightfit.fit_panel(*args, energy="guarded", triangle_precision=1e-5)
     np.testing.assert_array_equal(sampled.sample_uv, bounded.sample_uv)
@@ -1787,7 +1868,9 @@ if __name__ == "__main__":
               test_guarded_highlights_preserve_vertices_centres_and_trim_with_a_hole,
               test_zebra_correction_rechecks_both_peaks_after_they_move,
               test_zebra_correction_preserves_refined_fit_limits,
+              test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
               test_light_refinement_still_checks_the_four_original_lights,
+              test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_peak_inequalities_preserve_row_order_and_signs,
