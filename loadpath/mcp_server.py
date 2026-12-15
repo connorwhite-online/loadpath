@@ -1748,13 +1748,15 @@ def build_server():
                           up: str = "+z", casts: int = 5, pressure: float = 0.0, molds: bool = True,
                           base_dir: str | None = None) -> dict:
         """Slip cast a ceramic part in a plaster mold. `path` is the fired part's outside (.stl, mm);
-        body is porcelain, stoneware, earthenware or alumina; `wall` is the fired wall in mm (drain
+        body is porcelain, stoneware, earthenware or alumina, or JSON overrides on one such as
+        '{"base": "porcelain", "shrinkage": 0.10}' (a shrinkage bar's reading); `wall` is the fired wall in mm (drain
         casting) or solid=true. Filtration through the growing cake gives the time in the mold and the
         wall the real shape gets (thicker in inside corners, slip trapped behind necks); conservation
         of solids gives drying and firing shrinkage and the mold scale; a creep solve under self-weight
         gives the kiln sag; Weibull statistics give the chance the green part breaks coming out of the
         mold. Writes out/slipcast.json and, to print or pour, the plaster mold halves at mold scale,
-        the boxes to pour them in, and the fired part with its real inside. Starts a job (under a
+        the boxes to pour them in, and the fired part with its real inside; the mold's DFM (undercut
+        faces, faces the drying cast grips, plaster fins too thin to survive opening) joins the warnings. Starts a job (under a
         minute); poll loadpath_status."""
         return slipcast(path, body, wall, solid, up, casts, pressure, molds, base_dir)
 

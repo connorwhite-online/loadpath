@@ -236,9 +236,15 @@ def body(name) -> Body:
 
     castingRate (mm2/min, the wall squared over the time of a timed cast in
     a dry plaster mold) sets the cake permeability; particleSize (um) sets
-    it by Kozeny-Carman instead."""
+    it by Kozeny-Carman instead. shrinkage (total linear, mold to fired, as
+    a fraction: a shrinkage bar's reading) sets the fired density the
+    solids balance needs for it, after the drying the packings give."""
     if isinstance(name, Body):
         return name
+    if isinstance(name, str) and name.lstrip().startswith("{"):
+        import json
+
+        name = json.loads(name)                       # the CLI's and MCP's --body '{"base": ..., "shrinkage": 0.1}'
     if isinstance(name, dict):
         b = body(name.get("base", "porcelain"))
         keys = {"solids": "solids", "cakePacking": "cake_packing", "dryPacking": "dry_packing",
@@ -249,11 +255,11 @@ def body(name) -> Body:
                 "sagIndex": "sag_index", "testVolume": "test_volume"}
         over = {}
         for k, v in name.items():
-            if k in ("base", "name", "specificGravity", "castingRate", "particleSize"):
+            if k in ("base", "name", "specificGravity", "castingRate", "particleSize", "shrinkage"):
                 continue
             if k not in keys:
                 raise ValueError(f"slip body: unknown property '{k}' (one of "
-                                 f"{sorted(list(keys) + ['specificGravity', 'castingRate', 'particleSize'])})")
+                                 f"{sorted(list(keys) + ['specificGravity', 'castingRate', 'particleSize', 'shrinkage'])})")
             over[keys[k]] = float(v)
         b = replace(b, name=str(name.get("name", b.name)), **over)
         if "specificGravity" in name:
@@ -263,6 +269,15 @@ def body(name) -> Body:
                                                                      b.cake_packing))
         elif "particleSize" in name:
             b = replace(b, cake_permeability=kozeny_carman(float(name["particleSize"]), b.cake_packing))
+        if "shrinkage" in name:
+            total = float(name["shrinkage"])
+            dry = shrinkage(b)["drying"]
+            if not dry <= total < 0.5:
+                raise ValueError(f"slip body: a total shrinkage of {total:.3f} is under the {dry:.3f} the drying "
+                                 "alone gives at these packings (or over half)")
+            fire = 1.0 - (1.0 - total) / (1.0 - dry)
+            rho_dry = b.dry_packing * b.particle_density
+            b = replace(b, fired_density=rho_dry * (1.0 - b.loss_on_ignition) / (1.0 - fire) ** 3)
         if not 0.05 < b.solids < b.cake_packing < 0.9:
             raise ValueError("slip body: solids must be under cakePacking (the cake is denser than the slip)")
         return b

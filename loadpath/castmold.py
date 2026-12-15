@@ -25,6 +25,35 @@ the physics says it has to be:
 - **Investment and plaster-investment casting**: no parting, no draft; the
   pattern is burnt out. One printable tree: part, risers and sprue.
 
+**Mold DFM** (`mold_dfm`, run by `slip_mold`): what makes a plaster mold
+fail in the shop rather than in the numbers above, checked on the drawn
+surface at mold size:
+
+- *Undercut faces*, per half: a cavity face whose outward normal leans
+  against its half's pull (n . pull < 0) is plaster that has to pass
+  through the part: pulled out along the part's chord from that face, it
+  pushes into the face by chord |n . pull|. It holds only if that is more
+  than the cast has shrunk back from the face before demolding (s_dry
+  times (x - c) . n, nothing on a face that looks toward the centre): a
+  thread's flank leaning a degree at the parting line frees itself, a
+  hole across the pull does not. Mesh-exact, where `parting` counts voxels.
+- *Grip*: the cast dries and shrinks in the mold before it is demolded, all
+  of it toward its own centre (s_dry from slipcast.shrinkage, the whole
+  drying share: an upper bound, since part of it happens after demolding).
+  Where a face looks back toward that centre ((x - c) . n < 0: a flange's
+  inner face, a groove's far wall), the cast moves into the plaster
+  instead of away from it, by s_dry |(x - c) . n|. The plaster holds the
+  cast there and it cracks at the corner unless that piece comes off
+  early; reported as the face area and the largest interference.
+- *Thin plaster*: fins and ridges of plaster thinner than `min_fin` next to
+  the cavity (between thread teeth, in a narrow groove) chip when the mold
+  is opened and leave flashing on every cast after. Found by a
+  morphological opening of the plaster on a grid a quarter of min_fin,
+  counting what lies deeper than the opening rounds a right-angled
+  plaster edge (a part's plain inside corner is not a fin).
+  min_fin defaults to 3 mm, an estimate from pottery practice for
+  plaster at 70 parts water, not a strength calculation.
+
 The sprue's and gate's *sizes* come from the flow; their shapes (a tapered
 round sprue, a flat gate four times as wide as it is thick, hemispherical
 keys) are the conventional ones and are stated as such in the result.
@@ -36,7 +65,7 @@ import math
 import numpy as np
 from scipy import ndimage
 
-__all__ = ["parting", "slip_mold", "cast_body", "metal_pattern", "write_meshes"]
+__all__ = ["parting", "mold_dfm", "slip_mold", "cast_body", "metal_pattern", "write_meshes"]
 
 
 def _box(lo, hi):
@@ -192,6 +221,110 @@ def cast_body(mesh, fields):
     return _bool("difference", [mesh, cm])
 
 
+PLASTER_MIN_FIN = 3.0    # mm: thinnest plaster fin that survives opening the mold (estimate, see the docstring)
+
+
+def mold_dfm(mesh, report, fields, axis: int, level: float, up=(2, 1), min_fin: float = PLASTER_MIN_FIN) -> dict:
+    """Undercut faces, grip from the in-mold drying shrinkage and thin
+    plaster for a two-piece mold of `mesh` (the fired outside) parted
+    across `axis` at `level` (mold-size mm). Returns {"undercut", "grip",
+    "thinPlaster", "warnings"}; areas in mm2 at mold size."""
+    from .verify import voxelize
+
+    scale = fields["scale"]
+    part = mesh.copy()
+    part.apply_scale(scale)
+    ax_up, sg_up = up
+    n = part.face_normals
+    x = part.triangles_center
+    area = part.area_faces
+    lo, hi = part.bounds
+    top = hi[ax_up] if sg_up > 0 else lo[ax_up]
+    tol = 1e-3 * float(np.ptp(part.bounds, 0).max())
+    opening = (np.abs(x[:, ax_up] - top) < tol) & (n[:, ax_up] * sg_up > 0.99)       # open to the pour, no plaster
+    walls = ~opening
+    # undercut: each face belongs to the half on its side of the parting level; that half pulls away from it
+    pull = np.where(x[:, axis] >= level, 1.0, -1.0)
+    lean = n[:, axis] * pull
+    under = walls & (lean < -1e-3) & (np.abs(x[:, axis] - level) > tol)
+    # grip: the drying shrinkage before demolding moves the cast toward its centre
+    s_dry = float(report["shrinkage"]["drying"])
+    c = part.center_mass
+    # an undercut only holds if it is deeper than the cast shrinks back from that half along its pull:
+    # the depth is the part's chord along the pull from the face (the plaster would have to pass it)
+    depth = np.zeros(len(x))
+    if under.any():
+        idx = np.nonzero(under)[0]
+        dirs = np.zeros((len(idx), 3))
+        dirs[:, axis] = pull[idx]
+        org_ = x[idx] - dirs * tol                      # just in the plaster: the first hit is the face
+        locs, ray, _ = part.ray.intersects_location(org_, dirs, multiple_hits=True)
+        for k in range(len(idx)):
+            t = np.sort(np.einsum("ij,j->i", locs[ray == k] - org_[k], dirs[k]))
+            t = t[t > 0]
+            if len(t) >= 2:
+                depth[idx[k]] = t[1] - t[0]
+        # sliding the plaster out by that chord pushes it into the face by chord |n . pull|; the cast has
+        # shrunk back from an outward face by s_dry (x - c) . n before demolding
+        interference = depth * np.abs(lean)
+        clearance = s_dry * np.maximum(0.0, np.einsum("ij,ij->i", x - c, n))
+        under &= interference > clearance
+        depth = np.where(under, interference, 0.0)
+    d = np.einsum("ij,ij->i", x - c, n)
+    grip = walls & (d < -tol)
+    interference = s_dry * np.where(grip, -d, 0.0)
+    # thin plaster next to the cavity
+    pitch = min_fin / 4.0
+    pad = min_fin * 1.5
+    cav, org = voxelize(part, pitch, box=(lo - pad, hi + pad))
+    # past the pour opening the reservoir carries the part's top section on up through the plaster
+    zc = np.arange(cav.shape[ax_up]) * pitch + org[ax_up] + 0.5 * pitch
+    inside = np.nonzero(zc < top)[0] if sg_up > 0 else np.nonzero(zc > top)[0]
+    k_top = inside.max() if sg_up > 0 else inside.min()
+    beyond = np.nonzero(zc >= top)[0] if sg_up > 0 else np.nonzero(zc <= top)[0]
+    cav = np.moveaxis(cav, ax_up, 0).copy()
+    cav[beyond] = cav[k_top]
+    cav = np.moveaxis(cav, 0, ax_up)
+    plaster = ~cav
+    r = max(1, int(round(0.5 * min_fin / pitch)))
+    ball = np.linalg.norm(np.indices((2 * r + 1,) * 3) - r, axis=0) <= r + 1e-9
+    # plaster runs on past the grid's edge: pad with plaster so the opening keeps the outer wall
+    padded = np.pad(plaster, r + 1, constant_values=True)
+    opened = ndimage.binary_opening(padded, structure=ball)[(slice(r + 1, -r - 1),) * 3]
+    touching = ndimage.binary_dilation(cav, iterations=2)
+    # the opening also rounds every plaster edge, by at most r (sqrt 2 - 1) at a right angle: count only
+    # what lies deeper than that from the plaster the ball still fills, a fin or an acute edge
+    deep = ndimage.distance_transform_edt(~opened) > max(1.5, r * (math.sqrt(2.0) - 1.0) + 1.0)
+    thin = plaster & ~opened & touching & deep
+    lab, nlab = ndimage.label(thin)
+    spots = []
+    if nlab:
+        sizes = ndimage.sum(thin, lab, range(1, nlab + 1))
+        for k in np.argsort(sizes)[::-1][:5]:
+            cells = np.argwhere(lab == k + 1)
+            spots.append({"volume": float(sizes[k] * pitch ** 3),
+                          "centre": (org + (cells.mean(0) + 0.5) * pitch).round(1).tolist()})
+    thin_vol = float(thin.sum() * pitch ** 3)
+    out = {"undercut": {"area": float(area[under].sum()), "share": float(area[under].sum() / area[walls].sum()),
+                        "maxInterference": float(depth[under].max(initial=0.0))},
+           "grip": {"area": float(area[grip].sum()), "maxInterference": float(interference.max(initial=0.0)),
+                    "dryingShrinkage": s_dry, "centre": c.round(1).tolist(),
+                    "basis": "the whole drying shrinkage toward the cast's centre of mass: an upper bound"},
+           "thinPlaster": {"minFin": min_fin, "volume": thin_vol, "spots": spots, "pitch": pitch},
+           "warnings": []}
+    if out["undercut"]["share"] > 0.002:
+        out["warnings"].append(f"{out['undercut']['area']:.0f} mm2 of cavity faces lean against their half's pull: "
+                               "the plaster cannot come off them (a third piece or a different split)")
+    if out["grip"]["area"] > 0 and out["grip"]["maxInterference"] > 0.0:
+        out["warnings"].append(f"the cast shrinks onto the plaster over {out['grip']['area']:.0f} mm2, by up to "
+                               f"{out['grip']['maxInterference']:.2f} mm: open the mold as soon as the cast holds "
+                               "its shape, or make the piece over those faces separate")
+    if thin_vol > 2.0 * pitch ** 3 * 8:
+        out["warnings"].append(f"{thin_vol:.0f} mm3 of plaster is in fins under {min_fin:g} mm thick next to the "
+                               f"cavity (largest near {spots[0]['centre']}): they chip when the mold opens")
+    return out
+
+
 def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float = 20.0) -> dict:
     """A two-piece plaster mold for a slip-cast part and the printable boxes
     to cast its halves in. Returns {"meshes": {name: mesh}, "info": {...}}.
@@ -281,6 +414,7 @@ def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float =
             "plasterVolume": float(half_a.volume + half_b.volume) * 1e-6,           # litres
             "conventions": "hemispherical keys and a straight reservoir are conventional shapes; the scale, the "
                            "parting and the wall come from the physics"}
+    info["dfm"] = mold_dfm(mesh, report, fields, ax, level, up)
     if pt["share"] > 0.002:
         info["warning"] = (f"{100 * pt['share']:.1f}% of the cavity is undercut along {'xyz'[ax]} whatever the "
                            "parting level: this shape needs a third mold piece or a different split")
