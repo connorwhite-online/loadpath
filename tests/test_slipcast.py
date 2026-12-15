@@ -59,6 +59,19 @@ def test_shrinkage_conserves_the_solids():
     assert S.shrinkage(S.body("porcelain"))["drying"] < 0.04          # most of it is the firing
 
 
+def test_measured_shrinkage_sets_the_fired_density():
+    b = S.body({"base": "porcelain", "shrinkage": 0.10})
+    assert abs(S.shrinkage(b)["total"] - 0.10) < 1e-12
+    assert b.fired_density < S.body("porcelain").fired_density      # less shrinkage: a less dense fired body
+    assert S.body('{"base": "porcelain", "shrinkage": 0.10}').fired_density == b.fired_density   # CLI / MCP form
+    try:
+        S.body({"base": "porcelain", "shrinkage": 0.005})              # under what the drying alone gives
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a shrinkage under the drying's was accepted")
+
+
 def test_kiln_sag_against_the_beam():
     # a bar held at its middle, both ends overhanging: tip sag 1.5 rho g l^4 Phi / h^2
     b = S.body("porcelain")
@@ -124,8 +137,42 @@ def test_cup_cast_drained_and_molded():
     assert a.volume + bm.volume > 2.0 * cup.volume * scale ** 3
 
 
+def test_mold_dfm_finds_grip_and_thin_plaster():
+    # the footed cup's foot ledge faces the cast's centre: the drying cast moves into the plaster there. A 2 mm
+    # groove round a cup is filled by a 2 mm plaster fin. A plain taper has neither.
+    import trimesh
+
+    from loadpath import castmold
+
+    plain = trimesh.creation.revolve(np.array([(0, 0), (30, 0), (38, 90), (0, 90)], float), sections=64)
+    grooved = trimesh.creation.revolve(np.array([(0, 0), (30, 0), (33.0, 40), (29.0, 40), (29.0, 42), (33.2, 42),
+                                                 (38, 90), (0, 90)], float), sections=64)
+    for name, cup in (("footed", _cup()), ("grooved", grooved), ("plain", plain)):
+        rep, f = S.slipcast_part(cup, "porcelain", wall=3.0, pitch=1.2, check_sag=False)
+        d = castmold.slip_mold(cup, rep, f)["info"]["dfm"]
+        s = rep["mold"]["scale"]
+        assert d["undercut"]["share"] < 0.002, (name, d["undercut"])
+        if name == "footed":
+            # the ledge at z = 3 is pushed into the plaster by s_dry times its height under the centre
+            want = rep["shrinkage"]["drying"] * (d["grip"]["centre"][2] - 3 * s)
+            assert abs(d["grip"]["maxInterference"] - want) < 0.05, d["grip"]
+            assert d["grip"]["area"] > 0.5 * np.pi * (26 ** 2 - 24 ** 2) * s * s
+            assert d["thinPlaster"]["volume"] == 0, d["thinPlaster"]      # its corners are square, not fins
+        elif name == "grooved":
+            spot = d["thinPlaster"]["spots"][0]
+            assert abs(spot["centre"][2] - 41 * s) < 2.0, d["thinPlaster"]
+            # most of the fin: 2 mm by 4 mm round the groove, at mold size
+            fin = 2 * np.pi * 31 * 2 * 4 * s ** 3
+            assert 0.3 * fin < d["thinPlaster"]["volume"] < 1.5 * fin, (d["thinPlaster"]["volume"], fin)
+            assert any("fins under" in w for w in d["warnings"])
+        else:
+            assert d["grip"]["area"] == 0 and d["thinPlaster"]["volume"] == 0 and not d["warnings"], d
+
+
 TESTS = [test_filtration_law, test_cake_grows_as_root_time, test_shrinkage_conserves_the_solids,
-         test_kiln_sag_against_the_beam, test_weakest_link, test_cup_cast_drained_and_molded]
+         test_measured_shrinkage_sets_the_fired_density,
+         test_kiln_sag_against_the_beam, test_weakest_link, test_cup_cast_drained_and_molded,
+         test_mold_dfm_finds_grip_and_thin_plaster]
 
 if __name__ == "__main__":
     import time

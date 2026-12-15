@@ -1183,7 +1183,8 @@ def main(argv=None):
                                          "and fired strength; writes the plaster mold halves and the boxes to "
                                          "pour them in (docs/CASTING.md)")
     sc.add_argument("mesh", help="the fired part's outside (.stl, .obj, .3mf; mm)")
-    sc.add_argument("--body", default="porcelain", help="porcelain, stoneware, earthenware, alumina")
+    sc.add_argument("--body", default="porcelain", help="porcelain, stoneware, earthenware, alumina, or JSON "
+                    "overrides on one: '{\"base\": \"porcelain\", \"shrinkage\": 0.10}'")
     sc.add_argument("--wall", type=float, default=4.0, help="fired wall thickness, mm (drain casting)")
     sc.add_argument("--solid", action="store_true", help="solid casting: leave the slip until the walls meet")
     sc.add_argument("--up", default="+z", help="which way is up in the mold (the pour opening is on top)")
@@ -2573,6 +2574,7 @@ def _slipcast(args):
                     meshes["fired-part"] = castmold.cast_body(mesh, fields)
                 files = castmold.write_meshes(meshes, args.out)
                 report["moldMeshes"] = made["info"]
+                report.setdefault("warnings", []).extend(made["info"]["dfm"]["warnings"])
             except Exception as exc:  # noqa: BLE001 - the report stands without its meshes
                 report.setdefault("warnings", []).append(f"mold not written: {type(exc).__name__}: {exc}")
     except (ValueError, OSError) as exc:

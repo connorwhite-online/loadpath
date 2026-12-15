@@ -203,9 +203,20 @@ parted on the plane that leaves no undercut, with walls at least as
 thick as the water of the casts you want between dryings will wet, and
 the printable boxes to pour each half in.
 
+**Mold DFM.** On the drawn surface at mold size (`castmold.mold_dfm`):
+faces that lean against their half's pull (undercut, mesh-exact); faces
+the cast grips as it dries in the mold, where a face looks back toward
+the cast's centre and the drying shrinkage moves the cast into the
+plaster instead of away (a flange's inner face, a thread's flanks; the
+interference is an upper bound, the whole drying share); and plaster fins
+thinner than 3 mm next to the cavity (an estimate from practice), which
+chip when the mold opens. A square inside corner is not a fin; a narrow
+groove or a thread run into a shoulder is.
+
 Bodies: `porcelain`, `stoneware`, `earthenware`, `alumina`; any property
 can be overridden (`{"base": "porcelain", "castingRate": 0.5,
-"specificGravity": 1.78}`).
+"specificGravity": 1.78}`). A shrinkage bar's reading, `"shrinkage": 0.10`
+(mold to fired), sets the fired density the solids balance needs for it.
 
 ## What it was checked against
 
