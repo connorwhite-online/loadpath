@@ -21,7 +21,13 @@ def _unit(vector):
     return x / norm
 
 
-def _normal_projection(t, frame, ray):
+def _shape_square(b):
+    u, v, w = b.T
+    vv = v*v
+    return np.stack((u*u + vv, v*(u+w), vv + w*w), 1)
+
+
+def _normal_projection(t, frame, ray, square=None):
     """Value, gradient and Hessian of n dot ray in the surface frame.
 
     The Weingarten equation gives dn = -B. A second derivative has
@@ -29,10 +35,10 @@ def _normal_projection(t, frame, ray):
     """
     n, e, f, b = frame
     a, p, q = n @ ray, e @ ray, f @ ray
-    u, v, w = b.T
-    h = np.stack((u*u + v*v, v*(u+w), v*v + w*w), 1)
+    if square is None:
+        square = _shape_square(b)
     return (a[:, None], -b[:, :2] * p[:, None] - b[:, 1:] * q[:, None],
-            -t[:, :3] * p[:, None] - t[:, 1:] * q[:, None] - h * a[:, None])
+            -t[:, :3] * p[:, None] - t[:, 1:] * q[:, None] - square * a[:, None])
 
 
 def _sym(a, b):
@@ -41,7 +47,16 @@ def _sym(a, b):
                      2*a[:, 1]*b[:, 1]), 1)
 
 
-def _phase(view, across):
+def _view_terms(view):
+    """Reflected component along the view, independent of strip angle."""
+    a, da, dda = view
+    x = 2*a*a - 1
+    dx = 4*a*da
+    ddx = 4*a*dda + 2*_sym(da, da)
+    return x, dx, ddx
+
+
+def _phase(view, across, terms=None):
     """Derivatives of atan2(y, x), with denominators factored out.
 
     x and y are components of 2 (n dot view) n - view in the plane
@@ -50,13 +65,15 @@ def _phase(view, across):
     """
     a, da, dda = view
     b, db, ddb = across
-    x, y = 2*a*a - 1, 2*a*b
-    dx, dy = 4*a*da, 2*(b*da + a*db)
-    ddx = 4*a*dda + 2*_sym(da, da)
+    x, dx, ddx = _view_terms(view) if terms is None else terms
+    y = 2*a*b
+    dy = 2*(b*da + a*db)
     ddy = 2*(b*dda + a*ddb + _sym(da, db))
     m = x*x + y*y
+    h = m*(x*ddy - y*ddx)
+    del ddy  # Drop the three columns before forming the gradient products.
     g = x*dy - y*dx
-    return g, m*(x*ddy - y*ddx) - _sym(g, x*dx + y*dy), m
+    return g, h - _sym(g, x*dx + y*dy), m
 
 
 class Field:
@@ -79,14 +96,42 @@ class Field:
             raise ValueError("expected a finite nonnegative highlight strength")
         self.across = np.cos(theta[:, None])*up - np.sin(theta[:, None])*right
 
+    def _per_light(self, t, frame, measure):
+        # Share only within this frame. Each complex step changes the
+        # derivatives, and different cage chunks may run concurrently.
+        square = _shape_square(frame[3])
+        view = _normal_projection(t, frame, self.view, square)
+        terms = _view_terms(view)
+
+        # Reduce one light at a time so the temporary phase arrays do
+        # not accumulate when the field has many directions.
+        def evaluate(axis):
+            across = _normal_projection(t, frame, axis, square)
+            return measure(*_phase(view, across, terms))
+
+        return [evaluate(axis) for axis in self.across]
+
     def residual(self, t, frame):
-        view = _normal_projection(t, frame, self.view)
         # Weight the Hessian by m². Lights parallel to the reflection
         # have undefined phase and contribute zero. The scale makes two
         # crossed lights agree with |grad B| for a nearly flat mirror.
         scale = np.sqrt(self.strength / (2 * len(self.across)))
-        return np.hstack([_phase(view, _normal_projection(t, frame, axis))[1]
-                          * [scale, np.sqrt(2)*scale, scale] for axis in self.across])
+        weights = np.array([scale, np.sqrt(2)*scale, scale])
+        return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
+
+    def metrics(self, surface, n=65):
+        """Unweighted phase RMS (rad/mm²) in light order, independent of strength.
+
+        Sample the surface once at n × n cell centres. Each light excludes
+        only its own singular phase directions from its area averages.
+        """
+        if not isinstance(n, (int, np.integer)) or n < 2:
+            raise ValueError("expected at least two samples per direction")
+        u = (np.arange(n) + .5) / n
+        d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in fairfit._DERIVS], 1)
+        t, area, frame = fairfit._Exact.tensor(d, frame=True)
+        del d  # Release the sampled jets before evaluating the lights.
+        return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m))
 
 
 def metrics(surface, n=65, angle=35.):
@@ -95,14 +140,10 @@ def metrics(surface, n=65, angle=35.):
     Sample cell centres independently from fitting quadrature. Exclude
     only singular phase directions. Return their excluded area fraction.
     """
-    if not isinstance(n, (int, np.integer)) or n < 2:
-        raise ValueError("expected at least two samples per direction")
-    u = (np.arange(n) + .5) / n
-    d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in fairfit._DERIVS], 1)
-    t, area, frame = fairfit._Exact.tensor(d, frame=True)
-    field = Field(angles=[angle])
-    g, h, m = _phase(_normal_projection(t, frame, field.view),
-                     _normal_projection(t, frame, field.across[0]))
+    return Field(angles=[angle]).metrics(surface, n)[0]
+
+
+def _metrics(area, g, h, m):
     ok = m[:, 0] > np.finfo(float).eps
     if not np.isfinite(area).all() or not ok.any():
         raise ValueError("degenerate surface or singular reflected phase")

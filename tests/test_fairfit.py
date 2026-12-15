@@ -917,6 +917,43 @@ def test_reflection_field_matches_a_cylinder_and_its_oblique_stripes():
         np.testing.assert_allclose(H[0]/m[0]**2, [second, 0., 0.], atol=3e-10)
 
 
+def test_stripe_field_matches_separate_lights():
+    from loadpath.stripefield import Field
+
+    rng = np.random.default_rng(421)
+    d = np.zeros((7, 9, 3))
+    d[:, 0, 0] = d[:, 1, 1] = 1.
+    d[:, :, 2] = rng.normal(size=d.shape[:2])
+    d[0, :2, 2] = 0.
+    d[1, :2, 2] = [1., 0.]  # reflected ray along the first strip in top view
+    angles = [0., 117., 41.]
+    for view in ([0., 0., 1.], [1., -2., 3.]):
+        group = Field(.75, angles=angles, view=view)
+        singles = [Field(.25, angles=[a], view=view) for a in angles]
+        for jet in (d, d + 1e-30j*rng.normal(size=d.shape)):
+            t, _, frame = ff._Exact.tensor(jet, frame=True)
+            expected = np.hstack([light.residual(t, frame) for light in singles])
+            np.testing.assert_array_equal(group.residual(t, frame), expected)
+
+
+def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
+    from unittest.mock import patch
+    from loadpath import stripefield as h, surfacing as S
+
+    # On z = x² the middle column has unit slope. Its reflected ray is
+    # parallel to the 0° strips, so only that light loses this area.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    surface = S.Surface(np.stack((x, y, x == 1.), axis=2), 2, 2)
+    angles = [90., 0., 31., 90.]
+    with patch.object(surface, "derivative", wraps=surface.derivative) as sample:
+        rows = h.Field(strength=0., angles=angles).metrics(surface, n=5)
+        assert sample.call_count == len(ff._DERIVS)
+    assert rows == [h.metrics(surface, n=5, angle=a) for a in angles]
+    assert rows[0]["excludedArea"] == rows[2]["excludedArea"] == 0.
+    u = (np.arange(5) + .5)/5
+    np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
+
+
 def test_highlight_cage_linearisation_and_fit():
     import trimesh
     from loadpath import stripefield as h
@@ -1266,6 +1303,8 @@ if __name__ == "__main__":
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
+              test_stripe_field_matches_separate_lights,
+              test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,

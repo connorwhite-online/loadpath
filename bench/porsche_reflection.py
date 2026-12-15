@@ -108,7 +108,7 @@ def readback(path):
 
 
 def measure(s, path, grid, band, *, mesh=None, precision=None):
-    from loadpath.stripefield import metrics
+    from loadpath.stripefield import Field
 
     with stepedit._quiet():
         surfacing.write_step(s, path, full_precision=True)
@@ -120,13 +120,14 @@ def measure(s, path, grid, band, *, mesh=None, precision=None):
         raise ValueError(f"{path} lost its linear mapping to the source grid")
     delta = np.linalg.norm(xyz - grid, axis=-1)
     train, test = delta[::2, ::2], delta[1::2, 1::2]
+    field35, field125, field80 = Field(angles=[35., 125., 80.]).metrics(back, n=65)
     stats = dict(poles=list(back.poles.shape[:2]), degree=[back.udeg, back.vdeg],
                  grade65=report["class"], extrema65=face["extrema"], cvEnergy65=face["cvEnergy"],
                  grade129=classa.check(shape, target="A+", grid=129, samples=129)["class"],
                  trainRmsMm=float(np.mean(train**2)**.5), trainMaxMm=float(train.max()),
                  testRmsMm=float(np.mean(test**2)**.5), testMaxMm=float(test.max()),
-                 testAboveBand=int((test > band).sum()), field35=metrics(back, n=65, angle=35.),
-                 field125=metrics(back, n=65, angle=125.), field80=metrics(back, n=65, angle=80.))
+                 testAboveBand=int((test > band).sum()), field35=field35,
+                 field125=field125, field80=field80)
     if mesh is not None:
         from loadpath import panelerror
         xyz, triangles, uv = mesh

@@ -1456,6 +1456,13 @@ unweighted area RMS at independent cell centres. For a cage use
 same term in a fixed view. The existing local normal-view objective remains
 available as `energy="highlight"` on the cage.
 
+For several lights in one view, use
+`stripefield.Field(angles=[35., 125., 80.]).metrics(surface, n=65)`.
+This returns one unweighted report per angle in input order. Surface
+derivatives and the reflected component along the view are shared.
+Each angle has its own excluded area where the phase is singular.
+The fit also shares view derivatives within each residual evaluation.
+
 The six rectangular windows above use 33 × 33 fitting stations each.
 The second run adds 43,630 mesh probes, disjoint from the 6,144 test
 centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project
@@ -1630,6 +1637,15 @@ warm pairs per window, the sum of median CPU times fell from 766 to
 736 ms. The windshield fell from 222 to 198 ms and was faster in 19
 pairs. Changes elsewhere were small and mixed, including a rise from
 115 to 119 ms on the roof.
+
+With the same bounded command, sharing stripe calculations across lights
+reduced median CPU time for the 35°, 125° and 80° field checks on all
+30 reopened faces from 246 to 138 ms against `d5a809a`. This measures
+only the 65 × 65 field checks, excluding file I/O, grading and rendering.
+With one BLAS thread and 16 alternating warm pairs, the sum of six
+per-window median CPU times for refined fitting fell from 769 to 737 ms.
+The hood rose from 107 to 108 ms. All 30 control nets, reported scores
+and both zebra sheets matched exactly.
 
 ## Reducing peak error on the six trimmed faces
 
