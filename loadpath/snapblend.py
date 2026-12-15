@@ -3,7 +3,7 @@
 Both supports use the same UV chart. Preserve the three boundary rows
 needed for C2, or four for C3 to match curvature rates. Checked on a
 false crown, rational arcs, a translated plane with repeated knots,
-the generated remote and Carrera interiors. Distances
+a rational frustum, the generated remote and Carrera interiors. Distances
 are in source units. Explicitly check the STEP joins after sewing.
 """
 import numpy as np
@@ -197,7 +197,74 @@ def _splice(a, b, u, v, continuity):
     return whole, change
 
 
-def reblend(source, target, *, u, v, tolerance, continuity=2):
+def _band_basis(knots, degree, cuts, jets):
+    """Lift the lowest-degree free transition modes to one aligned axis."""
+    # Two ends each consume 'jets' coefficients, including position.
+    # Degree 2*jets leaves one free coefficient per transition span.
+    p = 2*jets
+    t = np.repeat([0., *cuts, 1.], [p+1, jets+1, jets+1, p+1])
+    # Drop the outer rim jets. The first and last remaining functions
+    # are supported entirely outside the core. Elevate all columns at
+    # once as independent control lines of a polynomial surface.
+    columns = np.eye(len(t)-p-1)[:, jets:-jets]
+    g = S.Surface(np.repeat(columns[..., None], 3, axis=2), p, 1, uknots=t).geom
+    g.IncreaseDegree(degree, 1)
+    extra = [k for k in knots[degree+1:-degree-1] if k not in cuts]
+    lifted = S.Surface.from_geom(g).insert_knots(u=extra)
+    if not np.array_equal(lifted.uknots, knots):
+        raise ValueError("incompatible transition basis")
+    return lifted.poles[..., 0]
+
+
+def _fair_band(old, whole, u, v, continuity):
+    """Minimise scaled third derivatives of the edit in the free band."""
+    jets = int(continuity) + 1
+    if min(whole.udeg, whole.vdeg) < 2*jets:
+        # Elevate after splicing so the starting edit and exact core stay
+        # the same. Keep both bases aligned for the movement hull.
+        def raise_degree(s):
+            g = s.geom.Copy()
+            g.IncreaseDegree(max(s.udeg, 2*jets), max(s.vdeg, 2*jets))
+            return S.Surface.from_geom(g)
+        old, whole = raise_degree(old), raise_degree(whole)
+
+    A = _band_basis(whole.uknots, whole.udeg, u, jets)
+    B = _band_basis(whole.vknots, whole.vdeg, v, jets)
+    # At least one factor must vanish throughout the core. Apply the
+    # correction to the numerator, keeping the splice denominator fixed.
+    free = np.ones((A.shape[1], B.shape[1]), dtype=bool)
+    free[1:-1, 1:-1] = False
+    i, j = np.nonzero(free)
+    modes = A[:, None, i] * B[None, :, j]
+    if whole.weights is not None:
+        modes *= whole.weights.mean() / whole.weights[..., None]
+
+    lengths = [np.linalg.norm(p[-1] - p[0], axis=1).mean()
+               for p in (old.poles, old.poles.swapaxes(0, 1))]
+    if min(lengths) <= 0:
+        raise ValueError("transition fairing needs two nonzero chord lengths")
+    origin = old.poles.mean(axis=(0, 1))
+    source_net = old.poles - origin
+    fields = np.concatenate((modes, whole.poles - origin), axis=2)
+    x, wx = whole.quadrature("u")
+    y, wy = whole.quadrature("v")
+    # Accumulate the weighted least squares problem by strip. Orthogonal
+    # reduction keeps all quadrature nodes without storing the full grid.
+    n = fields.shape[2]
+    step = max(1, S._BASIS_CACHE_MAX_ENTRY // (y.nbytes * n))
+    R = np.empty((0, n))
+    for du, dv, c in S._energy_terms("jerk", *lengths):
+        for start in range(0, len(x), step):
+            k = slice(start, start+step)
+            block = whole._evaluate(x[k], y, du, dv, grid=True, rows=False, values=fields)
+            block[..., -3:] -= old._evaluate(x[k], y, du, dv, grid=True, rows=False, values=source_net)
+            block *= np.sqrt(c*np.outer(wx[k], wy))[..., None]
+            R = np.linalg.qr(np.vstack((R, block.reshape(-1, n))), mode="r")
+    delta = np.linalg.lstsq(R[:, :-3], -R[:, -3:], rcond=None)[0]
+    return old, whole.with_poles(whole.poles + modes @ delta)
+
+
+def reblend(source, target, *, u, v, tolerance, continuity=2, fair=False):
     """Insert an exact inner rectangle from another aligned Surface.
 
     Return (whole, patches, movement_bound), with patches[i][j] over
@@ -208,6 +275,9 @@ def reblend(source, target, *, u, v, tolerance, continuity=2):
     also match third derivatives across the cuts and preserve them at
     the rim. This may raise the degree to seven. A septic window blends
     spare control rows across the entire transition in each direction.
+    With fair=True, minimise the integrated squared third derivatives
+    of the edit in a transition basis that preserves the core and rim
+    jets. This may raise the degree to six for C2 or eight for C3.
     The movement limit applies to the old support at corresponding UVs.
     Check source mesh deviation, folds, clearance and comb quality separately.
     """
@@ -215,6 +285,8 @@ def reblend(source, target, *, u, v, tolerance, continuity=2):
         raise ValueError("expected a finite positive movement tolerance")
     a, b = _aligned(source, target, u, v, continuity)
     whole, _ = _splice(a, b, u, v, continuity)
+    if fair:
+        a, whole = _fair_band(a, whole, u, v, continuity)
     if continuity == 3 and not np.array_equal(_weights(a), _weights(whole)):
         # A pole-by-pole comparison can charge for a change of rational
         # basis even when the two arcs nearly coincide. Bound the actual

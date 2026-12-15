@@ -174,6 +174,43 @@ def test_placement_is_stationary_for_a_mixed_weight_c3_splice():
     np.testing.assert_allclose([force, torque], 0., atol=1.e-10)
 
 
+def test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets():
+    radius, angle, height = 50., .5, 37.
+    arc = S.arc((0, 0, 0), radius, angle=angle)
+    net = np.stack((arc.poles, .85*arc.poles + [0., 0., height]), axis=1)
+    target = S.Surface(net, 2, 1, weights=np.repeat(arc.weights[:, None], 2, axis=1))
+    source = S.Surface(net + [.026, .018, .066], 2, 1).insert_knots(u=[.43])
+    u, v = (.24, .68), (.27, .63)
+    t = np.linspace(0., 1., 17)
+    for order in (2, 3):
+        kw = dict(u=u, v=v, continuity=order)
+        plain, _, _ = snapblend.reblend(source, target, **kw, tolerance=.5)
+        fair, patches, bound = snapblend.reblend(source, target, **kw, tolerance=.5, fair=True)
+        x, wx = fair.quadrature("u")
+        y, wy = fair.quadrature("v")
+
+        def energy(s):
+            # Measure the actual change from the original polynomial chart
+            # using the base arc length and height of the frustum.
+            total = 0.
+            for i, j, c in S._energy_terms("jerk", radius*angle, height):
+                delta = s.derivative(x, y, i, j) - source.derivative(x, y, i, j)
+                total += c * (wx @ (delta**2).sum(axis=2) @ wy)
+            return total
+
+        assert energy(fair) < energy(plain)
+        assert np.linalg.norm(fair(t, t)-source(t, t), axis=2).max() <= bound <= .5
+        core = target(np.linspace(*u, len(t)), np.linspace(*v, len(t)))
+        np.testing.assert_allclose(patches[1][1](t, t), core, atol=1.e-10, rtol=0)
+        for a, b in (([0., 1.], t), (t, [0., 1.])):
+            for i in range(order+1):
+                for j in range(order+1-i):
+                    np.testing.assert_allclose(fair.derivative(a, b, i, j),
+                                               source.derivative(a, b, i, j), atol=1.e-8, rtol=0)
+        with np.testing.assert_raises_regex(ValueError, "movement tolerance"):
+            snapblend.reblend(source, target, **kw, tolerance=.001, fair=True)
+
+
 def test_projecting_a_complete_deck_retains_one_closed_step_solid():
     from OCP.BRep import BRep_Tool
     from OCP.Geom import Geom_Plane
@@ -217,5 +254,6 @@ if __name__ == "__main__":
     test_c3_blend_is_invariant_to_rational_weight_scale()
     test_rigid_placement_recovers_a_displaced_arc_without_changing_its_radius()
     test_placement_is_stationary_for_a_mixed_weight_c3_splice()
+    test_fair_band_reduces_edit_energy_with_fixed_frustum_core_and_rim_jets()
     test_projecting_a_complete_deck_retains_one_closed_step_solid()
     print("snap reblend tests passed")
