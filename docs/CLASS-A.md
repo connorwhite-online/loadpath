@@ -1580,6 +1580,23 @@ These numerical bounds use the supplied triangles at fixed UV.
 The check locations are separate samples of the same mesh. Grades
 apply to individual rectangular faces, with no trims or joins.
 
+### Rendering several stripe angles
+
+`surfacequality.zebra_scan(surface, width, height, [35, 80], stripes=90)`
+returns two grayscale images at 4° pitch. Use an untrimmed height scan
+with affine XY coordinates, u increasing right and v increasing up.
+For perspective or overlapping patches use `zebra_surfaces` with a camera.
+
+The scan renderer evaluates both tangents at pixel centres in strips
+and shares the reflected rays across lights. The benchmark downsamples
+each complete image so the filter crosses strip boundaries. Comparing
+with `de9b024` on the bounded command with `--refine 1`, all 30,120,000
+supersampled pixels and both finished sheets matched. Median CPU time
+to render and write both PNGs fell from 4.45 to 2.49 s over six
+alternating warm pairs with one BLAS thread, excluding fitting and STEP
+import. In three fresh processes per version, median peak resident memory
+including imports and STEP readback fell from 724 to 504 MiB.
+
 ### Repeated triangle checks
 
 Add `--refine 1 --repeats 10` to the bounded command for five fits

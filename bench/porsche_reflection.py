@@ -153,7 +153,35 @@ def pattern(s, width, height, angle):
 
 
 def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
-    """Matched scale within each row. Rotate tall panels together after rendering."""
+    sheets(rows, {angle: path}, band, guard, refine, bounded)
+
+
+def sheets(rows, paths, band, guard, refine=0, bounded=False):
+    """Sample each surface once, retaining only the downsampled tiles."""
+    from PIL import Image
+    from loadpath.surfacequality import zebra_scan
+
+    angles = list(paths)
+
+    def tiles(surface, extent):
+        w, h = np.rint(750 * extent / extent.max()).astype(int)
+        images = zebra_scan(surface, 2*w, 2*h, angles, stripes=90)  # 4° pitch
+        result = {}
+        for angle, light in zip(angles, images):
+            tile = Image.fromarray(light).resize((w, h), Image.Resampling.LANCZOS)
+            if h > w:
+                tile = tile.transpose(Image.Transpose.ROTATE_90)
+            result[angle] = tile
+        return result
+
+    rendered = [(name, extent, [(tiles(s, extent), row) for s, row in pair])
+                for name, extent, pair in rows]
+    for angle, path in paths.items():
+        _sheet(rendered, path, band, angle, guard, refine, bounded)
+
+
+def _sheet(rows, path, band, angle, guard, refine, bounded):
+    """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
 
@@ -175,8 +203,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
     label(1640, 222, "Refined angular" if refine else "With angular energy", 33, accent, True, "mt")
     y = 300
     for index, (name, extent, pair) in enumerate(rows, 1):
-        w, h = np.rint(750 * extent / extent.max()).astype(int)
-        bottom = y + min(w, h)
+        bottom = y + pair[0][0][angle].height
         draw.line((60, y - 26, 2020, y - 26), fill="#385166", width=2)
         label(60, y + 22, f"{index:02}", 25, accent, True)
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
@@ -186,12 +213,8 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
         a, b = (1e6 * row[f"field{angle}"]["fieldRms"] for _, row in pair)
         label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
         label(60, y + 337, "µrad/mm²", 23, muted)
-        for cx, (s, row) in zip((846, 1640), pair):
-            phase = pattern(s, w*2, h*2, angle)
-            light = (140 + 100*np.tanh(6*np.sin(phase))).astype("uint8")
-            tile = Image.fromarray(light).resize((w, h), Image.Resampling.LANCZOS)
-            if h > w:
-                tile = tile.transpose(Image.Transpose.ROTATE_90)
+        for cx, (tiles, row) in zip((846, 1640), pair):
+            tile = tiles[angle]
             image.paste(tile, (cx - tile.width // 2, y))
             grade = "No A grade" if row["grade129"] == "none" else f"Grade {row['grade129']}"
             label(cx, bottom + 20, f"RMS {row['testRmsMm']:.3f}    Peak {row['testMaxMm']:.3f} mm    {grade}",
@@ -249,8 +272,8 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
     if meshes is not None:
         results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
-    for angle in (35, 80):
-        sheet(rows, out / f"zebra-{angle}.png", band, angle, probes is not None, refine, bounded=meshes is not None)
+    paths = {angle: out / f"zebra-{angle}.png" for angle in (35, 80)}
+    sheets(rows, paths, band, probes is not None, refine, bounded=meshes is not None)
     return results
 
 

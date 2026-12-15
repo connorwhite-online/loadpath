@@ -24,6 +24,7 @@ catch a phantom ridge or a lump before anyone looks:
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
   `zebra_sweep` for a moving stripe pattern checked on a tilted mirror,
+  `zebra_scan` for several light angles on an affine XY scan,
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -832,6 +833,47 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     return _stripe_frame(stripes * angles, mask, background, phase)
 
 
+def zebra_scan(surface, width, height, angles, stripes=14):
+    """Top-view zebra images of one untrimmed, affine XY height scan.
+
+    Return one grayscale uint8 image per strip angle in degrees from +X.
+    The scan spans the image, with u to the right and v up. Use analytic
+    spline normals at pixel centres, with no tessellation or visibility
+    test. Checked on a bilinear mirror and six reopened Carrera windows.
+    """
+    from .raster import Camera
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if any(isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1
+           for n in (width, height)):
+        raise ValueError("expected positive integer scan dimensions")
+    if not isinstance(stripes, Real) or not np.isfinite(stripes) or stripes <= 0:
+        raise ValueError("expected a positive stripe count")
+    theta = np.deg2rad(np.asarray(angles, float))
+    if theta.ndim != 1 or not len(theta) or not np.isfinite(theta).all():
+        raise ValueError("expected finite strip angles in degrees")
+    axes = np.column_stack((np.cos(theta), np.sin(theta), np.zeros_like(theta)))
+    camera = Camera(direction="top")
+    lights = [_stripe_axes(camera, axis) for axis in axes]
+    images = [np.empty((height, width), np.uint8) for _ in lights]
+
+    # Slice the global bases, keeping v contiguous and each XYZ grid
+    # within the spline array budget (or one column for a very tall scan).
+    u, v = [(np.arange(n) + .5) / n for n in (width, height)]
+    Bu = {i: surface._basis("u", u, i) for i in (0, 1)}
+    Bv = {i: surface._basis("v", v, i) for i in (0, 1)}
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * v.nbytes))
+    for start in range(0, width, step):
+        cols = slice(start, start + step)
+        d = surface._partials({i: b[cols] for i, b in Bu.items()}, Bv, order=1)
+        normals = np.cross(d[1, 0], d[0, 1]).reshape(-1, 3)
+        rays = _reflected_rays(normals, None, camera)
+        for image, light in zip(images, lights):
+            phase = stripes * _stripe_angles(rays, light)
+            image[::-1, cols] = (140 + 100*np.tanh(6*np.sin(phase))).reshape(-1, height).T
+    return images
+
+
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
                 background=(255, 255, 255), *, spline_normals=False):
     """Inspect untrimmed patches under one moving period of the stripe pattern.
@@ -907,6 +949,10 @@ def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
 
 
 def _reflection_angles(n, m, camera, axis):
+    return _stripe_angles(_reflected_rays(n, m, camera), _stripe_axes(camera, axis))
+
+
+def _reflected_rays(n, m, camera):
     n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
     if camera.perspective:
@@ -916,7 +962,10 @@ def _reflection_angles(n, m, camera, axis):
         x = (i + 0.5 - camera.width / 2) / camera.focal
         y = (camera.height / 2 - j - 0.5) / camera.focal
         d = d + x[:, None] * camera.right + y[:, None] * camera.up
-    refl = d - 2.0 * (n * d).sum(axis=1, keepdims=True) * n
+    return d - 2.0 * (n * d).sum(axis=1, keepdims=True) * n
+
+
+def _stripe_axes(camera, axis):
     ax = np.asarray(axis if axis is not None else camera.right, float)
     length = np.linalg.norm(ax)
     if ax.shape != (3,) or not np.isfinite(length) or length == 0:
@@ -928,7 +977,11 @@ def _reflection_angles(n, m, camera, axis):
     if np.linalg.norm(up) < np.sqrt(np.finfo(float).eps):
         up = camera.right - (camera.right @ ax) * ax
     up /= np.linalg.norm(up)
-    side = np.cross(ax, up)
+    return up, np.cross(ax, up)
+
+
+def _stripe_angles(refl, axes):
+    up, side = axes
     return np.arctan2(refl @ up, refl @ side)
 
 

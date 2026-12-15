@@ -45,6 +45,36 @@ def test_zebra_crease_has_two_one_sided_reflections():
             assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
 
 
+def test_zebra_scan_shares_reflections_across_lights_and_strips():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # On z = uv/2 the reflected ray is proportional to (-v, -u, z')
+    # with z' = 1 - (u²+v²)/4. At 90° the stripe axis is camera up,
+    # so the angle uses camera right and the reversed Z axis.
+    u, v = np.mgrid[0:2, 0:2]
+    panel = _Panel(np.stack((u, v, u*v/2), axis=2), 1, 1)
+    w, h = 17, 13
+    u = (np.arange(w) + .5)/w
+    v = 1 - (np.arange(h)[:, None] + .5)/h
+    z = 1 - (u*u + v*v)/4
+    angles = [90., 0., 135., 90.]
+    phases = [np.arctan2(-v, -z), np.arctan2(-u, z), np.arctan2(-(u+v)/np.sqrt(2), -z)]
+    # Force four-column blocks and a one-column tail.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*v.nbytes), \
+            patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as rays:
+        images = Q.zebra_scan(panel, w, h, angles, stripes=17)
+        assert rays.call_count == 5
+    assert len(images) == len(angles) and not np.shares_memory(images[0], images[-1])
+    for image, phase in zip(images, phases + [phases[0]]):
+        assert image.dtype == np.uint8
+        expected = 140 + 100*np.tanh(6*np.sin(17*phase))
+        np.testing.assert_array_equal(image, expected.astype(np.uint8))
+    for args in [(0, h, angles), (w, False, angles), (w, h, []), (w, h, [np.nan]), (w, h, angles, 0)]:
+        with np.testing.assert_raises(ValueError):
+            Q.zebra_scan(panel, *args)
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 
