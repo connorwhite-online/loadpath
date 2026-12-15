@@ -2383,6 +2383,42 @@ byte for byte. The six open windows retained A+ at 65, 129 and 257,
 with 0.145528 mm RMS on 221,184 independent rays and the same
 51.291 µrad/mm² peak on the 32-light scan. No joins were measured.
 
+### Computing the reflection residual one sample at a time
+
+Repeat the `--focus-interior` run above. For each light the compiled
+loop writes three weighted Hessian components directly from the real
+height graph. It avoids arrays of intermediate phase derivatives.
+Keep the original three NumPy dot products per axis. Batching axes
+can change rounding in a constrained solve. Complex steps, strict
+floating-point diagnostics and runs without JIT use the same formulas
+on NumPy columns.
+
+| Warm CPU, six windows | `7966eb9` | Compiled real residual |
+|---|---:|---:|
+| Edge focus, stripe residuals | 184.2 ms | 145.1 ms |
+| Interior focus, stripe residuals | 277.8 ms | 194.3 ms |
+| Edge focus, complete fits | 1.571 s | 1.572 s |
+| Interior focus, complete fits | 2.036 s | 1.982 s |
+
+Residual times sum six per-window medians over 12 alternating pairs,
+including complex steps. The 95% bootstrap intervals for CPU savings
+were 13.9–27.2% and 24.4–33.1%, resampling pairs within windows.
+Separately time the six fits together over 20 alternating pairs on
+one logical CPU with one BLAS thread. Exclude mesh preparation, STEP,
+final grading and rendering. Both intervals for complete fits include
+zero (−4.6 to 5.5% and −2.0 to 7.5%, resampling adjacent pairs of
+opposite order together). Compilation raised the median time for the
+first interior-focus roof fit from 2.763 to 3.314 s over six fresh
+processes per version with empty Numba caches.
+
+All 6,444,294 real and complex residual values in the interior-focus
+run matched byte for byte. So did all 66 STEP data sections and both
+zebra sheets. The six reopened windows retained A+ at 65, 129 and
+257, with 0.145528 mm RMS over 221,184 independent rays and a worst
+triangle upper bound below 0.499925 mm. The 32-light peak stayed at
+51.291 µrad/mm² on the positive-X door. These windows have no shared
+joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

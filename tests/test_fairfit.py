@@ -2096,6 +2096,35 @@ def test_graph_lighting_supplies_contiguous_components_to_builtin_fields():
         np.testing.assert_array_equal(result, ff.graph_variation(z, highlights=custom))
 
 
+def test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights():
+    from unittest.mock import patch
+    from loadpath import stripefield
+
+    jet = np.random.default_rng(483).normal(size=(37, 9))
+    jet[0] = 0.
+    jet[1, :2] = [1., 0.]  # Parallel to the first strip in the top view.
+    jet[2, :2] = [-12., 8.]
+    for field in (stripefield.Field(.7, [0., 117., 41.]),
+                  stripefield.Field(1.2, [97.], [1., -2., 3.], [2., 1., 1.])):
+        with np.errstate(all="ignore"), patch.object(stripefield, "_residual_kernel", return_value=None) as kernel:
+            expected = ff.graph_variation(jet, highlights=field)
+            kernel.assert_called_once()
+        actual = ff.graph_variation(jet, highlights=field)
+        np.testing.assert_array_equal(actual, expected)
+        assert np.isfinite(actual).all()
+
+        # Complex-step differentiation and strict diagnostics stay in NumPy.
+        with patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
+            step = ff.graph_variation(jet + 1e-30j*np.eye(9)[0], highlights=field)
+            assert np.any(step[:, 4:].imag)
+            with np.errstate(under="raise"):
+                np.testing.assert_array_equal(ff.graph_variation(jet, highlights=field), expected)
+
+            frame = (np.zeros((len(jet), 3), order="F"),)*4
+            with np.testing.assert_raises(ValueError):
+                field.residual(np.zeros((len(jet), 5), order="F"), frame)
+
+
 def test_graph_loss_partials_match_nine_independent_complex_steps():
     from loadpath import highlight, stripefield
 
@@ -3129,6 +3158,7 @@ if __name__ == "__main__":
               test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
+              test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
               test_graph_loss_partials_match_nine_independent_complex_steps,
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,

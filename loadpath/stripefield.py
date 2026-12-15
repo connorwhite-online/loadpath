@@ -9,6 +9,8 @@ zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
 partly singular light directions and six reopened Carrera scans.
 """
+from functools import lru_cache
+
 import numpy as np
 
 from . import fairfit
@@ -22,42 +24,54 @@ def _unit(vector):
     return x / norm
 
 
+# Keep a gradient and symmetric Hessian as pairs and triples. The same
+# formulas work on columns in NumPy and on one sample in the compiled loop.
 def _shape_square(b):
-    u, v, w = b.T
+    u, v, w = b
     vv = v*v
-    return np.stack((u*u + vv, v*(u+w), vv + w*w)).T
+    return u*u + vv, v*(u+w), vv + w*w
 
 
-def _normal_projection(t, frame, ray, square=None):
+def _projection(t, b, square, a, p, q):
     """Value, gradient and Hessian of n dot ray in the surface frame.
 
     The Weingarten equation gives dn = -B. A second derivative has
     tangential component -grad B and normal component -B squared.
     """
+    u, v, w = b
+
+    def second(j):
+        return -t[j]*p - t[j+1]*q - square[j]*a
+
+    return a, (-u*p - v*q, -v*p - w*q), (second(0), second(1), second(2))
+
+
+def _normal_projection(t, frame, ray, square=None):
     n, e, f, b = frame
-    a, p, q = n @ ray, e @ ray, f @ ray
+    if t.ndim != 2 or t.shape[1] != 4:
+        raise ValueError("expected four components of the curvature gradient")
     if square is None:
-        square = _shape_square(b)
-    return (a[:, None], -b[:, :2] * p[:, None] - b[:, 1:] * q[:, None],
-            -t[:, :3] * p[:, None] - t[:, 1:] * q[:, None] - square * a[:, None])
+        square = _shape_square(b.T)
+    return _projection(t.T, b.T, square, n @ ray, e @ ray, f @ ray)
 
 
 def _sym(a, b):
     """Sum of the two outer products, upper triangle."""
-    return np.stack((2*a[:, 0]*b[:, 0], a[:, 0]*b[:, 1] + a[:, 1]*b[:, 0],
-                     2*a[:, 1]*b[:, 1])).T
+    return 2*a[0]*b[0], a[0]*b[1] + a[1]*b[0], 2*a[1]*b[1]
 
 
 def _view_terms(view):
     """Reflected component along the view, independent of strip angle."""
     a, da, dda = view
-    x = 2*a*a - 1
-    dx = 4*a*da
-    ddx = 4*a*dda + 2*_sym(da, da)
-    return x, dx, ddx
+    aa = _sym(da, da)
+
+    def second(j):
+        return 4*a*dda[j] + 2*aa[j]
+
+    return 2*a*a - 1, (4*a*da[0], 4*a*da[1]), (second(0), second(1), second(2))
 
 
-def _phase(view, across, terms=None):
+def _phase_components(view, across, terms):
     """Derivatives of atan2(y, x), with denominators factored out.
 
     x and y are components of 2 (n dot view) n - view in the plane
@@ -66,15 +80,61 @@ def _phase(view, across, terms=None):
     """
     a, da, dda = view
     b, db, ddb = across
-    x, dx, ddx = _view_terms(view) if terms is None else terms
+    x, dx, ddx = terms
     y = 2*a*b
-    dy = 2*(b*da + a*db)
-    ddy = 2*(b*dda + a*ddb + _sym(da, db))
     m = x*x + y*y
-    h = m*(x*ddy - y*ddx)
-    del ddy  # Drop the three columns before forming the gradient products.
-    g = x*dy - y*dx
-    return g, h - _sym(g, x*dx + y*dy), m
+
+    def first(j):
+        dy = 2*(b*da[j] + a*db[j])
+        return x*dy - y*dx[j], x*dx[j] + y*dy
+
+    g0, z0 = first(0)
+    g1, z1 = first(1)
+    g = g0, g1
+    correction = _sym(g, (z0, z1))
+    ab = _sym(da, db)
+
+    def second(j):
+        ddy = 2*(b*dda[j] + a*ddb[j] + ab[j])
+        # Keep m on the left even for long complex steps. NumPy can
+        # reverse the multiply when reusing a temporary in place.
+        term = x*ddy - y*ddx[j]
+        return m*term - correction[j]
+
+    return g, (second(0), second(1), second(2)), m
+
+
+def _phase(view, across, terms=None):
+    if terms is None:
+        terms = _view_terms(view)
+    g, h, m = _phase_components(view, across, terms)
+    return np.stack(g).T, np.stack(h).T, m[:, None]
+
+
+@lru_cache(maxsize=1)
+def _residual_kernel():
+    """Fuse the real graph residual without materialising phase derivatives."""
+    try:
+        from numba import config, njit
+        from numba.extending import register_jitable
+    except Exception:  # Keep NumPy usable without a working JIT.
+        return None
+    if config.DISABLE_JIT:
+        return None
+    for fn in (_shape_square, _projection, _sym, _view_terms, _phase_components):
+        register_jitable(fn)
+
+    @njit(cache=True)
+    def evaluate(t, b, eye, strip, weights, out):
+        for i in range(len(t)):
+            square = _shape_square(b[i])
+            view = _projection(t[i], b[i], square, eye[0][i], eye[1][i], eye[2][i])
+            across = _projection(t[i], b[i], square, strip[0][i], strip[1][i], strip[2][i])
+            _, h, _ = _phase_components(view, across, _view_terms(view))
+            for j in range(3):
+                out[i, j] = h[j]*weights[j]
+
+    return evaluate
 
 
 class Field:
@@ -105,7 +165,7 @@ class Field:
         # three frame vectors in their original order for dot products.
         t = np.asfortranarray(t)
         frame = (*frame[:3], np.asfortranarray(frame[3]))
-        square = _shape_square(frame[3])
+        square = _shape_square(frame[3].T)
         view = _normal_projection(t, frame, self.view, square)
         terms = _view_terms(view)
 
@@ -124,8 +184,40 @@ class Field:
         scale = np.sqrt(self.strength / (2 * len(self.across)))
         return np.array([scale, np.sqrt(2)*scale, scale])
 
+    def _packed_residual(self, t, frame, weights):
+        """Use the real graph layout only, with checked dimensions before JIT indexing."""
+        n, e, f, b = frame
+        if not all(type(a) is np.ndarray and a.dtype == np.float64 and a.flags.aligned
+                   for a in (t, b, n, e, f, self.view, self.across, weights)):
+            return None
+        if not (t.flags.f_contiguous and b.flags.f_contiguous
+                and t.shape[1:] == (4,) and b.shape == n.shape == e.shape == f.shape == (len(t), 3)
+                and self.view.shape == weights.shape == (3,) and self.across.shape[1:] == (3,)):
+            return None
+        errors = np.geterr()
+        if errors["under"] != "ignore" or not set(errors.values()) <= {"ignore", "warn"}:
+            return None
+        evaluate = _residual_kernel()
+        if evaluate is None:
+            return None
+        # Retain NumPy's dot-product order. Batching rays together
+        # changes rounding and can redirect a constrained solve.
+        eye = n @ self.view, e @ self.view, f @ self.view
+        out = np.empty((len(t), 3*len(self.across)), order="F")
+        for i, axis in enumerate(self.across):
+            strip = n @ axis, e @ axis, f @ axis
+            columns = out[:, 3*i:3*i+3]
+            evaluate(t, b, eye, strip, weights, columns)
+            if not np.isfinite(columns).all():
+                return None  # Replay with NumPy diagnostics.
+        return out
+
     def residual(self, t, frame):
         weights = self._weights()
+        if type(self) is Field and len(t) > 1:
+            result = self._packed_residual(t, frame, weights)
+            if result is not None:
+                return result
         return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
 
     def _fixed_frame_partials(self, frame, B, dB, dt, out):
@@ -141,8 +233,8 @@ class Field:
 
         def sphere(ray):
             # Hessian of a linear function on the sphere is -value * I.
-            value = (n @ ray)[:, None]
-            return value, np.column_stack((e @ ray, f @ ray)), -value * [1., 0., 1.]
+            value = n @ ray
+            return value, (e @ ray, f @ ray), (-value, -value*0., -value)
 
         view = sphere(self.view)
         terms = _view_terms(view)
