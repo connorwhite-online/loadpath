@@ -724,7 +724,10 @@ def _graph_partials(jet, highlights, out):
     G, area, a, b, c = _graph_metric(x, y)
     # Change of basis for the four symmetric components of grad B.
     # At fixed slopes this is also its derivative w.r.t. the third jet.
-    T = np.zeros((4, 4, len(x)))
+    # The four transformed third derivatives are the last four columns
+    # of dt. Fill the first three from the same transform below.
+    dt = np.zeros((4, 7, len(x)))
+    T = dt[:, 3:]
     T[0, 0] = a**3
     T[1, 0], T[1, 1] = a*a*b, a*a*c
     T[2, 0], T[2, 1], T[2, 2] = a*b*b, 2*a*b*c, a*c*c
@@ -739,10 +742,10 @@ def _graph_partials(jet, highlights, out):
     d[1, 0], d[1, 1], d[1, 2] = -2*p*xy-v, -2*(u+q*xy)-p*xx, -q*xx
     d[2, 0], d[2, 1], d[2, 2] = -p*yy, -2*(v+p*xy)-q*yy, -2*q*xy-u
     d[3, 1], d[3, 2] = -3*p*yy, -3*(v+q*yy)
-    dt = np.concatenate((np.einsum("ijn,jkn->ikn", T, d), T), axis=1)
-    del T, d  # Only the combined tensor is needed while differentiating the lights.
+    np.einsum("ijn,jkn->ikn", T, d, out=dt[:, :3])
+    del d
     rows = out.transpose(1, 2, 0)
-    rows[:4] = dt * np.sqrt([1., 3., 3., 1.])[:, None, None]
+    np.multiply(dt, np.sqrt([1., 3., 3., 1.])[:, None, None], out=rows[:4])
     if highlights is not None:
         # B is linear in the three second derivatives.
         dB = np.zeros((3, 3, len(x)))

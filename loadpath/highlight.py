@@ -35,6 +35,8 @@ basis within a fit. Checked against fresh evaluations through a rejected
 step and a retry with different edge weights.
 Fixed-slope derivatives are checked against nine complex steps on flat,
 steep and obliquely lit graphs, including singular strip directions.
+Contiguous derivative columns are checked against sample-major jets
+on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
 """
@@ -133,13 +135,20 @@ def _matrix(poles, lengths, axes, transforms=None):
     return rows.reshape(mu*mv, len(fairfit._DERIVS), nu*nv)
 
 
+def _stack_jet(jets):
+    # Graph losses read one derivative at a time. Stack whole grids so
+    # each column stays contiguous without transposing the sample grid.
+    return np.stack(jets).reshape(len(jets), -1).T
+
+
 class _TensorBasis:
     """Keep the two spline axes separate on tensor quadrature grids."""
 
-    def __init__(self, poles, lengths, nodes, transforms):
+    def __init__(self, poles, lengths, nodes, transforms, *, columns=True):
         self.u, self.v = _axes(poles, lengths, nodes, transforms)
         self.grid = tuple(map(len, nodes))
         self.poles = poles
+        self.columns = columns
         self._products = {}
         self._product_bytes = 0
 
@@ -147,6 +156,8 @@ class _TensorBasis:
         net = c.reshape(self.poles)
         left = [B @ net for B in self.u]
         jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
+        if self.columns:
+            return _stack_jet(jets)
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
     def normal_equations(self, partials, delta, r):
@@ -392,7 +403,7 @@ def _refined_peak_falls(nodes, lengths, field, heights, square, candidate, trial
             local = net - net[0, 0]
             left = [B @ local for B in u]
             jets = [left[a] @ right[b] for a, b in fairfit._DERIVS]
-            jet = np.stack(jets, axis=-1).reshape(-1, len(jets))
+            jet = _stack_jet(jets)
             peaks[k] = np.maximum(peaks[k], _variation(jet, field)[1].max())
     return peaks[1] < peaks[0]
 
@@ -614,7 +625,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     # basis, use the same separable equations as high-order refinement.
     entries = len(quadrature) * len(fairfit._DERIVS) * poles[0] * poles[1]
     if entries * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
-        basis = _TensorBasis(poles, lengths, nodes, inv)
+        # The screen-space losses reduce within each sample. Preserve
+        # their row layout since a different reduction can round differently.
+        basis = _TensorBasis(poles, lengths, nodes, inv, columns=energy in ("fairfit", "angular"))
     else:
         basis = _matrix(poles, lengths, nodes, inv)
     c = origin.copy()

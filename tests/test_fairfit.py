@@ -2277,7 +2277,17 @@ def test_highlight_tensor_refinement_matches_dense_normal_equations():
         tensor = highlight._TensorBasis(poles, lengths, nodes, transforms)
         dense = highlight._matrix(poles, lengths, nodes, transforms)
         jet = dense @ c
-        np.testing.assert_allclose(tensor @ c, jet, rtol=1e-12, atol=1e-15)
+        columns = tensor @ c
+        assert columns.flags.f_contiguous
+        np.testing.assert_allclose(columns, jet, rtol=1e-12, atol=1e-15)
+        # Stacking whole derivative grids must preserve the sample order
+        # and all nine loss derivatives, including the two slope steps.
+        graph = highlight._GraphLoss(field, weights, 4 if order == 6 else 6)
+        rows = highlight._TensorBasis(poles, lengths, nodes, transforms, columns=False) @ c
+        assert rows.flags.c_contiguous
+        np.testing.assert_array_equal(columns, rows)
+        np.testing.assert_array_equal(graph(columns), graph(rows))
+        np.testing.assert_array_equal(highlight._partials(graph, columns), highlight._partials(graph, rows))
         np.testing.assert_allclose(tensor @ delta, dense @ delta, rtol=1e-12, atol=1e-15)
 
         def residual(values):

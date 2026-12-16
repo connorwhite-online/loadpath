@@ -244,7 +244,9 @@ class Field:
             g, K, m = _phase(view, sphere(axis), terms)
             rows = out[3*i:3*i+3]
             gx, gy = (-m*g).T
-            rows[:] = gx*dt[:3] + gy*dt[1:]
+            # Accumulate directly into this light's three Hessian rows.
+            np.multiply(gx, dt[:3], out=rows)
+            rows += gy*dt[1:]
             # Add dB K B and its transpose in packed symmetric order.
             # Only xx, xy and yy affect B.
             a, b, c = K.T

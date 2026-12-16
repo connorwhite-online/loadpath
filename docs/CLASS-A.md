@@ -2766,6 +2766,44 @@ adjacent pairs together. The 10 × 12 rear glass with one attempt
 went from 211 to 215 ms. Timings used one logical CPU and one BLAS
 thread, excluding mesh preparation, STEP, final grading and rendering.
 
+### Grouping reflection derivatives by component
+
+Compare the three-step `edgeEnergy` run above with `94b0f9a`.
+For the curvature and angular stripe losses, keep all samples of each
+height derivative together. The sample order within each grid stays
+the same. Write the fixed-slope curvature transform into the last
+four columns of its derivative tensor, fill the first three from that
+transform, then accumulate the light terms directly into their output
+rows. The two slope derivatives still use complex steps.
+
+Keep the original row layout for screen-space losses. Changing that
+layout also changed the last digits of the windshield and both doors
+in the `highlight` fit. With the row layout restored, all 72 STEP
+data sections and both zebra sheets matched on this host.
+
+Across the standard run, all 13,980,960 loss derivatives, 76 normal
+equation systems and 83 triangle checks matched. Each reopened window
+kept A+ at 65, 129 and 257 stations. The worst triangle upper bound
+stayed at 0.499921 mm and RMS on 221,184 independent rays stayed at
+0.145526 mm. These six open windows have no shared joins.
+
+| Warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Seven fixed-slope derivatives | 187.2 ms | 161.3 ms | 10.0% to 19.4% |
+| All nine loss derivatives | 527.3 ms | 502.9 ms | −0.4% to 8.5% |
+| Six complete fits | 2.218 s | 2.107 s | 1.9% to 11.8% |
+
+Derivative times sum per-window medians over 20 alternating pairs.
+Resample pairs within windows for the 95% intervals. Time all six
+fits separately over 20 alternating pairs, resampling adjacent pairs
+of opposite order together. Use one logical CPU and one BLAS thread.
+Exclude input preparation, STEP, grading and rendering.
+
+On the 4,225-point rim grid for each reopened panel, peak scratch
+space traced by Python for the fixed-slope calculation fell from
+4.10 to 3.43 MiB. For complete fits the largest per-window median
+fell from 13.345 to 13.316 MiB over four warm pairs.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
