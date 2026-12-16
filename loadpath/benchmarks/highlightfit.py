@@ -61,6 +61,18 @@ the worst signed increase from the corresponding span fit at matching
 light angles, in rad/m and 1/m. Each loop's peakChange compares two
 maxima at the same angle, possibly on different edges. This optional
 search holds one loop's derivatives and angular controls in memory.
+Use --interior-change-atol to bound the largest signed increase in
+the interior peaks at matching light angles, in rad/m and 1/m. This
+works independently of the trim and absolute peak searches. At each
+angle take each surface's maximum over all three probes per triangle
+before subtracting. A positive lower bound in interiorPeakChange shows
+a regression even if the separate all-angle maxima fell. Both winning
+sites are reported. A negative upper bound certifies a decrease at
+every light on these sites. The summary takes the worst per-face change.
+interiorChangeReference names the comparison fit. Variation uses jerk.
+Highlight, balanced, guarded and peak use variation. Refined uses peak,
+zebra uses refined, span uses zebra and all trim branches use span.
+Use the same loss throughout each comparison after the shared jerk fit.
 Use --trim-spacing and --zebra-rtol for independent STEP inspection.
 With --zebra-rtol, also search all light angles for the largest local
 direction and log-spacing rates at the same three probes per triangle.
@@ -76,7 +88,9 @@ acrossStrips and viewNormal are unit vectors in model coordinates. Triangle and 
 indices are zero-based. The summary locates the largest attained rate,
 with the upper bound and four-light maximum taken across all faces.
 Trim witnesses are checked against a panel with a hole and denser
-edge sweeps on the six Carrera faces.
+edge sweeps on the six Carrera faces. Interior changes are checked on
+moving peaks across a cutout panel and against the mirror law at the
+winning lights on both losses of the six reopened Carrera faces.
 """
 import argparse
 import json
@@ -115,13 +129,14 @@ def _stripes(evaluate, uv, axes, span, rtol, locate):
 
 
 def _combine_peaks(groups, faces=None):
-    """The witness, angular upper bound and four-light maximum can differ."""
+    """Use the attained witness and largest upper bound, even for signed changes."""
     result = {}
     for _, units in _ZEBRA_RATES:
         peaks = [group[units] for group in groups]
         i = max(range(len(peaks)), key=lambda j: peaks[j]["lower"])
-        result[units] = dict(peaks[i], upper=max(p["upper"] for p in peaks),
-                             fourLightMax=max(p["fourLightMax"] for p in peaks))
+        result[units] = dict(peaks[i], upper=max(p["upper"] for p in peaks))
+        if "fourLightMax" in peaks[i]:
+            result[units]["fourLightMax"] = max(p["fourLightMax"] for p in peaks)
         if faces is not None:
             result[units]["face"] = faces[i]
     return result
@@ -235,7 +250,8 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
 
 
 def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol=None, trim_spacing=None,
-             *, match_lights=False, sweep_lights=False, reference=None, change_atol=None):
+             *, match_lights=False, sweep_lights=False, reference=None, change_atol=None,
+             interior=None, method=None):
     face, loops = S._trim_panel_with_loops(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
@@ -249,8 +265,7 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     P = panel.vertices
     axes = np.linalg.svd(P - P.mean(0), full_matrices=False)[2][:2]
     span = np.ptp(P @ axes.T, axis=0)
-    rates, peaks, _ = _stripes(evaluate, test, axes, span, zebra_rtol,
-                            lambda i: dict(triangle=i//3, probe=i%3))
+    rates, peaks, jets = _stripes(evaluate, test, axes, span, zebra_rtol, _interior_site)
     squared = (rates**2).sum(axis=-1).mean(axis=1).reshape(len(uv), 3, 2).mean(axis=1)
     direction, spacing = np.sqrt(np.average(squared, axis=0, weights=panel.area_faces))
     centres = evaluate.derivs(uv.mean(1), order=0)[0, 0]
@@ -260,6 +275,8 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
                   centreRmsMm=float(np.sqrt(np.average(error**2, weights=panel.area_faces))),
                   centreMaxMm=float(error.max()), directionRadPerM=float(1000*direction),
                   logSpacingPerM=float(1000*spacing))
+    if interior is not None:
+        result.update(interior.compare(method, evaluate, jets, test, axes, span))
     if rim is not None:
         edges, lengths = rim
         mids = evaluate.derivs(surface.sample_uv[edges].mean(1), order=0)[0, 0]
@@ -297,6 +314,56 @@ _TRIM_LIGHTS = {
     "thirds": (True, "thirds"),
     "continuous": (True, "continuous"),
 }
+
+
+def _interior_site(i):
+    triangle, probe = divmod(int(i), 3)
+    return dict(triangle=triangle, probe=probe)
+
+
+def _interior_reference(method):
+    # All trim variants start from the same span, even when exported
+    # after one another. Both losses start at the same scattered fit.
+    name, sep, loss = method.partition("-")
+    if name == "jerk":
+        return None
+    if name == "variation":
+        return "jerk"
+    if name in _TRIM_LIGHTS and name != "span":
+        base = "span"
+    else:
+        base = {"refined": "peak", "zebra": "refined", "span": "zebra"}.get(name, "variation")
+    return base + sep + loss
+
+
+class _InteriorChanges:
+    """Reuse one panel's STEP derivatives through each reference's last use."""
+
+    def __init__(self, methods, atol):
+        self.atol = atol
+        self.last = {_interior_reference(m): m for m in methods}
+        self.saved = {}
+        self.test = None
+
+    def compare(self, method, evaluate, jets, test, axes, span):
+        if self.test is None:
+            self.test = test
+        elif not np.array_equal(test, self.test):
+            raise ValueError("interior changes require the same projected triangle probes")
+        if method in self.last:
+            self.saved[method] = evaluate, jets
+        base = _interior_reference(method)
+        if base is None:
+            return {}
+        reference, before = self.saved[base]
+        if method == self.last[base]:
+            del self.saved[base]
+
+        def stations(indices):
+            return test[indices], lambda k: _interior_site(indices[k])
+
+        changes = _peak_change((before, jets), reference, evaluate, axes, span, self.atol, stations)
+        return dict(interiorChangeReference=base, interiorPeakChange=changes)
 
 
 def _trim_mode(name, rounds):
@@ -349,7 +416,7 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
-              protect_trims=False, protect_stripes=False):
+              protect_trims=False, protect_stripes=False, interior_change_atol=None):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
@@ -359,6 +426,10 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
     if trim_spacing is not None:
         if zebra_rtol is None or not np.isfinite(trim_spacing) or trim_spacing <= 0:
             raise ValueError("trim spacing needs a positive finite distance in mm and zebra_rtol")
+    if interior_change_atol is not None:
+        if (isinstance(interior_change_atol, (bool, np.bool_)) or not np.isfinite(interior_change_atol)
+                or interior_change_atol <= 0):
+            raise ValueError("interior change needs a positive finite tolerance")
     if trim_change_atol is not None:
         if not trim_rounds or trim_spacing is None or not np.isfinite(trim_change_atol) or trim_change_atol <= 0:
             raise ValueError("trim change needs trim rounds, trim spacing and a positive finite tolerance")
@@ -420,17 +491,23 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             boundary = np.bincount(panel.edges_unique_inverse) == 1
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
+        interior = _InteriorChanges(methods, interior_change_atol) if interior_change_atol is not None else None
         for method, fit in _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds,
                                         protect_trims=protect_trims, protect_stripes=protect_stripes):
             reference = None
             if trim_change_atol is not None and "trimPeakTrailMm" in fit.fit:
-                base = "span-cubic" if method.endswith("-cubic") else "span"
-                shape = step.read_step(str(out / f"{i+1:02}-{base}.step"))
-                face, = classa._topology(shape)[0]
-                reference = classa._face_eval(face)
+                base = _interior_reference(method)
+                if interior is not None:
+                    # The interior sweep already holds this span's STEP readback.
+                    reference, _ = interior.saved[base]
+                else:
+                    shape = step.read_step(str(out / f"{i+1:02}-{base}.step"))
+                    face, = classa._topology(shape)[0]
+                    reference = classa._face_eval(face)
             row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim,
                                    triangle_precision, zebra_rtol, trim_spacing, match_lights=match_lights,
-                                   sweep_lights=sweep_lights, reference=reference, change_atol=trim_change_atol)
+                                   sweep_lights=sweep_lights, reference=reference, change_atol=trim_change_atol,
+                                   interior=interior, method=method)
             if reference is not None:
                 row[method]["trimChangeReference"] = base
             if "trimLimitsMm" in fit.fit:
@@ -462,8 +539,11 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         if triangle_precision is not None:
             summary[method]["trimPeak"] = _worst_trim(rows, method)
             summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
+        faces = [row["face"] for row in rows]
+        if "interiorPeakChange" in values[0]:
+            summary[method]["interiorChangeReference"] = values[0]["interiorChangeReference"]
+            summary[method]["interiorPeakChange"] = _combine_peaks([v["interiorPeakChange"] for v in values], faces)
         if zebra_rtol is not None:
-            faces = [row["face"] for row in rows]
             summary[method]["zebraPeaks"] = _combine_peaks([v["zebraPeaks"] for v in values], faces)
             if trim_spacing is not None:
                 summary[method]["trimZebraPeaks"] = _combine_peaks([v["trimZebraPeaks"] for v in values], faces)
@@ -482,6 +562,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["trimSpacingMm"] = float(trim_spacing)
     if trim_rounds:
         report["trimRounds"] = int(trim_rounds)
+    if interior_change_atol is not None:
+        report["interiorChangeAtolPerM"] = float(interior_change_atol)
     if trim_change_atol is not None:
         report["trimChangeAtolPerM"] = float(trim_change_atol)
     if match_lights:
@@ -518,6 +600,8 @@ if __name__ == "__main__":
                         help="try one more guarded correction on bisected spans after --zebra-refine")
     parser.add_argument("--trim-rounds", type=int, default=0,
                         help="extra steps guarding each trim loop after --span-refine")
+    parser.add_argument("--interior-change-atol", type=float,
+                        help="bound matching-light interior peak increases in rad/m and 1/m between fits")
     parser.add_argument("--trim-change-atol", type=float,
                         help="bound matched-angle peak increases over span in rad/m and 1/m on each trim")
     parser.add_argument("--match-lights", action="store_true",
@@ -538,5 +622,5 @@ if __name__ == "__main__":
                        span_refine=args.span_refine, trim_spacing=args.trim_spacing, trim_rounds=args.trim_rounds,
                        match_lights=args.match_lights, sweep_lights=args.sweep_lights,
                        trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
-                       protect_stripes=args.protect_stripes)
+                       protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol)
     print(json.dumps(report["summary"], indent=2))

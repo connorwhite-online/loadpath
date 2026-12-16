@@ -938,6 +938,83 @@ def test_zebra_peak_report_locates_the_step_probe():
     assert "trimLoopPeaks" not in report
 
 
+def test_interior_peak_changes_replay_both_step_sites_at_one_light():
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _InteriorChanges, _measure
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-((x+.8)/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [54, 55], axis=0)
+    panel = trimesh.Trimesh(points, faces, process=False)
+    base = S.fit_scattered_panel(points, .03, (7, 7))
+    fine = S.fit_scattered_panel(points, .001, (9, 9))
+    atol = .1
+    sweep = _InteriorChanges(("jerk", "variation", "highlight"), atol)
+    with TemporaryDirectory() as folder:
+        def measure(method, surface):
+            return _measure(panel, surface, Path(folder)/f"{method}.step", interior=sweep, method=method)
+
+        assert "interiorPeakChange" not in measure("jerk", base)
+        # An unchanged net still has a comparison. No trim or absolute
+        # peak settings should be required to inspect interior changes.
+        same = measure("variation", base)
+        assert same["interiorChangeReference"] == "jerk"
+        for peak in same["interiorPeakChange"].values():
+            assert peak["lower"] == peak["upper"] == 0
+        result = measure("highlight", fine)
+    json.dumps(result, allow_nan=False)
+    assert result["interiorChangeReference"] == "variation"
+    assert "trimLoops" not in result and "zebraPeaks" not in result
+    assert not sweep.saved
+
+    tri = base.sample_uv[faces]
+    probes = ((tri.mean(1, keepdims=True) + tri)/2).reshape(-1, 2)
+    for k, key in enumerate(("directionRadPerM", "logSpacingPerM")):
+        change = result["interiorPeakChange"][key]
+        assert 0 <= change["upper"] - change["lower"] <= atol
+        assert change["reference"]["triangle"] != change["candidate"]["triangle"]
+        np.testing.assert_allclose(change["candidate"]["rate"] - change["reference"]["rate"], change["lower"])
+        angle = np.deg2rad(change["angleDeg"])
+        for name, fit in (("reference", base), ("candidate", fine)):
+            site = change[name]
+            uv = probes[3*site["triangle"] + site["probe"]]
+            np.testing.assert_allclose(site["uv"], uv)
+            np.testing.assert_allclose(site["pointMm"], fit(*uv, grid=False)[0], atol=1e-10)
+            for sites in (uv[None], probes):
+                peak = _zebra_scores(points, faces, fit, sites, by_light=True, lights=[angle])
+                np.testing.assert_allclose(site["rate"], 1000*peak[0, k], rtol=1e-9)
+
+
+def test_interior_peak_change_references_and_signed_face_bounds():
+    from loadpath.benchmarks.highlightfit import _combine_peaks, _interior_reference, benchmark
+
+    for atol in (0., -1., np.inf, np.nan, True):
+        with np.testing.assert_raises_regex(ValueError, "interior change"):
+            benchmark(None, None, interior_change_atol=atol)
+    for suffix in ("", "-cubic"):
+        assert _interior_reference("variation" + suffix) == "jerk"
+        for name in ("highlight", "balanced", "guarded", "peak"):
+            assert _interior_reference(name + suffix) == "variation" + suffix
+        for name, parent in (("refined", "peak"), ("zebra", "refined"), ("span", "zebra")):
+            assert _interior_reference(name + suffix) == parent + suffix
+        for name in ("trim", "matched", "swept", "thirds", "continuous"):
+            assert _interior_reference(name + suffix) == "span" + suffix
+
+    # Preserve negative changes and keep the largest attained change's
+    # location even when a different face supplies the upper bound.
+    a = dict(lower=-.3, upper=-.1, angleDeg=12.)
+    b = dict(lower=-.2, upper=-.15, angleDeg=25.)
+    groups = [dict(directionRadPerM=a, logSpacingPerM=b), dict(directionRadPerM=b, logSpacingPerM=a)]
+    result = _combine_peaks(groups, faces=[1, 2])
+    assert result["directionRadPerM"] == dict(b, upper=-.1, face=2)
+    assert result["logSpacingPerM"] == dict(b, upper=-.1, face=1)
+
+
 def test_step_trim_error_bounds_are_independent_per_loop():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -3842,6 +3919,8 @@ if __name__ == "__main__":
               test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order,
               test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,
+              test_interior_peak_changes_replay_both_step_sites_at_one_light,
+              test_interior_peak_change_references_and_signed_face_bounds,
               test_step_trim_error_bounds_are_independent_per_loop,
               test_step_trim_rejects_unrepresentable_world_space_witness,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
