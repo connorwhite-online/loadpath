@@ -658,6 +658,59 @@ def test_triangle_boxes_cover_every_span_even_with_a_large_gather():
     np.testing.assert_array_equal(_box_maxima(bounds, *broad), np.tile(expected[0], (n, 1)))
 
 
+def test_triangle_curvature_matches_direct_cell_norms_for_edges_and_faces():
+    from scipy.interpolate import BSpline
+    from loadpath import panelerror as pe
+
+    # Nonuniform, unequal axes. Include knot hits and an interior span
+    # that can dominate the bounds even when it holds no sample vertex.
+    U = BSpline(np.r_[[0.]*4, .25, .75, [1.]*4], np.eye(6), 3)
+    V = BSpline(np.r_[[0.]*6, .4, [1.]*6], np.eye(7), 5)
+    uv = np.array([[0., 0.], [.25, .4], [.75, 0.], [1., 1.], [.03, .05]])
+    faces = np.array([[0, 1, 4], [2, 3, 1], [3, 0, 2]], dtype=np.int32)
+    rng = np.random.default_rng(264)
+    for finer in (False, True):
+        u, A = pe._spans(U, finer)
+        v, B = pe._spans(V, finer)
+        du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
+        for dim in (1, 3):
+            net = rng.normal(size=(6, 7, dim))
+            controls = A @ net.transpose(2, 0, 1) @ B.T
+            cells = controls.reshape(dim, len(u)-1, 4, len(v)-1, 6).transpose(0, 1, 3, 2, 4)
+
+            def peak(d):
+                return np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+
+            uu = 6*peak(np.diff(cells, 2, axis=-2))/du**2
+            vv = 20*peak(np.diff(cells, 2, axis=-1))/dv**2
+            uv_term = 15*peak(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
+            hull = np.stack((uu+uv_term, vv+uv_term), axis=-1)
+            for ids in (faces, faces[::-1, :2]):
+                expected = []
+                for row in ids:
+                    i = u[1:-1].searchsorted(uv[row, 0])
+                    j = v[1:-1].searchsorted(uv[row, 1])
+                    block = hull[i.min():i.max()+1, j.min():j.max()+1]
+                    expected.append(block.max(axis=(0, 1)))
+                np.testing.assert_array_equal(pe._curvature(U, V, net, uv, ids, finer), expected)
+
+
+def test_triangle_span_lookup_reuses_indices_only_and_propagates_nan():
+    from unittest.mock import patch
+    from loadpath.panelerror import _box_reducer
+
+    boxes = np.array([[0, 1], [0, 2], [1, 0], [2, 0]])
+    lookup = _box_reducer(3, *boxes)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        broad = _box_reducer(3, *boxes)
+    bounds = np.arange(12.).reshape(2, 3, 2)
+    for reduce in (lookup, broad):
+        np.testing.assert_array_equal(reduce(bounds), [[10, 11], [10, 11]])
+    bounds[0, 1] = [30., np.nan]
+    for reduce in (lookup, broad):
+        np.testing.assert_array_equal(reduce(bounds), [[30, np.nan], [10, 11]])
+
+
 def test_triangle_height_cache_preserves_bounds_and_witnesses_across_steps():
     from unittest.mock import patch
     from loadpath.panelerror import _HeightPeak

@@ -6,7 +6,9 @@ as the spline. Bound their norms using control hulls on each span. This
 works across knots provided first derivatives are continuous. Checked on
 interior peaks, the Carrera's folded paint panels, six bounded height scans
 and rational C3 repairs. Edge bounds also checked on the Carrera's six
-reopened panels and both handle openings.
+reopened panels and both handle openings. The grouped span lookups
+and polynomial hulls are checked against the original bounds and peak
+locations on those panels, including the finer quintic nets.
 """
 import numpy as np
 from numba import njit
@@ -97,18 +99,22 @@ def _rational_second(cells, p, q):
 
 def _triangle_boxes(u, v, uv, triangles):
     """Span ranges depend on the projection, independent of pole heights."""
-    i = u[1:-1].searchsorted(uv[:, 0])[triangles]
-    j = v[1:-1].searchsorted(uv[:, 1])[triangles]
-    x, y = i.min(axis=1), j.min(axis=1)
-    return x, y, i.max(axis=1)-x, j.max(axis=1)-y
+    # Store each corner in a contiguous row so min and max operate on
+    # all the triangles or edges together.
+    vertices = np.ascontiguousarray(triangles.T)
+    i = u[1:-1].searchsorted(uv[:, 0])[vertices]
+    j = v[1:-1].searchsorted(uv[:, 1])[vertices]
+    x, y = i.min(axis=0), j.min(axis=0)
+    return x, y, i.max(axis=0)-x, j.max(axis=0)-y
 
 
 def _fixed_boxes(U, V, uv, triangles):
-    """Cache coarse span ranges for a fixed polynomial projection."""
+    """Prepare the coarse span lookup for a fixed polynomial projection."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     if 4*len(triangles)*np.dtype(np.intp).itemsize <= _BASIS_CACHE_MAX_ENTRY:
-        return _triangle_boxes(_spans(U)[0], _spans(V)[0], uv, triangles)
+        u, v = _spans(U)[0], _spans(V)[0]
+        return _box_reducer(len(v)-1, *_triangle_boxes(u, v, uv, triangles))
     return None
 
 
@@ -121,8 +127,13 @@ def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
     controls = Bu @ net.transpose(2, 0, 1) @ Bv.T
     cells = controls.reshape(len(controls), len(u)-1, p+1, len(v)-1, q+1).transpose(0, 1, 3, 2, 4)
 
-    def maximum(c):
-        return np.linalg.norm(c, axis=0).max(axis=(-2, -1))
+    def maximum(d):
+        # Each difference array is disposable. Keep the Euclidean norm's
+        # sum of squares, but take only one square root per cell.
+        np.square(d, out=d)
+        for axis in range(1, len(d)):
+            d[0] += d[axis]
+        return np.sqrt(d[0].max(axis=(-2, -1)))
 
     du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
     # 2 |a b| <= a² + b². For a quotient, apply this in the local
@@ -131,37 +142,57 @@ def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
         uu, vv, uv = _rational_second(cells, p, q)
         bounds = np.stack(((uu+uv)/du**2, (vv+uv)/dv**2), axis=-1)
     else:
+        # Make each rectangle contiguous before differencing and reducing
+        # its hull. The mixed derivative uses the same first v differences.
+        cells = np.ascontiguousarray(cells)
+        del controls
         uu = p*(p-1)*maximum(np.diff(cells, 2, axis=-2))/du**2
-        vv = q*(q-1)*maximum(np.diff(cells, 2, axis=-1))/dv**2
-        uv = p*q*maximum(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
+        first_v = np.diff(cells, axis=-1)
+        del cells
+        vv = q*(q-1)*maximum(np.diff(first_v, axis=-1))/dv**2
+        uv = p*q*maximum(np.diff(first_v, axis=-2))/(du*dv)
         bounds = np.stack((uu+uv, vv+uv), axis=-1)
-    if boxes is None:
-        boxes = _triangle_boxes(u, v, samples, triangles)
-    return _box_maxima(bounds, *boxes)
+    if boxes is not None:
+        return boxes(bounds)
+    return _box_maxima(bounds, *_triangle_boxes(u, v, samples, triangles))
 
 
 def _box_maxima(bounds, x, y, nx, ny):
     """Maxima over inclusive span ranges, one pair per triangle."""
+    return _box_reducer(bounds.shape[1], x, y, nx, ny)(bounds)
+
+
+def _box_reducer(width, x, y, nx, ny):
+    """Prepare only the fixed span indices, never the net-dependent bounds."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     # Gather each touched cell once per triangle, in contiguous groups.
-    # Cap the gather for large meshes and triangles spanning many knots.
+    # Two doubles per gathered cell also cover the two retained index
+    # arrays, since there are no more starts than gathered cells.
     sizes = (nx + 1)*(ny + 1)
-    if sizes.sum() * bounds[0, 0].nbytes <= _BASIS_CACHE_MAX_ENTRY:
+    if sizes.sum() * 2 * np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
         starts = np.cumsum(sizes) - sizes
         owner = np.repeat(np.arange(len(x)), sizes)
         local = np.arange(len(owner)) - starts[owner]
         a, b = np.divmod(local, ny[owner] + 1)
-        cells = bounds[x[owner] + a, y[owner] + b]
-        return np.maximum.reduceat(cells, starts, axis=0)
+        flat = (x[owner] + a)*width + y[owner] + b
 
-    result = bounds[x, y]
-    for a in range(nx.max()+1):
-        for b in range(ny.max()+1):
-            if a or b:
-                k = (nx >= a) & (ny >= b)
-                result[k] = np.maximum(result[k], bounds[x[k]+a, y[k]+b])
-    return result
+        def gather(bounds):
+            cells = np.take(bounds.reshape(-1, 2), flat, axis=0)
+            return np.maximum.reduceat(cells, starts, axis=0)
+
+        return gather
+
+    def traverse(bounds):
+        result = bounds[x, y]
+        for a in range(nx.max()+1):
+            for b in range(ny.max()+1):
+                if a or b:
+                    k = (nx >= a) & (ny >= b)
+                    result[k] = np.maximum(result[k], bounds[x[k]+a, y[k]+b])
+        return result
+
+    return traverse
 
 
 def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work=None):
@@ -378,7 +409,7 @@ class _HeightPeak:
         self.uv, self.z = uv, z
         self.gap = precision
         # Repeated trials share only the original vertex weights and coarse
-        # span ranges. Recompute the hulls and adaptive samples for every net.
+        # span lookup. Recompute the hulls and adaptive samples for every net.
         self.basis = None
         if len(uv)*sum(shape)*np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
             self.basis = self.U(uv[:, 0]), self.V(uv[:, 1])
