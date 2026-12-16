@@ -719,6 +719,7 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
 
 ## Not there yet
 
+- Alias-editable Class A (a few hundred untrimmed patches on the character lines, G2, accuracy gate) is tracked in [issue #64](https://github.com/connorwhite-online/loadpath/issues/64).
 - REAL MESHES (2026-12-12, /mnt/project-files/resurface/real/, seven free artist meshes wrapped to one skin): the
   one genus-0 mesh, a water bottle, gives a valid 30-face solid but 2.4 mm RMS (8.9 max) off its mesh in 99 s: the
   box cage search stops at 52 quads when the next loop's fit folds on the waist and cap steps, with the form
