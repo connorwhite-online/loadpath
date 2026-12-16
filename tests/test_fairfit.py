@@ -3239,6 +3239,47 @@ def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
     assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_focus_balances_opposing_edge_trials_and_rechecks_the_bound():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 3*np.exp(-((x-30)/18)**2-y/27))
+    opts.update(refine_loss="focus", focus_edge_energy=True)
+    # The first step costs area. Its retry improves both measures,
+    # then the next step costs peak. Only a blend passes both checks.
+    prior = highlight.fit(**opts, refine=6, focus_steps=2)
+    result = highlight.fit(**opts, refine=7, focus_steps=3)
+    assert prior.fit["focusAccepted"] == 1
+    assert (result.fit["focusAttempts"], result.fit["focusAccepted"]) == (3, 2)
+    old_energy, old_peak = _focus_measures(prior)
+    energy, peak = _focus_measures(result)
+    assert energy < old_energy and peak < old_peak
+    assert result.fit["rmsDeviation"] <= prior.fit["rmsDeviation"]
+    assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(result.derivative([0., 1.], [0., 1.], a, b),
+                                      prior.derivative([0., 1.], [0., 1.], a, b))
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+
+    # Exhaust subdivision on the interpolated net alone. The certificate
+    # of the rejected endpoint must not replace the prior one.
+    original = panelerror._triangle_peak
+    heights = result.poles[:, :, 1]
+
+    def fail_blend(ev, *args):
+        if np.array_equal(ev.A[:, :, 1], heights - heights[0, 0]):
+            raise ValueError("subdivision limit")
+        return original(ev, *args)
+
+    with patch.object(panelerror, "_triangle_peak", fail_blend):
+        kept = highlight.fit(**opts, refine=7, focus_steps=3)
+    np.testing.assert_array_equal(kept.poles, prior.poles)
+    assert kept.fit["trianglePeak"] == prior.fit["trianglePeak"]
+
+
 def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
     from loadpath import highlight, panelerror
 
@@ -3730,6 +3771,7 @@ if __name__ == "__main__":
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
+              test_focus_balances_opposing_edge_trials_and_rechecks_the_bound,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
               test_interior_focus_returns_to_the_edge_within_the_same_budget,
               test_edge_retry_stops_if_backtracking_reaches_the_triangle_check,

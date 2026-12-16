@@ -2645,6 +2645,52 @@ pairs on one logical CPU with one BLAS thread. Resample adjacent
 pairs of opposite order together. Exclude mesh preparation, STEP,
 final grading and rendering.
 
+### Balancing opposing edge trials
+
+Compare `edgeEnergy` with `5e00588` using the command above with
+`--focus-steps 3`. On the −X door the first edge trial lowered the
+peak but raised the sixth-power area integral. The half-penalty
+retry lowered both. The third trial lowered the integral but raised
+the peak. These trials share the same corner poles.
+
+Before any interior weighting, retain the first kind of rejected
+trial. Its integral H remains above the accepted integral A even
+after a successful retry. If a later trial has integral L below A
+but misses the peak check, take one step from that trial towards
+the saved one, by the fraction (A − L)/(H − L). This only predicts
+where the area budget runs out. Measure both losses again and
+require strict decreases in the original integral, current weighted
+loss and peak. Also check the peak on a grid of midpoints between
+quadrature nodes including the four edges. Recheck the current RMS
+and point limits, curvature combs and triangle bound. This adds
+no linear solve. A failed check restores the previous certificate.
+
+| Reopened −X door | Before | After |
+|---|---:|---:|
+| Direction RMS, 32 lights, µrad/mm² | 2.56814 | 2.55696 |
+| Spacing RMS, 32 lights, µrad/mm² | 14.92914 | 14.92163 |
+| Reflection peak, 32 lights, µrad/mm² | 49.61463 | 49.60133 |
+| Edge peak, 180 lights, µrad/mm² | 49.67019 | 49.66252 |
+| RMS on 36,864 independent rays, mm | 0.128608 | 0.128599 |
+| Triangle upper bound, mm | 0.4999025 | 0.4999032 |
+
+Both RMS components fell under all 32 lights. Peaks fell under 22
+and rose by up to 0.01593 µrad/mm² under the other ten. The area
+integral fell 0.01056% at both 16 and 24 Gauss points per span.
+Only one of the 72 STEP data sections changed. All six open windows
+kept A+ at 65, 129 and 257. They have no shared joins. The +X door
+still set the highest reflection peak at 51.251 µrad/mm². Six
+attempts instead of three gave the same −X door and preserved the
+roof improvement above.
+
+On the shared host the interpolation and its checks cost 15 ms of
+median CPU on the −X door over 20 warm runs. In a separate 20-pair
+comparison the median for all six fits rose from 5.670 to 5.826 s.
+The 95% bootstrap interval for the change included zero (−5.8 to
++10.1%, resampling adjacent pairs of opposite order together). Both
+measurements used one logical CPU and one BLAS thread, excluding
+mesh preparation, STEP, final grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
