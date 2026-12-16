@@ -43,6 +43,13 @@ For export, start all trim variants from one span fit per face and loss.
 Timed repeats still solve each method independently from the input mesh.
 Add --match-lights to compare limiting both rates at each of the twelve
 fitting lights during these extra steps, alongside the all-angle limits.
+Add --protect-interior with --match-lights to compare an additional
+interior fit. Like matched, it protects each loop at twelve lights.
+It also bounds the change of both interior maxima over all angles on
+the centroids and separately on the three off-centre sites of the
+degree-three triangle rule. The three degree-two inspection sites
+remain independent. Use --interior-change-atol to check those sites
+against the same span fit after STEP readback.
 Add --sweep-lights with --match-lights to include a separate swept
 fit guarding every whole degree. In this comparison all methods report
 the same 180 angles, including the twelve fitting lights.
@@ -310,6 +317,7 @@ _TRIM_LIGHTS = {
     "span": (False, False),
     "trim": (False, False),
     "matched": (True, False),
+    "interior": (True, False),
     "swept": (True, True),
     "thirds": (True, "thirds"),
     "continuous": (True, "continuous"),
@@ -367,7 +375,7 @@ class _InteriorChanges:
 
 
 def _trim_mode(name, rounds):
-    return (0 if name == "span" else rounds, *_TRIM_LIGHTS[name])
+    return highlightfit._TrimMode(0 if name == "span" else rounds, *_TRIM_LIGHTS[name], protect_interior=name == "interior")
 
 
 def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *,
@@ -376,7 +384,7 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
     span = energy in _TRIM_LIGHTS
-    trim, matched, swept = _trim_mode(energy, trim_rounds) if span else (0, False, False)
+    mode = _trim_mode(energy, trim_rounds) if span else highlightfit._TrimMode(0, False, False)
     zebra = energy == "zebra" or span
     refine = light_rounds if energy == "refined" or zebra else 0
     if energy in ("peak", "refined") or zebra:
@@ -386,7 +394,8 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
                                   light_rounds=refine, zebra_refine=zebra, span_refine=span,
-                                  trim_rounds=trim, match_lights=matched, sweep_lights=swept,
+                                  trim_rounds=mode.rounds, match_lights=mode.match_lights,
+                                  sweep_lights=mode.sweep_lights, protect_interior=mode.protect_interior,
                                   protect_trims=protect_trims and triangle_precision is not None,
                                   protect_stripes=protect_stripes and triangle_precision is not None)
 
@@ -416,11 +425,12 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
-              protect_trims=False, protect_stripes=False, interior_change_atol=None):
+              protect_trims=False, protect_stripes=False, interior_change_atol=None, protect_interior=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
-                                     trim_rounds, match_lights, sweep_lights, protect_trims, protect_stripes)
+                                     trim_rounds, match_lights, sweep_lights, protect_trims, protect_stripes,
+                                     protect_interior)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -462,6 +472,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         methods += ("trim",)
     if match_lights:
         methods += ("matched",)
+    if protect_interior:
+        methods += ("interior",)
     if sweep_lights:
         methods += ("swept",)
         if sweep_lights in ("thirds", "continuous"):
@@ -606,6 +618,8 @@ if __name__ == "__main__":
                         help="bound matched-angle peak increases over span in rad/m and 1/m on each trim")
     parser.add_argument("--match-lights", action="store_true",
                         help="also protect individual light peaks on each loop during --trim-rounds")
+    parser.add_argument("--protect-interior", action="store_true",
+                        help="also guard interior peaks at every light during trim steps (requires --match-lights)")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--sweep-lights", action="store_true",
                        help="also compare one-degree trim protection (requires --match-lights)")
@@ -622,5 +636,6 @@ if __name__ == "__main__":
                        span_refine=args.span_refine, trim_spacing=args.trim_spacing, trim_rounds=args.trim_rounds,
                        match_lights=args.match_lights, sweep_lights=args.sweep_lights,
                        trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
-                       protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol)
+                       protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol,
+                       protect_interior=args.protect_interior)
     print(json.dumps(report["summary"], indent=2))

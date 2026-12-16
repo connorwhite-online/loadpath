@@ -1002,7 +1002,7 @@ def test_interior_peak_change_references_and_signed_face_bounds():
             assert _interior_reference(name + suffix) == "variation" + suffix
         for name, parent in (("refined", "peak"), ("zebra", "refined"), ("span", "zebra")):
             assert _interior_reference(name + suffix) == parent + suffix
-        for name in ("trim", "matched", "swept", "thirds", "continuous"):
+        for name in ("trim", "matched", "interior", "swept", "thirds", "continuous"):
             assert _interior_reference(name + suffix) == "span" + suffix
 
     # Preserve negative changes and keep the largest attained change's
@@ -1819,7 +1819,7 @@ def test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata():
 
     points, faces = _cosine_panel()
     panel = SimpleNamespace(vertices=points, faces=faces)
-    methods = ("span", "trim", "span-cubic", "matched-cubic", "continuous")
+    methods = ("span", "trim", "span-cubic", "matched-cubic", "interior", "continuous")
     # Reject the initial fine step for both losses. No trim correction
     # should run, and no reference should acquire a failed trim's trail.
     def unchanged(h, *args, **kwargs):
@@ -1838,6 +1838,51 @@ def test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata():
         if not method.startswith("span"):
             np.testing.assert_array_equal(fit.poles, base.poles)
             assert fit.fit == dict(base.fit, trimPeakTrailMm=[])
+
+
+def test_interior_guard_protects_both_triangle_groups_between_lights():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+    from loadpath.benchmarks.highlightfit import benchmark
+
+    for value in (1, "yes", True):
+        with np.testing.assert_raises_regex(ValueError, "protect_interior"):
+            benchmark(None, None, protect_interior=value)
+        with np.testing.assert_raises_regex(ValueError, "protect_interior"):
+            hf.fit_panel(None, None, protect_interior=value)
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [52, 53], axis=0)
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", rounds=1, triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    base = hf.fit_panel(*args, **options)
+    options.update(trim_rounds=1, match_lights=True)
+    matched = hf.fit_panel(*args, **options)
+    guarded = hf.fit_panel(*args, **options, protect_interior=True)
+    assert guarded.fit["trimPeakTrailMm"] == [guarded.fit["trianglePeak"]["upper"]]
+    assert guarded.fit["trianglePeak"]["upper"] < base.fit["trianglePeak"]["lower"]
+
+    # Half-degree offsets fall between the lights spaced a third of a degree apart.
+    # A trim-only correction raises both rates on each group here.
+    lights = np.deg2rad(np.arange(180)+.5)
+    tri = base.sample_uv[faces]
+    centres = tri.mean(1)
+    other = .6*centres[:, None] + .4*tri
+    for sites in (centres, other.reshape(-1, 2)):
+        before, trim, after = [_zebra_scores(points, faces, s, sites, by_light=True, lights=lights)
+                               for s in (base, matched, guarded)]
+        assert (trim > before).any(axis=0).all()
+        assert (after < before).all()
+
+    # A failed recheck of the world-space poles must keep the span.
+    with patch.object(hf._Guard, "preserves_interior", return_value=False) as check:
+        kept = hf.fit_panel(*args, **options, protect_interior=True)
+    check.assert_called_once()
+    assert kept.fit == dict(base.fit, trimPeakTrailMm=[])
+    np.testing.assert_array_equal(kept.poles, base.poles)
 
 
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
@@ -4061,6 +4106,7 @@ if __name__ == "__main__":
               test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
               test_trim_variants_restart_from_the_same_span_and_contacts,
               test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata,
+              test_interior_guard_protects_both_triangle_groups_between_lights,
               test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
