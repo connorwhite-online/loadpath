@@ -2811,6 +2811,45 @@ space traced by Python for the fixed-slope calculation fell from
 4.10 to 3.43 MiB. For complete fits the largest per-window median
 fell from 13.345 to 13.316 MiB over four warm pairs.
 
+### Computing section endpoints during curvature screening
+
+Compare the same three-step `edgeEnergy` run with `8407966`.
+On a complete rectangular polynomial spline the regular curvature
+screen uses both tangents and both pure second derivatives at every
+station. It needs positions only to test whether each section closes.
+Keep the full V product at both U ends. Read the V ends from the
+outer columns only when each end basis row selects one column exactly.
+Shortening a general matrix product can round differently at the gap
+threshold. Keep the full positions otherwise.
+
+Compute the mixed derivative when the normal may need a pole limit.
+Rational and wrapped splines, partial trims, comparisons with a form
+or reference and dimensional reports keep their full grids.
+
+All 417 grid reports matched. The 117 trials kept all 2,231,497
+curvature samples and evaluated 95,900 endpoint positions for closure.
+Both versions rejected the same 48 trials. All 72 STEP data sections
+and both zebra sheets matched. The six reopened windows kept A+ at
+65, 129 and 257 stations. The worst triangle bound stayed at 0.499921 mm
+and RMS over 221,184 independent rays at 0.145526 mm. The windows
+have no shared joins.
+
+| Warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Curvature checks | 312.9 ms | 266.7 ms | 10.7% to 19.3% |
+| Six complete fits | 2.184 s | 2.135 s | −5.5% to 8.3% |
+
+Sum the per-window medians for screening and time the six fits
+together separately. Use 20 alternating warm pairs on one logical
+CPU with one BLAS thread, excluding input preparation, STEP, grading
+and rendering. Bootstrap pairs within windows for the screen and
+adjacent pairs of opposite order for complete fits.
+
+Over four warm pairs the median peak traced by Python for one
+143 × 143 screen fell from 3.93 to 3.01 MiB on each window.
+For complete fits the largest per-window median rose from 13.31
+to 13.52 MiB.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

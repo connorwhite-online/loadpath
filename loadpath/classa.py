@@ -106,6 +106,8 @@ panel with a transverse ripple under two knot scalings.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Checked against separate rectangular and trimmed
 comb grids and the six reopened Carrera windows.
+Endpoint-only positions in polynomial comb screening are checked against
+full grids on translated and collapsed patches and the Carrera trials.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
@@ -351,6 +353,14 @@ class _BSplineFace:
             self._grid_bytes += size
         return rows
 
+    def _tensor_factors(self, u, v, order, limit):
+        nu, nv, c = self.A.shape
+        Bu = self._basis_rows(self._Bu, u, order, limit)
+        Bv = self._basis_rows(self._Bv, v, order, limit)
+        A2 = self.A.reshape(nu, nv * c)
+        X = [(B @ A2).reshape(len(u), nv, c) for B in Bu]
+        return X, Bv
+
     def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
         # Curvature needs order two, curvature rates need order three.
@@ -389,10 +399,7 @@ class _BSplineFace:
             raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
             limit = _BASIS_CACHE_MAX_ENTRY if grid else 0
-            Bu = self._basis_rows(self._Bu, u, order, limit)
-            Bv = self._basis_rows(self._Bv, v, order, limit)
-            A2 = self.A.reshape(nu, nv * c)
-            X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
+            X, Bv = self._tensor_factors(u, v, order, limit)
             if grid:
                 raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
             else:
@@ -1226,6 +1233,39 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular):
     return (su, ku), (sv, kv)
 
 
+def _screen_grid(e, us, vs, *, need_positions=False):
+    """Two curvature combs on a rectangular spline, with positions for closure."""
+    from OCP.Precision import Precision
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Only a full polynomial chart can bypass the one-sided trim limits,
+    # periodic wrapping and rational quotient in grid_derivs.
+    ends = None
+    direct = (not need_positions and not e.rational and e.wrap is None
+              and us[0] == e.umin and us[-1] == e.umax and vs[0] == e.vmin and vs[-1] == e.vmax)
+    if direct:
+        X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
+        D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
+        # Keep the full V contraction for each of the two U ends. At a
+        # clamped V end the basis selects a single column of X exactly.
+        # Shortening a general V product can round differently at G0.
+        V = Bv[0]
+        if V[0, 0] == V[-1, -1] == 1 and np.count_nonzero(V[[0, -1]]) == 2:
+            ends = ((V @ X[0][[0, -1]]).swapaxes(0, 1) + e.origin,
+                    X[0][:, [0, -1]] + e.origin)
+        else:
+            D[0, 0] = (V @ X[0]).reshape(-1, 3) + e.origin
+    else:
+        D = e.grid_derivs(us, vs, order=2)
+    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
+                               Precision.Confusion_s()**2, SINGULAR)
+    if direct and combs is None:
+        # The general frame needs the mixed partial at collapsed poles.
+        D[1, 1] = (Bv[1] @ X[1]).reshape(-1, 3)
+    return D, ends, combs
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None):
     """Without a size, return only the checks needed to screen candidate faces.
 
@@ -1271,17 +1311,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             continue
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
-        if isinstance(e, _BSplineFace):
+        ends = combs = None
+        if (checks_only and panel.rectangle and isinstance(e, _BSplineFace)
+                and hasattr(_regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore"):
+            D, ends, combs = _screen_grid(e, us, vs, need_positions=form is not None or reference is not None)
+        elif isinstance(e, _BSplineFace):
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
         else:
             D = e.derivs(uv)
-        combs = None
-        if (checks_only and panel.rectangle and isinstance(e, _BSplineFace)
-                and hasattr(_regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore"):
-            from OCP.Precision import Precision
-
-            combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2], (u1-u0)**2, (v1-v0)**2,
-                                       Precision.Confusion_s()**2, SINGULAR)
         if combs is None:
             shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
         masked = {}
@@ -1313,7 +1350,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
             K = np.moveaxis(kn.reshape(g, g), ax, -1)
             SP = np.moveaxis(sp.reshape(g, g), ax, -1)
-            points = np.moveaxis(D[0, 0].reshape(g, g, 3), ax, 1)
+            points = ends[ax] if ends is not None else np.moveaxis(D[0, 0].reshape(g, g, 3), ax, 1)
             tangents = np.moveaxis(Sa.reshape(g, g, 3), ax, 1)
             closed = _closed(points, tangents, gap, bend)
             if size is None and closed.any():

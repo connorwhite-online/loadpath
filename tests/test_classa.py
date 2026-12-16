@@ -498,6 +498,38 @@ def test_regular_comb_grid_matches_both_directions_on_a_skew_patch():
         np.testing.assert_array_equal(curvature, C._dot(aa, normal) / square)
 
 
+def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
+    # Separate axis counts catch swapped section order. Restore the world
+    # offset before comparing positions at either end of every section.
+    # Greville coordinates give uniform projected speeds until one edge
+    # collapses, so only the latter case needs the limiting normal.
+    x, y = np.meshgrid(SU._greville(9, 5), SU._greville(19, 5), indexing="ij")
+    poles = np.stack((x, y, x*y), axis=-1) + [2.**20, -350., -2.**22]
+    u, v = np.linspace(0., 1., 17), np.linspace(0., 1., 36)
+    for collapsed in (False, True):
+        if collapsed:
+            poles[0] = poles[0, 0]
+        e = C._BSplineFace.from_surface(SU.Surface(poles, 5, 5))
+        full = e.grid_derivs(u, v, order=2)
+        D, ends, combs = C._screen_grid(e, u, v)
+        assert (combs is None) == collapsed
+        assert (0, 0) not in D and ((1, 1) in D) == collapsed
+        for k in D:
+            np.testing.assert_array_equal(D[k], full[k])
+        grid = full[0, 0].reshape(len(u), len(v), 3)
+        np.testing.assert_array_equal(ends[0], grid[[0, -1]].swapaxes(0, 1))
+        np.testing.assert_array_equal(ends[1], grid[:, [0, -1]])
+
+    # A partial rectangle ending on a knot needs the original one-sided
+    # basis. Form and reference callbacks also consume every position.
+    for last, need in ((.5, False), (1., True)):
+        e.bounds = (0., 1., 0., last)
+        D, ends, _ = C._screen_grid(e, u, v*last, need_positions=need)
+        assert ends is None
+        for k, values in e.grid_derivs(u, v*last, order=2).items():
+            np.testing.assert_array_equal(D[k], values)
+
+
 def test_regular_comb_grid_defers_uncertain_speeds_and_poles():
     from OCP.Precision import Precision
 
@@ -1272,6 +1304,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
+         test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
