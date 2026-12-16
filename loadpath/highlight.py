@@ -26,6 +26,8 @@ Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
 Following a maximum back to the perimeter and retrying a rejected
 edge penalty were checked on a decaying sine surface and the Carrera roof.
+Extra peak probes in focused steps were checked against dense scans
+and local searches on decaying sines and the reopened Carrera rear glass.
 Comb screening reuses the two fixed axes of each trial graph. Checked
 against fresh faces on all three height axes and six Carrera windows.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
@@ -346,6 +348,55 @@ def _sixth_sampler(basis, field):
     return sample
 
 
+def _refined_peak_falls(nodes, lengths, field, heights, square, candidate, trial):
+    """Sample both nets at the same sites around both sets of local maxima."""
+    from scipy.ndimage import maximum_filter
+
+    def stations(t, f, i, j):
+        # A parabola through three neighbours predicts a sub-grid
+        # maximum. Account for unequal spacing, and on a boundary
+        # take the first or last three nodes into the face.
+        b = i.clip(1, len(t)-2)
+        a, c = b-1, b+1
+        left, right = t[b]-t[a], t[c]-t[b]
+        up = (f[b, j]-f[a, j])/left
+        down = (f[b, j]-f[c, j])/right
+        delta = np.divide(up*right - down*left, 2*(up+down),
+                          out=np.zeros_like(up), where=up+down > 0)
+        vertex = (t[b] + delta).clip(t[a], t[c])
+        return np.stack((t[i], vertex, (t[a]+t[b])/2, (t[b]+t[c])/2), axis=1)
+
+    def probes(values):
+        grid = values.reshape(tuple(map(len, nodes)))
+        i, j = np.nonzero(grid == maximum_filter(grid, size=3))
+        return stations(nodes[0], grid, i, j), stations(nodes[1], grid.T, j, i)
+
+    # Re-evaluate the actual spline, including mixed derivatives.
+    # On a plateau every site can be a maximum. Limit each batch to
+    # the number of jets in the original quadrature grid.
+    points = [np.vstack(pair) for pair in zip(probes(square), probes(trial))]
+    count, width = points[0].shape
+    batch = max(1, square.size // width**2)
+    peaks = np.array([square.max(), trial.max()])
+    for start in range(0, count, batch):
+        axes = []
+        for t, n, length in zip(points, heights.shape, lengths):
+            # The vertex sites move with each trial. Keep them out
+            # of the shared grid cache and evaluate all orders once.
+            x = t[start:start+batch].ravel()
+            basis = S._coxdeboor(S._flat_knots(n, 5, False), 5, x, 3, through=True)
+            axes.append([B.reshape(-1, width, n) / length**a for a, B in enumerate(basis)])
+        u, v = axes
+        right = [B.swapaxes(1, 2) for B in v]
+        for k, net in enumerate((heights, candidate)):
+            local = net - net[0, 0]
+            left = [B @ local for B in u]
+            jets = [left[a] @ right[b] for a, b in fairfit._DERIVS]
+            jet = np.stack(jets, axis=-1).reshape(-1, len(jets))
+            peaks[k] = np.maximum(peaks[k], _variation(jet, field)[1].max())
+    return peaks[1] < peaks[0]
+
+
 class _GraphLoss:
     """Area or rim weighted curvature and reflection variation."""
 
@@ -454,6 +505,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     If two edge trials fail opposite peak and integral checks, try
     one interpolation within the current round. Recheck the actual
     losses and bounds, including a staggered peak scan.
+    Focused steps must also reduce the sampled peak after adding
+    probes near the local maxima of both nets. Parabolic estimates
+    only locate probes. The spline determines the values. This is
+    still a sampled test and can miss a maximum between probes.
     focusStatus reports 'skipped' if
     no step was tried, 'accepted' if any succeeded or 'fallback' if
     none succeeded. focusAttempts and focusAccepted give the counts.
@@ -805,6 +860,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
                         if not peak(mixed) < peak(h) or not regular(mixed):
                             return None
+                        if not _refined_peak_falls(nodes, lengths, highlights, h, square, mixed, trial):
+                            return None
                         if certify is not None:
                             try:
                                 if not certify(mixed):
@@ -840,15 +897,21 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                 area_blocked = True
                             return False
 
-                        def interior_screen(candidate):
-                            # A decrease with the new area weights can hide
-                            # a rise in the original integral. Backtrack
-                            # before the costly comb and triangle checks.
-                            return improves(*measures(candidate)) and regular(candidate)
+                        def focus_screen(candidate):
+                            trial, energy6 = measures(candidate)
+                            if density is not None:
+                                if not improves(trial, energy6):
+                                    return False
+                            elif trial.max() >= square.max() or energy6 >= integral:
+                                # A pure edge trial that fails an original
+                                # check can still supply a retry or a blend.
+                                return regular(candidate)
+                            return (regular(candidate)
+                                    and _refined_peak_falls(nodes, lengths, highlights, h, square, candidate, trial))
 
                         previous = check
                         sixth = _GraphLoss(highlights, local, 6, rule)
-                        screen = regular if density is None else interior_screen
+                        screen = focus_screen if hold_corners else regular
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
                                             count, None, certify, screen=screen, hold_corners=hold_corners,
                                             evaluate=evaluate)

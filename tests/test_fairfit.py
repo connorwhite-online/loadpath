@@ -3122,7 +3122,7 @@ def _focus_window(x, y, z):
                 peak_triangles=triangles, triangle_precision=.0001)
 
 
-def _focus_measures(s):
+def _focus_measures(s, *, bottom_edge=False):
     from loadpath import stripefield
 
     # Independent area midpoints plus a closed peak scan through
@@ -3136,7 +3136,10 @@ def _focus_measures(s):
 
     t = (np.arange(88) + .5)/88
     square, area = field(t, t)
-    closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
+    if bottom_edge:
+        closed, _ = field(np.linspace(0., 1., 4001), [0.])
+    else:
+        closed, _ = field(np.unique(np.r_[t, s.uknots]), np.unique(np.r_[t, s.vknots]))
     return np.mean(square**3 * area), closed.max()
 
 
@@ -3278,6 +3281,29 @@ def test_focus_balances_opposing_edge_trials_and_rechecks_the_bound():
         kept = highlight.fit(**opts, refine=7, focus_steps=3)
     np.testing.assert_array_equal(kept.poles, prior.poles)
     assert kept.fit["trianglePeak"] == prior.fit["trianglePeak"]
+
+
+def test_focus_backtracks_when_a_moving_peak_rises_between_samples():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    # The full step lowers the quadrature peak in each case but raises
+    # it between nodes on the edge, in the interior, or crossing to the rim.
+    for z, edge in ((3*np.exp(-((x-25)/15)**2-y/36), True),
+                    (1.5*np.exp(-y/20)*np.sin(x/15), False),
+                    (1.5*np.exp(-y/16)*np.sin(x/13), False)):
+        opts = _focus_window(x, y, z)
+        rim = highlight.fit(**opts, refine_loss="rim", refine=4)
+        result = highlight.fit(**opts, refine_loss="focus", refine=5,
+                               focus_interior=not edge, focus_edge_energy=True)
+        assert result.fit["focusAccepted"] == 1
+        energy, peak = _focus_measures(result, bottom_edge=edge)
+        old_energy, old_peak = _focus_measures(rim, bottom_edge=edge)
+        assert energy < old_energy and peak < old_peak
+        assert result.fit["rmsDeviation"] <= rim.fit["rmsDeviation"]
+        samples = opts["peak_samples"]
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
 def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
@@ -3784,6 +3810,7 @@ if __name__ == "__main__":
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_focus_balances_opposing_edge_trials_and_rechecks_the_bound,
+              test_focus_backtracks_when_a_moving_peak_rises_between_samples,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
               test_interior_focus_returns_to_the_edge_within_the_same_budget,
               test_edge_retry_stops_if_backtracking_reaches_the_triangle_check,

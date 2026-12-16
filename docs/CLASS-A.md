@@ -2720,6 +2720,52 @@ In a separate 20-pair run, median CPU for all six fits went from
 Both runs used one logical CPU and one BLAS thread, excluding mesh
 preparation, STEP, final grading and rendering.
 
+### Following peaks between quadrature samples
+
+A focused step can move a peak off a quadrature node. Around each
+local maximum of either net, sample both nets at the adjacent
+midpoints and the vertex of a parabola through three stations per
+axis. Include the original station and use one-sided triples at the
+boundary. The parabola only selects sites. Recompute the spline
+derivatives there and require the largest combined curvature and
+reflection variation to fall. A failed trial can take a shorter step.
+The blend above must pass this check too. This remains a sampled
+comparison and can miss a peak.
+
+On the same rear glass with `poles=(10, 12)`, compare the four-round
+rim fit with one `edgeEnergy` step from `7e439da` and the new half
+step. Reopen each STEP and search from every sampled local maximum
+on a 401 × 401 grid augmented with knot lines, using full 3D derivatives.
+
+| Rear glass | Rim | Old step | Half step |
+|---|---:|---:|---:|
+| Combined peak on fitting grid, 10⁻⁶/mm² | 0.990606 | 0.990558 | 0.990529 |
+| Combined peak after search, 10⁻⁶/mm² | 0.990702 | 0.990730 | 0.990658 |
+| Direction RMS, 32 lights, µrad/mm² | 0.29044 | 0.29266 | 0.29136 |
+| Spacing RMS, 32 lights, µrad/mm² | 0.65850 | 0.65973 | 0.65902 |
+| Triangle upper bound, mm | 0.472254 | 0.471943 | 0.472098 |
+
+Both RMS components fell against the old step under all 32 lights
+but stayed above the rim values in aggregate. Individual peaks rose
+under 15 lights. The sixth-power integral rose 0.034% against the old
+step and fell 0.160% against the rim. Across twelve decaying sine
+scans, one focused step raised the independently estimated combined
+peak on two scans before and none after. Eight improved and four
+were unchanged.
+
+Only the rear glass changed among the six 10 × 12 fits. The windshield
+still missed A+ at that resolution. At the standard 12 × 12 all 72
+STEP data sections matched. All six focused windows kept A+ at 65,
+129 and 257 stations. These are separate open faces without joins.
+
+Across 20 warm alternating pairs, the extra probes took a median
+54 ms CPU in total for the six standard fits with three attempts.
+Median fit CPU went from 3.791 to 3.784 s on a shared host. The 95%
+bootstrap interval for savings spanned −9.4% to +8.7%, resampling
+adjacent pairs together. The 10 × 12 rear glass with one attempt
+went from 211 to 215 ms. Timings used one logical CPU and one BLAS
+thread, excluding mesh preparation, STEP, final grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
