@@ -1541,13 +1541,30 @@ def test_continuous_trim_guard_separates_a_shortened_step_between_lights():
     # The half step passes the grid and needs two new constraints.
     full = 2*trial - base
     assert not grid.accepts(full)
-    extra = obj.separate_changes(full, Q)
+    expected = hf._light_maxima(full, obj.size, obj.angles)
+    with patch.object(obj, "_scan_trial", wraps=obj._scan_trial) as scan, \
+            patch.object(obj, "_changes", wraps=obj._changes) as search:
+        extra = obj.separate_changes(full, Q)
+        assert scan.call_count == 2 and search.call_count == 1
+        # The grid cache belongs to the full step even after halving.
+        # Repeating it can issue no further continuous contacts.
+        assert obj.separate_changes(full.copy(), Q) is None
+        for old, new in zip(expected, obj._trial_lights(full)):
+            np.testing.assert_array_equal(old, new)
+        assert scan.call_count == 2 and search.call_count == 1
     assert len(obj.crossings) == 2 and any(i == 2 for i, _, _ in obj.crossings)
     for _, angle, kind in obj.crossings:
         assert kind == 1
         np.testing.assert_allclose(angle, angles[2], atol=1e-7)
     np.testing.assert_allclose(extra["fun"](np.r_[np.zeros(36), 1.]), [0., .2], atol=1e-7)
-    assert obj.separate_changes(full, Q) is None
+    # An in-place update changes the grid and the continuous search.
+    full[:] = trial
+    with patch.object(obj, "_changes", wraps=obj._changes) as search:
+        assert obj.separate_changes(full, Q) is None
+        assert search.call_count == 1
+        # Acceptance must evaluate the actual field independently.
+        assert not obj.accepts(full)
+        assert search.call_count == 2
     trial[:, 5:] = .49*cubic
     assert obj.accepts(trial)
     # A negative witness alone cannot rule out an increase.
@@ -1558,6 +1575,34 @@ def test_continuous_trim_guard_separates_a_shortened_step_between_lights():
     with patch.object(zebradelta, "zebra_change", side_effect=ValueError("unresolved")):
         assert not obj.accepts(trial)
         assert obj.separate_changes(trial, Q) is None
+
+
+def test_light_exchange_keeps_slack_rows_and_resolves_on_contact():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from loadpath import highlightfit as hf
+
+    # A rising nonlinear peak can still have a strictly slack tangent.
+    # The next exchange can discover a binding row at another light.
+    fit = SimpleNamespace(x=np.array([0., 1.]), success=True)
+    slack = hf._peak_inequalities(np.eye(2), np.array([1., 2.]))
+    for margin in (0., -1., np.nan, np.inf):
+        contact = hf._peak_inequalities(np.eye(2), np.array([1., 1.+margin]))
+        guard = SimpleNamespace(_light_rows=Mock(side_effect=[[slack], [contact]]))
+        bounds = []
+        assert hf._Guard._exchange_lights(guard, None, None, None, fit, bounds, 2) == (0, True)
+        assert bounds == [slack, contact]
+
+    # Keep the same exchange budget even if all rows are inactive.
+    for budget, left, calls in ((1, 0, 1), (3, 2, 2)):
+        guard = SimpleNamespace(_light_rows=Mock(side_effect=[[slack], []]))
+        bounds = []
+        assert hf._Guard._exchange_lights(guard, None, None, None, fit, bounds, budget) == (left, False)
+        assert bounds == [slack] and guard._light_rows.call_count == calls
+
+    fit.success = False
+    guard = SimpleNamespace(_light_rows=Mock(return_value=[slack]))
+    assert hf._Guard._exchange_lights(guard, None, None, None, fit, [], 2) == (1, True)
 
 
 def test_continuous_trim_guard_catches_direction_with_improving_spacing():
@@ -4121,6 +4166,7 @@ if __name__ == "__main__":
               test_trim_sweep_finds_a_new_site_between_improving_lights,
               test_trim_thirds_catch_a_peak_switch_across_the_last_degree,
               test_continuous_trim_guard_separates_a_shortened_step_between_lights,
+              test_light_exchange_keeps_slack_rows_and_resolves_on_contact,
               test_continuous_trim_guard_catches_direction_with_improving_spacing,
               test_trim_sweep_keeps_first_maximum_across_site_blocks,
               test_light_scan_matches_full_fields_and_first_sites_exactly,

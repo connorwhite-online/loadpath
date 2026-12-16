@@ -53,6 +53,9 @@ Protecting the variation fit's trim reflection peaks is checked on
 a panel with a cutout and denser probes on the reopened Carrera trims.
 The continuous interior guard is checked on a panel with a hole and
 at separate interior probes on the six reopened Carrera paint faces.
+Reusing continuous light searches and collecting inactive linear
+constraints before the next solve are checked against the original
+control nets and STEP readbacks on both Carrera losses.
 """
 from copy import copy, deepcopy
 from typing import NamedTuple
@@ -905,17 +908,20 @@ class _ZebraObjective:
             J = dr @ W / rate
             self.forms.append((J.T @ J, J.T @ r, r @ r))
 
+    def _scan_trial(self, trial):
+        try:
+            return _light_maxima(trial, self.size, self.angles)
+        except ValueError:
+            # A singular full step may still admit a shorter valid step.
+            return None
+
     def _trial_lights(self, trial):
-        # A new constraint can leave the proposed step unchanged. Only
-        # the field is reusable. The active sites change on each exchange.
+        # A new constraint can leave the proposed step unchanged. Grid
+        # winners can then supply further rows as the active set grows.
         key = trial.shape, trial.dtype, trial.tobytes()
         if self._last_scan is None or key != self._last_scan[0]:
-            try:
-                scan = _light_maxima(trial, self.size, self.angles)
-            except ValueError:
-                # A singular full step may still admit a shorter valid step.
-                return None
-            self._last_scan = key, scan
+            self._last_scan = key, self._scan_trial(trial)
+            self._changes_checked = False
         return self._last_scan[1]
 
     def separate_lights(self, trial, Q):
@@ -979,20 +985,26 @@ class _ZebraObjective:
         # different one between lights. Follow the line search to the
         # first fraction that passes this loop's grid. Jets are linear
         # in the heights. This predicts contacts only, never acceptance.
+        scan = self._trial_lights(trial)
+        # Unlike grid separation, a continuous search emits every winning
+        # contact on its first visit. The reference and grid limits stay
+        # fixed for this local model, and crossings are never removed.
+        if self._changes_checked:
+            return None
         base = self.base[0]
         delta = trial - base
         fraction = 1.
-        while fraction > self.rtol:
-            scan = self._trial_lights(trial)
-            if scan is not None and (scan[0] <= self.light_limits).all():
-                break
+        while scan is None or not (scan[0] <= self.light_limits).all():
             fraction /= 2
+            if fraction <= self.rtol:
+                return None
             trial = base + fraction*delta
-        else:
-            return None
+            # Shortened steps must not evict the full trial's grid.
+            scan = self._scan_trial(trial)
         changes = self._changes(trial)
         if changes is None:
             return None
+        self._changes_checked = True
         contacts = []
         for kind, name in enumerate(("direction", "logSpacing")):
             peak = changes[name]
@@ -1244,6 +1256,49 @@ class _Guard:
                 return False
         return True
 
+    def _light_rows(self, trial, W, Q):
+        """Separate interior contacts first, then the trim loops."""
+        extra = []
+        if self.offcentre is not None:
+            for obj, basis in ((self.zebra, W), (self.offcentre, self.offcentre_basis)):
+                jets = basis @ trial
+                row = obj.separate_lights(jets, Q)
+                if row is None and not extra:
+                    row = obj.separate_changes(jets, Q)
+                if row is not None:
+                    extra.append(row)
+        if self.sweep_lights and not extra:
+            jets = self.rim_basis @ trial
+            for rows, obj in self.rims:
+                row = obj.separate_lights(jets[rows], Q)
+                if row is not None:
+                    extra.append(row)
+            if self.sweep_lights == "continuous" and not extra:
+                for rows, obj in self.rims:
+                    row = obj.separate_changes(jets[rows], Q)
+                    if row is not None:
+                        extra.append(row)
+        return extra
+
+    def _exchange_lights(self, trial, W, Q, fit, bounds, remaining):
+        """Return the remaining exchange budget and whether to solve again."""
+        while remaining:
+            extra = self._light_rows(trial, W, Q)
+            if not extra:
+                break
+            bounds.extend(extra)
+            remaining -= 1
+            # A nonlinear peak can rise while its tangent constraint
+            # has slack. A converged minimum remains a minimum when we
+            # add strictly inactive rows. Keep them for the next solve.
+            if not fit.success:
+                return remaining, True
+            for row in extra:
+                slack = row["fun"](fit.x)
+                if not (np.isfinite(slack) & (slack > 0)).all():
+                    return remaining, True
+        return remaining, False
+
     def step(self, h, W, dr, r):
         """Minimise the two stripe energies and optional peak terms,
         constraining the stripes individually and the quadratic data losses.
@@ -1395,36 +1450,10 @@ class _Guard:
                         initial = fit.x
                         remaining -= 1
                         continue
-                if self.offcentre is not None and remaining:
-                    # Share the distance exchange budget. Add contacts at
-                    # moving peaks on the grid and then between lights.
-                    for obj, basis in ((self.zebra, W), (self.offcentre, self.offcentre_basis)):
-                        jets = basis @ (h + step)
-                        extra = obj.separate_lights(jets, Q)
-                        if extra is None and len(bounds) == count:
-                            extra = obj.separate_changes(jets, Q)
-                        if extra is not None:
-                            bounds.append(extra)
-                    if len(bounds) != count:
+                if (self.offcentre is not None or self.sweep_lights) and remaining:
+                    remaining, resolve = self._exchange_lights(h + step, W, Q, fit, bounds, remaining)
+                    if resolve:
                         initial = fit.x
-                        remaining -= 1
-                        continue
-                if self.sweep_lights and remaining:
-                    # Share the distance exchange budget. A re-solve can
-                    # move either peak, so repeat all separation checks.
-                    jets = self.rim_basis @ (h + step)
-                    for rows, obj in self.rims:
-                        extra = obj.separate_lights(jets[rows], Q)
-                        if extra is not None:
-                            bounds.append(extra)
-                    if self.sweep_lights == "continuous" and len(bounds) == count:
-                        for rows, obj in self.rims:
-                            extra = obj.separate_changes(jets[rows], Q)
-                            if extra is not None:
-                                bounds.append(extra)
-                    if len(bounds) != count:
-                        initial = fit.x
-                        remaining -= 1
                         continue
                 # The final correction starts on every RMS limit. If a
                 # stalled solve moves outward, convexity rules out even
