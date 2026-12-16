@@ -1906,6 +1906,105 @@ def test_peak_constraints_find_both_signs_of_an_unsampled_crown():
         np.testing.assert_allclose(-margins(np.r_[step, 1.]).min(), 0., atol=1e-12)
 
 
+def test_trim_limit_separates_both_signs_between_edge_samples():
+    from loadpath import highlightfit as hf
+
+    # 1 - (u-.37)^2 - v². Every corner and midpoint is below .99 in
+    # magnitude. The closing segment v=0 has a unit peak at u=.37.
+    loop = np.array([[1., 0.], [1., 1.], [0., 1.], [0., 0.]])
+    i = np.arange(6)
+    square = i*(i-1)/20
+    crown = (1-.37**2 + (.74*i/5-square)[:, None] - square).ravel()
+    h, Q = np.zeros(36), np.eye(36, 37)
+    limit = hf._TrimLimit(loop, np.zeros(4), (6, 6), 1e-6, .99)
+    active = set()
+    row = limit.separate(crown, h, Q, active)
+    assert row is not None and len(active) == 1
+    u, v, _ = next(iter(active))
+    assert abs(u-.37) < .001 and v == 0
+    assert limit.separate(crown, h, Q, active) is None
+    for sign in (-1, 1):
+        assert not limit.accepts(sign*crown, 1.)
+        assert limit.accepts(sign*crown/2, 1.)
+        # Changing the whole-triangle epigraph cannot pay for a loop rise.
+        for t in (.5, 2.):
+            assert row["fun"](np.r_[sign*crown, t]).min() < 0
+            assert row["fun"](np.r_[sign*crown/2, t]).min() > 0
+
+
+def test_trim_limit_rechecks_shortened_steps_before_reflections():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    # The centre is below the rim. The full step lowers the global
+    # error from 2 to 1.25 but exceeds the rim's own starting peak of 1.
+    uv = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.], [.5, .5]])
+    tri = np.array([[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    z = np.array([0., 0., 0., 0., -1.])
+    h = np.ones(36)
+    R = S._rowbasis(6, 6, 5, *uv.T).toarray()
+    guard = hf._Guard(h, R, z, np.column_stack((uv, z)), uv, tri, (6, 6), 1e-5)
+    guard.trims = [hf._TrimLimit(uv[:4], z[:4], (6, 6), 1e-5, 1.)]
+    seen = []
+
+    def residual(net):
+        seen.append(net)
+        return np.array([[(net[0]+1)/2, 0., 0., 0.]])
+
+    with patch.object(guard, "step", return_value=-2.25*h):
+        result, _ = hf._iterate(h, np.eye(len(h)), R, z, 2., residual, 1, peak=2.,
+                                 jacobian=lambda net: None, guard=guard)
+    np.testing.assert_array_equal(result, -.125*h)
+    np.testing.assert_array_equal(seen, [h, result])
+
+
+def test_protect_trims_keeps_separate_variation_limits_after_knot_insertion():
+    from loadpath import classa, highlightfit as hf, panelerror, surfacing as S
+    from loadpath.benchmarks.highlightfit import benchmark
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [52, 53], axis=0)
+    args = points, faces, .08, (8, 8)
+    opts = dict(energy="guarded", triangle_precision=1e-5)
+    for invalid in (dict(protect_trims=True), dict(protect_trims=1, **opts)):
+        with np.testing.assert_raises_regex(ValueError, "protect_trims"):
+            hf.fit_panel(*args, **invalid)
+    with np.testing.assert_raises_regex(ValueError, "protect_trims"):
+        benchmark(None, None, protect_trims=True)
+
+    ref = hf.fit_panel(*args, energy="variation")
+    uv = ref.sample_uv
+    loops, _ = S._panel_loops(uv, faces)
+    ids = {tuple(q): i for i, q in enumerate(uv)}
+
+    def peaks(fit, key):
+        ev = classa._face_eval(fit.face())
+        return [panelerror._loop_peak(ev, points[[ids[tuple(q)] for q in loop]], loop, 1e-5)[key]
+                for loop in loops]
+
+    limits = peaks(ref, "lower")
+    original = hf.fit_panel(*args, **opts)
+    assert "trimLimitsMm" not in original.fit
+    assert peaks(original, "lower")[1] > peaks(ref, "upper")[1]
+    bounded = hf.fit_panel(*args, **opts, protect_trims=True)
+    refined = hf.fit_panel(*args, **opts, protect_trims=True, light_rounds=1, zebra_refine=True,
+                           span_refine=True, trim_rounds=1)
+    assert refined.fit["spanAccepted"]
+    ceiling = panelerror.triangle_peak(ref.face(), points, faces, uv, 1e-5)["lower"]
+    for fit in (bounded, refined):
+        np.testing.assert_array_equal(fit.sample_uv, uv)
+        assert not fit.fit["trimReferenceKept"]
+        np.testing.assert_allclose(fit.fit["trimLimitsMm"], limits, atol=1e-12, rtol=0)
+        assert np.all(np.array(peaks(fit, "upper")) <= limits)
+        assert np.all(np.array(fit.fit["trimUpperMm"]) <= limits)
+        assert fit.fit["trianglePeak"]["upper"] <= ceiling
+
+    # If the precision consumes a loop's budget, keep the reference.
+    kept = hf.fit_panel(*args, energy="guarded", triangle_precision=limits[1], protect_trims=True)
+    assert kept.fit["trimReferenceKept"]
+    np.testing.assert_array_equal(kept.poles, ref.poles)
+
+
 def test_backtracking_checks_the_triangle_peak_before_the_stripes():
     from unittest.mock import patch
     from loadpath import highlightfit as hf, surfacing as S
@@ -3479,6 +3578,9 @@ if __name__ == "__main__":
               test_peak_seeds_use_only_the_worst_mesh_vertex_per_knot_cell,
               test_peak_contacts_survive_knot_insertion_without_copying_rows_or_limits,
               test_peak_constraints_find_both_signs_of_an_unsampled_crown,
+              test_trim_limit_separates_both_signs_between_edge_samples,
+              test_trim_limit_rechecks_shortened_steps_before_reflections,
+              test_protect_trims_keeps_separate_variation_limits_after_knot_insertion,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,

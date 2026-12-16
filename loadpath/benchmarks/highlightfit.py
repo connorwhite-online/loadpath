@@ -20,6 +20,11 @@ straight segments in both source XYZ and corresponding UV. sourceMm
 and pointMm locate the source and reopened spline at the attained lower
 bound. The summary trimPeak takes the largest lower and upper bounds
 separately. trimMaxMm and maxTrimMm still measure edge midpoints only.
+With --protect-trims, each whole-triangle fit also limits the error
+on each complete trim loop to the corresponding variation fit's peak.
+This includes the span reference used to compare later corrections.
+Compare trimLoopPeaks after STEP readback to the same loss's variation
+row. trimReferenceKept indicates that the reference net was unchanged.
 With --light-rounds and --triangle-precision, also refine the peak fit
 using 15-degree light intervals. That pass omits the four test angles.
 With --zebra-refine and --light-rounds, also try to reduce the worst
@@ -140,10 +145,7 @@ def _peak_change(pair, reference, evaluate, axes, span, atol, stations):
 
 
 def _trim_indices(loops, panel, uv):
-    # The trim builder returns the original projected vertices in loop order.
-    ids = {tuple(uv[i]): i for i in np.unique(panel.faces)}
-    for loop in loops:
-        yield np.array([ids[tuple(q)] for q in loop])
+    yield from highlightfit._trim_indices(loops, panel.faces, uv)
 
 
 def _trim_peaks(evaluate, loops, panel, uv, precision):
@@ -285,7 +287,7 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     return result
 
 
-def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0):
+def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *, protect_trims=False):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
@@ -302,16 +304,18 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
     return highlightfit.fit_panel(panel.vertices, panel.faces, band, energy=energy,
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
                                   light_rounds=refine, zebra_refine=zebra, span_refine=span,
-                                  trim_rounds=trim, match_lights=matched, sweep_lights=swept)
+                                  trim_rounds=trim, match_lights=matched, sweep_lights=swept,
+                                  protect_trims=protect_trims and triangle_precision is not None)
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
-              trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None):
+              trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
+              protect_trims=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
-                                     trim_rounds, match_lights, sweep_lights)
+                                     trim_rounds, match_lights, sweep_lights, protect_trims)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -365,7 +369,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             for method in methods[start:] + methods[:start]:
                 t = process_time()
                 for panel in panels:
-                    _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds)
+                    _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
+                         protect_trims=protect_trims)
                 if trial >= 0:
                     times[method].append(process_time() - t)
         (out / "fit-times.json").write_text(json.dumps(times, indent=2) + "\n")
@@ -378,7 +383,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
         for method in methods:
-            fit = _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds)
+            fit = _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
+                       protect_trims=protect_trims)
             reference = None
             if trim_change_atol is not None and "trimPeakTrailMm" in fit.fit:
                 base = "span-cubic" if method.endswith("-cubic") else "span"
@@ -390,6 +396,9 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                                    sweep_lights=sweep_lights, reference=reference, change_atol=trim_change_atol)
             if reference is not None:
                 row[method]["trimChangeReference"] = base
+            if "trimLimitsMm" in fit.fit:
+                row[method].update(trimLimitsMm=fit.fit["trimLimitsMm"],
+                                   trimReferenceKept=fit.fit["trimReferenceKept"])
             if "lightTrail" in fit.fit:
                 row[method]["lightTrail"] = fit.fit["lightTrail"]
             if "zebraAccepted" in fit.fit:
@@ -424,6 +433,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
     report = dict(bandMm=band, testAnglesDeg=[22.5, 67.5, 112.5, 157.5], faces=rows, summary=summary)
     if triangle_precision is not None:
         report["trianglePrecisionMm"] = triangle_precision
+    if protect_trims:
+        report["protectTrims"] = True
     if light_rounds:
         report["lightRounds"] = int(light_rounds)
     if zebra_rtol is not None:
@@ -452,6 +463,8 @@ if __name__ == "__main__":
     parser.add_argument("--guarded", action="store_true", help="also protect triangle centres and trim midpoints")
     parser.add_argument("--triangle-precision", type=float,
                         help="compare whole-triangle fits and bound trim errors at this precision in mm")
+    parser.add_argument("--protect-trims", action="store_true",
+                        help="limit each loop's peak to the variation fit (requires --triangle-precision)")
     parser.add_argument("--light-rounds", type=int, default=0,
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
     parser.add_argument("--zebra-rtol", type=float,
@@ -483,5 +496,5 @@ if __name__ == "__main__":
                        light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine,
                        span_refine=args.span_refine, trim_spacing=args.trim_spacing, trim_rounds=args.trim_rounds,
                        match_lights=args.match_lights, sweep_lights=args.sweep_lights,
-                       trim_change_atol=args.trim_change_atol)
+                       trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims)
     print(json.dumps(report["summary"], indent=2))
