@@ -3060,6 +3060,30 @@ def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
     assert result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_interior_focus_returns_to_the_edge_within_the_same_budget():
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 1.5*np.exp(-y/17)*np.sin(x/13))
+    opts.update(refine_loss="focus", focus_interior=True, focus_edge_energy=True)
+    # The first interior step puts the maximum back on the rim. The
+    # second step improves it there, and the third fails a guard.
+    first, second, rejected = [highlight.fit(**opts, refine=4+n, focus_steps=n) for n in (1, 2, 3)]
+    for s, n, accepted in ((first, 1, 1), (second, 2, 2), (rejected, 3, 2)):
+        assert (s.fit["focusAttempts"], s.fit["focusAccepted"]) == (n, accepted)
+    energy, peak = _focus_measures(second)
+    old_energy, old_peak = _focus_measures(first)
+    assert energy < old_energy and peak < old_peak
+    assert second.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(second.derivative([0., 1.], [0., 1.], a, b),
+                                      first.derivative([0., 1.], [0., 1.], a, b))
+    np.testing.assert_array_equal(rejected.poles, second.poles)
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(second.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert rejected.fit["trianglePeak"] == second.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
 def test_interior_focus_rejection_keeps_the_last_bound_and_stops():
     from loadpath import highlight
 
@@ -3450,6 +3474,7 @@ if __name__ == "__main__":
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
+              test_interior_focus_returns_to_the_edge_within_the_same_budget,
               test_interior_focus_rejection_keeps_the_last_bound_and_stops,
               test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,

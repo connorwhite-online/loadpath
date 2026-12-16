@@ -2309,8 +2309,9 @@ maximum. Freeze it during the solve and **add** that fraction of the
 local sixth-power cost to the original cost. This at most doubles the
 penalty and concentrates it where high variation persists. Shorten a
 trial until the original area integral and peak both fall. Keep the
-corner, RMS, comb and distance checks. Stop on rejection or if the
-maximum returns to the perimeter.
+corner, RMS, comb and distance checks. Stop on an interior rejection.
+The original run below also stopped if the maximum returned to the
+perimeter. See the roof comparison below for the effect of continuing.
 
 | Reopened STEP | Combined peak before → after | Reflection peak before → after, µrad/mm² | Lights with lower peak |
 |---|---:|---:|---:|
@@ -2425,7 +2426,8 @@ joins.
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --focus-interior --focus-edge-energy --repeats 1
 ```
 
-Compare `interior` with `edgeEnergy`. Both spend four rounds on the
+Compare `interior` with `edgeEnergy` at `d878fe2` to reproduce the
+original run before the roof change below. Both spend four rounds on the
 rim fit and allow three focused attempts. In `highlight.fit` use
 `refine=7, refine_loss="focus", focus_steps=3, focus_interior=True`
 and add `focus_edge_energy=True` for the latter.
@@ -2466,7 +2468,7 @@ opposite order together).
 
 ### Batching curvature checks on open sections
 
-Run the command above and compare `edgeEnergy` against `f3c5dea`.
+Run the command above and compare `edgeEnergy` at `267991f` against `f3c5dea`.
 On a complete grid of open sections the candidate check only needs
 the largest turn count in each direction. Batch the existing walks,
 keeping the same arclength sums and angular threshold. Recheck rows
@@ -2494,6 +2496,41 @@ trials. All 72 STEP data sections and both zebra sheets were unchanged.
 The six reopened windows retained A+ at 65, 129 and 257, with 0.145526 mm
 RMS on 221,184 independent rays, a triangle upper bound below 0.499921 mm
 and a 32-light peak of 51.251 µrad/mm². The windows have no shared joins.
+
+### Following a reflection peak back to the edge
+
+Compare `edgeEnergy` in the command above with `eed81c3`. On the roof
+the first interior step moved the maximum on the fitting grid to an
+edge. With `focus_interior=True`, spend the remaining attempts there,
+keeping the accumulated area penalty. Drop the edge term while the
+peak is inside. Every attempt still costs one round. Both remaining
+roof steps passed the original peak, integral, comb and distance checks.
+
+| Reopened roof STEP | Before | After |
+|---|---:|---:|
+| Maximum source deviation over 698 triangles, mm | 0.46678 | 0.45784 |
+| Combined peak on the independent scan | 1.00662 | 1.00245 |
+| 32-light peak, µrad/mm² | 1.52945 | 1.52781 |
+| 32-light RMS, µrad/mm² | 0.80333 | 0.81034 |
+| 180-light edge peak, µrad/mm² | 1.53137 | 1.52950 |
+
+On the independent grids above the roof peak fell for 18 of 32 lights
+and rose by up to 0.02051 µrad/mm² for the others. Direction and spacing
+RMS rose for all 32. The sixth-power area integral fell 0.060% at both
+16 and 24 Gauss points per span. All 40 corner poles stayed fixed.
+Across the 12 methods, only one of 72 STEP data sections changed.
+All six open windows retained A+ at 65, 129 and 257 with no shared
+joins. RMS on 221,184 independent midpoint rays went from 0.145526
+to 0.145527 mm. The worst triangle upper bound stayed below
+0.499916 mm at 0.000001 mm precision.
+
+The same STEP data and independent checks were obtained on `267991f`.
+On that revision median warm CPU rose from 231 to 317 ms on the roof
+and from 2.455 to 2.536 s for all six fits. The six-fit increase was
+3.3% (95% bootstrap interval 2.2–4.3%, resampling consecutive pairs
+of opposite order together). The 20 alternating pairs ran on one
+logical CPU, excluding mesh preparation, STEP, final grading and
+rendering.
 
 ## Reducing peak error on the six trimmed faces
 

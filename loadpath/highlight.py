@@ -18,6 +18,8 @@ Edge energy weighting uses the same local sixth power as the rim
 integral. Checked on synthetic edge peaks and both Carrera door scans.
 Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
+Following a maximum back to the perimeter was checked on a decaying
+sine surface and the Carrera roof.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
 basis within a fit. Checked against fresh evaluations through a rejected
 step and a retry with different edge weights.
@@ -418,7 +420,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     net peaks strictly inside. Add an area penalty proportional to
     the product of the successive squared local-to-peak norm ratios.
     Backtrack until the original area integral and closed-grid peak
-    both fall. Stop interior refinement if the peak moves to an edge.
+    both fall. If the maximum moves to an edge, keep the accumulated
+    area penalty and use the edge rule there. Omit the edge term while
+    the maximum is inside. Both locations share the same step budget.
     Preserve corner derivatives through order three in both stages.
     A retry with half the edge penalty also consumes a round.
     focusStatus reports 'skipped' if
@@ -761,10 +765,19 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     accepted = heights is not start
                     if refine_loss == "focus":
                         attempts = successes = 0
-                        if rim is not None and accepted:
-                            rows, tangent, w = rim
-                            retry = False
-                            while attempts < focus_steps and square.max() > 0 and at_edge(square):
+                        edge = rim if accepted else None
+                        density = None
+                        retry = False
+                        while attempts < focus_steps and square.max() > 0:
+                            rule = None
+                            if at_edge(square):
+                                if edge is None:
+                                    # Only a successful interior correction can
+                                    # introduce an edge step without a rim fit.
+                                    if density is None:
+                                        break
+                                    edge = _rim_rule(poles, 9)
+                                rows, tangent, w = edge
                                 # Freeze the local norm or energy ratio from the
                                 # accepted net. The rim rule already accounts for
                                 # arc length. A retry only halves the penalty.
@@ -773,29 +786,23 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                 else:
                                     ratio = square[rows, 0] / square.max()
                                     scale = ratio**3 if focus_edge_energy else np.sqrt(ratio)
-                                w = w * scale
-                                start = heights
-                                attempts += 1
-                                heights, square, integral, retry = attempt(
-                                    start, square, integral, (rows, tangent, w), 1, hold_corners=True)
-                                if heights is not start:
-                                    successes += 1
-                                elif not retry:
-                                    break
-                        if focus_interior:
-                            # Keep the full sixth-power area term. The
-                            # extra penalty is at most as large, fading
-                            # where the variation has not stayed high.
-                            density = 1.
-                            while attempts < focus_steps and square.max() > 0 and not at_edge(square):
-                                density = density * (square / square.max())
-                                start = heights
-                                attempts += 1
-                                heights, square, integral, _ = attempt(
-                                    start, square, integral, None, 1, hold_corners=True, density=density)
-                                if heights is start:
-                                    break
+                                edge = rows, tangent, w * scale
+                                rule = edge
+                            elif focus_interior:
+                                # Keep pressure on persistent interior peaks
+                                # even if a later step targets the perimeter.
+                                ratio = square / square.max()
+                                density = ratio if density is None else density * ratio
+                            else:
+                                break
+                            start = heights
+                            attempts += 1
+                            heights, square, integral, retry = attempt(
+                                start, square, integral, rule, 1, hold_corners=True, density=density)
+                            if heights is not start:
                                 successes += 1
+                            elif rule is None or not retry:
+                                break
         net[:, :, axis] = heights
         surface = S.Surface(net, 5, 5)
     distance = np.linalg.norm(surface(*axes) - X, axis=2)
