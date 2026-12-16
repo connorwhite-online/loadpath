@@ -2532,6 +2532,41 @@ of opposite order together). The 20 alternating pairs ran on one
 logical CPU, excluding mesh preparation, STEP, final grading and
 rendering.
 
+### Reusing spline products during reflection fitting
+
+Compare `edgeEnergy` against `19bee23` with the same command above.
+The quadrature points and transformed spline axes are fixed across
+iterations. For the 45 terms in a normal matrix, only 15 ordered
+products on the shorter pole axis are distinct. Keep products on
+both axes up to 2 MiB per basis, including any blocks. Recompute
+the weights each round and preserve the order of the contractions.
+For each new control net, reuse its four left products across all
+nine derivatives.
+
+Across the six windows, matrix assembly took 208.8 → 183.3 ms of
+CPU (12.2% saved). Including the residual derivatives, the time
+was 611.5 → 587.8 ms (3.9% saved). Sum per-window medians over
+16 alternating warm pairs. Resampling pairs within windows gave
+95% intervals of 10.3–13.4% and 1.9–5.5% savings respectively.
+
+With one BLAS thread on one logical CPU, median CPU for all six fits
+together went from 1.843 to 1.815 s over 20 alternating warm pairs.
+The 95% interval for savings includes zero (−2.2 to 3.4%, resampling
+adjacent pairs of opposite order together). This separate timing
+excludes mesh preparation, STEP, final grading and rendering.
+
+Store only two slope columns until the complex light evaluations
+finish, then allocate all nine columns. The largest per-window
+median peak measured with tracemalloc fell from 13.59 to 13.16 MiB
+over four separate warm pairs. Native process memory can differ.
+
+All 76 normal systems and 116 candidate decisions matched. All 72
+STEP data sections and both zebra sheets matched byte for byte.
+The six open windows retained A+ at 65, 129 and 257. RMS stayed
+at 0.145527 mm over 221,184 independent rays and the worst triangle
+upper bound was below 0.499921 mm at 0.00001 mm precision. The
+32-light peak stayed at 51.251 µrad/mm². There are no shared joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

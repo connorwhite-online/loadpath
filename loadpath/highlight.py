@@ -7,6 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
+Basis products assume fixed axes within a fit. Reuse across linearizations
+is checked against uncached products and the six Carrera windows.
 Reusing active constraints is checked against fresh projections and the
 triangle bounds of six reopened Carrera windows.
 The optional rim loss is checked against line integrals on a tilted
@@ -130,10 +132,13 @@ class _TensorBasis:
         self.u, self.v = _axes(poles, lengths, nodes, transforms)
         self.grid = tuple(map(len, nodes))
         self.poles = poles
+        self._products = {}
+        self._product_bytes = 0
 
     def __matmul__(self, c):
         net = c.reshape(self.poles)
-        jets = [self.u[i] @ net @ self.v[j].T for i, j in fairfit._DERIVS]
+        left = [B @ net for B in self.u]
+        jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
     def normal_equations(self, partials, delta, r):
@@ -164,13 +169,23 @@ class _TensorBasis:
         H = gram.reshape(nu, nu, nv, nv).transpose(0, 2, 1, 3).reshape(nu*nv, nu*nv)
         return H + H.T, rhs.ravel()
 
-    @staticmethod
-    def _gram(u, v, derivs, local):
+    def _gram(self, u, v, derivs, local):
         nu, nv = u[0].shape[1], v[0].shape[1]
         gram = np.zeros((nu*nu, nv*nv))
 
-        def pairs(x, y):
-            return (x[:, :, None] * y[:, None, :]).reshape(len(x), -1)
+        def pairs(axis, i, k, start=0, stop=None):
+            # Many derivative pairs use the same two orders on this
+            # axis. Only the weights change between solves. Bound all
+            # retained products for both axes together, including blocks.
+            key = (axis is self.u, i, k, start, stop)
+            if key in self._products:
+                return self._products[key]
+            x, y = axis[i][:, start:stop], axis[k]
+            product = (x[:, :, None] * y[:, None, :]).reshape(len(x), -1)
+            if self._product_bytes + product.nbytes <= S._BASIS_CACHE_MAX_ENTRY:
+                self._products[key] = product
+                self._product_bytes += product.nbytes
+            return product
 
         # Take one triangle in (v order, u order). All terms with the
         # same pair of v derivatives share the right factor, so sum their
@@ -190,9 +205,9 @@ class _TensorBasis:
                 weight = local[:, :, a, b].copy()
                 if a == b:
                     weight *= .5  # Add the transpose once at the end.
-                block += pairs(u[i], u[k]).T @ weight
+                block += pairs(u, i, k).T @ weight
             for start in range(0, nv, width):
-                gram[:, start*nv:(start+width)*nv] += block @ pairs(v[j][:, start:start+width], v[l])
+                gram[:, start*nv:(start+width)*nv] += block @ pairs(v, j, l, start, start+width)
         return gram
 
 
@@ -205,16 +220,19 @@ def _partials(residual, jet):
         perturbed[:, i] += 1e-30j
         values = residual(perturbed).imag
         if i == 0:
-            # The analytic derivatives fill entire sample columns. Keep
-            # them contiguous until the per-sample matrix products below.
-            if graph:
-                columns = np.empty((values.shape[1], jet.shape[1], len(jet)), dtype=values.dtype)
-                partials = columns.transpose(2, 0, 1)
-            else:
-                partials = np.empty((*values.shape, jet.shape[1]), dtype=values.dtype)
+            # Keep only the two slope columns during the complex light
+            # evaluations. Their work arrays can be larger than the jets.
+            count = 2 if graph else jet.shape[1]
+            partials = np.empty((*values.shape, count), dtype=values.dtype)
         np.multiply(values, 1e30, out=partials[:, :, i])
         perturbed[:, i] -= 1e-30j
     if graph:
+        del perturbed, values
+        # The analytic derivatives fill entire sample columns. Keep
+        # them contiguous until the per-sample matrix products below.
+        columns = np.empty((partials.shape[1], jet.shape[1], len(jet)), dtype=partials.dtype)
+        columns[:, :2] = partials.transpose(1, 2, 0)
+        partials = columns.transpose(2, 0, 1)
         residual.fixed_slope_partials(jet, partials[:, :, 2:])
     return np.ascontiguousarray(partials)
 

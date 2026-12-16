@@ -740,6 +740,7 @@ def _graph_partials(jet, highlights, out):
     d[2, 0], d[2, 1], d[2, 2] = -p*yy, -2*(v+p*xy)-q*yy, -2*q*xy-u
     d[3, 1], d[3, 2] = -3*p*yy, -3*(v+q*yy)
     dt = np.concatenate((np.einsum("ijn,jkn->ikn", T, d), T), axis=1)
+    del T, d  # Only the combined tensor is needed while differentiating the lights.
     rows = out.transpose(1, 2, 0)
     rows[:4] = dt * np.sqrt([1., 3., 3., 1.])[:, None, None]
     if highlights is not None:

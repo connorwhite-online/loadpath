@@ -2167,9 +2167,37 @@ def test_highlight_blocked_products_match_both_rectangular_orientations():
         budget = 2 * max(tensor.u[0].nbytes, tensor.v[0].nbytes)
         with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
             H, g = tensor.normal_equations(partials, delta, r)
+        assert sum(p.nbytes for p in tensor._products.values()) <= budget
         np.testing.assert_array_equal(H, H.T)
         for result, reference in [(H, J.T @ J), (g, J.T @ (J @ delta - r))]:
             np.testing.assert_allclose(result, reference, rtol=0, atol=1e-13*np.max(abs(reference)))
+
+
+def test_highlight_reuses_only_fixed_basis_products():
+    from loadpath import fairfit, highlight
+
+    rng = np.random.default_rng(752)
+    for poles in [(7, 9), (9, 7)]:
+        nodes, _ = highlight._quadrature(poles, 6)
+        args = poles, (50., 90.), nodes, None
+        tensor = highlight._TensorBasis(*args)
+        samples = np.prod(tensor.grid)
+        for iteration in range(2):
+            delta = rng.normal(size=np.prod(poles))
+            partials = rng.normal(size=(samples, 4, 9))
+            r = rng.normal(size=4*samples)
+            jets = [tensor.u[i] @ delta.reshape(poles) @ tensor.v[j].T for i, j in fairfit._DERIVS]
+            np.testing.assert_array_equal(tensor @ delta, np.stack(jets, axis=-1).reshape(-1, 9))
+            H, g = tensor.normal_equations(partials, delta, r)
+            if iteration == 0:
+                saved = tensor._products.copy()
+                assert saved
+            else:
+                assert all(tensor._products[key] is p for key, p in saved.items())
+                fresh = highlight._TensorBasis(*args)
+                expected = fresh.normal_equations(partials, delta, r)
+                np.testing.assert_array_equal(H, expected[0])
+                np.testing.assert_array_equal(g, expected[1])
 
 
 def test_highlight_soft_and_refined_tensor_solves_match_dense_scan():
@@ -3380,6 +3408,7 @@ if __name__ == "__main__":
               test_highlight_rectangular_basis_and_quartic_derivatives,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_highlight_blocked_products_match_both_rectangular_orientations,
+              test_highlight_reuses_only_fixed_basis_products,
               test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
