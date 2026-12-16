@@ -519,7 +519,7 @@ before accepting a panel, even on a grid that reproduces XY to within
 roundoff. Apply the two spline bases in blocks sized from their widths
 and the basis cache budget. Keep the largest distance across all blocks
 and use it for the fit report. This saves a second scan on an accepted
-quadratic. The two probe bases themselves still scale with sample count.
+quadratic. At this revision both bases still stored one row per sample.
 
 Compared with `651faca`, the four-window commands above gave identical
 STEP data, grades, triangle bounds and ray errors. For a denser check
@@ -551,6 +551,38 @@ thread. The six Porsche fits took 77.3 → 71.7 ms together. Resampling
 adjacent pairs gave a 95% interval of −5.4% to +14.8% savings, so the
 overall speed change is inconclusive. Blocked products may round
 differently on other BLAS implementations.
+
+### Reusing spline rows at repeated scan coordinates
+
+For a projected grid fit, if an axis exceeds the basis cache budget,
+evaluate its spline rows once per distinct coordinate when the table
+fits the budget and the indices plus table save space. Gather rows
+in the original order for each block or active set. Only exact matches
+share a row. Two measurements at the same position still impose two
+constraints, even if their heights disagree.
+
+Compare with `7f1a8f0` using the same six networks and budgets above.
+For a second comparison add a 256 × 256 grid of first-hit GLB rays
+at cell centres in each window, taking the total from 45,735 to
+438,951 probes. Keep the 442,368 independent rays separate from both
+training sets. The STEP data, grades, triangle bounds and all three
+zebra views matched the corresponding baseline for each set. With the
+extra probes, the worst triangle upper bound was 0.482908 mm on the
++X door. All 24 internal joins retained A+ at all five densities.
+
+| Dense fit | Peak traced MiB | Median CPU, ms |
+|---|---:|---:|
+| Hood, 82,256 probes | 17.46 → 6.30 | 110.7 → 86.0 |
+| Roof, 76,018 probes | 15.83 → 4.24 | 99.0 → 63.7 |
+| Cubic, 262,145 probes | 50.33 → 10.43 | 321.1 → 164.2 |
+| Quadratic, 262,145 probes | 48.00 → 8.01 | 273.5 → 113.4 |
+
+Using the same timing protocol, all six dense fits took 675.1 → 501.4 ms
+together (95% interval for savings 20.9–29.4%). The original six took
+123.4 → 122.4 ms, within timing noise. Checking for repeats adds work
+on scattered scans. On a cubic with 65,537 irregular probes, memory
+stayed at 13.08 MiB and median CPU rose from 49.6 to 51.0 ms over
+60 pairs (95% interval for savings −9.4% to +1.9%).
 
 ## Fairing a shallow panel from mesh vertices
 

@@ -1252,6 +1252,37 @@ def test_panel_grid_scans_xyz_once_on_an_accepted_quadratic():
     assert np.isclose(actual.fit["maxDeviation"], .125)
 
 
+def test_panel_grid_indexes_repeated_coordinates_without_merging_constraints():
+    from unittest.mock import patch
+
+    x, y = np.mgrid[-8:8:17j, 6:-6:13j]
+    X = np.stack((x, y, x + 2*y), axis=-1)
+    # Repeated U, scattered V. Include two adjacent floats and put two
+    # different target heights at the same XY site across a block boundary.
+    rng = np.random.default_rng(5703)
+    sites = [0., .25, np.nextafter(.25, 1.), .5, 1.]
+    u = rng.choice(sites, 513)
+    v = rng.permutation(np.linspace(0., 1., len(u)))
+    probes = np.column_stack((u, v, 16*u - 8, 6 - 12*v, 16*u + 4 - 24*v))
+    probes[-1] = probes[0]
+    probes[-1, 4] += .3
+    probes.flags.writeable = False
+    opts = dict(u_seams=[8], poles=(7, 6), max_deviation=.2, peak_method="project", peak_samples=probes)
+    dense, _ = S.fit_panel_grid(X, .1, **opts)
+    expected, _ = S._height_rows(X, dense.uknots, dense.vknots, probes)
+    # Keep the eigensystem but force both dense probe axes over budget.
+    budget = np.prod(dense.poles.shape[:2])**2 * X.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+        U, W = S._height_rows(X, dense.uknots, dense.vknots, probes, indexed=True)
+        assert U.basis.shape == (len(sites), dense.poles.shape[0])
+        np.testing.assert_array_equal(U[:], expected)
+        assert isinstance(W, np.ndarray)
+        fit, _ = S.fit_panel_grid(X, .1, **opts)
+    assert .19999 < fit.fit["peakSampleMax"] <= .2
+    assert fit.fit == dense.fit
+    np.testing.assert_array_equal(fit.poles, dense.poles)
+
+
 def test_panel_grid_rejects_invalid_or_impossible_height_probes():
     x, y = np.mgrid[:9., :9.]
     X = np.stack((x, y, 0*x), axis=-1)

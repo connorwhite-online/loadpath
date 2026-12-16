@@ -42,7 +42,9 @@ does:
 - `fit_panel_grid`: a rectangular network of quintic patches sharing
   position and the first three derivatives, checked on sewn STEP joins.
   Blocked XYZ peak checks were compared with full scans on six Carrera
-  networks and a quadratic with its largest error in the final block;
+  networks and a quadratic with its largest error in the final block.
+  Indexed probe bases were checked against dense rows on the same six
+  networks with extra grid probes and on shuffled repeated coordinates;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -1732,15 +1734,45 @@ def _probe_basis(knots, parameters):
     return BSpline(knots, np.eye(len(knots) - 6), 5)(np.frombuffer(parameters))
 
 
-def _height_rows(X, ku, kv, samples):
+class _IndexedProbeBasis:
+    """Gather just the requested rows of a repeated scan axis, in probe order."""
+
+    def __init__(self, basis, indices):
+        self.basis = basis
+        self.indices = indices
+        self.shape = (len(indices), basis.shape[1])
+        self.dtype = basis.dtype
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, rows):
+        return self.basis.take(self.indices[rows], axis=0)
+
+
+def _height_rows(X, ku, kv, samples, *, indexed=False):
     """On a rectangular height scan the XY coordinates are affine in UV."""
     from scipy.interpolate import BSpline
 
     def probe_axis(knots, t):
         n = len(knots) - 6
-        if t.nbytes * n > _BASIS_CACHE_MAX_ENTRY:
-            return BSpline(knots, np.eye(n), 5)(t)
-        return _probe_basis(tuple(knots), t.tobytes())
+        capacity = _BASIS_CACHE_MAX_ENTRY // (n * t.itemsize)
+        if len(t) <= capacity:
+            return _probe_basis(tuple(knots), t.tobytes())
+        if indexed and capacity:
+            # A subset with too many distinct coordinates already rules
+            # out a cached basis. Avoid sorting an entire scattered scan.
+            stride = len(t) // (capacity + 1)
+            sites = np.unique(t[::stride])
+            if stride > 1 and len(sites) <= capacity:
+                sites = np.unique(t)
+            # Index only exact repeats, and only if the table plus its
+            # row indices is smaller than the original dense matrix.
+            size = sites.nbytes * n + len(t) * np.dtype(np.intp).itemsize
+            if len(sites) <= capacity and size < t.nbytes * n:
+                table = _probe_basis(tuple(knots), sites.tobytes())
+                return _IndexedProbeBasis(table, np.searchsorted(sites, t))
+        return BSpline(knots, np.eye(n), 5)(t)
 
     lo, hi = X[0, 0, :2], X[-1, -1, :2]
     for axis, n in enumerate(X.shape[:2]):
@@ -1804,7 +1836,7 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         if predicting and np.any(np.abs(a) > peak):
             return a
         if len(probes) <= block:
-            b = np.einsum('ij,ij->i', U @ z, W) - probes
+            b = np.einsum('ij,ij->i', U[:] @ z, W[:]) - probes
             return np.concatenate((a, b))
         # Preserve global row order for the active-set selection.
         error = np.empty(a.size + len(probes), dtype=np.result_type(a, U, W, z, probes))
@@ -2061,7 +2093,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
                 or (samples[:, :2] < 0).any() or (samples[:, :2] > 1).any()):
             raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
         if project:
-            extra = _height_rows(X, tu, tv, samples)
+            extra = _height_rows(X, tu, tv, samples, indexed=True)
         else:
             extra = _rowkron(BSpline.design_matrix(samples[:, 0], tu, degree),
                              BSpline.design_matrix(samples[:, 1], tv, degree))
