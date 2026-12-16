@@ -40,7 +40,9 @@ does:
   `trim_panel` restores the projected rim and openings, checked on a
   notched panel with a hole and the Porsche hood;
 - `fit_panel_grid`: a rectangular network of quintic patches sharing
-  position and the first three derivatives, checked on sewn STEP joins;
+  position and the first three derivatives, checked on sewn STEP joins.
+  Blocked XYZ peak checks were compared with full scans on six Carrera
+  networks and a quadratic with its largest error in the final block;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -1765,6 +1767,22 @@ class _HeightActiveSet:
         self.modes = self.rows = self.signs = self.projected = None
 
 
+def _probe_block_size(row_bytes):
+    # Align successive blocks alike and leave room to absorb a lone tail.
+    capacity = max(2, int(_BASIS_CACHE_MAX_ENTRY // row_bytes) - 1)
+    return 1 << (capacity.bit_length() - 1)
+
+
+def _probe_blocks(count, block):
+    start = 0
+    while start < count:
+        stop = start + block
+        if stop == count - 1:  # A single-row GEMV can round differently.
+            stop += 1
+        yield slice(start, stop)
+        start = stop
+
+
 def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
     """Project the heights into slabs using only active point constraints.
 
@@ -1775,12 +1793,8 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
 
-    # Keep the two basis slices, U @ z, targets and errors together in
-    # the basis working set. Round down to a power of two so successive
-    # blocks have the same alignment. Leave room to absorb a lone tail.
-    row_bytes = (U.shape[1] + 2 * W.shape[1] + 2) * P.itemsize
-    capacity = max(2, int(_BASIS_CACHE_MAX_ENTRY // row_bytes) - 1)
-    block = 1 << (capacity.bit_length() - 1)
+    # Keep the two basis slices, U @ z, targets and errors together.
+    block = _probe_block_size((U.shape[1] + 2 * W.shape[1] + 2) * P.itemsize)
 
     def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()
@@ -1792,19 +1806,12 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         if len(probes) <= block:
             b = np.einsum('ij,ij->i', U @ z, W) - probes
             return np.concatenate((a, b))
-        # Preserve global row order for the active-set selection. A
-        # single-row product can switch to a differently rounded GEMV.
+        # Preserve global row order for the active-set selection.
         error = np.empty(a.size + len(probes), dtype=np.result_type(a, U, W, z, probes))
         error[:a.size] = a
         b = error[a.size:]
-        start = 0
-        while start < len(b):
-            stop = start + block
-            if stop == len(b) - 1:
-                stop += 1
-            rows = slice(start, stop)
+        for rows in _probe_blocks(len(b), block):
             np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=b[rows])
-            start = stop
         b -= probes
         return error
 
@@ -2060,29 +2067,41 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
                              BSpline.design_matrix(samples[:, 1], tv, degree))
 
     def extra_peak(P):
-        if project:
-            U, W = extra
-            points = np.einsum('kij,ij->ik', U @ P.transpose(2, 0, 1), W)
-        else:
+        if not project:
             points = extra @ P.reshape(-1, 3)
-        return np.linalg.norm(points - samples[:, 2:], axis=1).max()
+            return np.linalg.norm(points - samples[:, 2:], axis=1).max()
 
-    def meets_peak(P, d):
-        return max_deviation is None or (d.max() <= max_deviation and (extra is None or extra_peak(P) <= max_deviation))
+        # Verify all three coordinates even though the solver moves only Z.
+        # Budget both bases, three U @ P products, XYZ targets and errors.
+        U, W = extra
+        block = _probe_block_size((U.shape[1] + 4 * W.shape[1] + 6) * P.itemsize)
+        peak = 0.
+        for rows in _probe_blocks(len(U), block):
+            delta = np.einsum('kij,ij->ik', U[rows] @ P.transpose(2, 0, 1), W[rows])
+            delta -= samples[rows, 2:]
+            peak = np.maximum(peak, np.linalg.norm(delta, axis=1).max())
+        return peak
 
     def grid(P):
         return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
 
-    def result(P, d):
+    def result(P, d, *, check_peak=False):
+        # Use the very same scan to accept a trial and report its peak.
+        grid_max = float(d.max())
+        if check_peak and max_deviation is not None and not grid_max <= max_deviation:
+            return None
+        if extra is not None:
+            additional = float(extra_peak(P))
+            if check_peak and not additional <= max_deviation:
+                return None
         s = Surface(P, degree, degree, uknots=ku, vknots=kv)
         s.fit = dict(rmsTolerance=float(rms_tolerance), rmsDeviation=float(np.sqrt(np.mean(d**2))),
-                     maxDeviation=float(d.max()), meanDeviation=float(d.mean()), poles=[nu, nv])
+                     maxDeviation=grid_max, meanDeviation=float(d.mean()), poles=[nu, nv])
         if max_deviation is not None:
             s.fit["peakMethod"] = peak_method
         if extra is not None:
-            additional = float(extra_peak(P))
             s.fit.update(peakSampleCount=len(samples), peakSampleMax=additional,
-                         gridMaxDeviation=s.fit["maxDeviation"], maxDeviation=max(additional, s.fit["maxDeviation"]))
+                         gridMaxDeviation=grid_max, maxDeviation=max(additional, grid_max))
         return s
 
     # A quadratic has exactly zero cost, even on nonuniform networks.
@@ -2091,8 +2110,10 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
     Y = X - grid(base)
     d = np.linalg.norm(Y, axis=-1)
     base_within_rms = np.mean(d**2) <= rms_tolerance**2
-    if base_within_rms and meets_peak(base, d):
-        return result(base, d)
+    if base_within_rms:
+        s = result(base, d, check_peak=True)
+        if s is not None:
+            return s
 
     # The first six modes span the quadratics (1, u, v, uu, uv, vv).
     # Use direct regularized solves for large nets or when the largest
@@ -2161,8 +2182,8 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             P[:, :, 2] = Z
             d = np.linalg.norm(grid(P) - X, axis=-1)
             if d.max() <= max_deviation and np.mean(d**2) <= rms_tolerance**2:
-                s = result(P, d)
-                if s.fit["maxDeviation"] <= max_deviation:
+                s = result(P, d, check_peak=True)
+                if s is not None:
                     return s
         raise ValueError("could not resolve both error bounds with peak_samples")
 
@@ -2187,7 +2208,10 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             step *= 2
         if np.mean(d**2) > rms_tolerance**2:
             raise ValueError("cannot resolve the RMS tolerance at this coordinate scale")
-    if fair and not meets_peak(P, d):
+    if fair:
+        s = result(P, d, check_peak=True)
+        if s is not None:
+            return s
         from ._panelfair import fair_modes
 
         # No feasible fit can have an RMS larger than its peak limit.

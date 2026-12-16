@@ -512,6 +512,46 @@ patches passed. This is a floating-point upper bound on distance from
 the GLB to the STEP inside these windows. It does not bound the reverse
 direction or establish the shape of the original vehicle's CAD skin.
 
+### Bounding the final XYZ check on projected networks
+
+The projection solver constrains height. Check the full XYZ distance
+before accepting a panel, even on a grid that reproduces XY to within
+roundoff. Apply the two spline bases in blocks sized from their widths
+and the basis cache budget. Keep the largest distance across all blocks
+and use it for the fit report. This saves a second scan on an accepted
+quadratic. The two probe bases themselves still scale with sample count.
+
+Compared with `651faca`, the four-window commands above gave identical
+STEP data, grades, triangle bounds and ray errors. For a denser check
+use `bench.porsche_reflection.six_faces(path, guard=True)`, adding
+the clipped vertices from `bench.porsche_window_mesh.meshes` to each
+window's probes. Apply the same 33 × 33 grid, central seams, 8 × 8
+poles per patch and 0.25/0.48 mm budgets to all six windows.
+
+All 45,735 probes, 4,186 clipped triangles and 442,368 fresh rays stayed
+inside 0.50 mm. The largest triangle upper bound was 0.485549 mm on
+the windshield at 0.000001 mm precision. Whole surfaces and reopened
+networks passed A+ at 36, 65, 72, 129 and 257 stations. The 24 joins
+are internal to the six separate windows. Analytic zebra pixels at
+35°, 80° and 125° matched the unsplit surfaces and the previous STEP.
+
+| Complete grid fit | Peak traced MiB | Median CPU, ms |
+|---|---:|---:|
+| Hood, 16,720 probes | 8.36 → 4.29 | 21.5 → 18.2 |
+| Roof, 10,482 probes | 5.26 → 2.80 | 12.3 → 12.8 |
+| Cubic, 262,145 probes | 110.05 → 50.33 | 258.9 → 208.1 |
+| Quadratic, 262,145 probes | 110.04 → 48.00 | 293.7 → 191.7 |
+
+The dense controls use 512² midpoints plus a seam intersection on
+a 33 × 25 grid with a 0.10 mm limit. Both retained four A+ joins.
+Measure warm fits including patch extraction, excluding input arrays,
+preparation, STEP and grading. Use four pairs for tracemalloc peaks
+and 20 alternating pairs for CPU on one logical CPU and one BLAS
+thread. The six Porsche fits took 77.3 → 71.7 ms together. Resampling
+adjacent pairs gave a 95% interval of −5.4% to +14.8% savings, so the
+overall speed change is inconclusive. Blocked products may round
+differently on other BLAS implementations.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

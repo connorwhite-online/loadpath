@@ -1229,6 +1229,29 @@ def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
     np.testing.assert_allclose(grid + other.grid(17, 13)[2], 2*X, atol=1e-10)
 
 
+def test_panel_grid_scans_xyz_once_on_an_accepted_quadratic():
+    from unittest.mock import patch
+
+    x, y = np.mgrid[-8:8:17j, 6:-6:13j]
+    X = np.stack((x, y, x + 2*y), axis=-1)
+    t = (np.arange(9) + .5)/9
+    probes = np.column_stack((t, t, 16*t - 8, 6 - 12*t, 4 - 8*t))
+    probes[-1, -1] += .125
+    probes.flags.writeable = False
+    opts = dict(u_seams=[8], poles=(7, 6), max_deviation=.2, peak_method="project", peak_samples=probes)
+    expected, _ = S.fit_panel_grid(X, .1, **opts)
+    nu, nv = expected.poles.shape[:2]
+    # The final probe carries the peak. Absorb it into the second block
+    # and reuse the measured peak when reporting the accepted surface.
+    budget = 5 * (nu + 4*nv + 6) * X.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), patch.object(np, "einsum", wraps=np.einsum) as dot:
+        actual, _ = S.fit_panel_grid(X, .1, **opts)
+    assert [c.args[1].shape[1] for c in dot.call_args_list if c.args[0] == "kij,ij->ik"] == [4, 5]
+    np.testing.assert_array_equal(actual.poles, expected.poles)
+    assert actual.fit == expected.fit
+    assert np.isclose(actual.fit["maxDeviation"], .125)
+
+
 def test_panel_grid_rejects_invalid_or_impossible_height_probes():
     x, y = np.mgrid[:9., :9.]
     X = np.stack((x, y, 0*x), axis=-1)
