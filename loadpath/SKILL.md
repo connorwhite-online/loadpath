@@ -611,7 +611,8 @@ Not every part is printed. Leave `process` out and say how it is made:
   also writes the pattern and mold halves to print. Ceramics:
   `loadpath slipcast cup.stl --body porcelain --wall 3` (MCP `loadpath_slipcast`)
   gives minutes in the plaster mold, the wall the shape really gets, shrinkage
-  and mold scale, kiln sag, and the mold halves. docs/CASTING.md.
+  and mold scale, kiln sag, and the mold (one open piece when the cast lifts
+  straight out, else two halves). docs/CASTING.md.
 - **Designed to be fed**: add `"feed"` to `casting` (the shapes where the riser
   or gate joins, or `"auto"`) and the optimizer places metal so every region
   freezes toward the feeder: the design is poured every few iterations and
