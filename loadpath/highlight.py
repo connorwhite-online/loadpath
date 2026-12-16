@@ -7,6 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
+Splitting each local Gram matrix by derivative order was checked against
+dense Jacobians and the original products on six Carrera windows.
 Basis products assume fixed axes within a fit. Reuse across linearizations
 is checked against uncached products and the six Carrera windows.
 Reusing active constraints is checked against fresh projections and the
@@ -176,13 +178,22 @@ class _TensorBasis:
         first, leaving one small Gram matrix per sample.
         """
         derivs = fairfit._DERIVS
-        local = partials.swapaxes(1, 2) @ partials
         error = (partials @ (self @ delta)[:, :, None]).ravel() - r
         projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
         nu, nv = self.poles
         rhs = np.zeros(self.poles)
         for a, (i, j) in enumerate(derivs):
             rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
+        del error, projected
+
+        # A single P.T @ P can dispatch a symmetric rank-k update for
+        # every tiny matrix. Write two rectangular products instead,
+        # separating the first and second derivatives from the thirds.
+        # Each row still contracts over all residual components at once.
+        third = derivs.index((3, 0))
+        local = np.empty((len(partials), len(derivs), len(derivs)), dtype=partials.dtype)
+        for rows in (slice(None, third), slice(third, None)):
+            np.matmul(partials[:, :, rows].swapaxes(1, 2), partials, out=local[:, rows])
 
         # Contract the shorter pole axis first. Its pair products occur
         # once per derivative pair, the longer ones only once per group.

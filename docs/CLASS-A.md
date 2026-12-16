@@ -2959,6 +2959,44 @@ Replaying the six projection sequences took 818 → 785 ms median CPU
 on one logical CPU with one BLAS thread, resampling adjacent pairs
 together and excluding mesh preparation, STEP, grading and rendering.
 
+### Assembling local Gram matrices for the reflection fit
+
+Compare the three-step `edgeEnergy` command above with `a9e4f09`.
+For each sample, NumPy can dispatch a symmetric rank-k update for
+the small product PᵀP of residual derivatives. Fill the same matrix
+with two rectangular products, one for the rows through the second
+derivatives and one for the third derivatives. Both use every residual
+component. Finish the right-hand side first so the two temporary
+vectors are released before allocating the matrices.
+
+All 12,582,864 local entries, 76 systems and 84 triangle checks matched
+on this host. All 72 STEP data sections and both zebra sheets matched.
+The six reopened windows kept A+ at 65, 129, 257 and 513 stations.
+The largest triangle bound was 0.499919 mm at 0.00001 mm precision.
+RMS on 221,184 independent rays stayed at 0.145526 mm. The windows
+have no shared joins.
+
+| Warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Normal equation assembly | 207.4 ms | 184.4 ms | 8.3% to 12.9% |
+| Six complete fits | 1.778 s | 1.844 s | −6.8% to 6.7% |
+
+Use 20 alternating warm pairs on one logical CPU with one BLAS
+thread. Sum per-window medians for assembly, including tensor
+contractions and excluding differentiation. Time the six fits
+together separately, excluding preparation, STEP, grading and
+rendering. Bootstrap pairs within windows for assembly and
+adjacent pairs of opposite order for complete fits. The new version was faster in 13 of 20 pairs,
+but the median increased and the interval includes zero.
+
+Over four warm pairs the largest median peak allocation traced by
+Python fell from 3.76 to 3.15 MiB for assembly and from 13.21 to
+12.87 MiB for a complete window fit. Speed and rounding depend on
+the BLAS implementation. The fitter supplies contiguous sample rows.
+In 168 synthetic cases eight column-major inputs with 40 residuals
+rounded differently. The maximum absolute change in a double-precision
+local entry was 1.42 × 10⁻¹⁴.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

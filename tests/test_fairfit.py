@@ -2517,6 +2517,28 @@ def test_highlight_tensor_refinement_matches_dense_normal_equations():
         highlight.fit(np.zeros((24, 24, 3)), 2, poles=np.array([24, 24], np.int8))
 
 
+def test_highlight_local_gram_keeps_cross_terms_between_derivative_orders():
+    from unittest.mock import patch
+    from loadpath import highlight
+
+    rng = np.random.default_rng(401)
+    poles = (7, 8)
+    nodes, _ = highlight._quadrature(poles, 3)
+    tensor = highlight._TensorBasis(poles, (85., 50.), nodes, None)
+    count = np.prod(tensor.grid)
+    delta = rng.normal(size=np.prod(poles))
+    for components in (1, 4, 10, 16):
+        # Check all local entries before the symmetric sum and spline
+        # contractions can hide an error in one of the off-diagonal blocks.
+        partials = rng.normal(size=(count, components, 9))
+        partials.flags.writeable = False
+        with patch.object(tensor, "_gram", wraps=tensor._gram) as gram:
+            tensor.normal_equations(partials, delta, np.zeros(count*components))
+        local = gram.call_args.args[-1].reshape(count, 9, 9)
+        expected = np.einsum("nri,nrj->nij", partials, partials)
+        np.testing.assert_allclose(local, expected, rtol=1e-13, atol=1e-14)
+
+
 def test_highlight_blocked_products_match_both_rectangular_orientations():
     from unittest.mock import patch
     from loadpath import highlight, surfacing as S
@@ -4038,6 +4060,7 @@ if __name__ == "__main__":
               test_height_graph_variation_and_jacobian_match_fairfit,
               test_highlight_rectangular_basis_and_quartic_derivatives,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
+              test_highlight_local_gram_keeps_cross_terms_between_derivative_orders,
               test_highlight_blocked_products_match_both_rectangular_orientations,
               test_highlight_reuses_only_fixed_basis_products,
               test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
