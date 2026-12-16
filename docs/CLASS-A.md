@@ -2997,6 +2997,50 @@ In 168 synthetic cases eight column-major inputs with 40 residuals
 rounded differently. The maximum absolute change in a double-precision
 local entry was 1.42 × 10⁻¹⁴.
 
+### Reducing peak allocation during reflection fitting
+
+Compare the same three-step `edgeEnergy` run with `483adb5`. Store
+the unweighted curvature derivatives in the first four output rows
+until every light has used them. Apply the higher-power correction
+one residual at a time. Release the graph intermediates before the
+light pass and the old eigenvectors before the next assembly.
+
+| Largest median peak across six windows | Before | After |
+|---|---:|---:|
+| One complex slope evaluation | 5.10 MiB | 4.07 MiB |
+| Seven fixed-slope columns | 3.43 MiB | 2.36 MiB |
+| All nine columns including layout conversion | 6.33 MiB | 5.80 MiB |
+| One complete window fit | 12.87 MiB | 11.39 MiB |
+
+Measure each operation separately with `tracemalloc` over four
+alternating warm pairs. For derivatives replay all 76 linearizations
+and take the largest median. The inputs and the caller's buffer for
+the seven columns are allocated before tracing. The complete fit
+includes its own buffers. These peaks measure traced allocations
+and exclude process overhead and untraced native memory.
+
+| Warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Loss derivatives | 400.6 ms | 400.8 ms | −2.5% to 1.9% |
+| Six complete fits | 1.778 s | 1.830 s | −6.2% to 3.5% |
+
+Use 20 alternating warm pairs on one logical CPU with one BLAS
+thread. Sum per-window medians for differentiation. Time all six
+fits together separately, excluding preparation, STEP, grading and
+rendering. Bootstrap pairs within windows for derivatives and
+adjacent pairs of opposite order for complete fits.
+Both intervals include zero. Each revision was faster in 10 of
+20 complete fits.
+
+All 13,980,960 loss derivatives, 76 systems, 72 STEP data sections
+across the benchmark variants and both zebra sheets matched on this
+host. The reopened windows retained 0.145526 mm RMS on 221,184
+independent rays and a 0.499919 mm triangle bound at 0.00001 mm
+precision. All six grade A+ at 65, 129, 257 and 513 stations. On
+both revisions the rear glass grades `none` at 84, 172, 213, 368
+and 464 stations with three curvature extrema. The grade depends
+on sampling. The windows have no shared joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

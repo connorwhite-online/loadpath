@@ -26,6 +26,8 @@ the same cage with
    difference of the energy (1e-5), rigid motions free
    (tests/test_fairfit.py). The packed calculation was checked against
    the full curvature frame on skew charts and Carrera C3 grids.
+   Reusing the curvature rows for fixed-slope derivatives was checked
+   against complex steps and the original systems on six Carrera scans.
    `"plate"` is thin-plate bending on the fine
    limit mesh (cotangent operators) and `"bending"` is
    `subd.cage_bending`'s Laplacian squared on the cage, both kept for
@@ -679,6 +681,23 @@ def graph_variation(jet, weights=1., *, highlights=None):
     Checked against fairfit's full tensor and first variation with
     oblique strip lights and on the six Carrera height scans.
     """
+    # Release the connection and basis-change intermediates before the
+    # light pass, particularly for the two complex slope perturbations.
+    variation, lighting = _graph_terms(jet, weights, frame=highlights is not None)
+    if lighting is None:
+        return variation
+
+    from .stripefield import Field
+
+    t, n, e, f, B, area = lighting
+    if type(highlights) is not Field:
+        B, t = np.ascontiguousarray(B), np.ascontiguousarray(t)
+    stripes = highlights.residual(t, (n, e, f, B))
+    return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
+
+
+def _graph_terms(jet, weights, *, frame):
+    """Weighted curvature variation and optional unweighted lighting inputs."""
     x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
     G, area, a, b, c = _graph_metric(x, y)
     u = (x*xx + y*xy) / G
@@ -697,21 +716,16 @@ def graph_variation(jet, weights=1., *, highlights=None):
     first = a**3*t0
     variation = np.column_stack((first, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
     variation = variation * np.sqrt(weights / area)[:, None]
-    if highlights is None:
-        return variation
+    if not frame:
+        return variation, None
 
     # The stripe field needs the unweighted tensor and the same oriented
     # frame as _Exact.tensor. Form its components in contiguous rows
     # so Field._per_light can consume the transposed views directly.
-    from .stripefield import Field
-
     n, e, f = _graph_frame(x, y, area, a, b, c)
     B = (np.stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area).T
     t = (np.stack((first, a*a*p, a*m, last)) / area).T
-    if type(highlights) is not Field:
-        B, t = np.ascontiguousarray(B), np.ascontiguousarray(t)
-    stripes = highlights.residual(t, (n, e, f, B))
-    return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
+    return variation, (t, n, e, f, B, area)
 
 
 def _graph_partials(jet, highlights, out):
@@ -726,8 +740,12 @@ def _graph_partials(jet, highlights, out):
     # At fixed slopes this is also its derivative w.r.t. the third jet.
     # The four transformed third derivatives are the last four columns
     # of dt. Fill the first three from the same transform below.
-    dt = np.zeros((4, 7, len(x)))
+    # The first four residuals are dt itself up to row weights. Keep
+    # them unweighted until every light has used the full transform.
+    rows = out.transpose(1, 2, 0)
+    dt = rows[:4]
     T = dt[:, 3:]
+    T.fill(0.)
     T[0, 0] = a**3
     T[1, 0], T[1, 1] = a*a*b, a*a*c
     T[2, 0], T[2, 1], T[2, 2] = a*b*b, 2*a*b*c, a*c*c
@@ -743,9 +761,7 @@ def _graph_partials(jet, highlights, out):
     d[2, 0], d[2, 1], d[2, 2] = -p*yy, -2*(v+p*xy)-q*yy, -2*q*xy-u
     d[3, 1], d[3, 2] = -3*p*yy, -3*(v+q*yy)
     np.einsum("ijn,jkn->ikn", T, d, out=dt[:, :3])
-    del d
-    rows = out.transpose(1, 2, 0)
-    np.multiply(dt, np.sqrt([1., 3., 3., 1.])[:, None, None], out=rows[:4])
+    del d, p, q, u, v, G
     if highlights is not None:
         # B is linear in the three second derivatives.
         dB = np.zeros((3, 3, len(x)))
@@ -756,6 +772,7 @@ def _graph_partials(jet, highlights, out):
         B = np.einsum("ijn,jn->in", dB, jet.T[2:5])
         frame = _graph_frame(x, y, area, a, b, c)
         highlights._fixed_frame_partials(frame, B, dB, dt, rows[4:])
+    dt[1:3] *= np.sqrt(3.)
     rows *= np.sqrt(area)
 
 

@@ -41,6 +41,8 @@ basis within a fit. Checked against fresh evaluations through a rejected
 step and a retry with different edge weights.
 Fixed-slope derivatives are checked against nine complex steps on flat,
 steep and obliquely lit graphs, including singular strip directions.
+Updating one residual at a time was checked on reused derivative
+buffers and against the full products on six Carrera windows.
 Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
@@ -194,6 +196,7 @@ class _TensorBasis:
         local = np.empty((len(partials), len(derivs), len(derivs)), dtype=partials.dtype)
         for rows in (slice(None, third), slice(third, None)):
             np.matmul(partials[:, :, rows].swapaxes(1, 2), partials, out=local[:, rows])
+        del partials  # The spline contractions only need the local matrices.
 
         # Contract the shorter pole axis first. Its pair products occur
         # once per derivative pair, the longer ones only once per group.
@@ -478,9 +481,16 @@ class _GraphLoss:
             else:
                 scale, change = square, 2*dot
                 weights = _sixth_weights(jet, weights, self.rim)
-            out *= scale[:, :, None]
-            out += r[:, :, None] * change[:, None, :]
-        out *= weights[:, :, None]
+            # Apply the rank-one correction one residual at a time.
+            # A full outer product duplicates all seven columns for
+            # every light, even though each row is independent.
+            for i in range(out.shape[1]):
+                row = out[:, i]
+                row *= scale
+                row += r[:, i:i+1] * change
+                row *= weights
+        else:
+            out *= weights[:, :, None]
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
@@ -802,6 +812,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         else:
             raise ValueError("could not resolve the peak over the supplied triangles")
         if refine:
+            del V, modes  # Refinement builds a new eigensystem at the projected net.
             # Predict active points during the multiplier search only,
             # after fixing the initial RMS ceiling.
             warm = S._HeightActiveSet()
@@ -1189,6 +1200,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             # Enforce exact zeros even after the basis changes.
             modes[fixed.ravel()] = 0.
         rhs = V.T @ g
+        del H, g
         if not np.any(rhs):
             break
 
@@ -1220,6 +1232,9 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                     return heights
             c, heights = trial, best
             jet, r = next_jet, values.ravel()
+            # Only a certified step ends the retries on these modes.
+            # Release them before assembling the next linearization.
+            del V, modes
             break
         else:
             break

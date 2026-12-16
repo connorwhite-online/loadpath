@@ -2785,6 +2785,28 @@ def test_graph_loss_partials_match_nine_independent_complex_steps():
                 np.testing.assert_array_equal(actual[[flat, tilted]], 0.)
 
 
+def test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes():
+    from loadpath import highlight, stripefield
+
+    poles, order = (7, 8), 9
+    _, weights = highlight._quadrature(poles, order, boundary=True)
+    lights = stripefield.Field(angles=[0., 35., 122.], view=[1., -2., 3.])
+    loss = highlight._GraphLoss(lights, weights, 6, highlight._rim_rule(poles, order))
+    jet = np.random.default_rng(471).normal(size=(len(weights), 9))
+    jet.flags.writeable = False
+    # The solver supplies a strided slice between populated slope columns.
+    # Start with poisoned rows and reuse the same storage for a flat graph.
+    storage = np.full((loss(jet).shape[1], 9, len(jet)), np.nan)
+    storage[:, :2] = -1.
+    out = storage.transpose(2, 0, 1)[:, :, 2:]
+    loss.fixed_slope_partials(jet, out)
+    expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)[2:]], axis=2)
+    np.testing.assert_allclose(out, expected, rtol=1e-11, atol=1e-12)
+    loss.fixed_slope_partials(np.zeros_like(jet), out)
+    np.testing.assert_array_equal(out, 0.)
+    np.testing.assert_array_equal(storage[:, :2], -1.)
+
+
 def test_higher_graph_powers_recover_residual_without_revisiting_lights():
     from unittest.mock import patch
     from loadpath import highlight, stripefield
@@ -4113,6 +4135,7 @@ if __name__ == "__main__":
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
               test_graph_loss_partials_match_nine_independent_complex_steps,
+              test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes,
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
               test_extra_light_banks_use_their_own_frequencies,
