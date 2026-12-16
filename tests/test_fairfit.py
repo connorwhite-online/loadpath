@@ -3532,6 +3532,18 @@ def test_triangle_refinement_follows_a_moving_peak():
     check = panelerror.triangle_peak(refined.face(), samples[:, 2:], triangles, samples[:, :2], 1e-6)
     assert check["upper"] <= .5
 
+    # Interleave a nonbinding probe with the mesh vertices. Every trial
+    # must use the compacted vertex order even as new witnesses arrive.
+    extra = np.insert(samples, 1, [.5, .5, 0., .8, 0.], axis=0)
+    faces = np.array([0, 2, 3, 4], dtype=np.uint8)[triangles]
+    interleaved = dict(options, peak_samples=extra, peak_triangles=faces)
+    with patch.object(panelerror, "_triangle_boxes", wraps=panelerror._triangle_boxes) as boxes:
+        repeated = highlight.fit(scan, **interleaved, refine=2)
+    boxes.assert_called_once()
+    np.testing.assert_array_equal(repeated.poles, refined.poles)
+    assert repeated.fit["triangleWitnessUV"] == refined.fit["triangleWitnessUV"]
+    assert repeated.fit["trianglePeak"] == peak
+
     # Integrate on different Gauss nodes from the three-point fit.
     q, w = np.polynomial.legendre.leggauss(6)
     nodes = [(np.arange(n)[:, None] + (1+q)/2).ravel()/n for n in (2, 3)]

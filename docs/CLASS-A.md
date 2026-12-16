@@ -2691,6 +2691,35 @@ The 95% bootstrap interval for the change included zero (−5.8 to
 measurements used one logical CPU and one BLAS thread, excluding
 mesh preparation, STEP, final grading and rendering.
 
+### Reusing vertex weights in triangle checks
+
+Compare `edgeEnergy` with `68e2374` using the same three focus steps.
+Only the heights change during refinement. Read the original mesh
+vertices' quintic weights from the probe rows and locate the knot
+spans of each triangle once per fit. Gather the rows in mesh order
+if other probes interrupt the vertices. Fall back to fresh calculations
+when either allocation exceeds its 2 MiB limit. Recompute all 3D
+errors, curvature bounds and adaptive samples on each trial.
+
+Across the six windows, 83 checks needed six sets of span ranges.
+All 57,354 adaptive samples remained. The largest set of ranges took
+34,752 bytes. Median peak memory traced by Python rose by at most
+0.034 MiB per window over four warm pairs. All 72 STEP data sections
+and both zebra sheets matched. The six reopened windows kept A+
+at 65, 129 and 257 stations. The triangle upper bound stayed at
+0.499921 mm and RMS on 221,184 independent rays at 0.145526 mm.
+
+Triangle checks including span setup took 134.1 → 123.6 ms CPU,
+summing the six medians over 20 alternating warm pairs per window.
+Resampling pairs within each window gave a 95% bootstrap interval
+of 5.6–9.3% saved. All six medians fell.
+
+In a separate 20-pair run, median CPU for all six fits went from
+1.704 to 1.706 s. The 95% interval for savings included zero
+(−1.6 to +2.9%, resampling adjacent pairs of opposite order together).
+Both runs used one logical CPU and one BLAS thread, excluding mesh
+preparation, STEP, final grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

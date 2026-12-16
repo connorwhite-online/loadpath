@@ -11,6 +11,8 @@ Basis products assume fixed axes within a fit. Reuse across linearizations
 is checked against uncached products and the six Carrera windows.
 Reusing active constraints is checked against fresh projections and the
 triangle bounds of six reopened Carrera windows.
+Fixed triangle vertex rows and knot spans are checked against fresh
+bounds on a moving peak with interleaved probes and six Carrera scans.
 The optional rim loss is checked against line integrals on a tilted
 graph and independent reflection scans of the reopened windows.
 The optional focus step assumes that larger local variation at a scan
@@ -649,12 +651,23 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             # change. Reuse the spline bases and recenter each trial exactly
             # as for a fresh face, including all three error components.
             ev = _BSplineFace.from_surface(surface)
+            boxes = panelerror._fixed_boxes(ev._Bu, ev._Bv, mesh[2], mesh[1])
+            # The probe rows use the same quintic axes as the triangle
+            # evaluator. Gather once if other probes interrupt the mesh.
+            nvertices = len(used)
+            prefix = used[-1] == nvertices - 1  # sorted unique indices
+            gathered = None
+            if not prefix and nvertices * sum(poles) * U.itemsize <= S._BASIS_CACHE_MAX_ENTRY:
+                gathered = U[used], W[used]
 
             def certify(heights):
                 nonlocal check, U, W, values
                 ev.origin[axis] = heights[0, 0]
                 ev.A[:, :, axis] = heights - ev.origin[axis]
-                peak = panelerror._triangle_peak(ev, *mesh, triangle_precision/2)
+                # Take fresh views when witnesses grow U and W. Do not
+                # keep the old probe matrices alive across projections.
+                basis = (U[:nvertices], W[:nvertices]) if prefix else gathered
+                peak = panelerror._triangle_peak(ev, *mesh, triangle_precision/2, basis, boxes)
                 # Leave half the interval for a separate STEP readback check.
                 if peak["upper"] <= band - triangle_precision/2:
                     check = peak

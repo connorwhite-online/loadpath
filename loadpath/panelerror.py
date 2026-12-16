@@ -103,6 +103,15 @@ def _triangle_boxes(u, v, uv, triangles):
     return x, y, i.max(axis=1)-x, j.max(axis=1)-y
 
 
+def _fixed_boxes(U, V, uv, triangles):
+    """Cache coarse span ranges for a fixed polynomial projection."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if 4*len(triangles)*np.dtype(np.intp).itemsize <= _BASIS_CACHE_MAX_ENTRY:
+        return _triangle_boxes(_spans(U)[0], _spans(V)[0], uv, triangles)
+    return None
+
+
 def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
     """Bound directional second derivatives on each Bezier rectangle."""
     rational = net.shape[-1] == 4
@@ -293,8 +302,8 @@ def triangle_peak(face, points, triangles, uv, precision):
     return _triangle_peak(classa._face_eval(face), points, triangles, uv, precision)
 
 
-def _triangle_peak(ev, points, triangles, uv, precision):
-    return _panel_peak(ev, points, uv, precision, triangles, loop=False)
+def _triangle_peak(ev, points, triangles, uv, precision, basis=None, boxes=None):
+    return _panel_peak(ev, points, uv, precision, triangles, loop=False, basis=basis, boxes=boxes)
 
 
 def _loop_peak(ev, points, uv, precision):
@@ -302,7 +311,7 @@ def _loop_peak(ev, points, uv, precision):
     return _panel_peak(ev, points, uv, precision, None, loop=True)
 
 
-def _panel_peak(ev, points, uv, precision, triangles, *, loop):
+def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes=None):
     """Evaluate a nonperiodic spline net in its local frame."""
     from . import classa
 
@@ -331,7 +340,11 @@ def _panel_peak(ev, points, uv, precision, triangles, *, loop):
         from scipy.interpolate import BSpline
         U, V = (BSpline(b.t-d, b.c, b.k) for b, d in zip((U, V), shift))
         uv = uv - shift
-    lo, hi, index, sample, n = _bound(U, V, ev.A, uv, xyz - ev.origin, faces, precision)
+    if shift.any() or ev.rational:
+        # Precomputed rows and ranges are for unshifted polynomial graphs.
+        basis = boxes = None
+    lo, hi, index, sample, n = _bound(U, V, ev.A, uv, xyz - ev.origin, faces, precision,
+                                      basis=basis, boxes=boxes)
     if loop:
         a, b = uv[faces[index]]
         axis = np.argmax(abs(b-a))
@@ -366,11 +379,10 @@ class _HeightPeak:
         self.gap = precision
         # Repeated trials share only the original vertex weights and coarse
         # span ranges. Recompute the hulls and adaptive samples for every net.
-        self.basis = self.boxes = None
+        self.basis = None
         if len(uv)*sum(shape)*np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
             self.basis = self.U(uv[:, 0]), self.V(uv[:, 1])
-        if 4*len(triangles)*np.dtype(np.intp).itemsize <= _BASIS_CACHE_MAX_ENTRY:
-            self.boxes = _triangle_boxes(_spans(self.U)[0], _spans(self.V)[0], uv, triangles)
+        self.boxes = _fixed_boxes(self.U, self.V, uv, triangles)
 
     def bound(self, h, *, limit=None):
         return _bound(self.U, self.V, h.reshape(*self.shape, 1), self.uv, self.z[:, None],
