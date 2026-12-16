@@ -3212,6 +3212,7 @@ def test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets():
 
 
 def test_interior_focus_returns_to_the_edge_within_the_same_budget():
+    from unittest.mock import patch
     from loadpath import highlight, panelerror
 
     x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
@@ -3233,6 +3234,52 @@ def test_interior_focus_returns_to_the_edge_within_the_same_budget():
     samples = opts["peak_samples"]
     check = panelerror.triangle_peak(second.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
     assert rejected.fit["trianglePeak"] == second.fit["trianglePeak"] == check and check["upper"] <= .5
+
+    # The third attempt lowers the edge peak but raises the original
+    # area integral. Retry from the same net with half the edge cost.
+    with patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
+        retried = highlight.fit(**opts, refine=8, focus_steps=4)
+    assert (retried.fit["focusAttempts"], retried.fit["focusAccepted"]) == (4, 3)
+    failed, retry = solve.call_args_list[-2:]
+    np.testing.assert_array_equal(failed.args[0], retry.args[0])
+    previous, current = failed.args[3], retry.args[3]
+    np.testing.assert_array_equal(current.weights, previous.weights)
+    np.testing.assert_array_equal(current.rim[2], previous.rim[2] * np.sqrt(.5))
+    new_energy, new_peak = _focus_measures(retried)
+    assert new_energy < energy and new_peak < peak
+    assert retried.fit["rmsDeviation"] <= second.fit["rmsDeviation"]
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(retried.derivative([0., 1.], [0., 1.], a, b),
+                                      second.derivative([0., 1.], [0., 1.], a, b))
+    check = panelerror.triangle_peak(retried.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert retried.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
+def test_edge_retry_stops_if_backtracking_reaches_the_triangle_check():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 1.5*np.exp(-y/17)*np.sin(x/13))
+    opts.update(refine_loss="focus", focus_interior=True, focus_edge_energy=True)
+    first = highlight.fit(**opts, refine=5)
+    refine = highlight._refine
+
+    def limited(*args, **kwargs):
+        if kwargs.get("hold_corners") and args[3].rim is not None:
+            # The first edge step initially fails the area test, then
+            # backtracks to a smaller step that clears both measures.
+            with patch.object(panelerror, "_triangle_peak", side_effect=ValueError) as bound:
+                result = refine(*args, **kwargs)
+                bound.assert_called_once()
+                return result
+        return refine(*args, **kwargs)
+
+    with patch.object(highlight, "_refine", limited):
+        stopped = highlight.fit(**opts, refine=7, focus_steps=3)
+    assert (stopped.fit["focusAttempts"], stopped.fit["focusAccepted"]) == (2, 1)
+    np.testing.assert_array_equal(stopped.poles, first.poles)
+    assert stopped.fit["trianglePeak"] == first.fit["trianglePeak"]
 
 
 def test_interior_focus_rejection_keeps_the_last_bound_and_stops():
@@ -3631,6 +3678,7 @@ if __name__ == "__main__":
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
               test_interior_focus_returns_to_the_edge_within_the_same_budget,
+              test_edge_retry_stops_if_backtracking_reaches_the_triangle_check,
               test_interior_focus_rejection_keeps_the_last_bound_and_stops,
               test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,

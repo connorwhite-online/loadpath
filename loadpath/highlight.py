@@ -20,8 +20,8 @@ Edge energy weighting uses the same local sixth power as the rim
 integral. Checked on synthetic edge peaks and both Carrera door scans.
 Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
-Following a maximum back to the perimeter was checked on a decaying
-sine surface and the Carrera roof.
+Following a maximum back to the perimeter and retrying a rejected
+edge penalty were checked on a decaying sine surface and the Carrera roof.
 Comb screening reuses the two fixed axes of each trial graph. Checked
 against fresh faces on all three height axes and six Carrera windows.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
@@ -444,7 +444,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     area penalty and use the edge rule there. Omit the edge term while
     the maximum is inside. Both locations share the same step budget.
     Preserve corner derivatives through order three in both stages.
-    A retry with half the edge penalty also consumes a round.
+    If a smaller edge peak fails the original area test, retry with
+    half the edge penalty, including after an interior step. A retry
+    consumes a round and keeps the accumulated area weights.
     focusStatus reports 'skipped' if
     no step was tried, 'accepted' if any succeeded or 'fallback' if
     none succeeded. focusAttempts and focusAccepted give the counts.
@@ -756,12 +758,26 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             jet, powered, _ = sample(c)
                             return jet, powered * _sixth_weights(jet, local, rule)
 
+                        # With active interior weights the area test runs
+                        # inside the line search. Remember why it rejected
+                        # a step even if _refine returns the original net.
+                        area_blocked = cleared = False
+
+                        def improves(trial, energy6):
+                            nonlocal area_blocked, cleared
+                            lower = trial.max() < square.max()
+                            if lower and energy6 < integral:
+                                cleared = True
+                                return True
+                            if lower and energy6 >= integral:
+                                area_blocked = True
+                            return False
+
                         def interior_screen(candidate):
                             # A decrease with the new area weights can hide
                             # a rise in the original integral. Backtrack
                             # before the costly comb and triangle checks.
-                            trial, energy6 = measures(candidate)
-                            return trial.max() < square.max() and energy6 < integral and regular(candidate)
+                            return improves(*measures(candidate)) and regular(candidate)
 
                         previous = check
                         sixth = _GraphLoss(highlights, local, 6, rule)
@@ -769,18 +785,16 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
                                             count, None, certify, screen=screen, hold_corners=hold_corners,
                                             evaluate=evaluate)
-                        lower_peak = False
                         if candidate is not h:
                             trial, energy6 = measures(candidate)
-                            lower_peak = trial.max() < square.max()
-                            if lower_peak and energy6 < integral:
+                            if improves(trial, energy6):
                                 return candidate, trial, energy6, False
                         # A smaller integral can still hide a sharper local
                         # peak. Restore the matching triangle bound on fallback.
                         check = previous
-                        # Only a peak decrease rejected by the area test
-                        # calls for a smaller perimeter penalty.
-                        return h, square, integral, lower_peak
+                        # Once both measures fell, a comb or distance
+                        # rejection must not trigger a penalty retry.
+                        return h, square, integral, area_blocked and not cleared
 
                     square, integral = measures(heights)
                     rim = None

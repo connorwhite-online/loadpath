@@ -2603,6 +2603,48 @@ Midpoint RMS stayed at 0.145527 mm on 221,184 independent rays.
 The worst triangle upper bound was below 0.499916 mm at 0.000001 mm
 precision. The 32-light peak stayed at 51.251 µrad/mm².
 
+### Retrying an edge penalty after an interior correction
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 6 --focus-interior --focus-edge-energy --repeats 1
+```
+
+Compare `edgeEnergy` with `24e9cff` at the same six-attempt budget.
+When a peak returns to an edge, the line search can reject every
+trial before the outer loop sees why. Remember if a smaller peak
+failed the original area test. If no trial cleared both measures,
+try half the edge penalty with the same interior weights. A retry
+uses one remaining attempt. If the comb or triangle check blocked
+a trial that cleared both measures, stop.
+
+The roof went from three accepted steps in four attempts to five
+in six. Only its `edgeEnergy` STEP data changed among 72 exports.
+All 40 corner poles stayed fixed. With `--focus-steps 3` all 72
+data sections and both zebra sheets matched.
+
+| Reopened roof | Before | With retry |
+|---|---:|---:|
+| Maximum source triangle error, mm | 0.457842 | 0.457359 |
+| RMS on 36,864 independent rays, mm | 0.138376 | 0.138382 |
+| Combined peak on the 768-point scan | 1.002452 | 1.001837 |
+| Reflection peak, 32 lights, µrad/mm² | 1.52781 | 1.52762 |
+| Reflection RMS, 32 lights, µrad/mm² | 0.810336 | 0.810328 |
+
+On the 180-light edge scan, 66 peaks fell and 114 rose, by up
+to 0.00337 µrad/mm². The largest sampled edge peak fell from
+1.52950 to 1.52929 µrad/mm². The sixth-power area integral fell
+0.00089% with 16 Gauss points per span. All six open windows kept
+A+ at 65, 129 and 257. No joins were tested. No independent ray
+exceeded 0.5 mm and the worst triangle bound stayed below
+0.499916 mm at 0.000001 mm precision.
+
+Using the remaining attempts raised median warm CPU on the roof
+from 265 to 332 ms. All six fits together took 1.962 → 2.053 s
+(+4.6%, 95% bootstrap interval +1.5 to +7.8%). Time 20 alternating
+pairs on one logical CPU with one BLAS thread. Resample adjacent
+pairs of opposite order together. Exclude mesh preparation, STEP,
+final grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
