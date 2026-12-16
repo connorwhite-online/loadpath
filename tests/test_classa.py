@@ -827,6 +827,25 @@ def test_open_comb_batch_matches_trimmed_sections():
         assert batch[3][2] == [1]
 
 
+def test_open_comb_peak_preserves_rests_and_angular_threshold():
+    # The first pair of bumps has a flat rest. The second has a deep
+    # dip, so counting every turn or clipping to the limit both fail.
+    k = np.array([[0, 1, 0, 1, 0],
+                  [0, 1, -1, 1, 0],
+                  [1, 1, 1, 1, 1],
+                  [0, 1, 0, 0, 0]], float)
+    ds = np.ones_like(k)
+    ds[3, 0] = np.nextafter(1., 0.)
+    for order in ("C", "F"):
+        values, lengths = k.copy(order=order), ds.copy(order=order)
+        for r, expected in enumerate((1, 3, 0, 0)):
+            assert C._open_comb_peak(values[r:r+1], lengths[r:r+1], 1.) == expected
+        assert C._open_comb_peak(values, lengths, 1.) == 3
+        for eps in (np.nextafter(1., 0.), 1., np.nextafter(1., 2.)):
+            rows = C._comb_sections(values, lengths, np.zeros(len(k), bool), eps, True)
+            assert C._open_comb_peak(values, lengths, eps) == max(len(row[2]) for row in rows)
+
+
 def test_trim_gaps_separate_turns_and_inflections():
     # Two ripples, a flat between teeth, and isolated hits too short to
     # grade. Markers keep their grid indices even after several gaps.
@@ -1199,7 +1218,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
-         test_open_comb_batch_matches_trimmed_sections, test_trim_gaps_separate_turns_and_inflections,
+         test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
+         test_trim_gaps_separate_turns_and_inflections,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,

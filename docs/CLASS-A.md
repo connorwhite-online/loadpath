@@ -2464,6 +2464,37 @@ STEP, final grading and rendering. The 95% bootstrap interval for
 savings included zero (−5.7 to 8.5%, resampling adjacent pairs of
 opposite order together).
 
+### Batching curvature checks on open sections
+
+Run the command above and compare `edgeEnergy` against `f3c5dea`.
+On a complete grid of open sections the candidate check only needs
+the largest turn count in each direction. Batch the existing walks,
+keeping the same arclength sums and angular threshold. Recheck rows
+over the limit individually because a flat between bumps can split
+one curve into separate stretches. Of 46,372 rows, 41,075 needed a
+turn walk and 125 needed that second check.
+
+| CPU time | Before | Batched |
+|---|---:|---:|
+| Warm candidate checks, six windows | 405.3 ms | 341.7 ms |
+| Warm fits, six windows | 1.885 s | 1.848 s |
+| First roof check, empty compiler cache | 0.920 s | 1.330 s |
+
+Check times sum per-window medians over 12 alternating pairs.
+The 95% bootstrap interval for CPU savings was 11.5–20.3%, resampling
+pairs within windows. For the six fits timed together over 20 pairs
+on one logical CPU, the interval includes zero (−2.2 to 3.6%,
+resampling adjacent pairs of opposite order together). Exclude mesh
+preparation, STEP, final grading and rendering. Cold times are medians
+over six fresh processes per version. Rows with many flat rests can
+also cost more because they need both passes.
+
+All 405 grid reports and 114 decisions matched, including 48 rejected
+trials. All 72 STEP data sections and both zebra sheets were unchanged.
+The six reopened windows retained A+ at 65, 129 and 257, with 0.145526 mm
+RMS on 221,184 independent rays, a triangle upper bound below 0.499921 mm
+and a 32-light peak of 51.251 µrad/mm². The windows have no shared joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

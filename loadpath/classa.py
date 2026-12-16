@@ -125,6 +125,8 @@ on notched and perforated sheets. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
+Open-grid screening counts are checked against full section walks at
+the angular threshold, across flat rests and on the same Carrera trials.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces.
@@ -1288,6 +1290,15 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 size = part_size(shape)
                 gap = thresholds("A", size)["G0"]
                 closed = _closed(points, tangents, gap, bend)
+            if combs is not None and form is None and reference is None and not closed.any():
+                # Every row is a complete open section with the same limit.
+                # A candidate screen only reports the largest count, without
+                # a turn marker or inflections. Still compare both directions.
+                count = _open_comb_peak(K, SP * h, eps)
+                sections[tag] = len(K)
+                if (count - EXTREMA_OPEN, count) > rep[:2]:
+                    rep = (count - EXTREMA_OPEN, count, False, None, count)
+                continue
             if not checks_only:
                 Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
                 dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
@@ -1469,6 +1480,40 @@ def _open_turns(k, ds, eps):
     return turns
 
 
+@njit(cache=True)
+def _count_open_rows(K, ds, active, eps, limit):
+    """Batch the usual turn walk. Only over-limit rows can need the rest rule."""
+    peak = 0
+    revisit = []
+    for r in range(len(K)):
+        if active[r]:
+            count = len(_turns(K[r], ds[r], eps))
+            if count > limit:
+                revisit.append(r)
+            else:
+                peak = max(peak, count)
+    return peak, revisit
+
+
+def _open_rows(K, seg, eps):
+    # In either direction reduce along contiguous rows, as when gathering
+    # each stretch by its sample indices. Keep NumPy's sum at the threshold.
+    K = np.ascontiguousarray(K)
+    ds = np.ascontiguousarray(seg[:, :-1])
+    return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+
+
+def _open_comb_peak(K, seg, eps):
+    """Maximum turn count on a finite, unmasked grid of open sections."""
+    K, ds, active = _open_rows(K, seg, eps)
+    peak, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN)
+    # A flat rest can split a row into several acceptable stretches.
+    # Revisit those rows with the original arclength and tie handling.
+    for r in revisit:
+        peak = max(peak, len(_open_turns(K[r], ds[r], eps)))
+    return peak
+
+
 def _trimmed_open_sections(K, ds, eps, checks_only):
     """Walk contiguous slices between trim gaps or singular samples."""
     # False at both ends pairs each start with its exclusive stop in the
@@ -1498,14 +1543,12 @@ def _comb_sections(K, seg, closed, eps, checks_only):
     Open trims stay in row order. A loop may wrap across the seam.
     """
     if not closed.any():
-        # In either direction reduce along contiguous rows, as when
-        # gathering each stretch by its sample indices.
-        K = np.ascontiguousarray(K)
-        ds = np.ascontiguousarray(seg[:, :-1])
         if np.isnan(K).any():
+            K = np.ascontiguousarray(K)
+            ds = np.ascontiguousarray(seg[:, :-1])
             yield from _trimmed_open_sections(K, ds, eps, checks_only)
             return
-        active = np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+        K, ds, active = _open_rows(K, seg, eps)
         if not checks_only:
             inflections = _inflection_mask(K, ds, eps).sum(axis=1)
         for r, walk in enumerate(active):
