@@ -1102,6 +1102,30 @@ def test_height_projection_aligns_mixed_rows_after_partition():
     np.testing.assert_allclose(Z, np.maximum(grid - target, 0), rtol=0, atol=1e-14)
 
 
+def test_height_projection_checks_the_last_probe_of_a_blocked_scan():
+    from unittest.mock import patch
+
+    # The last probe alone forces a correction. Its index must still
+    # refer to the right basis rows after the two blocks are combined.
+    grid = np.zeros((2, 3))
+    t = (np.arange(9) + .5)/9
+    U = np.column_stack((1-t, t))
+    W = np.column_stack(((1-t)**2, 2*t*(1-t), t*t))
+    probes = np.zeros(len(t))
+    probes[-1] = -.65
+    args = (grid, np.eye(2), np.eye(3), probes, U, W, grid.copy(), np.eye(6), np.ones(6), .5)
+    expected = S._limit_heights(*args)
+    assert expected[-1, -1] < 0.
+    # Five rows fit. Absorb the singleton tail into the second block
+    # on the free net and again when checking the projected net.
+    budget = 5 * (U.shape[1] + 2*W.shape[1] + 2) * U.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), patch.object(np, "einsum", wraps=np.einsum) as dot:
+        projected = S._limit_heights(*args)
+    np.testing.assert_array_equal(projected, expected)
+    assert [c.args[1].shape[0] for c in dot.call_args_list if c.args[0] == "ij,ij->i"] == [4, 5, 4, 5]
+    assert np.max(abs(np.sum((U @ projected)*W, axis=1) - probes)) <= .5
+
+
 def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
     from unittest.mock import patch
     from scipy.optimize import nnls

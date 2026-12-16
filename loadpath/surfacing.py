@@ -30,7 +30,9 @@ does:
 - `fit_panel`: minimize third derivatives within a measured RMS budget,
   optionally limiting peak error, checked on quadratic crowns and sampled
   Porsche bodywork. Repeated height projections are checked against
-  fresh projections and the triangle bounds on six reopened Carrera windows;
+  fresh projections and the triangle bounds on six reopened Carrera windows.
+  Blocked probe scans are checked against full products on those windows
+  and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
   `scattered_refinements` trades some fairness for lower peak error,
@@ -1773,6 +1775,13 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
 
+    # Keep the two basis slices, U @ z, targets and errors together in
+    # the basis working set. Round down to a power of two so successive
+    # blocks have the same alignment. Leave room to absorb a lone tail.
+    row_bytes = (U.shape[1] + 2 * W.shape[1] + 2) * P.itemsize
+    capacity = max(2, int(_BASIS_CACHE_MAX_ENTRY // row_bytes) - 1)
+    block = 1 << (capacity.bit_length() - 1)
+
     def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()
         # A grid violation already rules out the free net. The predicted
@@ -1780,8 +1789,24 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         # Always scan every probe before accepting a net.
         if predicting and np.any(np.abs(a) > peak):
             return a
-        b = np.einsum('ij,ij->i', U @ z, W) - probes
-        return np.concatenate((a, b))
+        if len(probes) <= block:
+            b = np.einsum('ij,ij->i', U @ z, W) - probes
+            return np.concatenate((a, b))
+        # Preserve global row order for the active-set selection. A
+        # single-row product can switch to a differently rounded GEMV.
+        error = np.empty(a.size + len(probes), dtype=np.result_type(a, U, W, z, probes))
+        error[:a.size] = a
+        b = error[a.size:]
+        start = 0
+        while start < len(b):
+            stop = start + block
+            if stop == len(b) - 1:
+                stop += 1
+            rows = slice(start, stop)
+            np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=b[rows])
+            start = stop
+        b -= probes
+        return error
 
     reuse = warm is not None and warm.modes is modes
     start = error = residual(P, predicting=reuse)

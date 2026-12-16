@@ -2928,6 +2928,37 @@ Across four warm pairs the largest median peak allocation traced by
 Python rose from 1.41 to 2.06 MiB for an isolated peak check. For a
 complete window fit the largest median fell from 13.52 to 13.21 MiB.
 
+### Bounding projection workspace on dense height scans
+
+Compare the same three `edgeEnergy` attempts with `fa095c6`. Evaluate
+the probe residuals in blocks sized from the two basis widths and the
+basis cache budget. Write them after the grid residuals in the original
+order so the solver still selects active constraints globally. A lone
+last row stays in the preceding block to avoid a matrix-vector product.
+
+All 673 Porsche projections matched exactly. All 72 STEP data sections
+and both zebra sheets matched. The six open windows kept A+ at 65, 129
+and 257 stations, with no shared joins. The worst triangle upper bound
+was 0.4999152 mm at 0.000001 mm precision. Blocked matrix products can
+round differently. In 100 additional layout tests both versions rejected
+the same four cases. Two results differed by up to 4.5 × 10⁻¹⁶ mm.
+
+| Peak traced allocation during projection | Before | After |
+|---|---:|---:|
+| Hood | 2.06 MiB | 0.92 MiB |
+| Roof | 1.15 MiB | 0.57 MiB |
+| Four-patch cubic panel, 262,145 probes | 24.03 MiB | 6.28 MiB |
+
+These are medians of four warm runs with the input arrays already
+allocated. The cubic panel retained its 0.10 mm limit and all four
+joins passed A+ after STEP readback at the same three densities.
+
+Replaying the six projection sequences took 818 → 785 ms median CPU
+(95% interval for savings 0.8–7.2%). Complete fits took 4.346 → 4.339 s
+(−11.3% to +6.6%). Both comparisons used 20 alternating warm pairs
+on one logical CPU with one BLAS thread, resampling adjacent pairs
+together and excluding mesh preparation, STEP, grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
