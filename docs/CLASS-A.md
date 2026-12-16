@@ -2850,6 +2850,46 @@ Over four warm pairs the median peak traced by Python for one
 For complete fits the largest per-window median rose from 13.31
 to 13.52 MiB.
 
+### Shortening a repeated edge correction
+
+Compare three `edgeEnergy` attempts with `221d539`. After a successful
+edge step, another concentration of the sixth-power weights can lower
+the peak while raising the area integral. Before any interior weighting,
+fit a parabola through the integral at the start, midpoint and rejected
+end of that step. Try its interior minimum once. Require the actual
+quadratic and sixth-power integrals to fall, along with the peak and
+current weighted loss. Reuse the opposing-trial checks on the shortened
+net, including the staggered peak, combs and triangle certificate.
+
+The +X door took 8.20% of the third step. This was the only change
+in 72 STEP data sections. All six open windows kept A+ at 65, 129
+and 257 stations. There are no shared joins.
+
+| Reopened +X door | Before | After |
+|---|---:|---:|
+| Direction RMS, 32 lights, µrad/mm² | 2.80522 | 2.80482 |
+| Spacing RMS, 32 lights, µrad/mm² | 14.20850 | 14.20831 |
+| Reflection peak, 32 lights, µrad/mm² | 51.25137 | 51.25107 |
+| Edge peak, 180 lights, µrad/mm² | 51.40498 | 51.40442 |
+| RMS on 36,864 independent rays, mm | 0.1301411 | 0.1301410 |
+
+Field RMS fell under all 32 lights. Seven individual peaks rose by
+up to 0.00112 µrad/mm². Both triangle bounds rounded to 0.499915 mm
+at 0.000001 mm precision. With six attempts the door's direction RMS
+fell to 2.80063 but the 32-light peak rose to 51.25184.
+
+The quadratic check rejected seven proposals that reduced the sixth
+moment but spread variation on Gaussian crests. All 64 flat-base scans
+kept their original nets. On two mirrored crests over a crowned base,
+the shortened steps reduced field RMS by 0.077% and 0.079%.
+
+Median CPU for the six fits went from 4.243 to 4.516 s over 20 warm
+alternating pairs. The 95% interval for time saved spanned −13.5% to
++12.4% on the shared host, resampling adjacent pairs together. Use one
+logical CPU and one BLAS thread, excluding preparation, STEP, grading
+and rendering. In a separate 20-run sample on the +X door, the proposal
+and validation helpers together took a median 20.9 ms CPU.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

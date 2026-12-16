@@ -22,6 +22,8 @@ Edge energy weighting uses the same local sixth power as the rim
 integral. Checked on synthetic edge peaks and both Carrera door scans.
 Interpolating opposing edge trials assumes fixed corner jets and affine
 point constraints. Checked on a Gaussian crest and the reopened −X door.
+Shortening repeated energy steps uses a local quadratic only to propose
+a step length. Checked on crowned crests and the reopened +X door.
 Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
 Following a maximum back to the perimeter and retrying a rejected
@@ -510,7 +512,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     area penalty and use the edge rule there. Omit the edge term while
     the maximum is inside. Both locations share the same step budget.
     Preserve corner derivatives through order three in both stages.
-    If a smaller edge peak fails the original area test, retry with
+    On repeated sixth-power edge steps, first try shortening a
+    peak-reducing step that overshoots the area minimum. Require the
+    shorter step to lower the quadratic area integral as well. Once
+    interior weighting starts, use the regular backtracking search instead.
+    If a smaller edge peak still fails the original area test, retry with
     half the edge penalty, including after an interior step. A retry
     consumes a round and keeps the accumulated area weights.
     If two edge trials fail opposite peak and integral checks, try
@@ -836,23 +842,39 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
                     peak_trial = None
 
-                    def balance_edge(h, square, integral, candidate, energy6, evaluate):
-                        # The saved trial reduced the peak at the expense of
-                        # area. Interpolate to the current area ceiling on
-                        # the secant. The actual energy is nonlinear.
-                        other, high = peak_trial
-                        fraction = (integral - energy6) / (high - energy6)
-                        mixed = candidate + fraction * (other - candidate)
-                        trial, energy = measures(mixed)
-                        if not (trial.max() < square.max() and energy < integral):
+                    def shorter_edge(h, integral, candidate, energy6):
+                        # Repeated sixth powers can concentrate the step
+                        # past the area minimum. Fit A(t)-A(0) = b*t+a*t²
+                        # through the midpoint and the rejected endpoint.
+                        rise = energy6 - integral
+                        mid = measures((h + candidate) / 2)[1]
+                        slope = 4 * (mid - integral) - rise
+                        if slope >= 0:
                             return None
+                        # Positive rise and negative slope put the vertex
+                        # strictly between the current net and the midpoint.
+                        fraction = -slope / (2 * (rise - slope))
+                        mixed = h + fraction * (candidate - h)
+
+                        # A smaller sixth moment can spread variation over
+                        # the rest of the face. Preserve the quadratic fit
+                        # objective too, on the same area quadrature.
+                        quadratic = _GraphLoss(highlights, weights)
+
+                        def energy(net):
+                            c = (Ts[0] @ net @ Ts[1].T).ravel()
+                            return np.sum(quadratic(basis @ c)**2)
+
+                        return mixed if energy(mixed) < energy(h) else None
+
+                    def valid_edge(h, square, mixed, trial, evaluate):
                         # Both endpoints share the frozen corner poles. The
                         # RMS budget, rim weights and triangle witnesses can
                         # change between solves, so check all current limits.
                         grid_error = Bu @ mixed @ Bv.T - z
                         probe_error = np.einsum("ij,ij->i", U @ mixed, W) - values
                         if not (np.all(abs(grid_error) <= limit) and np.all(abs(probe_error) <= limit)):
-                            return None
+                            return False
 
                         def costs(net):
                             c = (Ts[0] @ net @ Ts[1].T).ravel()
@@ -861,7 +883,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                         new_rms, new_loss = costs(mixed)
                         rms, loss = costs(h)
                         if not (new_rms <= rms and new_loss < loss):
-                            return None
+                            return False
                         # A peak can move between Gauss sites. Also test
                         # their midpoints, including all four edges.
                         axes = [np.r_[0., (t[1:] + t[:-1])/2, 1.] for t in nodes]
@@ -872,18 +894,18 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return _variation(jet, highlights)[1].max()
 
                         if not peak(mixed) < peak(h) or not regular(mixed):
-                            return None
+                            return False
                         if not _refined_peak_falls(nodes, lengths, highlights, h, square, mixed, trial):
-                            return None
+                            return False
                         if certify is not None:
                             try:
                                 if not certify(mixed):
-                                    return None
+                                    return False
                             except ValueError:
                                 # As in _refine, only the previous net has
                                 # a bound when subdivision runs out of room.
-                                return None
-                        return mixed, trial, energy, False
+                                return False
+                        return True
 
                     def attempt(h, square, integral, rule, count, *, hold_corners=False, density=None):
                         nonlocal check, peak_trial
@@ -935,12 +957,23 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             if hold_corners and rule is not None and density is None:
                                 # An accepted retry can only lower the area
                                 # ceiling, so the saved endpoint stays above it.
+                                mixed = None
                                 if area_blocked and energy6 > integral:
                                     peak_trial = candidate, energy6
+                                    if focus_edge_energy and successes:
+                                        mixed = shorter_edge(h, integral, candidate, energy6)
                                 elif energy6 < integral and peak_trial is not None:
-                                    result = balance_edge(h, square, integral, candidate, energy6, evaluate)
-                                    if result is not None:
-                                        return result
+                                    # Opposing trials. Interpolate to the
+                                    # current area ceiling on the secant.
+                                    other, high = peak_trial
+                                    fraction = (integral - energy6) / (high - energy6)
+                                    mixed = candidate + fraction * (other - candidate)
+                                if mixed is not None:
+                                    trial, energy6 = measures(mixed)
+                                    if trial.max() < square.max() and energy6 < integral:
+                                        cleared = True
+                                        if valid_edge(h, square, mixed, trial, evaluate):
+                                            return mixed, trial, energy6, False
                         # A smaller integral can still hide a sharper local
                         # peak. Restore the matching triangle bound on fallback.
                         check = previous

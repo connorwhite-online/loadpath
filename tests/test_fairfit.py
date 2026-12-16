@@ -3413,6 +3413,76 @@ def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
     assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-25)/12)**2-y/18))
+    opts.update(refine_loss="focus", focus_edge_energy=True)
+    prior = highlight.fit(**opts, refine=6, focus_steps=2)
+    refine = highlight._refine
+    steps = []
+
+    def record(*args, **kwargs):
+        heights = refine(*args, **kwargs)
+        if kwargs.get("hold_corners"):
+            steps.append(heights)
+        return heights
+
+    with patch.object(highlight, "_refine", record):
+        result = highlight.fit(**opts, refine=7, focus_steps=3)
+    assert len(steps) == result.fit["focusAttempts"] == result.fit["focusAccepted"] == 3
+    # The third full step lowers the peak but costs area. The shorter
+    # step must improve both on an independent scan of the full tensor.
+    full = prior.poles.copy()
+    full[:, :, 1] = steps[-1]
+    high, low = _focus_measures(surfacing.Surface(full, 5, 5), bottom_edge=True)
+    old_energy, old_peak = _focus_measures(prior, bottom_edge=True)
+    energy, peak = _focus_measures(result, bottom_edge=True)
+    assert energy < old_energy < high and low < peak < old_peak
+    assert result.fit["rmsDeviation"] <= prior.fit["rmsDeviation"]
+    assert result.fit["maxDeviation"] <= .5 and result.fit["maxProbeDeviation"] <= .5
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(result.derivative([0., 1.], [0., 1.], a, b),
+                                      prior.derivative([0., 1.], [0., 1.], a, b))
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], .00005)
+    assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+
+    # After both measures clear, a failed certificate on the shorter
+    # step must stop even when there is budget for a penalty retry.
+    original = panelerror._triangle_peak
+    heights = result.poles[:, :, 1]
+
+    def fail_short_step(ev, *args):
+        if np.array_equal(ev.A[:, :, 1], heights - heights[0, 0]):
+            raise ValueError("subdivision limit")
+        return original(ev, *args)
+
+    with patch.object(panelerror, "_triangle_peak", fail_short_step):
+        kept = highlight.fit(**opts, refine=8, focus_steps=4)
+    assert (kept.fit["focusAttempts"], kept.fit["focusAccepted"]) == (3, 2)
+    np.testing.assert_array_equal(kept.poles, prior.poles)
+    assert kept.fit["trianglePeak"] == prior.fit["trianglePeak"]
+
+
+def test_focus_keeps_the_edge_retry_when_shortening_spreads_variation():
+    from loadpath import highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 2*np.exp(-((x-30)/12)**2-y/27))
+    opts.update(refine_loss="focus", focus_edge_energy=True)
+    # Here the shorter step lowers the peak and sixth moment but
+    # increases the quadratic integral. Leave the penalty retry available.
+    prior, kept, retry = [highlight.fit(**opts, refine=4+n, focus_steps=n) for n in (2, 3, 4)]
+    assert (kept.fit["focusAttempts"], kept.fit["focusAccepted"]) == (3, 2)
+    np.testing.assert_array_equal(kept.poles, prior.poles)
+    assert kept.fit["trianglePeak"] == prior.fit["trianglePeak"]
+    assert (retry.fit["focusAttempts"], retry.fit["focusAccepted"]) == (4, 3)
+
+
 def test_focus_balances_opposing_edge_trials_and_rechecks_the_bound():
     from unittest.mock import patch
     from loadpath import highlight, panelerror
@@ -3985,6 +4055,8 @@ if __name__ == "__main__":
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
+              test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
+              test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,
               test_focus_balances_opposing_edge_trials_and_rechecks_the_bound,
               test_focus_backtracks_when_a_moving_peak_rises_between_samples,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
