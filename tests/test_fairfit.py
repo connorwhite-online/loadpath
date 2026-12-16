@@ -970,6 +970,7 @@ def test_interior_peak_changes_replay_both_step_sites_at_one_light():
     json.dumps(result, allow_nan=False)
     assert result["interiorChangeReference"] == "variation"
     assert "trimLoops" not in result and "zebraPeaks" not in result
+    assert "interiorProbeChanges" not in result and "worstInteriorPeakChange" not in result
     assert not sweep.saved
 
     tri = base.sample_uv[faces]
@@ -990,8 +991,83 @@ def test_interior_peak_changes_replay_both_step_sites_at_one_light():
                 np.testing.assert_allclose(site["rate"], 1000*peak[0, k], rtol=1e-9)
 
 
+def test_dense_interior_changes_replay_separate_step_peaks():
+    import json
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _InteriorChanges, _measure
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [54, 55], axis=0)
+    panel = trimesh.Trimesh(points, faces, process=False)
+    base = S.fit_scattered_panel(points, .03, (7, 7))
+    fine = S.fit_scattered_panel(points, .001, (9, 9))
+    sweep = _InteriorChanges(("jerk", "variation", "highlight"), .1, dense=True)
+    with TemporaryDirectory() as folder:
+        def measure(name, fit):
+            return _measure(panel, fit, Path(folder)/f"{name}.step", interior=sweep, method=name)
+
+        assert "interiorProbeChanges" not in measure("jerk", base)
+        same = measure("variation", base)
+        for group in same["interiorProbeChanges"].values():
+            assert all(p["lower"] == p["upper"] == 0 for p in group.values())
+        changed = measure("highlight", fine)
+    assert not sweep.saved
+    json.dumps(changed, allow_nan=False)
+    # Rebuild both orbits from their distinct barycentric coordinates.
+    # For the edge group probe j is opposite vertex j.
+    tri = base.sample_uv[faces]
+    for group, weight in (("nearEdge", .108103018168070), ("nearVertex", .816847572980458)):
+        other = (np.roll(tri, 1, axis=1) + np.roll(tri, -1, axis=1))/2
+        uv = (weight*tri + (1-weight)*other).reshape(-1, 2)
+        peaks = changed["interiorProbeChanges"][group]
+        for k, key in enumerate(("directionRadPerM", "logSpacingPerM")):
+            p = peaks[key]
+            assert 0 <= p["upper"] - p["lower"] <= sweep.atol
+            assert p["reference"]["triangle"] != p["candidate"]["triangle"]
+            np.testing.assert_allclose(p["candidate"]["rate"] - p["reference"]["rate"], p["lower"])
+            lights = [np.deg2rad(p["angleDeg"])]
+            for name, fit in (("reference", base), ("candidate", fine)):
+                site = p[name]
+                q = uv[3*site["triangle"] + site["probe"]]
+                np.testing.assert_allclose(site["uv"], q, atol=1e-14, rtol=0)
+                np.testing.assert_allclose(site["pointMm"], fit(*q, grid=False)[0], atol=1e-10)
+                for probes in (q[None], uv):
+                    rate = _zebra_scores(points, faces, fit, probes, by_light=True, lights=lights)
+                    np.testing.assert_allclose(site["rate"], 1000*rate[0, k], rtol=1e-9)
+    worst = changed["worstInteriorPeakChange"]
+    assert worst["directionRadPerM"]["probeSet"] == "nearVertex"
+    assert worst["logSpacingPerM"]["probeSet"] == "standard"
+
+
+def test_dense_interior_keeps_a_rise_hidden_by_a_larger_decreasing_peak():
+    from loadpath.benchmarks.highlightfit import _worst_interior_change
+
+    # Pooling the sites at a single light would give 9 - 10 and hide
+    # the increase from 3 to 3.2. The upper bound can come from a third set.
+    def rates(old, new, upper, face):
+        peak = dict(lower=new-old, upper=upper, reference=dict(rate=old), candidate=dict(rate=new), face=face)
+        return dict(directionRadPerM=peak, logSpacingPerM=peak)
+
+    row = dict(interiorPeakChange=rates(10., 9., -.99, 1),
+               interiorProbeChanges=dict(nearEdge=rates(3., 3.2, .21, 2), nearVertex=rates(4., 4.19, .22, 3)))
+    for peak in _worst_interior_change(row).values():
+        assert peak["probeSet"] == "nearEdge" and peak["face"] == 2
+        assert peak["lower"] == 3.2-3. and peak["upper"] == .22
+    assert "probeSet" not in row["interiorProbeChanges"]["nearEdge"]["directionRadPerM"]
+
+
 def test_interior_peak_change_references_and_signed_face_bounds():
-    from loadpath.benchmarks.highlightfit import _combine_peaks, _interior_reference, benchmark
+    from loadpath.benchmarks.highlightfit import _combine_peaks, _interior_reference, _trim_mode, benchmark
+
+    for flag in ("dense_interior", "combined_guards"):
+        for value in (True, 1, "yes"):
+            with np.testing.assert_raises_regex(ValueError, flag):
+                benchmark(None, None, **{flag: value})
+    assert _trim_mode("combined", 2) == (2, True, "continuous", True)
+    assert _trim_mode("continuous", 2) == (2, True, "continuous", False)
 
     for atol in (0., -1., np.inf, np.nan, True):
         with np.testing.assert_raises_regex(ValueError, "interior change"):
@@ -1002,7 +1078,7 @@ def test_interior_peak_change_references_and_signed_face_bounds():
             assert _interior_reference(name + suffix) == "variation" + suffix
         for name, parent in (("refined", "peak"), ("zebra", "refined"), ("span", "zebra")):
             assert _interior_reference(name + suffix) == parent + suffix
-        for name in ("trim", "matched", "interior", "swept", "thirds", "continuous"):
+        for name in ("trim", "matched", "interior", "swept", "thirds", "continuous", "combined"):
             assert _interior_reference(name + suffix) == "span" + suffix
 
     # Preserve negative changes and keep the largest attained change's
@@ -1864,7 +1940,7 @@ def test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata():
 
     points, faces = _cosine_panel()
     panel = SimpleNamespace(vertices=points, faces=faces)
-    methods = ("span", "trim", "span-cubic", "matched-cubic", "interior", "continuous")
+    methods = ("span", "trim", "span-cubic", "matched-cubic", "interior", "continuous", "combined-cubic")
     # Reject the initial fine step for both losses. No trim correction
     # should run, and no reference should acquire a failed trim's trail.
     def unchanged(h, *args, **kwargs):
@@ -4170,6 +4246,8 @@ if __name__ == "__main__":
               test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,
               test_interior_peak_changes_replay_both_step_sites_at_one_light,
+              test_dense_interior_changes_replay_separate_step_peaks,
+              test_dense_interior_keeps_a_rise_hidden_by_a_larger_decreasing_peak,
               test_interior_peak_change_references_and_signed_face_bounds,
               test_step_trim_error_bounds_are_independent_per_loop,
               test_step_trim_rejects_unrepresentable_world_space_witness,

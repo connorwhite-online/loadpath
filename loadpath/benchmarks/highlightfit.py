@@ -50,6 +50,10 @@ the centroids and separately on the three off-centre sites of the
 degree-three triangle rule. The three degree-two inspection sites
 remain independent. Use --interior-change-atol to check those sites
 against the same span fit after STEP readback.
+Use --combined-guards with --match-lights to also fit a combined
+branch with continuous light protection on both the interior and
+each trim loop. It uses the same span reference. These fitting
+options leave the separate STEP inspection grids unchanged.
 Add --sweep-lights with --match-lights to include a separate swept
 fit guarding every whole degree. In this comparison all methods report
 the same 180 angles, including the twelve fitting lights.
@@ -76,6 +80,15 @@ before subtracting. A positive lower bound in interiorPeakChange shows
 a regression even if the separate all-angle maxima fell. Both winning
 sites are reported. A negative upper bound certifies a decrease at
 every light on these sites. The summary takes the worst per-face change.
+With --dense-interior, repeat the same comparison on the two sets of
+three sites from the symmetric degree-four triangle rule. Report them
+separately in interiorProbeChanges. Pooling sites before subtraction
+can hide an increase when another set supplies a larger peak.
+worstInteriorPeakChange takes the largest signed change across all
+three sets, including the original interiorPeakChange. Its probeSet
+names the lower-bound witness. The upper bound can come from a different
+set or face. Probe j uses row j of interiorProbeBarycentrics in source
+triangle order. The extra probes affect inspection only.
 interiorChangeReference names the comparison fit. Variation uses jerk.
 Highlight, balanced, guarded and peak use variation. Refined uses peak,
 zebra uses refined, span uses zebra and all trim branches use span.
@@ -98,6 +111,8 @@ Trim witnesses are checked against a panel with a hole and denser
 edge sweeps on the six Carrera faces. Interior changes are checked on
 moving peaks across a cutout panel and against the mirror law at the
 winning lights on both losses of the six reopened Carrera faces.
+The degree-four checks replay a spacing increase on the front roof
+strip and preserve the separate door witnesses on the original sites.
 """
 import argparse
 import json
@@ -283,7 +298,7 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
                   centreMaxMm=float(error.max()), directionRadPerM=float(1000*direction),
                   logSpacingPerM=float(1000*spacing))
     if interior is not None:
-        result.update(interior.compare(method, evaluate, jets, test, axes, span))
+        result.update(interior.compare(method, evaluate, jets, test, axes, span, uv))
     if rim is not None:
         edges, lengths = rim
         mids = evaluate.derivs(surface.sample_uv[edges].mean(1), order=0)[0, 0]
@@ -318,6 +333,7 @@ _TRIM_LIGHTS = {
     "trim": (False, False),
     "matched": (True, False),
     "interior": (True, False),
+    "combined": (True, "continuous"),
     "swept": (True, True),
     "thirds": (True, "thirds"),
     "continuous": (True, "continuous"),
@@ -344,22 +360,45 @@ def _interior_reference(method):
     return base + sep + loss
 
 
+# Each orbit of Dunavant's six-point degree-four triangle rule has
+# barycentric weights (1-2a, a, a) and their two cyclic permutations.
+# We compare maxima, so quadrature weights do not enter the search.
+_INTERIOR_ORBITS = {"nearEdge": .445948490915965, "nearVertex": .091576213509771}
+
+
+def _worst_interior_change(row):
+    sets = dict(standard=row["interiorPeakChange"], **row["interiorProbeChanges"])
+    return _combine_peaks([{key: dict(peak, probeSet=name) for key, peak in changes.items()}
+                           for name, changes in sets.items()])
+
+
 class _InteriorChanges:
     """Reuse one panel's STEP derivatives through each reference's last use."""
 
-    def __init__(self, methods, atol):
+    def __init__(self, methods, atol, *, dense=False):
+        self.dense = dense
         self.atol = atol
         self.last = {_interior_reference(m): m for m in methods}
         self.saved = {}
         self.test = None
 
-    def compare(self, method, evaluate, jets, test, axes, span):
+    def compare(self, method, evaluate, jets, test, axes, span, corners):
+        sites = {"standard": test}
+        if self.dense:
+            total = corners.sum(axis=1, keepdims=True)
+            for name, a in _INTERIOR_ORBITS.items():
+                sites[name] = (a*total + (1-3*a)*corners).reshape(-1, 2)
         if self.test is None:
-            self.test = test
-        elif not np.array_equal(test, self.test):
+            self.test = sites
+        elif any(not np.array_equal(q, self.test[name]) for name, q in sites.items()):
             raise ValueError("interior changes require the same projected triangle probes")
+        fields = {"standard": jets}
+        if self.dense:
+            normal = np.cross(*axes)
+            for name in _INTERIOR_ORBITS:
+                fields[name] = _jets(evaluate.derivs(sites[name]), normal, span)
         if method in self.last:
-            self.saved[method] = evaluate, jets
+            self.saved[method] = evaluate, fields
         base = _interior_reference(method)
         if base is None:
             return {}
@@ -367,15 +406,23 @@ class _InteriorChanges:
         if method == self.last[base]:
             del self.saved[base]
 
-        def stations(indices):
-            return test[indices], lambda k: _interior_site(indices[k])
+        def compare_set(name):
+            def stations(indices):
+                return sites[name][indices], lambda k: _interior_site(indices[k])
 
-        changes = _peak_change((before, jets), reference, evaluate, axes, span, self.atol, stations)
-        return dict(interiorChangeReference=base, interiorPeakChange=changes)
+            pair = before[name], fields[name]
+            return _peak_change(pair, reference, evaluate, axes, span, self.atol, stations)
+
+        result = dict(interiorChangeReference=base, interiorPeakChange=compare_set("standard"))
+        if self.dense:
+            result["interiorProbeChanges"] = {name: compare_set(name) for name in _INTERIOR_ORBITS}
+            result["worstInteriorPeakChange"] = _worst_interior_change(result)
+        return result
 
 
 def _trim_mode(name, rounds):
-    return highlightfit._TrimMode(0 if name == "span" else rounds, *_TRIM_LIGHTS[name], protect_interior=name == "interior")
+    return highlightfit._TrimMode(0 if name == "span" else rounds, *_TRIM_LIGHTS[name],
+                                  protect_interior=name in ("interior", "combined"))
 
 
 def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *,
@@ -425,12 +472,17 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
-              protect_trims=False, protect_stripes=False, interior_change_atol=None, protect_interior=False):
+              protect_trims=False, protect_stripes=False, interior_change_atol=None, protect_interior=False,
+              dense_interior=False, combined_guards=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
                                      trim_rounds, match_lights, sweep_lights, protect_trims, protect_stripes,
                                      protect_interior)
+    if not isinstance(combined_guards, (bool, np.bool_)) or (combined_guards and not match_lights):
+        raise ValueError("combined_guards must be a boolean and requires match_lights when enabled")
+    if not isinstance(dense_interior, (bool, np.bool_)) or (dense_interior and interior_change_atol is None):
+        raise ValueError("dense_interior must be a boolean and requires interior_change_atol when enabled")
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -480,6 +532,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             methods += ("thirds",)
         if sweep_lights == "continuous":
             methods += ("continuous",)
+    if combined_guards:
+        methods += ("combined",)
     if cubic:
         methods += tuple(m + "-cubic" for m in methods if m != "jerk")
     if repeats:
@@ -503,7 +557,9 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             boundary = np.bincount(panel.edges_unique_inverse) == 1
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
-        interior = _InteriorChanges(methods, interior_change_atol) if interior_change_atol is not None else None
+        interior = None
+        if interior_change_atol is not None:
+            interior = _InteriorChanges(methods, interior_change_atol, dense=dense_interior)
         for method, fit in _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds,
                                         protect_trims=protect_trims, protect_stripes=protect_stripes):
             reference = None
@@ -555,6 +611,11 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         if "interiorPeakChange" in values[0]:
             summary[method]["interiorChangeReference"] = values[0]["interiorChangeReference"]
             summary[method]["interiorPeakChange"] = _combine_peaks([v["interiorPeakChange"] for v in values], faces)
+            if dense_interior:
+                summary[method]["interiorProbeChanges"] = {
+                    name: _combine_peaks([v["interiorProbeChanges"][name] for v in values], faces)
+                    for name in _INTERIOR_ORBITS}
+                summary[method]["worstInteriorPeakChange"] = _worst_interior_change(summary[method])
         if zebra_rtol is not None:
             summary[method]["zebraPeaks"] = _combine_peaks([v["zebraPeaks"] for v in values], faces)
             if trim_spacing is not None:
@@ -576,6 +637,10 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["trimRounds"] = int(trim_rounds)
     if interior_change_atol is not None:
         report["interiorChangeAtolPerM"] = float(interior_change_atol)
+    if dense_interior:
+        report["interiorProbeBarycentrics"] = {
+            name: (a + (1-3*a)*np.eye(3)).tolist()
+            for name, a in dict(standard=1/6, **_INTERIOR_ORBITS).items()}
     if trim_change_atol is not None:
         report["trimChangeAtolPerM"] = float(trim_change_atol)
     if match_lights:
@@ -614,12 +679,16 @@ if __name__ == "__main__":
                         help="extra steps guarding each trim loop after --span-refine")
     parser.add_argument("--interior-change-atol", type=float,
                         help="bound matching-light interior peak increases in rad/m and 1/m between fits")
+    parser.add_argument("--dense-interior", action="store_true",
+                        help="compare two extra sets of STEP probes separately (requires --interior-change-atol)")
     parser.add_argument("--trim-change-atol", type=float,
                         help="bound matched-angle peak increases over span in rad/m and 1/m on each trim")
     parser.add_argument("--match-lights", action="store_true",
                         help="also protect individual light peaks on each loop during --trim-rounds")
     parser.add_argument("--protect-interior", action="store_true",
                         help="also guard interior peaks at every light during trim steps (requires --match-lights)")
+    parser.add_argument("--combined-guards", action="store_true",
+                        help="also fit with continuous trim and interior guards (requires --match-lights)")
     sweep = parser.add_mutually_exclusive_group()
     sweep.add_argument("--sweep-lights", action="store_true",
                        help="also compare one-degree trim protection (requires --match-lights)")
@@ -637,5 +706,6 @@ if __name__ == "__main__":
                        match_lights=args.match_lights, sweep_lights=args.sweep_lights,
                        trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
                        protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol,
-                       protect_interior=args.protect_interior)
+                       protect_interior=args.protect_interior, dense_interior=args.dense_interior,
+                       combined_guards=args.combined_guards)
     print(json.dumps(report["summary"], indent=2))
