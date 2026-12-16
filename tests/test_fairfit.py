@@ -935,6 +935,65 @@ def test_zebra_peak_report_locates_the_step_probe():
         np.testing.assert_allclose(r["acrossStrips"], [np.cos(angle), np.sin(angle)] @ axes, atol=1e-12)
         np.testing.assert_allclose(r["viewNormal"], np.cross(*axes), atol=1e-12)
     assert "trimLoops" not in report and "trimZebraPeaks" not in report
+    assert "trimLoopPeaks" not in report
+
+
+def test_step_trim_error_bounds_are_independent_per_loop():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure, _worst_trim
+
+    points, faces = _cosine_panel()
+    hole = np.unique(faces[[54, 55]])
+    panel = trimesh.Trimesh(points, np.delete(faces, [54, 55], axis=0), process=False)
+    surface = S.fit_scattered_panel(points, .08, (7, 7))
+    boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
+    lengths = np.linalg.norm(points[boundary[:, 1]] - points[boundary[:, 0]], axis=1)
+    with TemporaryDirectory() as folder:
+        report = _measure(panel, surface, Path(folder)/"panel.step", (boundary, lengths), triangle_precision=1e-6)
+    assert "trimLoops" not in report and len(report["trimLoopPeaks"]) == 2
+    for number, peak in enumerate(report["trimLoopPeaks"]):
+        edges = boundary[np.isin(boundary, hole).all(axis=1) == bool(number)]
+        a, b = edges.T
+        q = surface.sample_uv
+        t = np.linspace(0., 1., 257)[:, None, None]
+        probes = q[a] + t*(q[b]-q[a])
+        source = points[a] + t*(points[b]-points[a])
+        xyz = surface(*probes.reshape(-1, 2).T, grid=False).reshape(source.shape)
+        assert np.linalg.norm(xyz-source, axis=2).max() <= peak["upper"] + 1e-10
+        assert peak["lower"] <= peak["upper"] <= peak["lower"] + 1e-6
+        i, j = peak["edge"]
+        assert peak["loop"] == number and ((edges == sorted((i, j))).all(axis=1)).any()
+        t = peak["fraction"]
+        assert 0 <= t < 1
+        np.testing.assert_allclose(peak["sourceMm"], points[i] + t*(points[j]-points[i]), atol=1e-10)
+        np.testing.assert_allclose(peak["uv"], q[i] + t*(q[j]-q[i]), atol=1e-12)
+        actual = surface(*peak["uv"], grid=False)[0]
+        np.testing.assert_allclose(peak["pointMm"], actual, atol=1e-10)
+        np.testing.assert_allclose(peak["lower"], np.linalg.norm(actual-peak["sourceMm"]), atol=1e-10)
+
+    # Keep the strongest witness and the largest upper bound across faces.
+    rows = [dict(face=1, fit=dict(trimLoopPeaks=[dict(lower=.8, upper=.81)])),
+            dict(face=2, fit=dict(trimLoopPeaks=[dict(lower=.799, upper=.812)]))]
+    assert _worst_trim(rows, "fit") == dict(face=1, lower=.8, upper=.812)
+
+
+def test_step_trim_rejects_unrepresentable_world_space_witness():
+    import trimesh
+    from loadpath import classa, surfacing as S
+    from loadpath.benchmarks.highlightfit import _trim_peaks
+
+    # z = u(1-u) - v/10. Local errors remain resolvable after a large
+    # translation, but publishing both XYZ positions loses the peak.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    uv = np.array([[1., .625], [.5, 1.], [0., .125]])
+    z = 1e13 + u - (u == 1) - .1*v
+    surface = S.Surface(np.stack((u, v, z), axis=-1), 2, 2)
+    panel = trimesh.Trimesh(np.column_stack((uv, np.full(3, 1e13))), [[0, 1, 2]], process=False)
+    with np.testing.assert_raises_regex(ValueError, "reproduce trim peak"):
+        _trim_peaks(classa._BSplineFace.from_surface(surface), [uv], panel, uv, 1e-6)
 
 
 def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
@@ -3335,6 +3394,8 @@ if __name__ == "__main__":
               test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order,
               test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,
+              test_step_trim_error_bounds_are_independent_per_loop,
+              test_step_trim_rejects_unrepresentable_world_space_witness,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,

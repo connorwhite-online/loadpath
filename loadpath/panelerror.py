@@ -1,11 +1,12 @@
-"""Bound the peak deviation of a B-spline or NURBS over source triangles.
+"""Bound the peak deviation of a B-spline or NURBS over source triangles or edges.
 
 The source position and its matching UV are both affine in barycentric
 coordinates. The error vector therefore has the same second derivatives
 as the spline. Bound their norms using control hulls on each span. This
 works across knots provided first derivatives are continuous. Checked on
 interior peaks, the Carrera's folded paint panels, six bounded height scans
-and rational C3 repairs.
+and rational C3 repairs. Edge bounds also checked on the Carrera's six
+reopened panels and both handle openings.
 """
 import numpy as np
 from numba import njit
@@ -178,7 +179,8 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
         # attained and the three edge coefficients are bounded as follows.
         upper = tight = -1.
         choice = 0
-        for j in range(3):
+        # A segment has just one such coefficient between its endpoints.
+        for j in range(1 if cells.shape[1] == 2 else 3):
             k = (j + 1) % 3
             du = cells[i, j, 0] - cells[i, k, 0]
             dv = cells[i, j, 1] - cells[i, k, 1]
@@ -201,7 +203,7 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
                     raise ValueError("non-finite triangle bound")
                 tight = max(tight, local)
         if len(finer) and tight < best:
-            # All three vertex coefficients are already bounded by best.
+            # All vertex coefficients are already bounded by best.
             upper = best
         if upper > best + precision:
             work[0, count] = i
@@ -239,7 +241,8 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     best, witness, owner = errors[i, j], cells[i, j].copy(), i
     retired = best
     work = None
-    rotations = np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
+    segment = cells.shape[1] == 2
+    rotations = np.array([[0, 1]]) if segment else np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
     for _ in range(np.finfo(float).nmant):
         # Once a fit needs another constraint, only its witness matters.
         # If subdivision grew the active set, localize off-trim curvature
@@ -258,7 +261,8 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         ids = ids[rows]
         if len(ids) > max(len(triangles), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("triangle peak refinement exceeded the working set")
-        a, b, c = cells[rows, rotations[k].T]
+        parents = cells[rows, rotations[k].T]
+        a, b = parents[:2]
         mid = evaluate((a[:, :offset] + b[:, :offset])/2)
         d = np.linalg.norm(mid[:, offset:], axis=1)
         i = d.argmax()
@@ -267,9 +271,11 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         # Pack both children directly in the next batch. Keep all left
         # halves first so ties still select the same witness.
         n = len(ids)
-        cells = np.empty((2*n, 3, mid.shape[1]), dtype=cells.dtype)
-        cells[:n, 0], cells[:n, 1], cells[:n, 2] = a, mid, c
-        cells[n:, 0], cells[n:, 1], cells[n:, 2] = mid, b, c
+        cells = np.empty((2*n, *cells.shape[1:]), dtype=cells.dtype)
+        cells[:n, 0], cells[:n, 1] = a, mid
+        cells[n:, 0], cells[n:, 1] = mid, b
+        if not segment:
+            cells[:n, 2] = cells[n:, 2] = parents[2]
         ids = np.concatenate((ids, ids))
     raise ValueError("could not resolve triangle peak to the requested precision")
 
@@ -284,21 +290,37 @@ def triangle_peak(face, points, triangles, uv, precision):
     """
     from . import classa
 
-    ev = classa._face_eval(face)
+    return _triangle_peak(classa._face_eval(face), points, triangles, uv, precision)
+
+
+def _triangle_peak(ev, points, triangles, uv, precision):
+    return _panel_peak(ev, points, uv, precision, triangles, loop=False)
+
+
+def _loop_peak(ev, points, uv, precision):
+    """Bound one closed trim in traversal order, including the last edge."""
+    return _panel_peak(ev, points, uv, precision, None, loop=True)
+
+
+def _panel_peak(ev, points, uv, precision, triangles, *, loop):
+    """Evaluate a nonperiodic spline net in its local frame."""
+    from . import classa
+
     if not isinstance(ev, classa._BSplineFace) or ev.wrap is not None or min(ev.p, ev.q) < 2:
         raise ValueError("expected a nonperiodic spline panel of degree at least two")
     if ev.rational and not (ev.A[..., 3] > 0).all():
         raise ValueError("expected positive panel weights")
-    return _triangle_peak(ev, points, triangles, uv, precision)
-
-
-def _triangle_peak(ev, points, triangles, uv, precision):
-    """Evaluate a nonperiodic spline net in its local frame."""
     xyz, uv = np.asarray(points, float), np.asarray(uv, float)
     if (uv.ndim != 2 or xyz.shape != (len(uv), 3) or uv.shape != (len(xyz), 2) or not np.isfinite(xyz).all()
             or not np.isfinite(uv).all() or not np.isfinite(precision) or precision <= 0):
         raise ValueError("expected finite XYZ and UV samples and positive precision")
-    faces = _indices(triangles, len(uv))
+    if loop:
+        ids = np.arange(len(uv))
+        faces = np.column_stack((ids, np.roll(ids, -1)))
+        if len(ids) < 3 or (uv == np.roll(uv, -1, axis=0)).all(axis=1).any():
+            raise ValueError("expected a trim loop with nonzero edges")
+    else:
+        faces = _indices(triangles, len(uv))
     if (uv.min(0) < [ev.umin, ev.vmin]).any() or (uv.max(0) > [ev.umax, ev.vmax]).any():
         raise ValueError("sample outside spline parameter domain")
     # Large parameter offsets can round a half span onto the wrong part
@@ -310,6 +332,10 @@ def _triangle_peak(ev, points, triangles, uv, precision):
         U, V = (BSpline(b.t-d, b.c, b.k) for b, d in zip((U, V), shift))
         uv = uv - shift
     lo, hi, index, sample, n = _bound(U, V, ev.A, uv, xyz - ev.origin, faces, precision)
+    if loop:
+        a, b = uv[faces[index]]
+        axis = np.argmax(abs(b-a))
+        fraction = float((sample[axis] - a[axis]) / (b[axis] - a[axis]))
     if shift.any():
         sample[:2] += shift
         # The witness must still be representable in the caller's chart.
@@ -317,8 +343,14 @@ def _triangle_peak(ev, points, triangles, uv, precision):
         n += 1
         if not abs(np.linalg.norm((point-ev.origin) - sample[2:5]) - lo) <= precision:
             raise ValueError("parameter resolution cannot represent the peak witness")
-    return dict(lower=float(lo), upper=float(hi), triangle=index, samples=n,
-                uv=sample[:2].tolist(), point=(sample[2:5] + ev.origin).tolist())
+    result = dict(lower=float(lo), upper=float(hi), samples=n,
+                  uv=sample[:2].tolist(), point=(sample[2:5] + ev.origin).tolist())
+    if loop:
+        # As for zebra probes, each segment owns its starting vertex.
+        if fraction == 1.:
+            index, fraction = (index+1) % len(uv), 0.
+        return dict(result, edge=index, fraction=fraction)
+    return dict(result, triangle=index)
 
 
 class _HeightPeak:

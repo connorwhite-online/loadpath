@@ -613,6 +613,34 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_trim_loop_peak_on_a_closing_edge_and_at_a_vertex():
+    from loadpath import classa, panelerror
+
+    # Rational graph with its unique maximum at (.37, .31), on the
+    # oblique closing edge v = .125 + .5u, between knots and off-centre.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    w = 1 + u*v
+    z = w - .37**2 - .31**2 + .74*u + .62*v - (u == 1) - (v == 1)
+    net = np.stack((u + (u == 1)*v, v + (v == 1)*u, z), axis=-1)
+    surface = S.Surface(net/w[..., None], 2, 2, weights=w).insert_knots(u=[.36], v=[.32])
+    ev = classa._face_eval(surface.face())
+    uv = np.array([[1., .625], [.5, 1.], [0., .125]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    peak = panelerror._loop_peak(ev, xyz, uv, 1e-7)
+    assert peak["edge"] == 2 and abs(peak["fraction"] - .37) < .001
+    assert peak["lower"] <= 1 <= peak["upper"] <= peak["lower"] + 1e-7
+    np.testing.assert_allclose(peak["point"], xyz[2] + peak["fraction"]*(xyz[0]-xyz[2]))
+    np.testing.assert_allclose(peak["uv"], peak["point"][:2])
+
+    # Splitting at the peak must assign the vertex to its outgoing edge.
+    q = np.vstack((uv, [.37, .31]))
+    peak = panelerror._loop_peak(ev, np.column_stack((q, np.zeros(4))), q, 1e-7)
+    assert peak["edge"] == 3 and peak["fraction"] == 0.
+    np.testing.assert_allclose(peak["lower"], 1., rtol=1e-13)
+    with np.testing.assert_raises_regex(ValueError, "nonzero edges"):
+        panelerror._loop_peak(ev, xyz, uv[[0, 1, 0]], 1e-7)
+
+
 def test_triangle_boxes_cover_every_span_even_with_a_large_gather():
     from loadpath.panelerror import _box_maxima
 

@@ -14,7 +14,12 @@ With --guarded, also measure the length-weighted errors at trim edge
 midpoints and integrate the squared error along each trim, including holes.
 With --triangle-precision in mm, compare guarded fits with and without
 the peak term. Bound the worst deviation across all projected source
-triangles for every method after STEP readback.
+triangles for every method after STEP readback. Also bound each entire
+trim loop independently at that precision (trimLoopPeaks, in mm). Use
+straight segments in both source XYZ and corresponding UV. sourceMm
+and pointMm locate the source and reopened spline at the attained lower
+bound. The summary trimPeak takes the largest lower and upper bounds
+separately. trimMaxMm and maxTrimMm still measure edge midpoints only.
 With --light-rounds and --triangle-precision, also refine the peak fit
 using 15-degree light intervals. That pass omits the four test angles.
 With --zebra-refine and --light-rounds, also try to reduce the worst
@@ -134,19 +139,48 @@ def _peak_change(pair, reference, evaluate, axes, span, atol, stations):
     return result
 
 
+def _trim_indices(loops, panel, uv):
+    # The trim builder returns the original projected vertices in loop order.
+    ids = {tuple(uv[i]): i for i in np.unique(panel.faces)}
+    for loop in loops:
+        yield np.array([ids[tuple(q)] for q in loop])
+
+
+def _trim_peaks(evaluate, loops, panel, uv, precision):
+    """Inspect each closed outline independently of zebra probe spacing."""
+    from ..panelerror import _loop_peak
+
+    peaks = []
+    for number, ids in enumerate(_trim_indices(loops, panel, uv)):
+        peak = _loop_peak(evaluate, panel.vertices[ids], uv[ids], precision)
+        k = peak["edge"]
+        i, j = int(ids[k]), int(ids[(k+1) % len(ids)])
+        point = evaluate.derivs(np.array([peak["uv"]]), order=0)[0, 0][0]
+        # The bound uses local coordinates. At large world offsets the
+        # published pair or its edge fraction can lose that precision.
+        source = peak.pop("point")
+        a, b = panel.vertices[[i, j]]
+        if not (np.linalg.norm(a + peak["fraction"]*(b-a) - source) <= precision
+                and abs(np.linalg.norm(point-source) - peak["lower"]) <= precision):
+            raise ValueError("cannot reproduce trim peak at the requested precision")
+        peak.update(loop=number, edge=[i, j], sourceMm=source, pointMm=point.tolist())
+        peaks.append(peak)
+    return peaks
+
+
+def _worst_trim(rows, method):
+    # The loop with the largest attained miss need not have the largest bound.
+    peaks = [dict(p, face=row["face"]) for row in rows for p in row[method]["trimLoopPeaks"]]
+    return dict(max(peaks, key=lambda p: p["lower"]), upper=max(p["upper"] for p in peaks))
+
+
 def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, lights=None,
                   reference=None, change_atol=None):
-    """Sample straight UV trims by 3D source edge length, including corners.
-
-    The trim builder returns the original projected vertices in loop
-    order. Use their exact indices to locate each witness on the mesh.
-    """
-    ids = {tuple(uv[i]): i for i in np.unique(panel.faces)}
+    """Sample straight UV trims by 3D source edge length, including corners."""
     # Bound each STEP derivative evaluation even for very fine spacing.
     block = max(1, S._BASIS_CACHE_MAX_ENTRY // (len(fairfit._DERIVS)*uv.itemsize))
     result = []
-    for number, loop in enumerate(loops):
-        a = np.array([ids[tuple(q)] for q in loop])
+    for number, a in enumerate(_trim_indices(loops, panel, uv)):
         b = np.roll(a, -1)
         lengths = np.linalg.norm(panel.vertices[b] - panel.vertices[a], axis=1)
         with np.errstate(over="ignore"):
@@ -187,7 +221,7 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
                 squared, _ = highlightfit._light_maxima(jets, np.hypot(*span), lights)
                 maxima = np.maximum(maxima, np.sqrt(squared))
             peaks.append(group)
-        row = dict(edges=len(loop), probes=total, zebraPeaks=_combine_peaks(peaks))
+        row = dict(edges=len(a), probes=total, zebraPeaks=_combine_peaks(peaks))
         if reference is not None:
             row["peakChange"] = _peak_change(pair, reference, evaluate, axes, span, change_atol, stations)
         if lights is not None:
@@ -237,8 +271,9 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
                       trimIntegratedRmsMm=float(np.sqrt(integral)),
                       trimMaxMm=float(distance.max()))
     if triangle_precision is not None:
-        from ..panelerror import triangle_peak
-        result["trianglePeak"] = triangle_peak(face, P, panel.faces, surface.sample_uv, triangle_precision)
+        from ..panelerror import _triangle_peak
+        result["trianglePeak"] = _triangle_peak(evaluate, P, panel.faces, surface.sample_uv, triangle_precision)
+        result["trimLoopPeaks"] = _trim_peaks(evaluate, loops, panel, surface.sample_uv, triangle_precision)
     if zebra_rtol is not None:
         result["zebraPeaks"] = peaks
         if trim_spacing is not None:
@@ -379,6 +414,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                 summary[method][k] = float(np.sqrt(np.average([v[k]**2 for v in values], weights=lengths)))
             summary[method]["maxTrimMm"] = max(v["trimMaxMm"] for v in values)
         if triangle_precision is not None:
+            summary[method]["trimPeak"] = _worst_trim(rows, method)
             summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
         if zebra_rtol is not None:
             faces = [row["face"] for row in rows]
@@ -415,7 +451,7 @@ if __name__ == "__main__":
     parser.add_argument("--cubic", action="store_true", help="also compare cubic out-of-band penalties")
     parser.add_argument("--guarded", action="store_true", help="also protect triangle centres and trim midpoints")
     parser.add_argument("--triangle-precision", type=float,
-                        help="compare whole-triangle peak fitting at this precision in mm")
+                        help="compare whole-triangle fits and bound trim errors at this precision in mm")
     parser.add_argument("--light-rounds", type=int, default=0,
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
     parser.add_argument("--zebra-rtol", type=float,
