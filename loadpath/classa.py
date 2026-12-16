@@ -114,9 +114,10 @@ A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
-On B-spline faces we also probe sparsely sampled knot spans. Checked on
-localized tangent breaks near a single uniform sample and on either side
-of a span midpoint, including STEP readback and nonlinear pcurves.
+On B-spline faces we also probe internal span boundaries and sparsely
+sampled spans. Checked on a STEP curvature jump between well-sampled
+spans, a smooth quintic tangent peak and localized breaks on nonlinear
+pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
@@ -727,7 +728,7 @@ def _span_bounds(e, f, ev):
 
 
 def _span_probes(e, f, ev, t):
-    """Supplement sparse continuity intervals in the edge parameter."""
+    """Probe internal span boundaries and fill sparse spans along the edge."""
     if not isinstance(ev, _BSplineFace):
         return []
     bounds = _span_bounds(e, f, ev)
@@ -737,15 +738,18 @@ def _span_probes(e, f, ev, t):
     left, right = bounds[:-1], bounds[1:]
     count = np.searchsorted(t, right) - np.searchsorted(t, left, side="right")
     sparse = count <= degree
+    # A peak can sit on a knot even when both adjacent spans have
+    # enough interior samples. The caller merges coincident probes.
+    crossings = bounds[1:-1]
     if not sparse.any():
-        return []
+        return crossings
     # One sample near a knot can miss the whole rise and fall of a basis
     # function. Use at least degree + 1 interior sites, rounding up to an
-    # odd count to keep the midpoint. Also retain peaks on the knots.
-    # This is a sampling rule, not a bound on rational or curved traces.
+    # odd count to keep the midpoint.
     steps = degree + 2 + degree % 2
-    w = np.arange(steps + 1) / steps
-    return ((1 - w) * left[sparse, None] + w * right[sparse, None]).ravel()
+    w = np.arange(1, steps) / steps
+    interior = (1 - w) * left[sparse, None] + w * right[sparse, None]
+    return np.concatenate((crossings, interior.ravel()))
 
 
 def _edge_samples(topology, samples, ev):
@@ -964,8 +968,8 @@ def part_size(shape):
 
 
 def edge_metrics(shape, samples=12, size=None, *, seams=False):
-    """Per shared edge, worst over `samples` points plus sparse knot spans
-    on B-spline faces: {"edge" (index as
+    """Per shared edge, worst over `samples` points plus internal span
+    boundaries and sparse-span probes on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",

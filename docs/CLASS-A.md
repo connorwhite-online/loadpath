@@ -62,14 +62,21 @@ each crossing of a knot line in the edge parameter. This includes C4
 knots that OpenCascade can group into a single continuity interval.
 Curved traces and periodic faces use OpenCascade's continuity intervals.
 
-An interval containing at most `d` uniform samples, where `d` is the
-larger of the two surface degrees, gets extra probes. They cover the
-interval ends inside the edge and at least `d + 1` equally spaced
-interior points, rounded up to an odd count to include the midpoint.
-A sample near a knot can miss a peak, and opposite lobes can cancel at
-the midpoint. Extra probes contribute to worst values. Only the uniform
-samples set the join centre and reference curvature for the comb.
-Maxima remain sampled estimates.
+Check every internal interval boundary, even between two well-sampled
+spans. A quintic can peak exactly at the knot. For a span containing at
+most `d` uniform samples, where `d` is the larger surface degree, also
+check at least `d + 1` equally spaced interior points, rounded up to an
+odd count to include the midpoint. A sample near a knot can miss a peak,
+and opposite lobes can cancel at the midpoint. Extra probes contribute
+to worst values. Only the uniform samples set the join centre and
+reference curvature for the comb. Maxima remain sampled estimates.
+
+For example, on a test join with matching tangents, a quintic
+curvature peak at the central knot measured 0.147/mm at the nearest
+of 12 uniform points and 0.220/mm on the knot after STEP readback.
+The corresponding stripe jump rose from 0.841 to 1.254, above the
+one-stripe limit. The four unmodified Carrera networks below kept A+
+on all 16 internal joins at 12, 36, 72 and 257 samples per edge.
 
 | number | meaning |
 |---|---|

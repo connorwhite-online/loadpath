@@ -218,6 +218,45 @@ def test_smooth_quintic_spans_hidden_in_one_continuity_interval():
     assert row["point"] == [.5, 0., 0.]
 
 
+def test_join_peak_at_a_knot_between_well_sampled_spans():
+    import tempfile
+    from loadpath import step
+
+    # Six regular samples in each quintic span, none at the knot.
+    # The central basis peaks at 1 at x=.5. For z=.11 B(x) y²,
+    # the tangent is continuous and the curvature jump is .22 B(x).
+    interior = np.repeat(.5, 5)
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    x = np.linspace(0., 1., 11)
+    poles = np.array([[[u, y, 0.] for y in (0., .5, 1.)] for u in x])
+    poles[5, 2, 2] = .11
+    panel = SU.Surface(poles, 5, 2, uknots=np.r_[np.zeros(6), interior, np.ones(6)])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "curvature.step")
+        SU.write_step(_shell([flat, panel]), path)
+        shell = step.read_step(path)
+    for samples in (12, 13):
+        report = C.check(shell, samples=samples, detail=True)
+        edge, = report["edges"]
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - .22) < 1e-10
+        assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+        assert edge["stripeJump"] > 1 and edge["pointJump"] == [.5, 0., 0.]
+
+    # A sparse span elsewhere on the edge must not hide the peak.
+    mixed = _shell([flat, panel.insert_knots(u=[.98])])
+    row, = C.edge_metrics(mixed)[0]
+    assert abs(row["G2"] - .22) < 1e-10
+
+
+def test_tangent_peak_at_a_simple_knot_between_well_sampled_spans():
+    # The middle basis takes the value 3/8 at the C4 knot.
+    shell = _slope_join(5, [.5], {3: np.tan(np.deg2rad(.101)) * 8/3})
+    row, = C.edge_metrics(shell)[0]
+    assert abs(row["G1"] - .101) < 1e-10
+    assert row["point"] == [.5, 0., 0.]
+    np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+
+
 def test_single_sample_near_a_knot_misses_the_tangent_peak():
     import tempfile
     from loadpath import step
@@ -1220,7 +1259,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
-         test_tangent_break_between_regular_samples, test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
+         test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
+         test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
