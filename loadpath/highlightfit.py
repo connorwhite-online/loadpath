@@ -47,8 +47,11 @@ one-third-degree gaps and on denser edge probes of those six STEP faces.
 Blocked stripe controls are checked against whole-array coefficients
 and peak witnesses in both frames on the reopened Carrera trims.
 Per-loop distance limits are checked on an off-centre crest and both
-door openings of the Carrera after STEP readback.
+door openings of the Carrera after STEP readback. Shared span fits
+are compared with independent trim solves on those six panels.
 """
+from copy import copy, deepcopy
+
 import numpy as np
 from numba import config, njit
 from numba.extending import register_jitable
@@ -1104,6 +1107,17 @@ class _Guard:
             # The first vertex of each sampled segment identifies its loop.
             self.rim_sources = np.r_[rim, i]
 
+    def trim_branch(self):
+        """Start a separate trim solve with the contacts found on the span fit."""
+        # Share the fixed bases, quadrature and Gram matrices. tighten
+        # replaces each sample budget, and separation adds peak contacts.
+        # correct rebuilds the zebra and rim objectives for every step.
+        branch = copy(self)
+        branch.samples = self.samples.copy()
+        branch.peak = copy(self.peak)
+        branch.peak.contacts = self.peak.contacts.copy()
+        return branch
+
     def split_rim(self, uv, loops, *, match_lights=False, sweep_lights=False):
         """Keep an improving outer edge from masking a worsening cutout."""
         self.match_lights = match_lights
@@ -1503,6 +1517,21 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
     """
+    result, = _panel_fits(points, triangles, band, poles, energy=energy, rounds=rounds, loss=loss,
+                          triangle_precision=triangle_precision, light_rounds=light_rounds,
+                          zebra_refine=zebra_refine, span_refine=span_refine, protect_trims=protect_trims,
+                          trim_modes=[(trim_rounds, match_lights, sweep_lights)])
+    return result
+
+
+def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, loss, triangle_precision,
+                light_rounds, zebra_refine, span_refine, protect_trims, trim_modes):
+    """Solve the common span once for a panel and loss. Return fits in mode order.
+
+    Each mode specifies (trim rounds, match lights, sweep lights). Only
+    the extra trim steps depend on those choices. The benchmark reads
+    the resulting surfaces without modifying their shared geometry.
+    """
     if triangle_precision is not None:
         if (energy != "guarded" or isinstance(triangle_precision, (bool, np.bool_))
                 or not np.isfinite(triangle_precision) or triangle_precision <= 0):
@@ -1513,8 +1542,10 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         raise ValueError("expected highlight, variation, balanced or guarded")
     if isinstance(rounds, bool) or not isinstance(rounds, (int, np.integer)) or rounds < 1:
         raise ValueError("rounds must be a positive integer")
-    _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds,
-                        match_lights, sweep_lights, protect_trims)
+    trim_modes = tuple(trim_modes)
+    for trim_rounds, match_lights, sweep_lights in trim_modes:
+        _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds,
+                            match_lights, sweep_lights, protect_trims)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
@@ -1655,7 +1686,7 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         result = base.with_poles(base.poles + (heights-initial).reshape(*shape, 1)*normal)
         result.sample_uv = uv
         error = np.abs(rows @ heights - z)
-        result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail, poles=list(shape),
+        result.fit = dict(start.fit, energy=energy, loss=loss, trail=trail.copy(), poles=list(shape),
                           maxDeviation=float(error.max()), rmsDeviation=float(np.sqrt(np.mean(error**2))),
                           meanDeviation=float(error.mean()))
         if triangle_precision is not None:
@@ -1664,7 +1695,6 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         return result
 
     result = finish(start, h0, h, R)
-    trim_trail = []
     if span_refine:
         result.fit["spanAccepted"] = False
     if span_refine and correct is not None:
@@ -1688,35 +1718,56 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
         if protect_trims:
             protect(checks, shape)
         checks.peak.seed_contacts(contacts)
-        current = initial
-        for iteration in range(1 + int(trim_rounds)):
-            if iteration == 1:
-                checks.split_rim(uv, loops, match_lights=match_lights, sweep_lights=sweep_lights)
-            trial, accepted = correct(current, basis, rows, checks, shape)
+
+        def advance(current, incumbent, guard):
+            trial, accepted = correct(current, basis, rows, guard, shape)
             if not accepted:
-                break
+                return None
             # Recheck in 3D against the last accepted surface. Subdivision
             # on the new knots can change the interval at the same shape.
             candidate = finish(fine, initial, trial, rows)
-            if not (candidate.fit["trianglePeak"]["upper"] < result.fit["trianglePeak"]["lower"]
-                    and candidate.fit["maxDeviation"] <= result.fit["maxDeviation"]
-                    and candidate.fit["rmsDeviation"] <= result.fit["rmsDeviation"]):
-                break
-            current, result = trial, candidate
-            result.fit["spanAccepted"] = True
-            if iteration:
-                trim_trail.append(result.fit["trianglePeak"]["upper"])
-    if protect_trims:
-        peaks = bounds(result)
-        kept = np.array_equal(result.poles, reference.poles)
-        if not kept and not all(p["upper"] <= limit for p, limit in zip(peaks, limits)):
-            raise ValueError("could not verify trim limits on the fitted surface")
-        result.fit.update(trimLimitsMm=limits, trimUpperMm=[p["upper"] for p in peaks],
-                          trimReferenceKept=kept)
-    if trim_rounds:
-        result.fit["trimPeakTrailMm"] = trim_trail
-    if light_rounds:
-        result.fit["lightTrail"] = light_trail
-    if zebra_refine:
-        result.fit["zebraAccepted"] = zebra_accepted
-    return result
+            if not (candidate.fit["trianglePeak"]["upper"] < incumbent.fit["trianglePeak"]["lower"]
+                    and candidate.fit["maxDeviation"] <= incumbent.fit["maxDeviation"]
+                    and candidate.fit["rmsDeviation"] <= incumbent.fit["rmsDeviation"]):
+                return None
+            candidate.fit["spanAccepted"] = True
+            return trial, candidate
+
+        first = advance(initial, result, checks)
+        if first is not None:
+            span_heights, result = first
+
+    results = []
+    for trim_rounds, match_lights, sweep_lights in trim_modes:
+        fitted = result
+        trim_trail = []
+        if trim_rounds and result.fit["spanAccepted"]:
+            current = span_heights
+            branch = checks.trim_branch() if len(trim_modes) > 1 else checks
+            branch.split_rim(uv, loops, match_lights=match_lights, sweep_lights=sweep_lights)
+            for _ in range(trim_rounds):
+                update = advance(current, fitted, branch)
+                if update is None:
+                    break
+                current, fitted = update
+                trim_trail.append(fitted.fit["trianglePeak"]["upper"])
+        if fitted is result and len(trim_modes) > 1:
+            # A rejected correction shares the unchanged geometry, but
+            # the span reference must never pick up a trim trail.
+            fitted = copy(result)
+            fitted.fit = deepcopy(result.fit)
+        if protect_trims:
+            peaks = bounds(fitted)
+            kept = np.array_equal(fitted.poles, reference.poles)
+            if not kept and not all(p["upper"] <= limit for p, limit in zip(peaks, limits)):
+                raise ValueError("could not verify trim limits on the fitted surface")
+            fitted.fit.update(trimLimitsMm=limits.copy(), trimUpperMm=[p["upper"] for p in peaks],
+                              trimReferenceKept=kept)
+        if trim_rounds:
+            fitted.fit["trimPeakTrailMm"] = trim_trail
+        if light_rounds:
+            fitted.fit["lightTrail"] = light_trail.copy()
+        if zebra_refine:
+            fitted.fit["zebraAccepted"] = zebra_accepted
+        results.append(fitted)
+    return results

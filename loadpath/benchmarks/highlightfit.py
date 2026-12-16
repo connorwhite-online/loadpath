@@ -35,6 +35,8 @@ correction after bisecting each knot span. Report the resulting pole
 counts and whether the larger net was accepted on each face.
 With --trim-rounds and --span-refine, compare further corrections on
 that net against separate peak limits for the outer trim and each hole.
+For export, start all trim variants from one span fit per face and loss.
+Timed repeats still solve each method independently from the input mesh.
 Add --match-lights to compare limiting both rates at each of the twelve
 fitting lights during these extra steps, alongside the all-angle limits.
 Add --sweep-lights with --match-lights to include a separate swept
@@ -287,14 +289,26 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
     return result
 
 
+_TRIM_LIGHTS = {
+    "span": (False, False),
+    "trim": (False, False),
+    "matched": (True, False),
+    "swept": (True, True),
+    "thirds": (True, "thirds"),
+    "continuous": (True, "continuous"),
+}
+
+
+def _trim_mode(name, rounds):
+    return (0 if name == "span" else rounds, *_TRIM_LIGHTS[name])
+
+
 def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *, protect_trims=False):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
-    swept = energy if energy in ("thirds", "continuous") else energy == "swept"
-    matched = energy == "matched" or bool(swept)
-    trim = trim_rounds if energy == "trim" or matched else 0
-    span = energy in ("span", "trim") or matched
+    span = energy in _TRIM_LIGHTS
+    trim, matched, swept = _trim_mode(energy, trim_rounds) if span else (0, False, False)
     zebra = energy == "zebra" or span
     refine = light_rounds if energy == "refined" or zebra else 0
     if energy in ("peak", "refined") or zebra:
@@ -306,6 +320,27 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
                                   light_rounds=refine, zebra_refine=zebra, span_refine=span,
                                   trim_rounds=trim, match_lights=matched, sweep_lights=swept,
                                   protect_trims=protect_trims and triangle_precision is not None)
+
+
+def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds, *, protect_trims):
+    """Share the span solve within each loss, preserving STEP export order."""
+    methods = tuple(methods)
+    pending = {}
+    for method in methods:
+        name, _, loss = method.partition("-")
+        if not trim_rounds or name not in _TRIM_LIGHTS:
+            yield method, _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
+                               protect_trims=protect_trims)
+            continue
+        if method not in pending:
+            group = [m for m in methods if m.partition("-")[0] in _TRIM_LIGHTS and m.partition("-")[2] == loss]
+            modes = [_trim_mode(m.partition("-")[0], trim_rounds) for m in group]
+            fits = highlightfit._panel_fits(
+                panel.vertices, panel.faces, band, energy="guarded", loss=loss or "quadratic",
+                triangle_precision=triangle_precision, light_rounds=light_rounds, zebra_refine=True,
+                span_refine=True, protect_trims=protect_trims, trim_modes=modes)
+            pending.update(zip(group, fits))
+        yield method, pending.pop(method)
 
 
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
@@ -382,9 +417,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             boundary = np.bincount(panel.edges_unique_inverse) == 1
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
-        for method in methods:
-            fit = _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
-                       protect_trims=protect_trims)
+        for method, fit in _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds,
+                                        protect_trims=protect_trims):
             reference = None
             if trim_change_atol is not None and "trimPeakTrailMm" in fit.fit:
                 base = "span-cubic" if method.endswith("-cubic") else "span"

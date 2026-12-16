@@ -1711,6 +1711,58 @@ def test_span_refinement_keeps_the_incumbent_limits_and_falls_back():
     np.testing.assert_array_equal(rejected.poles, base.poles)
 
 
+def test_trim_variants_restart_from_the_same_span_and_contacts():
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [54, 55], axis=0)
+    args = points, faces, .08, (7, 7)
+    opts = dict(energy="guarded", rounds=1, loss="quadratic", triangle_precision=1e-5, light_rounds=1,
+                zebra_refine=True, span_refine=True, protect_trims=True)
+    # Start with a correction so a leaked contact or tightened budget
+    # can change the next solve. Request the unchanged span last.
+    modes = [(1, False, False), (1, True, False), (0, False, False)]
+    fits = hf._panel_fits(*args, **opts, trim_modes=iter(modes))
+    assert fits[0].fit["trimPeakTrailMm"]
+    assert "trimPeakTrailMm" not in fits[-1].fit
+    for key in ("trail", "lightTrail", "trimLimitsMm", "poles", "trianglePeak"):
+        assert len({id(f.fit[key]) for f in fits}) == len(modes)
+    for fit, (rounds, match, sweep) in zip(fits, modes):
+        single = hf.fit_panel(*args, **opts, trim_rounds=rounds, match_lights=match, sweep_lights=sweep)
+        np.testing.assert_array_equal(fit.poles, single.poles)
+        np.testing.assert_array_equal(fit.sample_uv, single.sample_uv)
+        assert fit.fit == single.fit
+
+
+def test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+    from loadpath.benchmarks.highlightfit import _export_fits
+
+    points, faces = _cosine_panel()
+    panel = SimpleNamespace(vertices=points, faces=faces)
+    methods = ("span", "trim", "span-cubic", "matched-cubic", "continuous")
+    # Reject the initial fine step for both losses. No trim correction
+    # should run, and no reference should acquire a failed trim's trail.
+    def unchanged(h, *args, **kwargs):
+        return h, []
+
+    with patch.object(hf, "_iterate", unchanged), patch.object(hf._Guard, "guard_rim", return_value=False) as check:
+        fits = dict(_export_fits(panel, iter(methods), .08, 1e-5, 1, 2, protect_trims=False))
+    assert check.call_count == 2
+    assert tuple(fits) == methods
+    for method, fit in fits.items():
+        suffix = "-cubic" if method.endswith("-cubic") else ""
+        base = fits["span" + suffix]
+        assert fit.fit["loss"] == ("cubic" if suffix else "quadratic")
+        assert not fit.fit["spanAccepted"]
+        assert "trimPeakTrailMm" not in base.fit
+        if not method.startswith("span"):
+            np.testing.assert_array_equal(fit.poles, base.poles)
+            assert fit.fit == dict(base.fit, trimPeakTrailMm=[])
+
+
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -3641,6 +3693,8 @@ if __name__ == "__main__":
               test_light_scan_checks_singularities_even_at_nonwinning_sites,
               test_light_scan_does_not_hide_overflow_behind_a_finite_maximum,
               test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
+              test_trim_variants_restart_from_the_same_span_and_contacts,
+              test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata,
               test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
