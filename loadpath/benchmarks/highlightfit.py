@@ -47,9 +47,11 @@ Add --protect-interior with --match-lights to compare an additional
 interior fit. Like matched, it protects each loop at twelve lights.
 It also bounds the change of both interior maxima over all angles on
 the centroids and separately on the three off-centre sites of the
-degree-three triangle rule. The three degree-two inspection sites
-remain independent. Use --interior-change-atol to check those sites
-against the same span fit after STEP readback.
+degree-three triangle rule. Check mesh vertices, edge midpoints and
+the middle triplet of the degree-eight rule separately. A failed check
+triggers a retry with these three groups in the model. The degree-two
+inspection sites remain independent. Use --interior-change-atol to
+check those sites against the same span fit after STEP readback.
 Use --combined-guards with --match-lights to also fit a combined
 branch with continuous light protection on both the interior and
 each trim loop. It uses the same span reference. These fitting

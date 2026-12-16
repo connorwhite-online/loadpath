@@ -53,6 +53,8 @@ Protecting the variation fit's trim reflection peaks is checked on
 a panel with a cutout and denser probes on the reopened Carrera trims.
 The continuous interior guard is checked on a panel with a hole and
 at separate interior probes on the six reopened Carrera paint faces.
+The extra vertex, edge and interior checks are compared with independent
+degree-two and degree-four triangle sites on both Carrera losses.
 Reusing continuous light searches and collecting inactive linear
 constraints before the next solve are checked against the original
 control nets and STEP readbacks on both Carrera losses.
@@ -828,9 +830,12 @@ def _light_slopes(jets, uv, poles, span, size, angles, kind, weights):
     return np.einsum("ij,ijk,ikl->il", weights, J, _jets(uv, poles, span))
 
 
+_GUARD_RTOL = np.sqrt(np.finfo(float).eps)
+
+
 def _guard_peaks(jets, size):
     try:
-        return zebra_peaks(jets, size, np.sqrt(np.finfo(float).eps))
+        return zebra_peaks(jets, size, _GUARD_RTOL)
     except ValueError:
         # The optional pass cannot establish improvement for a
         # singular light or a rate lost to numerical cancellation.
@@ -847,6 +852,18 @@ def _height_jets(D, normal, span):
     return np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
 
 
+def _peak_changes(reference, candidate, size, peaks):
+    from .zebradelta import zebra_change
+
+    if not peaks:
+        return None
+    atol = _GUARD_RTOL * min(p["lower"] for p in peaks.values())
+    try:
+        return zebra_change(reference, candidate, size, atol)
+    except ValueError:
+        return None
+
+
 class _ZebraObjective:
     """Linearize both worst rates at their own sample and light.
 
@@ -857,7 +874,7 @@ class _ZebraObjective:
 
     def __init__(self, jets, uv, poles, span, *, match_lights=False, sweep_lights=False, limits=None):
         self.size = np.linalg.norm(span)
-        self.rtol = np.sqrt(np.finfo(float).eps)
+        self.rtol = _GUARD_RTOL
         self.reference = _guard_peaks(jets, self.size)
         self.forms = []
         self.light_limits = None
@@ -971,13 +988,7 @@ class _ZebraObjective:
         return _peak_inequalities(rows, -norm/limit)
 
     def _changes(self, trial, *, reference=None):
-        from .zebradelta import zebra_change
-
-        atol = self.rtol * min(p["lower"] for p in self.reference.values())
-        try:
-            return zebra_change(self.base[0] if reference is None else reference, trial, self.size, atol)
-        except ValueError:
-            return None
+        return _peak_changes(self.base[0] if reference is None else reference, trial, self.size, self.reference)
 
     def separate_changes(self, trial, Q):
         """Add both winning sites at a rise between protected lights."""
@@ -1105,6 +1116,32 @@ class _TrimStripes:
         return _improves_peaks(_guard_peaks(self.basis @ trial, self.size), self.limits)
 
 
+def _extra_sites(corners):
+    # Centroids and the degree-three rule can miss peaks near the
+    # triangle boundary. Sample shared vertices and midpoints only once.
+    vertices = np.unique(corners.reshape(-1, 2), axis=0)
+    midpoints = (corners + np.roll(corners, 1, axis=1))/2
+    edges = np.unique(midpoints.reshape(-1, 2), axis=0)
+    # The middle three-point orbit of Dunavant's degree-eight rule
+    # probes between the original off-centre sites and the vertices.
+    # Keep the degree-two and degree-four STEP checks independent.
+    a = .170569307751760
+    middle = a*corners.sum(1, keepdims=True) + (1-3*a)*corners
+    return vertices, edges, middle.reshape(-1, 2)
+
+
+def _preserves_sites(before, after, normal, span, sites):
+    """Check additional groups on the actual surfaces before building a larger model."""
+    faces = [classa._BSplineFace.from_surface(s) for s in (before, after)]
+    size = np.linalg.norm(span)
+    for uv in sites:
+        old, new = (_height_jets(face.derivs(uv), normal, span) for face in faces)
+        changes = _peak_changes(old, new, size, _guard_peaks(old, size))
+        if changes is None or not all(p["upper"] <= 0 for p in changes.values()):
+            return False
+    return True
+
+
 class _Guard:
     """Keep the curvature fit's mean square and peak height errors separately
     for each set of samples. Use source areas and lengths for triangle
@@ -1119,8 +1156,8 @@ class _Guard:
         self.match_lights = False
         self.sweep_lights = False
         self.zebra = None
-        self.offcentre_basis = None
-        self.offcentre = None
+        self.interior_bases = ()
+        self.interior = ()
         self.peak = None
         self.trims = ()
         self.stripes = ()
@@ -1207,18 +1244,14 @@ class _Guard:
         jets = self.rim_basis @ h
         return all(obj.accepts(jets[rows]) for rows, obj in self.rims)
 
-    def sample_interior(self, corners, poles, span):
-        # The degree-three triangle rule uses a centroid and three sites
-        # with barycentric weights (3, 1, 1)/5. Keep the latter peaks
-        # separate so they cannot mask a regression at the centroids.
-        self.offcentre_uv = ((corners.sum(1, keepdims=True) + 2*corners)/5).reshape(-1, 2)
-        self.offcentre_basis = _JetBasis(self.offcentre_uv, poles, span)
+    def add_interior(self, sites, poles, span):
+        self.interior_bases += tuple((uv, _JetBasis(uv, poles, span)) for uv in sites)
 
     def preserves_interior(self, before, after, normal):
         # Adding local heights to world-space poles can round them. Check
         # the two materialized surfaces at the same sites before promotion.
         faces = [classa._BSplineFace.from_surface(s) for s in (before, after)]
-        for obj in (self.zebra, self.offcentre):
+        for obj, _ in ((self.zebra, None), *self.interior):
             _, uv, _, span = obj.base
             old, new = (_height_jets(face.derivs(uv), normal, span) for face in faces)
             changes = obj._changes(new, reference=old)
@@ -1259,8 +1292,8 @@ class _Guard:
     def _light_rows(self, trial, W, Q):
         """Separate interior contacts first, then the trim loops."""
         extra = []
-        if self.offcentre is not None:
-            for obj, basis in ((self.zebra, W), (self.offcentre, self.offcentre_basis)):
+        if self.interior:
+            for obj, basis in ((self.zebra, W), *self.interior):
                 jets = basis @ trial
                 row = obj.separate_lights(jets, Q)
                 if row is None and not extra:
@@ -1326,8 +1359,8 @@ class _Guard:
             if self.refining:
                 for _, obj in self.rims:
                     forms.extend(obj.forms)
-                if self.offcentre is not None:
-                    forms.extend(self.offcentre.forms)
+                for obj, _ in self.interior:
+                    forms.extend(obj.forms)
         terms = len(forms)
         # Share the distance target without adding another objective
         # weight for each opening. The new constraints are checked again
@@ -1410,8 +1443,9 @@ class _Guard:
                     # Ask for the same fractional gain at each light as
                     # at the all-angle peaks: 1 + slope @ step <= t.
                     slopes = [obj.light_slopes for _, obj in self.rims]
-                    if self.offcentre is not None:
-                        slopes = [self.zebra.light_slopes, *slopes, self.offcentre.light_slopes]
+                    if self.interior:
+                        slopes = [self.zebra.light_slopes, *slopes]
+                        slopes.extend(obj.light_slopes for obj, _ in self.interior)
                     rows = np.vstack(slopes) @ Q
                     rows[:, -1] = -1.
                     bounds.append(_peak_inequalities(rows, -1.))
@@ -1450,7 +1484,7 @@ class _Guard:
                         initial = fit.x
                         remaining -= 1
                         continue
-                if (self.offcentre is not None or self.sweep_lights) and remaining:
+                if (self.interior or self.sweep_lights) and remaining:
                     remaining, resolve = self._exchange_lights(h + step, W, Q, fit, bounds, remaining)
                     if resolve:
                         initial = fit.x
@@ -1542,7 +1576,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                     continue
                 if guard.refining and not guard.accepts_rim(trial):
                     continue
-                if guard.offcentre is not None and not guard.offcentre.accepts(guard.offcentre_basis @ trial):
+                if any(not obj.accepts(basis @ trial) for obj, basis in guard.interior):
                     continue
                 if not all(loop.accepts(trial) for loop in guard.stripes):
                     continue
@@ -1667,10 +1701,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     does not bound the change between spatial samples.
     With match_lights, protect_interior also guards both interior peak
     rates at matching lights over the entire half turn during the extra
-    trim steps. Compare the centroids and the three off-centre sites of
-    the degree-three triangle rule as two separate sets. A step must
-    preserve each set's two maxima at every angle. Between these sites
-    the rates can still rise. This does not change the trim light grid.
+    trim steps. Guard the centroid and off-centre groups of the degree-three
+    triangle rule separately. Also check the vertices, edge midpoints and
+    the middle three-point orbit of the degree-eight rule as separate groups.
+    If any extra check fails, retry from the same incumbent with all groups
+    in the model. Between sites the rates can still rise. This does not
+    change the trim light grid.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -1824,15 +1860,16 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                         field = weights * zebra_field(jets, size, angles)
                         scale = np.sqrt(np.sum(field**2, axis=(0, 1, 3)))
                         four = np.sqrt(np.sum(field[:, ::3]**2, axis=(0, 1, 3)))
-                        if checks.offcentre_basis is None:
+                        if not checks.interior_bases:
                             checks.zebra = _ZebraObjective(jets, centres, shape, span)
                         else:
                             checks.zebra = _ZebraObjective(jets, centres, shape, span, match_lights=True,
                                                            sweep_lights="continuous")
-                            checks.offcentre = _ZebraObjective(
-                                checks.offcentre_basis @ current, checks.offcentre_uv, shape, span,
-                                match_lights=True, sweep_lights="continuous")
-                            if not checks.offcentre.forms:
+                            checks.interior = [
+                                (_ZebraObjective(B @ current, q, shape, span, match_lights=True,
+                                                 sweep_lights="continuous"), B)
+                                for q, B in checks.interior_bases]
+                            if not all(obj.forms for obj, _ in checks.interior):
                                 return current, False
                         del jets, field
                         if not (four.min() > 0 and checks.zebra.forms):
@@ -1906,7 +1943,7 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                     and candidate.fit["maxDeviation"] <= incumbent.fit["maxDeviation"]
                     and candidate.fit["rmsDeviation"] <= incumbent.fit["rmsDeviation"]):
                 return None
-            if guard.offcentre is not None and not guard.preserves_interior(incumbent, candidate, normal):
+            if guard.interior and not guard.preserves_interior(incumbent, candidate, normal):
                 return None
             candidate.fit["spanAccepted"] = True
             return trial, candidate
@@ -1923,10 +1960,21 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
             current = span_heights
             branch = checks.trim_branch() if len(trim_modes) > 1 else checks
             branch.split_rim(uv, loops, match_lights=mode.match_lights, sweep_lights=mode.sweep_lights)
+            extra = ()
             if mode.protect_interior:
-                branch.sample_interior(corners, shape, span)
+                # Keep the (3, 1, 1)/5 sites separate from the centroids.
+                other = (corners.sum(1, keepdims=True) + 2*corners)/5
+                branch.add_interior([other.reshape(-1, 2)], shape, span)
+                extra = _extra_sites(corners)
             for _ in range(mode.rounds):
                 update = advance(current, fitted, branch)
+                if update is not None and extra and not _preserves_sites(fitted, update[1], normal, span, extra):
+                    # Retry once at the same heights. The expanded model
+                    # checks every group during this and subsequent steps,
+                    # including after the world-space poles are materialized.
+                    branch.add_interior(extra, shape, span)
+                    extra = ()
+                    update = advance(current, fitted, branch)
                 if update is None:
                     break
                 current, fitted = update

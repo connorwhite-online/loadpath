@@ -2006,6 +2006,67 @@ def test_interior_guard_protects_both_triangle_groups_between_lights():
     np.testing.assert_array_equal(kept.poles, base.poles)
 
 
+def test_interior_retry_protects_vertices_midpoints_and_the_middle_triplet():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [52, 53], axis=0)
+    args = points, faces, .08, (7, 7)
+    options = dict(energy="guarded", rounds=1, triangle_precision=1e-5, light_rounds=1,
+                   zebra_refine=True, span_refine=True)
+    span = hf.fit_panel(*args, **options)
+    options.update(trim_rounds=1, match_lights=True, protect_interior=True)
+    tri = span.sample_uv[faces]
+    pairs = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    edges = np.unique(np.sort(pairs, axis=1), axis=0)
+    midpoint = span.sample_uv[edges].mean(1)
+    opposite = (np.roll(tri, 1, axis=1) + np.roll(tri, -1, axis=1))/2
+    middle = (.658861384496480*tri + .341138615503520*opposite).reshape(-1, 2)
+    sites = (span.sample_uv[np.unique(faces)], midpoint, middle)
+
+    # The first solve improves the centroid and degree-three groups but
+    # raises a peak at mesh vertices. Only the retry may enter the trail.
+    trials = []
+    original = hf._preserves_sites
+
+    def record(before, after, normal, span, groups):
+        trials.append(after)
+        return original(before, after, normal, span, groups)
+
+    with patch.object(hf, "_preserves_sites", record):
+        fit = hf.fit_panel(*args, **options)
+    first, = trials
+    assert fit.fit["trimPeakTrailMm"] == [fit.fit["trianglePeak"]["upper"]]
+    assert fit.fit["trianglePeak"]["upper"] < span.fit["trianglePeak"]["lower"]
+    lights = np.deg2rad(np.arange(180)+.5)
+    for j, uv in enumerate(sites):
+        before, trial, after = [_zebra_scores(points, faces, f, uv, by_light=True, lights=lights)
+                                for f in (span, first, fit)]
+        if j == 0:
+            assert (trial[:, 0] > before[:, 0]).any()
+        assert (after <= before).all()
+
+    # Losing the final group's world-space certificate must reject the
+    # retry as well as the original step, leaving the span untouched.
+    checked = []
+    changes = hf._ZebraObjective._changes
+
+    def unresolved(obj, trial, *, reference=None):
+        if reference is not None and obj.base[1].shape == middle.shape and np.allclose(obj.base[1], middle):
+            checked.append(True)
+            return None
+        return changes(obj, trial, reference=reference)
+
+    with patch.object(hf._ZebraObjective, "_changes", unresolved):
+        kept = hf.fit_panel(*args, **options)
+    assert checked == [True]
+    assert kept.fit == dict(span.fit, trimPeakTrailMm=[])
+    np.testing.assert_array_equal(kept.poles, span.poles)
+
+
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -4295,6 +4356,7 @@ if __name__ == "__main__":
               test_trim_variants_restart_from_the_same_span_and_contacts,
               test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata,
               test_interior_guard_protects_both_triangle_groups_between_lights,
+              test_interior_retry_protects_vertices_midpoints_and_the_middle_triplet,
               test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,
