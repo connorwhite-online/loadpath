@@ -25,6 +25,10 @@ on each complete trim loop to the corresponding variation fit's peak.
 This includes the span reference used to compare later corrections.
 Compare trimLoopPeaks after STEP readback to the same loss's variation
 row. trimReferenceKept indicates that the reference net was unchanged.
+With --protect-stripes, each whole-triangle fit also protects the two
+worst reflection rates per trim loop against the variation fit. Check
+trimLoops on the reopened STEP using --zebra-rtol and --trim-spacing.
+The inspection grid samples edges independently of the fitting stations.
 With --light-rounds and --triangle-precision, also refine the peak fit
 using 15-degree light intervals. That pass omits the four test angles.
 With --zebra-refine and --light-rounds, also try to reduce the worst
@@ -82,14 +86,10 @@ from pathlib import Path
 import numpy as np
 
 from .. import classa, fairfit, highlightfit, paneltrim, step, surfacing as S, turned
+from ..highlightfit import _height_jets as _jets
 
 
 _ZEBRA_RATES = (("direction", "directionRadPerM"), ("logSpacing", "logSpacingPerM"))
-
-
-def _jets(D, normal, span):
-    sx, sy = span
-    return np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
 
 
 def _stripes(evaluate, uv, axes, span, rtol, locate):
@@ -303,7 +303,8 @@ def _trim_mode(name, rounds):
     return (0 if name == "span" else rounds, *_TRIM_LIGHTS[name])
 
 
-def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *, protect_trims=False):
+def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_rounds=0, *,
+         protect_trims=False, protect_stripes=False):
     if method == "jerk":
         return S.fit_scattered_panel(panel.vertices, band)
     energy, _, loss = method.partition("-")
@@ -319,10 +320,12 @@ def _fit(panel, method, band, triangle_precision=None, light_rounds=0, trim_roun
                                   loss=loss or "quadratic", triangle_precision=triangle_precision,
                                   light_rounds=refine, zebra_refine=zebra, span_refine=span,
                                   trim_rounds=trim, match_lights=matched, sweep_lights=swept,
-                                  protect_trims=protect_trims and triangle_precision is not None)
+                                  protect_trims=protect_trims and triangle_precision is not None,
+                                  protect_stripes=protect_stripes and triangle_precision is not None)
 
 
-def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds, *, protect_trims):
+def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds, *,
+                 protect_trims, protect_stripes=False):
     """Share the span solve within each loss, preserving STEP export order."""
     methods = tuple(methods)
     pending = {}
@@ -330,7 +333,7 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
         name, _, loss = method.partition("-")
         if not trim_rounds or name not in _TRIM_LIGHTS:
             yield method, _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
-                               protect_trims=protect_trims)
+                               protect_trims=protect_trims, protect_stripes=protect_stripes)
             continue
         if method not in pending:
             group = [m for m in methods if m.partition("-")[0] in _TRIM_LIGHTS and m.partition("-")[2] == loss]
@@ -338,7 +341,7 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
             fits = highlightfit._panel_fits(
                 panel.vertices, panel.faces, band, energy="guarded", loss=loss or "quadratic",
                 triangle_precision=triangle_precision, light_rounds=light_rounds, zebra_refine=True,
-                span_refine=True, protect_trims=protect_trims, trim_modes=modes)
+                span_refine=True, protect_trims=protect_trims, protect_stripes=protect_stripes, trim_modes=modes)
             pending.update(zip(group, fits))
         yield method, pending.pop(method)
 
@@ -346,11 +349,11 @@ def _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_ro
 def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, guarded=False,
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
-              protect_trims=False):
+              protect_trims=False, protect_stripes=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
-                                     trim_rounds, match_lights, sweep_lights, protect_trims)
+                                     trim_rounds, match_lights, sweep_lights, protect_trims, protect_stripes)
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -405,7 +408,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                 t = process_time()
                 for panel in panels:
                     _fit(panel, method, band, triangle_precision, light_rounds, trim_rounds,
-                         protect_trims=protect_trims)
+                         protect_trims=protect_trims, protect_stripes=protect_stripes)
                 if trial >= 0:
                     times[method].append(process_time() - t)
         (out / "fit-times.json").write_text(json.dumps(times, indent=2) + "\n")
@@ -418,7 +421,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             rim = panel.edges_unique[boundary], panel.edges_unique_length[boundary]
             row["trimLengthMm"] = float(rim[1].sum())
         for method, fit in _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds,
-                                        protect_trims=protect_trims):
+                                        protect_trims=protect_trims, protect_stripes=protect_stripes):
             reference = None
             if trim_change_atol is not None and "trimPeakTrailMm" in fit.fit:
                 base = "span-cubic" if method.endswith("-cubic") else "span"
@@ -469,6 +472,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["trianglePrecisionMm"] = triangle_precision
     if protect_trims:
         report["protectTrims"] = True
+    if protect_stripes:
+        report["protectStripes"] = True
     if light_rounds:
         report["lightRounds"] = int(light_rounds)
     if zebra_rtol is not None:
@@ -499,6 +504,8 @@ if __name__ == "__main__":
                         help="compare whole-triangle fits and bound trim errors at this precision in mm")
     parser.add_argument("--protect-trims", action="store_true",
                         help="limit each loop's peak to the variation fit (requires --triangle-precision)")
+    parser.add_argument("--protect-stripes", action="store_true",
+                        help="limit both all-angle stripe peaks on each sampled trim (requires --triangle-precision)")
     parser.add_argument("--light-rounds", type=int, default=0,
                         help="extra twelve-light steps for the refined peak fit (requires --triangle-precision)")
     parser.add_argument("--zebra-rtol", type=float,
@@ -530,5 +537,6 @@ if __name__ == "__main__":
                        light_rounds=args.light_rounds, zebra_rtol=args.zebra_rtol, zebra_refine=args.zebra_refine,
                        span_refine=args.span_refine, trim_spacing=args.trim_spacing, trim_rounds=args.trim_rounds,
                        match_lights=args.match_lights, sweep_lights=args.sweep_lights,
-                       trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims)
+                       trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
+                       protect_stripes=args.protect_stripes)
     print(json.dumps(report["summary"], indent=2))

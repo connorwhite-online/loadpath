@@ -2057,6 +2057,90 @@ def test_protect_trims_keeps_separate_variation_limits_after_knot_insertion():
     np.testing.assert_array_equal(kept.poles, ref.poles)
 
 
+def test_protect_stripes_keeps_variation_peaks_per_loop_through_refinement():
+    from loadpath import highlightfit as hf, surfacing as S
+    from loadpath.benchmarks.highlightfit import benchmark
+
+    points, faces = _cosine_panel()
+    faces = np.delete(faces, [52, 53], axis=0)
+    args = points, faces, .08, (7, 7)
+    opts = dict(energy="guarded", triangle_precision=1e-5, protect_trims=True)
+    for invalid in (dict(protect_stripes=True), dict(protect_stripes=1, **opts)):
+        with np.testing.assert_raises_regex(ValueError, "protect_stripes"):
+            hf.fit_panel(*args, **invalid)
+    with np.testing.assert_raises_regex(ValueError, "protect_stripes"):
+        benchmark(None, None, protect_stripes=True)
+
+    ref = hf.fit_panel(*args, energy="variation")
+    probes = []
+    for loop in S._panel_loops(ref.sample_uv, faces)[0]:
+        end = np.roll(loop, -1, axis=0)
+        edge, t, _ = hf._edge_rule(loop, end, (7, 7))
+        probes.append(np.vstack((loop, loop[edge] + t[:, None]*(end[edge] - loop[edge]))))
+    assert len(probes) == 2
+
+    def peaks(surface, side):
+        # Read the returned face on the original sites even after insertion.
+        result = []
+        for uv in probes:
+            rates = _zebra_scores(points, faces, surface, uv)
+            result.append([rates[key][side] for key in ("direction", "logSpacing")])
+        return np.array(result)
+
+    # The ordinary peak solve improves position but hurts the outer reflection.
+    ordinary = hf.fit_panel(*args, **opts)
+    assert peaks(ordinary, "lower")[0, 0] > peaks(ref, "upper")[0, 0]
+    bounded = hf.fit_panel(*args, **opts, protect_stripes=True)
+    refined = hf.fit_panel(*args, **opts, protect_stripes=True, light_rounds=1,
+                           zebra_refine=True, span_refine=True, trim_rounds=1)
+    assert refined.fit["spanAccepted"]
+    for surface in (bounded, refined):
+        assert (peaks(surface, "upper") < peaks(ref, "lower")).all()
+        assert np.all(np.array(surface.fit["trimUpperMm"]) <= surface.fit["trimLimitsMm"])
+        assert surface.fit["rmsDeviation"] <= ref.fit["rmsDeviation"]
+
+
+def test_protect_stripes_rechecks_shorter_steps_and_rejects_a_worsening_hole():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    args = points, np.delete(faces, [52, 53], axis=0), .08, (7, 7)
+    ref = hf.fit_panel(*args, energy="variation", rounds=1)
+    attempts = []
+
+    def allow_only_outer(loop, h):
+        attempts.append((loop, h))
+        return loop is attempts[0][0]
+
+    with patch.object(hf._TrimStripes, "accepts", allow_only_outer):
+        fit = hf.fit_panel(*args, energy="guarded", triangle_precision=1e-5, rounds=1, protect_stripes=True)
+    assert len(attempts) >= 4
+    assert attempts[0][0] is not attempts[1][0]
+    assert not np.array_equal(attempts[0][1], attempts[2][1])
+    np.testing.assert_array_equal(fit.poles, ref.poles)
+
+
+def test_protect_stripes_verifies_world_space_poles_after_solving():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    original = hf._TrimStripes.measure
+
+    def rounded(loop, face, normal):
+        # Simulate a change small enough to round back to the original
+        # rates on the assembled surface. Strict improvement is unproven.
+        if hasattr(loop, "limits"):
+            return loop.limits
+        return original(loop, face, normal)
+
+    with patch.object(hf._TrimStripes, "measure", rounded):
+        with np.testing.assert_raises_regex(ValueError, "verify trim stripe limits"):
+            hf.fit_panel(points, np.delete(faces, [52, 53], axis=0), .08, (7, 7), rounds=1,
+                         energy="guarded", triangle_precision=1e-5, protect_stripes=True)
+
+
 def test_backtracking_checks_the_triangle_peak_before_the_stripes():
     from unittest.mock import patch
     from loadpath import highlightfit as hf, surfacing as S
@@ -3795,6 +3879,9 @@ if __name__ == "__main__":
               test_trim_limit_separates_both_signs_between_edge_samples,
               test_trim_limit_rechecks_shortened_steps_before_reflections,
               test_protect_trims_keeps_separate_variation_limits_after_knot_insertion,
+              test_protect_stripes_keeps_variation_peaks_per_loop_through_refinement,
+              test_protect_stripes_rechecks_shorter_steps_and_rejects_a_worsening_hole,
+              test_protect_stripes_verifies_world_space_poles_after_solving,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,

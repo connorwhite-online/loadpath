@@ -49,6 +49,8 @@ and peak witnesses in both frames on the reopened Carrera trims.
 Per-loop distance limits are checked on an off-centre crest and both
 door openings of the Carrera after STEP readback. Shared span fits
 are compared with independent trim solves on those six panels.
+Protecting the variation fit's trim reflection peaks is checked on
+a panel with a cutout and denser probes on the reopened Carrera trims.
 """
 from copy import copy, deepcopy
 
@@ -820,6 +822,25 @@ def _light_slopes(jets, uv, poles, span, size, angles, kind, weights):
     return np.einsum("ij,ijk,ikl->il", weights, J, _jets(uv, poles, span))
 
 
+def _guard_peaks(jets, size):
+    try:
+        return zebra_peaks(jets, size, np.sqrt(np.finfo(float).eps))
+    except ValueError:
+        # The optional pass cannot establish improvement for a
+        # singular light or a rate lost to numerical cancellation.
+        return None
+
+
+def _improves_peaks(peaks, reference):
+    return bool(peaks and reference) and all(
+        peaks[k]["upper"] < p["lower"] for k, p in reference.items())
+
+
+def _height_jets(D, normal, span):
+    sx, sy = span
+    return np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
+
+
 class _ZebraObjective:
     """Linearize both worst rates at their own sample and light.
 
@@ -828,10 +849,10 @@ class _ZebraObjective:
     resolution as the roundoff margin in the quadratic constraints.
     """
 
-    def __init__(self, jets, uv, poles, span, *, match_lights=False, sweep_lights=False):
+    def __init__(self, jets, uv, poles, span, *, match_lights=False, sweep_lights=False, limits=None):
         self.size = np.linalg.norm(span)
         self.rtol = np.sqrt(np.finfo(float).eps)
-        self.reference = self._peaks(jets)
+        self.reference = _guard_peaks(jets, self.size)
         self.forms = []
         self.light_limits = None
         self.continuous = sweep_lights == "continuous"
@@ -870,7 +891,10 @@ class _ZebraObjective:
                 self._last_scan = None
         for k, key in enumerate(("direction", "logSpacing")):
             peak = self.reference[key]
-            i, angle, rate = peak["index"], peak["angle"], peak["lower"]
+            i, angle = peak["index"], peak["angle"]
+            # A fixed budget can come from a different net. Only its
+            # attained rate transfers, never its site or light angle.
+            rate = peak["lower"] if limits is None else limits[key]["lower"]
             # Only these two samples need full quadratic forms.
             W = _jets(uv[[i]], poles, span)[0]
             r = zebra_field(jets[[i]], self.size, [angle])[0, 0, k] / rate
@@ -983,18 +1007,8 @@ class _ZebraObjective:
         rows = np.arange(len(index))
         return self._light_rows(index, angles, kind, field[rows, rows, kind], limit, Q)
 
-    def _peaks(self, jets):
-        try:
-            return zebra_peaks(jets, self.size, self.rtol)
-        except ValueError:
-            # The optional pass cannot establish improvement for a
-            # singular light or a rate lost to numerical cancellation.
-            return None
-
     def accepts(self, jets):
-        peaks = self._peaks(jets)
-        if not (peaks and self.forms) or not all(
-                peaks[k]["upper"] < p["lower"] for k, p in self.reference.items()):
+        if not self.forms or not _improves_peaks(_guard_peaks(jets, self.size), self.reference):
             return False
         if self.light_limits is None:
             return True
@@ -1044,6 +1058,38 @@ class _TrimLimit:
         return upper <= self.cap or self.mesh.bound(trial)[1] <= self.cap
 
 
+class _TrimStripes:
+    """Keep the variation fit's two all-angle peaks on one sampled loop."""
+
+    def __init__(self, loop, poles, span, reference, normal):
+        end = np.roll(loop, -1, axis=0)
+        edge, t, _ = _edge_rule(loop, end, poles)
+        self.uv = np.vstack((loop, loop[edge] + t[:, None]*(end[edge] - loop[edge])))
+        self.span = span
+        self.size = np.linalg.norm(span)
+        self.rebase(poles)
+        self.limits = self.measure(reference, normal)
+
+    def measure(self, face, normal):
+        jets = _height_jets(face.derivs(self.uv), normal, self.span)
+        return _guard_peaks(jets, self.size)
+
+    def rebase(self, poles):
+        # Keep the same physical sites and reference through knot insertion.
+        self.poles = poles
+        self.basis = _JetBasis(self.uv, poles, self.span)
+
+    def model(self, h):
+        # The winner can move in both angle and position. Recompute its
+        # derivatives each round, keeping the original rate as denominator.
+        if not self.limits or not all(p["lower"] for p in self.limits.values()):
+            return []
+        return _ZebraObjective(self.basis @ h, self.uv, self.poles, self.span, limits=self.limits).forms
+
+    def accepts(self, trial):
+        return _improves_peaks(_guard_peaks(self.basis @ trial, self.size), self.limits)
+
+
 class _Guard:
     """Keep the curvature fit's mean square and peak height errors separately
     for each set of samples. Use source areas and lengths for triangle
@@ -1060,6 +1106,7 @@ class _Guard:
         self.zebra = None
         self.peak = None
         self.trims = ()
+        self.stripes = ()
         if triangle_precision is not None:
             self.peak = _PeakObjective(h, z, uv, tri, poles, triangle_precision)
 
@@ -1201,6 +1248,15 @@ class _Guard:
                 for _, obj in self.rims:
                     forms.extend(obj.forms)
         terms = len(forms)
+        # Share the distance target without adding another objective
+        # weight for each opening. The new constraints are checked again
+        # on the actual surface, including shortened steps.
+        for loop in self.stripes:
+            models = loop.model(h)
+            if not models:
+                return np.zeros_like(h)
+            forms.extend(models)
+        peak_end = len(forms)
         if self.original_ratio is not None:
             # Retain the original four-light limits as constraints only.
             ratio = self.original_ratio
@@ -1246,14 +1302,15 @@ class _Guard:
         # still checks the original bounds against the actual trial.
         cap = 1 - np.sqrt(eps)
         objective, gradient = _quadratic_callbacks(A, b)
-        if self.rim_groups is not None:
+        if self.rim_groups is not None or self.stripes:
             # Share the normalized distance bound t with every local
             # stripe peak. Require its predicted squared ratio <= 2t-1,
             # the tangent below t² at t=1. This keeps the constraints
             # convex and asks for the same fractional gain on each loop.
             # The line search still remeasures all angles at every site.
-            g[energies:terms, -1] -= 1
-            cost[energies:terms] += 2
+            first = energies if self.rim_groups is not None else terms
+            g[first:peak_end, -1] -= 1
+            cost[first:peak_end] += 2
         margins, jacobian = _quadratic_callbacks(H, g, cap - cost)
         bounds = [dict(type="ineq", fun=margins, jac=jacobian)]
         trim_active = [set() for _ in self.trims]
@@ -1413,6 +1470,8 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
                     continue
                 if guard.refining and not guard.accepts_rim(trial):
                     continue
+                if not all(loop.accepts(trial) for loop in guard.stripes):
+                    continue
                 objective.upper = upper
                 break
         else:
@@ -1425,9 +1484,12 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
 
 
 def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, span_refine=False,
-                        trim_rounds=0, match_lights=False, sweep_lights=False, protect_trims=False):
+                        trim_rounds=0, match_lights=False, sweep_lights=False, protect_trims=False,
+                        protect_stripes=False):
     if not isinstance(protect_trims, (bool, np.bool_)) or (protect_trims and triangle_precision is None):
         raise ValueError("protect_trims must be a boolean and requires triangle_precision when enabled")
+    if not isinstance(protect_stripes, (bool, np.bool_)) or (protect_stripes and triangle_precision is None):
+        raise ValueError("protect_stripes must be a boolean and requires triangle_precision when enabled")
     if isinstance(light_rounds, bool) or not isinstance(light_rounds, (int, np.integer)) or light_rounds < 0:
         raise ValueError("light_rounds must be a nonnegative integer")
     if light_rounds and triangle_precision is None:
@@ -1451,7 +1513,7 @@ def _check_light_rounds(light_rounds, triangle_precision, zebra_refine=False, sp
 
 def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight", rounds=5, loss="quadratic",
               triangle_precision=None, light_rounds=0, zebra_refine=False, span_refine=False,
-              trim_rounds=0, match_lights=False, sweep_lights=False, protect_trims=False):
+              trim_rounds=0, match_lights=False, sweep_lights=False, protect_trims=False, protect_stripes=False):
     """Fit the height of one shallow open panel. Return a trim-ready Surface.
 
     Start with fit_scattered_panel. Use a soft squared height penalty
@@ -1479,6 +1541,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     upper bounds in 3D, exterior first. trimReferenceKept marks an
     unchanged variation net, whose bounds can overlap. This option
     can trade some reflection quality for fidelity at an opening.
+    With triangle_precision and protect_stripes, every changed fit must
+    reduce the variation fit's worst direction and log-spacing rates
+    separately on each trim loop. Search all light angles on its vertices
+    and original Gauss stations. Keep these sites through knot insertion.
+    Individual angles and positions between samples can still get worse.
+    This can sacrifice some distance improvement for smoother reflections.
     With a triangle precision, 'light_rounds' adds up to that many steps
     with twelve light directions. Keep the four-light curvature limits,
     tighten all distance budgets to the peak fit and normalize the new
@@ -1520,12 +1588,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     result, = _panel_fits(points, triangles, band, poles, energy=energy, rounds=rounds, loss=loss,
                           triangle_precision=triangle_precision, light_rounds=light_rounds,
                           zebra_refine=zebra_refine, span_refine=span_refine, protect_trims=protect_trims,
-                          trim_modes=[(trim_rounds, match_lights, sweep_lights)])
+                          protect_stripes=protect_stripes, trim_modes=[(trim_rounds, match_lights, sweep_lights)])
     return result
 
 
 def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, loss, triangle_precision,
-                light_rounds, zebra_refine, span_refine, protect_trims, trim_modes):
+                light_rounds, zebra_refine, span_refine, protect_trims, trim_modes, protect_stripes=False):
     """Solve the common span once for a panel and loss. Return fits in mode order.
 
     Each mode specifies (trim rounds, match lights, sweep lights). Only
@@ -1545,7 +1613,7 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
     trim_modes = tuple(trim_modes)
     for trim_rounds, match_lights, sweep_lights in trim_modes:
         _check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine, trim_rounds,
-                            match_lights, sweep_lights, protect_trims)
+                            match_lights, sweep_lights, protect_trims, protect_stripes)
     P = np.asarray(points, float)
     start = S.fit_scattered_panel(P, band, poles)
     uv = start.sample_uv
@@ -1582,11 +1650,16 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
 
     h, trail = _iterate(h0.copy(), W, R, z, band, residual, rounds,
                         jacobian=jacobian if energy == "highlight" else None, loss=loss)
+    if protect_trims or protect_stripes:
+        reference = start.with_poles(start.poles + (h-h0).reshape(*poles, 1)*normal)
+    stripes = ()
+    if protect_stripes:
+        face = classa._BSplineFace.from_surface(reference)
+        stripes = [_TrimStripes(loop, poles, span, face, normal) for loop in loops]
     if protect_trims:
         from .panelerror import _loop_peak
 
         outlines = _trim_indices(loops, triangles, uv)
-        reference = start.with_poles(start.poles + (h-h0).reshape(*poles, 1)*normal)
 
         def bounds(surface):
             ev = classa._BSplineFace.from_surface(surface)
@@ -1626,6 +1699,7 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
 
                 if protect_trims:
                     protect(guard, poles)
+                guard.stripes = stripes
 
                 def guarded_jacobian(jets):
                     # Bound the mirror-law temporaries by processing a
@@ -1717,6 +1791,9 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                         triangle_precision, parent_poles=poles)
         if protect_trims:
             protect(checks, shape)
+        checks.stripes = stripes
+        for loop in stripes:
+            loop.rebase(shape)
         checks.peak.seed_contacts(contacts)
 
         def advance(current, incumbent, guard):
@@ -1756,9 +1833,16 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
             # the span reference must never pick up a trim trail.
             fitted = copy(result)
             fitted.fit = deepcopy(result.fit)
+        if protect_trims or protect_stripes:
+            kept = np.array_equal(fitted.poles, reference.poles)
+        if protect_stripes and not kept:
+            # Adding the local heights to world coordinates rounds poles.
+            # Verify the returned net, including after knot insertion.
+            face = classa._BSplineFace.from_surface(fitted)
+            if not all(_improves_peaks(loop.measure(face, normal), loop.limits) for loop in stripes):
+                raise ValueError("could not verify trim stripe limits on the fitted surface")
         if protect_trims:
             peaks = bounds(fitted)
-            kept = np.array_equal(fitted.poles, reference.poles)
             if not kept and not all(p["upper"] <= limit for p, limit in zip(peaks, limits)):
                 raise ValueError("could not verify trim limits on the fitted surface")
             fitted.fit.update(trimLimitsMm=limits.copy(), trimUpperMm=[p["upper"] for p in peaks],
