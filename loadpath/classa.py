@@ -108,6 +108,8 @@ shared across densities. Checked against separate rectangular and trimmed
 comb grids and the six reopened Carrera windows.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+The optional second turn walk for fitting is checked against a subdivided
+comb and the reopened Carrera glass. It does not enter reported grades.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
@@ -1266,7 +1268,8 @@ def _screen_grid(e, us, vs, *, need_positions=False):
     return D, ends, combs
 
 
-def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None):
+def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
+                  bracket_turns=False):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -1357,11 +1360,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 size = part_size(shape)
                 gap = thresholds("A", size)["G0"]
                 closed = _closed(points, tangents, gap, bend)
-            if combs is not None and form is None and reference is None and not closed.any():
+            # A fit can request both turn walks even without the compiled
+            # grid kernel. Only complete open rows admit the batch screen.
+            complete = combs is not None or (bracket_turns and checks_only and np.isfinite(K).all())
+            if complete and form is None and reference is None and not closed.any():
                 # Every row is a complete open section with the same limit.
                 # A candidate screen only reports the largest count, without
                 # a turn marker or inflections. Still compare both directions.
-                count = _open_comb_peak(K, SP * h, eps)
+                count = _open_comb_peak(K, SP * h, eps, bracket=bracket_turns)
                 sections[tag] = len(K)
                 if (count - EXTREMA_OPEN, count) > rep[:2]:
                     rep = (count - EXTREMA_OPEN, count, False, None, count)
@@ -1548,13 +1554,13 @@ def _open_turns(k, ds, eps):
 
 
 @njit(cache=True)
-def _count_open_rows(K, ds, active, eps, limit):
+def _count_open_rows(K, ds, active, eps, limit, bracket=False):
     """Batch the usual turn walk. Only over-limit rows can need the rest rule."""
     peak = 0
     revisit = []
     for r in range(len(K)):
         if active[r]:
-            count = len(_turns(K[r], ds[r], eps))
+            count = len(_turns(K[r], ds[r], eps, bracket))
             if count > limit:
                 revisit.append(r)
             else:
@@ -1570,14 +1576,18 @@ def _open_rows(K, seg, eps):
     return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
 
 
-def _open_comb_peak(K, seg, eps):
+def _open_comb_peak(K, seg, eps, *, bracket=False):
     """Maximum turn count on a finite, unmasked grid of open sections."""
     K, ds, active = _open_rows(K, seg, eps)
-    peak, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN)
-    # A flat rest can split a row into several acceptable stretches.
-    # Revisit those rows with the original arclength and tie handling.
-    for r in revisit:
-        peak = max(peak, len(_open_turns(K[r], ds[r], eps)))
+    peak = 0
+    for alternate in ((False, True) if bracket else (False,)):
+        count, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN, alternate)
+        peak = max(peak, count)
+        # A flat rest can split a row into several acceptable stretches.
+        # Each walk must use its own extrema with the same rest rule.
+        for r in revisit:
+            turns = _turns(K[r], ds[r], eps, alternate)
+            peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
     return peak
 
 
@@ -1816,7 +1826,7 @@ def _inside(face, uv):
 
 
 @njit(cache=True)
-def _turns(k, ds, eps):
+def _turns(k, ds, eps, bracket=False):
     """Samples of one iso-curve where its curvature turns and it matters:
     walk the samples, and call a turn only once the curvature has moved
     back by an amount whose turning (change in k times the arclength it
@@ -1826,6 +1836,7 @@ def _turns(k, ds, eps):
     ref_k, ref_s, ref_i = k[0], 0.0, 0
     s = 0.0
     for i in range(1, len(k)):
+        previous_s = s
         s += ds[i - 1]
         dk = k[i] - ref_k
         if direction == 0:
@@ -1838,7 +1849,14 @@ def _turns(k, ds, eps):
         elif abs(k[i] - ref_k) * max(s - ref_s, 1e-12) >= eps:
             out.append(ref_i)
             direction = -direction
-            ref_k, ref_s, ref_i = k[i], s, i
+            # The distance factor can confirm a reversal just after
+            # curvature has already turned back. In a second fitting
+            # pass, seed the next leg at the more extreme end of that
+            # interval. The ordinary walk always starts at confirmation.
+            if bracket and (k[i-1] - k[i]) * direction > 0:
+                ref_k, ref_s, ref_i = k[i-1], previous_s, i-1
+            else:
+                ref_k, ref_s, ref_i = k[i], s, i
     return out
 
 

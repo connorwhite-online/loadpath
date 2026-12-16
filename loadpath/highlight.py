@@ -47,6 +47,8 @@ Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
+The extra turn check during higher-power fitting is checked against
+the rear glass at independent comb densities after STEP export.
 """
 import numpy as np
 from . import fairfit, surfacing as S
@@ -571,6 +573,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     no step was tried, 'accepted' if any succeeded or 'fallback' if
     none succeeded. focusAttempts and focusAccepted give the counts.
     These options use OpenCascade to screen faces for curvature wiggles.
+    From the quartic stage on, the finest fitting grid also checks
+    reversals using both ends of the threshold-crossing interval.
     RMS variation and individual light peaks can increase.
     Checked on a rippled height scan and six reopened Carrera windows.
 
@@ -830,7 +834,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     face = S.Surface(trial, 5, 5).face()
                     comb.origin[axis] = candidate[0, 0]
                     comb.A[:, :, axis] = candidate - comb.origin[axis]
-                    return _regular_trim(face, nested_comb=True, evaluator=comb)
+                    return _regular_trim(face, nested_comb=True, evaluator=comb,
+                                         bracket_turns=refine_loss != "repair")
 
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,

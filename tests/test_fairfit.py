@@ -3524,6 +3524,23 @@ def _focus_measures(s, *, bottom_edge=False):
     return np.mean(square**3 * area), closed.max()
 
 
+def test_bracketing_catches_a_crown_ripple_before_midpoint_subdivision():
+    from loadpath import classa, paneltrim, surfacing
+
+    # A shallow two-cycle ripple across a 100 mm parabolic crown.
+    # The ordinary walk misses the dip until the next subdivision.
+    t = surfacing._greville(12, 5)
+    h = 10*(t-.5)**2 + .0217*np.cos(4.16*np.pi*(t-.5))
+    z = np.linalg.solve(surfacing.basis(12, 5, False, t), h)
+    x, y = np.meshgrid(100*t, 100*t, indexing="ij")
+    poles = np.stack((x, y, np.broadcast_to(z[:, None], x.shape)), axis=-1)
+    face = surfacing.Surface(poles, 5, 5).face()
+    assert paneltrim._regular_trim(face, nested_comb=True)
+    assert not paneltrim._regular_trim(face, nested_comb=True, bracket_turns=True)
+    assert classa.face_metrics(face, 143)[0]["extrema"] == 1
+    assert classa.face_metrics(face, 285)[0]["extrema"] == 3
+
+
 def test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes():
     from unittest.mock import patch
     from loadpath import classa, highlight, paneltrim
@@ -3533,13 +3550,14 @@ def test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes():
     regular = paneltrim._regular_trim
     trials = []
 
-    def compare(face, *, nested_comb, evaluator):
+    def compare(face, *, nested_comb, evaluator, bracket_turns):
+        assert bracket_turns
         fresh = classa._face_eval(face)
         np.testing.assert_array_equal(evaluator.origin, fresh.origin)
         np.testing.assert_array_equal(evaluator.A, fresh.A)
         trials.append((evaluator, fresh.A))
-        accepted = regular(face, nested_comb=nested_comb, evaluator=evaluator)
-        assert accepted == regular(face, nested_comb=nested_comb)
+        accepted = regular(face, nested_comb=nested_comb, evaluator=evaluator, bracket_turns=bracket_turns)
+        assert accepted == regular(face, nested_comb=nested_comb, bracket_turns=bracket_turns)
         return accepted
 
     with patch.object(paneltrim, "_regular_trim", compare):
@@ -4312,6 +4330,7 @@ if __name__ == "__main__":
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
+              test_bracketing_catches_a_crown_ripple_before_midpoint_subdivision,
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,

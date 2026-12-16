@@ -938,6 +938,24 @@ def test_open_comb_peak_preserves_rests_and_angular_threshold():
             assert C._open_comb_peak(values, lengths, eps) == max(len(row[2]) for row in rows)
 
 
+def test_fit_brackets_late_turns_without_changing_the_grade_walk():
+    # The drop from 3 to 2.1 is too short to confirm the reversal.
+    # By the time it registers at 2.2 the dip is already behind us.
+    k = np.array([1., 3., 2.1, 2.2, 3.15, 2.])
+    ds = np.ones((1, len(k)))
+    for row in (k, -k):
+        dense = np.interp(np.arange(0., 5.5, .5), np.arange(len(k)), row)
+        assert C._open_turns(dense, np.full(len(dense)-1, .5), 1.) == [2, 5, 8]
+        assert C._open_comb_peak(row[None], ds, 1., bracket=True) == 3
+        assert C._open_comb_peak(row[None], ds, 1.) == 1
+        assert C._open_turns(row, ds[0, :-1], 1.) == [1]
+    # A straight rest still separates the two bumps. A weaker second
+    # peak stays below the very same angular threshold in both walks.
+    assert C._open_comb_peak((k-k[2])[None], ds, 1., bracket=True) == 1
+    k[4] = 2.4
+    assert C._open_comb_peak(k[None], ds, 1., bracket=True) == 1
+
+
 def test_trim_gaps_separate_turns_and_inflections():
     # Two ripples, a flat between teeth, and isolated hits too short to
     # grade. Markers keep their grid indices even after several gaps.
@@ -1315,6 +1333,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
+         test_fit_brackets_late_turns_without_changing_the_grade_walk,
          test_trim_gaps_separate_turns_and_inflections,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,

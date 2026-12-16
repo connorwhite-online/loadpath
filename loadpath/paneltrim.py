@@ -567,7 +567,8 @@ def _centre_angles(panel, surface, face):
     return _normal_error(panel, uv, d)
 
 
-def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None, evaluator=None):
+def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None, evaluator=None,
+                  bracket_turns=False):
     from . import classa
 
     # Check every density, without computing dimensional curvature
@@ -579,7 +580,10 @@ def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None, 
         grids += (2 * (grids[-1] - 1) + 1,)
     panel = classa._CombFace(face, evaluator=evaluator)
     for grid in grids:
-        metrics = classa._comb_metrics(face, grid, [panel], panel_loops=loops)
+        # Use the tightest sampling interval for the extra reversal
+        # check. Coarse brackets can span unrelated curvature features.
+        metrics = classa._comb_metrics(face, grid, [panel], panel_loops=loops,
+                                      bracket_turns=bracket_turns and grid == grids[-1])
         if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
             return False
         if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:

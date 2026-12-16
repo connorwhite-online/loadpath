@@ -3113,6 +3113,54 @@ both revisions the rear glass grades `none` at 84, 172, 213, 368
 and 464 stations with three curvature extrema. The grade depends
 on sampling. The windows have no shared joins.
 
+### Checking curvature reversals between fitting stations
+
+Compare the three-step `edgeEnergy` command above with `7f1a8f0`.
+The turn walk waits for curvature change times distance from the
+last extreme to reach 1°. Distance can keep growing as curvature
+starts to return. By the time the product reaches 1°, the walk can
+have stepped past the dip and miss a subsequent turn.
+
+During quartic and later refinement, keep the ordinary walk and run
+a second one on the finest fitting grid (143 stations). At each
+confirmed reversal the second walk starts the next leg at the more
+extreme end of the interval that crossed the threshold. Use the
+same flat-rest rule on each walk. Backtrack if either fails. A
+coarse interval can span unrelated features, so the earlier grids
+keep just the ordinary check. The public grade remains unchanged.
+
+On reopened STEP the original grader passed the rear glass at A+
+on 23 of 29 grids before and all 29 after. In addition to the four
+usual and five problem grids above, check 31, 47, 59, 79, 101, 113,
+131, 157, 179, 199, 229, 251, 283, 331, 379, 433, 491, 557, 641 and
+727. The extra failure before was at 113. Along the single section
+v = 0, sweeping every integer density from 31 to 2,048 reduced the
+number with three significant turns from 18 to zero. This sampled
+check can still miss turns elsewhere. All five other windows kept
+identical STEP geometry. The six windows have no shared joins.
+
+| Reopened rear glass | Before | After |
+|---|---:|---:|
+| RMS on 36,864 independent rays, mm | 0.128135 | 0.128092 |
+| Maximum on those rays, mm | 0.456132 | 0.455818 |
+| Reflection RMS, 32 lights, µrad/mm² | 0.78641 | 0.78298 |
+| Reflection peak, 32 lights, µrad/mm² | 2.22063 | 2.23856 |
+| Edge peak, 180 lights, µrad/mm² | 2.22175 | 2.23984 |
+
+The sixth-power integral rose 2.36% on the glass at 16 Gauss points
+per span. Across the six windows, RMS on 221,184 independent rays
+fell from 0.145526 to 0.145520 mm. No ray exceeded 0.5 mm and the
+triangle bound stayed at 0.499919 mm with 0.00001 mm precision.
+
+| Median warm CPU | Before | After | 95% interval for change |
+|---|---:|---:|---:|
+| Rear glass | 275.8 ms | 324.1 ms | +10.5% to +23.4% |
+| Six windows | 1912.0 ms | 1973.7 ms | +0.4% to +9.2% |
+
+Time each workload separately over 20 alternating warm pairs on one
+logical CPU with one BLAS thread. Bootstrap adjacent pairs of opposite
+order together. Exclude source preparation, STEP, grading and rendering.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
