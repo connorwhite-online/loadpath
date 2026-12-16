@@ -22,6 +22,8 @@ Interior focus adds a bounded area penalty at persistent maxima, checked
 against independent samples on a synthetic scan and reopened Carrera STEP.
 Following a maximum back to the perimeter was checked on a decaying
 sine surface and the Carrera roof.
+Comb screening reuses the two fixed axes of each trial graph. Checked
+against fresh faces on all three height axes and six Carrera windows.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
 basis within a fit. Checked against fresh evaluations through a rejected
 step and a retry with different edge weights.
@@ -679,14 +681,20 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             # after fixing the initial RMS ceiling.
             warm = S._HeightActiveSet()
             if refine_loss != "quadratic":
+                from .classa import _BSplineFace
                 from .paneltrim import _regular_trim
+
+                comb = _BSplineFace.from_surface(surface, cache_grid=True)
 
                 def regular(candidate):
                     # Spreading a local peak out can add a curvature turn
                     # elsewhere. Check before committing a triangle bound.
                     trial = net.copy()
                     trial[:, :, axis] = candidate
-                    return _regular_trim(S.Surface(trial, 5, 5).face(), nested_comb=True)
+                    face = S.Surface(trial, 5, 5).face()
+                    comb.origin[axis] = candidate[0, 0]
+                    comb.A[:, :, axis] = candidate - comb.origin[axis]
+                    return _regular_trim(face, nested_comb=True, evaluator=comb)
 
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,

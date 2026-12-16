@@ -2567,6 +2567,42 @@ at 0.145527 mm over 221,184 independent rays and the worst triangle
 upper bound was below 0.499921 mm at 0.00001 mm precision. The
 32-light peak stayed at 51.251 µrad/mm². There are no shared joins.
 
+### Reusing spline rows during curvature checks
+
+Compare `edgeEnergy` against `be76616` with the command above. Only
+the heights change between trials of one polynomial graph. Keep the
+two spline axes and their basis rows through second order for the
+12, 36, 72 and 143 point grids. Key the rows on the parameters after
+choosing the side of each knot. Recenter the height net and check
+the new OpenCascade face's bounds and trim on every trial. The
+triangle check uses a separate evaluator.
+
+The six fits needed 144 basis evaluations for curvature screening
+across 413 grids, down from 2,478. The largest set of rows and keys
+used 155,696 bytes, excluding object overhead, under a shared 2 MiB
+limit per evaluator. All derivatives at 2,204,424 grid points matched
+byte for byte, as did all 116 decisions, including 48 rejections on
+the windshield and rear glass.
+
+Replaying the 116 checks, including evaluator setup, fresh trial
+faces and height updates, took 1.024 → 0.744 s of median CPU for
+all six windows. That saved 27.4% (95% bootstrap interval 16.4–34.9%)
+over 40 alternating warm pairs.
+
+In a separate 20-pair run, median CPU inside `_regular_trim` fell
+from 0.630 to 0.496 s. The six complete fits went from 4.363 to
+3.935 s, but only 10 pairs were faster. The 95% interval for total
+savings includes zero (−4.3 to 16.4%). Both runs used one logical
+CPU and one BLAS thread, resampling adjacent pairs of opposite order
+together. Timings exclude mesh preparation, STEP, final grading and
+rendering.
+
+All 72 STEP data sections and both zebra sheets matched. The six
+open windows kept A+ at 65, 129 and 257, with no shared joins.
+Midpoint RMS stayed at 0.145527 mm on 221,184 independent rays.
+The worst triangle upper bound was below 0.499916 mm at 0.000001 mm
+precision. The 32-light peak stayed at 51.251 µrad/mm².
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

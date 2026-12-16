@@ -562,6 +562,27 @@ def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
                 np.testing.assert_allclose(rows[d], dense(x, d)[start:start+p+1], rtol=1e-13, atol=1e-13)
 
 
+def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
+    from unittest.mock import patch
+
+    knots = np.r_[[0.]*4, .5, .5, .5, [1.]*4]
+    surface = SU.Surface(np.random.default_rng(27).normal(size=(7, 6, 3)), 3, 2, uknots=knots)
+    fresh = C._BSplineFace.from_surface(surface)
+    cached = C._BSplineFace.from_surface(surface, cache_grid=True)
+    u, v = np.linspace(0, 1, 9), np.linspace(0, 1, 11)
+    # Allow both axes once but no more. A trim ending at the crease
+    # needs a left limit even on the same nominal grid.
+    size = u.nbytes * (1 + 7*3) + v.nbytes * (1 + 6*3)
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", size):
+        for end, order in ((1., 2), (.5, 2), (1., 3), (1., 2)):
+            fresh.bounds = cached.bounds = (0., end, 0., 1.)
+            ref = fresh.grid_derivs(u, v, order=order)
+            got = cached.grid_derivs(u, v, order=order)
+            for k in ref:
+                np.testing.assert_array_equal(got[k], ref[k])
+            assert len(cached._grid_rows) == 2 and cached._grid_bytes == size
+
+
 def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
     from unittest.mock import patch
 
@@ -1213,6 +1234,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
+         test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,

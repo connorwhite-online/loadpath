@@ -127,6 +127,8 @@ The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
+Reusing grid basis rows on a fixed polynomial graph is checked against
+fresh OpenCascade faces on changing height nets and the Carrera trials.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces.
@@ -289,7 +291,7 @@ class _BSplineFace:
         self._set_net(P, w)
 
     @classmethod
-    def from_surface(cls, surface):
+    def from_surface(cls, surface, *, cache_grid=False):
         """Read a surfacing.Surface directly, including without an OCCT copy."""
         obj = cls.__new__(cls)
         obj.bounds = obj.wrap = None
@@ -297,11 +299,13 @@ class _BSplineFace:
         obj.tu, obj.tv = surface.uknots, surface.vknots
         if surface.uperiodic or surface.vperiodic:
             obj.wrap = tuple((0., 1.) if flag else None for flag in (surface.uperiodic, surface.vperiodic))
-        obj._set_net(*surface._expanded_net())
+        obj._set_net(*surface._expanded_net(), cache_grid=cache_grid)
         return obj
 
-    def _set_net(self, P, w):
+    def _set_net(self, P, w, *, cache_grid=False):
         from scipy.interpolate import BSpline
+        self._grid_rows = {} if cache_grid else None
+        self._grid_bytes = 0
         nu, nv = P.shape[:2]
         # Differentiate in a local frame. A world offset times roundoff in
         # the basis derivatives can dominate the comb on an almost flat seam.
@@ -328,6 +332,23 @@ class _BSplineFace:
     def grid_derivs(self, u, v, *, order=3):
         """Evaluate a rectangular grid with one basis evaluation per axis."""
         return self._derivs(u, v, None, True, order)
+
+    def _basis_rows(self, basis, t, order, limit):
+        n = len(basis.c)
+        # A trial changes poles, never the two identity-coefficient
+        # splines. Count the shifted parameter bytes as well as the rows
+        # against one shared limit for both axes and all grid densities.
+        size = t.nbytes * (1 + n * (order + 1))
+        cache = self._grid_rows is not None and t.ndim == 1 and 0 < size <= limit
+        if cache:
+            key = basis, order, t.tobytes()
+            if key in self._grid_rows:
+                return self._grid_rows[key]
+        rows = [basis(t, a) if a <= basis.k else np.zeros((len(t), n)) for a in range(order + 1)]
+        if cache and self._grid_bytes + size <= limit:
+            self._grid_rows[key] = rows
+            self._grid_bytes += size
+        return rows
 
     def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
@@ -366,8 +387,9 @@ class _BSplineFace:
                 and hasattr(_fill_paired, "py_func")):
             raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
-            Bu = [self._Bu(u, a) if a <= self.p else np.zeros((len(u), nu)) for a in range(order + 1)]
-            Bv = [self._Bv(v, b) if b <= self.q else np.zeros((len(v), nv)) for b in range(order + 1)]
+            limit = _BASIS_CACHE_MAX_ENTRY if grid else 0
+            Bu = self._basis_rows(self._Bu, u, order, limit)
+            Bv = self._basis_rows(self._Bv, v, order, limit)
             A2 = self.A.reshape(nu, nv * c)
             X = [(Bu[a] @ A2).reshape(len(u), nv, c) for a in range(order + 1)]
             if grid:
@@ -1143,11 +1165,15 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None
 class _CombFace:
     """Grid-independent data for one unchanged face during comb screening."""
 
-    def __init__(self, face):
+    def __init__(self, face, *, evaluator=None):
         from OCP.BRepTools import BRepTools
 
         self.face = face
-        self.evaluator = e = _face_eval(face)
+        if evaluator is not None:
+            # The height fitter supplies the current polynomial net.
+            # Still read the bounds and check the actual trim on every face.
+            evaluator.bounds = BRepTools.UVBounds_s(face)
+        self.evaluator = e = _face_eval(face) if evaluator is None else evaluator
         # A spline evaluator already reads the outline to choose one-sided
         # derivatives. Use those same bounds, including for partial trims.
         self.bounds = e.bounds if isinstance(e, _BSplineFace) else BRepTools.UVBounds_s(face)

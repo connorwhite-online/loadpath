@@ -3088,6 +3088,30 @@ def _focus_measures(s):
     return np.mean(square**3 * area), closed.max()
 
 
+def test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, paneltrim
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 1.5*np.exp(-y/17)*np.sin(x/13))
+    regular = paneltrim._regular_trim
+    trials = []
+
+    def compare(face, *, nested_comb, evaluator):
+        fresh = classa._face_eval(face)
+        np.testing.assert_array_equal(evaluator.origin, fresh.origin)
+        np.testing.assert_array_equal(evaluator.A, fresh.A)
+        trials.append((evaluator, fresh.A))
+        accepted = regular(face, nested_comb=nested_comb, evaluator=evaluator)
+        assert accepted == regular(face, nested_comb=nested_comb)
+        return accepted
+
+    with patch.object(paneltrim, "_regular_trim", compare):
+        highlight.fit(**opts, refine_loss="focus", refine=6, focus_steps=2, focus_interior=True)
+    assert len({id(e) for e, _ in trials}) == 1
+    assert any(not np.array_equal(net, trials[0][1]) for _, net in trials[1:])
+
+
 def test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback():
     from loadpath import highlight, panelerror
 
@@ -3602,6 +3626,7 @@ if __name__ == "__main__":
               test_sextic_refinement_reduces_concentration_or_keeps_quartic_bound,
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
+              test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
