@@ -30,6 +30,8 @@ Following a maximum back to the perimeter and retrying a rejected
 edge penalty were checked on a decaying sine surface and the Carrera roof.
 Extra peak probes in focused steps were checked against dense scans
 and local searches on decaying sines and the reopened Carrera rear glass.
+Paired peak probes assume pointwise built-in lighting. Checked against
+separate jets on unequal axes, tied maxima and six Carrera windows.
 Comb screening reuses the two fixed axes of each trial graph. Checked
 against fresh faces on all three height axes and six Carrera windows.
 Reuse of the last real sixth-power evaluation assumes fixed lighting and
@@ -137,10 +139,14 @@ def _matrix(poles, lengths, axes, transforms=None):
     return rows.reshape(mu*mv, len(fairfit._DERIVS), nu*nv)
 
 
-def _stack_jet(jets):
-    # Graph losses read one derivative at a time. Stack whole grids so
-    # each column stays contiguous without transposing the sample grid.
-    return np.stack(jets).reshape(len(jets), -1).T
+def _column_jet(left, v):
+    # Write each derivative straight into its contiguous column. The
+    # leading axes of left include any batches of local probe grids.
+    shape = (len(fairfit._DERIVS), *left[0].shape[:-1], v[0].shape[-2])
+    jets = np.empty(shape, dtype=np.result_type(left[0], v[0]))
+    for k, (a, b) in enumerate(fairfit._DERIVS):
+        np.matmul(left[a], v[b].swapaxes(-1, -2), out=jets[k])
+    return jets.reshape(len(jets), -1).T
 
 
 class _TensorBasis:
@@ -157,9 +163,9 @@ class _TensorBasis:
     def __matmul__(self, c):
         net = c.reshape(self.poles)
         left = [B @ net for B in self.u]
-        jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         if self.columns:
-            return _stack_jet(jets)
+            return _column_jet(left, self.v)
+        jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
     def normal_equations(self, partials, delta, r):
@@ -246,9 +252,10 @@ def _partials(residual, jet):
             count = 2 if graph else jet.shape[1]
             partials = np.empty((*values.shape, count), dtype=values.dtype)
         np.multiply(values, 1e30, out=partials[:, :, i])
+        del values  # The imaginary view retains the whole complex residual.
         perturbed[:, i] -= 1e-30j
     if graph:
-        del perturbed, values
+        del perturbed
         # The analytic derivatives fill entire sample columns. Keep
         # them contiguous until the per-sample matrix products below.
         columns = np.empty((partials.shape[1], jet.shape[1], len(jet)), dtype=partials.dtype)
@@ -390,23 +397,36 @@ def _refined_peak_falls(nodes, lengths, field, heights, square, candidate, trial
     points = [np.vstack(pair) for pair in zip(probes(square), probes(trial))]
     count, width = points[0].shape
     batch = max(1, square.size // width**2)
+    # Combine both nets only if all their jets fit in one batch.
+    # A custom lighting law may depend on which rows it sees together.
+    nets = (heights - heights[0, 0], candidate - candidate[0, 0])
+    paired = 2*count <= batch and (field is None or type(field) is Field)
+    if paired:
+        nets = (np.stack(nets)[:, None],)
+
+    def rows(n, x):
+        # Moving vertices stay out of the shared grid cache.
+        return S._coxdeboor(S._flat_knots(n, 5, False), 5, x, 3, through=True)
+
     peaks = np.array([square.max(), trial.max()])
+    nu, nv = heights.shape
     for start in range(0, count, batch):
-        axes = []
-        for t, n, length in zip(points, heights.shape, lengths):
-            # The vertex sites move with each trial. Keep them out
-            # of the shared grid cache and evaluate all orders once.
-            x = t[start:start+batch].ravel()
-            basis = S._coxdeboor(S._flat_knots(n, 5, False), 5, x, 3, through=True)
-            axes.append([B.reshape(-1, width, n) / length**a for a, B in enumerate(basis)])
-        u, v = axes
-        right = [B.swapaxes(1, 2) for B in v]
-        for k, net in enumerate((heights, candidate)):
-            local = net - net[0, 0]
-            left = [B @ local for B in u]
-            jets = [left[a] @ right[b] for a, b in fairfit._DERIVS]
-            jet = _stack_jet(jets)
-            peaks[k] = np.maximum(peaks[k], _variation(jet, field)[1].max())
+        x, y = (t[start:start+batch].ravel() for t in points)
+        if nu == nv:
+            # Identical normalized knots, possibly different physical lengths.
+            both = rows(nu, np.concatenate((x, y)))
+            axes = ([B[:len(x)] for B in both], [B[len(x):] for B in both])
+        else:
+            axes = rows(nu, x), rows(nv, y)
+        u, v = ([B.reshape(-1, width, n) / length**a for a, B in enumerate(basis)]
+                for basis, n, length in zip(axes, heights.shape, lengths))
+        for k, net in enumerate(nets):
+            jet = _column_jet([B @ net for B in u], v)
+            values = _variation(jet, field)[1]
+            if paired:
+                peaks = np.maximum(peaks, values.reshape(2, -1).max(axis=1))
+            else:
+                peaks[k] = np.maximum(peaks[k], values.max())
     return peaks[1] < peaks[0]
 
 

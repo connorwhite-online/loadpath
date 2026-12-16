@@ -2890,6 +2890,44 @@ logical CPU and one BLAS thread, excluding preparation, STEP, grading
 and rendering. In a separate 20-run sample on the +X door, the proposal
 and validation helpers together took a median 20.9 ms CPU.
 
+### Evaluating both nets at moving reflection peaks
+
+Compare three `edgeEnergy` attempts with `e58ac7b`. At every local
+maximum of either net, evaluate both nets on the same 4 × 4 grid.
+With built-in lighting, process both together when the combined
+sample count fits the existing quadrature budget. Larger batches
+and custom lights keep separate evaluations. Equal pole counts
+allow one basis recurrence for both axes, retaining each physical
+length. Write the nine derivative grids directly into their columns
+and release each complex slope residual before evaluating the next.
+
+All 15 checks matched at all 11,248 sites per net, including the
+derivatives and squared local variation. All 72 STEP data sections and
+both zebra sheets matched. The six reopened windows kept A+ at 65,
+129 and 257 stations. RMS stayed at 0.145526 mm on 221,184 independent
+rays and the largest triangle bound was 0.499919 mm at 0.00001 mm
+precision. These open windows have no shared joins.
+
+| Warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Off-grid peak checks | 29.7 ms | 24.0 ms | 16.4% to 22.5% |
+| Six complete fits | 1.923 s | 1.959 s | −5.7% to 4.0% |
+
+Use 20 alternating warm pairs on one logical CPU with one BLAS thread.
+Sum per-window medians for peak checks. Separately time all six fits
+together, excluding preparation, STEP, grading and rendering. Bootstrap
+pairs within windows for the checks and adjacent opposite-order pairs
+for complete fits. The complete-fit interval includes zero.
+
+A separate 20-pair run timed all three changed functions across the
+six fits. The 347 tensor evaluations fell from 32.27 to 25.03 ms
+median CPU (15.7% to 24.9% savings). The intervals for the residual
+derivatives and the three functions together both included zero.
+
+Across four warm pairs the largest median peak allocation traced by
+Python rose from 1.41 to 2.06 MiB for an isolated peak check. For a
+complete window fit the largest median fell from 13.52 to 13.21 MiB.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

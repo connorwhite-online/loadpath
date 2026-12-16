@@ -3524,6 +3524,50 @@ def test_focus_balances_opposing_edge_trials_and_rechecks_the_bound():
     assert kept.fit["trianglePeak"] == prior.fit["trianglePeak"]
 
 
+def test_focus_peak_probes_compare_both_nets_on_the_same_local_grids():
+    from unittest.mock import patch
+    from loadpath import highlight as h
+
+    class CustomField(h.Field):
+        pass
+
+    rng = np.random.default_rng(782)
+    lengths = (37., 91.)
+    for poles in ((7, 7), (6, 8)):
+        nodes, _ = h._quadrature(poles, 9, boundary=True)
+        x, y = np.meshgrid(*nodes, indexing="ij")
+        # Opposite corner maxima. Convex profiles leave the proposed
+        # vertex at the middle station of each three-point stencil.
+        square = 1e-12*((1-x)**2 + (1-y)**2)
+        trial = 1e-12*(x*x + y*y)
+        grids = []
+        for end in (0, -1):
+            axes = []
+            for t in nodes:
+                a, b, c = t[:3] if end == 0 else t[-3:]
+                axes.append([t[end], b, (a+b)/2, (b+c)/2])
+            grids.append(h._matrix(poles, lengths, axes))
+        rows = np.vstack(grids)
+        nets = rng.normal(size=(2, *poles))
+        expected = [rows @ (z-z[0, 0]).ravel() for z in nets]
+        for field in (None, h.Field(view=[1., -2., 3.]), CustomField()):
+            peaks = [h._variation(j, field)[1].max() for j in expected]
+            with patch.object(h, "_variation", wraps=h._variation) as calls:
+                fell = h._refined_peak_falls(nodes, lengths, field, nets[0], square, nets[1], trial)
+            assert fell == (peaks[1] < peaks[0])
+            jets = [call.args[0] for call in calls.call_args_list]
+            assert list(map(len, jets)) == ([32, 32] if isinstance(field, CustomField) else [64])
+            np.testing.assert_allclose(np.vstack(jets), np.vstack(expected), rtol=1e-12, atol=1e-15)
+
+    # Even if every site is a peak, keep the original batch limit and
+    # reject a strict tie. No local grid can be silently dropped.
+    flat = np.zeros_like(square)
+    with patch.object(h, "_variation", wraps=h._variation) as calls:
+        assert not h._refined_peak_falls(nodes, lengths, None, nets[0], flat, nets[0], flat)
+    sizes = [len(call.args[0]) for call in calls.call_args_list]
+    assert max(sizes) <= flat.size and sum(sizes) == 2*2*16*flat.size
+
+
 def test_focus_backtracks_when_a_moving_peak_rises_between_samples():
     from loadpath import highlight, panelerror
 
@@ -4058,6 +4102,7 @@ if __name__ == "__main__":
               test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
               test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,
               test_focus_balances_opposing_edge_trials_and_rechecks_the_bound,
+              test_focus_peak_probes_compare_both_nets_on_the_same_local_grids,
               test_focus_backtracks_when_a_moving_peak_rises_between_samples,
               test_interior_focus_follows_a_peak_off_the_rim_and_keeps_corner_jets,
               test_interior_focus_returns_to_the_edge_within_the_same_budget,
