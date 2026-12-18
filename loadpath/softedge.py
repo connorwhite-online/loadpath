@@ -23,7 +23,7 @@ that way, and a hand-rolled version rounded only 26 of 149 edges). Here:
     body, rep = soften(body, lambda e: on_hood(e), (2.0, 5.0)) # variable radius
     rep["skipped"]   # [{"edge": 17, "at": [x, y, z], "why": "crashed"}, ...]
 
-`edges` is "all" (sharp edges only: tangent-continuous ones are left), a
+`edges` is "all" (creases over 5 degrees only: smooth joins are left), a
 callable on a TopoDS_Edge, or a list of TopoDS_Edge or `edge_list(shape)`
 indices. `radius` is mm, or (start, end) for a linear change along each edge.
 
@@ -47,6 +47,7 @@ import numpy as np
 from . import booleans as _bool
 
 MAX_VOLUME_CHANGE = 0.05
+SHARP_DEGREES = 5.0
 TIMEOUT = 120.0                      # seconds for one attempt
 
 
@@ -71,10 +72,13 @@ def edge_list(shape):
     return [_cast("Edge", m.FindKey(i)) for i in range(1, m.Extent() + 1)]
 
 
-def _sharp(shape, edge):
-    """True if the faces on either side of `edge` meet at a crease."""
-    from OCP.BRep import BRep_Tool
-    from OCP.GeomAbs import GeomAbs_C0
+def _sharp(shape, edge, degrees=SHARP_DEGREES):
+    """True if the two faces at `edge` meet at more than `degrees` (surface
+    normals at the edge midpoint; the recorded continuity is C0 on most STEP
+    edges, so it cannot tell a crease from a smooth join)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve2d
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.gp import gp_Pnt, gp_Vec
     from OCP.OCP.collections import IndexedDataMap_TopoDS_Shape_List_TopoDS_Shape_TopTools_ShapeMapHasher as DM
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
     from OCP.TopExp import TopExp
@@ -85,7 +89,17 @@ def _sharp(shape, edge):
     fs = list(m.FindFromKey(edge))
     if len(fs) != 2:
         return False                                  # a free edge or a seam: nothing to round
-    return BRep_Tool.Continuity_s(edge, _cast('Face', fs[0]), _cast('Face', fs[1])) == GeomAbs_C0
+    normals = []
+    for f in fs:
+        face = _cast("Face", f)
+        pc = BRepAdaptor_Curve2d(edge, face)
+        uv = pc.Value(0.5 * (pc.FirstParameter() + pc.LastParameter()))
+        p, v = gp_Pnt(), gp_Vec()
+        BRepGProp_Face(face).Normal(uv.X(), uv.Y(), p, v)
+        normals.append(np.array([v.X(), v.Y(), v.Z()]))
+    n0, n1 = normals
+    c = float(n0 @ n1 / max(np.linalg.norm(n0) * np.linalg.norm(n1), 1e-300))
+    return np.degrees(np.arccos(np.clip(c, -1, 1))) > degrees
 
 
 def _attempt(shape, seeds, radius, v0, n_solids):
