@@ -66,6 +66,9 @@ does:
   signed distance function for loadpath's field pipelines (an exact skin
   in, a field model's cuts and halves on it).
 
+`booleans` (fuse, cut, common) joins and trims the results on copies, checks
+the outcome and reports instead of raising.
+
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.
 

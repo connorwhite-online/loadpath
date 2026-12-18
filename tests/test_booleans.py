@@ -1,0 +1,87 @@
+"""Safe booleans: valid result, expected solids, inputs untouched, clean failure.
+
+Run: python3 tests/test_booleans.py
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pytest
+
+pytest.importorskip("OCP")
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+from loadpath import booleans as B
+
+
+def box(x, y, z, dx, dy, dz):
+    return BRepPrimAPI_MakeBox(gp_Pnt(x, y, z), dx, dy, dz).Shape()
+
+
+def test_fuse_overlapping_boxes():
+    a, b = box(0, 0, 0, 10, 10, 10), box(5, 5, 5, 10, 10, 10)
+    s, rep = B.fuse(a, b)
+    assert rep["ok"] and rep["solids"] == 1
+    assert abs(B.volume(s) - (2000 - 125)) < 1.0
+
+
+def test_coincident_face_attach():
+    a, b = box(0, 0, 0, 10, 10, 10), box(10, 2, 2, 5, 5, 5)      # shares part of a face
+    s, rep = B.fuse(a, b)
+    assert rep["ok"] and len(B.solids(s)) == 1 and abs(B.volume(s) - 1125) < 1.0
+
+
+def test_near_coincident_faces():
+    a, b = box(0, 0, 0, 10, 10, 10), box(10 - 1e-7, 2, 2, 5, 5, 5)
+    s, rep = B.fuse(a, b)
+    assert rep["ok"] and len(B.solids(s)) == 1
+
+
+def test_inputs_are_not_edited():
+    a, b = box(0, 0, 0, 10, 10, 10), box(5, 5, 5, 10, 10, 10)
+    va, vb = B.volume(a), B.volume(b)
+    from loadpath.surfacing import mesh
+    ha, hb = mesh(a).vertices.copy(), mesh(b).vertices.copy()
+    B.fuse(a, b)
+    B.cut(a, b)
+    assert (B.volume(a), B.volume(b)) == (va, vb)
+    assert (mesh(a).vertices == ha).all() and (mesh(b).vertices == hb).all()
+
+
+def test_cut_and_common():
+    a = box(0, 0, 0, 10, 10, 10)
+    cyl = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(5, 5, -1), gp_Dir(0, 0, 1)), 2, 12).Shape()
+    s, rep = B.cut(a, cyl)
+    assert rep["ok"] and abs(B.volume(s) - (1000 - np_pi() * 4 * 10)) < 1.0
+    s, rep = B.common(a, cyl)
+    assert rep["ok"] and abs(B.volume(s) - np_pi() * 4 * 10) < 1.0
+
+
+def np_pi():
+    import math
+    return math.pi
+
+
+def test_disjoint_fuse_fails_cleanly():
+    a, b = box(0, 0, 0, 10, 10, 10), box(50, 0, 0, 10, 10, 10)
+    s, rep = B.fuse(a, b)                 # two solids, one expected: no raise, input back
+    assert not rep["ok"] and rep["skipped"] == [0] and "solids" in rep["failed"]
+    assert s is not None and abs(B.volume(s) - 1000) < 1.0
+    s, rep = B.fuse(a, b, expect_solids=2)
+    assert rep["ok"] and rep["solids"] == 2
+
+
+def test_list_skips_only_the_bad_tool():
+    a = box(0, 0, 0, 10, 10, 10)
+    tools = [box(10, 2, 2, 3, 3, 3), box(80, 0, 0, 1, 1, 1), box(-3, 2, 2, 3, 3, 3)]
+    s, rep = B.fuse(a, tools)
+    assert rep["skipped"] == [1] and len(B.solids(s)) == 1
+    assert abs(B.volume(s) - (1000 + 27 * 2)) < 1.0
+
+
+if __name__ == "__main__":
+    for k, f in sorted(globals().items()):
+        if k.startswith("test_"):
+            f()
+            print("ok", k)
