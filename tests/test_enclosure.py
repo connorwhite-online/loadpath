@@ -765,3 +765,36 @@ def test_a_socket_on_its_own_may_shift_as_far_as_its_plug_clears_the_port():
     cn = {"type": "usb-c"}
     assert abs(_socket_shift_limit(cn, "usbc", root, byid, {"p": op}, out, wide) - 0.475) < 1e-6
     assert _socket_shift_limit(cn, "s2", root, byid, {"p": op}, out, wide) == 0.1
+
+
+def test_a_brief_keep_out_needs_its_shape_and_fails_up_front():
+    """A keep-out written as a bare box (no "shape") used to reach placement
+    and stop there on a KeyError; the schema now says what is missing, and
+    enclosure() refuses the brief before any work."""
+    b = {"exterior": "e.stl", "components": [{"id": "a", "size": [1, 1, 1]}],
+         "keepOut": [{"type": "box", "min": [0, 0, 0], "max": [1, 1, 1], "partsOut": True}]}
+    errs = [x for x in lint(b, "enclosure") if x["level"] == "error"]
+    assert errs and "shape" in errs[0]["message"], errs
+    from loadpath.enclosure import enclosure
+    try:
+        enclosure(b, None, tempfile.mkdtemp())
+    except ValueError as e:
+        assert "shape" in str(e)
+    else:
+        raise AssertionError("a brief that fails its schema was run")
+    b["keepOut"] = [{"shape": {"type": "box", "min": [0, 0, 0], "max": [1, 1, 1]}, "partsOut": True}]
+    assert not [x for x in lint(b, "enclosure") if x["level"] == "error"]
+
+
+def test_a_connector_load_without_a_way_out_fails_up_front():
+    """loads.connector on a part given in place (no alignTo) and without `out`
+    used to fail after placement and assembly; it fails before any work."""
+    from loadpath.enclosure import enclosure
+    b = {"exterior": "e.stl", "components": [{"id": "usbc", "size": [9, 7, 3]}],
+         "loads": {"connector": {"component": "usbc", "type": "usb-c"}}}
+    try:
+        enclosure(b, None, tempfile.mkdtemp())
+    except ValueError as e:
+        assert "out" in str(e), e
+    else:
+        raise AssertionError("ran a connector load with no way out")

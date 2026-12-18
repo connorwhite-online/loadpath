@@ -383,6 +383,23 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     from .spec import _skin
 
     t0 = time.time()
+    # a malformed brief fails here, by the schema's words, not minutes in
+    # (a keep-out without its shape got as far as placement)
+    from .schema import lint
+    bad = [x for x in lint(brief, "enclosure") if x["level"] == "error"]
+    if bad:
+        raise ValueError("enclosure brief: " + "; ".join(
+            f"{x.get('path', '')}: {x.get('message', '')}".strip(": ") for x in bad))
+    # a connector load that can't say which way its plug comes out used to
+    # fail only after placement and assembly (half an hour on a product)
+    comp_ids = {c.get("id"): c for c in brief.get("components") or []}
+    for cn in _listify((brief.get("loads") or {}).get("connector")):
+        cid = cn.get("component")
+        if cid not in comp_ids:
+            raise ValueError(f"loads.connector.component {cid!r}: not a component of the brief")
+        if not cn.get("out") and not (comp_ids[cid].get("alignTo") or {}).get("opening"):
+            raise ValueError(f"loads.connector {cid}: give `out` (the way the plug comes out), or align the "
+                             "component to an opening")
     os.makedirs(out_dir, exist_ok=True)
     # a KiCad board stands for several components: the board with the
     # parts that stay on it, and its connectors and hot parts on it
