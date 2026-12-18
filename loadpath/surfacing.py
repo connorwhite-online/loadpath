@@ -67,7 +67,8 @@ does:
   in, a field model's cuts and halves on it).
 
 `booleans` (fuse, cut, common) joins and trims the results on copies, checks
-the outcome and reports instead of raising.
+the outcome and reports instead of raising; `softedge.soften` rounds chosen
+edges in a guarded worker process and reports the edges it skipped.
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.
