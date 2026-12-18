@@ -45,6 +45,17 @@ def test_crash_is_survived():
     assert B.is_valid(s)
 
 
+def test_script_without_main_guard():
+    """A caller's top-level script must not be re-run by the worker."""
+    import subprocess
+    code = ("import sys; sys.path.insert(0, %r)\nfrom OCP.BRepPrimAPI import BRepPrimAPI_MakeBox\n"
+            "from loadpath import softedge as S\nprint('RUN')\n"
+            "s, r = S.soften(BRepPrimAPI_MakeBox(10, 10, 10).Shape(), 'all', 1.0)\nprint('DONE', r['softened'])\n"
+            % str(Path(__file__).resolve().parents[1]))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300).stdout
+    assert out.split() == ["RUN", "DONE", "12"], out
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):

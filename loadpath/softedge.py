@@ -7,8 +7,8 @@ OpenCascade's fillet either rounds everything asked or nothing, throws on
 some inputs and can crash the process (a bake-off script lost three runs
 that way, and a hand-rolled version rounded only 26 of 149 edges). Here:
 
-- every attempt runs in a worker process (spawned, shape handed over as a
-  BREP file) under a time limit; a crash or timeout kills the worker, marks
+- every attempt runs in a worker process (`python -m loadpath.softedge`, so
+  the caller's script is never re-imported; shape handed over as a BREP file) under a time limit; a crash or timeout kills the worker, marks
   that attempt failed and starts a fresh one, so the calling script lives;
 - all wanted edges are tried together first; on failure the set is split in
   halves and tried again, so k bad edges cost about k log n attempts instead
@@ -35,9 +35,12 @@ union with sharp and tangent edges, and a forced worker crash
 """
 from __future__ import annotations
 
-import multiprocessing as mp
 import os
+import secrets
+import subprocess
+import sys
 import tempfile
+from multiprocessing.connection import Client, Listener
 
 import numpy as np
 
@@ -110,7 +113,8 @@ def _attempt(shape, seeds, radius, v0, n_solids):
     return res, "ok"
 
 
-def _worker(conn, path):
+def _worker(address, key, path):
+    conn = Client(address, authkey=key)
     from OCP.BRep import BRep_Builder
     from OCP.BRepTools import BRepTools
     from OCP.TopoDS import TopoDS_Shape
@@ -142,11 +146,12 @@ class _Guard:
         self._start()
 
     def _start(self):
-        ctx = mp.get_context("spawn")
-        self.conn, child = ctx.Pipe()
-        self.proc = ctx.Process(target=_worker, args=(child, self.path), daemon=True)
-        self.proc.start()
-        child.close()
+        key = secrets.token_bytes(16)
+        with Listener(authkey=key) as lis:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-m", "loadpath.softedge", repr(lis.address), key.hex(), self.path],
+                stdout=subprocess.DEVNULL)
+            self.conn = lis.accept()
 
     def run(self, idx, radius, out=None, _hook=None):
         why = "crashed"
@@ -158,7 +163,7 @@ class _Guard:
         except (EOFError, OSError):
             pass
         self.proc.kill()                       # a dead, hung or confused worker is replaced
-        self.proc.join()
+        self.proc.wait()
         self.crashes += 1
         self._start()
         return False, why
@@ -168,8 +173,9 @@ class _Guard:
             self.conn.send(None)
         except Exception:
             pass
-        self.proc.join(2)
-        if self.proc.is_alive():
+        try:
+            self.proc.wait(2)
+        except subprocess.TimeoutExpired:
             self.proc.kill()
 
 
@@ -250,3 +256,8 @@ def _mid(edge):
 def _nearest(cands, e):
     m = np.array(_mid(e))
     return int(np.argmin([np.linalg.norm(np.array(_mid(c)) - m) for c in cands]))
+
+
+if __name__ == "__main__":
+    import ast
+    _worker(ast.literal_eval(sys.argv[1]), bytes.fromhex(sys.argv[2]), sys.argv[3])
