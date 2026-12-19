@@ -75,7 +75,8 @@ creased skins as panels that share their crease lines; `recess.pocket`
 cuts recesses and openings with a floor parallel to the skin; `regionpull`
 pulls a selected region of a NURBS skin and `regionpull.compare` measures what moved;
 `groove.groove` cuts a part line along a curve projected onto the skin;
-`depthskin.carve` builds a body mesh from depth pictures in chosen directions.
+`depthskin.carve` builds a body mesh from depth pictures in chosen directions;
+`trim.trim` cuts a skin along a direction (no nearest-point snapping).
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.
