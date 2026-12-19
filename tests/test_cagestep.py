@@ -35,7 +35,20 @@ def cube_cage(creased, levels):
 def test_creased_cage_to_step():
     rep = G.cage_to_step(cube_cage(True, 2), TMP / "box.step")
     assert rep["valid"] and rep["freeEdges"] == 0 and rep["stepFaces"] == 6
+    assert rep["deviation"]["max"] < 0.05
     assert rep["volume"] == pytest.approx(64000, rel=1e-3)          # creases stayed sharp: a true box
+
+
+def test_cage_layout_is_one_patch_per_quad_with_a_deviation_report():
+    cage = cube_cage(False, 2)                                      # a rounded cube: 8 valence-3 corners
+    rep = G.cage_to_step(cage, TMP / "rounded.step", layout="cage")
+    assert rep["valid"] and rep["freeEdges"] == 0
+    assert rep["stepFaces"] == len(cage.Q) == rep["cageFaces"]
+    assert rep["deviation"]["regularMax"] < 1e-6                    # regular patches are the limit surface itself
+    assert rep["deviation"]["max"] < 0.05 and rep["starPatches"] > 0
+    assert rep["edgeAngleDeg"]["p99"] < 0.5                         # G1 or better across every shared edge
+    sharp = G.cage_to_step(cube_cage(True, 2), TMP / "sharp.step", layout="cage")
+    assert sharp["valid"] and sharp["volume"] == pytest.approx(64000, rel=1e-3) and sharp["creases"] > 0
 
 
 def test_loop_follows_a_curve_and_stays_quads():
