@@ -69,18 +69,35 @@ def cage_to_step(cage, path, tolerance=0.02, progress=None, layout="auto", grade
     irregular), `edgeAngleDeg` (normal angle across shared edges: max, p99) and the
     patch counts. `"auto"` (default) tries the longer fitted rectangles with G2 star
     caps first (fewer, larger faces along the cage's own lines; G2 at star points too)
-    and falls back to the cage's quads. `grade=True` adds `classA`: loadpath's class-A
+    and falls back to the cage's quads. A cage with fading creases (finite `sharp.levels`) is first subdivided until they have run out (`subdividedForFadingCreases` steps, 4x the faces a step; the surface is the same). `grade=True` adds `classA`: loadpath's class-A
     grade of the written STEP (pass, class, worst value per metric). Measured on a
     rounded cube cage (8 valence-3 corners, 384 quads): layout "cage" has G2 across
     the regular patches (deviation 4e-14), the star patches are G1 only (deviation
     0.001 mm, edge angle 0.0035 deg) and the grade's stripe kink there is 2.4 deg
     (limit 1), so it does not pass class A at the star points; "auto" caps them G2."""
+    cage, nref = _settle_soft_creases(cage)
     rep = _cage_layout(cage, path, progress) if layout == "cage" else _auto_layout(cage, path, tolerance, progress)
+    if nref:
+        rep["subdividedForFadingCreases"] = nref
     if grade:
         from . import classa
         g = classa.check_file(str(path))
         rep["classA"] = {"pass": bool(g["pass"]), "class": g["class"], "worst": {k: round(float(v["value"]), 4) for k, v in g["worst"].items()}}
     return rep
+
+
+def _settle_soft_creases(cage):
+    """A cage with fading (finite-level) creases, subdivided until every level has run out: the
+    same limit surface, now with only infinite creases, so every face is one exact bicubic patch
+    (a face beside a semi-sharp edge is not). Returns (cage, steps). Faces grow 4x a step."""
+    from .subd import subdivision_matrix
+    lv = cage.level[cage.crease]
+    fin = lv[np.isfinite(lv)]
+    steps = int(fin.max()) if len(fin) else 0
+    for _ in range(steps):
+        S, Q2, sh = subdivision_matrix(cage)
+        cage = Cage(S @ cage.V, Q2, sharp=sh)
+    return cage, steps
 
 
 def _auto_layout(cage, path, tolerance, progress):
