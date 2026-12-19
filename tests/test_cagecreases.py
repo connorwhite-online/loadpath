@@ -50,3 +50,44 @@ def test_min_chain_drops_fragments():
     c, m = box_and_cage()
     assert len(K.sharp_pairs(c, m, min_chain=48)[0]) == 48         # the twelve edges meet at corners: one chain of 48
     assert len(K.sharp_pairs(c, m, min_chain=49)[0]) == 0
+
+
+def test_taper_fades_an_open_chain_and_leaves_a_closed_loop_alone():
+    from loadpath.subd import Cage
+    chain = np.array([[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]])
+    lv = K.taper(chain, 10, steps=3).levels
+    assert lv.tolist() == [1, 2, 3, np.inf, 3, 2, 1]
+    loop = np.array([[0, 1], [1, 2], [2, 3], [3, 0]])
+    assert np.isinf(K.taper(loop, 10, steps=3).levels).all()
+    assert (K.taper(chain, 10, steps=0).levels == np.inf).all()
+
+
+def test_a_fading_crease_leaves_a_smoother_surface_than_a_dart():
+    import collections
+    from loadpath.subd import Cage, Hierarchy
+    c = cube_cage(False, 2)
+    cand = [i for i, (a, b) in enumerate(c.E) if abs(c.V[a, 0] - c.V[:, 0].max()) < 4 and abs(c.V[b, 0] - c.V[:, 0].max()) < 4]
+    adj = collections.defaultdict(list)
+    for a, b in c.E[cand]:
+        adj[a].append(b); adj[b].append(a)
+    path = [[v for v in adj if len(adj[v]) >= 2][0]]
+    for _ in range(4):
+        path.append([v for v in adj[path[-1]] if v not in path][0])
+    pairs = np.array(list(zip(path[:-1], path[1:])))
+
+    def worst_angle(cc):
+        H = Hierarchy(cc, 4)
+        L, Q = H.limit(), H.fine.Q
+        n = np.cross(L[Q[:, 2]] - L[Q[:, 0]], L[Q[:, 3]] - L[Q[:, 1]])
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        seen, worst = {}, 0.0
+        for f, q in enumerate(Q):
+            for k in range(4):
+                key = tuple(sorted((q[k], q[(k + 1) % 4])))
+                if key in seen:
+                    worst = max(worst, float(np.degrees(np.arccos(np.clip(n[f] @ n[seen[key]], -1, 1)))))
+                seen[key] = f
+        return worst
+    dart = worst_angle(Cage(c.V, c.Q, sharp=K.taper(pairs, c.n, 0)))
+    fade = worst_angle(Cage(c.V, c.Q, sharp=K.taper(pairs, c.n, 3)))
+    assert fade < 0.5 * dart, (fade, dart)

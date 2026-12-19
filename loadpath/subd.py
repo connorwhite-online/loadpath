@@ -52,6 +52,18 @@ SEW = 1e-4           # mm: sewing tolerance; shared edges are identical, so this
 
 # ------------------------------------------------------------------ cage
 
+class Pairs(np.ndarray):
+    """(k, 2) vertex pairs with an optional `levels` array (semi-sharp creases)."""
+
+    def __new__(cls, pairs, levels=None):
+        o = np.asarray(pairs, np.int64).reshape(-1, 2).view(cls)
+        o.levels = None if levels is None else np.asarray(levels, float)
+        return o
+
+    def __array_finalize__(self, obj):
+        self.levels = getattr(obj, "levels", None)
+
+
 class CageTopologyError(ValueError):
     """The extracted faces cannot form a closed, oriented quad cage."""
 
@@ -97,18 +109,24 @@ class Cage:
         if (d[1:] == d[:-1]).any():
             raise CageTopologyError("cage faces are not consistently oriented")
         self.crease = np.zeros(len(E), bool)
+        self.level = np.zeros(len(E))                       # subdivision steps a crease stays sharp (inf: always)
         if sharp is not None and len(sharp):
             sh = np.asarray(sharp, np.int64).reshape(-1, 2)
+            lev = getattr(sharp, "levels", None)
+            lev = np.full(len(sh), np.inf) if lev is None else np.asarray(lev, float)
             ok = (sh >= 0).all(1) & (sh < nv).all(1)
             sk = np.minimum(sh[ok, 0], sh[ok, 1]) * nv + np.maximum(sh[ok, 0], sh[ok, 1])
             i = np.searchsorted(u, sk)
             hit = (i < len(u)) & (u[np.minimum(i, len(u) - 1)] == sk)
-            self.crease[i[hit]] = True
+            self.crease[i[hit]] = lev[ok][hit] > 0
+            self.level[i[hit]] = np.maximum(lev[ok][hit], 0)
 
     @property
     def sharp(self):
-        """The crease edges as vertex pairs."""
-        return self.E[self.crease]
+        """The crease edges as vertex pairs; `.levels` is how many subdivision steps each stays
+        sharp (infinity: always). A finite level is a semi-sharp crease (DeRose et al. 1998): the
+        surface rounds the edge off after that many steps, so a chain can taper to nothing."""
+        return Pairs(self.E[self.crease], self.level[self.crease])
 
     @property
     def sharpness(self):
@@ -217,7 +235,8 @@ def subdivision_matrix(cage):
     ci = np.flatnonzero(cage.crease)
     sharp2 = np.concatenate([np.stack([E[ci, 0], n + ci], 1), np.stack([n + ci, E[ci, 1]], 1)]) if len(ci) \
         else np.zeros((0, 2), np.int64)
-    return S, Q2, sharp2
+    lv2 = np.tile(cage.level[ci] - 1.0, 2)                  # each half has one step less to stay sharp
+    return S, Q2, Pairs(sharp2, lv2)
 
 
 def limit_matrix(cage):

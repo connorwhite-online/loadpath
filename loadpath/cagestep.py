@@ -310,12 +310,12 @@ def insert_loop(cage, polyline, t=0.5, iterations=12):
                  "loopVertices": allids.tolist(), "nearVertices": ids.tolist() if pulled else []}
 
 
-def crease_along(cage, polyline, t=0.5, iterations=12):
+def crease_along(cage, polyline, t=0.5, iterations=12, fade=3):
     """A concept line made a crisp edge: `insert_loop` along `polyline`, then the loop's
     edges that lie along the curve are marked sharp (the rest of the ring stays smooth) and
     their vertices are pulled until the crease's limit points sit on the curve.
     Returns (cage, report); report["creaseDeviation"] is the largest distance (mm) from a
-    creased vertex's limit point to the curve, ["creaseEdges"] the count, plus `insert_loop`'s."""
+    creased vertex's limit point to the curve, ["creaseEdges"] the count, `fade` the number of edges over which the crease's sharpness tapers to nothing at an open end, plus `insert_loop`'s."""
     out, rep = insert_loop(cage, polyline, t, iterations)
     near = np.array(rep.pop("nearVertices"), int)
     rep.pop("loopVertices")
@@ -325,7 +325,10 @@ def crease_along(cage, polyline, t=0.5, iterations=12):
     chain = out.E[mark[out.E[:, 0]] & mark[out.E[:, 1]]]
     if not len(chain):
         return out, {**rep, "creaseEdges": 0, "creaseDeviation": 0.0}
-    sharp = np.vstack([out.sharp.reshape(-1, 2), chain])
+    from .cagecreases import taper
+    old = out.sharp
+    lev = np.r_[old.levels if old.levels is not None else np.full(len(old), np.inf), np.full(len(chain), np.inf)]
+    sharp = taper(np.vstack([old.reshape(-1, 2), chain]), out.n, fade, lev)
     out = Cage(out.V, out.Q, sharp=sharp)
     ids = np.unique(chain)
     dev = np.inf

@@ -12,7 +12,7 @@ A cage edge qualifies when its midpoint lies within `reach` x its length of a ha
 edge, both its ends within 1.5 x that, and it runs within `parallel` degrees of that
 hard edge (a neighbouring row across it, or an edge crossing it, does not). Chains of
 a single qualifying edge are dropped (a crease is a line, not a speck). Then
-`min_chain` drops chains shorter than that many edges (fragments); `snap=True` also returns the cage with the crease vertices moved onto the hard edges
+`fade` (default 3): the crease's sharpness tapers to nothing over that many edges at each open end (semi-sharp, see `taper`), so a fragment ends without a dart's kink; 0 keeps infinite sharpness. `min_chain` drops chains shorter than that many edges (fragments); `snap=True` also returns the cage with the crease vertices moved onto the hard edges
 (`snapped`): without it a creased cage still sits where the remesher left it.
 """
 from __future__ import annotations
@@ -37,7 +37,30 @@ def _hard_samples(mesh, angle, step):
     return P, D
 
 
-def sharp_pairs(cage, mesh, angle=30.0, reach=0.4, parallel=30.0, snap=False, min_chain=1):
+def taper(pairs, n, steps=3, levels=None):
+    """`pairs` as `subd.Pairs` whose sharpness fades to nothing at an open chain's ends (DeRose
+    et al. semi-sharp creases): the edge `k` edges from the nearest free end stays sharp for k
+    subdivision steps (k = 1 at the very end), edges `steps` or more from one stay infinitely sharp.
+    A closed loop, or an end that meets another crease, is not an end. `levels`: starting levels."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import dijkstra
+    from .subd import Pairs
+    P = np.asarray(pairs, np.int64).reshape(-1, 2)
+    lv = np.full(len(P), np.inf) if levels is None else np.asarray(levels, float).copy()
+    if not len(P) or steps <= 0:
+        return Pairs(P, lv)
+    deg = np.bincount(P.ravel(), minlength=n)
+    ends = np.flatnonzero(deg == 1)
+    if not len(ends):
+        return Pairs(P, lv)
+    A = sp.coo_matrix((np.ones(2 * len(P)), (np.r_[P[:, 0], P[:, 1]], np.r_[P[:, 1], P[:, 0]])), shape=(n, n)).tocsr()
+    d = dijkstra(A, directed=False, indices=ends, min_only=True, limit=steps + 1)
+    k = np.minimum(d[P[:, 0]], d[P[:, 1]]) + 1                 # the end edge is 1
+    lv = np.where(k <= steps, np.minimum(lv, k), lv)
+    return Pairs(P, lv)
+
+
+def sharp_pairs(cage, mesh, angle=30.0, reach=0.4, parallel=30.0, snap=False, min_chain=1, fade=3):
     """(pairs, report[, snapped cage]). `cage`: subd.Cage; `mesh`: trimesh of the source."""
     E = cage.E
     P0, P1 = cage.V[E[:, 0]], cage.V[E[:, 1]]
@@ -67,7 +90,8 @@ def sharp_pairs(cage, mesh, angle=30.0, reach=0.4, parallel=30.0, snap=False, mi
         _, lab = connected_components(A, directed=False)
         edges_per = np.bincount(lab[pairs[:, 0]])
         pairs = pairs[edges_per[lab[pairs[:, 0]]] >= min_chain]
-    rep.update({"pairs": int(len(pairs)), "worstOffset": float(np.max(dm[ok])) if ok.any() else 0.0})
+    pairs = taper(pairs, cage.n, fade)
+    rep.update({"pairs": int(len(pairs)), "openEnds": int((np.bincount(pairs.ravel(), minlength=cage.n) == 1).sum()), "worstOffset": float(np.max(dm[ok])) if ok.any() else 0.0})
     if not snap:
         return pairs, rep
     from .subd import Cage
