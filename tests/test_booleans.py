@@ -80,6 +80,34 @@ def test_list_skips_only_the_bad_tool():
     assert abs(B.volume(s) - (1000 + 27 * 2)) < 1.0
 
 
+def test_keep_largest_drops_a_split_off_sliver():
+    a = box(0, 0, 0, 10, 10, 10)
+    tool = box(0.05, -1, -1, 0.02, 12, 12)                          # a slit that leaves a 0.05 mm sliver on the face
+    _, plain = B.cut(a, tool)
+    assert not plain["ok"] and "2 solids" in plain["failed"]
+    s, rep = B.cut(a, tool, keep_largest=True)
+    assert rep["ok"] and rep["solids"] == 1
+    assert rep["steps"][0]["dropped"] and rep["steps"][0]["dropped"][0] < 6.0
+    assert abs(B.volume(s) - 993.0) < 1.0
+
+
+def test_nonuniform_scale_is_checked():
+    a = box(0, 0, 0, 10, 20, 30)
+    s, rep = B.scale(a, (2.0, 1.0, 0.5), about=(0, 0, 0))
+    assert rep["ok"] and abs(B.volume(s) - 6000.0) < 20 and B.is_valid(s)
+    bad, rep = B.scale(a, (0.0, 1.0, 1.0))
+    assert not rep["ok"] and bad is not None
+
+
+def test_inset_shrinks_a_box_and_refuses_a_collapse():
+    a = box(0, 0, 0, 20, 20, 20)
+    s, rep = B.inset(a, 2.0)
+    assert rep["ok"] and abs(B.volume(s) - 16 ** 3) < 40
+    thin = box(0, 0, 0, 20, 20, 3)
+    t, rep = B.inset(thin, 2.0)
+    assert not rep["ok"] and abs(B.volume(t) - 1200.0) < 1.0        # unchanged
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
