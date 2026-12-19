@@ -33,6 +33,9 @@ def test_fit_is_close_and_tip_collapses():
     s = T.fit_tube(g)
     assert s.fit["maxDeviation"] < 0.05
     assert np.allclose(s.poles[-1], s.poles[-1][0])
+    u = np.linspace(0, 1, 400)
+    sp = np.linalg.norm(s.derivative(u, np.array([0.3]), 1, 0)[:, 0], axis=1)
+    assert sp.max() < 3 * sp.mean()                          # no oscillation between the data rows (it was 25 x)
     # a dome meets its tip square on: the meridian runs across the axis there (tangent plane perpendicular to it)
     p = s(np.array([0.99]), np.array([0.0]))[0, 0]
     tip = g[-1][0]
