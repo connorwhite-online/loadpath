@@ -1,0 +1,61 @@
+"""tube: dome tip, seam placement.
+
+Run: python3 tests/test_tube.py
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np
+import pytest
+
+pytest.importorskip("OCP")
+from loadpath import tube as T
+
+
+def tapered(n=9, m=32):
+    th = np.linspace(0, 2 * np.pi, m, endpoint=False)
+    rows = []
+    for x in np.linspace(0, 100, n):
+        r = 12 - 4 * x / 100
+        rows.append(np.c_[np.full(m, x), 1.4 * r * np.cos(th), r * np.sin(th)])
+    return np.array(rows)
+
+
+def test_dome_ends_in_one_point_along_the_axis():
+    g = T.dome(tapered(), rows=6)
+    assert np.allclose(g[-1], g[-1][0])                               # one point
+    assert g[-1][0][0] > g[-8][0][0] and abs(g[-1][0][1]) < 1e-9
+
+
+def test_fit_is_close_and_tip_collapses():
+    g = T.dome(tapered(), rows=8)
+    s = T.fit_tube(g)
+    assert s.fit["maxDeviation"] < 0.05
+    assert np.allclose(s.poles[-1], s.poles[-1][0])
+    # a dome meets its tip square on: the meridian runs across the axis there (tangent plane perpendicular to it)
+    p = s(np.array([0.99]), np.array([0.0]))[0, 0]
+    tip = g[-1][0]
+    assert np.linalg.norm(s(np.array([1.0]), np.array([0.0]))[0, 0] - tip) < 1e-9
+    assert abs(tip[0] - p[0]) < 0.4 * np.linalg.norm(p[1:] - tip[1:])
+
+
+def test_roll_seam_faces_the_requested_side():
+    g = tapered()
+    r = T.roll_seam(g, (0, 0, -1))
+    off = r[:, 0] - r.mean(axis=1)
+    assert off.mean(axis=0) @ np.array([0, 0, -1]) > 0.95 * np.linalg.norm(off.mean(axis=0))
+    assert r.shape == g.shape and np.allclose(np.sort(r.reshape(-1, 3), axis=0), np.sort(g.reshape(-1, 3), axis=0))
+
+
+def test_seam_clear_marks_columns_near_points():
+    g = tapered()
+    ok = T.seam_clear(g, [g[4, 5]], 3.0)
+    assert not ok[5] and ok.sum() < len(ok)
+
+
+if __name__ == "__main__":
+    for k, f in sorted(globals().items()):
+        if k.startswith("test_"):
+            f()
+            print("ok", k)

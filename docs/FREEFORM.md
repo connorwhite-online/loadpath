@@ -538,6 +538,19 @@ without a word. Pass `expect_solids=None` to allow detached results.
 | a pcurve at an edge | `BRepAdaptor_Curve2d(edge, face)`; `BRep_Tool.CurveOnSurface_s` returns only the curve here |
 | is an edge a crease | compare face normals (`softedge._sharp`); STEP edges all report C0 |
 
+### Editing a finished skin
+
+| Task | Call |
+|---|---|
+| pull a region of a NURBS skin, report what moved outside it | `regionpull.region_pull`, then `regionpull.compare` |
+| a groove or part line along a curve, with an optional lip | `groove.groove(body, curve, width, depth, direction, lip=(extra_width, depth))` |
+| a recess or opening whose floor follows the skin | `recess.pocket` |
+| trim or cut a skin along a direction (no nearest-point jumps) | `trim.trim(shape, outline, direction, keep, reach)` |
+| a body from depth pictures, undercuts from side pictures | `depthskin.render`, `depthskin.carve(views)` |
+| a fitted skin through chosen points exactly | `sections.fit_skin(grid, ..., hold=[(row, col)])` |
+| close a lofted tube at a rounded tip, keep its seam off the booleans | `tube.dome`, `tube.fit_tube`, `tube.roll_seam` |
+| a feature-line check from any angle or the object's own front | `brepcheck.feature_preview(shape, path, ("az30el20",), frame=(front, up))` |
+
 ### Error messages and their fixes
 
 | Message | Fix |

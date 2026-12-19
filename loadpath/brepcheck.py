@@ -96,8 +96,35 @@ def check(shape):
     return out
 
 
-def _basis(view):
-    d, up = VIEWS[view] if isinstance(view, str) else view
+def view_from(azimuth, elevation=0.0, up=(0, 0, 1)):
+    """A view spec (direction, up) for a camera `azimuth` degrees round from
+    the front (positive toward +x) and `elevation` degrees above the horizon."""
+    a, e = np.radians(azimuth), np.radians(elevation)
+    cam = np.array([np.sin(a) * np.cos(e), -np.cos(a) * np.cos(e), np.sin(e)])
+    return tuple(-cam), tuple(up)
+
+
+def _named(view):
+    """A VIEWS name, or "az30el20" / "az-45" (degrees), or a (direction, up) pair."""
+    if isinstance(view, str):
+        if view in VIEWS:
+            return VIEWS[view]
+        import re
+        m = re.fullmatch(r"az(-?[\d.]+)(?:el(-?[\d.]+))?", view)
+        if not m:
+            raise ValueError(f"unknown view {view!r}: one of {sorted(VIEWS)} or 'az30el20'")
+        return view_from(float(m.group(1)), float(m.group(2) or 0.0))
+    return view
+
+
+def _basis(view, frame=None):
+    d, up = _named(view)
+    if frame is not None:                    # the object's own front (pointing out of it) and up replace the world's
+        f, fu = (np.asarray(x, float) for x in frame)
+        f, fu = f / np.linalg.norm(f), fu / np.linalg.norm(fu)
+        right = np.cross(fu, f)
+        turn = lambda w: w[0] * right - w[1] * f + w[2] * fu
+        d, up = turn(np.asarray(d, float)), turn(np.asarray(up, float))
     d = np.asarray(d, float)
     d /= np.linalg.norm(d)
     up = np.asarray(up, float)
@@ -106,10 +133,14 @@ def _basis(view):
     return d, right, np.cross(right, d)
 
 
-def feature_preview(shape, path, views=("front", "side", "top"), *, crease=30.0, size=700, tolerance=None):
+def feature_preview(shape, path, views=("front", "side", "top"), *, crease=30.0, size=700, tolerance=None, frame=None):
     """Draw silhouette (thick) and crease (thin) lines for each view into one
     PNG, views side by side. Returns {view: (silhouette edges, crease edges)}
-    counted in the mesh, before hiding."""
+    counted in the mesh, before hiding. A view is a name ("front", "side",
+    "top", "back", "left", "iso"), "az30el20" (camera 30 degrees round from
+    the front, 20 above), or a (direction, up) pair. `frame=(front, up)` gives
+    the object's own front (the world vector pointing out of its front) and
+    up, so "front" and "az30" are relative to it, not to the world axes."""
     from PIL import Image, ImageDraw
     from .surfacing import mesh
     s = _shape(shape)
@@ -124,7 +155,7 @@ def feature_preview(shape, path, views=("front", "side", "top"), *, crease=30.0,
     names, tiles, counts = [], [], {}
     for view in (views.items() if isinstance(views, dict) else [(v, v) for v in views]):
         name, spec = view
-        d, right, up = _basis(spec)
+        d, right, up = _basis(spec, frame)
         side = N[adj] @ d                                   # per adjacent pair
         sil = (side[:, 0] * side[:, 1]) < 0
         P = np.c_[V @ right, V @ up]
