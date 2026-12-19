@@ -1900,15 +1900,16 @@ def test_a_result_that_lost_the_form_is_replaced_by_the_source_fitted_in_its_noi
     mesh = trimesh.creation.icosphere(subdivisions=3, radius=20.0)
     X = trimesh.sample.sample_surface(mesh, 4000, seed=0)[0]
 
-    def regate(surface):
+    def regate(surface, made):                              # gated with the fallback's own report
         d = np.abs(np.linalg.norm(trimesh.proximity.closest_point(surface, X)[0] - X, axis=1))
-        return dict(lostP99=float(np.percentile(d, 99)), pass_=True)
+        return dict(lostP99=float(np.percentile(d, 99)), pass_=True, folds=made["folds"])
 
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "r.step")
         open(out, "w").write("the failed result")
         got = _no_harm(mesh, out, dict(noise=0.5, lostP99=5.0), regate, 0.05)
         assert got["kept"] and got["valid"] and got["lostP99"] < 0.5, {k: got[k] for k in ("kept", "lostP99")}
+        assert got["folds"] == 0 and got["gate"]["folds"] == 0           # its own folds: a sphere's fit has none
         assert Model.read(out).solids and not os.path.exists(out + ".noharm.step")
         open(out, "w").write("a result nearer than any fallback")
         got = _no_harm(mesh, out, dict(noise=0.5, lostP99=0.0), regate, 0.05)

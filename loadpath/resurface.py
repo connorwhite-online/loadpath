@@ -1514,8 +1514,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # the source itself when it is closed: a sealed skin has already filled the vents and gaps
             # the fit should keep (Flipper One measured: 1.74 mm RMS to the input fitting the sealed skin)
             fit_on = source if getattr(source, "is_watertight", False) else mesh
-            harm = _no_harm(fit_on, str(out), gate, lambda S: _with_folds(shape_gate(
-                S, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"], features=True), frep),
+            harm = _no_harm(fit_on, str(out), gate, lambda S, rep_: _with_folds(shape_gate(
+                S, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"], features=True), rep_),
                 chord, progress)
             if harm["kept"]:
                 shape, faces, free, valid, surface, gate = (harm.pop(k) for k in
@@ -1527,7 +1527,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                         quality = classa.check(shape, target=target)
                     except Exception as e:
                         quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
-            noharm = {k: v for k, v in harm.items() if k in ("kept", "tolerance", "seconds", "lostP99", "why")}
+            noharm = {k: v for k, v in harm.items() if k in ("kept", "tolerance", "seconds", "lostP99", "folds", "why")}
     if quality is not None:
         _with_shape(quality, gate)
     dev = deviation(surface, mesh)
@@ -1574,8 +1574,10 @@ def _no_harm(mesh, out, gate, regate, chord, progress=None):
     """The source fitted within the noise the shape gate allows (`subd.export_surface` at tau =
     hypot(sigma, tolerance): its smooth cage dense enough that the result stays inside the lumps), for a
     result that failed the gate. Written beside `out` and moved over it only if its own gate is the
-    nearer: {kept, tolerance, seconds, lostP99, why, and when kept shape, faces, free, valid, surface,
-    gate}. Checked on the Flipper One truth case (typical lumps): resurface 1.50 mm RMS to the STEP
+    nearer: {kept, tolerance, seconds, lostP99, folds, why, and when kept shape, faces, free, valid,
+    surface, gate}. `regate(surface, report)` gates it with export_surface's report, so on its own folds:
+    given the faired fit's, a generated pod's replacement (745 faces, 2026-12-16) read its 2 folds and
+    failed. Checked on the Flipper One truth case (typical lumps): resurface 1.50 mm RMS to the STEP
     against the input's 0.94, this fit 0.97."""
     import os
 
@@ -1586,18 +1588,19 @@ def _no_harm(mesh, out, gate, regate, chord, progress=None):
     tau = float(gate["noise"])
     tmp = out + ".noharm.step"
     try:
-        subd.export_surface(mesh, tmp, tolerance=tau, progress=progress)
+        made = subd.export_surface(mesh, tmp, tolerance=tau, progress=progress)
         back = Model.read(tmp)
         surface, face_ids = subd.tessellate(back.shape, deflection=chord)
     except Exception as e:
         return dict(kept=False, tolerance=round(tau, 4), seconds=round(time.time() - t, 1),
                     why=f"{type(e).__name__}: {e}")
-    g = regate(surface)
+    g = regate(surface, made)               # its own folds, not the faired fit's
     kept = bool(g["lostP99"] < gate["lostP99"])
     if progress:
         progress(f"do no harm: the source fitted within {tau:.3f} mm, source p99 {g['lostP99']:.3f} mm against "
                  f"{gate['lostP99']:.3f}: {'kept' if kept else 'not kept'}")
-    out_ = dict(kept=kept, tolerance=round(tau, 4), seconds=round(time.time() - t, 1), lostP99=g["lostP99"])
+    out_ = dict(kept=kept, tolerance=round(tau, 4), seconds=round(time.time() - t, 1), lostP99=g["lostP99"],
+                folds=int(made.get("folds", 0)))
     if kept:
         os.replace(tmp, out)
         valid = bool(back.solids and not back.open)

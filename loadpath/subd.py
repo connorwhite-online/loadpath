@@ -2597,6 +2597,7 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
         write_cage_obj(cage, cage_path)
         rep["cage"] = str(cage_path)
     Hp = Hierarchy(Cage(cage.V, cage.Q, sharp=cage.sharp), LEVEL + 1)
+    rep["folds"] = int(len(_folds(Hp, cage.V)))      # the fit's own, as fairfit reports its (`_folds`)
     b = None
     kinked = None
     by_faces = None
