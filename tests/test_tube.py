@@ -62,3 +62,20 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f()
             print("ok", k)
+
+
+def test_a_flat_crown_tip_is_level_and_the_skin_faces_outward():
+    """The tip axis is the normal of the rings' plane, not the line between
+    the last two centroids (off-centre rings tilted it), and the skin faces out."""
+    th = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    rows = [np.c_[10 * np.cos(th), 10 * np.sin(th), np.full(24, z)] for z in (0, 10, 20, 30)]
+    rows.append(np.c_[6 * np.cos(th) + 2.5, 6 * np.sin(th), np.full(24, 30.0)])     # flat crown, ring off to one side
+    rows.append(np.c_[2 * np.cos(th) + 5, 2 * np.sin(th), np.full(24, 30.0)])
+    rows.append(np.tile(np.array([[5.0, 0, 30.0]]), (24, 1)))
+    X = np.array(rows)
+    a = T._tip_axis(X, X[-1].mean(axis=0))
+    assert abs(a[2] - 1) < 1e-9, a
+    for G in (X, X[:, ::-1]):
+        s = T.fit_tube(G)
+        assert T._outward(s, G)
+        assert s.fit["maxDeviation"] < 0.5

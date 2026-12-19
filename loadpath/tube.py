@@ -60,9 +60,44 @@ def dome(grid, height=None, rows=6):
     return G
 
 
-def fit_tube(grid, poles=None, tip=True, fair=1e-4):
+def _tip_axis(X, tipp):
+    """The tip's normal: the plane through the rings nearest the tip (the two
+    rows before it, pooled), pointing out of the tube. The line between the last
+    two rows' centroids tilts on a flat crown, where the rings are off-centre."""
+    ring = np.concatenate([X[-2], X[-3]]) if len(X) > 3 else X[-2]
+    c = ring.mean(axis=0)
+    a = np.linalg.svd(ring - c)[2][-1]
+    if np.linalg.norm(ring - c) < 1e-9 * max(1.0, np.linalg.norm(tipp)):       # no ring to fit a plane to
+        a = tipp - X[-2].mean(axis=0)
+    if a @ (tipp - X[len(X) // 2].mean(axis=0)) < 0:
+        a = -a
+    return a / np.linalg.norm(a)
+
+
+def _outward(t, X):
+    """True when the surface normal points away from the tube's axis on average."""
+    u = np.linspace(0.1, 0.8, 6)
+    v = np.linspace(0, 1, 12, endpoint=False)
+    n = np.cross(t.derivative(u, v, 1, 0), t.derivative(u, v, 0, 1))
+    P = t(u, v)
+    cs = np.stack([X[int(k * (len(X) - 1))].mean(axis=0) for k in u])[:, None, :]
+    return float(np.einsum("ijk,ijk->", n, P - cs)) >= 0
+
+
+def fit_tube(grid, poles=None, tip=True, fair=1e-4, outward=True):
     """Fit `grid` as a periodic tube; with `tip` its last row is a single
-    point and the last pole row is that point."""
+    point and the last pole row is that point. `outward`: the surface normal
+    points out of the tube (the columns are reversed when the grid ran the
+    other way round); None keeps the grid's own direction."""
+    t = _fit_tube(grid, poles, tip, fair)
+    if outward is not None and _outward(t, np.asarray(grid, float)) != bool(outward):
+        f = t.fit
+        t = S.Surface(t.poles[:, ::-1], 3, 3, False, True)
+        t.fit = f
+    return t
+
+
+def _fit_tube(grid, poles, tip, fair):
     X = np.asarray(grid, float)
     poles = poles or (X.shape[0] + 2, min(X.shape[1], 24))   # rows + 2 reproduces the grid to 3e-6 mm
     if not tip:
@@ -70,8 +105,7 @@ def fit_tube(grid, poles=None, tip=True, fair=1e-4):
     mu, mv, _ = X.shape
     nu, nv = poles
     tipp = X[-1].mean(axis=0)
-    a = tipp - X[-2].mean(axis=0)
-    a /= np.linalg.norm(a)
+    a = _tip_axis(X, tipp)
     E = np.linalg.svd(np.eye(3) - np.outer(a, a))[0][:, :2]
     F = np.c_[a, E]                                          # columns: the axis, two across it
     Y = (X - tipp) @ F                                       # data in the tip frame, tip at the origin
