@@ -453,3 +453,91 @@ simple loop; `cut` does not cross a periodic surface's seam. A `blend`
 between unlike loops (a round post over an oval opening) is wider where
 the gap is wider, so its curvature varies round the loop; where an even
 join is wanted, `fillet` cuts both faces back by the same distance.
+
+
+## Cookbook for agents
+
+Recipes that won the bake-offs, each run against current main. Prefer these
+calls to raw OpenCascade: they never edit your inputs and they report
+instead of raising.
+
+### A body as matched sections fitted into one surface
+
+Sections are closed (n, 3) polylines, one per station. Resample each to the
+same number of points, start at the same place, stack them, fit once:
+
+```python
+import numpy as np
+from loadpath import surfacing as S
+
+grid = np.array([S.resample(P, 96, closed=True) for P in sections])   # (stations, 96, 3)
+skin = S.fit_surface(grid, poles=(10, 24), vperiodic=True, fair=1e-9)
+```
+
+- Rows (u) run along the body, columns (v) round the section; `vperiodic`
+  closes each section.
+- `fair` multiplies a bending energy that grows with the grid: the bake-off
+  used 1e-10 to 1e-9 for a 200 x 80 grid, and 1e-7 ruined a fit. Start at
+  1e-9, raise it only while `surfacequality` shows the form still holds.
+- Point 0 of every section must be the same feature (e.g. the top
+  centreline). `S.resample(P, n, closed=True, start=i)` picks the start.
+
+### The three-view intersection solid
+
+Extrude each silhouette through everything and intersect:
+
+```python
+from loadpath import booleans as B, brepcheck as C
+body = prism(front, axis=1)                        # front outline (x, z) along y
+body, rep = B.common(body, prism(side, axis=0))    # side outline (y, z) along x
+body, rep = B.common(body, prism(top, axis=2))     # top outline (x, y) along z
+print(C.check(body)["summary"])
+```
+
+where `prism(outline, axis)` is a `BRepBuilderAPI_MakePolygon` of the
+outline in the plane normal to `axis`, a `BRepBuilderAPI_MakeFace`, and a
+`BRepPrimAPI_MakePrism` several times longer than the part. Three ellipses
+give one valid solid (192 faces, 200 x 80 x 60 mm) in one second.
+
+### Guarded attachments
+
+```python
+from loadpath import booleans as B, softedge as E, brepcheck as C
+
+body, rep = B.fuse(body, [flare_l, flare_r, bumper, lamp_l, lamp_r])
+print(rep["skipped"], rep.get("failed"))      # tools that did not attach, and why
+body, rep = B.cut(body, [grille_tool, window_tool])
+body, rep = E.soften(body, "all", 2.0)        # round the creases the booleans left
+print(C.check(body)["summary"])
+```
+
+On CarBody a tool floating off the surface came back as `skipped [5]`
+("2 solids, expected 1") where raw `BRepAlgoAPI_Fuse` returned two solids
+without a word. Pass `expect_solids=None` to allow detached results.
+
+### OpenCascade names that cost runs
+
+| You want | Write |
+|---|---|
+| a list of shapes for a boolean | `from OCP.OCP.collections import List_TopoDS_Shape` (`TopTools_ListOfShape` does not exist) |
+| a map of shapes | `from OCP.OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher` |
+| cast to an edge or face | `TopoDS.Edge(s)` or `TopoDS.Edge_s(s)` depending on the build; `loadpath.softedge._cast("Edge", s)` takes either |
+| iterate edges | `TopExp_Explorer(shape, TopAbs_EDGE)` with `.More()`, `.Current()`, `.Next()`; or `softedge.edge_list(shape)` |
+| the exact bounding box | `brepcheck.bbox(shape)` (`BRepBndLib.AddOptimal_s(shape, box, False, False)`); plain `Add_s` is the loose control-point box |
+| volume | `booleans.volume(shape)` from the mesh; GProp is wrong on trimmed B-spline solids |
+| did a boolean work | `algo.IsDone()` (some builds have no `HasErrors`) |
+| a pcurve at an edge | `BRepAdaptor_Curve2d(edge, face)`; `BRep_Tool.CurveOnSurface_s` returns only the curve here |
+| is an edge a crease | compare face normals (`softedge._sharp`); STEP edges all report C0 |
+
+### Error messages and their fixes
+
+| Message | Fix |
+|---|---|
+| `cannot import name 'TopTools_ListOfShape'` | `List_TopoDS_Shape`, above |
+| `module 'TopoDS' has no attribute 'Face_s'` (or `Edge`) | the other spelling; use `softedge._cast` |
+| `object has no attribute 'HasErrors'` / `'HashCode'` | `IsDone()`; compare shapes with `IsSame` or by mesh |
+| `no suitable edges for chamfer or fillet` | the edge is a smooth join or too short for the radius; select creases only (`soften(..., "all", r)` does) or lower `r` |
+| fuse gives 2 solids, no error | the tool does not touch the body; `B.fuse` reports `expected 1` and skips it |
+| `sew_solid: the shell has unpaired edges` | the faces do not close; `S.boundary_edges(shell)` lists the gaps |
+| a "valid" solid breaks the next boolean | it came from a ShapeFix on shared input; use `loadpath.booleans`, which works on copies and probes the result |
+| a fitted skin loses its creases | `fair` too high for the grid, or a crease inside one patch; fit each side of the crease as its own surface |
