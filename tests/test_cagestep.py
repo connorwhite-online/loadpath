@@ -82,3 +82,14 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f()
             print("ok", k)
+
+
+def test_crease_along_a_curve_marks_only_the_part_near_it():
+    cage = cube_cage(False, 2)
+    L = Hierarchy(cage, 3).limit()
+    top = L[(np.abs(L[:, 1] - 12) < 0.8) & (L[:, 2] > L[:, 2].max() - 12)]
+    top = top[np.argsort(top[:, 0])][::6]
+    new, rep = G.crease_along(cage, top)
+    assert rep["creaseEdges"] > 0 and rep["creaseDeviation"] < 0.1, rep
+    assert len(new.sharp) == rep["creaseEdges"]
+    assert G.cage_to_step(new, TMP / "crease.step", layout="cage")["valid"]

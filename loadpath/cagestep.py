@@ -306,7 +306,39 @@ def insert_loop(cage, polyline, t=0.5, iterations=12):
             _closest_on_polyline(P, L0[near]) - L0[near], axis=1).max()) if len(ids) else 0.0
         change = float(old.query(Hierarchy(out, 2).limit())[0].max())
     return out, {"loopEdges": len(edges), "closedLoop": bool(closed), "pulledToCurve": int(len(ids)) if pulled else 0,
-                 "loopDeviation": round(dev, 4), "shapeChange": round(change, 4)}
+                 "loopDeviation": round(dev, 4), "shapeChange": round(change, 4),
+                 "loopVertices": allids.tolist(), "nearVertices": ids.tolist() if pulled else []}
+
+
+def crease_along(cage, polyline, t=0.5, iterations=12):
+    """A concept line made a crisp edge: `insert_loop` along `polyline`, then the loop's
+    edges that lie along the curve are marked sharp (the rest of the ring stays smooth) and
+    their vertices are pulled until the crease's limit points sit on the curve.
+    Returns (cage, report); report["creaseDeviation"] is the largest distance (mm) from a
+    creased vertex's limit point to the curve, ["creaseEdges"] the count, plus `insert_loop`'s."""
+    out, rep = insert_loop(cage, polyline, t, iterations)
+    near = np.array(rep.pop("nearVertices"), int)
+    rep.pop("loopVertices")
+    P = np.asarray(polyline, float)
+    mark = np.zeros(out.n, bool)
+    mark[near] = True
+    chain = out.E[mark[out.E[:, 0]] & mark[out.E[:, 1]]]
+    if not len(chain):
+        return out, {**rep, "creaseEdges": 0, "creaseDeviation": 0.0}
+    sharp = np.vstack([out.sharp.reshape(-1, 2), chain])
+    out = Cage(out.V, out.Q, sharp=sharp)
+    ids = np.unique(chain)
+    dev = np.inf
+    for _ in range(iterations):
+        Ln = Hierarchy(out, 1).limit()[ids]
+        tgt = _closest_on_polyline(P, Ln)
+        dev = float(np.linalg.norm(tgt - Ln, axis=1).max())
+        if dev < 1e-6:
+            break
+        V = out.V.copy()
+        V[ids] += tgt - Ln
+        out = Cage(V, out.Q, sharp=sharp)
+    return out, {**rep, "creaseEdges": int(len(chain)), "creaseDeviation": round(dev, 4)}
 
 
 def _closest_on_polyline(P, X):
