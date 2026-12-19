@@ -24,6 +24,9 @@ returned is the unchanged `a` (never a half-broken result) and
 `report["ok"]` is False with every attempt listed. With a list of tools a
 failing one is skipped and named in `report["skipped"]`; the rest still apply.
 
+`keep_largest=True` keeps the biggest piece when a cut splits a sliver off;
+`scale` (non-uniform too) and `inset` are checked the same way and fail cleanly.
+
 Assumption: volumes come from the mesh (`volume`), since GProp volumes are
 unreliable on trimmed B-spline solids; the sanity band is 0.5 % of the larger
 input's volume. Checked on boxes with coincident and near-coincident faces,
@@ -164,7 +167,15 @@ def _accept(op, res, va, vb, expect_solids):
     return True, "ok", v
 
 
-def _one(op, a, b, expect_solids):
+def _largest(res):
+    """(the largest solid of `res`, [volumes of the others])."""
+    sol = solids(res)
+    vols = [abs(volume(x)) for x in sol]
+    k = int(np.argmax(vols))
+    return sol[k], sorted((v for i, v in enumerate(vols) if i != k), reverse=True)
+
+
+def _one(op, a, b, expect_solids, keep_largest=False):
     """One boolean, strategies in order. (shape or None, report)."""
     va, vb = volume(a), volume(b)
     sz = max(size(a), size(b), 1e-9)
@@ -177,24 +188,27 @@ def _one(op, a, b, expect_solids):
             if heal:
                 ca, cb = _heal(ca), _heal(cb)
             res = _run(op, ca, cb, fz)
+            dropped = []
+            if keep_largest and res is not None and not res.IsNull() and len(solids(res)) > 1:
+                res, dropped = _largest(res)                  # a sliver the cut split off is dropped, not fatal
             ok, why, v = _accept(op, res, va, vb, expect_solids)
         except Exception as e:                # OpenCascade raises on some bad input
             res, ok, why, v = None, False, f"{type(e).__name__}: {e}", 0.0
         tries.append({"strategy": name, "ok": ok, "why": why})
         if ok:
             return res, {"ok": True, "strategy": name, "solids": len(solids(res)),
-                         "volume": v, "attempts": tries}
+                         "volume": v, "attempts": tries, "dropped": dropped}
     return None, {"ok": False, "failed": tries[-1]["why"] if tries else "no strategy",
                   "attempts": tries}
 
 
-def _apply(op, a, tools, expect_solids):
+def _apply(op, a, tools, expect_solids, keep_largest=False):
     a = _shape(a)
     if not isinstance(tools, (list, tuple)):
         tools = [tools]
     cur, steps, skipped = a, [], []
     for i, t in enumerate(tools):
-        res, rep = _one(op, cur, _shape(t), expect_solids)
+        res, rep = _one(op, cur, _shape(t), expect_solids, keep_largest)
         rep["tool"] = i
         steps.append(rep)
         if rep["ok"]:
@@ -208,16 +222,99 @@ def _apply(op, a, tools, expect_solids):
     return cur, report
 
 
-def fuse(a, b, expect_solids=1):
+def fuse(a, b, expect_solids=1, keep_largest=False):
     """Union of `a` with `b` (one shape or a list). Returns (shape, report)."""
-    return _apply("fuse", a, b, expect_solids)
+    return _apply("fuse", a, b, expect_solids, keep_largest)
 
 
-def cut(a, b, expect_solids=1):
-    """`a` minus `b` (one shape or a list). Returns (shape, report)."""
-    return _apply("cut", a, b, expect_solids)
+def cut(a, b, expect_solids=1, keep_largest=False):
+    """`a` minus `b` (one shape or a list). Returns (shape, report).
+    `keep_largest=True` keeps the biggest piece when the cut splits one off
+    (the dropped volumes are in each step's `dropped`) instead of skipping the
+    step for "2 solids"; it works the same on fuse and common."""
+    return _apply("cut", a, b, expect_solids, keep_largest)
 
 
-def common(a, b, expect_solids=1):
+def common(a, b, expect_solids=1, keep_largest=False):
     """Intersection of `a` with `b` (one shape or a list). Returns (shape, report)."""
-    return _apply("common", a, b, expect_solids)
+    return _apply("common", a, b, expect_solids, keep_largest)
+
+
+def _checked(res, expect_volume, tol, expect_solids=1):
+    if res is None or res.IsNull():
+        return False, "no result"
+    if not is_valid(res):
+        return False, "invalid"
+    n = len(solids(res))
+    if expect_solids is not None and n != expect_solids:
+        return False, f"{n} solids, expected {expect_solids}"
+    v = volume(res)
+    if expect_volume is not None and abs(v - expect_volume) > tol * max(abs(expect_volume), 1e-9):
+        return False, f"volume {v:.4g}, expected about {expect_volume:.4g}"
+    if v > 0 and not _probe(res, v):
+        return False, "a later boolean fails on it"
+    return True, "ok"
+
+
+def scale(shape, factors, about=None):
+    """The shape scaled by `factors` (one number, or x, y, z) about `about`
+    (default its centre of bounds). Non-uniform scaling turns analytic faces
+    into B-splines, which can come out invalid: the result is checked (valid,
+    solid count, volume = volume x product of the factors within 1 %, a later
+    boolean works) and the unchanged shape returned with ok False otherwise."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_GTransform, BRepBuilderAPI_Transform
+    from OCP.gp import gp_GTrsf, gp_Mat, gp_Pnt, gp_Trsf, gp_XYZ
+    s = _shape(shape)
+    f = np.broadcast_to(np.asarray(factors, float), (3,)).copy()
+    if np.any(f <= 0):
+        return s, {"ok": False, "failed": "scale factors must be positive"}
+    if about is None:
+        from .brepcheck import bbox
+        lo, hi = bbox(s)
+        about = (lo + hi) / 2
+    c = np.asarray(about, float)
+    try:
+        if np.allclose(f, f[0]):
+            t = gp_Trsf()
+            t.SetScale(gp_Pnt(*map(float, c)), float(f[0]))
+            res = BRepBuilderAPI_Transform(_copy(s), t, True).Shape()
+        else:
+            g = gp_GTrsf()
+            g.SetVectorialPart(gp_Mat(f[0], 0, 0, 0, f[1], 0, 0, 0, f[2]))
+            g.SetTranslationPart(gp_XYZ(*map(float, c * (1 - f))))
+            res = BRepBuilderAPI_GTransform(_copy(s), g, True).Shape()
+        v0 = volume(s)
+        ok, why = _checked(res, v0 * float(np.prod(f)), 1e-2, expect_solids=len(solids(s)) or None)
+    except Exception as e:
+        return s, {"ok": False, "failed": f"{type(e).__name__}: {e}"}
+    if not ok:
+        return s, {"ok": False, "failed": why}
+    return res, {"ok": True, "operation": "scale", "factors": f.tolist(), "volume": volume(res)}
+
+
+def inset(shape, distance):
+    """The solid shrunk inward by `distance` mm (a constant-thickness offset of
+    its skin), checked like `scale`. Fails cleanly (unchanged shape, ok False)
+    where the offset would collapse a feature thinner than 2 x distance."""
+    from OCP.BRepOffset import BRepOffset_Skin
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffsetShape
+    from OCP.GeomAbs import GeomAbs_Intersection
+    s = _shape(shape)
+    if distance <= 0:
+        return s, {"ok": False, "failed": "distance must be positive"}
+    try:
+        mk = BRepOffsetAPI_MakeOffsetShape()
+        mk.PerformByJoin(_copy(s), -float(distance), 1e-4, BRepOffset_Skin, False, False, GeomAbs_Intersection)
+        if not mk.IsDone():
+            return s, {"ok": False, "failed": "the offset did not finish (a feature thinner than twice the distance?)"}
+        res = mk.Shape()
+        v0 = volume(s)
+        ok, why = _checked(res, None, 0, expect_solids=len(solids(s)) or None)
+        v = volume(res) if ok else 0.0
+        if ok and not (0 < v < v0):
+            ok, why = False, f"volume {v:.4g} is not below the original {v0:.4g}"
+    except Exception as e:
+        return s, {"ok": False, "failed": f"{type(e).__name__}: {e}"}
+    if not ok:
+        return s, {"ok": False, "failed": why}
+    return res, {"ok": True, "operation": "inset", "distance": float(distance), "volume": v, "removed": v0 - v}
