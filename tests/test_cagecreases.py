@@ -91,3 +91,25 @@ def test_a_fading_crease_leaves_a_smoother_surface_than_a_dart():
     dart = worst_angle(Cage(c.V, c.Q, sharp=K.taper(pairs, c.n, 0)))
     fade = worst_angle(Cage(c.V, c.Q, sharp=K.taper(pairs, c.n, 3)))
     assert fade < 0.5 * dart, (fade, dart)
+
+
+def test_a_fading_crease_exports_as_exact_patches_with_a_clean_grade():
+    """The cage is subdivided until the fading levels have run out, so every face is an exact bicubic."""
+    import collections
+    import tempfile
+    from loadpath import cagestep as G
+    from loadpath.subd import Cage
+    c = cube_cage(False, 2)
+    cand = [i for i, (a, b) in enumerate(c.E) if abs(c.V[a, 0] - c.V[:, 0].max()) < 4 and abs(c.V[b, 0] - c.V[:, 0].max()) < 4]
+    adj = collections.defaultdict(list)
+    for a, b in c.E[cand]:
+        adj[a].append(b); adj[b].append(a)
+    path = [[v for v in adj if len(adj[v]) >= 2][0]]
+    for _ in range(4):
+        path.append([v for v in adj[path[-1]] if v not in path][0])
+    pairs = np.array(list(zip(path[:-1], path[1:])))
+    cc = Cage(c.V, c.Q, sharp=K.taper(pairs, c.n, 3))
+    r = G.cage_to_step(cc, Path(tempfile.mkdtemp()) / "f.step", layout="cage", grade=True)
+    assert r["valid"] and r["subdividedForFadingCreases"] == 2
+    assert r["deviation"]["regularMax"] < 1e-9
+    assert r["classA"]["worst"]["kink"] < 1.0 and r["classA"]["worst"]["G1"] < 0.1
