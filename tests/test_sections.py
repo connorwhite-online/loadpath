@@ -61,6 +61,34 @@ def test_no_creases_is_one_surface():
     assert len(K.fit_skin(grid, poles=(8, 30))) == 1
 
 
+def test_held_points_are_met_exactly():
+    grid, _ = body()
+    mu, mv, _ = grid.shape
+    pts = [(2, 5), (4, 17)]
+    s0 = K.fit_skin(grid, poles=(8, 30), vperiodic=True, fair=1e-9)[0]
+    s1 = K.fit_skin(grid, poles=(8, 30), vperiodic=True, fair=1e-9, hold=pts)[0]
+    u = np.linspace(0, 1, mu)
+    v = np.linspace(0, 1, mv, endpoint=False)
+    err0 = max(np.linalg.norm(s0(u[[i]], v[[j]])[0, 0] - grid[i, j]) for i, j in pts)
+    err1 = max(np.linalg.norm(s1(u[[i]], v[[j]])[0, 0] - grid[i, j]) for i, j in pts)
+    assert err0 > 1e-3 and err1 < 1e-6                  # the plain fit misses them, the held one does not
+    assert s1.fit["maxDeviation"] < 3 * s0.fit["maxDeviation"] + 0.05      # and the rest of the fit stays close
+
+
+def test_held_crease_point_is_met_by_the_shared_line():
+    grid, creases = body()
+    mu = grid.shape[0]
+    c = sorted(creases)[0]
+    panels = K.fit_skin(grid, poles=(8, 30), creases_v=creases, hold=[(3, c), (2, 12)])
+    u = np.linspace(0, 1, mu)
+    a = panels[0](u[[3]], np.array([0.0]))[0, 0]       # first crease is column 0 of the first panel
+    b = panels[-1](u[[3]], np.array([1.0]))[0, 0]       # and the end of the last (loop closed)
+    assert np.linalg.norm(a - grid[3, c]) < 1e-6 and np.linalg.norm(b - grid[3, c]) < 1e-6
+    mv = grid.shape[1]                                  # the interior point (2, 12) lies in the second panel (columns 42..84 after the roll)
+    v = (12 + mv - 42) / (84 - 42)
+    assert np.linalg.norm(panels[1](u[[2]], np.array([v]))[0, 0] - grid[2, 12]) < 1e-6
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):

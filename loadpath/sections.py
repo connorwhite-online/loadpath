@@ -25,6 +25,12 @@ the same `fair` bends a bigger grid proportionally harder in total. The
 bake-off needed 1e-10 to 1e-9 for a 200 x 80 grid; 1e-7 ruined a fit.
 `fit_skin` defaults to 1e-9.
 
+`fit_skin(..., hold=[(row, col), ...])` makes the skin pass through chosen
+grid points exactly (corners that must sit on a mounting face, a lamp's
+centre): the fewest poles move to do it, and a point on a crease line is met
+by the shared line so both neighbours still agree. Measured in
+tests/test_sections.py.
+
 Assumption: the creases are straight-through grid lines (a crease crossing
 the section where it is sharp in every section); a crease that starts or
 ends partway needs its own panels. Checked in tests/test_sections.py on a
@@ -86,42 +92,90 @@ def place(points2d, at, axis=0, origin=(0.0, 0.0)):
     return out
 
 
-def _edge_poles(X, line, basis_matrix):
-    """Poles of one boundary curve through grid line `line` (n, 3), ends pinned."""
+def _edge_poles(X, line, basis_matrix, hold=()):
+    """Poles of one boundary curve through grid line `line` (n, 3), ends pinned
+    and the points at indices `hold` met exactly (smallest pole change)."""
     p = np.linalg.lstsq(basis_matrix, line, rcond=None)[0]
     p[0], p[-1] = line[0], line[-1]
+    idx = sorted(set([0, len(line) - 1] + [int(i) for i in hold]))
+    if len(idx) > 2:
+        A = basis_matrix[idx]
+        p = p + A.T @ np.linalg.solve(A @ A.T, line[idx] - A @ p)
     return p
 
 
-def _panel(X, poles, degree, fair, u_edges, v_edges):
+def _panel(X, poles, degree, fair, u_edges, v_edges, hold=()):
     """One open panel fitted to X, edges replaced by `u_edges` (rows 0/-1,
-    each (nv, 3) poles or None) and `v_edges` (columns 0/-1)."""
+    each (nv, 3) poles or None) and `v_edges` (columns 0/-1). `hold` lists
+    grid points (i, j) of X the panel must pass through exactly: the free
+    poles move the least that does it (edge poles stay as given)."""
     s = S.fit_surface(X, poles=poles, fair=fair, degree=degree)
     P = s.poles.copy()
+    free = np.ones(P.shape[:2], bool)
     for k, e in zip((0, -1), v_edges):
         if e is not None:
             P[:, k] = e
+            free[:, k] = False
     for k, e in zip((0, -1), u_edges):
         if e is not None:
             P[k] = e
-    return S.Surface(P, degree, degree, False, False), P
+            free[k] = False
+    out = S.Surface(P, degree, degree, False, False)
+    if hold:
+        nu, nv = P.shape[:2]
+        Bu = S.basis(nu, degree, False, np.linspace(0, 1, X.shape[0]))
+        Bv = S.basis(nv, degree, False, np.linspace(0, 1, X.shape[1]))
+        rows, want = [], []
+        for i, j in hold:
+            rows.append((Bu[i][:, None] * Bv[j][None, :])[free].ravel())
+            want.append(X[i, j] - out(np.array([np.linspace(0, 1, X.shape[0])[i]]), np.array([np.linspace(0, 1, X.shape[1])[j]]))[0, 0])
+        A = np.array(rows)
+        P[free] += A.T @ np.linalg.solve(A @ A.T + 1e-14 * np.eye(len(A)), np.array(want))
+        out = S.Surface(P, degree, degree, False, False)
+    return out, P
 
 
-def fit_skin(grid, poles=(10, 24), creases_v=(), creases_u=(), *, vperiodic=True, fair=1e-9, degree=3):
+def _held(surf, X, hold, vperiodic):
+    """A fit_surface result with its poles moved the least that makes it pass
+    through the held grid points (row, column)."""
+    if not hold:
+        return surf
+    mu, mv, _ = X.shape
+    u = np.linspace(0, 1, mu)
+    v = np.linspace(0, 1, mv, endpoint=not vperiodic)
+    nu, nv = surf.poles.shape[:2]
+    Bu = S.basis(nu, surf.udeg, False, u)
+    Bv = S.basis(nv, surf.vdeg, vperiodic, v)
+    A = np.array([np.outer(Bu[i], Bv[j]).ravel() for i, j in hold])
+    P = surf.poles.copy()
+    e = np.array([X[i, j] for i, j in hold]) - A @ P.reshape(-1, 3)
+    P = P + (A.T @ np.linalg.solve(A @ A.T + 1e-14 * np.eye(len(A)), e)).reshape(P.shape)
+    out = S.Surface(P, surf.udeg, surf.vdeg, False, vperiodic)
+    out.fit = dict(surf.fit)
+    return out
+
+
+def fit_skin(grid, poles=(10, 24), creases_v=(), creases_u=(), *, vperiodic=True, fair=1e-9, degree=3, hold=()):
     """Panels (list of surfacing.Surface) fitted to `grid` (rows, columns, 3),
     split at the column indices `creases_v` (and row indices `creases_u`) so
     those lines stay sharp. With no creases it is one `fit_surface`.
-    `poles` is for the whole grid; each panel gets its share."""
+    `poles` is for the whole grid; each panel gets its share. `hold` is a list
+    of grid points (row, column) the skin must pass through exactly (chosen
+    corners, mounting points); the fit moves the fewest poles that does it,
+    and a held point on a crease line is met by that shared line, so the
+    neighbours still agree."""
     X = np.asarray(grid, float)
     mu, mv, _ = X.shape
     cv = sorted(set(int(c) % mv for c in creases_v))
     cu = sorted(set(int(c) for c in creases_u))
     if not cv and not cu:
-        return [S.fit_surface(X, poles=poles, vperiodic=vperiodic, fair=fair, degree=degree)]
+        one = S.fit_surface(X, poles=poles, vperiodic=vperiodic, fair=fair, degree=degree)
+        return [_held(one, X, hold, vperiodic)]
     if vperiodic:
         if not cv:
             raise ValueError("a periodic skin with only row creases: pass vperiodic=False or add a column crease")
         X = np.roll(X, -cv[0], axis=1)                          # first crease at column 0 ...
+        hold = [(r, (c - cv[0]) % mv) for r, c in hold]
         cv = [(c - cv[0]) % mv for c in cv]
         X = np.concatenate([X, X[:, :1]], axis=1)               # ... and the loop closed on it
         pts = cv + [mv]
@@ -142,12 +196,22 @@ def fit_skin(grid, poles=(10, 24), creases_v=(), creases_u=(), *, vperiodic=True
             v = np.linspace(0, 1, sub.shape[1])
             Bu, Bv = S.basis(nu, degree, False, u), S.basis(nv, degree, False, v)
             # shared edge poles, fitted from the grid line itself (same for both neighbours)
-            u_edges = [_edge_poles(sub, sub[0], Bv), _edge_poles(sub, sub[-1], Bv)]
-            v_edges = [_edge_poles(sub, sub[:, 0], Bu), _edge_poles(sub, sub[:, -1], Bu)]
+            loc = [(r - r0, c - a) for r, c in hold if r0 <= r <= r1 and a <= c <= b]
+            if vperiodic:
+                loc += [(r - r0, mv - a) for r, c in hold if c == 0 and r0 <= r <= r1 and b == mv]
+            last_i, last_j = sub.shape[0] - 1, sub.shape[1] - 1
+            hu0 = [j for i, j in loc if i == 0 and r0 in cu]
+            hu1 = [j for i, j in loc if i == last_i and r1 in cu]
+            hv0 = [i for i, j in loc if j == 0 and cv]
+            hv1 = [i for i, j in loc if j == last_j and cv]
+            u_edges = [_edge_poles(sub, sub[0], Bv, hu0), _edge_poles(sub, sub[-1], Bv, hu1)]
+            v_edges = [_edge_poles(sub, sub[:, 0], Bu, hv0), _edge_poles(sub, sub[:, -1], Bu, hv1)]
+            on_edge = lambda i, j: (cv and j in (0, last_j)) or (i == 0 and r0 in cu) or (i == last_i and r1 in cu)
+            inner = [(i, j) for i, j in loc if not on_edge(i, j)]
             # a free (non-crease) panel side stays a fit; only crease sides are pinned
             ue = [u_edges[0] if r0 in cu else None, u_edges[1] if r1 in cu else None]
             ve = [v_edges[0], v_edges[1]] if cv else [None, None]
-            s, P = _panel(sub, (nu, nv), degree, fair, ue, ve)
+            s, P = _panel(sub, (nu, nv), degree, fair, ue, ve, inner)
             d = np.linalg.norm(s(u, v) - sub, axis=-1)
             s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
                      "rmsDeviation": float(np.sqrt(np.mean(d ** 2))), "poles": [nu, nv]}
