@@ -216,3 +216,46 @@ def skin_from_depth(view, outline, poles=(24, 24), fair=1e-9, max_grid=110, marg
     rep["fit"] = dict(s.fit)
     rep["grid"] = list(Z.shape)
     return res, rep
+
+
+def sections_from_depth(view, stations, floor, axis=0, n=64, stride=1):
+    """Closed sections of a body from one depth picture plus its floor: for each
+    station (a world coordinate along `axis`, 0 = x, 1 = y, 2 = z, perpendicular
+    to the view) the picture's skin profile across the body is the top, `floor` the
+    bottom, joined at the silhouette ends. `floor` is a number (a flat floor at that
+    height) or a function of the across coordinate, `floor(across) -> height`; the
+    "height" is the world axis along the view and "across" the remaining one.
+    Returns a (stations, n, 3) grid whose columns correspond (each section starts at
+    its left silhouette end and runs over the top), ready for `tube.dome` and
+    `tube.fit_tube`. Stations with no skin in the picture raise."""
+    from . import surfacing as S
+    d, u, v = view.axes()
+    h_ax = int(np.argmax(np.abs(d)))
+    if axis == h_ax:
+        raise ValueError("the station axis must be perpendicular to the view direction")
+    a_ax = ({0, 1, 2} - {h_ax, axis}).pop()
+    H, W = view.depth.shape
+    ii, jj = np.where(~np.isnan(view.depth[::stride, ::stride]))
+    ii, jj = ii * stride, jj * stride
+    P = np.asarray(view.origin) + (jj[:, None] * u + ii[:, None] * v) * view.pixel + view.depth[ii, jj][:, None] * d
+    out, start = [], None
+    for x in stations:
+        sel = np.abs(P[:, axis] - x) <= 0.5 * view.pixel * max(stride, 1)
+        if sel.sum() < 4:
+            raise ValueError(f"the picture has no skin at station {x}")
+        q = P[sel]
+        order = np.argsort(q[:, a_ax])
+        q = q[order]
+        across, height = q[:, a_ax], q[:, h_ax]
+        # the top: a profile smoothed over the pixels sharing the same across value
+        top = np.c_[across, height]
+        fl = np.array([floor(a) if callable(floor) else float(floor) for a in across])
+        bottom = np.c_[across[::-1], fl[::-1]]
+        poly2 = np.vstack([top, bottom])
+        poly = np.zeros((len(poly2), 3))
+        poly[:, axis], poly[:, a_ax], poly[:, h_ax] = x, poly2[:, 0], poly2[:, 1]
+        sec = S.resample(poly, n, closed=True, start=start if start is not None else poly[0])
+        if start is None:
+            start = sec[0]
+        out.append(sec)
+    return np.array(out)

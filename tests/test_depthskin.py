@@ -142,6 +142,22 @@ def test_16_bit_depth_file_follows_the_sidecar_spec():
         D.load_depth(tmp / "top.png")
 
 
+def test_sections_from_a_depth_picture_and_a_floor_make_a_tube():
+    from loadpath import tube as T
+    ball = trimesh.creation.icosphere(5, 20.0)
+    v = D.render(ball, (0, 0, -1), 0.25)
+    xs = np.linspace(-14, 14, 9)
+    grid = D.sections_from_depth(v, xs, 0.0, axis=0, n=48)
+    assert grid.shape == (9, 48, 3)
+    # a flat floor at z = 0 cuts the ball into its upper half: every point is on the sphere or on the floor
+    r = np.linalg.norm(grid, axis=2)
+    on_floor = np.abs(grid[:, :, 2]) < 0.3
+    assert np.all((np.abs(r - 20.0) < 0.5) | on_floor)
+    capped = T.dome(grid, rows=6)
+    s = T.fit_tube(capped)
+    assert s.fit["maxDeviation"] < 0.5
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):

@@ -63,18 +63,26 @@ def _count(shape, kind):
     return n
 
 
-def check(shape):
-    """Validity, counts, free edges, inside-out solids, volume and size."""
+def check(shape, fast=False):
+    """Validity, counts, free edges, inside-out solids, volume and size.
+    `fast=True` (big B-spline skins): OpenCascade's geometry-level validity pass
+    is skipped (topology and free edges still checked) and the volume comes from
+    a tessellation 25x coarser; the report says `fast`."""
     from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL
     from .booleans import volume as vol
     from .surfacing import boundary_edges
     s = _shape(shape)
     sol = solids(s)
-    valid = is_valid(s)
+    if fast:
+        from OCP.BRepCheck import BRepCheck_Analyzer
+        valid = (not s.IsNull()) and BRepCheck_Analyzer(s, False).IsValid()
+    else:
+        valid = is_valid(s)
     free = len(boundary_edges(s)) if not s.IsNull() else 0
-    inside_out = sum(1 for x in sol if vol(x) < 0)
     lo, hi = bbox(s)
-    v = vol(s)
+    vt = 5e-4 * float(np.linalg.norm(hi - lo)) if fast else 0.02
+    inside_out = sum(1 for x in sol if vol(x, vt) < 0)
+    v = vol(s, vt)
     problems = []
     out_free = None
     if not valid:
@@ -94,7 +102,7 @@ def check(shape):
     out = {"ok": not problems, "valid": valid, "solids": len(sol), "shells": _count(s, TopAbs_SHELL),
            "faces": _count(s, TopAbs_FACE), "edges": _count(s, TopAbs_EDGE), "free_edges": free,
            "inside_out": inside_out, "volume": v, "bbox": [lo.tolist(), hi.tolist()],
-           "size": (hi - lo).tolist(), "diagonal": float(np.linalg.norm(hi - lo)), "problems": problems, "free_edge_report": out_free}
+           "size": (hi - lo).tolist(), "diagonal": float(np.linalg.norm(hi - lo)), "problems": problems, "free_edge_report": out_free, "fast": bool(fast)}
     out["summary"] = ("OK" if out["ok"] else "PROBLEMS: " + "; ".join(problems)) + \
         f" | {out['solids']} solid(s), {out['faces']} faces, volume {v:.4g} mm3, " \
         f"size {out['size'][0]:.1f} x {out['size'][1]:.1f} x {out['size'][2]:.1f}"

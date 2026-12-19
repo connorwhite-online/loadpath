@@ -108,6 +108,15 @@ def test_inset_shrinks_a_box_and_refuses_a_collapse():
     assert not rep["ok"] and abs(B.volume(t) - 1200.0) < 1.0        # unchanged
 
 
+def test_fast_mode_and_budget():
+    a, b = box(0, 0, 0, 10, 10, 10), box(5, 5, 5, 10, 10, 10)
+    s, rep = B.fuse(a, b, fast=True)
+    assert rep["ok"] and abs(B.volume(s) - 1875) < 2
+    assert [t["strategy"] for t in rep["steps"][0]["attempts"]] == ["plain"]          # no probe, first strategy accepted
+    s, rep = B.fuse(a, [b, box(20, 20, 20, 5, 5, 5)], budget=0.0)                     # nothing may start
+    assert not rep["ok"] and "budget" in rep["failed"] and abs(B.volume(s) - 1000) < 1
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):

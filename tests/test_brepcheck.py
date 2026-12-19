@@ -80,6 +80,13 @@ def test_any_view_and_the_objects_own_front():
     assert counts["az30el20"][1] == 12
 
 
+def test_fast_check_agrees_on_a_box():
+    box = BRepPrimAPI_MakeBox(10, 20, 30).Shape()
+    a, b = C.check(box), C.check(box, fast=True)
+    assert b["fast"] and b["ok"] == a["ok"] and b["volume"] == pytest.approx(a["volume"], rel=1e-3)
+    assert not C.check(box.Reversed(), fast=True)["ok"]
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
