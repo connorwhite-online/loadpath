@@ -77,6 +77,7 @@ pulls a selected region of a NURBS skin and `regionpull.compare` measures what m
 `groove.groove` cuts a part line along a curve projected onto the skin;
 `depthskin.carve` builds a body mesh from depth pictures in chosen directions;
 `trim.trim` cuts a skin along a direction (no nearest-point snapping);
+`extrude.extrude` makes a drafted, rounded solid from a plan outline;
 `tube.dome` and `tube.fit_tube` close a lofted tube at a tip, `tube.roll_seam` places its seam.
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
