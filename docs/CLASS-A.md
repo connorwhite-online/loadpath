@@ -584,6 +584,33 @@ on scattered scans. On a cubic with 65,537 irregular probes, memory
 stayed at 13.08 MiB and median CPU rose from 49.6 to 51.0 ms over
 60 pairs (95% interval for savings −9.4% to +1.9%).
 
+### Repeating a fit across several panels
+
+The six windows above need 11 distinct probe bases because the doors
+share one axis. Keeping only eight axes caused 11 misses on each
+repeat pass. Cache up to two axes per panel layout, evicting the least
+recently used tables to keep their combined matrices within 16 MiB.
+All 12 lookups now hit on a repeat pass. Retained matrices and parameter
+bytes for the 45,735 probes rose from 5.96 to 8.29 MiB.
+
+Compare with `3d0e364c` in 40 alternating pairs on one logical CPU
+with one BLAS thread. Start with an empty probe cache, fit all six at
+each successive peak limit and then repeat the first limit. Keep the
+0.25 mm RMS budget. Time fitting through patch extraction and bootstrap
+adjacent pairs of opposite order together.
+
+| Six-window workload | Median CPU, ms | 95% interval for savings |
+|---|---:|---:|
+| First pass at 0.48 mm | 57.5 → 56.5 | −6.0% to 8.5% |
+| Full sweep at 0.48, 0.47 and 0.46 mm | 170.8 → 134.5 | 18.9% to 26.1% |
+| Repeat at 0.48 mm | 55.8 → 38.1 | 26.1% to 35.3% |
+
+All 18 fits matched the previous control nets and fit reports exactly.
+At 0.48 mm both the original and denser probe sets reproduced their
+respective STEP data, triangle bounds, independent ray errors and zebra
+pixels at all three light angles. All 24 internal joins retained A+
+at five sampling densities. The six windows remain separate.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

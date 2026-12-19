@@ -1229,6 +1229,35 @@ def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
     np.testing.assert_allclose(grid + other.grid(17, 13)[2], 2*X, atol=1e-10)
 
 
+def test_panel_probe_cache_reuses_each_axis_within_the_matrix_budget():
+    from collections import OrderedDict
+    from unittest.mock import patch
+
+    knots = tuple(S._flat_knots(6, 5, False))
+
+    def axis(*t):
+        return S._probe_basis(knots, np.array(t, float).tobytes())
+
+    # Two layouts can retain four half-size axes or two full ones.
+    budget = 4 * 6 * np.dtype(float).itemsize
+    with patch.object(S, "_PROBE_CACHE", OrderedDict()), patch.object(S, "_PANEL_LAYOUTS", 2), \
+            patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+        u, v = axis(0, 1), axis(.2, .3)
+        w, r = axis(.4, .5), axis(1, 0)
+        np.testing.assert_array_equal(r, u[::-1])
+        assert axis(0, 1) is u
+        # A fifth small axis evicts V, leaving the shared U in use.
+        t = axis(.6, .7)
+        assert len(S._PROBE_CACHE) == 4 and axis(0, 1) is u
+        assert axis(.2, .3) is not v
+        # A full table needs two slots' worth of space. Keep the two
+        # most recent half tables and recompute displaced rows exactly.
+        axis(0, .25, .5, 1)
+        assert len(S._PROBE_CACHE) == 3 and axis(0, 1) is u
+        assert axis(.6, .7) is not t
+        np.testing.assert_array_equal(axis(.4, .5), w)
+
+
 def test_panel_grid_scans_xyz_once_on_an_accepted_quadratic():
     from unittest.mock import patch
 

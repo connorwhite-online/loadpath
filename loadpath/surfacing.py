@@ -44,7 +44,9 @@ does:
   Blocked XYZ peak checks were compared with full scans on six Carrera
   networks and a quadratic with its largest error in the final block.
   Indexed probe bases were checked against dense rows on the same six
-  networks with extra grid probes and on shuffled repeated coordinates;
+  networks with extra grid probes and on shuffled repeated coordinates.
+  Reusing both probe axes across panels was checked against fresh fits
+  and reopened STEP networks on all six windows;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -88,7 +90,9 @@ OpenCascade bindings (`pip install "loadpath[step]"`).
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from functools import lru_cache
+from threading import Lock
 
 import numpy as np
 
@@ -1712,7 +1716,10 @@ def _quintic_blocks(mu, mv, ku, kv):
             for (U, Gu), (V, Gv) in product(axis(mu, ku), axis(mv, kv))]
 
 
-@lru_cache(maxsize=8)
+_PANEL_LAYOUTS = 8
+
+
+@lru_cache(maxsize=_PANEL_LAYOUTS)
 def _quintic_modes(mu, mv, lengths, ku, kv):
     """Reuse the eigensystem for different budgets on the same panel.
     Uniform sample counts and knots determine the sample metric. Include
@@ -1741,11 +1748,31 @@ def _check_peak(max_deviation):
         raise ValueError("max_deviation must be positive and finite")
 
 
-@lru_cache(maxsize=8)
+_PROBE_CACHE = OrderedDict()
+_PROBE_LOCK = Lock()
+
+
 def _probe_basis(knots, parameters):
-    """Reuse a probe layout across budget changes. No measured heights."""
+    """Reuse either axis independently of measured heights and the other axis."""
     from scipy.interpolate import BSpline
-    return BSpline(knots, np.eye(len(knots) - 6), 5)(np.frombuffer(parameters))
+
+    key = knots, parameters
+    with _PROBE_LOCK:
+        if key in _PROBE_CACHE:
+            _PROBE_CACHE.move_to_end(key)
+            return _PROBE_CACHE[key]
+
+    # Build outside the lock. Another fit may have populated this axis.
+    basis = BSpline(knots, np.eye(len(knots) - 6), 5)(np.frombuffer(parameters))
+    with _PROBE_LOCK:
+        basis = _PROBE_CACHE.setdefault(key, basis)
+        _PROBE_CACHE.move_to_end(key)
+        # Allow both axes of each panel while retaining the matrix budget
+        # of one full-sized table per layout. Keys use one float per row.
+        size = sum(b.nbytes for b in _PROBE_CACHE.values())
+        while len(_PROBE_CACHE) > 2 * _PANEL_LAYOUTS or size > _PANEL_LAYOUTS * _BASIS_CACHE_MAX_ENTRY:
+            size -= _PROBE_CACHE.popitem(last=False)[1].nbytes
+    return basis
 
 
 class _IndexedProbeBasis:
