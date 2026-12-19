@@ -107,7 +107,7 @@ def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0,
                  "removed": B.volume(body) - B.volume(cur)}
 
 
-def seam(faces, curve, width, depth, direction=(0, 0, -1), blend=None, max_poles=400, **kw):
+def seam(faces, curve, width, depth, direction=(0, 0, -1), blend=None, max_poles=700, **kw):
     """A groove as an inset seam in the skin itself, no boolean: the strip round
     `curve` (`width` wide in the view along `direction`) is pulled `depth` mm
     into the part with a smooth wall `blend` mm wide (default width / 2), by
