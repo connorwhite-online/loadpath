@@ -71,7 +71,16 @@ def _n_for(s, pitch):
     P = _points(s, 21)
     span = max(float(np.linalg.norm(np.diff(P, axis=0), axis=-1).sum(0).max()),
                float(np.linalg.norm(np.diff(P, axis=1), axis=-1).sum(1).max()))
-    return int(np.clip(np.ceil(span / pitch) + 1, GRID, 321))
+    return int(np.clip(np.ceil(span / pitch) + 1, GRID, 801))
+
+
+def _grow(m):
+    """The mask and its eight neighbours."""
+    g = m.copy()
+    g[1:] |= m[:-1]; g[:-1] |= m[1:]
+    h = g.copy()
+    h[:, 1:] |= g[:, :-1]; h[:, :-1] |= g[:, 1:]
+    return h
 
 
 def _uv(n=GRID):
@@ -141,7 +150,8 @@ class Region:
     @classmethod
     def from_outline(cls, faces, outline, direction, pitch=PITCH):
         """Skin inside the closed `outline` seen along `direction`, on the
-        side facing the viewer (cells with all four corners inside)."""
+        side facing the viewer (a cell with any corner inside; a closed skin is
+        read outward whichever way its parametrisation faces)."""
         d = _unit(direction)
         a = np.array([1.0, 0, 0]) if abs(d[0]) < 0.9 else np.array([0, 1.0, 0])
         u_ = _unit(np.cross(d, a))
@@ -152,7 +162,11 @@ class Region:
         for s in faces:
             n = _n_for(s, pitch)
             X, Nn = _points(s, n).reshape(-1, 3), _normals(s, n).reshape(-1, 3)
+            if s.uperiodic or s.vperiodic:
+                # a closed skin: outward is away from its centre, whichever way the parameters run
+                Nn = Nn * (1.0 if float(np.mean(np.einsum("ij,ij->i", Nn, X - X.mean(0)))) >= 0 else -1.0)
             m = (_inside(poly, np.c_[X @ u_, X @ v_]) & ((Nn @ d) < 0)).reshape(n, n)
+            m = _grow(m)      # a strip narrower than the sample pitch has no cell with all corners inside
             t = cls._grid_tris(n, m, off)
             if len(t):
                 T.append(t)
@@ -395,7 +409,7 @@ def _params(s, axis, n):
     return np.unique(np.concatenate([np.linspace(0.0, 1.0, n), sub]))
 
 
-def _refine(s):
+def _refine(s, axes=(0, 1)):
     """Halve every span. An open surface: exact knot insertion. A surface with a
     periodic direction (it wraps all the way round): the same uniform space with
     its spans halved (2n poles periodic, 2n - degree open), refit to `s` itself,
@@ -405,7 +419,7 @@ def _refine(s):
     if s.weights is not None or not s.uniform:
         raise NotImplementedError("only uniform non-rational surfaces with a periodic direction can be refined here")
     P = s.poles
-    for ax in (0, 1):
+    for ax in axes:
         per = s.uperiodic if ax == 0 else s.vperiodic
         deg = s.udeg if ax == 0 else s.vdeg
         n = P.shape[ax]
@@ -414,6 +428,18 @@ def _refine(s):
         T = np.linalg.lstsq(S.basis(n2, deg, per, g), S.basis(n, deg, per, g), rcond=None)[0]      # (n2, n)
         P = np.moveaxis(np.tensordot(T, P, axes=(1, ax)), 0, ax)
     return S.Surface(P, s.udeg, s.vdeg, s.uperiodic, s.vperiodic)
+
+
+def _coarse_axes(s):
+    """Axes to halve: those whose poles are further apart in mm (both when alike).
+    Only a surface with a periodic direction refines one axis at a time."""
+    if not (s.uperiodic or s.vperiodic):
+        return (0, 1)
+    P = _points(s, 21)
+    mm = [float(np.linalg.norm(np.diff(P, axis=a), axis=-1).sum(a).max()) / s.poles.shape[a] for a in (0, 1)]
+    if max(mm) < 1.5 * min(mm):
+        return (0, 1)
+    return (int(np.argmax(mm)),)
 
 
 def _refit(s, field, tol, max_poles):
@@ -455,7 +481,7 @@ def _refit(s, field, tol, max_poles):
         miss = float(np.linalg.norm(out(um, vm) - Xm - field(Xm), axis=-1).max())
         if miss <= tol or nu * nv * 4 > max_poles ** 2:
             return out, miss, rounds
-        s = _refine(s)
+        s = _refine(s, _coarse_axes(s))
     return out, miss, rounds
 
 

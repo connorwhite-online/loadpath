@@ -73,3 +73,17 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f()
             print("ok", k)
+
+
+def test_seam_on_a_closed_tube_skin_either_way_round():
+    """A strip narrower than the sample pitch selects cells on a periodic
+    skin whichever way its parameters face, and reaches its depth."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import test_tube as tt
+    from loadpath import tube as T
+    s = T.fit_tube(T.dome(tt.tapered(), rows=8))
+    curve = np.c_[np.linspace(30, 70, 9), np.zeros(9), np.full(9, 30.0)]
+    for sk in (s, type(s)(s.poles[:, ::-1], s.udeg, s.vdeg, s.uperiodic, s.vperiodic)):
+        new, rep = G.seam([sk], curve, 1.3, 1.0, (0, 0, -1))
+        assert rep["peak"] > 0.95, rep
+        assert rep["fitMiss"] < 0.2, rep
