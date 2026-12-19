@@ -479,6 +479,14 @@ skin = S.fit_surface(grid, poles=(10, 24), vperiodic=True, fair=1e-9)
 - `fair` multiplies a bending energy that grows with the grid: the bake-off
   used 1e-10 to 1e-9 for a 200 x 80 grid, and 1e-7 ruined a fit. Start at
   1e-9, raise it only while `surfacequality` shows the form still holds.
+- Sharp lines: `loadpath.sections` builds sections with corner radii whose
+  points correspond across stations (`section`, `place`) and `fit_skin`
+  fits one panel per span between creases (`creases_v=`), panels sharing
+  their crease lines to rounding. On a box-like body the crease panels
+  deviate 0.0 and 0.34 mm from the sections where one surface missed by
+  1.07 mm and rounded the edges.
+- `fair` is weighted by rows x columns inside `fit_surface`, so a bigger
+  grid already bends harder in total (see `sections` docstring).
 - Point 0 of every section must be the same feature (e.g. the top
   centreline). `S.resample(P, n, closed=True, start=i)` picks the start.
 
