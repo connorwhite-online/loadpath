@@ -68,7 +68,8 @@ does:
 
 `booleans` (fuse, cut, common) joins and trims the results on copies, checks
 the outcome and reports instead of raising; `softedge.soften` rounds chosen
-edges in a guarded worker process and reports the edges it skipped.
+edges in a guarded worker process and reports the edges it skipped; `brepcheck` has `check(shape)`, an exact
+`bbox`, and `feature_preview` (hidden-line silhouette and crease drawings).
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.
