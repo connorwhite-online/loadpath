@@ -269,6 +269,27 @@ def _params(s, axis, n):
     return np.unique(np.concatenate([np.linspace(0.0, 1.0, n), sub]))
 
 
+def _refine(s):
+    """Halve every span. An open surface: exact knot insertion. A surface with a
+    periodic direction (it wraps all the way round): the same uniform space with
+    its spans halved (2n poles periodic, 2n - degree open), refit to `s` itself,
+    exact to rounding because the coarse uniform space lies inside the fine one."""
+    if not (s.uperiodic or s.vperiodic):
+        return refine(s)
+    if s.weights is not None or not s.uniform:
+        raise NotImplementedError("only uniform non-rational surfaces with a periodic direction can be refined here")
+    P = s.poles
+    for ax in (0, 1):
+        per = s.uperiodic if ax == 0 else s.vperiodic
+        deg = s.udeg if ax == 0 else s.vdeg
+        n = P.shape[ax]
+        n2 = 2 * n if per else 2 * n - deg
+        g = np.linspace(0.0, 1.0, 4 * n2, endpoint=not per)
+        T = np.linalg.lstsq(S.basis(n2, deg, per, g), S.basis(n, deg, per, g), rcond=None)[0]      # (n2, n)
+        P = np.moveaxis(np.tensordot(T, P, axes=(1, ax)), 0, ax)
+    return S.Surface(P, s.udeg, s.vdeg, s.uperiodic, s.vperiodic)
+
+
 def _refit(s, field, tol, max_poles):
     """`s` with its poles moved so the surface follows `field` (a map of 3D
     points to displacement). Returns (surface, largest miss, refinements)."""
@@ -302,7 +323,7 @@ def _refit(s, field, tol, max_poles):
         miss = float(np.linalg.norm(out(um, vm) - Xm - field(Xm), axis=-1).max())
         if miss <= tol or nu * nv * 4 > max_poles ** 2:
             return out, miss, rounds
-        s = refine(s)
+        s = _refine(s)
     return out, miss, rounds
 
 
