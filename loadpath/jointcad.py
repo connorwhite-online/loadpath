@@ -45,10 +45,13 @@ def _bd():
 
 def _one(x):
     """build123d booleans return a ShapeList when the result has pieces:
-    one piece as itself, several as a compound."""
+    one piece as itself, several as a compound, none as None (0.13 returned
+    None for an empty result; 0.14 returns an empty ShapeList)."""
     bd = _bd()
     if isinstance(x, (list, tuple)) or type(x).__name__ == "ShapeList":
         xs = list(x)
+        if not xs:
+            return None
         return xs[0] if len(xs) == 1 else bd.Compound(xs)
     return x
 
