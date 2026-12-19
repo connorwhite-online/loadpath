@@ -586,3 +586,7 @@ body's length first. Check the result with `loadpath.regionpull.compare` or
 | `sew_solid: the shell has unpaired edges` | the faces do not close; `S.boundary_edges(shell)` lists the gaps |
 | a "valid" solid breaks the next boolean | it came from a ShapeFix on shared input; use `loadpath.booleans`, which works on copies and probes the result |
 | a fitted skin loses its creases | `fair` too high for the grid, or a crease inside one patch; fit each side of the crease as its own surface |
+
+### Fairing a SubD cage before Class A
+
+Ripples in a cage's control points become stripe wiggle in the STEP. `cagefair.fair(cage, max_move=0.1, grade=True)` smooths the control net (bi-Laplacian) with every control point held within `max_move` mm of where it was (so the limit surface moves no more), keeps creased edges and connectivity, and reports `maxMove` and where, `p99Move`, and class-A wiggle and G3 before and after. `fair_obj(src, dst, 0.1, sharp=pairs)` does it on an OBJ. A rippled rounded-cube cage: wiggle 7 to 3 (a clean cage grades 2), move 0.048 mm under a 0.1 cap. G3 kinks at extraordinary vertices are intrinsic to Catmull-Clark and do not fall (the class-A grade does not limit them, A+ does).
