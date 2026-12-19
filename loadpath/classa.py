@@ -110,6 +110,8 @@ Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
+Replaying only rows with a different reversal reference is checked
+against both full walks, including flat rests and the Carrera trials.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
@@ -311,6 +313,7 @@ class _BSplineFace:
         from scipy.interpolate import BSpline
         self._grid_rows = {} if cache_grid else None
         self._grid_bytes = 0
+        self._failed_comb_grid = None
         nu, nv = P.shape[:2]
         # Differentiate in a local frame. A world offset times roundoff in
         # the basis derivatives can dominate the comb on an almost flat seam.
@@ -1288,7 +1291,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
-        us, vs = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+        us = np.linspace(u0, u1, g)
+        vs = us if (u0, u1) == (v0, v1) else np.linspace(v0, v1, g)
         # Rectangular splines use the two axes directly. A trim mask or
         # a pointwise evaluator still needs the full set of UV pairs.
         if not panel.rectangle or not isinstance(e, _BSplineFace):
@@ -1310,7 +1314,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 local = _plane_grid(f, e, us, vs)
                 if local is not None:
                     us, vs, uv, inside = local
-        if inside.sum() < 3:
+        if not panel.rectangle and inside.sum() < 3:
             continue
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
@@ -1351,10 +1355,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
                 kn = _dot(Saa, n) / Ea
             h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
-            K = np.moveaxis(kn.reshape(g, g), ax, -1)
-            SP = np.moveaxis(sp.reshape(g, g), ax, -1)
-            points = ends[ax] if ends is not None else np.moveaxis(D[0, 0].reshape(g, g, 3), ax, 1)
-            tangents = np.moveaxis(Sa.reshape(g, g, 3), ax, 1)
+            # Only the two grid axes can trade places. Keep XYZ last.
+            K = kn.reshape(g, g).swapaxes(ax, 1)
+            SP = sp.reshape(g, g).swapaxes(ax, 1)
+            points = ends[ax] if ends is not None else D[0, 0].reshape(g, g, 3).swapaxes(ax, 1)
+            tangents = Sa.reshape(g, g, 3).swapaxes(ax, 1)
             closed = _closed(points, tangents, gap, bend)
             if size is None and closed.any():
                 size = part_size(shape)
@@ -1555,16 +1560,24 @@ def _open_turns(k, ds, eps):
 
 @njit(cache=True)
 def _count_open_rows(K, ds, active, eps, limit, bracket=False):
-    """Batch the usual turn walk. Only over-limit rows can need the rest rule."""
+    """Batch both walks. Only over-limit rows can need the rest rule."""
     peak = 0
     revisit = []
     for r in range(len(K)):
         if active[r]:
-            count = len(_turns(K[r], ds[r], eps, bracket))
-            if count > limit:
-                revisit.append(r)
+            turns, ambiguous = _turn_walk(K[r], ds[r], eps, False)
+            if len(turns) > limit:
+                revisit.append((r, False))
             else:
-                peak = max(peak, count)
+                peak = max(peak, len(turns))
+            # Both walks have exactly the same state until the first
+            # confirmation that would select a different reference.
+            if bracket and ambiguous:
+                other = _turns(K[r], ds[r], eps, True)
+                if len(other) > limit:
+                    revisit.append((r, True))
+                else:
+                    peak = max(peak, len(other))
     return peak, revisit
 
 
@@ -1579,15 +1592,11 @@ def _open_rows(K, seg, eps):
 def _open_comb_peak(K, seg, eps, *, bracket=False):
     """Maximum turn count on a finite, unmasked grid of open sections."""
     K, ds, active = _open_rows(K, seg, eps)
-    peak = 0
-    for alternate in ((False, True) if bracket else (False,)):
-        count, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN, alternate)
-        peak = max(peak, count)
-        # A flat rest can split a row into several acceptable stretches.
-        # Each walk must use its own extrema with the same rest rule.
-        for r in revisit:
-            turns = _turns(K[r], ds[r], eps, alternate)
-            peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
+    peak, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN, bracket)
+    # Equal counts can still put a rest in different places.
+    for r, alternate in revisit:
+        turns = _turns(K[r], ds[r], eps, alternate)
+        peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
     return peak
 
 
@@ -1831,7 +1840,14 @@ def _turns(k, ds, eps, bracket=False):
     walk the samples, and call a turn only once the curvature has moved
     back by an amount whose turning (change in k times the arclength it
     took) is at least eps. The index is the extreme sample turned from."""
+    return _turn_walk(k, ds, eps, bracket)[0]
+
+
+@njit(cache=True)
+def _turn_walk(k, ds, eps, bracket):
+    """Return the turn indices and whether a bracket could change the walk."""
     out = []
+    ambiguous = False
     direction = 0
     ref_k, ref_s, ref_i = k[0], 0.0, 0
     s = 0.0
@@ -1853,11 +1869,13 @@ def _turns(k, ds, eps, bracket=False):
             # curvature has already turned back. In a second fitting
             # pass, seed the next leg at the more extreme end of that
             # interval. The ordinary walk always starts at confirmation.
-            if bracket and (k[i-1] - k[i]) * direction > 0:
-                ref_k, ref_s, ref_i = k[i-1], previous_s, i-1
-            else:
-                ref_k, ref_s, ref_i = k[i], s, i
-    return out
+            if (k[i-1] - k[i]) * direction > 0:
+                ambiguous = True
+                if bracket:
+                    ref_k, ref_s, ref_i = k[i-1], previous_s, i-1
+                    continue
+            ref_k, ref_s, ref_i = k[i], s, i
+    return out, ambiguous
 
 
 def _turns_closed(k, ds, eps):

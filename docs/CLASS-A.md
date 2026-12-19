@@ -3188,6 +3188,52 @@ Time each workload separately over 20 alternating warm pairs on one
 logical CPU with one BLAS thread. Bootstrap adjacent pairs of opposite
 order together. Exclude source preparation, STEP, grading and rendering.
 
+### Rechecking curvature after a shorter step
+
+Compare the three-step `edgeEnergy` command above with `76683fd3`.
+After a failed trial, check the same grid density first on the next
+height net. Recompute all sampled curvature on the current face. A
+pass clears the hint and still requires all four grids. Only the
+finest grid checks both ends of a reversal, regardless of visit order.
+If the next trial fails at a different density, this can cost an extra
+grid evaluation.
+
+The two walks find the same extrema until a reversal would choose
+a different reference sample. Record that event in the ordinary walk
+and run the second walk only on those rows. Apply the flat-rest rule
+separately even when both walks count the same number of turns.
+
+All 130 decisions matched. The 70 trials that passed curvature
+screening still required 280 grid evaluations. The other 60 needed
+128 instead of 200. On the rear glass alone the total fell from
+179 to 109. Only 1,694 of 23,881 active rows on the finest grid
+needed a second walk.
+
+| Median warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Curvature checks | 337.7 ms | 264.5 ms | 11.2% to 25.1% |
+| Rear-glass fit | 375.3 ms | 334.1 ms | 2.5% to 17.8% |
+| Six complete fits | 2058.1 ms | 2139.3 ms | −8.9% to 2.3% |
+
+Time 20 alternating warm pairs per workload on one logical CPU
+with one BLAS thread. Bootstrap adjacent pairs of opposite order
+together. Replay the same 130 faces and pole nets for the curvature
+checks. Time the complete fits separately, excluding source
+preparation, STEP, final grading and rendering.
+
+The six fits took 3.9% longer at the median. In a separate 20-pair
+check, alternating revisions on each panel before moving to the next
+gave a 3.0% lower median total (95% interval for savings of −1.6%
+to 6.9%). Neither run established a change in total fit time.
+
+All 72 STEP data sections and both zebra sheets matched. On 221,184
+fresh midpoint rays through the same mesh, RMS stayed at 0.145520 mm
+with no errors over 0.5 mm. The triangle upper bound stayed at
+0.499919 mm at 0.00001 mm precision. Both graders gave A+ on the 29
+rear-glass grids above and nine grids per other window. An additional
+4,608 sections at off-grid offsets had at most two significant turns
+each. The six windows have no shared joins.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh

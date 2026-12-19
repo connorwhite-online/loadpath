@@ -3629,6 +3629,7 @@ def _focus_measures(s, *, bottom_edge=False):
 
 
 def test_bracketing_catches_a_crown_ripple_before_midpoint_subdivision():
+    from unittest.mock import patch
     from loadpath import classa, paneltrim, surfacing
 
     # A shallow two-cycle ripple across a 100 mm parabolic crown.
@@ -3643,6 +3644,34 @@ def test_bracketing_catches_a_crown_ripple_before_midpoint_subdivision():
     assert not paneltrim._regular_trim(face, nested_comb=True, bracket_turns=True)
     assert classa.face_metrics(face, 143)[0]["extrema"] == 1
     assert classa.face_metrics(face, 285)[0]["extrema"] == 3
+
+    # Repeat the rejected trial, then flatten it. Only the density is
+    # reused. Bracketing stays on the finest grid even when it runs first.
+    evaluator = classa._face_eval(face)
+    def screen(trial, expected):
+        with patch.object(classa, "_comb_metrics", wraps=classa._comb_metrics) as check:
+            ok = paneltrim._regular_trim(trial, nested_comb=True, evaluator=evaluator, bracket_turns=True)
+        assert [(c.args[1], c.kwargs["bracket_turns"]) for c in check.call_args_list] == [
+            (n, n == 143) for n in expected]
+        return ok
+
+    assert not screen(face, [12, 36, 72, 143])
+    assert not screen(face, [143])
+    poles[:, :, 2] = 0.
+    flat = surfacing.Surface(poles, 5, 5).face()
+    evaluator.origin[2] = 0.
+    evaluator.A[:, :, 2] = 0.
+    assert screen(flat, [143, 12, 36, 72])
+    assert screen(flat, [12, 36, 72, 143])
+
+
+def test_comb_screen_accepts_a_native_plane_evaluator():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pln
+    from loadpath import classa, paneltrim
+
+    plane = BRepBuilderAPI_MakeFace(gp_Pln(), 0., 5., 0., 4.).Face()
+    assert paneltrim._regular_trim(plane, evaluator=classa._face_eval(plane))
 
 
 def test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes():
@@ -4437,6 +4466,7 @@ if __name__ == "__main__":
               test_rim_quadrature_integrates_tilted_edges_and_preserves_area_rows,
               test_rim_refinement_selects_edges_and_keeps_interior_and_triangle_guards,
               test_bracketing_catches_a_crown_ripple_before_midpoint_subdivision,
+              test_comb_screen_accepts_a_native_plane_evaluator,
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,

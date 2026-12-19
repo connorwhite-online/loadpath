@@ -6,6 +6,8 @@ to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
 Fixed-cut fairing is checked on a cosine crown and the Carrera trims.
+Trying the last failed grid first is checked against fresh screens
+on changing height nets and the six Carrera windows.
 All distances are in source units.
 """
 import numpy as np
@@ -579,17 +581,24 @@ def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None, 
         # exactly twice as many points would shift the original lines.
         grids += (2 * (grids[-1] - 1) + 1,)
     panel = classa._CombFace(face, evaluator=evaluator)
-    for grid in grids:
+    # A shorter step often fails at the same density. Remember only
+    # which grid to try first. Every passing trial still needs all grids
+    # on the new face, with bracketing tied to density, not order.
+    first = getattr(evaluator, "_failed_comb_grid", None)
+    order = (first,) + tuple(g for g in grids if g != first) if first in grids else grids
+    for grid in order:
         # Use the tightest sampling interval for the extra reversal
         # check. Coarse brackets can span unrelated curvature features.
         metrics = classa._comb_metrics(face, grid, [panel], panel_loops=loops,
                                       bracket_turns=bracket_turns and grid == grids[-1])
-        if not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]:
+        if (not metrics or metrics[0]["wiggle"] or metrics[0]["singular"]
+                or (reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns)
+                or (grid >= 36 and not all(metrics[0]["combSections"].values()))):
+            if evaluator is not None:
+                evaluator._failed_comb_grid = grid
             return False
-        if reference_turns is not None and grid >= 72 and metrics[0]["extrema"] > reference_turns:
-            return False
-        if grid >= 36 and not all(metrics[0]["combSections"].values()):
-            return False
+    if evaluator is not None:
+        evaluator._failed_comb_grid = None
     return True
 
 

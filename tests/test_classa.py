@@ -956,6 +956,22 @@ def test_fit_brackets_late_turns_without_changing_the_grade_walk():
     assert C._open_comb_peak(k[None], ds, 1., bracket=True) == 1
 
 
+def test_bracket_replay_keeps_both_rest_decisions():
+    # Both walks see three turns, but only the second finds a flat
+    # rest between the teeth. It must not override the first failure.
+    k = np.array([-.75, 1.75, 1.75, .75, 1.5, 1.25, -1.])
+    ds = np.ones(len(k)-1)
+    plain, changed = C._turn_walk(k, ds, 1., False)
+    alternate = C._turns(k, ds, 1., True)
+    assert changed and plain == [1, 3, 5] and alternate == [1, 3, 4]
+    assert C._most_between_rests(k, ds, plain, 1.) == 3
+    assert C._most_between_rests(k, ds, alternate, 1.) == 1
+    assert C._open_comb_peak(k[None], np.ones((1, len(k))), 1., bracket=True) == 3
+    # A reversal on the descending leg never needs a different seed.
+    direct = np.array([0., 2., 0., 2., 0.])
+    assert C._turn_walk(direct, ds[:4], 1., False) == ([1, 2, 3], False)
+
+
 def test_trim_gaps_separate_turns_and_inflections():
     # Two ripples, a flat between teeth, and isolated hits too short to
     # grade. Markers keep their grid indices even after several gaps.
@@ -1334,6 +1350,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
          test_fit_brackets_late_turns_without_changing_the_grade_walk,
+         test_bracket_replay_keeps_both_rest_decisions,
          test_trim_gaps_separate_turns_and_inflections,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
