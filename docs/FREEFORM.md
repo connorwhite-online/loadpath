@@ -510,12 +510,13 @@ give one valid solid (192 faces, 200 x 80 x 60 mm) in one second.
 ### Guarded attachments
 
 ```python
-from loadpath import booleans as B, softedge as E, brepcheck as C
+from loadpath import booleans as B, softedge as E, brepcheck as C, recess
 
 body, rep = B.fuse(body, [flare_l, flare_r, bumper, lamp_l, lamp_r])
 print(rep["skipped"], rep.get("failed"))      # tools that did not attach, and why
 body, rep = B.cut(body, [grille_tool, window_tool])
 body, rep = E.soften(body, "all", 2.0)        # round the creases the booleans left
+body, rep = recess.pocket(body, lamp_outline, depth=3.0, direction=(-1, 0, 0), draft=5)  # recess, floor parallel to the skin
 print(C.check(body)["summary"])
 ```
 
