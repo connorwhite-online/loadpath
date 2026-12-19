@@ -49,6 +49,19 @@ def test_feature_preview_of_a_box():
     assert a.shape[1] == 1400 and (a < 128).sum() > 500       # lines were drawn
 
 
+def test_any_view_and_the_objects_own_front():
+    d, right, up = C._basis("az90")                              # camera round on +x: the world's "side"
+    assert d == pytest.approx(C._basis("side")[0], abs=1e-9)
+    d, _, _ = C._basis("front", frame=((1, 0, 0), (0, 0, 1)))    # an object facing +x: its front view looks along -x
+    assert d == pytest.approx((-1, 0, 0), abs=1e-9)
+    d, _, up = C._basis("az30el20")
+    assert d[2] < 0 and up @ d == pytest.approx(0, abs=1e-9)    # camera above, looking down
+    pytest.importorskip("PIL")
+    p = Path(tempfile.mkdtemp()) / "g.png"
+    counts = C.feature_preview(BRepPrimAPI_MakeBox(40, 20, 10).Shape(), p, ("front", "az30el20"), frame=((1, 0, 0), (0, 0, 1)))
+    assert counts["az30el20"][1] == 12
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
