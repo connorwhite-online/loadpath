@@ -56,6 +56,45 @@ def test_disagreeing_pictures_report():
     assert m is None and not rep["ok"]
 
 
+def test_skin_from_one_picture_trimmed_to_an_outline():
+    pytest.importorskip("OCP")
+    pytest.importorskip("scipy")
+    ball = trimesh.creation.icosphere(5, 30.0)
+    v = D.render(ball, (0, 0, -1), 0.4)
+    # a circle of radius 10 round the top, in the picture's own mm (x along columns, y along rows)
+    d, u, vv = v.axes()
+    c = np.array([(0.0 - np.asarray(v.origin) @ u), (0.0 - np.asarray(v.origin) @ vv)])
+    t = np.linspace(0, 2 * np.pi, 64, endpoint=False)
+    outline = c + 10.0 * np.c_[np.cos(t), np.sin(t)]
+    face, rep = D.skin_from_depth(v, outline)
+    assert rep["ok"], rep
+    cap = 2 * np.pi * 30.0 * (30.0 - np.sqrt(30.0**2 - 10.0**2))
+    assert rep["areaAfter"] == pytest.approx(cap, rel=0.02) and rep["fit"]["maxDeviation"] < 0.15
+
+
+def test_a_hole_in_the_picture_fails_instead_of_fitting_across_it():
+    ball = trimesh.creation.icosphere(4, 15.0)
+    v = D.render(ball, (0, 0, -1), 0.5)
+    v.depth[20:30, 20:30] = np.nan
+    face, rep = D.skin_from_depth(v, np.array([[8, 8], [24, 8], [24, 24], [8, 24]]) * 1.0)
+    assert face is None and "no depth" in rep["failed"]
+
+
+def test_16_bit_depth_file_roundtrip():
+    import tempfile
+    tmp_path = Path(tempfile.mkdtemp())
+    PIL = pytest.importorskip("PIL")
+    from PIL import Image
+    ball = trimesh.creation.icosphere(3, 15.0)
+    v = D.render(ball, (0, 0, -1), 0.5)
+    raw = np.where(np.isnan(v.depth), 0, np.round(v.depth / 0.01) + 1).astype(np.uint16)       # 0.01 mm per unit, 0 = none
+    Image.fromarray(raw).save(tmp_path / "d.png")
+    w = D.load_depth(tmp_path / "d.png", v.direction, pixel=0.5, scale=0.01, offset=-0.01, origin=v.origin)
+    assert np.nanmax(np.abs(w.depth - v.depth)) < 0.011 and np.array_equal(np.isnan(w.depth), np.isnan(v.depth))
+    with pytest.raises(ValueError):
+        D.load_depth(tmp_path / "d.png", v.direction, pixel=0.5)                                # no scale: refused
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
