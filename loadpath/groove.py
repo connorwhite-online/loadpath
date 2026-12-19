@@ -1,0 +1,107 @@
+"""
+A groove or part line cut into the skin along a curve: `project_curve`, `groove`.
+
+The curve (an open 3D polyline, e.g. a split line sketched in the front view)
+is projected onto the skin along `direction`, widened to a strip `width` mm
+across, and cut `depth` mm deep with the floor parallel to the skin, through
+`recess.pocket`. An optional `lip=(extra_width, depth)` first cuts a wider,
+shallower step round the groove (the seat of a part line).
+
+    body, rep = groove(body, curve, width=1.2, depth=1.5, direction=(0, -1, 0),
+                       lip=(2.0, 0.4))
+
+`project_curve` is the reusable half: it casts rays along `direction` onto the
+skin and returns the hit points and normals; places where the ray finds no
+skin are reported, never snapped to the nearest point (which jumps on steep
+walls).
+
+Assumptions: the strip is built in the view plane (flat ends, mitred
+corners) and must not fold on itself (a curve tighter than width/2 is
+reported); depth is along `direction` as in `recess.pocket`. Checked on a
+sphere: removed volume = strip area x depth to 1 % (tests/test_groove.py).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import booleans as B
+from . import recess as R
+
+
+def project_curve(body, curve, direction=(0, 0, -1)):
+    """Cast `curve`'s points along `direction` onto `body`'s skin. Returns
+    (points, normals, report): the first hit from the side the curve is on,
+    and misses (indices with no skin on that ray) in report["missed"]."""
+    from . import surfacing as S
+    d = R._unit(direction)
+    m = S.mesh(B._shape(body))
+    C = np.asarray(curve, float)
+    reach = float(np.ptp(m.vertices, axis=0).max()) * 2
+    origins = C - d * reach
+    loc, ray, tri = m.ray.intersects_location(origins, np.tile(d, (len(C), 1)), multiple_hits=False)
+    pts = np.full(C.shape, np.nan)
+    nrm = np.full(C.shape, np.nan)
+    pts[ray] = loc
+    nrm[ray] = m.face_normals[tri]
+    missed = [int(i) for i in np.where(np.isnan(pts[:, 0]))[0]]
+    return pts, nrm, {"ok": not missed, "missed": missed}
+
+
+def _densify(P, step):
+    out = [P[0]]
+    for a, b in zip(P[:-1], P[1:]):
+        n = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
+        out += [a + (b - a) * k / n for k in range(1, n + 1)]
+    return np.array(out)
+
+
+def strip(points, width, direction):
+    """Closed outline of the strip `width` wide round the polyline `points`,
+    measured in the view plane perpendicular to `direction` (flat ends)."""
+    d = R._unit(direction)
+    u, v = R._frame(d)
+    P = np.asarray(points, float)
+    xy = np.c_[P @ u, P @ v]
+    t = np.gradient(xy, axis=0)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    n = np.c_[-t[:, 1], t[:, 0]] * (width / 2)
+    left, right = xy + n, xy - n
+    ring2 = np.vstack([left, right[::-1]])
+    h = P @ d
+    hh = np.r_[h, h[::-1]]
+    return ring2[:, 0:1] * u + ring2[:, 1:2] * v + hh[:, None] * d, xy
+
+
+def _folds(xy, width):
+    """True when the strip folds on itself: the curve's radius of curvature falls under half the width."""
+    a, b, c = xy[:-2], xy[1:-1], xy[2:]
+    ab, bc, ca = (np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1), np.linalg.norm(a - c, axis=1))
+    area2 = np.abs((b - a)[:, 0] * (c - a)[:, 1] - (b - a)[:, 1] * (c - a)[:, 0])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = ab * bc * ca / (2 * area2)
+    return bool(np.any(r < width / 2))
+
+
+def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0, step=None):
+    """Cut a groove `width` x `depth` along `curve` (see module docstring).
+    Returns (shape, report); the body is unchanged if a step fails."""
+    body = B._shape(body)
+    C = np.asarray(curve, float)
+    step = step or max(width / 2, B.size(body) / 400)
+    pts, nrm, pr = project_curve(body, _densify(C, step), direction)
+    if not pr["ok"]:
+        return body, {"ok": False, "failed": f"{len(pr['missed'])} of {len(pts)} curve points have no skin along direction", "projection": pr}
+    steps = []
+    cuts = ([(width + 2 * lip[0], lip[1])] if lip else []) + [(width, depth)]
+    cur = body
+    for w, dep in cuts:
+        outline, xy = strip(pts, w, direction)
+        if _folds(xy, w):
+            return body, {"ok": False, "failed": f"the curve bends tighter than half the {w} mm width", "projection": pr}
+        cur2, rep = R.pocket(cur, outline, depth=dep, direction=direction, draft=draft)
+        steps.append(rep)
+        if not rep["ok"]:
+            return body, {"ok": False, "failed": rep.get("failed"), "steps": steps, "projection": pr}
+        cur = cur2
+    return cur, {"ok": True, "operation": "groove", "steps": steps, "projection": pr,
+                 "removed": B.volume(body) - B.volume(cur)}
