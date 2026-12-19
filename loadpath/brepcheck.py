@@ -76,12 +76,17 @@ def check(shape):
     lo, hi = bbox(s)
     v = vol(s)
     problems = []
+    out_free = None
     if not valid:
         problems.append("OpenCascade says the shape is invalid")
     if not sol:
         problems.append("no solids (a shell or faces only)")
     if free:
-        problems.append(f"{free} free edges (open shell)")
+        from .surfacing import free_edge_report
+        fr = free_edge_report(s, limit=10)
+        out_free = fr
+        at = fr["edges"][0]["at"] if fr["edges"] else None
+        problems.append(f"{free} free edges (open shell), worst gap {fr['worstGap']} mm, longest at {at}")
     if inside_out:
         problems.append(f"{inside_out} inside-out solids")
     if len(sol) > 1:
@@ -89,7 +94,7 @@ def check(shape):
     out = {"ok": not problems, "valid": valid, "solids": len(sol), "shells": _count(s, TopAbs_SHELL),
            "faces": _count(s, TopAbs_FACE), "edges": _count(s, TopAbs_EDGE), "free_edges": free,
            "inside_out": inside_out, "volume": v, "bbox": [lo.tolist(), hi.tolist()],
-           "size": (hi - lo).tolist(), "diagonal": float(np.linalg.norm(hi - lo)), "problems": problems}
+           "size": (hi - lo).tolist(), "diagonal": float(np.linalg.norm(hi - lo)), "problems": problems, "free_edge_report": out_free}
     out["summary"] = ("OK" if out["ok"] else "PROBLEMS: " + "; ".join(problems)) + \
         f" | {out['solids']} solid(s), {out['faces']} faces, volume {v:.4g} mm3, " \
         f"size {out['size'][0]:.1f} x {out['size'][1]:.1f} x {out['size'][2]:.1f}"
