@@ -6,6 +6,8 @@ The fused arc checks are compared with the original bounds and winning
 lights on real fit trials and on those faces at two edge densities.
 Deferred subdivisions and separate hull allocations are checked against
 the same searches, including ties and unresolved denominator controls.
+Shared weights for direction and spacing are checked against independent
+control reductions and both losses on the reopened Carrera faces.
 """
 from math import comb
 
@@ -47,30 +49,32 @@ def _envelope(net):
     low = np.zeros(2)
     high = np.zeros(2)
     ends = np.zeros((2, 2))
-    top = np.zeros((len(net), 2))
+    top = np.empty((len(net), 2))
     for i in range(len(net)):
-        for k in range(2):
-            lower, upper = np.inf, 0.
-            for j in range(13):
-                w = net[i, j, 2]
-                # The last column squares the subdivided absolute
-                # denominator controls. A positive weight can result from
-                # severe cancellation in the common frame near unit slope.
-                if w <= np.sqrt(np.finfo(np.float64).eps)*net[i, j, 3]:
-                    if j == 0 or j == 12:
-                        raise ValueError("unresolved common-frame stripe denominator")
-                    lower, upper = 0., np.inf
-                    continue
-                value = net[i, j, k]/w
-                if not np.isfinite(value):
-                    raise ValueError("nonfinite stripe control ratio")
-                lower = min(lower, value)
-                upper = max(upper, value)
+        lo_d = lo_s = np.inf
+        hi_d = hi_s = 0.
+        for j in range(13):
+            w = net[i, j, 2]
+            # Both rates have the same weight. The last column squares
+            # the subdivided absolute denominator controls to detect
+            # severe cancellation in the common frame near unit slope.
+            if w <= np.sqrt(np.finfo(np.float64).eps)*net[i, j, 3]:
                 if j == 0 or j == 12:
-                    ends[j//12, k] = max(ends[j//12, k], value)
-            top[i, k] = upper
-            low[k] = max(low[k], lower)
-            high[k] = max(high[k], upper)
+                    raise ValueError("unresolved common-frame stripe denominator")
+                lo_d = lo_s = 0.
+                hi_d = hi_s = np.inf
+                continue
+            direction, spacing = net[i, j, 0]/w, net[i, j, 1]/w
+            if not np.isfinite(direction) or not np.isfinite(spacing):
+                raise ValueError("nonfinite stripe control ratio")
+            lo_d, hi_d = min(lo_d, direction), max(hi_d, direction)
+            lo_s, hi_s = min(lo_s, spacing), max(hi_s, spacing)
+            if j == 0 or j == 12:
+                ends[j//12, 0] = max(ends[j//12, 0], direction)
+                ends[j//12, 1] = max(ends[j//12, 1], spacing)
+        top[i, 0], top[i, 1] = hi_d, hi_s
+        low[0], low[1] = max(low[0], lo_d), max(low[1], lo_s)
+        high[0], high[1] = max(high[0], hi_d), max(high[1], hi_s)
     # The best whole-arc lower bound beats every discarded site at
     # every light. Keep ties and sites with unresolved interior weights.
     keep = np.flatnonzero((top[:, 0] >= low[0]) | (top[:, 1] >= low[1]))
@@ -82,26 +86,30 @@ def _residual_bound(net, keep, line, lower):
     """Bound max_site(P/W - L) for an affine trend L in squared rate."""
     result = np.full(2, -np.inf)
     for i in keep:
-        for k in range(2):
-            limit = np.inf if lower else -np.inf
-            # Degree-13 Bernstein controls of (P - L W)/W. The common
-            # factor of 1/13 in numerator and denominator cancels.
-            for j in range(14):
-                n, d = 0., 0.
-                if j:
-                    w = net[i, j-1, 2]
-                    n += j*(net[i, j-1, k] - line[1, k]*w)
-                    d += j*w
-                if j < 13:
-                    w = net[i, j, 2]
-                    n += (13-j)*(net[i, j, k] - line[0, k]*w)
-                    d += (13-j)*w
-                if not np.isfinite(n) or not np.isfinite(d):
-                    # Only a resolved pair of hulls uses the residuals.
-                    return None
-                value = n/d
-                limit = min(limit, value) if lower else max(limit, value)
-            result[k] = max(result[k], limit)
+        direction = spacing = np.inf if lower else -np.inf
+        # Degree-13 Bernstein controls of (P - L W)/W. Elevate the
+        # common denominator once. The factor of 1/13 cancels.
+        for j in range(14):
+            x = y = d = 0.
+            if j:
+                w = net[i, j-1, 2]
+                x += j*(net[i, j-1, 0] - line[1, 0]*w)
+                y += j*(net[i, j-1, 1] - line[1, 1]*w)
+                d += j*w
+            if j < 13:
+                w = net[i, j, 2]
+                x += (13-j)*(net[i, j, 0] - line[0, 0]*w)
+                y += (13-j)*(net[i, j, 1] - line[0, 1]*w)
+                d += (13-j)*w
+            if not (np.isfinite(x) and np.isfinite(y) and np.isfinite(d)):
+                # Only a resolved pair of hulls uses the residuals.
+                return None
+            if lower:
+                direction, spacing = min(direction, x/d), min(spacing, y/d)
+            else:
+                direction, spacing = max(direction, x/d), max(spacing, y/d)
+        result[0] = max(result[0], direction)
+        result[1] = max(result[1], spacing)
     return result
 
 
@@ -219,26 +227,35 @@ def zebra_change(reference, candidate, size, atol):
     """
     if not np.isfinite(atol) or atol <= 0:
         raise ValueError("expected positive finite peak change tolerance")
-    jets = []
-    nets = []
-    for values in (reference, candidate):
+
+    def probes(values):
         values = np.asarray(values)
         if not values.size or not np.isrealobj(values):
             raise ValueError("expected nonempty real stripe probes")
         highlightfit._check_field(values, size, np.zeros(1))
-        jets.append(values.astype(float, copy=False))
-        net = highlightfit._zebra_controls(jets[-1], size, common_frame=True)
+        return values.astype(float, copy=False)
+
+    def controls(values):
+        net = highlightfit._zebra_controls(values, size, common_frame=True)
         if not np.isfinite(net).all():
             raise ValueError("nonfinite stripe controls")
-        nets.append(net)
-    if np.array_equal(*jets):
+        return net
+
+    reference = probes(reference)
+    before = controls(reference)
+    candidate = probes(candidate)
+    # A rejected fit can leave the same field on both sides. Still
+    # validate its controls and locate the first winner for each rate.
+    same = np.array_equal(reference, candidate)
+    if same:
         best = upper = angles = np.zeros(2)
     else:
-        best, upper, angles = _changes(*nets, atol)
+        best, upper, angles = _changes(before, controls(candidate), atol)
 
     # Recheck every site in the original mirror law, including ties and
     # sites discarded on earlier arcs. Reserve half the tolerance for this.
-    (a, ia), (b, ib) = [highlightfit._light_maxima(x, size, angles) for x in jets]
+    a, ia = highlightfit._light_maxima(reference, size, angles)
+    b, ib = (a, ia) if same else highlightfit._light_maxima(candidate, size, angles)
     result = {}
     for k, key in enumerate(("direction", "logSpacing")):
         old, new = float(np.sqrt(a[k, k])), float(np.sqrt(b[k, k]))

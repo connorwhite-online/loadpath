@@ -811,6 +811,28 @@ def test_zebra_change_matches_tilted_fields_and_checks_singularities():
         zebra_change(jets, jets*.5, 1000., 1e-9)
 
 
+def test_zebra_change_checks_equal_fields_once_and_keeps_the_winners():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, zebradelta as zd
+
+    jets = np.random.default_rng(911).normal(size=(10, 9))*.04
+    jets[5:] = jets[:5]
+    field = np.linalg.norm(hf.zebra_field(jets, 45., [0.])[:, 0], axis=-1)
+    with patch.object(hf, "_zebra_controls", wraps=hf._zebra_controls) as controls, \
+            patch.object(hf, "_light_maxima", wraps=hf._light_maxima) as scan:
+        changes = zd.zebra_change(jets, np.asfortranarray(jets), 45., 1e-9)
+    assert controls.call_count == scan.call_count == 1
+    for k, name in enumerate(("direction", "logSpacing")):
+        r = changes[name]
+        assert r["referenceIndex"] == r["candidateIndex"] == field[:, k].argmax()
+        assert r["reference"] == r["candidate"] == field[:, k].max()
+        assert r["lower"] == r["upper"] == r["angle"] == 0.
+    # Identical probes must still resolve the phase at every angle.
+    jets[-1, :2] = [1., 0.]
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        zd.zebra_change(jets, jets, 45., 1e-9)
+
+
 def test_zebra_change_keeps_the_first_site_and_winning_light():
     from loadpath import classa
     from loadpath.zebradelta import zebra_change
@@ -863,6 +885,40 @@ def test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order():
         assert expected["logSpacing"]["candidateIndex"] == 1
         with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 2*net[0].nbytes):
             assert zd.zebra_change(base, trial, 1., 1e-9) == expected
+
+
+def test_zebra_change_shared_weights_match_separate_control_bounds():
+    from loadpath import zebradelta as zd
+
+    # The first and last probes each win a different rate. The middle
+    # probe cannot win either, even where its own controls peak.
+    net = np.random.default_rng(911).uniform(.5, 1., (3, 13, 4))
+    net[0, :, 0] += 2.
+    net[2, :, 1] += 3.
+    low, high, ends, keep = zd._envelope(net)
+    np.testing.assert_array_equal(keep, [0, 2])
+
+    def elevate(left, right):
+        return (np.pad(left*np.arange(13, 0, -1), ((0, 0), (0, 1))) +
+                np.pad(right*np.arange(1, 14), ((0, 0), (1, 0))))
+
+    w = net[keep, :, 2]
+    for k in range(2):
+        values = net[:, :, k]/net[:, :, 2]
+        assert low[k] == np.sqrt(values.min(1).max())
+        assert high[k] == np.sqrt(values.max())
+        np.testing.assert_array_equal(ends[:, k], values[:, [0, -1]].max(0))
+
+        # Elevate each rate separately by padding the two shifted terms.
+        p = net[keep, :, k]
+        ratio = elevate(p - ends[0, k]*w, p - ends[1, k]*w)/elevate(w, w)
+        assert zd._residual_bound(net, keep, ends, True)[k] == ratio.min(1).max()
+        assert zd._residual_bound(net, keep, ends, False)[k] == ratio.max()
+
+    # A late overflow in the second rate must invalidate the whole bound.
+    net[-1, -1, 1] = np.finfo(float).max
+    with np.errstate(over="ignore"):
+        assert zd._residual_bound(net, keep, ends, True) is None
 
 
 def test_zebra_change_checks_residuals_only_on_resolved_arcs():
@@ -4392,8 +4448,10 @@ if __name__ == "__main__":
               test_zebra_peak_report_locates_the_step_probe,
               test_zebra_change_finds_switches_missed_by_540_lights,
               test_zebra_change_matches_tilted_fields_and_checks_singularities,
+              test_zebra_change_checks_equal_fields_once_and_keeps_the_winners,
               test_zebra_change_keeps_the_first_site_and_winning_light,
               test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order,
+              test_zebra_change_shared_weights_match_separate_control_bounds,
               test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,
               test_interior_peak_changes_replay_both_step_sites_at_one_light,
