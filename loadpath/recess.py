@@ -23,6 +23,9 @@ of the slope angle; the walls' draft is measured from `direction`. The
 walls start at the outline's outermost point, so a tilted outline gets
 its draft from that edge.
 
+`pocket_many` cuts many outlines at one depth through one shared skin layer;
+`groove` is `groove.groove`.
+
 `depth=None` cuts along `direction` through everything the outline's prism
 crosses: right for a hollow body or shell, but on a solid body it bores right
 through (CarBody: 405,000 mm3 gone), so use a depth there.
@@ -120,16 +123,47 @@ def _translate(shape, vec):
     return BRepBuilderAPI_Transform(B._shape(shape), t, True).Shape()
 
 
-def pocket(body, outline, depth=None, direction=(0, 0, -1), draft=0.0):
+def _prepare(body, outline, d, project):
+    """The outline wound counter-clockwise in the view (the tool's faces then
+    point outward whatever way it was drawn), and, with `project`, with its
+    heights taken from the skin along `d` instead of trusted."""
+    P = np.asarray(outline, float)
+    if project:
+        from .groove import project_curve
+        hit, _, rep = project_curve(body, P, d)
+        if not rep["ok"]:
+            return None, f"{len(rep['missed'])} outline points have no skin along direction"
+        P = hit
+    u, v = _frame(d)
+    x, y = P @ u, P @ v
+    if 0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y) < 0:
+        P = P[::-1]
+    return P, None
+
+
+def pocket(body, outline, depth=None, direction=(0, 0, -1), draft=0.0, project=False, clearance=None):
     """Recess (or, with depth None, an opening through) `body` inside the
     closed 3D `outline`. Returns (shape, report); the shape is `body`
-    unchanged if a step fails (see report["failed"])."""
+    unchanged if a step fails (see report["failed"]).
+
+    `project=True` takes the outline's heights from the body's skin along
+    `direction` (the x, y it was given is all that is trusted). The outline
+    is rewound to counter-clockwise in the view, so either drawing direction
+    works. `clearance` (mm the tool starts above its outermost point,
+    default half the body's size) must be positive: with 0 the tool's face
+    lies on the skin and the boolean is ambiguous, so it is refused."""
     body = B._shape(body)
     d = _unit(direction)
-    P = np.asarray(outline, float)
+    if clearance is not None and clearance <= 0:
+        return body, {"ok": False, "failed": "clearance must be positive (a tool face lying on the skin makes the cut ambiguous)", "steps": []}
+    if depth is not None and depth <= 0:
+        return body, {"ok": False, "failed": "depth must be positive", "steps": []}
+    P, why = _prepare(body, outline, d, project)
+    if P is None:
+        return body, {"ok": False, "failed": why, "steps": []}
     size = B.size(body)
     reach = size                                           # long enough to leave the body both ways
-    clearance = 0.5 * size
+    clearance = 0.5 * size if clearance is None else float(clearance)
     try:
         if depth is None:
             tool = _tool(P, d, reach, draft, clearance)
@@ -151,3 +185,47 @@ def pocket(body, outline, depth=None, direction=(0, 0, -1), draft=0.0):
                      "removed": B.volume(body) - B.volume(res) if r3["ok"] else 0.0}
     except Exception as e:                                 # OpenCascade raised on a bad outline
         return body, {"ok": False, "failed": f"{type(e).__name__}: {e}", "steps": []}
+
+
+def pocket_many(body, outlines, depth, direction=(0, 0, -1), draft=0.0, project=False):
+    """Many recesses of one depth in one pass: the skin layer is built once
+    and every outline's tool is intersected with it, then all are cut
+    together. Returns (shape, report); report["each"] says which outlines
+    cut something (an outline that misses is listed and skipped, not fatal)."""
+    body = B._shape(body)
+    d = _unit(direction)
+    if depth is None or depth <= 0:
+        return body, {"ok": False, "failed": "pocket_many needs a positive depth", "each": []}
+    size = B.size(body)
+    try:
+        layer, r1 = B.cut(body, _translate(body, d * float(depth)), expect_solids=None)
+        if not r1["ok"]:
+            return body, {"ok": False, "failed": "skin layer: " + r1["failed"], "each": []}
+        pockets, each = [], []
+        for k, o in enumerate(outlines):
+            P, why = _prepare(body, o, d, project)
+            if P is None:
+                each.append({"index": k, "ok": False, "failed": why})
+                continue
+            span = float(np.ptp(P @ d)) + float(depth) + 1e-3 * size
+            piece, r = B.common(layer, _tool(P, d, span, draft, 0.5 * size), expect_solids=None)
+            if r["ok"] and B.volume(piece) > 1e-6 * B.volume(body):
+                pockets.append(piece)
+                each.append({"index": k, "ok": True, "volume": B.volume(piece)})
+            else:
+                each.append({"index": k, "ok": False, "failed": r.get("failed") or "the outline cuts no material"})
+        if not pockets:
+            return body, {"ok": False, "failed": "no outline cut anything", "each": each}
+        res, r3 = B.cut(body, pockets)
+        return res, {"ok": r3["ok"], "operation": "recesses", "each": each, "failed": r3.get("failed"),
+                     "removed": B.volume(body) - B.volume(res) if r3["ok"] else 0.0}
+    except Exception as e:
+        return body, {"ok": False, "failed": f"{type(e).__name__}: {e}", "each": []}
+
+
+def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0):
+    """`groove.groove` under the name the bake-off expects: a groove `width` x
+    `depth` along `curve` projected onto the skin; the strip is built and
+    wound the right way for you."""
+    from . import groove as G
+    return G.groove(body, curve, width, depth, direction, lip=lip, draft=draft)

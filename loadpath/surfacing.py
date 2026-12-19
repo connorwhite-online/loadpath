@@ -3150,8 +3150,36 @@ def boundary_edges(shape):
         e = TopoDS.Edge(m.FindKey(i))
         if BRep_Tool.IsClosed_s(e, TopoDS.Face(faces[0])):     # a periodic face's seam
             continue
+        if BRep_Tool.Degenerated_s(e):                         # a pole (a tube's tip, a sphere's end): one point, not a gap
+            continue
         out.append(e)
     return out
+
+
+def free_edge_report(shape, limit=20):
+    """Where the free edges are: [{"at": midpoint, "length": mm, "gap": distance
+    to the nearest other free edge}], longest first, and the worst gap (the
+    largest nearest-neighbour distance: roughly how far apart the faces that
+    should meet are)."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    es = boundary_edges(shape)
+    info = []
+    for e in es:
+        c = BRepAdaptor_Curve(e)
+        a, b = c.FirstParameter(), c.LastParameter()
+        mid = c.Value(0.5 * (a + b))
+        n = 8
+        pts = np.array([[q.X(), q.Y(), q.Z()] for q in (c.Value(a + (b - a) * k / n) for k in range(n + 1))])
+        info.append((np.array([mid.X(), mid.Y(), mid.Z()]), float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum())))
+    mids = np.array([i[0] for i in info]).reshape(-1, 3)
+    out = []
+    for k, (m, L) in enumerate(info):
+        d = np.linalg.norm(mids - m, axis=1)
+        d[k] = np.inf
+        out.append({"at": [round(float(x), 3) for x in m], "length": round(L, 3), "gap": round(float(d.min()), 4) if len(d) > 1 else None})
+    out.sort(key=lambda r: -r["length"])
+    gaps = [r["gap"] for r in out if r["gap"] is not None]
+    return {"count": len(out), "edges": out[:limit], "worstGap": max(gaps) if gaps else None}
 
 
 def sew_solid(faces, tol=1e-3):
@@ -3176,7 +3204,11 @@ def sew_solid(faces, tol=1e-3):
         # Taking just the first shell of a compound would discard other faces.
         raise RuntimeError("sew_solid: the faces did not sew into one shell")
     if not BRep_Tool.IsClosed_s(shell):
-        raise RuntimeError("sew_solid: the shell has unpaired edges")
+        fr = free_edge_report(shell, limit=3)
+        first = fr["edges"][0] if fr["edges"] else {}
+        raise RuntimeError(f"sew_solid: the shell has unpaired edges: {fr['count']} free, worst gap {fr['worstGap']} mm "
+                           f"(tolerance {tol}), longest at {first.get('at')} length {first.get('length')} mm; "
+                           f"S.free_edge_report(shell) lists them")
     shell.Closed(True)
     solid = BRepBuilderAPI_MakeSolid(shell).Solid()
     fx = ShapeFix_Solid(solid)

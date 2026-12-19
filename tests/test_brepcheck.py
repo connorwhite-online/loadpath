@@ -31,6 +31,24 @@ def test_check_flags_inside_out_and_open():
     f = TopExp_Explorer(box, TopAbs_FACE).Current()          # one face alone is an open shell
     r = C.check(f)
     assert not r["ok"] and r["free_edges"] == 4 and r["solids"] == 0
+    fr = r["free_edge_report"]                                # where they are
+    assert fr["count"] == 4 and len(fr["edges"]) == 4 and all(len(e["at"]) == 3 for e in fr["edges"])
+    assert "worst gap" in r["summary"]
+
+
+def test_a_sphere_pole_is_not_a_free_edge_and_sew_solid_says_where():
+    r = C.check(BRepPrimAPI_MakeSphere(10.0).Shape())
+    assert r["free_edges"] == 0                               # its poles are degenerate edges, not gaps
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from loadpath import surfacing as S
+    box = BRepPrimAPI_MakeBox(10, 10, 10).Shape()
+    faces, ex = [], TopExp_Explorer(box, TopAbs_FACE)
+    while ex.More():
+        faces.append(ex.Current())
+        ex.Next()
+    with pytest.raises(RuntimeError, match="worst gap"):
+        S.sew_solid(faces[:5])                               # a box missing one face
 
 
 def test_bbox_is_exact_on_a_curved_solid():

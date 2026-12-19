@@ -52,6 +52,35 @@ def test_bad_outline_reports_instead_of_raising():
     assert not rep["ok"] and res is not None
 
 
+def test_winding_does_not_matter_and_project_replaces_heights():
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    out = ring(15.0)
+    _, a = R.pocket(ball, out, depth=3.0)
+    _, b = R.pocket(ball, out[::-1], depth=3.0)
+    flat = out.copy()
+    flat[:, 2] = 70.0                                   # wrong heights, above the skin
+    _, c = R.pocket(ball, flat, depth=3.0, project=True)
+    assert a["ok"] and b["ok"] and c["ok"]
+    assert b["removed"] == pytest.approx(a["removed"], rel=0.01) and c["removed"] == pytest.approx(a["removed"], rel=0.02)
+
+
+def test_zero_clearance_and_depth_are_refused():
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    _, r = R.pocket(ball, ring(15.0), depth=3.0, clearance=0)
+    assert not r["ok"] and "clearance" in r["failed"]
+    _, r = R.pocket(ball, ring(15.0), depth=-1)
+    assert not r["ok"]
+
+
+def test_many_outlines_share_one_layer():
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    outs = [ring(8.0, cx=-20.0), ring(8.0, cx=20.0), ring(8.0) + np.array([500.0, 0, 0])]     # the last is off the ball
+    res, rep = R.pocket_many(ball, outs, depth=2.0)
+    assert rep["ok"] and [e["ok"] for e in rep["each"]] == [True, True, False]
+    one = [R.pocket(ball, o, depth=2.0)[1]["removed"] for o in outs[:2]]
+    assert rep["removed"] == pytest.approx(sum(one), rel=0.02)
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
