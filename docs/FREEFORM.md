@@ -586,3 +586,11 @@ body's length first. Check the result with `loadpath.regionpull.compare` or
 | `sew_solid: the shell has unpaired edges` | the faces do not close; `S.boundary_edges(shell)` lists the gaps |
 | a "valid" solid breaks the next boolean | it came from a ShapeFix on shared input; use `loadpath.booleans`, which works on copies and probes the result |
 | a fitted skin loses its creases | `fair` too high for the grid, or a crease inside one patch; fit each side of the crease as its own surface |
+
+### Fairing a SubD cage before Class A
+
+Ripples in a cage's control points become stripe wiggle in the STEP. `cagefair.fair(cage, max_move=0.1, grade=True)` smooths the control net (bi-Laplacian) with every control point held within `max_move` mm of where it was (so the limit surface moves no more), keeps creased edges and connectivity, and reports `maxMove` and where, `p99Move`, and class-A wiggle and G3 before and after. `fair_obj(src, dst, 0.1, sharp=pairs)` does it on an OBJ. A rippled rounded-cube cage: wiggle 7 to 3 (a clean cage grades 2), move 0.048 mm under a 0.1 cap. G3 kinks at extraordinary vertices are intrinsic to Catmull-Clark and do not fall (the class-A grade does not limit them, A+ does).
+
+### Creases for an automatic cage
+
+`cagecreases.sharp_pairs(cage, mesh)` finds the source mesh's hard edges (dihedral over 30 degrees) and returns the cage edges that run along them as vertex pairs for `Cage(V, Q, sharp=pairs)`; `snap=True` also moves those vertices onto the hard edges. An edge qualifies when its midpoint is within 0.4 x its length of a hard edge and it runs within 30 degrees of it, so a neighbouring row or a crossing edge is not picked. Checked on a box: exactly its 12 edges (48 cage edges), none on a sphere.

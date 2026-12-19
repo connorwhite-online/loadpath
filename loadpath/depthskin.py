@@ -259,3 +259,20 @@ def sections_from_depth(view, stations, floor, axis=0, n=64, stride=1):
             start = sec[0]
         out.append(sec)
     return np.array(out)
+
+
+def skin_from_views(views, path, pitch=None, tolerance=None, box=None, **kw):
+    """Several depth pictures in, one smooth sewn STEP out. The pictures are
+    carved (`carve`: an undercut one sees survives, a wrongly deep ray is cut
+    by the others) and the closed result is fitted with `subd.export_surface`
+    (a few smooth patches, G1 or better). Load each with `load_depth`.
+    Returns the report: `carve` (volume, faces), `surface` (the STEP report).
+    A top picture alone fills a hollow under a rim; add the side or front one.
+    Assumes the mesh's own deviation bound `tolerance` (default: the pitch)."""
+    from . import subd
+    mesh, rep = carve(views, pitch=pitch, box=box)
+    if mesh is None:
+        return {"ok": False, "carve": rep}
+    pitch = pitch or min(v.pixel for v in views)
+    out = subd.export_surface(mesh, path, tolerance=tolerance or pitch, **kw)
+    return {"ok": bool(rep["ok"] and out.get("valid", out.get("ok", True))), "carve": rep, "surface": out}
