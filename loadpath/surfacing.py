@@ -72,7 +72,8 @@ edges in a guarded worker process and reports the edges it skipped; `brepcheck` 
 `bbox`, and `feature_preview` (hidden-line silhouette and crease drawings);
 `sections` builds sections with corner radii whose points correspond and fits
 creased skins as panels that share their crease lines; `recess.pocket`
-cuts recesses and openings with a floor parallel to the skin.
+cuts recesses and openings with a floor parallel to the skin; `regionpull`
+pulls a selected region of a NURBS skin and `regionpull.compare` measures what moved.
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.
