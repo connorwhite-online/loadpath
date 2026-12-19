@@ -547,9 +547,32 @@ without a word. Pass `expect_solids=None` to allow detached results.
 | a recess or opening whose floor follows the skin | `recess.pocket` |
 | trim or cut a skin along a direction (no nearest-point jumps) | `trim.trim(shape, outline, direction, keep, reach)` |
 | a body from depth pictures, undercuts from side pictures | `depthskin.render`, `depthskin.carve(views)` |
+| a groove as a smooth inset in the skin itself, no boolean | `groove.seam(faces, curve, width, depth, direction)` (regionpull under it) |
+| booleans or checks on a big B-spline skin | `B.fuse(a, b, fast=True, budget=60)`, `check(shape, fast=True)` |
 | a fitted skin through chosen points exactly | `sections.fit_skin(grid, ..., hold=[(row, col)])` |
 | close a lofted tube at a rounded tip, keep its seam off the booleans | `tube.dome`, `tube.fit_tube`, `tube.roll_seam` |
 | a feature-line check from any angle or the object's own front | `brepcheck.feature_preview(shape, path, ("az30el20",), frame=(front, up))` |
+
+### A body from a depth picture and its floor
+
+A top-view depth picture gives the top skin; the floor (a flat plane or a
+curve you know) gives the bottom. Cut the picture at stations into closed
+sections, close the end with a dome, fit one tube:
+
+```python
+from loadpath import depthskin as D, tube as T
+
+view = D.load_depth("mouse-top.png")                       # the PNG and its .json sidecar
+grid = D.sections_from_depth(view, stations=np.linspace(-45, 45, 40), floor=0.0, axis=0, n=64)
+grid = T.roll_seam(grid, (0, 0, -1))                       # seam under the body, away from the top booleans
+capped = T.dome(grid, rows=8)                              # a rounded tip, one point, square to the axis
+skin = T.fit_tube(capped)                                  # one periodic surface; skin.fit has the deviation
+```
+
+`floor` may be a function of the across coordinate (`floor=lambda y: ...`). A
+station with no skin in the picture raises, so trim the stations to the
+body's length first. Check the result with `loadpath.regionpull.compare` or
+`brepcheck.feature_preview` before editing it.
 
 ### Error messages and their fixes
 

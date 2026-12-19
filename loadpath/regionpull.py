@@ -488,7 +488,8 @@ def region_pull(faces, region, offset, falloff=None, *, direction=None, distance
             raise ValueError("direction is None, 'pointwise', 'view' or a vector")
     else:
         d = _unit(direction)
-    if d is None and direction != "pointwise":
+    pw = isinstance(direction, str) and direction == "pointwise"
+    if d is None and not pw:
         raise ValueError("this selection has no direction: pass one")
     keep_dist = _keep_distance(keep) if keep else None
     if falloff is None:
@@ -500,7 +501,7 @@ def region_pull(faces, region, offset, falloff=None, *, direction=None, distance
             raise ValueError("a keep curve touches the selection")
     dist = _distance(region, faces, distance, stretch, pitch)
     pointwise = None
-    if direction == "pointwise":
+    if pw:
         vn = np.asarray(region.mesh.vertex_normals)
         if region.normal is not None and (vn @ region.normal).mean() < 0:
             vn = -vn

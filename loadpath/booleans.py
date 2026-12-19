@@ -27,6 +27,12 @@ failing one is skipped and named in `report["skipped"]`; the rest still apply.
 `keep_largest=True` keeps the biggest piece when a cut splits a sliver off;
 `scale` (non-uniform too) and `inset` are checked the same way and fail cleanly.
 
+`fast=True` is for big skins (a 22 x 56-pole skin took minutes): two strategies (plain, then
+fuzzy 1e-5), a coarse tessellation for the volume bands (5e-4 of the size) and no
+probe slice, so the later-boolean check is skipped. `budget=` seconds stops trying
+further strategies or tools once spent (one OpenCascade call itself cannot be
+interrupted) and says so in the report.
+
 Assumption: volumes come from the mesh (`volume`), since GProp volumes are
 unreliable on trimmed B-spline solids; the sanity band is 0.5 % of the larger
 input's volume. Checked on boxes with coincident and near-coincident faces,
@@ -146,7 +152,7 @@ def _probe(shape, vol):
         return False
 
 
-def _accept(op, res, va, vb, expect_solids):
+def _accept(op, res, va, vb, expect_solids, fast=False, vtol=0.02):
     """(ok, why, volume) for a boolean's result."""
     if res is None or res.IsNull():
         return False, "no result", 0.0
@@ -155,14 +161,14 @@ def _accept(op, res, va, vb, expect_solids):
     n = len(solids(res))
     if expect_solids is not None and n != expect_solids:
         return False, f"{n} solids, expected {expect_solids}", 0.0
-    v = volume(res)
+    v = volume(res, vtol)
     tol = _BAND * max(abs(va), abs(vb), 1e-9)
     lo, hi = {"fuse": (max(va, vb), va + vb),
               "cut": (max(va - vb, 0.0), va),
               "common": (0.0, min(va, vb))}[op]
     if not (lo - tol <= v <= hi + tol):
         return False, f"volume {v:.4g} outside [{lo:.4g}, {hi:.4g}]", v
-    if v > 0 and n and not _probe(res, v):
+    if v > 0 and n and not fast and not _probe(res, v):
         return False, "a later boolean fails on it", v
     return True, "ok", v
 
@@ -175,14 +181,21 @@ def _largest(res):
     return sol[k], sorted((v for i, v in enumerate(vols) if i != k), reverse=True)
 
 
-def _one(op, a, b, expect_solids, keep_largest=False):
+def _one(op, a, b, expect_solids, keep_largest=False, fast=False, deadline=None):
     """One boolean, strategies in order. (shape or None, report)."""
-    va, vb = volume(a), volume(b)
+    import time
     sz = max(size(a), size(b), 1e-9)
+    vtol = 5e-4 * sz if fast else 0.02                         # fast: a coarse tessellation for the volume checks
+    va, vb = volume(a, vtol), volume(b, vtol)
     plan = [("plain", 0.0, False)] + [(f"fuzzy {f:g}", f * sz, False) for f in _FUZZ] \
         + [("healed inputs", 0.0, True), ("healed inputs, fuzzy 1e-5", 1e-5 * sz, True)]
+    if fast:
+        plan = [("plain", 0.0, False), ("fuzzy 1e-05", 1e-5 * sz, False)]
     tries = []
     for name, fz, heal in plan:
+        if deadline is not None and time.time() > deadline:
+            tries.append({"strategy": name, "ok": False, "why": "time budget used up"})
+            break
         ca, cb = _copy(a), _copy(b)           # the boolean (and ShapeFix) only ever see copies
         try:
             if heal:
@@ -191,7 +204,7 @@ def _one(op, a, b, expect_solids, keep_largest=False):
             dropped = []
             if keep_largest and res is not None and not res.IsNull() and len(solids(res)) > 1:
                 res, dropped = _largest(res)                  # a sliver the cut split off is dropped, not fatal
-            ok, why, v = _accept(op, res, va, vb, expect_solids)
+            ok, why, v = _accept(op, res, va, vb, expect_solids, fast, vtol)
         except Exception as e:                # OpenCascade raises on some bad input
             res, ok, why, v = None, False, f"{type(e).__name__}: {e}", 0.0
         tries.append({"strategy": name, "ok": ok, "why": why})
@@ -202,13 +215,19 @@ def _one(op, a, b, expect_solids, keep_largest=False):
                   "attempts": tries}
 
 
-def _apply(op, a, tools, expect_solids, keep_largest=False):
+def _apply(op, a, tools, expect_solids, keep_largest=False, fast=False, budget=None):
     a = _shape(a)
     if not isinstance(tools, (list, tuple)):
         tools = [tools]
+    import time
+    deadline = None if budget is None else time.time() + float(budget)
     cur, steps, skipped = a, [], []
     for i, t in enumerate(tools):
-        res, rep = _one(op, cur, _shape(t), expect_solids, keep_largest)
+        if deadline is not None and time.time() > deadline:
+            steps.append({"ok": False, "failed": "time budget used up", "tool": i})
+            skipped.append(len(steps) - 1)
+            continue
+        res, rep = _one(op, cur, _shape(t), expect_solids, keep_largest, fast, deadline)
         rep["tool"] = i
         steps.append(rep)
         if rep["ok"]:
@@ -222,22 +241,22 @@ def _apply(op, a, tools, expect_solids, keep_largest=False):
     return cur, report
 
 
-def fuse(a, b, expect_solids=1, keep_largest=False):
+def fuse(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):
     """Union of `a` with `b` (one shape or a list). Returns (shape, report)."""
-    return _apply("fuse", a, b, expect_solids, keep_largest)
+    return _apply("fuse", a, b, expect_solids, keep_largest, fast, budget)
 
 
-def cut(a, b, expect_solids=1, keep_largest=False):
+def cut(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):
     """`a` minus `b` (one shape or a list). Returns (shape, report).
     `keep_largest=True` keeps the biggest piece when the cut splits one off
     (the dropped volumes are in each step's `dropped`) instead of skipping the
     step for "2 solids"; it works the same on fuse and common."""
-    return _apply("cut", a, b, expect_solids, keep_largest)
+    return _apply("cut", a, b, expect_solids, keep_largest, fast, budget)
 
 
-def common(a, b, expect_solids=1, keep_largest=False):
+def common(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):
     """Intersection of `a` with `b` (one shape or a list). Returns (shape, report)."""
-    return _apply("common", a, b, expect_solids, keep_largest)
+    return _apply("common", a, b, expect_solids, keep_largest, fast, budget)
 
 
 def _checked(res, expect_volume, tol, expect_solids=1):

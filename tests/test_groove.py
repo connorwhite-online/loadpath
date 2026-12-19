@@ -52,6 +52,22 @@ def test_miss_is_reported_not_snapped():
     assert not rep["ok"] and "no skin" in rep["failed"]
 
 
+def test_seam_is_an_inset_in_the_skin_without_a_boolean():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import test_regionpull as TR
+    faces = TR.skin()                                           # the creased two-panel body, top at z = 25
+    curve = np.c_[np.full(9, 100.0), np.linspace(-12, 12, 9), np.full(9, 40.0)]
+    new, rep = G.seam(faces, curve, width=6.0, depth=1.0, direction=(0, 0, -1))
+    assert rep["peak"] == pytest.approx(1.0, abs=0.05) and rep["fitMiss"] < 0.05 and rep["beyondBlend"]["max"] < 0.05
+    top = faces[1] if rep["facesChanged"] == 1 else None
+    moved = [(a, b) for a, b in zip(faces, new) if not np.array_equal(a.poles, b.poles)]
+    u = np.linspace(0, 1, 201)
+    a, b = moved[0]
+    A, Bm = a(u, u).reshape(-1, 3), b(u, u).reshape(-1, 3)
+    k = np.argmin(np.linalg.norm(A - np.array([100.0, 0.0, 25.0]), axis=1))
+    assert Bm[k][2] - A[k][2] == pytest.approx(-1.0, abs=0.06)       # the floor is 1 mm down along -z at the curve
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):
