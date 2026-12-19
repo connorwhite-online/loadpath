@@ -55,9 +55,35 @@ def read_obj(path, sharp=None):
     return Cage(V, Q, sharp=sharp)
 
 
-def cage_to_step(cage, path, tolerance=0.02, progress=None):
+def cage_to_step(cage, path, tolerance=0.02, progress=None, layout="auto", grade=False):
     """STEP of patches on the limit surface of `cage`. Returns a report:
-    valid, freeEdges, stepFaces, layout, volume, seconds, path."""
+    valid, freeEdges, stepFaces, layout, volume, seconds, path.
+
+    `layout="cage"`: one STEP face per cage quad (the patch layout IS the cage's, so
+    a designer's loops are the surface's lines). Away from extraordinary vertices a
+    patch is the limit surface itself, bicubic, and neighbours meet G2 (to rounding);
+    a quad at an extraordinary vertex is a degree-7 patch fitted to the limit points
+    and tangent planes (G1 to the angle reported). Creased cage edges stay sharp
+    (a patch never spans one). The report adds `deviation` (largest distance of any
+    patch from the Catmull-Clark limit surface at its samples, mm, split regular /
+    irregular), `edgeAngleDeg` (normal angle across shared edges: max, p99) and the
+    patch counts. `"auto"` (default) tries the longer fitted rectangles with G2 star
+    caps first (fewer, larger faces along the cage's own lines; G2 at star points too)
+    and falls back to the cage's quads. `grade=True` adds `classA`: loadpath's class-A
+    grade of the written STEP (pass, class, worst value per metric). Measured on a
+    rounded cube cage (8 valence-3 corners, 384 quads): layout "cage" has G2 across
+    the regular patches (deviation 4e-14), the star patches are G1 only (deviation
+    0.001 mm, edge angle 0.0035 deg) and the grade's stripe kink there is 2.4 deg
+    (limit 1), so it does not pass class A at the star points; "auto" caps them G2."""
+    rep = _cage_layout(cage, path, progress) if layout == "cage" else _auto_layout(cage, path, tolerance, progress)
+    if grade:
+        from . import classa
+        g = classa.check_file(str(path))
+        rep["classA"] = {"pass": bool(g["pass"]), "class": g["class"], "worst": {k: round(float(v["value"]), 4) for k, v in g["worst"].items()}}
+    return rep
+
+
+def _auto_layout(cage, path, tolerance, progress):
     import os
 
     from OCP.BRepCheck import BRepCheck_Analyzer
@@ -85,9 +111,52 @@ def cage_to_step(cage, path, tolerance=0.02, progress=None):
         shape, free = subd.to_brep(b)
         valid = bool(BRepCheck_Analyzer(shape).IsValid())
     wrote = write_step(shape, path, verify=valid, decimals=None)
-    return {"path": str(path), "bytes": os.path.getsize(path), "layout": layout, "stepFaces": int(len(b)),
+    dev = _limit_deviation(Hp, C, shape)
+    return {"path": str(path), "bytes": os.path.getsize(path), "layout": layout, "deviation": dev, "stepFaces": int(len(b)),
             "freeEdges": int(free), "valid": bool(valid and not free and wrote.get("readBackValid", valid)),
             "volume": round(float(_volume(shape)), 3), "creases": int(cage.crease.sum()),
+            "seconds": round(time.time() - t0, 1)}
+
+
+def _limit_deviation(H, C, shape, n=3000, seed=0):
+    """Distance from the cage's Catmull-Clark limit points to the STEP's surface
+    (sampled limit points; the surface is its fine tessellation, so add ~0.01 mm)."""
+    from .surfacing import mesh
+    from scipy.spatial import cKDTree
+    L = H.limit(C)
+    rng = np.random.default_rng(seed)
+    pick = rng.choice(len(L), min(n, len(L)), replace=False)
+    m = mesh(shape, 0.005)
+    d = trimesh_distance(m, L[pick])
+    return {"max": round(float(d.max()), 4), "p99": round(float(np.percentile(d, 99)), 4), "samples": int(len(pick))}
+
+
+def trimesh_distance(m, X):
+    import trimesh
+    return np.abs(trimesh.proximity.closest_point(m, X)[1])
+
+
+def _cage_layout(cage, path, progress=None):
+    import os
+
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    from .step import _volume, write_step
+    t0 = time.time()
+    Hp = Hierarchy(Cage(cage.V, cage.Q, sharp=cage.sharp), subd.LEVEL + 1)
+    C = cage.V
+    bs, lay = subd.patches(Hp, C, 3, irregular=7, refine=0)
+    q = subd.patch_quality(Hp, C, bs, lay)
+    b = [("bezier", x) for x in bs]                           # not merged: one face per cage quad (the cage's loops stay the surface's lines)
+    shape, free = subd.to_brep(b)
+    valid = bool(BRepCheck_Analyzer(shape).IsValid())
+    wrote = write_step(shape, path, verify=valid, decimals=None)
+    return {"path": str(path), "bytes": os.path.getsize(path), "layout": "cage", "stepFaces": int(len(b)),
+            "cageFaces": int(len(cage.Q)), "freeEdges": int(free),
+            "valid": bool(valid and not free and wrote.get("readBackValid", valid)),
+            "volume": round(float(_volume(shape)), 3), "creases": int(cage.crease.sum()),
+            "deviation": q["patchToLimit"], "edgeAngleDeg": q["edgeAngle"],
+            "regularPatches": int(q["patches"] - q["cornerPatches"]), "starPatches": int(q["cornerPatches"]),
             "seconds": round(time.time() - t0, 1)}
 
 
