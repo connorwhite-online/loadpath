@@ -4,17 +4,20 @@ Molds and patterns for a cast part, as meshes that can be printed.
 What gets made is whatever the process pulls the part out of, at the size
 the physics says it has to be:
 
-- **Slip casting** (`slip_mold`): a two-piece plaster mold. The cavity is
-  the fired part scaled up by the drying and firing shrinkage
-  (slipcast.shrinkage). The mold parts along whichever sideways direction
-  leaves the least undercut, at the level along it that does (counted on
-  the cavity's voxels: plaster that would have to pass through the part to
-  come away). Its walls are as thick as the water of the planned number of
+- **Slip casting** (`slip_mold`): a plaster mold. The cavity is the fired
+  part scaled up by the drying and firing shrinkage (slipcast.shrinkage).
+  Where nothing is undercut along the lift out through the pour opening
+  (`lift_undercut`: a plate, a tray, a plain tapered cup) it is one open
+  piece, with no seam on the part. Otherwise it is two pieces and parts
+  along whichever sideways direction leaves the least undercut, at the
+  level along it that does (counted on the cavity's voxels: plaster that
+  would have to pass through the part to come away). Its walls are as thick as the water of the planned number of
   casts needs (slipcast.mold_wetting). The pour opening continues up
-  through the top as the reservoir. Each half comes with its *casting
-  box*: the printable negative you pour plaster into to make that half
-  (the half part standing on the parting face, walls round it, and the
-  keys that register the halves).
+  through the top as the reservoir. Each piece comes with its *casting
+  box*: the printable negative you pour plaster into to make it (the half
+  part standing on the parting face, walls round it, and the keys that
+  register the halves; for one piece, the whole part standing on its pour
+  face).
 - **Sand and permanent-mold casting** (`metal_pattern`): the pattern is
   the part scaled up by the alloy's contraction from the solidus to room
   temperature (casting.contraction), with the risers the solidification
@@ -65,7 +68,7 @@ import math
 import numpy as np
 from scipy import ndimage
 
-__all__ = ["parting", "mold_dfm", "slip_mold", "cast_body", "metal_pattern", "write_meshes"]
+__all__ = ["parting", "lift_undercut", "mold_dfm", "slip_mold", "cast_body", "metal_pattern", "write_meshes"]
 
 
 def _box(lo, hi):
@@ -325,23 +328,27 @@ def mold_dfm(mesh, report, fields, axis: int, level: float, up=(2, 1), min_fin: 
     return out
 
 
-def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float = 20.0) -> dict:
-    """A two-piece plaster mold for a slip-cast part and the printable boxes
-    to cast its halves in. Returns {"meshes": {name: mesh}, "info": {...}}.
+def lift_undercut(solid, up=(2, 1)) -> dict:
+    """Plaster in the way of lifting the cast straight out through its pour
+    opening (a one-piece mold): mold cells with cavity below them along
+    `up`. Returns {"undercut" (cells), "share" (of the cavity)}."""
+    solid = np.asarray(solid, bool)
+    ax, sg = up
+    s = np.moveaxis(solid, ax, -1)
+    if sg < 0:
+        s = s[..., ::-1]
+    below = np.cumsum(s, axis=-1) > 0                # cavity at or below, looking up the pull
+    n = int((~s & below).sum())
+    return {"undercut": n, "share": float(n / max(solid.sum(), 1))}
 
-    mesh: the fired part's outside. report/fields: slipcast_part's.
-    The mold wall is the larger of `min_wall` and the plaster the water of
-    `casts` casts fills, doubled (report["mold"])."""
-    scale = fields["scale"]
+
+def _cavity(mesh, report, scale, up, casts, min_wall):
+    """The mold-size part with its reservoir (the part's section just under
+    its top carried up through the mold's top), the mold block's bounds and
+    its wall."""
     ax_up, sg_up = up
-    lat = [d for d in range(3) if d != ax_up]
-    pt = parting(fields["cavity"], axes=lat)
-    ax = pt["axis"]
-    p = fields["pitch"]
-    org = np.asarray(fields["origin"], float)
     part = mesh.copy()
     part.apply_scale(scale)
-    level = (org[ax] + pt["level"] * p) * scale
     wet = report["mold"]["wetDepthPerCast"]
     wall = max(float(min_wall), 2.0 * wet * casts)
     lo, hi = part.bounds
@@ -378,6 +385,57 @@ def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float =
                 if (c - top) * sg_up < 0:
                     spare.apply_translation(_axis_vec(ax_up, sg_up) * (spare_len + 1.0 + 0.5 * depth))
     cavity = _bool("union", [part, spare]) if spare is not None else part
+    return part, cavity, blo, bhi, wall
+
+
+def _open_mold(mesh, report, fields, up, casts, min_wall, lift):
+    """One-piece mold: the block less the cavity, open at the pour face; its
+    casting box is the master standing on the box's floor at the pour face,
+    plaster poured over it from the far side."""
+    scale = fields["scale"]
+    ax_up, sg_up = up
+    part, cavity, blo, bhi, wall = _cavity(mesh, report, scale, up, casts, min_wall)
+    mold = _bool("difference", [_box(blo, bhi), cavity])
+    t = 2.4                                                     # printed wall of the box, mm
+    outer_lo, outer_hi = blo - t, bhi + t
+    if sg_up > 0:
+        outer_lo[ax_up] = blo[ax_up]                            # open where the plaster goes in
+    else:
+        outer_hi[ax_up] = bhi[ax_up]
+    box = _bool("union", [_bool("difference", [_box(outer_lo, outer_hi), _box(blo, bhi)]), cavity])
+    info = {"scale": scale, "pieces": 1, "partingAxis": None, "liftUndercutShare": lift["share"], "wall": wall,
+            "casts": casts, "plasterVolume": float(mold.volume) * 1e-6,
+            "conventions": "a straight reservoir is a conventional shape; the scale and the wall come from the physics"}
+    # every face is pulled the one way: the plaster comes off the cast against the lift (level past the top)
+    info["dfm"] = mold_dfm(mesh, report, fields, ax_up, sg_up * math.inf, up)
+    return {"meshes": {"mold": mold, "mold-box": box}, "info": info}
+
+
+def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float = 20.0,
+              pieces: int | None = None) -> dict:
+    """A plaster mold for a slip-cast part and the printable boxes to cast
+    its pieces in. Returns {"meshes": {name: mesh}, "info": {...}}.
+
+    mesh: the fired part's outside. report/fields: slipcast_part's.
+    The mold wall is the larger of `min_wall` and the plaster the water of
+    `casts` casts fills, doubled (report["mold"]).
+    pieces: 1 (an open mold the cast lifts straight out of, through the
+    pour opening: no seam on the part), 2 (split sideways), or None to take
+    one piece whenever nothing is undercut along the lift (`lift_undercut`)."""
+    scale = fields["scale"]
+    ax_up, sg_up = up
+    lift = lift_undercut(fields["cavity"], up)
+    if pieces is None:
+        pieces = 1 if lift["share"] <= 0.002 else 2
+    if pieces == 1:
+        return _open_mold(mesh, report, fields, up, casts, min_wall, lift)
+    lat = [d for d in range(3) if d != ax_up]
+    pt = parting(fields["cavity"], axes=lat)
+    ax = pt["axis"]
+    p = fields["pitch"]
+    org = np.asarray(fields["origin"], float)
+    level = (org[ax] + pt["level"] * p) * scale
+    part, cavity, blo, bhi, wall = _cavity(mesh, report, scale, up, casts, min_wall)
     block = _box(blo, bhi)
     mold = _bool("difference", [block, cavity])
     a_lo, a_hi = blo.copy(), bhi.copy()
@@ -409,8 +467,8 @@ def slip_mold(mesh, report, fields, up=(2, 1), casts: int = 5, min_wall: float =
         if side < 0 and keys:
             box = _bool("difference", [box] + keys)
         meshes[f"mold-box-{name}"] = box
-    info = {"scale": scale, "partingAxis": "xyz"[ax], "partingLevel": level, "undercutShare": pt["share"],
-            "wall": wall, "casts": casts, "keys": len(keys), "keyRadius": key_r,
+    info = {"scale": scale, "pieces": 2, "partingAxis": "xyz"[ax], "partingLevel": level, "undercutShare": pt["share"],
+            "liftUndercutShare": lift["share"], "wall": wall, "casts": casts, "keys": len(keys), "keyRadius": key_r,
             "plasterVolume": float(half_a.volume + half_b.volume) * 1e-6,           # litres
             "conventions": "hemispherical keys and a straight reservoir are conventional shapes; the scale, the "
                            "parting and the wall come from the physics"}

@@ -198,10 +198,12 @@ and density, go through Weibull's weakest-link integral with the green
 strength: the chance the part breaks coming out of the mold. The fired
 part gets the same with its fired strength.
 
-**The mold.** Two plaster halves at mold scale with the pour opening,
-parted on the plane that leaves no undercut, with walls at least as
-thick as the water of the casts you want between dryings will wet, and
-the printable boxes to pour each half in.
+**The mold.** Plaster at mold scale with the pour opening, its walls at
+least as thick as the water of the casts you want between dryings will
+wet, and the printable boxes to pour it in. One open piece when the cast
+lifts straight out through the pour opening (a plate, a tray, a plain
+tapered cup: no seam on the part); otherwise two halves, parted on the
+plane that leaves no undercut.
 
 **Mold DFM.** On the drawn surface at mold size (`castmold.mold_dfm`):
 faces that lean against their half's pull (undercut, mesh-exact); faces

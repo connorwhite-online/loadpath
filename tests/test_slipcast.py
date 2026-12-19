@@ -181,10 +181,38 @@ def test_mold_dfm_finds_grip_and_thin_plaster():
             assert d["grip"]["area"] == 0 and d["thinPlaster"]["volume"] == 0 and not d["warnings"], d
 
 
+def test_open_mold_for_a_tray():
+    # a tray poured through its open back lifts straight out: one piece, no seam. The footed cup's ledge
+    # holds plaster over the cast whichever way it lifts, so it stays two pieces, and forcing one piece on
+    # it shows the ledge as undercut
+    import trimesh
+
+    from loadpath import castmold
+
+    tray = trimesh.creation.box(extents=(60, 40, 8))
+    tray.apply_translation([0, 0, 4])
+    rep, f = S.slipcast_part(tray, "porcelain", wall=3.0, pitch=1.2, up="-z", check_sag=False)
+    assert castmold.lift_undercut(f["cavity"], (2, -1))["undercut"] == 0
+    made = castmold.slip_mold(tray, rep, f, up=(2, -1))
+    info = made["info"]
+    assert info["pieces"] == 1 and set(made["meshes"]) == {"mold", "mold-box"}, info
+    for m in made["meshes"].values():
+        assert m.is_watertight and m.volume > 0
+    s = rep["mold"]["scale"]
+    assert made["meshes"]["mold"].volume > (60 * 40 * 8) * s ** 3          # plaster round the whole cavity
+    assert not info["dfm"]["warnings"], info["dfm"]
+    cup = _cup()
+    rep, f = S.slipcast_part(cup, "porcelain", wall=3.0, pitch=1.2, check_sag=False)
+    assert castmold.lift_undercut(f["cavity"], (2, 1))["share"] > 0.002
+    assert castmold.slip_mold(cup, rep, f)["info"]["pieces"] == 2
+    forced = castmold.slip_mold(cup, rep, f, pieces=1)["info"]["dfm"]
+    assert forced["undercut"]["area"] > 0.5 * np.pi * (26 ** 2 - 24 ** 2) * rep["mold"]["scale"] ** 2, forced
+
+
 TESTS = [test_filtration_law, test_cake_grows_as_root_time, test_shrinkage_conserves_the_solids,
          test_measured_shrinkage_sets_the_fired_density,
          test_kiln_sag_against_the_beam, test_weakest_link, test_cup_cast_drained_and_molded,
-         test_mold_dfm_finds_grip_and_thin_plaster]
+         test_mold_dfm_finds_grip_and_thin_plaster, test_open_mold_for_a_tray]
 
 if __name__ == "__main__":
     import time

@@ -1754,7 +1754,8 @@ def build_server():
         wall the real shape gets (thicker in inside corners, slip trapped behind necks); conservation
         of solids gives drying and firing shrinkage and the mold scale; a creep solve under self-weight
         gives the kiln sag; Weibull statistics give the chance the green part breaks coming out of the
-        mold. Writes out/slipcast.json and, to print or pour, the plaster mold halves at mold scale,
+        mold. Writes out/slipcast.json and, to print or pour, the plaster mold at mold scale (one open
+        piece when the cast lifts straight out, else two halves),
         the boxes to pour them in, and the fired part with its real inside; the mold's DFM (undercut
         faces, faces the drying cast grips, plaster fins too thin to survive opening) joins the warnings. Starts a job (under a
         minute); poll loadpath_status."""
