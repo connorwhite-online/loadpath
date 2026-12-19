@@ -80,19 +80,35 @@ def test_a_hole_in_the_picture_fails_instead_of_fitting_across_it():
     assert face is None and "no depth" in rep["failed"]
 
 
-def test_16_bit_depth_file_roundtrip():
+def test_16_bit_depth_file_follows_the_sidecar_spec():
+    import json
     import tempfile
-    tmp_path = Path(tempfile.mkdtemp())
-    PIL = pytest.importorskip("PIL")
+    pytest.importorskip("PIL")
     from PIL import Image
-    ball = trimesh.creation.icosphere(3, 15.0)
-    v = D.render(ball, (0, 0, -1), 0.5)
-    raw = np.where(np.isnan(v.depth), 0, np.round(v.depth / 0.01) + 1).astype(np.uint16)       # 0.01 mm per unit, 0 = none
-    Image.fromarray(raw).save(tmp_path / "d.png")
-    w = D.load_depth(tmp_path / "d.png", v.direction, pixel=0.5, scale=0.01, offset=-0.01, origin=v.origin)
-    assert np.nanmax(np.abs(w.depth - v.depth)) < 0.011 and np.array_equal(np.isnan(w.depth), np.isnan(v.depth))
-    with pytest.raises(ValueError):
-        D.load_depth(tmp_path / "d.png", v.direction, pixel=0.5)                                # no scale: refused
+    tmp = Path(tempfile.mkdtemp())
+    W = H = 128
+    px, R0 = 0.5, 20.0
+    near, far = 25.0, -25.0                                    # depth range along toward_camera (here +z)
+    right, up, toward = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    col, row = np.meshgrid(np.arange(W), np.arange(H))
+    x = ((col + 0.5) - W / 2) * px
+    y = (H / 2 - (row + 0.5)) * px
+    r2 = R0**2 - x**2 - y**2
+    z = np.sqrt(np.maximum(r2, 0))                              # a ball's top as seen from +z
+    val = np.where(r2 > 0, np.round(1 + (z - far) / (near - far) * 65534), 0).astype(np.uint16)
+    Image.fromarray(val).save(tmp / "top.png")
+    (tmp / "top.png.json").write_text(json.dumps({"view": "top", "near_mm": near, "far_mm": far, "width_px": W, "height_px": H,
+                                                   "pixel_mm": px, "right_axis": right, "up_axis": up, "toward_camera_axis": toward}))
+    v = D.load_depth(tmp / "top.png")
+    d, u, vv = v.axes()
+    ii, jj = np.where(r2 > 0)
+    P = np.asarray(v.origin) + (jj[:, None] * u + ii[:, None] * vv) * v.pixel + v.depth[ii, jj][:, None] * d
+    want = np.c_[x[ii, jj], y[ii, jj], z[ii, jj]]
+    assert np.abs(P - want).max() < 0.01                       # positions follow the documented formula to 0.01 mm
+    assert np.array_equal(np.isnan(v.depth), r2 <= 0)
+    (tmp / "top.png.json").write_text(json.dumps({"near_mm": near}))
+    with pytest.raises(ValueError, match="lacks"):
+        D.load_depth(tmp / "top.png")
 
 
 if __name__ == "__main__":

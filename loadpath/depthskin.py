@@ -17,10 +17,9 @@ any one picture survives and a wrongly deep ray is cut by the others.
     # then: loadpath resurface / subd surface -> a faired NURBS skin
 
 `skin_from_depth(view, outline)` is the one-call version for a single picture:
-a fitted B-spline skin under a plan outline, trimmed to it. `load_depth(png,
-direction, pixel=, scale=)` reads an exact 16-bit depth file (value x scale mm,
-0 = no skin; scale and pixel size from arguments or a JSON sidecar, never
-guessed).
+a fitted B-spline skin under a plan outline, trimmed to it. `load_depth(png)`
+reads an exact 16-bit depth file with its JSON sidecar (decoding in its docstring;
+nothing is guessed, a missing key raises).
 
 Geometry convention: image row i / column j sit at `origin + pixel*(j*u + i*v)`
 on the picture plane, u, v from `recess._frame(direction)`; depth is measured
@@ -48,8 +47,11 @@ class View:
     direction: tuple
     pixel: float
     origin: tuple = (0.0, 0.0, 0.0)
+    frame: tuple = None            # (d, u, v) when the picture names its own image axes (load_depth)
 
     def axes(self):
+        if self.frame is not None:
+            return tuple(np.asarray(a, float) for a in self.frame)
         d = R._unit(self.direction)
         u, v = R._frame(d)
         return d, u, v
@@ -124,34 +126,45 @@ def carve(views, pitch=None, tol=None, box=None):
     return m, {"ok": True, "watertight": bool(m.is_watertight), "volume": float(m.volume), "faces": int(len(F))}
 
 
-def load_depth(path, direction, pixel=None, scale=None, offset=None, origin=(0.0, 0.0, 0.0), sidecar=None):
-    """A View from an exact 16-bit depth PNG: depth mm = value * scale + offset,
-    value 0 = no surface. `scale`/`offset`/`pixel` (mm per pixel) come from the
-    arguments, else from a JSON sidecar (`<path>.json` unless `sidecar` names
-    one) that carries them under any of: scale | mm_per_unit | depth_scale,
-    offset | depth_offset | near, pixel | pixel_mm | mm_per_pixel. A missing
-    number raises, never defaults: a wrong depth scale is a silent error."""
+_KEYS = ("near_mm", "far_mm", "width_px", "height_px", "pixel_mm", "right_axis", "up_axis", "toward_camera_axis")
+
+
+def load_depth(path, sidecar=None):
+    """A View from an exact 16-bit depth PNG and its JSON sidecar (`<path>.json`
+    or `path` with .json, unless `sidecar` names it). The sidecar's keys: near_mm,
+    far_mm, width_px, height_px, pixel_mm, right_axis, up_axis, toward_camera_axis
+    (world unit vectors for image columns, image rows upward, and depth).
+    Decoding: pixel 0 = no surface; v in 1..65535 is depth = far + (v - 1) /
+    65534 x (near - far) along toward_camera_axis, and the pixel (row, col) sits at
+    right x ((col + 0.5) - W/2) x pixel + up x (H/2 - (row + 0.5)) x pixel +
+    toward x depth, the model origin at the image centre. Missing keys, a
+    size that does not match the file, or a non-16-bit file raise."""
     import json
     from pathlib import Path
     from PIL import Image
     img = np.asarray(Image.open(path))
-    if img.dtype != np.uint16:
-        raise ValueError(f"{path} is {img.dtype}, expected a 16-bit depth file")
-    side = {}
+    if img.dtype != np.uint16 or img.ndim != 2:
+        raise ValueError(f"{path} is {img.dtype} {img.shape}, expected a one-channel 16-bit depth file")
     sc = Path(sidecar) if sidecar else Path(str(path) + ".json")
     if not sc.exists() and not sidecar:
         sc = Path(path).with_suffix(".json")
-    if sc.exists():
-        side = json.loads(sc.read_text())
-    pick = lambda given, keys: given if given is not None else next((float(side[k]) for k in keys if k in side), None)
-    scale = pick(scale, ("scale", "mm_per_unit", "depth_scale"))
-    offset = pick(offset, ("offset", "depth_offset", "near"))
-    pixel = pick(pixel, ("pixel", "pixel_mm", "mm_per_pixel"))
-    if scale is None or pixel is None:
-        raise ValueError("depth scale (mm per unit) and pixel size (mm) are needed: pass them or put them in the JSON sidecar")
-    d = img.astype(float) * scale + (offset or 0.0)
-    d[img == 0] = np.nan
-    return View(d, tuple(direction), float(pixel), tuple(origin))
+    if not sc.exists():
+        raise ValueError(f"no sidecar next to {path}: the pixel size, axes and depth range are needed")
+    side = json.loads(sc.read_text())
+    miss = [k for k in _KEYS if k not in side]
+    if miss:
+        raise ValueError(f"the sidecar lacks {miss}")
+    H, W = img.shape
+    if (int(side["width_px"]), int(side["height_px"])) != (W, H):
+        raise ValueError(f"the sidecar says {side['width_px']} x {side['height_px']} px, the file is {W} x {H}")
+    near, far, px = float(side["near_mm"]), float(side["far_mm"]), float(side["pixel_mm"])
+    right, up, toward = (np.asarray(side[k], float) for k in ("right_axis", "up_axis", "toward_camera_axis"))
+    depth = far + (img.astype(float) - 1) / 65534.0 * (near - far)       # mm along `toward`
+    depth[img == 0] = np.nan
+    # View convention: depth grows away from the camera along d = -toward; rows go down: v = -up
+    d, u, v = -toward, right, -up
+    origin = right * (0.5 - W / 2) * px + up * (H / 2 - 0.5) * px
+    return View(-depth, tuple(d), px, tuple(origin), frame=(d, u, v))
 
 
 def skin_from_depth(view, outline, poles=(24, 24), fair=1e-9, max_grid=110, margin=3):
