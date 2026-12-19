@@ -1932,6 +1932,49 @@ def test_trim_variants_restart_from_the_same_span_and_contacts():
         assert fit.fit == single.fit
 
 
+def test_matching_trim_modes_share_solves_only_until_the_rim_sweep():
+    from unittest.mock import patch
+    from scipy import optimize
+    from loadpath import highlightfit as hf
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [54, 55], axis=0)
+    args = points, faces, .08, (7, 7)
+    opts = dict(energy="guarded", loss="quadratic", triangle_precision=1e-5, light_rounds=1,
+                zebra_refine=True, span_refine=True, protect_trims=False)
+    calls = []
+    step = hf._Guard.step
+
+    def count(guard, *args):
+        if guard.rim_groups is None:
+            return step(guard, *args)
+        with patch.object(optimize, "minimize", wraps=optimize.minimize) as solve:
+            result = step(guard, *args)
+        calls.append(solve.call_count)
+        return result
+
+    # Both sweeps start at the twelve matched lights, then add different
+    # rows. The unswept mode needs only their common initial solves.
+    modes = [(1, True, sweep) for sweep in (True, False, "continuous")]
+    with patch.object(hf._Guard, "step", count):
+        singles = [hf.fit_panel(*args, **opts, trim_rounds=n, match_lights=match, sweep_lights=sweep)
+                   for n, match, sweep in modes]
+        whole, common, continuous = calls
+        assert common > 0
+        assert not np.array_equal(singles[0].poles, singles[-1].poles)
+        for order in (1, -1):
+            calls.clear()
+            fits = hf._panel_fits(*args, **opts, trim_modes=modes[::order])
+            for fit, single in zip(fits, singles[::order]):
+                np.testing.assert_array_equal(fit.poles, single.poles)
+                np.testing.assert_array_equal(fit.sample_uv, single.sample_uv)
+                assert fit.fit == single.fit
+            first, last = (whole, continuous)[::order]
+            assert calls == [first, 0, last - common]
+
+
 def test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -4354,6 +4397,7 @@ if __name__ == "__main__":
               test_light_scan_does_not_hide_overflow_behind_a_finite_maximum,
               test_trim_sweep_rows_use_each_sites_own_angle_and_rate,
               test_trim_variants_restart_from_the_same_span_and_contacts,
+              test_matching_trim_modes_share_solves_only_until_the_rim_sweep,
               test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata,
               test_interior_guard_protects_both_triangle_groups_between_lights,
               test_interior_retry_protects_vertices_midpoints_and_the_middle_triplet,

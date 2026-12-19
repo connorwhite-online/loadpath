@@ -58,6 +58,8 @@ degree-two and degree-four triangle sites on both Carrera losses.
 Reusing continuous light searches and collecting inactive linear
 constraints before the next solve are checked against the original
 control nets and STEP readbacks on both Carrera losses.
+Sharing initial trim solves is checked against independent fits in
+both sweep orders and the six Carrera panels with both losses.
 """
 from copy import copy, deepcopy
 from typing import NamedTuple
@@ -1142,6 +1144,11 @@ def _preserves_sites(before, after, normal, span, sites):
     return True
 
 
+class _TrimSolve(NamedTuple):
+    x: np.ndarray
+    success: bool
+
+
 class _Guard:
     """Keep the curvature fit's mean square and peak height errors separately
     for each set of samples. Use source areas and lengths for triangle
@@ -1155,6 +1162,7 @@ class _Guard:
         self.rim_groups = None
         self.match_lights = False
         self.sweep_lights = False
+        self.common_solves = None
         self.zebra = None
         self.interior_bases = ()
         self.interior = ()
@@ -1301,6 +1309,9 @@ class _Guard:
                 if row is not None:
                     extra.append(row)
         if self.sweep_lights and not extra:
+            # The first rim sweep can add mode-specific constraints, even
+            # inactive ones. All later solves belong to this branch alone.
+            self.common_solves = None
             jets = self.rim_basis @ trial
             for rows, obj in self.rims:
                 row = obj.separate_lights(jets[rows], Q)
@@ -1452,9 +1463,19 @@ class _Guard:
             # Limit exchanges per model to the number of height controls.
             # Backtracking still checks the actual peak if this is reached.
             remaining = h.size
+        index = 0
         while True:
-            fit = minimize(objective, initial, method="SLSQP", jac=gradient,
-                           constraints=bounds, options=dict(ftol=eps**.75))
+            # Replay only the optimizer result. Each branch still separates
+            # its own contacts and checks the actual surface during descent.
+            common = self.common_solves
+            if common is not None and index < len(common):
+                fit = common[index]
+            else:
+                fit = minimize(objective, initial, method="SLSQP", jac=gradient,
+                               constraints=bounds, options=dict(ftol=eps**.75))
+                if common is not None:
+                    common.append(_TrimSolve(fit.x.copy(), fit.success))
+            index += 1
             # A stalled model solve can still give a descent direction.
             # Only the exact checks below and in the line search accept it.
             step = Q @ fit.x
@@ -1952,6 +1973,11 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
         if first is not None:
             span_heights, result = first
 
+    # Matching modes start from the same span with the same twelve rim
+    # lights. Until rim separation, only the interior option changes the
+    # model. Keep the shared prefix local to this panel and loss.
+    matched = [m.protect_interior for m in trim_modes if m.rounds and m.match_lights]
+    common = {key: [] for key in set(matched) if matched.count(key) > 1}
     results = []
     for mode in trim_modes:
         fitted = result
@@ -1966,8 +1992,12 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                 other = (corners.sum(1, keepdims=True) + 2*corners)/5
                 branch.add_interior([other.reshape(-1, 2)], shape, span)
                 extra = _extra_sites(corners)
+            if mode.match_lights:
+                branch.common_solves = common.get(mode.protect_interior)
             for _ in range(mode.rounds):
                 update = advance(current, fitted, branch)
+                # Retries and later rounds start with branch-specific contacts.
+                branch.common_solves = None
                 if update is not None and extra and not _preserves_sites(fitted, update[1], normal, span, extra):
                     # Retry once at the same heights. The expanded model
                     # checks every group during this and subsequent steps,
