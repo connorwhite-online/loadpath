@@ -8,7 +8,9 @@ interior peaks, the Carrera's folded paint panels, six bounded height scans
 and rational C3 repairs. Edge bounds also checked on the Carrera's six
 reopened panels and both handle openings. The grouped span lookups
 and polynomial hulls are checked against the original bounds and peak
-locations on those panels, including the finer quintic nets.
+locations on those panels, including the finer quintic nets. Midpoint
+contacts on C3 grids are checked against independently clipped triangles
+on six reopened Carrera networks.
 """
 import numpy as np
 from numba import njit
@@ -254,7 +256,8 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
     return count, retired
 
 
-def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None):
+def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None,
+           on_midpoints=None):
     """Enclose the largest corresponding-point distance and return a witness."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -305,6 +308,8 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         a, b = parents[:2]
         mid = evaluate((a[:, :offset] + b[:, :offset])/2)
         d = np.linalg.norm(mid[:, offset:], axis=1)
+        if on_midpoints is not None:
+            on_midpoints(ids, mid[:, :offset], d)
         i = d.argmax()
         if d[i] > best:
             best, witness, owner = d[i], mid[i].copy(), ids[i]
@@ -342,7 +347,8 @@ def _loop_peak(ev, points, uv, precision):
     return _panel_peak(ev, points, uv, precision, None, loop=True)
 
 
-def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes=None):
+def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes=None,
+                on_midpoints=None):
     """Evaluate a nonperiodic spline net in its local frame."""
     from . import classa
 
@@ -375,7 +381,7 @@ def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes
         # Precomputed rows and ranges are for unshifted polynomial graphs.
         basis = boxes = None
     lo, hi, index, sample, n = _bound(U, V, ev.A, uv, xyz - ev.origin, faces, precision,
-                                      basis=basis, boxes=boxes)
+                                      basis=basis, boxes=boxes, on_midpoints=on_midpoints)
     if loop:
         a, b = uv[faces[index]]
         axis = np.argmax(abs(b-a))
@@ -395,6 +401,30 @@ def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes
             index, fraction = (index+1) % len(uv), 0.
         return dict(result, edge=index, fraction=fraction)
     return dict(result, triangle=index)
+
+
+def _grid_peak(surface, vertices, triangles, precision, target):
+    """Collect sampled violations during the full XYZ check of a [0,1]² grid.
+
+    The largest observed miss per source triangle can constrain the next
+    projection. Only the global upper bound can accept the current fit.
+    """
+    from .classa import _BSplineFace
+
+    ev = _BSplineFace.from_surface(surface)
+    hits = {}
+
+    def collect(ids, samples, distances):
+        for i in np.flatnonzero(distances > target):
+            k = ids[i]
+            if k not in hits or distances[i] > hits[k][0]:
+                hits[k] = distances[i], samples[i].copy()
+
+    check = _panel_peak(ev, vertices[:, 2:], vertices[:, :2], precision, triangles,
+                        loop=False, on_midpoints=collect)
+    rows = np.array([point for _, point in hits.values()]).reshape(-1, 5)
+    rows[:, 2:] += ev.origin
+    return check, rows
 
 
 class _HeightPeak:

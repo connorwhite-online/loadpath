@@ -611,6 +611,51 @@ respective STEP data, triangle bounds, independent ray errors and zebra
 pixels at all three light angles. All 24 internal joins retained A+
 at five sampling densities. The six windows remain separate.
 
+### Enforcing the peak between grid probes
+
+For a rectangular XY scan, pass source triangles as zero-based indices
+into the probe rows. Additional probes can lie outside those triangles.
+
+```python
+whole, patches = surfacing.fit_panel_grid(
+    grid, .25, u_seams=[16], v_seams=[16], poles=(8, 8),
+    max_deviation=.48, peak_method="project", peak_samples=probes,
+    peak_triangles=triangles, triangle_precision=.000002)
+print(whole.fit["trianglePeak"], whole.fit["triangleWitnessUV"])
+```
+
+The bound covers the supplied triangles at the affine UV correspondence.
+Check coverage separately. A triangle can cross several patches because
+the check uses the whole C3 spline before knot insertion. If its upper
+bound exceeds the limit, add the worst observed violation per triangle
+and solve again from the original grid. The extra constraints leave the
+grid RMS weights unchanged. Retries reserve the requested precision
+from the peak budget, half for subdivision and half for STEP readback.
+An unresolved fit raises `ValueError`.
+
+Against `3c6cc0a6`, use the same six windows and 45,735 probes above.
+Reopen the exported STEP and check all 4,186 clipped triangles at
+0.000001 mm precision. The roof, hood and rear glass kept their control
+nets. The other three windows needed 61 additional constraints in total.
+
+| Reopened network | Probes only | With triangles |
+|---|---:|---:|
+| Windshield upper bound, mm | 0.485549 | 0.479999 |
+| +X door upper bound, mm | 0.482908 | 0.479999 |
+| −X door upper bound, mm | 0.480476 | 0.479999 |
+| Peak on 442,368 independent rays, mm | 0.483720 | 0.479902 |
+| Midpoint RMS on 221,184 rays, mm | 0.147878 | 0.147578 |
+| Stripe direction RMS, rad/m | 1.41240 | 1.42295 |
+| Log spacing RMS, /m | 3.53573 | 3.53994 |
+
+Round peaks up. All 24 internal joins passed A+ at five densities.
+The six windows remain separate. The tighter local fit slightly increased
+stripe variation, measured over 32 light angles and a 128 × 128 midpoint
+grid with equal weight per window. Median CPU for all six fits rose
+from 37.7 to 188.6 ms over 20 alternating warm pairs on one logical CPU
+with one BLAS thread. This includes patch extraction and excludes STEP
+and the independent checks.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

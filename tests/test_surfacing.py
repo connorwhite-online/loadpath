@@ -1229,6 +1229,59 @@ def test_panel_grid_constrains_off_grid_heights_without_weighting_rms():
     np.testing.assert_allclose(grid + other.grid(17, 13)[2], 2*X, atol=1e-10)
 
 
+def test_panel_grid_bounds_an_interior_miss_across_a_seam():
+    from loadpath import classa, panelerror
+
+    x, y = np.mgrid[-1:1:17j, -1:1:13j]
+    X = np.stack((x, y, -.225*x*x - .30*y*y), axis=-1)
+    # All three corners lie at z = -.3. The entire rim passes, but
+    # the quadratic misses the triangle centroid on the seam by .3.
+    xyz = X[[0, 16, 8], [3, 3, 12]]
+    uv = (xyz[:, :2] + 1)/2
+    samples = np.vstack(([.5, .5, 0, 0, 0], np.column_stack((uv, xyz))))
+    samples.flags.writeable = False
+    opts = dict(u_seams=[8], poles=(7, 6), peak_method="project", max_deviation=.25, peak_samples=samples)
+    free, _ = S.fit_panel_grid(X, .1, **opts)
+    assert free.fit["maxDeviation"] < 1e-12
+    ev = classa._BSplineFace.from_surface(free)
+    assert panelerror._loop_peak(ev, xyz, uv, 1e-6)["upper"] < .25
+    assert panelerror.triangle_peak(free.face(), xyz, [[0, 1, 2]], uv, 1e-6)["lower"] > .29
+
+    # The first probe, at the same XY as the centroid, is a separate
+    # constraint. Neither its XYZ nor its index belongs to the triangle.
+    fit, patches = S.fit_panel_grid(X, .1, **opts, peak_triangles=[[1, 2, 3]], triangle_precision=1e-5)
+    assert fit.fit["triangleWitnessUV"] and fit.fit["peakSampleCount"] == len(samples)
+    assert fit.fit["maxDeviation"] == fit.fit["trianglePeak"]["upper"] <= .25
+    peak = panelerror.triangle_peak(fit.face(), xyz, [[0, 1, 2]], uv, 1e-7)
+    assert peak["upper"] <= .25
+    actual = np.array([fit(u, v)[0, 0] for u, v in samples[:, :2]])
+    np.testing.assert_allclose(fit.fit["peakSampleMax"], np.linalg.norm(actual - samples[:, 2:], axis=1).max())
+    d = np.linalg.norm(fit.grid(17, 13)[2] - X, axis=2)
+    np.testing.assert_allclose(fit.fit["rmsDeviation"], np.sqrt(np.mean(d**2)))
+    assert fit.fit["rmsDeviation"] <= .1
+    for face, u in zip(patches, (1., 0.)):
+        assert np.linalg.norm(face[0](u, .5)[0, 0] - xyz.mean(axis=0)) <= .25
+    assert classa.check(S.sew(sum(patches, [])), target="A+")["pass"]
+
+
+def test_panel_grid_triangle_inputs_and_already_bounded_net():
+    x, y = np.mgrid[0:1:13j, 0:1:9j]
+    X = np.stack((x, y, x + y), axis=-1)
+    xyz = X[[0, 12, 0], [0, 0, 8]]
+    samples = np.column_stack((xyz[:, :2], xyz))
+    opts = dict(max_deviation=.1, peak_method="project", peak_samples=samples, u_seams=[6], poles=(6, 6))
+    plain, _ = S.fit_panel_grid(X, .05, **opts)
+    opts.update(peak_triangles=[[0, 1, 2]], triangle_precision=1e-5)
+    whole, _ = S.fit_panel_grid(X, .05, **opts)
+    np.testing.assert_array_equal(whole.poles, plain.poles)
+    assert not whole.fit["triangleWitnessUV"] and whole.fit["trianglePeak"]["upper"] <= .1
+    for changes in (dict(peak_triangles=None), dict(peak_samples=None), dict(peak_method="fair"),
+                    dict(triangle_precision=None), dict(triangle_precision=.1), dict(max_deviation=None),
+                    dict(peak_triangles=[[0, 1, 3]]), dict(peak_triangles=[[0., 1., 2.]])):
+        with np.testing.assert_raises_regex(ValueError, "triangle"):
+            S.fit_panel_grid(X, .05, **dict(opts, **changes))
+
+
 def test_panel_probe_cache_reuses_each_axis_within_the_matrix_budget():
     from collections import OrderedDict
     from unittest.mock import patch
