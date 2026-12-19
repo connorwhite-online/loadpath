@@ -1,0 +1,221 @@
+"""
+Safe booleans for B-rep shapes: `fuse`, `cut`, `common`.
+
+Raw OpenCascade booleans fail quietly in two ways an agent cannot see until a
+later step breaks: a repair pass (ShapeFix) edits the shapes it is given, and
+near-coincident faces give a "valid" solid that every later boolean then
+refuses (one bake-off SUV came out as 19 solids because a union failed).
+These wrappers never touch the inputs (every boolean runs on copies), check
+what came out, and return the result with a short report instead of raising:
+
+    body, rep = fuse(body, lamp)                 # one tool
+    body, rep = fuse(body, [flare, bumper, lamp])  # several, one at a time
+    body, rep = cut(body, window_tool)
+    if not rep["ok"]: print(rep["failed"])
+
+A result is accepted only if it is valid, has the expected number of solids
+(`expect_solids`, default 1; None skips), has a volume that fits the operation
+(fuse between the larger input and the sum, cut at most `a`, common at most
+the smaller), and a later boolean still works on it (a probe slice through
+the middle: the two halves' volumes must add to the whole). Strategies are
+tried in order until one is accepted: plain, fuzzy values 1e-6..1e-3 of the
+part size, then ShapeFix on copies of the inputs. When none is, the shape
+returned is the unchanged `a` (never a half-broken result) and
+`report["ok"]` is False with every attempt listed. With a list of tools a
+failing one is skipped and named in `report["skipped"]`; the rest still apply.
+
+Assumption: volumes come from the mesh (`volume`), since GProp volumes are
+unreliable on trimmed B-spline solids; the sanity band is 0.5 % of the larger
+input's volume. Checked on boxes with coincident and near-coincident faces,
+disjoint inputs, and inputs left bit-identical (tests/test_booleans.py).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+_FUZZ = (1e-6, 1e-5, 1e-4, 1e-3)      # fractions of the part's size
+_BAND = 5e-3                          # volume sanity, fraction of the larger input
+
+
+def _shape(x):
+    """A TopoDS_Shape from a shape, a surfacing.Surface or a build123d shape."""
+    if hasattr(x, "face") and callable(x.face):
+        return x.face()
+    if hasattr(x, "wrapped"):
+        return x.wrapped
+    return x
+
+
+def _copy(s):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    return BRepBuilderAPI_Copy(s, True, False).Shape()
+
+
+def solids(shape):
+    """The solids in a shape."""
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+    ex, out = TopExp_Explorer(shape, TopAbs_SOLID), []
+    while ex.More():
+        out.append(ex.Current())
+        ex.Next()
+    return out
+
+
+def is_valid(shape):
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    return (not shape.IsNull()) and BRepCheck_Analyzer(shape).IsValid()
+
+
+def volume(shape, tolerance=0.02):
+    """Volume in mm^3 from the tessellation (signed divergence sum), the
+    value to trust on B-spline solids."""
+    from .surfacing import mesh
+    m = mesh(shape, tolerance)
+    if len(m.faces) == 0:
+        return 0.0
+    V = np.asarray(m.vertices, float)
+    F = np.asarray(m.faces)
+    return float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6.0)
+
+
+def size(shape):
+    """Diagonal of the exact-enough bounding box, mm."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    b = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, b, True, False)
+    lo, hi = b.CornerMin(), b.CornerMax()
+    return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
+
+
+def _heal(s):
+    from OCP.ShapeFix import ShapeFix_Shape
+    fx = ShapeFix_Shape(s)
+    fx.Perform()
+    return fx.Shape()
+
+
+def _run(op, a, b, fuzzy):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+    from OCP.OCP.collections import List_TopoDS_Shape
+    algo = {"fuse": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "common": BRepAlgoAPI_Common}[op]()
+    A, B = List_TopoDS_Shape(), List_TopoDS_Shape()
+    A.Append(a)
+    B.Append(b)
+    algo.SetArguments(A)
+    algo.SetTools(B)
+    if fuzzy:
+        algo.SetFuzzyValue(float(fuzzy))
+    algo.Build()
+    if not algo.IsDone():
+        return None
+    return algo.Shape()
+
+
+def _probe(shape, vol):
+    """A later boolean still works: slice through the middle, the halves add up."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    bb = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, bb, True, False)
+    lo = np.array([bb.CornerMin().X(), bb.CornerMin().Y(), bb.CornerMin().Z()])
+    hi = np.array([bb.CornerMax().X(), bb.CornerMax().Y(), bb.CornerMax().Z()])
+    ax = int(np.argmax(hi - lo))
+    mid = 0.5 * (lo[ax] + hi[ax]) + 0.0137 * (hi[ax] - lo[ax])       # off any symmetry plane
+    pad = 0.1 * float(np.max(hi - lo)) + 1.0
+    p0, p1 = lo - pad, hi + pad
+    p0[ax] = mid
+    slab = BRepPrimAPI_MakeBox(gp_Pnt(*p0), gp_Pnt(*p1)).Shape()
+    try:
+        part_in = _run("common", _copy(shape), slab, 0)
+        part_out = _run("cut", _copy(shape), slab, 0)
+        if part_in is None or part_out is None:
+            return False
+        if not (is_valid(part_in) and is_valid(part_out)):
+            return False
+        return abs(volume(part_in) + volume(part_out) - vol) <= _BAND * max(vol, 1e-9)
+    except Exception:
+        return False
+
+
+def _accept(op, res, va, vb, expect_solids):
+    """(ok, why, volume) for a boolean's result."""
+    if res is None or res.IsNull():
+        return False, "no result", 0.0
+    if not is_valid(res):
+        return False, "invalid", 0.0
+    n = len(solids(res))
+    if expect_solids is not None and n != expect_solids:
+        return False, f"{n} solids, expected {expect_solids}", 0.0
+    v = volume(res)
+    tol = _BAND * max(abs(va), abs(vb), 1e-9)
+    lo, hi = {"fuse": (max(va, vb), va + vb),
+              "cut": (max(va - vb, 0.0), va),
+              "common": (0.0, min(va, vb))}[op]
+    if not (lo - tol <= v <= hi + tol):
+        return False, f"volume {v:.4g} outside [{lo:.4g}, {hi:.4g}]", v
+    if v > 0 and n and not _probe(res, v):
+        return False, "a later boolean fails on it", v
+    return True, "ok", v
+
+
+def _one(op, a, b, expect_solids):
+    """One boolean, strategies in order. (shape or None, report)."""
+    va, vb = volume(a), volume(b)
+    sz = max(size(a), size(b), 1e-9)
+    plan = [("plain", 0.0, False)] + [(f"fuzzy {f:g}", f * sz, False) for f in _FUZZ] \
+        + [("healed inputs", 0.0, True), ("healed inputs, fuzzy 1e-5", 1e-5 * sz, True)]
+    tries = []
+    for name, fz, heal in plan:
+        ca, cb = _copy(a), _copy(b)           # the boolean (and ShapeFix) only ever see copies
+        try:
+            if heal:
+                ca, cb = _heal(ca), _heal(cb)
+            res = _run(op, ca, cb, fz)
+            ok, why, v = _accept(op, res, va, vb, expect_solids)
+        except Exception as e:                # OpenCascade raises on some bad input
+            res, ok, why, v = None, False, f"{type(e).__name__}: {e}", 0.0
+        tries.append({"strategy": name, "ok": ok, "why": why})
+        if ok:
+            return res, {"ok": True, "strategy": name, "solids": len(solids(res)),
+                         "volume": v, "attempts": tries}
+    return None, {"ok": False, "failed": tries[-1]["why"] if tries else "no strategy",
+                  "attempts": tries}
+
+
+def _apply(op, a, tools, expect_solids):
+    a = _shape(a)
+    if not isinstance(tools, (list, tuple)):
+        tools = [tools]
+    cur, steps, skipped = a, [], []
+    for i, t in enumerate(tools):
+        res, rep = _one(op, cur, _shape(t), expect_solids)
+        rep["tool"] = i
+        steps.append(rep)
+        if rep["ok"]:
+            cur = res
+        else:
+            skipped.append(i)
+    report = {"ok": not skipped, "operation": op, "tools": len(tools), "skipped": skipped,
+              "solids": len(solids(cur)), "steps": steps}
+    if skipped:
+        report["failed"] = "; ".join(f"tool {i}: {steps[i]['failed']}" for i in skipped)
+    return cur, report
+
+
+def fuse(a, b, expect_solids=1):
+    """Union of `a` with `b` (one shape or a list). Returns (shape, report)."""
+    return _apply("fuse", a, b, expect_solids)
+
+
+def cut(a, b, expect_solids=1):
+    """`a` minus `b` (one shape or a list). Returns (shape, report)."""
+    return _apply("cut", a, b, expect_solids)
+
+
+def common(a, b, expect_solids=1):
+    """Intersection of `a` with `b` (one shape or a list). Returns (shape, report)."""
+    return _apply("common", a, b, expect_solids)
