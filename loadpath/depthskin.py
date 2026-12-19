@@ -159,7 +159,12 @@ def load_depth(path, sidecar=None):
         raise ValueError(f"the sidecar says {side['width_px']} x {side['height_px']} px, the file is {W} x {H}")
     near, far, px = float(side["near_mm"]), float(side["far_mm"]), float(side["pixel_mm"])
     right, up, toward = (np.asarray(side[k], float) for k in ("right_axis", "up_axis", "toward_camera_axis"))
-    depth = far + (img.astype(float) - 1) / 65534.0 * (near - far)       # mm along `toward`
+    depth = far + (img.astype(float) - 1) / 65534.0 * (near - far)       # mm along `toward`, an absolute coordinate
+    if "scale" in side and "offset" in side:                              # the same decoding written as value x scale + offset
+        alt = img.astype(float) * float(side["scale"]) + float(side["offset"])
+        live = img > 0
+        if live.any() and np.abs(alt[live] - depth[live]).max() > 0.01:
+            raise ValueError("the sidecar's scale/offset and near_mm/far_mm decode the depth differently (> 0.01 mm)")
     depth[img == 0] = np.nan
     # View convention: depth grows away from the camera along d = -toward; rows go down: v = -up
     d, u, v = -toward, right, -up
