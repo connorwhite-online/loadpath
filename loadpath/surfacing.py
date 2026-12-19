@@ -71,7 +71,8 @@ the outcome and reports instead of raising; `softedge.soften` rounds chosen
 edges in a guarded worker process and reports the edges it skipped; `brepcheck` has `check(shape)`, an exact
 `bbox`, and `feature_preview` (hidden-line silhouette and crease drawings);
 `sections` builds sections with corner radii whose points correspond and fits
-creased skins as panels that share their crease lines.
+creased skins as panels that share their crease lines; `recess.pocket`
+cuts recesses and openings with a floor parallel to the skin.
 
 `surfacequality` checks what comes out (curvature, zebra, continuity across
 edges); `sketchmatch` measures it against the designer's sketches.

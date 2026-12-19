@@ -85,6 +85,8 @@ def size(shape):
     from OCP.BRepBndLib import BRepBndLib
     b = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, b, True, False)
+    if b.IsVoid():
+        return 0.0
     lo, hi = b.CornerMin(), b.CornerMax()
     return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
 
