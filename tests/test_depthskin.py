@@ -163,3 +163,11 @@ if __name__ == "__main__":
         if k.startswith("test_"):
             f()
             print("ok", k)
+
+
+def test_skin_from_views_makes_a_valid_step_of_a_ball(tmp_path):
+    ball = trimesh.creation.icosphere(4, 15.0)
+    views = [D.render(ball, d, 1.0) for d in ((0, 0, -1), (0, 0, 1), (1, 0, 0))]
+    rep = D.skin_from_views(views, str(tmp_path / "ball.step"), pitch=1.0, tolerance=0.3)
+    assert rep["carve"]["volume"] == pytest.approx(ball.volume, rel=0.05)
+    assert (tmp_path / "ball.step").exists(), rep
