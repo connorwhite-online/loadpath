@@ -1,0 +1,71 @@
+"""SubD cage to STEP and cage edits by region.
+
+Run: python3 tests/test_cagestep.py
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np
+import pytest
+
+pytest.importorskip("OCP")
+from loadpath import cagestep as G
+from loadpath.subd import Cage, Hierarchy, subdivision_matrix
+
+TMP = Path(tempfile.mkdtemp())
+
+
+def cube_cage(creased, levels):
+    V = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float) * 40
+    Q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    c = V[Q].mean(1)
+    n = np.cross(V[Q[:, 2]] - V[Q[:, 0]], V[Q[:, 3]] - V[Q[:, 1]])
+    flip = (n * (c - V.mean(0))).sum(1) < 0
+    Q[flip] = Q[flip][:, ::-1]
+    cage = Cage(V, Q)
+    cage = Cage(V, Q, sharp=cage.E if creased else None)
+    for _ in range(levels):
+        S, Q2, sh = subdivision_matrix(cage)
+        cage = Cage(S @ cage.V, Q2, sharp=sh)
+    return cage
+
+
+def test_creased_cage_to_step():
+    rep = G.cage_to_step(cube_cage(True, 2), TMP / "box.step")
+    assert rep["valid"] and rep["freeEdges"] == 0 and rep["stepFaces"] == 6
+    assert rep["volume"] == pytest.approx(64000, rel=1e-3)          # creases stayed sharp: a true box
+
+
+def test_loop_follows_a_curve_and_stays_quads():
+    cage = cube_cage(False, 2)
+    L = Hierarchy(cage, 3).limit()
+    top = L[(np.abs(L[:, 1] - 12) < 0.8) & (L[:, 2] > L[:, 2].max() - 12)]
+    top = top[np.argsort(top[:, 0])][::6]
+    new, rep = G.insert_loop(cage, top)
+    assert len(new.Q) > len(cage.Q) and new.Q.shape[1] == 4
+    assert rep["loopDeviation"] < 0.1 and rep["pulledToCurve"] > 0
+    assert G.cage_to_step(new, TMP / "loop.step")["valid"]
+
+
+def test_faces_in_and_inset_region():
+    cage = cube_cage(True, 2)
+    outline = np.array([[5, 5, 50], [35, 5, 50], [35, 35, 50], [5, 35, 50.0]])
+    top = G.faces_in(cage, outline, (0, 0, -1))
+    assert len(top) > 0 and np.allclose(cage.V[cage.Q[top]][:, :, 2].mean(1), 40, atol=1.0)
+    ins = G.inset_region(cage, outline, (0, 0, -1), 0.5)
+    assert ins is not None and len(ins.Q) > len(cage.Q) and G.cage_to_step(ins, TMP / "inset.step")["valid"]
+
+
+def test_open_cage_is_refused():
+    from loadpath.subd import CageTopologyError
+    with pytest.raises(CageTopologyError):
+        Cage(np.eye(4, 3), [[0, 1, 2, 3]])
+
+
+if __name__ == "__main__":
+    for k, f in sorted(globals().items()):
+        if k.startswith("test_"):
+            f()
+            print("ok", k)

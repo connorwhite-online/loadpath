@@ -635,3 +635,14 @@ ladder leaves 36.
   lost try with finer spots.
 - A coarse first cage can come out with holes round thin members; the
   density search then steps finer (2.5x) until it closes.
+
+## From your own cage, and cage edits by region
+
+`loadpath.cagestep` skips the fitting: `cage_to_step(Cage(V, Q, sharp=creases), "out.step")`
+writes the patches on a closed all-quad cage's limit surface (a creased box
+cage gives 6 faces and 64,000 mm3 exactly). `faces_in` and `inset_region`
+select and inset the faces inside an outline drawn in a view, and
+`insert_loop` splits the strip of quads a curve runs along and pulls the new
+loop onto the curve, reporting how far it is from the curve and how much the
+surface moved. Cages must be closed; see the module docstring for the
+assumptions.
