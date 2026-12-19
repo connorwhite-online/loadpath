@@ -594,3 +594,7 @@ Ripples in a cage's control points become stripe wiggle in the STEP. `cagefair.f
 ### Creases for an automatic cage
 
 `cagecreases.sharp_pairs(cage, mesh)` finds the source mesh's hard edges (dihedral over 30 degrees) and returns the cage edges that run along them as vertex pairs for `Cage(V, Q, sharp=pairs)`; `snap=True` also moves those vertices onto the hard edges. An edge qualifies when its midpoint is within 0.4 x its length of a hard edge and it runs within 30 degrees of it, so a neighbouring row or a crossing edge is not picked. Checked on a box: exactly its 12 edges (48 cage edges), none on a sphere.
+
+### A concept line as a crease, and where a cage drifted from its concept
+
+`cagestep.crease_along(cage, polyline)` is `insert_loop` plus marking the loop's edges along the curve sharp (the rest of the ring stays smooth) and pulling them until their limit points sit on the curve; the report has `creaseEdges` and `creaseDeviation` (mm, at the creased vertices). `cagedev.by_face(cage, mesh=...)` or `by_face(cage, views=[View, ...])` measures the cage's limit surface against a reference mesh (signed when watertight, and how far the reference lies from the cage by face) or depth pictures (signed along the ray), one row per cage quad: `faces["max"]`, `["signed"]`, `["mean"]`, `["referenceMiss"]`, the quad centres and the worst faces. On a rounded-cube cage a 1 mm bump on the reference lights only the faces beside it.
