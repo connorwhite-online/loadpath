@@ -72,6 +72,37 @@ def test_skin_from_one_picture_trimmed_to_an_outline():
     assert rep["areaAfter"] == pytest.approx(cap, rel=0.02) and rep["fit"]["maxDeviation"] < 0.15
 
 
+def test_pixel_lands_where_the_sidecar_axes_say_for_any_view():
+    import json
+    import tempfile
+    pytest.importorskip("PIL")
+    from PIL import Image
+    tmp = Path(tempfile.mkdtemp())
+    W, H, px = 64, 48, 0.7
+    near, far = 30.0, -10.0
+    s3 = 1 / np.sqrt(3)
+    toward = np.array([s3, -s3, s3])                              # a three-quarter view
+    right = np.cross([0, 0, 1.0], toward); right /= np.linalg.norm(right)
+    up = np.cross(toward, right)
+    val = np.full((H, W), 40000, np.uint16)
+    val[5, 7] = 1
+    Image.fromarray(val).save(tmp / "q.png")
+    side = {"near_mm": near, "far_mm": far, "width_px": W, "height_px": H, "pixel_mm": px, "right_axis": right.tolist(),
+            "up_axis": up.tolist(), "toward_camera_axis": toward.tolist(), "scale": (near - far) / 65534, "offset": far - (near - far) / 65534}
+    (tmp / "q.png.json").write_text(json.dumps(side))
+    v = D.load_depth(tmp / "q.png")
+    d, u, vv = v.axes()
+    for (row, col, vv_) in ((5, 7, 1), (20, 50, 40000)):
+        depth = far + (vv_ - 1) / 65534 * (near - far)
+        want = right * ((col + 0.5) - W / 2) * px + up * (H / 2 - (row + 0.5)) * px + toward * depth
+        got = np.asarray(v.origin) + (col * u + row * vv) * v.pixel + v.depth[row, col] * d
+        assert np.abs(got - want).max() < 1e-9                    # mirrored or swapped axes would miss by mm
+    side["scale"] = 0.5                                           # a scale/offset that disagrees with near/far is refused
+    (tmp / "q.png.json").write_text(json.dumps(side))
+    with pytest.raises(ValueError, match="decode"):
+        D.load_depth(tmp / "q.png")
+
+
 def test_a_hole_in_the_picture_fails_instead_of_fitting_across_it():
     ball = trimesh.creation.icosphere(4, 15.0)
     v = D.render(ball, (0, 0, -1), 0.5)
