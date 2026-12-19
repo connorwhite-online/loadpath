@@ -44,3 +44,9 @@ def test_a_smooth_mesh_has_no_hard_edges():
     c, _ = box_and_cage()
     pairs, rep = K.sharp_pairs(c, trimesh.creation.icosphere(3, 20.0))
     assert len(pairs) == 0
+
+
+def test_min_chain_drops_fragments():
+    c, m = box_and_cage()
+    assert len(K.sharp_pairs(c, m, min_chain=4)[0]) == 48          # each box edge is one chain of four
+    assert len(K.sharp_pairs(c, m, min_chain=5)[0]) == 0
