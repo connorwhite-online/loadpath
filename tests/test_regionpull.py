@@ -58,6 +58,66 @@ def test_empty_outline_is_refused():
         R.Region.from_outline(faces, np.array([[500, 500, 50], [510, 500, 50], [510, 510, 50.0]]), (0, 0, -1))
 
 
+TOP = np.array([[40, -10, 30], [90, -10, 30], [90, 10, 30], [40, 10, 30.0]])
+
+
+def test_beyond_the_blend_nothing_moves_and_has_its_own_line():
+    faces = skin()
+    reg = R.Region.from_outline(faces, TOP, (0, 0, -1))
+    new, rep = R.region_pull(faces, reg, 2.0, 12.0)
+    assert rep["beyondBlend"]["max"] <= 0.01 and rep["outside"]["max"] > 1.0       # the blend moves, beyond it does not
+    assert rep["direction"][2] > 0.8                                              # default is the surface normal (up), not the view (down)
+    assert rep["peak"] == pytest.approx(2.0, abs=0.03)
+
+
+def test_wrapped_one_piece_surface_pulls():
+    from loadpath import tube as T
+    th = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+    g = np.array([np.c_[np.full(32, x), 1.4 * (12 - 4 * x / 100) * np.cos(th), (12 - 4 * x / 100) * np.sin(th)] for x in np.linspace(0, 100, 9)])
+    tube = T.fit_tube(T.dome(g, rows=8))
+    assert tube.vperiodic
+    reg = R.Region.from_outline([tube], [[20, -5, 12], [40, -5, 12], [40, 5, 12], [20, 5, 12]], (0, 0, -1), pitch=1.5)
+    new, rep = R.region_pull([tube], reg, 2.0, 15.0, direction=(0, 0, 1), max_poles=300)
+    assert rep["ok"], rep
+    assert rep["beyondBlend"]["max"] <= 0.01
+
+
+def test_keep_curves_stay_exactly_and_set_the_blend():
+    faces = skin()
+    reg = R.Region.from_outline(faces, TOP, (0, 0, -1))
+    keep = [np.c_[np.full(20, 130.0), np.linspace(-10, 10, 20), np.full(20, 30.0)]]      # a curve on the top, 40 mm from the selection
+    # snap the curve onto the skin by evaluating the nearest face points
+    P = np.concatenate([f(np.linspace(0, 1, 60), np.linspace(0, 1, 60)).reshape(-1, 3) for f in faces])
+    keep = [np.array([P[np.argmin(np.linalg.norm(P - q, axis=1))] for q in keep[0]])]
+    new, rep = R.region_pull(faces, reg, 2.0, None, keep=keep)
+    assert rep["falloff"] == pytest.approx(2 * float(reg.mesh_dist(keep[0]).min()), rel=1e-6)
+    moves = []
+    for q in keep[0]:
+        for f, g in zip(faces, new):
+            u = np.linspace(0, 1, 201)
+            A, Bm = f(u, u).reshape(-1, 3), g(u, u).reshape(-1, 3)
+            k = np.argmin(np.linalg.norm(A - q, axis=1))
+            if np.linalg.norm(A[k] - q) < 0.3:
+                moves.append(np.linalg.norm(Bm[k] - A[k]))
+    assert moves and max(moves) < 5e-3
+
+
+def test_part_of_one_face_is_a_selection():
+    faces = skin()
+    reg = R.Region.from_uv(faces, 0, (0.3, 0.6, 0.3, 0.6))
+    new, rep = R.region_pull(faces, reg, 1.5, 10.0, direction=(0, 0, 1))
+    assert rep["ok"] and rep["inside"]["max"] == pytest.approx(1.5, abs=0.05) and rep["beyondBlend"]["max"] <= 0.01
+
+
+def test_surface_distance_stretch_and_pointwise_run():
+    faces = skin()
+    reg = R.Region.from_outline(faces, TOP, (0, 0, -1))
+    for kw in ({"distance": "surface", "tol": 0.05}, {"distance": "stretched", "stretch": (0.3, 1, 1)}, {"direction": "pointwise"}):
+        new, rep = R.region_pull(faces, reg, 1.0, 10.0, **kw)
+        assert rep["ok"] and rep["facesChanged"] >= 1 and rep["inside"]["max"] == pytest.approx(1.0, abs=0.06), (kw, rep)
+        assert rep["beyondBlend"]["max"] <= 0.05, kw
+
+
 if __name__ == "__main__":
     for k, f in sorted(globals().items()):
         if k.startswith("test_"):

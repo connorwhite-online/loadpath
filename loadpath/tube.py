@@ -22,10 +22,11 @@ lamp will cross it (a seam crossing a boolean tool is what breaks the cut).
 `seam_clear(grid, points, radius)` tells which seam positions keep `radius`
 mm from the given points.
 
-`poles` defaults to two more than the rows: the dome's rows are packed closer
-than the tube's, and uniform knots with fewer poles missed by 0.07-2 mm.
+`poles` defaults to two more than the rows (the dome's rows are packed closer
+than the tube's) and `fair` (second difference of the pole rows, relative) keeps the
+surface from oscillating between the data rows.
 Checked in tests/test_tube.py: a tapered oval tube closed with a dome fits
-the grid to 3e-6 mm, the tip is one point and the surface meets it square (1 % of the length back
+the grid within 0.01 mm and keeps its parametric speed under 3 x the mean between the rows, the tip is one point and the surface meets it square (1 % of the length back
 the axial rise is under 0.4 of the radial run; 0.06 / 0.39 measured).
 """
 from __future__ import annotations
@@ -59,7 +60,7 @@ def dome(grid, height=None, rows=6):
     return G
 
 
-def fit_tube(grid, poles=None, tip=True, fair=1e-9):
+def fit_tube(grid, poles=None, tip=True, fair=1e-4):
     """Fit `grid` as a periodic tube; with `tip` its last row is a single
     point and the last pole row is that point."""
     X = np.asarray(grid, float)
@@ -76,16 +77,23 @@ def fit_tube(grid, poles=None, tip=True, fair=1e-9):
     Y = (X - tipp) @ F                                       # data in the tip frame, tip at the origin
     Bu = S.basis(nu, 3, False, np.linspace(0, 1, mu))
     Bv = S.basis(nv, 3, True, np.linspace(0, 1, mv, endpoint=False))
-    # last pole row = the tip (all zero), next-to-last row has axis coordinate 0: solve the rest, per coordinate
-    rest = Y.copy()                                          # nothing to subtract: the fixed values are zero
-    P = np.zeros((nu, nv, 3))
-    free_all = Bu[:, :nu - 1]
-    free_ax = Bu[:, :nu - 2]
+    # last pole row = the tip (all zero), next-to-last row has axis coordinate 0; the rest minimizes the data
+    # misfit plus `fair` x the second difference of the pole rows (an exact interpolation of 17 rows with 19
+    # poles oscillates between the rows: poles 60, -13, 32 mm in x, speed 2900 mm per unit u)
+    D = np.zeros((nu - 2, nu))
+    for k in range(nu - 2):
+        D[k, k:k + 3] = (1, -2, 1)
+    lam = float(fair) * np.trace(Bu.T @ Bu) / nu
     Pinv = np.linalg.pinv(Bv)
-    P[:nu - 1, :, 0] = 0.0
-    P[:nu - 2, :, 0] = np.linalg.pinv(free_ax) @ rest[:, :, 0] @ Pinv.T      # axis: last two rows are 0
+    P = np.zeros((nu, nv, 3))
+
+    def solve(free, y):
+        A = Bu[:, free].T @ Bu[:, free] + lam * D[:, free].T @ D[:, free]
+        return np.linalg.solve(A, Bu[:, free].T @ y @ Pinv.T)
+
+    P[:nu - 2, :, 0] = solve(np.arange(nu - 2), Y[:, :, 0])                 # axis: last two rows are 0
     for k in (1, 2):
-        P[:nu - 1, :, k] = np.linalg.pinv(free_all) @ rest[:, :, k] @ Pinv.T  # across: only the tip row is 0
+        P[:nu - 1, :, k] = solve(np.arange(nu - 1), Y[:, :, k])             # across: only the tip row is 0
     P = P @ F.T + tipp
     t = S.Surface(P, 3, 3, False, True)
     u = np.linspace(0, 1, mu)

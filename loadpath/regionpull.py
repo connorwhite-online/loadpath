@@ -23,6 +23,8 @@ has a zero field and is returned unchanged (identical poles).
 What is reported (all measured on the exact surfaces at the same parameters,
 never on a coarse mesh, which gave false ~1 mm readings):
 `peak` (largest displacement along the direction, to compare with the request),
+`beyondBlend` (movement past the blend, on its own: only the fit tolerance, since
+poles whose influence lies wholly beyond are put back exactly),
 `inside` / `outside` (max, rms; the outside's worst point and face),
 `fitMiss` (largest distance of a refit face from the field), `seamGap` (largest
 gap across edges the faces shared before, after; `seamGapBefore` is the
@@ -30,10 +32,16 @@ skin's own), `features` (edges between
 faces that are creases, and any named curves in `features=`, that lie in the
 selection or its falloff zone, each with the move it got).
 
-Assumptions: distance is straight-line in space, not along the surface, so a
-thin part's far wall inside `falloff` moves too (it shows in `outside`);
-faces are untrimmed B-spline surfaces (a Surface); `direction` defaults to
-the mean surface normal of the selection (give one for a fixed pull axis).
+Options: `direction` defaults to the selection's mean surface normal ("pointwise" =
+each point along its own normal, "view" = an outline's viewing direction, or a
+vector); `distance` "3d" (default), "surface" (along the skin: a thin part's far wall
+is not near; read from a 2 mm mesh, fit ~0.07 mm, use tol=0.05, slow: ~40 s on 2
+faces) or "stretched" (per-axis factors); `keep` curves that stay put and set the
+blend; `Region.from_uv` selects part of one face. Faces with a periodic direction
+(a one-piece wrapped tube) refine by doubling their poles.
+
+Assumptions: faces are untrimmed B-spline surfaces (a Surface); with the default 3D
+distance a thin part's far wall inside `falloff` moves too (it shows in `outside`).
 Checked on a creased two-panel skin (tests/test_regionpull.py) and on CarBody's 30
 faces: a 2 mm pull of an 80 x 50 mm outline on the roof, 25 mm falloff, peak 2.002 mm,
 fit miss 0.013 mm, seam gaps unchanged (0.0015 mm), 5 s. Pulling whole faces (3 mm, two
@@ -117,6 +125,18 @@ class Region:
             V.append(_points(faces[i], n).reshape(-1, 3))
             N.append(_normals(faces[i], n).reshape(-1, 3))
         return cls(np.concatenate(V), np.concatenate(T), normals=np.concatenate(N))
+
+    @classmethod
+    def from_uv(cls, faces, face, box, pitch=PITCH):
+        """Part of one face: the parameter box (u0, u1, v0, v1) of `faces[face]`."""
+        u0, u1, v0, v1 = box
+        s = faces[face]
+        n = _n_for(s, pitch)
+        u, v = np.linspace(u0, u1, n), np.linspace(v0, v1, n)
+        X = s(u, v).reshape(-1, 3)
+        nr = np.cross(s.derivative(u, v, 1, 0), s.derivative(u, v, 0, 1))
+        nr = (nr / np.maximum(np.linalg.norm(nr, axis=-1, keepdims=True), 1e-300)).reshape(-1, 3)
+        return cls(X, cls._grid_tris(n), normals=nr)
 
     @classmethod
     def from_outline(cls, faces, outline, direction, pitch=PITCH):
@@ -248,16 +268,122 @@ def _w(d, falloff):
     return 1.0 - s ** 3 * (10 - 15 * s + 6 * s * s)
 
 
-def _field(region, vec, falloff):
+def _smoother(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t ** 3 * (10 - 15 * t + 6 * t * t)
+
+
+class _Geodesic:
+    """Distance along the skin from the selection: Dijkstra over the faces'
+    sample meshes (coincident edge vertices welded), read back at any point
+    from its nearest mesh vertices (inverse-distance weighted, so it is smooth
+    at the pitch scale)."""
+
+    def __init__(self, faces, region, pitch):
+        self.region = region
+        from scipy.sparse import coo_matrix
+        from scipy.sparse.csgraph import dijkstra
+        V, T, off = [], [], 0
+        for f in faces:
+            n = _n_for(f, pitch)
+            V.append(_points(f, n).reshape(-1, 3))
+            T.append(Region._grid_tris(n, offset=off))
+            off += len(V[-1])
+        V, T = np.concatenate(V), np.concatenate(T)
+        size = float(np.ptp(V, axis=0).max())
+        tree = cKDTree(V)
+        pairs = tree.query_pairs(1e-5 * size, output_type="ndarray")               # weld the shared edges
+        parent = np.arange(len(V))
+        for a, b in pairs:
+            ra, rb = a, b
+            while parent[ra] != ra:
+                ra = parent[ra]
+            while parent[rb] != rb:
+                rb = parent[rb]
+            parent[max(ra, rb)] = min(ra, rb)
+        for k in range(len(V)):
+            r = k
+            while parent[r] != r:
+                r = parent[r]
+            parent[k] = r
+        T = parent[T]
+        e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+        e = e[e[:, 0] != e[:, 1]]
+        w = np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1)
+        G = coo_matrix((w, (e[:, 0], e[:, 1])), shape=(len(V), len(V))).tocsr()
+        src = np.where(region.mesh_dist(V) <= 1e-9 + region.eps)[0]
+        self.V = V
+        self.d = dijkstra(G, directed=False, indices=src, min_only=True)
+        self.d[~np.isfinite(self.d)] = 1e9                                            # unreachable (another piece)
+        self.tree = cKDTree(V)
+
+    def __call__(self, X):
+        flat = np.asarray(X, float).reshape(-1, 3)
+        r, i = self.tree.query(flat, k=10)
+        w = 1.0 / (r + 0.25 * r.mean(1, keepdims=True)) ** 2
+        Dx = self.V[i] - flat[:, None, :]                                              # (m, k, 3)
+        A = np.concatenate([np.ones(Dx.shape[:2] + (1,)), Dx], axis=2)                 # local plane d = a + g . dx, solved for a
+        AtW = A.transpose(0, 2, 1) * w[:, None, :]
+        M = AtW @ A + 1e-9 * np.eye(4)
+        d = np.linalg.solve(M, AtW @ self.d[i][..., None])[:, 0, 0]
+        d3 = self.region.mesh_dist(flat)
+        d = np.where(d3 <= self.region.eps, 0.0, np.maximum(d, d3))                   # 0 on the selection; never shorter than the straight line
+        return d.reshape(np.shape(X)[:-1])
+
+
+def _distance(region, faces, mode, stretch, pitch=PITCH):
+    if mode == "3d":
+        return lambda X, falloff=None: region.dist(X, falloff)
+    if mode == "stretched":
+        st = np.asarray(stretch if stretch is not None else (1, 1, 1), float)
+        sr = Region(np.asarray(region.mesh.vertices) * st, np.asarray(region.mesh.faces))
+        return lambda X, falloff=None: sr.mesh_dist(np.asarray(X, float) * st)
+    if mode == "surface":
+        g = _Geodesic(faces, region, pitch)
+        return lambda X, falloff=None: g(X)
+    raise ValueError("distance is '3d', 'surface' or 'stretched'")
+
+
+def _keep_distance(keep, spacing=1.0):
+    pts = []
+    for c in keep:
+        c = np.asarray(c, float)
+        for a, b in zip(c[:-1], c[1:]):
+            k = max(2, int(np.ceil(np.linalg.norm(b - a) / spacing)) + 1)
+            pts.append(a + (b - a) * np.linspace(0, 1, k)[:, None])
+    tree = cKDTree(np.concatenate(pts))
+    return lambda X: tree.query(np.asarray(X, float).reshape(-1, 3))[0].reshape(np.shape(X)[:-1])
+
+
+def _field(region, vec, falloff, dist=None, boxed=True, keep_dist=None, pointwise=None):
+    """The displacement field. `vec` is a fixed vector (or None with `pointwise(X)`
+    giving each point's own); `dist(X, falloff)` the distance from the selection;
+    `boxed` skips points beyond a box round the selection (3D distance only)."""
+    dist = dist or (lambda X, f=None: region.dist(X, f))
     lo, hi = region.mesh.bounds[0] - falloff, region.mesh.bounds[1] + falloff
+    if region.plane is not None:                                   # an outline reaches through the part along its view: box it in the view only
+        u_, v_, poly = region.plane
+        plo, phi = poly.min(0) - falloff, poly.max(0) + falloff
 
     def f(X):
         X = np.asarray(X, float)
         w = np.zeros(X.shape[:-1])
-        near = ((X >= lo) & (X <= hi)).all(-1)
+        if not boxed:
+            near = np.ones(X.shape[:-1], bool)
+        elif region.plane is not None:
+            P = np.stack([X @ u_, X @ v_], -1)
+            near = ((P >= plo) & (P <= phi)).all(-1)
+        else:
+            near = ((X >= lo) & (X <= hi)).all(-1)
         if near.any():
-            w[near] = _w(region.dist(X[near], falloff), falloff)
-        return vec * w[..., None]
+            d = dist(X[near], falloff)
+            wn = _w(d, falloff)
+            if keep_dist is not None:
+                dk = keep_dist(X[near])
+                wn = wn * (1.0 - _smoother(d / np.maximum(d + dk, 1e-12)))     # exactly 0 (and flat) on a keep curve
+            w[near] = wn
+        v = vec if vec is not None else pointwise(X)
+        return v * w[..., None]
     return f
 
 
@@ -267,6 +393,27 @@ def _params(s, axis, n):
     b = s.breaks(axis)
     sub = (b[:-1, None] + (b[1:] - b[:-1])[:, None] * np.arange(5)[None, :] / 4).ravel()
     return np.unique(np.concatenate([np.linspace(0.0, 1.0, n), sub]))
+
+
+def _refine(s):
+    """Halve every span. An open surface: exact knot insertion. A surface with a
+    periodic direction (it wraps all the way round): the same uniform space with
+    its spans halved (2n poles periodic, 2n - degree open), refit to `s` itself,
+    exact to rounding because the coarse uniform space lies inside the fine one."""
+    if not (s.uperiodic or s.vperiodic):
+        return refine(s)
+    if s.weights is not None or not s.uniform:
+        raise NotImplementedError("only uniform non-rational surfaces with a periodic direction can be refined here")
+    P = s.poles
+    for ax in (0, 1):
+        per = s.uperiodic if ax == 0 else s.vperiodic
+        deg = s.udeg if ax == 0 else s.vdeg
+        n = P.shape[ax]
+        n2 = 2 * n if per else 2 * n - deg
+        g = np.linspace(0.0, 1.0, 4 * n2, endpoint=not per)
+        T = np.linalg.lstsq(S.basis(n2, deg, per, g), S.basis(n, deg, per, g), rcond=None)[0]      # (n2, n)
+        P = np.moveaxis(np.tensordot(T, P, axes=(1, ax)), 0, ax)
+    return S.Surface(P, s.udeg, s.vdeg, s.uperiodic, s.vperiodic)
 
 
 def _refit(s, field, tol, max_poles):
@@ -289,12 +436,18 @@ def _refit(s, field, tol, max_poles):
             Fg = F.reshape(mu, mv, 3)
             A = np.linalg.lstsq(Bu, Fg.reshape(mu, mv * 3), rcond=1e-12)[0].reshape(nu, mv, 3)
             dP = np.linalg.lstsq(Bv, A.transpose(1, 0, 2).reshape(mv, nu * 3), rcond=1e-12)[0]
-            dP = dP.reshape(nv, nu, 3).transpose(1, 0, 2).reshape(-1, 3)
+            dP = dP.reshape(nv, nu, 3).transpose(1, 0, 2)
+            # a pole whose basis function lies wholly where the field is zero is put back exactly (no ringing reaches it)
+            nz = (np.abs(Fg).max(-1) > 1e-12).astype(float)
+            reach = ((Bu != 0).T.astype(float) @ nz @ (Bv != 0).astype(float)) > 0
+            dP = (dP * reach[..., None]).reshape(-1, 3)
         else:
             U, V = np.meshgrid(u, v, indexing="ij")
             H = s.rows(U.ravel(), V.ravel())
             # LSQR on H itself (refined knots make the normal equations hopeless); damping keeps unreached poles at zero
             dP = np.stack([lsqr(H, F[:, k], damp=1e-6, atol=1e-13, btol=1e-13, iter_lim=4000)[0] for k in range(3)], 1)
+            nzr = (np.abs(F).max(-1) > 1e-12).astype(float)
+            dP = dP * ((abs(H) > 0).T @ nzr > 0)[:, None]
         out = s.with_poles(s.poles + dP.reshape(nu, nv, 3))
         # the miss is measured against the field at the original positions, on a finer grid
         um, vm = _params(s, "u", 2 * n), _params(s, "v", 2 * n)
@@ -302,34 +455,83 @@ def _refit(s, field, tol, max_poles):
         miss = float(np.linalg.norm(out(um, vm) - Xm - field(Xm), axis=-1).max())
         if miss <= tol or nu * nv * 4 > max_poles ** 2:
             return out, miss, rounds
-        s = refine(s)
+        s = _refine(s)
     return out, miss, rounds
 
 
-def region_pull(faces, region, offset, falloff, *, direction=None, tol=0.01, max_poles=200, features=None):
-    """Pull the selected part of `faces` by `offset` mm along `direction`
-    (default: the selection's mean normal), fading over `falloff` mm outside.
-    Returns (new faces, report)."""
-    d = region.direction if direction is None and region.direction is not None else direction
-    d = region.normal if d is None else _unit(d)
-    vec = float(offset) * d
-    field = _field(region, vec, float(falloff))
+def region_pull(faces, region, offset, falloff=None, *, direction=None, distance="3d", stretch=None, keep=None,
+                tol=0.01, max_poles=200, features=None, pitch=PITCH):
+    """Pull the selected part of `faces` by `offset` mm, fading over `falloff` mm
+    outside. Returns (new faces, report).
+
+    `direction`: None = the selection's mean surface normal (outward as the
+    surface is parametrised; give a vector to flip it); "pointwise" = each
+    point moves along the normal of the selection beside it (a swelling, not
+    a shift); "view" = an outline's viewing direction (it pushes a hump
+    down); or a vector.
+    `distance`: "3d" straight line (default), "surface" along the skin (a
+    thin part's far wall is not near), "stretched" with `stretch` = (sx, sy,
+    sz) factors on the axes (a long soft blend one way, short the other).
+    `keep`: polylines that must not move. The blend is then 1 on the selection
+    and exactly 0 (flat) on each curve, split by relative distance; with
+    `falloff=None` it reaches 2 x the distance from the selection to the
+    nearest curve.
+    Poles whose influence lies wholly outside the blend are restored exactly."""
+    if direction is None:
+        d = region.normal if region.normal is not None else region.direction
+    elif isinstance(direction, str):
+        if direction == "view":
+            d = region.direction
+        elif direction == "pointwise":
+            d = None
+        else:
+            raise ValueError("direction is None, 'pointwise', 'view' or a vector")
+    else:
+        d = _unit(direction)
+    if d is None and direction != "pointwise":
+        raise ValueError("this selection has no direction: pass one")
+    keep_dist = _keep_distance(keep) if keep else None
+    if falloff is None:
+        if not keep:
+            raise ValueError("falloff is needed unless keep curves set it")
+        pts = np.concatenate([np.asarray(c, float) for c in keep])
+        falloff = 2.0 * float(region.mesh_dist(pts).min())
+        if falloff <= 0:
+            raise ValueError("a keep curve touches the selection")
+    dist = _distance(region, faces, distance, stretch, pitch)
+    pointwise = None
+    if direction == "pointwise":
+        vn = np.asarray(region.mesh.vertex_normals)
+        if region.normal is not None and (vn @ region.normal).mean() < 0:
+            vn = -vn
+        used = np.unique(np.asarray(region.mesh.faces))
+        tree = cKDTree(np.asarray(region.mesh.vertices)[used])
+        pointwise = lambda X: float(offset) * vn[used][tree.query(X.reshape(-1, 3))[1]].reshape(X.shape)
+    vec = None if pointwise else float(offset) * d
+    if pointwise:
+        field = _field(region, None, float(falloff), dist, distance == "3d", keep_dist, pointwise)
+    else:
+        field = _field(region, vec, float(falloff), dist, distance == "3d", keep_dist)
     new, miss = [], 0.0
     for s in faces:
         out, m, _ = _refit(s, field, tol, max_poles)
         new.append(out)
         miss = max(miss, m)
-    rep = compare(faces, new, region, direction=d, features=features, falloff=falloff, requested=float(offset))
+    rep = compare(faces, new, region, direction=d, features=features, falloff=falloff, requested=float(offset),
+                  dist=(lambda X, f=None: dist(X, f)))
     rep["fitMiss"] = round(miss, 5)
-    rep["direction"] = d.tolist()
-    rep["ok"] = bool(miss <= 2 * tol and abs(rep["peak"] - float(offset)) <= max(2 * tol, 0.02 * abs(offset)))
+    rep["direction"] = None if d is None else d.tolist()
+    rep["falloff"] = float(falloff)
+    peak_ok = True if d is None else abs(rep["peak"] - float(offset)) <= max(2 * tol, 0.02 * abs(offset))
+    rep["ok"] = bool(miss <= 2 * tol and peak_ok)
     return new, rep
 
 
-def compare(before, after, region=None, *, direction=None, features=None, falloff=None, requested=None, n=GRID):
+def compare(before, after, region=None, *, direction=None, features=None, falloff=None, requested=None, n=GRID, dist=None):
     """How far `after` moved from `before` (same faces, same parameters):
     inside and outside `region`, the worst outside point, the seam gaps."""
-    inside_max = outside_max = 0.0
+    inside_max = outside_max = beyond_max = 0.0
+    beyond_worst = None
     sq_in, n_in, sq_out, n_out = 0.0, 0, 0.0, 0
     worst, peak, changed = None, 0.0, 0
     for k, (a, b) in enumerate(zip(before, after)):
@@ -339,7 +541,15 @@ def compare(before, after, region=None, *, direction=None, features=None, fallof
         Xa, Xb = _points(a, n), _points(b, n)
         mv = Xb - Xa
         mag = np.linalg.norm(mv, axis=-1)
-        inside = np.ones(mag.shape, bool) if region is None else region.dist(Xa, falloff) <= region.eps
+        dd = None if region is None else (dist or region.dist)(Xa, falloff)
+        inside = np.ones(mag.shape, bool) if region is None else dd <= region.eps
+        if dd is not None and falloff is not None:
+            far = dd > falloff                                   # beyond the blend: nothing should have moved
+            if far.any():
+                mb = np.where(far, mag, 0.0)
+                ib = np.unravel_index(int(np.argmax(mb)), mb.shape)
+                if mb[ib] > beyond_max:
+                    beyond_max, beyond_worst = float(mb[ib]), {"face": k, "point": Xa[ib].round(3).tolist(), "move": round(float(mb[ib]), 6)}
         if direction is not None:
             peak = max(peak, float((mv @ _unit(direction)).max()))
         if inside.any():
@@ -356,6 +566,7 @@ def compare(before, after, region=None, *, direction=None, features=None, fallof
     rep = {"facesChanged": changed,
            "inside": {"max": round(inside_max, 4), "rms": round(float(np.sqrt(sq_in / max(n_in, 1))), 4)},
            "outside": {"max": round(outside_max, 4), "rms": round(float(np.sqrt(sq_out / max(n_out, 1))), 4), "worst": worst},
+           "beyondBlend": {"max": round(beyond_max, 6), "worst": beyond_worst},
            "peak": round(peak, 4), "seamGap": _seam_gap(before, after), "seamGapBefore": _seam_gap(before, before)}
     if requested is not None:
         rep["requested"] = requested
