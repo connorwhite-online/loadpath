@@ -110,7 +110,7 @@ jobs:
             extras: ",step,surface"
             files: >-
               tests/test_cadimport.py tests/test_latticestep.py tests/test_sharp.py tests/test_fit.py
-              tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py tests/test_build.py tests/test_surfacing.py tests/test_booleans.py tests/test_softedge.py tests/test_brepcheck.py tests/test_sections.py tests/test_recess.py tests/test_cagestep.py tests/test_regionpull.py tests/test_groove.py tests/test_classa.py tests/test_surfaceedit.py tests/test_surfedit.py tests/test_stepedit.py
+              tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py tests/test_build.py tests/test_surfacing.py tests/test_booleans.py tests/test_softedge.py tests/test_brepcheck.py tests/test_sections.py tests/test_recess.py tests/test_cagestep.py tests/test_regionpull.py tests/test_groove.py tests/test_depthskin.py tests/test_classa.py tests/test_surfaceedit.py tests/test_surfedit.py tests/test_stepedit.py
               tests/test_jointcad.py tests/test_shapes_sign.py tests/test_settle_legs.py tests/test_select.py tests/test_facenames.py
           # generated mesh in, faired surface out (resurface): the cage and
           # OpenCascade extras together
