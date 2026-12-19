@@ -48,5 +48,5 @@ def test_a_smooth_mesh_has_no_hard_edges():
 
 def test_min_chain_drops_fragments():
     c, m = box_and_cage()
-    assert len(K.sharp_pairs(c, m, min_chain=4)[0]) == 48          # each box edge is one chain of four
-    assert len(K.sharp_pairs(c, m, min_chain=5)[0]) == 0
+    assert len(K.sharp_pairs(c, m, min_chain=48)[0]) == 48         # the twelve edges meet at corners: one chain of 48
+    assert len(K.sharp_pairs(c, m, min_chain=49)[0]) == 0
