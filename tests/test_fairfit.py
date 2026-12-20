@@ -1027,6 +1027,7 @@ def test_interior_peak_changes_replay_both_step_sites_at_one_light():
     assert result["interiorChangeReference"] == "variation"
     assert "trimLoops" not in result and "zebraPeaks" not in result
     assert "interiorProbeChanges" not in result and "worstInteriorPeakChange" not in result
+    assert "interiorRegionChanges" not in result and "worstInteriorRegionChange" not in result
     assert not sweep.saved
 
     tri = base.sample_uv[faces]
@@ -1098,6 +1099,61 @@ def test_dense_interior_changes_replay_separate_step_peaks():
     assert worst["logSpacingPerM"]["probeSet"] == "standard"
 
 
+def test_interior_region_changes_keep_source_indices_around_a_hole():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import surfacing as S
+    from loadpath.benchmarks.highlightfit import _InteriorChanges, _interior_regions, _measure
+
+    points, faces = _cosine_panel()
+    # The two deleted triangles share a diagonal. All four vertices
+    # around the new hole belong to the boundary, including corner contacts.
+    hole = faces[[54, 55]]
+    faces = np.delete(faces, [54, 55], axis=0)
+    panel = trimesh.Trimesh(points, faces, process=False)
+    regions = _interior_regions(panel)
+    outer = np.flatnonzero((abs(points[:, 0]) == 10) | (abs(points[:, 1]) == 5))
+    adjacent = np.isin(faces, np.union1d(outer, hole)).any(axis=1)
+    np.testing.assert_array_equal(regions["trimAdjacent"], np.flatnonzero(adjacent.repeat(3)))
+    np.testing.assert_array_equal(regions["core"], np.flatnonzero(~adjacent.repeat(3)))
+    # A panel made entirely of boundary triangles has no core to search.
+    assert set(_interior_regions(trimesh.Trimesh(points, hole, process=False))) == {"trimAdjacent"}
+
+    fine = S.fit_scattered_panel(points, .001, (9, 9))
+    coarse = S.fit_scattered_panel(points, .03, (7, 7))
+    sweep = _InteriorChanges(("jerk", "variation"), .1, dense=True, regions=regions)
+    with TemporaryDirectory() as folder:
+        _measure(panel, fine, Path(folder)/"a.step", interior=sweep, method="jerk")
+        row = _measure(panel, coarse, Path(folder)/"b.step", interior=sweep, method="variation")
+    assert not sweep.saved
+    groups = row["interiorRegionChanges"]
+    # The panel-wide direction peak drops at every angle on this orbit,
+    # even as the peak next to the trims rises.
+    assert row["interiorProbeChanges"]["nearEdge"]["directionRadPerM"]["upper"] < 0
+    assert groups["trimAdjacent"]["nearEdge"]["directionRadPerM"]["lower"] > 0
+    tri = fine.sample_uv[faces]
+    opposite = (np.roll(tri, 1, axis=1) + np.roll(tri, -1, axis=1))/2
+    probes = (.108103018168070*tri + .891896981831930*opposite).reshape(-1, 2)
+    for k, key in enumerate(("directionRadPerM", "logSpacingPerM")):
+        for region, indices in regions.items():
+            assert set(groups[region]) == {"standard", "nearEdge", "nearVertex"}
+            peak = groups[region]["nearEdge"][key]
+            for role, fit in (("reference", fine), ("candidate", coarse)):
+                site = peak[role]
+                i = 3*site["triangle"] + site["probe"]
+                assert i in indices
+                np.testing.assert_allclose(site["uv"], probes[i])
+                scores = _zebra_scores(points, faces, fit, probes[indices], by_light=True,
+                                       lights=[np.deg2rad(peak["angleDeg"])])
+                np.testing.assert_allclose(site["rate"], 1000*scores[0, k], rtol=1e-9)
+        worst = row["worstInteriorRegionChange"][key]
+        all_peaks = [group[key] for sets in groups.values() for group in sets.values()]
+        assert worst["lower"] == max(p["lower"] for p in all_peaks)
+        assert worst["upper"] == max(p["upper"] for p in all_peaks)
+        assert worst["lower"] == groups[worst["region"]][worst["probeSet"]][key]["lower"]
+
+
 def test_dense_interior_keeps_a_rise_hidden_by_a_larger_decreasing_peak():
     from loadpath.benchmarks.highlightfit import _worst_interior_change
 
@@ -1118,7 +1174,7 @@ def test_dense_interior_keeps_a_rise_hidden_by_a_larger_decreasing_peak():
 def test_interior_peak_change_references_and_signed_face_bounds():
     from loadpath.benchmarks.highlightfit import _combine_peaks, _interior_reference, _trim_mode, benchmark
 
-    for flag in ("dense_interior", "combined_guards"):
+    for flag in ("dense_interior", "split_interior", "combined_guards"):
         for value in (True, 1, "yes"):
             with np.testing.assert_raises_regex(ValueError, flag):
                 benchmark(None, None, **{flag: value})
@@ -4771,6 +4827,7 @@ if __name__ == "__main__":
               test_zebra_change_only_counts_bounds_on_final_arcs,
               test_interior_peak_changes_replay_both_step_sites_at_one_light,
               test_dense_interior_changes_replay_separate_step_peaks,
+              test_interior_region_changes_keep_source_indices_around_a_hole,
               test_dense_interior_keeps_a_rise_hidden_by_a_larger_decreasing_peak,
               test_interior_peak_change_references_and_signed_face_bounds,
               test_step_trim_error_bounds_are_independent_per_loop,

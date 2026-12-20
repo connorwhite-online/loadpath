@@ -101,6 +101,14 @@ three sets, including the original interiorPeakChange. Its probeSet
 names the lower-bound witness. The upper bound can come from a different
 set or face. Probe j uses row j of interiorProbeBarycentrics in source
 triangle order. The extra probes affect inspection only.
+With --split-interior, compare each enabled probe set separately on
+triangles touching an outer or hole vertex (trimAdjacent) and all
+remaining triangles (core). Each face's interiorRegionChanges omits
+empty regions and uses original triangle and probe indices. The
+worstInteriorRegionChange witness names its region and probeSet.
+The upper bound can come from another region, set or face. Existing
+whole-panel comparisons stay separate. Checked on the six reopened
+Carrera faces with both losses and all three probe sets.
 interiorChangeReference names the comparison fit. Variation uses jerk.
 Highlight, balanced, guarded and peak use variation. Refined uses peak,
 zebra uses refined, span uses zebra and all trim branches use span.
@@ -416,11 +424,20 @@ def _worst_interior_change(row):
     return _worst_probe_change(row["interiorPeakChange"], row["interiorProbeChanges"])
 
 
+def _interior_regions(panel):
+    boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
+    adjacent = np.isin(panel.faces, boundary).any(axis=1)
+    # Every inspection rule stores three sites per source triangle.
+    return {name: np.flatnonzero(mask.repeat(3))
+            for name, mask in (("core", ~adjacent), ("trimAdjacent", adjacent)) if mask.any()}
+
+
 class _InteriorChanges:
     """Reuse one panel's STEP derivatives through each reference's last use."""
 
-    def __init__(self, methods, atol, *, dense=False):
+    def __init__(self, methods, atol, *, dense=False, regions=None):
         self.dense = dense
+        self.regions = regions
         self.atol = atol
         self.last = {_interior_reference(m): m for m in methods}
         self.saved = {}
@@ -450,17 +467,28 @@ class _InteriorChanges:
         if method == self.last[base]:
             del self.saved[base]
 
-        def compare_set(name):
+        def compare_set(name, subset=None):
             def stations(indices):
+                if subset is not None:
+                    indices = subset[indices]
                 return sites[name][indices], lambda k: _interior_site(indices[k])
 
             pair = before[name], fields[name]
+            if subset is not None:
+                pair = tuple(jets[subset] for jets in pair)
             return _peak_change(pair, reference, evaluate, axes, span, self.atol, stations)
 
         result = dict(interiorChangeReference=base, interiorPeakChange=compare_set("standard"))
         if self.dense:
             result["interiorProbeChanges"] = {name: compare_set(name) for name in _INTERIOR_ORBITS}
             result["worstInteriorPeakChange"] = _worst_interior_change(result)
+        if self.regions:
+            regions = {region: {name: compare_set(name, subset) for name in sites}
+                       for region, subset in self.regions.items()}
+            result["interiorRegionChanges"] = regions
+            result["worstInteriorRegionChange"] = _combine_peaks([
+                {key: dict(peak, region=region, probeSet=name) for key, peak in changes.items()}
+                for region, groups in regions.items() for name, changes in groups.items()])
         return result
 
 
@@ -517,7 +545,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
               protect_trims=False, protect_stripes=False, interior_change_atol=None, protect_interior=False,
-              dense_interior=False, combined_guards=False, split_trim_probes=False):
+              dense_interior=False, combined_guards=False, split_trim_probes=False, split_interior=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
@@ -527,6 +555,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         raise ValueError("combined_guards must be a boolean and requires match_lights when enabled")
     if not isinstance(dense_interior, (bool, np.bool_)) or (dense_interior and interior_change_atol is None):
         raise ValueError("dense_interior must be a boolean and requires interior_change_atol when enabled")
+    if not isinstance(split_interior, (bool, np.bool_)) or (split_interior and interior_change_atol is None):
+        raise ValueError("split_interior must be a boolean and requires interior_change_atol when enabled")
     if not isinstance(split_trim_probes, (bool, np.bool_)) or (split_trim_probes and trim_change_atol is None):
         raise ValueError("split_trim_probes must be a boolean and requires trim_change_atol when enabled")
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
@@ -605,7 +635,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             row["trimLengthMm"] = float(rim[1].sum())
         interior = None
         if interior_change_atol is not None:
-            interior = _InteriorChanges(methods, interior_change_atol, dense=dense_interior)
+            regions = _interior_regions(panel) if split_interior else None
+            interior = _InteriorChanges(methods, interior_change_atol, dense=dense_interior, regions=regions)
         for method, fit in _export_fits(panel, methods, band, triangle_precision, light_rounds, trim_rounds,
                                         protect_trims=protect_trims, protect_stripes=protect_stripes):
             reference = None
@@ -665,6 +696,9 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
                     name: _combine_peaks([v["interiorProbeChanges"][name] for v in values], faces)
                     for name in _INTERIOR_ORBITS}
                 summary[method]["worstInteriorPeakChange"] = _worst_interior_change(summary[method])
+            if split_interior:
+                summary[method]["worstInteriorRegionChange"] = _combine_peaks(
+                    [v["worstInteriorRegionChange"] for v in values], faces)
         if zebra_rtol is not None:
             summary[method]["zebraPeaks"] = _combine_peaks([v["zebraPeaks"] for v in values], faces)
             if trim_spacing is not None:
@@ -694,6 +728,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         report["trimChangeAtolPerM"] = float(trim_change_atol)
     if split_trim_probes:
         report["splitTrimProbes"] = True
+    if split_interior:
+        report["splitInterior"] = True
     if match_lights:
         lights = highlightfit._trim_angles(sweep_lights)
         report["matchedAnglesDeg"] = np.rad2deg(lights).tolist()
@@ -732,6 +768,8 @@ if __name__ == "__main__":
                         help="bound matching-light interior peak increases in rad/m and 1/m between fits")
     parser.add_argument("--dense-interior", action="store_true",
                         help="compare two extra sets of STEP probes separately (requires --interior-change-atol)")
+    parser.add_argument("--split-interior", action="store_true",
+                        help="separate triangles touching trims from the rest (requires --interior-change-atol)")
     parser.add_argument("--trim-change-atol", type=float,
                         help="bound matched-angle peak increases over span in rad/m and 1/m on each trim")
     parser.add_argument("--split-trim-probes", action="store_true",
@@ -760,5 +798,6 @@ if __name__ == "__main__":
                        trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
                        protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol,
                        protect_interior=args.protect_interior, dense_interior=args.dense_interior,
-                       combined_guards=args.combined_guards, split_trim_probes=args.split_trim_probes)
+                       combined_guards=args.combined_guards, split_trim_probes=args.split_trim_probes,
+                       split_interior=args.split_interior)
     print(json.dumps(report["summary"], indent=2))
