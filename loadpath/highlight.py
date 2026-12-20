@@ -15,6 +15,8 @@ Adding a sixth power on the face with separate descent on the rim
 was checked against complex steps and independent lights after STEP.
 Checked the rim-only power correction against a full-grid evaluation
 on oblique jets and the six windows, including both slope steps.
+Sharing the initial mixed residual was checked against fresh evaluations
+on unequal grids and the fitted nets and STEP bounds on all six windows.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
@@ -682,6 +684,47 @@ class _GraphLoss:
             row *= weights
 
 
+def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
+    """Freeze the projected peak and reuse its samples for the first real trial."""
+    jet = basis @ c
+    raw, square = _variation(jet, field)
+    peak = float(square.max())
+    if rim is None:
+        loss = _GraphLoss(field, weights, 4, quadratic_weight=peak)
+    elif not (peak > 0):
+        return None, None
+    elif balance_rim:
+        loss = _GraphLoss(field, weights, 6, rim, quadratic_weight=peak*peak)
+    else:
+        loss = _GraphLoss(field, weights, 6, rim, area_scale=peak)
+
+    # As in _sixth_sampler, custom fields may depend on evaluation order.
+    if ((field is not None and type(field) is not Field) or c.dtype != np.float64
+            or c.nbytes + jet.nbytes + raw.nbytes + square.nbytes > S._BASIS_CACHE_MAX_ENTRY):
+        return loss, None
+    initial = c.tobytes(), jet, raw, square
+
+    # A new trial, even a rejected one, ends the lifetime of the seed.
+    # Subsequent evaluations and every complex step use the ordinary loss.
+    def evaluate(trial):
+        nonlocal initial
+        saved, initial = initial, None
+        if saved is not None and trial.dtype == np.float64 and trial.tobytes() == saved[0]:
+            _, samples, r, s = saved
+            if rim is None:
+                scale = np.sqrt(s + loss.quadratic_weight)
+            elif loss.area_scale is not None:
+                scale = np.where(weights > 0, peak, s)
+            else:
+                scale = loss._sixth_scale(s) if loss.quadratic_weight else s
+            return samples, r * scale * _rim_weights(samples, weights, rim)
+        del saved  # Release a mismatched grid before allocating the next one.
+        samples = basis @ trial
+        return samples, loss(samples)
+
+    return loss, evaluate
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
         focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False):
@@ -1060,16 +1103,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 # For s = |variation|² and M = max s, integrate M² s
                 # over the face and s³ over the clamped edge strips.
                 start = (Ts[0] @ heights @ Ts[1].T).ravel()
-                peak = float(_variation(basis @ start, highlights)[1].max())
                 projected, rim = heights, _rim_rule(poles, 9)
-                if peak > 0:
-                    if balance_rim:
-                        # Add s³ to the area integral at the same frozen scale.
-                        loss = _GraphLoss(highlights, weights, 6, rim, quadratic_weight=peak*peak)
-                    else:
-                        loss = _GraphLoss(highlights, weights, 6, rim, area_scale=peak)
+                loss, evaluate = _mixed_start(basis, start, highlights, weights, rim=rim,
+                                              balance_rim=balance_rim)
+                if loss is not None:
                     heights = _refine(heights, project, basis, loss, origin, Ts, transform,
-                                      refine, None, certify, screen=regular,
+                                      refine, None, certify, screen=regular, evaluate=evaluate,
                                       accept_loss=loss.decreases_on_face_and_rim if balance_rim else None)
                 accepted = heights is not projected
             elif refine_loss == "repair":
@@ -1100,30 +1139,33 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 # can concentrate the correction at a few extreme samples.
                 nodes, weights = _quadrature(poles, 6)
                 basis = _TensorBasis(poles, lengths, nodes, inv)
-                quadratic_weight = 0.
-                rim = None
+                rim = evaluate = None
                 if refine_loss == "mixed":
                     # Keep both terms in the same units. Match their local
                     # energies before quadrature and without the area factor.
                     start = (Ts[0] @ heights @ Ts[1].T).ravel()
-                    quadratic_weight = float(_variation(basis @ start, highlights)[1].max())
+                    loss, evaluate = _mixed_start(basis, start, highlights, weights)
                     if balance_rim:
                         # Keep the original grid and linearization for interior
                         # peaks, including the rounding of the unpadded solve.
                         closed, area = _quadrature(poles, 6, boundary=True)
                         padded = _TensorBasis(poles, lengths, closed, inv)
                         edge = (padded @ start)[area[:, 0] == 0]
-                        if _variation(edge, highlights)[1].max() > quadratic_weight:
+                        if _variation(edge, highlights)[1].max() > loss.quadratic_weight:
                             basis, weights = padded, area
                             rim = _rim_rule(poles, 6)
-                loss = _GraphLoss(highlights, weights, 4, rim, quadratic_weight=quadratic_weight)
+                            evaluate = None  # The initial samples used the unpadded grid.
+                            loss = _GraphLoss(highlights, weights, 4, rim,
+                                              quadratic_weight=loss.quadratic_weight)
+                else:
+                    loss = _GraphLoss(highlights, weights, 4)
 
                 # Reset the multiplier when changing physical units.
                 staged = int(refine) - int(focus_steps) if refine_loss == "focus" else refine
                 first = staged if refine_loss in ("quartic", "mixed") else staged // 2
                 projected = heights
                 heights = _refine(heights, project, basis, loss, origin, Ts, transform,
-                                  first, None, certify, screen=regular,
+                                  first, None, certify, screen=regular, evaluate=evaluate,
                                   accept_loss=loss.decreases_on_face_and_rim if rim is not None else None)
                 if refine_loss == "mixed" and balance_rim:
                     accepted = heights is not projected

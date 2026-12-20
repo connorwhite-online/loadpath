@@ -5161,6 +5161,47 @@ def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
     assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_mixed_start_reuses_only_the_first_matching_projection():
+    from unittest.mock import patch
+    from loadpath import fairfit, highlight, stripefield, surfacing
+
+    class CustomField(stripefield.Field):
+        pass
+
+    rng = np.random.default_rng(381)
+    c = rng.normal(size=3)
+    other = c.copy()
+    other[0] = np.nextafter(c[0], np.inf)
+    for order, balanced in ((6, False), (9, False), (9, True)):
+        _, weights = highlight._quadrature((6, 7), order, boundary=order == 9)
+        rim = highlight._rim_rule((6, 7), order) if order == 9 else None
+        basis = rng.normal(size=(len(weights), 9, len(c)))
+        for field in (None, stripefield.Field(angles=[0., 39., 90.])):
+            loss, evaluate = highlight._mixed_start(basis, c, field, weights, rim=rim, balance_rim=balanced)
+            expected = loss(basis @ c)
+            with patch.object(fairfit, "graph_variation", wraps=fairfit.graph_variation) as graph:
+                jet, values = evaluate(c.copy())
+                assert graph.call_count == 0
+                np.testing.assert_array_equal(jet, basis @ c)
+                assert values.tobytes() == expected.tobytes()
+                evaluate(c)
+                assert graph.call_count == 1
+
+            # A different first point discards the seed, even if a later
+            # line search returns to the projected net.
+            loss, evaluate = highlight._mixed_start(basis, c, field, weights, rim=rim, balance_rim=balanced)
+            with patch.object(fairfit, "graph_variation", wraps=fairfit.graph_variation) as graph:
+                changed, _ = evaluate(other)
+                evaluate(c)
+                assert graph.call_count == 2
+                np.testing.assert_array_equal(changed, basis @ other)
+
+    assert highlight._mixed_start(basis, c, CustomField(), weights, rim=rim)[1] is None
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 1):
+        assert highlight._mixed_start(basis, c, None, weights, rim=rim)[1] is None
+    assert highlight._mixed_start(basis, np.zeros_like(c), None, weights, rim=rim) == (None, None)
+
+
 def test_mixed_refinement_freezes_the_projected_peak_across_rounds():
     from unittest.mock import patch
     from loadpath import highlight
@@ -5172,11 +5213,15 @@ def test_mixed_refinement_freezes_the_projected_peak_across_rounds():
 
     def record(basis, loss, jet, delta, r):
         if loss.power == 4:
+            if not peaks:
+                # The peak and initial residual share this projection.
+                assert sum(np.array_equal(call.args[0], jet) for call in graph.call_args_list) == 1
             peaks.append(highlight._variation(jet, loss.field)[1].max())
             weights.append(loss.quadratic_weight)
         return equations(basis, loss, jet, delta, r)
 
-    with patch.object(highlight, "_normal_equations", record):
+    with patch.object(highlight, "_normal_equations", record), \
+            patch.object(highlight.fairfit, "graph_variation", wraps=highlight.fairfit.graph_variation) as graph:
         highlight.fit(**opts, refine=2, refine_loss="mixed")
     assert len(peaks) == 2 and peaks[0] != peaks[1]
     assert weights == [peaks[0], peaks[0]]
@@ -5333,6 +5378,8 @@ def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
 
     def record(basis, loss, jet, delta, r):
         if loss.power == 6:
+            if not peaks:
+                assert sum(np.array_equal(call.args[0], jet) for call in graph.call_args_list) == 1
             peaks.append(highlight._variation(jet, loss.field)[1].max())
             scales.append(loss.area_scale)
         return equations(basis, loss, jet, delta, r)
@@ -5341,7 +5388,8 @@ def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
         opts["energy"] = energy
         guarded = highlight.fit(**opts)
         peaks, scales = [], []
-        with patch.object(highlight, "_normal_equations", record):
+        with patch.object(highlight, "_normal_equations", record), \
+                patch.object(highlight.fairfit, "graph_variation", wraps=highlight.fairfit.graph_variation) as graph:
             result = highlight.fit(**opts, refine=2, refine_loss="mixed_rim")
         assert len(peaks) == 2 and peaks[0] != peaks[1]
         assert scales == [peaks[0], peaks[0]]
@@ -6256,6 +6304,7 @@ if __name__ == "__main__":
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
+              test_mixed_start_reuses_only_the_first_matching_projection,
               test_mixed_refinement_freezes_the_projected_peak_across_rounds,
               test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan,
               test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps,
