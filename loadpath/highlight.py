@@ -7,6 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 The mixed quadratic and quartic refinement was checked against both
 pure losses on a synthetic crown and six reopened Carrera windows.
+The quadratic face and sixth-power rim fit was checked on unequal
+spans, a crowned scan and the same six windows after STEP readback.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
@@ -578,13 +580,22 @@ def _refined_peak_falls(nodes, lengths, field, heights, square, candidate, trial
 class _GraphLoss:
     """Area or rim weighted curvature and reflection variation."""
 
-    def __init__(self, field, weights, power=2, rim=None, *, quadratic_weight=0.):
+    def __init__(self, field, weights, power=2, rim=None, *, quadratic_weight=0., area_scale=None):
         self.field, self.weights = field, weights
         self.power, self.rim = power, rim
         self.quadratic_weight = quadratic_weight
+        self.area_scale = area_scale
+
+    def _edge_scale(self, square):
+        # Interior quadrature carries area. The padded rows receive
+        # arc weights separately, with no point mass at the corners.
+        return np.where(self.weights > 0, self.area_scale, square)
 
     def __call__(self, jet):
         if self.power == 6:
+            if self.area_scale is not None:
+                r, square = _variation(jet, self.field)
+                return r * self._edge_scale(square) * _sixth_weights(jet, self.weights, self.rim)
             return _weighted_sixth(jet, self.field, self.weights, self.rim)
         if self.power == 4:
             return _quartic(jet, self.field, self.quadratic_weight) * self.weights
@@ -612,6 +623,9 @@ class _GraphLoss:
                 change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
             else:
                 scale, change = square, 2*dot
+                if self.area_scale is not None:
+                    scale = self._edge_scale(square)
+                    change[weights[:, 0] > 0] = 0.  # Frozen area multiplier.
                 weights = _sixth_weights(jet, weights, self.rim)
             # Apply the rank-one correction one residual at a time.
             # A full outer product duplicates all seven columns for
@@ -666,6 +680,10 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     to match the quartic term at the strongest interior Gauss sample
     of the projected net and freeze that scale across refinement steps.
     Neither peak nor RMS at any individual light is guaranteed to fall.
+    'mixed_rim' integrates the squared norm over the face and the sixth
+    power along its four edges, using the widths of the clamped end
+    bases. Match their densities at the projected peak over the face,
+    rim and corners. Keep this scale fixed throughout refinement.
     'sextic' spends the first refine // 2 rounds on quartic refinement
     and the rest on the sixth power. Keep the quartic result unless the
     sampled maximum of the same local norm also falls, including the
@@ -733,8 +751,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
-    if refine_loss not in ("quadratic", "repair", "mixed", "quartic", "sextic", "rim", "focus"):
-        raise ValueError("expected quadratic, repair, mixed, quartic, sextic, rim or focus refine_loss")
+    if refine_loss not in ("quadratic", "repair", "mixed", "mixed_rim", "quartic", "sextic", "rim", "focus"):
+        raise ValueError("expected quadratic, repair, mixed, mixed_rim, quartic, sextic, rim or focus refine_loss")
     if refine_loss == "repair" and not refine:
         raise ValueError("repair refine_loss requires positive refine")
     if refine_loss not in ("quadratic", "repair") and (not refine or energy not in ("angular", "fairfit")):
@@ -981,6 +999,17 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,
                                   refine, multiplier, certify)
+            elif refine_loss == "mixed_rim":
+                nodes, weights = _quadrature(poles, 9, boundary=True)
+                basis = _TensorBasis(poles, lengths, nodes, inv)
+                # For s = |variation|² and M = max s, integrate M² s
+                # over the face and s³ over the clamped edge strips.
+                start = (Ts[0] @ heights @ Ts[1].T).ravel()
+                peak = float(_variation(basis @ start, highlights)[1].max())
+                if peak > 0:
+                    loss = _GraphLoss(highlights, weights, 6, _rim_rule(poles, 9), area_scale=peak)
+                    heights = _refine(heights, project, basis, loss, origin, Ts, transform,
+                                      refine, None, certify, screen=regular)
             elif refine_loss == "repair":
                 repair_status = "skipped"
                 if not regular(heights):

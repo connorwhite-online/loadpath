@@ -5214,6 +5214,100 @@ def test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan():
         assert mixed.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps():
+    from loadpath import highlight as h, stripefield
+
+    poles, order = (6, 7), 3
+    axes, weights = h._quadrature(poles, order, boundary=True)
+    rim = h._rim_rule(poles, order)
+    grid = np.arange(len(weights)).reshape(tuple(map(len, axes)))
+    q = np.polynomial.legendre.leggauss(order)[1]
+    u, v = [np.tile(q, n-5) for n in poles]
+    jet = np.random.default_rng(817).normal(scale=.4, size=(grid.size, 9))
+    jet[grid[1:3, 1]] = 0.
+    jet[grid[2, 1], :2] = [2., -3.]  # Tilted plane, nonzero face derivative.
+    jet[grid[1, 0]] = 0.             # Zero rim derivative.
+    jet[grid[0, 2], :2] = [1., 0.]   # Singular reflection for a 0° strip.
+    jet[grid[2, -1], :2] = [-5., 7.]
+    scale = 1.7  # Frozen before evaluating any trial jets.
+
+    def reference(z, field):
+        # Use the general surface tensor, removing its area factor first.
+        D = np.zeros((*z.shape, 3), dtype=z.dtype)
+        D[:, 0, 0] = D[:, 1, 1] = 1.
+        D[:, :, 2] = z
+        area = np.sqrt(1 + np.sum(z[:, :2]**2, axis=1))
+        local = ff.variation_residual(D, weights=1/area, highlights=field)
+        square = np.sum(local*local, axis=1)
+        factor = np.zeros(grid.size, dtype=z.dtype)
+        face = grid[1:-1, 1:-1]
+        factor[face] = scale * np.sqrt(np.outer(u, v) * area[face])
+        # Each clamped quintic end spans 1/6 of a transverse span of width 2.
+        for side in (0, -1):
+            for axis, rows, rule in [(0, grid[1:-1, side], u), (1, grid[side, 1:-1], v)]:
+                speed = np.sqrt(1 + z[rows, axis]**2)
+                factor[rows] = square[rows] * np.sqrt(rule * speed / 3)
+        return local * factor[:, None]
+
+    for field in (None, stripefield.Field(angles=[0., 90.]),
+                  stripefield.Field(.7, [13., 49., 155.], [1., -2., 3.], [2., 1., 1.])):
+        loss = h._GraphLoss(field, weights, 6, rim, area_scale=scale)
+        np.testing.assert_allclose(loss(jet), reference(jet, field), rtol=1e-12, atol=1e-13)
+        expected = np.stack([reference(jet + 1e-30j*d, field).imag * 1e30 for d in np.eye(9)], axis=2)
+        actual = h._partials(loss, jet)
+        np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-12)
+        assert np.all(np.any(actual[grid[1:3, 1]] != 0, axis=(1, 2)))
+        np.testing.assert_array_equal(actual[grid[1, 0]], 0.)
+
+    # With only z_xxx = 2, s = 4 everywhere. The 2 × 4 face has
+    # area 8 and perimeter 12 with transverse width 1/3.
+    jet[:] = 0.
+    jet[:, 5] = 2.
+    loss = h._GraphLoss(None, weights, 6, rim, area_scale=scale)
+    np.testing.assert_allclose(np.sum(loss(jet)**2), 8*scale**2*4 + 12*4**3/3, rtol=1e-13)
+
+
+def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, stripefield, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    with np.testing.assert_raises_regex(ValueError, "mixed_rim"):
+        highlight.fit(**opts, refine_loss="mixed_rim")
+    field = stripefield.Field(angles=(np.arange(16)+.5)*180/16)
+
+    def peak(s):
+        panel = surfacing.Surface(s.poles[:, :, [0, 2, 1]], 5, 5)
+        return max(m["fieldPeak"] for m in field.metrics(panel, n=88))
+
+    equations = highlight._normal_equations
+
+    def record(basis, loss, jet, delta, r):
+        if loss.power == 6:
+            peaks.append(highlight._variation(jet, loss.field)[1].max())
+            scales.append(loss.area_scale)
+        return equations(basis, loss, jet, delta, r)
+
+    for energy in ("angular", "fairfit"):
+        opts["energy"] = energy
+        guarded = highlight.fit(**opts)
+        peaks, scales = [], []
+        with patch.object(highlight, "_normal_equations", record):
+            result = highlight.fit(**opts, refine=2, refine_loss="mixed_rim")
+        assert len(peaks) == 2 and peaks[0] != peaks[1]
+        assert scales == [peaks[0], peaks[0]]
+        assert peak(result) < peak(guarded)
+        assert result.fit["refineLoss"] == "mixed_rim"
+        assert result.fit["rmsDeviation"] <= guarded.fit["rmsDeviation"]
+        assert max(result.fit["maxProbeDeviation"], result.fit["maxDeviation"]) <= .5
+        samples = opts["peak_samples"]
+        check = panelerror.triangle_peak(result.face(), samples[:, 2:], opts["peak_triangles"],
+                                         samples[:, :2], .00005)
+        assert result.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
 def test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan():
     from loadpath import highlight, panelerror, stripefield, surfacing
 
@@ -5988,6 +6082,8 @@ if __name__ == "__main__":
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
               test_mixed_refinement_freezes_the_projected_peak_across_rounds,
               test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan,
+              test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps,
+              test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
               test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan,
               test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
               test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,

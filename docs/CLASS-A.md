@@ -3198,6 +3198,53 @@ Their largest triangle upper bound was 0.499298 mm rounded up.
 The mixed fit's highest sampled variation was at the +X door rim
 under 87.5625° strips. These are open windows with no shared joins.
 
+### Quadratic face variation with a sixth-power rim penalty
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb out --triangle-precision .001 \
+    --refine 2 --mixed-rim --mark-deviations --repeats 1
+```
+
+Use `refine_loss="mixed_rim"` with angular or fairfit energy, positive
+refinement rounds and peak samples. This option targets high variation
+at open edges while keeping the quadratic cost across the face. Let
+`s` be the squared local variation norm before area weighting and `M`
+its maximum on the projected net. Integrate `M² s` over surface area
+and `s³` along each edge, multiplying each line integral by one sixth
+of its transverse span width, the integral of the clamped end basis.
+The two densities agree at `s = M`. Use nine Gauss points per span
+on each axis. Include corners when finding `M` and give them no point
+mass. Freeze `M` across rounds. The projected RMS ceiling, comb check
+and triangle limit still apply.
+
+On the six reopened Carrera windows, use the same 32 independent
+lights and samples as above. Both angular fits used 35° and 125°.
+Reflection variation is in µrad/mm². Peaks are sampled maxima.
+
+| Two rounds | Direction RMS | Spacing RMS | Face RMS | Interior peak | Rim peak | RMS to GLB (mm) |
+|---|---:|---:|---:|---:|---:|---:|
+| Mixed | 1.502 | 7.626 | 7.773 | 61.48 | 61.96 | 0.14460 |
+| Mixed rim | 1.477 | 7.572 | 7.715 | 61.03 | 61.25 | 0.14405 |
+
+Face RMS, worst rim peak and RMS distance fell on each window.
+Rim peaks fell in 175 of 192 window and light pairs. The hood's
+interior peak rose from 4.770 to 5.157 at 171.9375°. Overall RMS
+normal error against the source triangles rose from 0.60055° to
+0.60096°. The option leaves existing fits unchanged.
+
+All six open faces retained A+ at grids 65, 129 and 257. All 393,216
+independent rays stayed within 0.5 mm. The largest mixed rim triangle
+upper bound after STEP readback was 0.499266 mm rounded up. Rechecking
+the same geometry at 0.00001 mm precision tightened it to 0.499095 mm.
+There are no shared edges in this comparison.
+
+Over 24 alternating warm pairs on one logical CPU with one BLAS
+thread, median CPU time for six fits rose from 614 to 737 ms (+20%).
+That includes the triangle checks during fitting and excludes input
+preparation, STEP, grading and rendering. The padded rule evaluates
+4,225 sites per refinement round on a 12 × 12 net, up from 1,764.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh
