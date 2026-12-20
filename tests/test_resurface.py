@@ -981,6 +981,34 @@ def test_nested_comb_reuses_only_the_unchanged_face():
         assert actual == list(zip(grids, expected))
 
 
+def test_nested_comb_reuses_trim_boxes_but_reclassifies_each_grid():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    sheet = _panel_sheet(np.arange(9.), np.zeros(9), 7, omit=[(1, 1), (3, 5)])
+    support = surfacing.fit_scattered_panel(sheet.vertices, .01)
+    face = surfacing.trim_panel(support, sheet.faces)
+    panel = classa._CombFace(face)
+    u0, u1, v0, v1 = panel.bounds
+    classifier = None
+    # A failed-grid hint can bring a dense grid ahead of a coarse
+    # one. The small grid still needs the pointwise fallback.
+    with patch.object(classa, "_spline_boxes", wraps=classa._spline_boxes) as boxes:
+        for g in (12, 25, 5, 37):
+            u, v = np.linspace(u0, u1, g), np.linspace(v0, v1, g)
+            uv = np.column_stack((u.repeat(g), np.tile(v, g)))
+            with patch.object(classa, "_inside", wraps=classa._inside) as query:
+                actual = classa._spline_inside(panel, uv, u, v)
+            np.testing.assert_array_equal(actual, classa._inside(face, uv))
+            sites = query.call_args.args[1]
+            if g == 5:
+                np.testing.assert_array_equal(sites, uv)
+            if classifier is None:
+                classifier = panel.classifier
+            assert classifier is not None and panel.classifier is classifier
+    assert [call.args[1] for call in boxes.call_args_list] == [12**2, 5**2]
+
+
 def test_panel_comb_classification_preserves_short_open_sections():
     """A small sheet can fit inside the unscaled gap but still be open."""
     from unittest.mock import patch

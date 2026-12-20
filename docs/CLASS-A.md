@@ -2093,6 +2093,14 @@ between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
 sample and the same curvature thresholds.
 
+A nested check now shares one OpenCascade classifier across the grids
+for one unchanged face. It can reuse validated trim boxes on an
+equal or denser grid. A smaller grid repeats the edge and pole count
+checks. Each grid still makes its own queries. Over the 163 reopened
+Carrera faces at grids 12, 36, 72 and 143, the median CPU time for this
+check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
+STEP I/O. All 908,300 query positions and answers matched.
+
 During fitting, the straight trim segments are already known in the
 unit UV square. Start each constant-U row with an OpenCascade query.
 Query again whenever the interval from the previous V station meets a

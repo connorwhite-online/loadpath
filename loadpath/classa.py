@@ -104,8 +104,9 @@ checked on an exact rational octant of a translated, rotated sphere.
 Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
 While screening one unchanged face, its evaluator and UV outline are
-shared across densities. Checked against separate rectangular and trimmed
-comb grids and the six reopened Carrera windows.
+shared across densities. Its UV classifier and validated trim boxes
+are reused with fresh queries at every density. Checked against separate
+grids on a perforated sheet and the reopened Carrera trims.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 The optional second turn walk for fitting is checked against a subdivided
@@ -1201,6 +1202,8 @@ class _CombFace:
         # derivatives. Use those same bounds, including for partial trims.
         self.bounds = e.bounds if isinstance(e, _BSplineFace) else BRepTools.UVBounds_s(face)
         self.rectangle = _uv_rectangle(face, *self.bounds)
+        self.classifier = None
+        self.trim_boxes = None
 
 
 @njit(cache=True, error_model="numpy")
@@ -1325,9 +1328,9 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         if panel.rectangle:
             inside = np.ones(g * g, bool)
         elif checks_only and panel_loops is not None and len(faces) == 1:
-            inside = _panel_inside(f, uv, us, vs, panel_loops)
+            inside = _panel_inside(face, uv, us, vs, panel_loops)
         elif isinstance(e, _BSplineFace) and e.wrap is None:
-            inside = _spline_inside(f, uv, us, vs)
+            inside = _spline_inside(face, uv, us, vs)
         else:
             inside = _inside(f, uv)
         if isinstance(e, _ElementaryFace) and e.radius is None and not inside.all():
@@ -1865,7 +1868,24 @@ _UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
 
 
 def _spline_inside(face, uv, us, vs):
-    """Classify a nonperiodic spline grid from the face's own UV trims.
+    """Classify a grid using the unchanged face's own trim curves."""
+    panel = face if isinstance(face, _CombFace) else None
+    # The wire and pole count checks depend on the number of samples.
+    # A smaller grid may need pointwise classification even if the
+    # previous grid passed. Never reuse a mask or an OCCT decision.
+    if panel is not None and panel.trim_boxes is not None and len(uv) >= panel.trim_boxes[0]:
+        bounds = panel.trim_boxes[1]
+    else:
+        bounds = _spline_boxes(panel.face if panel is not None else face, len(uv))
+        if bounds is None:
+            return _inside(face, uv)
+        if panel is not None:
+            panel.trim_boxes = len(uv), bounds
+    return _inside_runs(face, uv, us, vs, bounds[:, 0], bounds[:, 1])
+
+
+def _spline_boxes(face, samples):
+    """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
     control hull. Use the whole hull even on a subinterval. Check the
@@ -1886,8 +1906,8 @@ def _spline_inside(face, uv, us, vs):
         wires.append(TopoDS.Wire(it.Current()))
         it.Next()
     # Avoid extracting two endpoints per edge on a smaller grid.
-    if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= len(uv):
-        return _inside(face, uv)
+    if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= samples:
+        return None
     segments, hulls = [], []
     for wire in wires:
         path = []
@@ -1896,32 +1916,32 @@ def _spline_inside(face, uv, us, vs):
             edge = walk.Current()
             curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
             if not isinstance(curve, (Geom2d_Line, Geom2d_BSplineCurve)):
-                return _inside(face, uv)
+                return None
             a, b = BRep_Tool.Range_s(edge, face)
             if isinstance(curve, Geom2d_BSplineCurve):
-                if (curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= len(uv)
+                if (curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples
                         or a < curve.FirstParameter() or b > curve.LastParameter()):
-                    return _inside(face, uv)
+                    return None
                 poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
                 hulls.append((poles.min(axis=0), poles.max(axis=0)))
             if edge.Orientation() == TopAbs_REVERSED:
                 a, b = b, a
             elif edge.Orientation() != TopAbs_FORWARD:
-                return _inside(face, uv)
+                return None
             path.append((curve.Value(a).Coord(), curve.Value(b).Coord()))
             walk.Next()
         # WireExplorer can stop before covering every edge.
         if not path or len(path) != wire.NbChildren():
-            return _inside(face, uv)
+            return None
         ends = np.asarray(path)
         if np.any(np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0)) > _UV_TOL):
-            return _inside(face, uv)
+            return None
         segments.extend(path)
     segments.extend(hulls)
     bounds = np.asarray(segments)
     if not np.isfinite(bounds).all():
-        return _inside(face, uv)
-    return _inside_runs(face, uv, us, vs, bounds[:, 0], bounds[:, 1])
+        return None
+    return bounds
 
 
 def _panel_inside(face, uv, us, vs, loops):
@@ -1978,7 +1998,12 @@ def _inside(face, uv):
     from OCP.IntTools import IntTools_FClass2d
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = IntTools_FClass2d(face, _UV_TOL)
+    if isinstance(face, _CombFace):
+        if face.classifier is None:
+            face.classifier = IntTools_FClass2d(face.face, _UV_TOL)
+        c = face.classifier
+    else:
+        c = IntTools_FClass2d(face, _UV_TOL)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)
