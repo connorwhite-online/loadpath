@@ -804,6 +804,42 @@ median CPU for all six fits including patch extraction rose from 659 to
 680 ms at 45,735 probes and from 1,682 to 1,695 ms at 438,951. The dense
 timing interval included zero change. STEP and inspection are excluded.
 
+### When the three stripe refinement objectives disagree
+
+Halving a step can keep increasing one rate even as the weighted sum
+falls. If the original search fails and a component has positive slope,
+try a second direction. Reuse the Gauss–Newton matrix and tilt the linear
+term toward the component with the largest fractional increase. Estimate
+the blend that minimizes the worst of the three relative slopes at a
+fixed RMS multiplier, then solve again for the actual RMS and point
+limits. When shortening this step, project the starting net into the
+tighter point limits reserved for triangle checks. All three energies
+must still fall and the same comb, triangle and XYZ checks apply.
+
+Against `4334e416` with `refine_stripes=True`, acceptance rose from three
+to six windows on both probe sets. The doors and windshield kept their
+control nets. The 32-light inspection above gave these RMS values on
+the three changed windows after STEP readback.
+
+| Window | Direction, rad/m | Log spacing, /m | Curvature variation, /m² |
+|---|---:|---:|---:|
+| Roof | 0.485306 → 0.484963 | 0.671513 → 0.670871 | 0.539954 → 0.539818 |
+| Hood | 1.606194 → 1.606193 | 1.774028 → 1.772635 | 1.414272 → 1.414270 |
+| Rear glass | 0.299521 → 0.297325 | 0.710662 → 0.710485 | 0.412380 → 0.411437 |
+
+The gains are small and depend on the light. Rear glass peak log spacing
+variation rose from 1.784 to 1.830 /m. At 180 half-degree offsets, 341
+of 4,320 patch and light pairs had a higher spacing peak even though
+their panel peak fell. Across 442,368 fresh rays, corresponding RMS
+rose from 0.147493 to 0.147506 mm. The maximum stayed at 0.479932 mm.
+All 4,186 clipped triangles stayed within 0.48 mm and all 24 internal
+joins retained A+ at six densities. The 48 exterior edges remain open.
+
+Over 20 alternating warm pairs with one logical CPU and one BLAS thread,
+median CPU time for six fits rose from 555 to 601 ms at 45,735 probes
+and from 1,399 to 1,647 ms at 438,951 probes. These times include patch
+extraction and exclude STEP export and inspection.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

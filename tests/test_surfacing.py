@@ -1308,9 +1308,70 @@ def _stripe_grid(size, frequency, peak):
     return X, opts, uv, xyz, triangles
 
 
+def _stripe_rates(X, s):
+    from loadpath import classa, fairfit, highlightfit
+
+    # Independent midpoints in both UV and light angle.
+    t = (np.arange(51) + .5)/51
+    D = classa._BSplineFace.from_surface(s).grid_derivs(t, t, order=3)
+    span = X[-1, -1, :2] - X[0, 0, :2]
+    jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
+    angles = np.deg2rad(np.arange(7.5, 180, 15))
+    field = highlightfit.zebra_field(jets, np.linalg.norm(span), angles)
+    curvature = fairfit.variation_residual(np.stack([D[k] for k in fairfit._DERIVS], axis=1))
+    return np.r_[np.sum(curvature**2), np.sum(field**2, axis=(0, 1, 3))]
+
+
+def _cubic_stripe_grid(a, b, c):
+    u, v = np.mgrid[0:1:13j, 0:1:9j]
+    x, y = 2*u-1, 2*v-1
+    X = np.stack((3*x, 3*y, -a*x*x - b*y*y + c*x**3), axis=-1)
+    samples = np.dstack((u, v, X))[::6, ::4].reshape(-1, 5)
+    triangles = (np.array([0, 1, 3, 4])[:, None, None] + [[0, 1, 3], [3, 1, 4]]).reshape(-1, 3)
+    opts = dict(max_deviation=.21, peak_method="project", peak_samples=samples, peak_triangles=triangles,
+                triangle_precision=1e-5, u_seams=[6], poles=(6, 6))
+    return X, opts
+
+
+def test_panel_grid_stripe_step_balances_conflicting_rates():
+    from loadpath import classa, panelerror
+
+    # The total loss descends on this cubic but stripe direction gets
+    # worse even on short steps. A new direction also moves the peak.
+    X, opts = _cubic_stripe_grid(.4, .4, .1)
+    first, _ = S.fit_panel_grid(X, .02, **opts)
+    refined, pieces = S.fit_panel_grid(X, .02, **opts, refine_stripes=True)
+    assert refined.fit["stripeRefinement"] == "accepted"
+    assert np.all(_stripe_rates(X, refined) < _stripe_rates(X, first))
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert len(refined.fit["triangleWitnessUV"]) > len(first.fit["triangleWitnessUV"])
+    samples = opts["peak_samples"]
+    bound = panelerror.triangle_peak(refined.face(), samples[:, 2:], opts["peak_triangles"], samples[:, :2], 1e-6)
+    assert bound["upper"] <= .21
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
+
+
+def test_panel_grid_stripe_step_shortens_balanced_direction():
+    from unittest.mock import patch
+    from loadpath import highlight
+
+    # Here spacing opposes the original step. With no active contacts
+    # the anchor stays at the incumbent when the new step is shortened.
+    X, opts = _cubic_stripe_grid(.6, .08, .08)
+    first, _ = S.fit_panel_grid(X, .015, **opts)
+    full, _ = S.fit_panel_grid(X, .015, **opts, refine_stripes=True)
+    assert full.fit["stripeRefinement"] == "accepted"
+    with patch.object(highlight, "_regular_span_combs", side_effect=[False, True]):
+        half, _ = S.fit_panel_grid(X, .015, **opts, refine_stripes=True)
+    assert half.fit["stripeRefinement"] == "accepted"
+    np.testing.assert_array_equal(half.poles, (first.poles + full.poles)/2)
+    assert half.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert np.all(_stripe_rates(X, half) < _stripe_rates(X, first))
+
+
 def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
     from unittest.mock import patch
-    from loadpath import classa, fairfit, highlightfit, panelerror
+    from loadpath import classa, panelerror
 
     X, opts, uv, xyz, triangles = _stripe_grid(3, 2.1, .11)
     first, _ = S.fit_panel_grid(X, .08, **opts)
@@ -1321,19 +1382,7 @@ def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
     assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
     assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .11
     assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
-
-    def rates(s):
-        # Independent midpoints in both UV and light angle.
-        t = (np.arange(51) + .5)/51
-        D = classa._BSplineFace.from_surface(s).grid_derivs(t, t, order=3)
-        span = X[-1, -1, :2] - X[0, 0, :2]
-        jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
-        angles = np.deg2rad(np.arange(7.5, 180, 15))
-        field = highlightfit.zebra_field(jets, np.linalg.norm(span), angles)
-        curvature = fairfit.variation_residual(np.stack([D[k] for k in fairfit._DERIVS], axis=1))
-        return np.r_[np.sum(curvature**2), np.sum(field**2, axis=(0, 1, 3))]
-
-    assert np.all(rates(refined) < rates(first))
+    assert np.all(_stripe_rates(X, refined) < _stripe_rates(X, first))
 
     # A persistent reversal on a source station must preserve the
     # original triangle bound and poles.

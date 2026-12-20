@@ -11,6 +11,8 @@ networks and a synthetic scan with unequal spans. Its weighted stripe
 Jacobian was checked against complex steps with frozen light weights.
 Screening shorter steps at scan stations and their midpoints was checked
 on a rippled graph with unequal patches and the reopened Carrera windshield.
+Balancing conflicting directional derivatives was checked on cubic height
+scans with moving contacts and the six reopened Carrera networks.
 Knot-aligned combs on open height graphs were checked against individual
 sections on unequal spans and a density sweep across the windshield seams.
 Packing real line-search trials and summing the two stripe energies
@@ -190,6 +192,13 @@ class _TensorBasis:
         jets = [left[i] @ self.v[j].T for i, j in fairfit._DERIVS]
         return np.stack(jets, axis=-1).reshape(-1, len(jets))
 
+    def adjoint(self, rows):
+        """Apply the transpose to one or more sets of local derivatives."""
+        rhs = np.zeros((*rows.shape[:-3], *self.poles))
+        for a, (i, j) in enumerate(fairfit._DERIVS):
+            rhs += self.u[i].T @ rows[..., a] @ self.v[j]
+        return rhs
+
     def normal_equations(self, partials, delta, r):
         """Compute J.T @ J and J.T @ (J @ delta - r) without forming J.
 
@@ -201,9 +210,7 @@ class _TensorBasis:
         error = (partials @ (self @ delta)[:, :, None]).ravel() - r
         projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
         nu, nv = self.poles
-        rhs = np.zeros(self.poles)
-        for a, (i, j) in enumerate(derivs):
-            rhs += self.u[i].T @ projected[:, :, a] @ self.v[j]
+        rhs = self.adjoint(projected)
         del error, projected
 
         # A single P.T @ P can dispatch a symmetric rank-k update for
@@ -321,6 +328,8 @@ def _linearise(residual, jet, basis):
 
 def _normal_equations(basis, residual, jet, delta, r):
     if isinstance(basis, _TensorBasis):
+        if isinstance(residual, _GridLoss):
+            return basis.normal_equations(residual.linearize(basis, jet, r), delta, r)
         return basis.normal_equations(_partials(residual, jet), delta, r)
     J = _linearise(residual, jet, basis)
     return J.T @ J, J.T @ (J @ delta - r)
@@ -1234,6 +1243,18 @@ class _GridLoss:
         stripes = values[:, 4:].reshape(len(values), -1, 2, 2)
         return np.r_[np.sum(values[:, :4]**2), np.einsum('ijkl,ijkl->k', stripes, stripes)]
 
+    def linearize(self, basis, jet, r):
+        """Save one J.T @ r row per energy before the solve discards the partials."""
+        p = self.partials(jet)
+        values = r.reshape(p.shape[:2])
+        n = len(jet)
+        rows = np.empty((3, n, 9))
+        np.einsum("ni,nij->nj", values[:, :4], p[:, :4], out=rows[0])
+        np.einsum("nlka,nlkaj->knj", values[:, 4:].reshape(n, -1, 2, 2),
+                  p[:, 4:].reshape(n, -1, 2, 2, 9), out=rows[1:])
+        self.gradients = basis.adjoint(rows.reshape(3, *basis.grid, 9)).reshape(3, -1)
+        return p
+
     def partials(self, jet):
         from . import highlightfit
 
@@ -1253,6 +1274,21 @@ class _GridLoss:
             target *= self.factor[:, None, None]
             del dr
         return out
+
+
+def _slope_mix(a, b):
+    """Minimize the largest relative slope on the segment from a to b.
+
+    The upper envelope of the three lines has a minimum at an endpoint
+    or a pairwise crossing. Prefer the original direction on a tie.
+    """
+    fractions = [0., 1.]
+    for i in range(len(a)):
+        for j in range(i):
+            x, y = a[i] - a[j], b[i] - b[j]
+            if x < 0 < y or y < 0 < x:
+                fractions.append(x / (x-y))
+    return min(fractions, key=lambda t: np.max(a + t*(b-a)))
 
 
 def _regular_span_combs(evaluator, axes):
@@ -1402,7 +1438,15 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             jet = basis @ c
             return jet, residual(jet)
 
-    def solve(multiplier):
+    def projected(rhs, alpha):
+        damped = w + alpha
+        free = centre + V @ (rhs / damped)
+        trial = (transform @ free).reshape(heights.shape)
+        if hold_corners:
+            trial[fixed] = heights[fixed]
+        return project(trial, modes, alpha / damped)
+
+    def solve(rhs, multiplier):
         # Bracket from the soft solve's multiplier, then use the
         # monotone distance residual to avoid repeated dense projections.
         lo = np.finfo(float).eps * w[-1]
@@ -1416,12 +1460,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         @lru_cache(maxsize=2)
         def excess(alpha):
             nonlocal best, hi
-            damped = w + alpha
-            free = centre + V @ (rhs / damped)
-            trial = (transform @ free).reshape(heights.shape)
-            if hold_corners:
-                trial[fixed] = heights[fixed]
-            candidate = project(trial, modes, alpha / damped)
+            candidate = projected(rhs, alpha)
             if candidate is None:
                 return np.nan
             gap = np.linalg.norm(coordinates(candidate) - origin) - budget
@@ -1453,6 +1492,55 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 pass
         return best, hi
 
+    def backtrack(best, *, project_anchor=False):
+        anchor = heights
+        for attempt in range(32):
+            trial = coordinates(best)
+            if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
+                break
+            # A projected anchor can be outside the RMS ball. The
+            # intersection of the segment with that ball is an interval.
+            if project_anchor and attempt and np.linalg.norm(trial - origin) > budget:
+                break
+            next_jet, values = evaluate(trial)
+            if (np.sum(values**2) < r @ r and (accept_loss is None or accept_loss(values))
+                    and (screen is None or screen(best))):
+                return best, trial, next_jet, values
+            if project_anchor and not attempt:
+                # The incumbent can meet the original limit but lack the
+                # extra margin for triangle subdivision and STEP readback.
+                anchor = project(heights, modes, np.ones_like(w))
+                if anchor is None:
+                    return
+            best = (anchor + best)/2
+
+    def balance_step(best):
+        # A positive first derivative persists under small halvings.
+        # Tilt the linear term toward the worst relative rate, keeping
+        # the common Hessian and the total reference weight.
+        energy = residual.reference
+        gradients = residual.gradients
+        if not np.all(energy > 0):
+            return
+        relative = gradients / energy[:, None]
+        a = relative @ (coordinates(best) - c)
+        i = np.argmax(a)
+        if a[i] <= 0:
+            return
+        shift = V.T @ (gradients.sum(axis=0) - relative[i]*energy.sum())
+        other = projected(rhs + shift, multiplier)
+        if other is None:
+            return
+        b = relative @ (coordinates(other) - c)
+        fraction = _slope_mix(a, b)
+        if not fraction:
+            return
+        # The fixed-multiplier endpoint only estimates the response.
+        # Solve again for the RMS ball and all current point constraints.
+        mixed, _ = solve(rhs + fraction*shift, multiplier)
+        if mixed is not None:
+            return backtrack(mixed, project_anchor=True)
+
     c = coordinates(heights)
     budget = np.linalg.norm(c - origin)
     if budget <= np.finfo(float).eps * np.linalg.norm(origin):
@@ -1474,6 +1562,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
 
     jet, values = evaluate(c)
     r = values.ravel()
+    del values
     equations = _balanced_rim_equations if balance_rim else _normal_equations
     for _ in range(count):
         H, g = equations(basis, residual, jet, c - centre, r)
@@ -1496,21 +1585,16 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         # Reuse the Jacobian, eigensystem and original RMS budget. Limit
         # retries as in the initial projection and retain the last safe net.
         for _ in range(c.size + 1):
-            best, multiplier = solve(multiplier)
+            best, multiplier = solve(rhs, multiplier)
             if best is None:
                 return heights
-            # Convex combinations preserve both the point limits and RMS.
-            for _ in range(32):
-                trial = coordinates(best)
-                if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
-                    return heights
-                next_jet, values = evaluate(trial)
-                if (np.sum(values**2) < r @ r and (accept_loss is None or accept_loss(values))
-                        and (screen is None or screen(best))):
-                    break
-                best = (heights + best)/2
-            else:
+            step = backtrack(best)
+            if step is None and isinstance(residual, _GridLoss) and isinstance(basis, _TensorBasis):
+                step = balance_step(best)
+            if step is None:
                 return heights
+            best, trial, next_jet, values = step
+            del step
             if certify is not None:
                 try:
                     if not certify(best):

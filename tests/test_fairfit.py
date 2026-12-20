@@ -1535,6 +1535,34 @@ def test_grid_loss_freezes_light_weights_and_matches_complex_steps():
     assert [len(call.args[0]) for call in jac.call_args_list] == [3]*9 + [2]
 
 
+def test_grid_loss_component_gradients_in_solve_coordinates():
+    from loadpath import highlight as h, highlightfit as hf
+
+    rng = np.random.default_rng(39)
+    axes = np.linspace(0, 1, 11), np.linspace(0, 1, 8)
+    transforms = [rng.normal(size=(n, n)) for n in (7, 6)]
+    basis = h._TensorBasis((7, 6), (4., 6.), axes, transforms)
+    jet = basis @ rng.normal(0., .01, 42)
+    loss = h._GridLoss(rng.random((len(jet), 1)), np.hypot(4., 6.), hf._REFINED_ANGLES)
+    r = loss(jet).ravel()
+    _, rhs = h._normal_equations(basis, loss, jet, np.zeros(42), r)
+    np.testing.assert_allclose(loss.gradients.sum(axis=0), -rhs, rtol=1e-11)
+    for d in rng.normal(size=(4, 42)):
+        rates = loss.energies(loss(jet + 1e-30j*(basis @ d))).imag * 1e30
+        np.testing.assert_allclose(2 * loss.gradients @ d, rates, rtol=1e-11)
+
+
+def test_slope_mix_checks_crossings_and_endpoints():
+    from loadpath.highlight import _slope_mix
+
+    a = np.array([-2., -1., 1.])
+    b = np.array([1., -.5, -2.])
+    assert _slope_mix(a, b) == .5
+    assert _slope_mix(a, a+1) == 0.
+    assert _slope_mix(a, a-1) == 1.
+    assert _slope_mix(a, a) == 0.
+
+
 def test_grid_loss_trials_match_full_rates_and_check_every_phase():
     from unittest.mock import patch
     from loadpath import highlight as h, highlightfit as hf
@@ -4839,6 +4867,8 @@ if __name__ == "__main__":
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_grid_loss_freezes_light_weights_and_matches_complex_steps,
+              test_grid_loss_component_gradients_in_solve_coordinates,
+              test_slope_mix_checks_crossings_and_endpoints,
               test_grid_loss_trials_match_full_rates_and_check_every_phase,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_guarded_light_blocks_match_one_pass,
