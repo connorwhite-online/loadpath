@@ -11,6 +11,8 @@ networks and a synthetic scan with unequal spans. Its weighted stripe
 Jacobian was checked against complex steps with frozen light weights.
 Screening shorter steps at scan stations and their midpoints was checked
 on a rippled graph with unequal patches and the reopened Carrera windshield.
+Knot-aligned combs on open height graphs were checked against individual
+sections on unequal spans and a density sweep across the windshield seams.
 Packing real line-search trials and summing the two stripe energies
 were checked against separate array operations on the same grids.
 The separable fit and refinement equations are checked against dense Kronecker
@@ -1253,6 +1255,24 @@ class _GridLoss:
         return out
 
 
+def _regular_span_combs(evaluator, axes):
+    """Check complete open sections with the actual UV length of each interval."""
+    from . import classa
+
+    _, _, combs = classa._screen_grid(evaluator, *axes)
+    if combs is None:
+        return False
+    shape = tuple(map(len, axes))
+    for axis, (speed, curvature) in enumerate(combs):
+        t = axes[axis]
+        k = np.moveaxis(curvature.reshape(shape), axis, -1)
+        ds = np.moveaxis(speed.reshape(shape), axis, -1) * np.diff(t, append=t[-1])
+        turns = classa._open_comb_peak(k, ds, np.radians(classa.KINK_DEG), bracket=True)
+        if turns > classa.EXTREMA_OPEN:
+            return False
+    return True
+
+
 def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision):
     """One guarded Gauss-Newton step on the unsplit quintic height grid."""
     from . import classa, highlightfit, panelerror
@@ -1274,7 +1294,9 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     origin = (Q[0].T @ z @ Q[1]).ravel()
     # Integrate on the actual spans, including short spans beside a seam.
     # Six Gauss nodes integrate squared quintic polynomials exactly.
-    nodes, weights = zip(*(S._quadrature(np.unique(k), 6) for k in knots))
+    breaks = tuple(np.unique(k) for k in knots)
+    order = 6
+    nodes, weights = zip(*(S._quadrature(t, order) for t in breaks))
     basis = _TensorBasis(poles, span, nodes, inverse, knots=knots)
     weight = np.sqrt(np.kron(*weights))[:, None]
     base = whole.poles[:, :, 2]
@@ -1298,6 +1320,13 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     grids = sorted({n for m in X.shape[:2] for n in (m, 2*m-1)
                     if n*n*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY})
 
+    # Uniform scan grids can straddle a turn at a knot. Divide each
+    # span into as many cells as integration nodes and include their
+    # midpoints. Even a short span then gets the full section count.
+    axes = tuple(np.r_[np.linspace(t[:-1], t[1:], 2*order, endpoint=False, axis=1).ravel(), t[-1]]
+                 for t in breaks)
+    check_spans = len(axes[0])*len(axes[1])*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY
+
     def regular(heights):
         face = candidate(heights).face()
         panel = classa._CombFace(face)
@@ -1305,6 +1334,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             comb = classa._comb_metrics(face, m, [panel], bracket_turns=True)[0]
             if comb["wiggle"] or comb["singular"]:
                 return False
+        if check_spans and not _regular_span_combs(panel.evaluator, axes):
+            return False
         return _regular_trim(face, nested_comb=True, evaluator=panel.evaluator, bracket_turns=True)
 
     check = None

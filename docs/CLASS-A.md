@@ -776,6 +776,34 @@ logical CPU and one BLAS thread was 527 → 554 ms with 45,735 probes and
 included zero. These times include patch extraction and exclude STEP
 export and independent checks.
 
+### Checking curvature across short knot spans
+
+The stripe step also checks the unsplit grid at the knots and inside
+each span, subject to the same XYZ grid budget. Divide every span into
+six cells to match the quadrature order and include their midpoints.
+Use each interval's own parameter length in the curvature walk. A short
+span beside a seam can otherwise fall between uniform sections.
+
+On the Carrera windshield, sweep the bracketed comb at 12 through 259
+stations and at 333, 385, 513 and 721. Against `d51d2b42`, grids exceeding
+the two-turn limit fell from 6 to 0 in the scan direction and from 18 to
+12 with U reversed. All remaining flags were at 68 stations or fewer.
+Both probe sets gave these counts. This is a sampling check sensitive
+to walk direction. The ordinary walk alone missed the extra turn at
+73 stations, on the section at v = 22/72.
+
+The shorter windshield step gives up some smoothing. On the standard
+32-light STEP inspection, direction RMS rose from 2.68882 to 2.69670 rad/m
+and log spacing RMS from 3.24374 to 3.24500 /m. Both stayed below the
+unrefined fit. The other five windows kept identical poles. All 24 internal
+joins retained A+ at six densities and the 4,186 clipped triangles stayed
+within 0.48 mm. The 48 exterior edges remain open.
+
+Over 20 alternating warm pairs on one logical CPU and one BLAS thread,
+median CPU for all six fits including patch extraction rose from 659 to
+680 ms at 45,735 probes and from 1,682 to 1,695 ms at 438,951. The dense
+timing interval included zero change. STEP and inspection are excluded.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

@@ -1378,6 +1378,32 @@ def test_panel_grid_stripe_step_shortens_past_turns_between_stations():
     assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
 
 
+def test_panel_grid_stripe_step_checks_short_spans_across_seams():
+    from loadpath import classa, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(2., 4.7, .25)
+    first, _ = S.fit_panel_grid(X, .08, **opts)
+    refined, pieces = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
+    assert refined.fit["stripeRefinement"] == "accepted"
+
+    # The longer step passes both scan counts, their midpoints and the
+    # standard trim screen. Independent sections see a third turn across
+    # the split. Check the unsplit graph even when all four joins pass.
+    poles = first.poles + 2*(refined.poles - first.poles)
+    longer = S.Surface(poles, 5, 5, uknots=first.uknots, vknots=first.vknots)
+
+    def turns(s, n):
+        face = s.face()
+        return classa._comb_metrics(face, n, [face], bracket_turns=True)[0]["extrema"]
+
+    assert all(turns(longer, n) <= classa.EXTREMA_OPEN for n in (16, 19, 31, 37))
+    for n in (33, 65, 93):
+        assert turns(refined, n) <= classa.EXTREMA_OPEN < turns(longer, n)
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .25
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
+
+
 def test_panel_grid_stripe_step_requires_triangles_and_preserves_a_plane():
     x, y = np.mgrid[0:1:13j, 0:1:9j]
     X = np.stack((x, y, x + y), axis=-1)
