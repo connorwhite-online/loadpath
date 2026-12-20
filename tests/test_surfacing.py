@@ -705,6 +705,10 @@ def test_triangle_curvature_matches_direct_cell_norms_for_edges_and_faces():
             vv = 20*peak(np.diff(cells, 2, axis=-1))/dv**2
             uv_term = 15*peak(np.diff(np.diff(cells, axis=-1), axis=-2))/(du*dv)
             hull = np.stack((uu+uv_term, vv+uv_term), axis=-1)
+            # A larger neighbouring cell can mask an underestimated bound
+            # in the triangle lookup. Check every span before aggregation.
+            actual = pe._curvature(U, V, net, uv, faces, finer, boxes=lambda bounds: bounds)
+            np.testing.assert_array_equal(actual, hull)
             for ids in (faces, faces[::-1, :2]):
                 expected = []
                 for row in ids:
@@ -713,6 +717,20 @@ def test_triangle_curvature_matches_direct_cell_norms_for_edges_and_faces():
                     block = hull[i.min():i.max()+1, j.min():j.max()+1]
                     expected.append(block.max(axis=(0, 1)))
                 np.testing.assert_array_equal(pe._curvature(U, V, net, uv, ids, finer), expected)
+
+
+def test_triangle_second_norm_preserves_difference_order_and_nonfinite_cells():
+    from loadpath.panelerror import _second_norm
+
+    # The first row steps from 1 to 2, the others are constant.
+    # Differencing along u first would round the mixed peak to 2.
+    cells = np.zeros((3, 2, 4, 3, 5)).transpose(0, 1, 3, 2, 4)
+    cells[0, 1, 2, 0] = [1., 2., 2., 2., 2.]
+    cells[0, 1, 2, 1:] = 2.**54
+    cells[1, 0, 1, 0, 0] = np.nan
+    actual = np.empty((2, 3))
+    _second_norm(cells, (0, 1), (1, 0), actual)
+    np.testing.assert_array_equal(actual, [[0., np.nan, 0.], [0., 0., 1.]])
 
 
 def test_triangle_span_lookup_reuses_indices_only_and_propagates_nan():

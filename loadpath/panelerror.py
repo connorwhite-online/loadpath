@@ -10,10 +10,12 @@ reopened panels and both handle openings. The grouped span lookups
 and polynomial hulls are checked against the original bounds and peak
 locations on those panels, including the finer quintic nets. Midpoint
 contacts on C3 grids are checked against independently clipped triangles
-on six reopened Carrera networks.
+on six reopened Carrera networks. The polynomial second differences were
+checked against direct cell norms on unequal spans and against the peak
+intervals and witnesses on reopened Carrera faces and outlines.
 """
 import numpy as np
-from numba import njit
+from numba import config, njit
 
 
 def _check_precision(precision, limit):
@@ -120,6 +122,28 @@ def _fixed_boxes(U, V, uv, triangles):
     return None
 
 
+@njit(cache=True)
+def _second_norm(cells, first, second, out):
+    """Largest norm of a second difference in each polynomial Bezier cell."""
+    di, dj = first
+    ei, ej = second
+    for i in range(cells.shape[1]):
+        for j in range(cells.shape[2]):
+            peak = 0.
+            for a in range(cells.shape[3] - di - ei):
+                for b in range(cells.shape[4] - dj - ej):
+                    square = 0.
+                    for c in range(cells.shape[0]):
+                        # Match successive np.diff calls, including v before
+                        # u for the mixed term. Keep the XYZ reduction order.
+                        lo = cells[c, i, j, a+di, b+dj] - cells[c, i, j, a, b]
+                        hi = cells[c, i, j, a+ei+di, b+ej+dj] - cells[c, i, j, a+ei, b+ej]
+                        d = hi - lo
+                        square += d*d
+                    peak = np.maximum(peak, square)  # Propagate NaNs to the edge check.
+            out[i, j] = np.sqrt(peak)
+
+
 def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
     """Bound directional second derivatives on each Bezier rectangle."""
     rational = net.shape[-1] == 4
@@ -129,14 +153,6 @@ def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
     controls = Bu @ net.transpose(2, 0, 1) @ Bv.T
     cells = controls.reshape(len(controls), len(u)-1, p+1, len(v)-1, q+1).transpose(0, 1, 3, 2, 4)
 
-    def maximum(d):
-        # Each difference array is disposable. Keep the Euclidean norm's
-        # sum of squares, but take only one square root per cell.
-        np.square(d, out=d)
-        for axis in range(1, len(d)):
-            d[0] += d[axis]
-        return np.sqrt(d[0].max(axis=(-2, -1)))
-
     du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
     # 2 |a b| <= a² + b². For a quotient, apply this in the local
     # unit square before transforming back to unequal parameter scales.
@@ -144,16 +160,32 @@ def _curvature(U, V, net, samples, triangles, finer=False, boxes=None):
         uu, vv, uv = _rational_second(cells, p, q)
         bounds = np.stack(((uu+uv)/du**2, (vv+uv)/dv**2), axis=-1)
     else:
-        # Make each rectangle contiguous before differencing and reducing
-        # its hull. The mixed derivative uses the same first v differences.
-        cells = np.ascontiguousarray(cells)
-        del controls
-        uu = p*(p-1)*maximum(np.diff(cells, 2, axis=-2))/du**2
-        first_v = np.diff(cells, axis=-1)
-        del cells
-        vv = q*(q-1)*maximum(np.diff(first_v, axis=-1))/dv**2
-        uv = p*q*maximum(np.diff(first_v, axis=-2))/(du*dv)
-        bounds = np.stack((uu+uv, vv+uv), axis=-1)
+        if not config.DISABLE_JIT and cells.dtype == np.float64:
+            # Reduce directly from the strided controls into three maxima
+            # per cell without materializing the difference arrays.
+            uu, vv, uv = np.empty((3, *cells.shape[1:3]))
+            along_u, along_v = (1, 0), (0, 1)
+            _second_norm(cells, along_u, along_u, uu)
+            _second_norm(cells, along_v, along_v, vv)
+            _second_norm(cells, along_v, along_u, uv)
+        else:
+            def maximum(d):
+                # Each difference array is disposable. Keep the Euclidean norm's
+                # sum of squares, but take only one square root per cell.
+                np.square(d, out=d)
+                for axis in range(1, len(d)):
+                    d[0] += d[axis]
+                return np.sqrt(d[0].max(axis=(-2, -1)))
+
+            cells = np.ascontiguousarray(cells)
+            del controls
+            uu = maximum(np.diff(cells, 2, axis=-2))
+            first_v = np.diff(cells, axis=-1)
+            del cells
+            vv = maximum(np.diff(first_v, axis=-1))
+            uv = maximum(np.diff(first_v, axis=-2))
+        mixed = p*q*uv/(du*dv)
+        bounds = np.stack((p*(p-1)*uu/du**2 + mixed, q*(q-1)*vv/dv**2 + mixed), axis=-1)
     if boxes is not None:
         return boxes(bounds)
     return _box_maxima(bounds, *_triangle_boxes(u, v, samples, triangles))
