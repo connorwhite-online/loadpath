@@ -9,6 +9,8 @@ Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
 Jacobian was checked against complex steps with frozen light weights.
+Screening shorter steps at scan stations and their midpoints was checked
+on a rippled graph with unequal patches and the reopened Carrera windshield.
 Packing real line-search trials and summing the two stripe energies
 were checked against separate array operations on the same grids.
 The separable fit and refinement equations are checked against dense Kronecker
@@ -1285,13 +1287,31 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     def project(trial, modes, keep):
         return S._limit_heights(z, Bu, Bv, targets, *rows, trial, modes, keep, limit, warm=warm)
 
+    def candidate(heights):
+        net = whole.poles.copy()
+        net[:, :, 2] = heights
+        return S.Surface(net, 5, 5, uknots=knots[0], vknots=knots[1])
+
+    # A reversal can lie between the standard sections, or between
+    # two scan stations. Nest the midpoints without shifting the
+    # stations. Check each density that fits the grid budget.
+    grids = sorted({n for m in X.shape[:2] for n in (m, 2*m-1)
+                    if n*n*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY})
+
+    def regular(heights):
+        face = candidate(heights).face()
+        panel = classa._CombFace(face)
+        for m in grids:
+            comb = classa._comb_metrics(face, m, [panel], bracket_turns=True)[0]
+            if comb["wiggle"] or comb["singular"]:
+                return False
+        return _regular_trim(face, nested_comb=True, evaluator=panel.evaluator, bracket_turns=True)
+
     check = None
 
     def certify(heights):
         nonlocal witnesses, rows, targets, check
-        net = whole.poles.copy()
-        net[:, :, 2] = heights
-        trial = S.Surface(net, 5, 5, uknots=knots[0], vknots=knots[1])
+        trial = candidate(heights)
         check, hits = panelerror._grid_peak(trial, vertices, faces, precision/2, limit)
         if check["upper"] <= peak - precision/2:
             return True
@@ -1303,7 +1323,10 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         return False
 
     try:
+        # Shorten a step that introduces a reversal before adding
+        # triangle contacts for the new trial.
         heights = _refine(base, project, basis, loss, origin, T, np.kron(*inverse), 1, None, certify,
+                          screen=regular,
                           accept_loss=lambda values: np.all(loss.energies(values) < loss.reference))
     except (ValueError, np.linalg.LinAlgError):  # Singular phase or projection on a trial.
         return whole
@@ -1312,25 +1335,14 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
 
     # Recheck in XYZ. A rejected trial and its extra contacts must leave
     # the incumbent control net, probe statistics and certificate intact.
-    net = whole.poles.copy()
-    net[:, :, 2] = heights
+    trial = candidate(heights)
+    net = trial.poles
     d = np.linalg.norm(np.moveaxis(Bu @ net.transpose(2, 0, 1) @ Bv.T, 0, -1) - X, axis=2)
     rms = float(np.sqrt(np.mean(d**2)))
     extra = float(S._height_peak(net, rows, samples))
     if not (rms <= whole.fit["rmsDeviation"] and d.max() <= peak and extra <= peak
             and S._height_peak(net, rows, witnesses, len(samples)) <= peak):
         return whole
-    trial = S.Surface(net, 5, 5, uknots=knots[0], vknots=knots[1])
-    face = trial.face()
-    if not _regular_trim(face, nested_comb=True, bracket_turns=True):
-        return whole
-    # A reversal on a source station can fall between the standard comb
-    # sections. Include both original station counts for modest scans.
-    for m in set(X.shape[:2]):
-        if m*m*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY:
-            comb = classa._comb_metrics(face, m, [face], bracket_turns=True)[0]
-            if comb["wiggle"] or comb["singular"]:
-                return whole
     trial.fit = dict(whole.fit, stripeRefinement="accepted", trianglePeak=check,
                      triangleWitnessUV=witnesses[:, :2].tolist(), peakSampleMax=extra,
                      gridMaxDeviation=float(d.max()), rmsDeviation=rms, meanDeviation=float(d.mean()),

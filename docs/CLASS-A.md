@@ -743,6 +743,39 @@ the disk cache in a fresh process. Both probe sets kept all 74 trial
 decisions, identical STEP geometry, the 0.480000 mm bound and all 24
 A+ joins at the six densities above. All 14,747,616 zebra pixels matched.
 
+### Shortening a stripe step at a curvature reversal
+
+The grid line search now checks the comb before adding triangle contacts.
+If a proposed step introduces a reversal, halve it and check the new
+surface again. Alongside the standard comb grids, test each original
+station count `m` and its midpoint refinement `2*m-1` when the respective
+XYZ grid fits the matrix budget. A successful step still needs all three
+energy decreases, the triangle certificate and the final XYZ checks.
+
+Against `b3235b99` on the 45,735-probe case above, the windshield now
+accepts a shorter step. The other five windows kept their control nets.
+The same 32 inspection lights and midpoint grids on reopened STEP gave
+the following windshield results.
+
+| Windshield metric | Before | After |
+|---|---:|---:|
+| Stripe direction RMS, rad/m | 2.70463 | 2.68882 |
+| Log spacing RMS, /m | 3.24634 | 3.24374 |
+| Curvature variation RMS, /m² | 1.87431 | 1.87167 |
+| Midpoint distance RMS, mm | 0.216138 | 0.216112 |
+
+At the 180 half-degree offsets from 0.5° through 179.5°, direction RMS
+fell at every angle. Spacing RMS rose at 86 angles by up to 0.33%.
+The largest corresponding error on 442,368 fresh rays across the six
+windows rose from 0.479876 to 0.479878 mm. All 4,186 clipped triangles
+remained within 0.48 mm and all 24 internal joins retained A+.
+
+Median CPU time for the six fits over 20 alternating warm pairs on one
+logical CPU and one BLAS thread was 527 → 554 ms with 45,735 probes and
+1,399 → 1,381 ms with 438,951. Both 95% intervals for the time change
+included zero. These times include patch extraction and exclude STEP
+export and independent checks.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

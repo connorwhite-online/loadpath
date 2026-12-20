@@ -1290,14 +1290,11 @@ def test_panel_grid_reuses_fixed_probes_across_triangle_retries():
     np.testing.assert_array_equal(fit.poles, fresh.poles)
 
 
-def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
-    from unittest.mock import patch
-    from loadpath import classa, fairfit, highlightfit, panelerror
-
+def _stripe_grid(size, frequency, peak):
     def panel(u, v):
         x, y = 2*u - 1, 1 - 2*v
-        z = -.4*x*x - .48*y*y + .05*x*y + .3*np.sin(2.1*x - .6*y)
-        return np.stack((3*x, 3*y, z), axis=-1)
+        z = -.4*x*x - .48*y*y + .05*x*y + .3*np.sin(frequency*x - .6*y)
+        return np.stack((size*x, size*y, z), axis=-1)
 
     # Reverse V and give the four patches unequal lengths. A uniform
     # single-patch derivative basis would miss the double seam knots.
@@ -1306,8 +1303,16 @@ def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
     xyz = panel(*uv.T)
     i = np.arange(16).reshape(4, 4)[:-1, :-1].ravel()
     triangles = (i[:, None, None] + [[0, 1, 4], [4, 1, 5]]).reshape(-1, 3)
-    opts = dict(u_seams=[7], v_seams=[6], poles=(7, 7), max_deviation=.11, peak_method="project",
+    opts = dict(u_seams=[7], v_seams=[6], poles=(7, 7), max_deviation=peak, peak_method="project",
                 peak_samples=np.column_stack((uv, xyz)), peak_triangles=triangles, triangle_precision=1e-5)
+    return X, opts, uv, xyz, triangles
+
+
+def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
+    from unittest.mock import patch
+    from loadpath import classa, fairfit, highlightfit, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(3, 2.1, .11)
     first, _ = S.fit_panel_grid(X, .08, **opts)
     refined, pieces = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
     assert refined.fit["stripeRefinement"] == "accepted"
@@ -1330,8 +1335,8 @@ def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
 
     assert np.all(rates(refined) < rates(first))
 
-    # A late reversal on a source station must discard the new contacts
-    # and restore the original triangle bound as well as the poles.
+    # A persistent reversal on a source station must preserve the
+    # original triangle bound and poles.
     measure = classa._comb_metrics
 
     def reversal(shape, grid, faces, **kwargs):
@@ -1344,6 +1349,33 @@ def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
         kept, _ = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
     np.testing.assert_array_equal(kept.poles, first.poles)
     assert kept.fit == dict(first.fit, stripeRefinement="fallback")
+
+
+def test_panel_grid_stripe_step_shortens_past_turns_between_stations():
+    from unittest.mock import patch
+    from loadpath import classa, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(1.5, 4.4, .25)
+    first, _ = S.fit_panel_grid(X, .08, **opts)
+    with patch.object(classa, "_comb_metrics", wraps=classa._comb_metrics) as comb:
+        refined, pieces = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
+    assert refined.fit["stripeRefinement"] == "accepted"
+    assert {16, 19, 31, 37} <= {c.args[1] for c in comb.call_args_list if c.kwargs.get("bracket_turns")}
+
+    def reversal(scale, grid):
+        poles = first.poles + scale*(refined.poles - first.poles)
+        face = S.Surface(poles, 5, 5, uknots=first.uknots, vknots=first.vknots).face()
+        return classa._comb_metrics(face, grid, [face], bracket_turns=True)[0]["wiggle"]
+
+    # The full step fails on the scan. Half passes both station counts
+    # but has an extra turn on an intervening section. The quarter passes.
+    assert reversal(4, 16)
+    assert not reversal(2, 16) and not reversal(2, 19)
+    assert reversal(2, 31)
+    assert not any(reversal(1, m) for m in (16, 19, 31, 37))
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .25
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
 
 
 def test_panel_grid_stripe_step_requires_triangles_and_preserves_a_plane():
