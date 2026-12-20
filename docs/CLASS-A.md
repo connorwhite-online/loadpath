@@ -1126,6 +1126,42 @@ rays. All 4,186 clipped triangles stayed within 0.48 mm at matching XY.
 All 24 internal joins retained A+ at six densities. The 48 outer edges
 remain open.
 
+### Following a moving reflection peak on a C3 grid
+
+With both stripe options enabled, try one correction after the patch
+peak step and any curvature repair. Scale damping by the local gradient.
+If a height sample stops the step, add its outward normal and solve
+again. If a new light or station would spoil a patch maximum, include
+its rising derivative on one retry. Require both peaks to fall on every
+patch and all three integrated energies to fall. Repeat the deviation
+and comb checks. Only an accepted correction sets
+`fit["stripePeakCorrection"]` to `"accepted"`.
+
+On a six-by-two span synthetic scan, twelve transverse stations missed
+a reversal on the return walk. Checking both axes at the denser spacing
+kept the repaired net and its 14 flagged walks. An unchecked correction
+gave 99. On twelve other analytic scans eight improved all three RMS
+rates and four retained their original fits.
+
+Against `1c2ce788`, a separate search on reopened Carrera patches
+started at the worst of 33 × 33 stations and 180 light angles per rate,
+then varied position and angle together. All 48 local peak estimates
+fell on each probe set. These are observed peaks. On 45,735 probes the
+worst direction rate fell from 17.384 to 17.136 rad/m and log-spacing
+rate from 19.437 to 19.225 /m. On the windshield perimeter alone the
+peak log-spacing rate rose 1.98%. Its largest central curvature excursion
+rose from 0.844° to 0.867°. All 252 densities stayed clear in both directions.
+
+RMS over 442,368 separate rays fell from 0.14746 to 0.14741 mm. The
+worst ray rose from 0.479904 to 0.479909 mm. All 4,186 clipped triangles
+stayed within 0.48 mm at matching XY. All 24 internal joins retained
+A+ at six STEP readback densities. The 48 exterior edges remain open.
+
+Median CPU for six fits with patch extraction rose from 3.30 to 4.49 s
+on 45,735 probes and from 5.09 to 6.69 s on 438,951 probes. Each series
+used ten alternating warm pairs on one logical CPU with one BLAS thread
+on a shared host, excluding export and inspection.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

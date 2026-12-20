@@ -1520,6 +1520,34 @@ def test_panel_grid_stripe_peaks_preserve_certified_first_step():
     assert kept.fit == dict(first.fit, stripePeakRefinement="skipped")
 
 
+def test_panel_grid_local_peak_correction_preserves_last_certificate_on_failure():
+    from unittest.mock import Mock, patch
+    from loadpath import highlight, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(4., 2.1, .1)
+    opts.update(refine_stripes=True, refine_stripe_peaks=True)
+    step = highlight._peak_step
+    local = Mock(side_effect=[None, np.linalg.LinAlgError])
+
+    def stop_at_correction(*args, exchange=False):
+        return local() if exchange else step(*args)
+
+    # A singular correction must return the very same net and triangle
+    # certificate as stopping at the accepted patch peak step.
+    with patch.object(highlight, "_peak_step", stop_at_correction):
+        first, _ = S.fit_panel_grid(X, .08, **opts)
+        kept, _ = S.fit_panel_grid(X, .08, **opts)
+    assert local.call_count == 2 and first.fit["stripePeakRefinement"] == "accepted"
+    assert kept.fit == first.fit
+    np.testing.assert_array_equal(kept.poles, first.poles)
+
+    refined, _ = S.fit_panel_grid(X, .08, **opts)
+    assert refined.fit["stripePeakCorrection"] == "accepted"
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert np.all(_stripe_rates(X, refined) < _stripe_rates(X, first))
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
+
+
 def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
     from unittest.mock import patch
     from loadpath import highlight
@@ -1546,6 +1574,32 @@ def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
             change = highlight._peak_step(net, net, np.eye(4), np.eye(4), rows, targets,
                                           .5, .001, np.eye(16), direction)
             np.testing.assert_array_equal(change, shift * (min(.125, margin) / shift[2, 1]))
+
+
+def test_stripe_peak_step_adds_grid_and_probe_contacts_with_outward_signs():
+    from loadpath import highlight
+
+    # The first probe is binding. The step crosses the lower grid limit
+    # and the upper limit of a second probe whose initial error is negative.
+    net = np.zeros((2, 2))
+    grid = np.array([[.4375, 0.]])
+    rows = np.eye(2), np.array([[0., 1.], [0., 1.]])
+    targets = np.array([-.5, .125])
+    e = np.eye(4)
+
+    def direction(active):
+        if len(active) == 1:
+            np.testing.assert_array_equal(active, e[1:2])
+            return np.array([-.25, -.25, 0., .75])
+        if len(active) == 2:  # The grid limit is reached first.
+            np.testing.assert_array_equal(active, [-e[0], e[1]])
+            return np.array([0., -.25, 0., .75])
+        np.testing.assert_array_equal(active, [-e[0], e[1], e[3]])
+        return -.25 * e[1]
+
+    change = highlight._peak_step(net, grid, np.eye(2)[:1], np.eye(2), rows, targets,
+                                  .5, .001, e, direction, exchange=True)
+    np.testing.assert_array_equal(change, [[0., -.25], [0., 0.]])
 
 
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():
@@ -1602,6 +1656,33 @@ def test_panel_grid_repairs_bracketed_turns_after_peak_step():
         kept, _ = S.fit_panel_grid(X, .025, **opts)
     assert repair.called and kept.fit == first.fit
     np.testing.assert_array_equal(kept.poles, first.poles)
+
+
+def test_panel_grid_peak_correction_respects_reversals_between_short_axis_sections():
+    from loadpath import classa, highlight
+
+    def panel(u, v):
+        x, y = 2*u - 1, 1 - 2*v
+        z = -.5*x*x - .48*y*y + .2*x*y + .025*np.cos(8*x - .2*y + .2) + .05*np.cos(2*x + 2*y)
+        return np.stack((4.9*x, 4.9*y, z), axis=-1)
+
+    X = panel(*np.mgrid[0:1:19j, 0:1:16j])
+    uv = np.mgrid[0:1:9j, 0:1:9j].reshape(2, -1).T
+    i = np.arange(81).reshape(9, 9)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    whole, _ = S.fit_panel_grid(X, .025, u_seams=[9], v_seams=[], poles=(8, 7),
+                                max_deviation=.05, peak_method="project",
+                                peak_samples=np.column_stack((uv, panel(*uv.T))),
+                                peak_triangles=triangles, triangle_precision=1e-5,
+                                refine_stripes=True, refine_stripe_peaks=True)
+    # Six spans along U and two along V. A reverse U walk still
+    # finds a reversal between the twelve transverse stations.
+    evaluator = classa._BSplineFace.from_surface(whole)
+    u, v = np.linspace(0, 1, 36), np.linspace(0, 1, 12)
+    assert whole.fit["stripeCombRepair"] == "accepted"
+    assert highlight._regular_span_combs(evaluator, (u, v), reverse=True)
+    assert not highlight._regular_span_combs(evaluator, (u, u), reverse=True)
+    assert "stripePeakCorrection" not in whole.fit
 
 
 def test_panel_grid_stripe_step_shortens_past_turns_between_stations():

@@ -1686,6 +1686,13 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     only by bracketing a reversal. A successful correction records
     fit["stripeCombRepair"] = "accepted" and must again lower both peak
     rates on every patch while preserving the same checks.
+
+    Once the curvature walk is clear in both directions, try one local
+    correction. Include samples that would stop the step and lights
+    that would set new maxima. Keep it only if both peak rates drop
+    again on every patch, the integrated rates fall and the error and
+    comb checks pass. Inspect fit.get("stripePeakCorrection") for
+    "accepted".
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:

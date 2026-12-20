@@ -18,6 +18,9 @@ Its angular derivatives were checked against complex steps and its
 reflection peaks against six reopened Carrera networks.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
+A further local step includes newly limiting samples and lights. Checked
+against independent peak searches on the reopened scans and a synthetic
+crown with unequal spans.
 Rectangular probe evaluation of the initial heights and their step
 was checked against paired products on the six Carrera networks.
 Paired peak derivatives were compared with one light at a time on
@@ -1438,7 +1441,7 @@ def _patch_peaks(basis, c, axes, cuts, size):
     indices = np.arange(np.prod(basis.grid)).reshape(basis.grid)
     u, v = (np.searchsorted(t, breaks) for t, breaks in zip(axes, cuts))
     jets = basis @ c
-    reference, winners, angles = [], [], []
+    reference = []
     for a, b in zip(u, u[1:]):
         for s, t in zip(v, v[1:]):
             sites = indices[a:b+1, s:t+1].ravel()
@@ -1446,20 +1449,25 @@ def _patch_peaks(basis, c, axes, cuts, size):
             if not peaks:
                 raise ValueError("unresolved stripe peak")
             reference.append((sites, peaks))
-            for key in ("direction", "logSpacing"):
-                peak = peaks[key]
-                winners.append(sites[peak["index"]])
-                angles.append(peak["angle"])
+    return reference, _peak_gradients(basis, jets, size, _peak_sites(reference))
 
-    # One light per winning site, in patch and rate order. The two
-    # maxima may coincide or move to new sites on the next trial.
-    points = jets[winners]
+
+def _peak_sites(envelopes):
+    return [(ix[peaks[key]["index"]], peaks[key]["angle"], k)
+            for ix, peaks in envelopes for k, key in enumerate(("direction", "logSpacing"))]
+
+
+def _peak_gradients(basis, jets, size, sites):
+    """Differentiate specific lights and stations at the current net."""
+    from . import highlightfit
+
+    winners, angles, kinds = zip(*sites)
+    points = jets[list(winners)]
     angles = np.asarray(angles)[:, None]
     fields = highlightfit._field_values(points, size, angles)
     jac = highlightfit._zebra_jacobian(points, size, angles).reshape(-1, 2, 2, 9)
     gradients = []
-    for r, site in enumerate(winners):
-        k = r % 2
+    for r, (site, k) in enumerate(zip(winners, kinds)):
         # Preserve the single-site column layout for this dot product.
         # A strided pair can take a different summation path at a tie.
         weights = fields[r, 0, k] @ np.asfortranarray(jac[r, k])
@@ -1467,14 +1475,11 @@ def _patch_peaks(basis, c, axes, cuts, size):
         row = sum(w * np.outer(basis.u[p][i], basis.v[q][col])
                   for w, (p, q) in zip(weights, fairfit._DERIVS))
         gradients.append(row.ravel())
-    return reference, gradients
+    return gradients
 
 
-def _peak_direction(basis, c, origin, loss, gradients, contacts):
-    """Seek common descent in the damped Gauss-Newton metric."""
-    from scipy.linalg import solve_triangular
-    from scipy.optimize import nnls
-
+def _peak_model(basis, c, origin, loss, local):
+    """Share the linearization and factorization across contact changes."""
     jet = basis @ c
     r = loss(jet).ravel()
     partial = loss.linearize(basis, jet, r)
@@ -1483,8 +1488,23 @@ def _peak_direction(basis, c, origin, loss, gradients, contacts):
     budget = np.linalg.norm(delta)
     if not budget:
         return
-    damping = np.linalg.norm(rhs) / budget
+    # The first step scales damping by the right hand side for a
+    # fit from the origin. For a correction about the accepted net,
+    # scale it by the local residual gradient over the same budget.
+    damping = np.linalg.norm(loss.gradients.sum(axis=0) if local else rhs) / budget
     L = np.linalg.cholesky(H + damping * np.eye(len(c)))
+
+    def direction(gradients, contacts):
+        return _peak_direction(basis, partial, delta, loss, L, gradients, contacts)
+
+    return direction
+
+
+def _peak_direction(basis, partial, delta, loss, L, gradients, contacts):
+    """Seek common descent in the damped Gauss-Newton metric."""
+    from scipy.linalg import solve_triangular
+    from scipy.optimize import nnls
+
     # Find the shortest convex combination of unit objective gradients
     # plus nonnegative multiples of the outward contact normals. A soft
     # sum-to-one row changes only the length because all multipliers
@@ -1498,7 +1518,7 @@ def _peak_direction(basis, c, origin, loss, gradients, contacts):
     D /= norm[:, None]
     scale = np.r_[np.ones(len(objectives)), np.zeros(len(contacts))]
     try:
-        y, _ = nnls(np.vstack((D.T, scale)), np.r_[np.zeros(len(c)), 1.])
+        y, _ = nnls(np.vstack((D.T, scale)), np.r_[np.zeros(len(delta)), 1.])
     except RuntimeError:  # NNLS exhausted its iteration budget.
         return
     d = solve_triangular(L.T, -(D.T @ y))
@@ -1512,8 +1532,8 @@ def _peak_direction(basis, c, origin, loss, gradients, contacts):
         return d * min(-(delta @ d) / (d @ d), np.min(-(loss.gradients @ d) / energy))
 
 
-def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform, direction):
-    """Form only near-contact rows. Limit the step against every height."""
+def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform, direction, *, exchange=False):
+    """Limit against every height. Optionally re-solve with newly limiting rows."""
     U, V = rows
     block = S._probe_block_size((U.shape[1] + 2*V.shape[1] + 2) * heights.itemsize)
     rectangle = S._probe_rectangle(U, V, block)
@@ -1530,23 +1550,38 @@ def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform
     near = np.flatnonzero(np.abs(error) >= limit - precision/2)
     if len(near) > heights.size:
         return
-    n = near.searchsorted(grid.size)
-    i, j = np.divmod(near[:n], grid.shape[1])
-    extra = near[n:] - grid.size
-    u = np.vstack((Bu[i], U[extra]))
-    v = np.vstack((Bv[j], V[extra]))
-    active = (u[:, :, None] * v[:, None, :]).reshape(len(near), heights.size)
-    d = direction((np.sign(error[near])[:, None] * active) @ transform)
-    if d is None:
-        return
-    change = (transform @ d).reshape(heights.shape)
-    shift = evaluate(change)
-    moving = shift != 0
-    if moving.any():
+    signs = np.sign(error[near])
+    while True:
+        n = near.searchsorted(grid.size)
+        i, j = np.divmod(near[:n], grid.shape[1])
+        extra = near[n:] - grid.size
+        u = np.vstack((Bu[i], U[extra]))
+        v = np.vstack((Bv[j], V[extra]))
+        active = (u[:, :, None] * v[:, None, :]).reshape(len(near), heights.size)
+        d = direction((signs[:, None] * active) @ transform)
+        if d is None:
+            return
+        change = (transform @ d).reshape(heights.shape)
+        shift = evaluate(change)
+        moving = np.flatnonzero(shift)
+        if not len(moving):
+            return
         margin = limit - np.sign(shift[moving]) * error[moving]
-        fraction = min(1., np.min(margin / np.abs(shift[moving])))
+        fractions = margin / np.abs(shift[moving])
+        fraction = min(1., fractions.min())
+        # A previously slack sample can stop the entire step. Add the
+        # first such contact, then recompute which rows actually bind.
+        # Its outward sign is the side crossed, even across zero error.
+        if exchange and fraction < 1 and len(near) < heights.size:
+            index = moving[fractions.argmin()]
+            if index not in near:
+                pos = near.searchsorted(index)
+                near = np.insert(near, pos, index)
+                signs = np.insert(signs, pos, np.sign(shift[index]))
+                continue
         if fraction > 0:
             return change * fraction
+        return
 
 
 def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision, *,
@@ -1669,58 +1704,76 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     def coordinates(net):
         return (T[0] @ net @ T[1].T).ravel()
 
-    def improved_peaks(point, envelopes):
+    def improved_peaks(point, envelopes, blockers=None):
         jets = scan @ point
         updated = []
         for ix, peaks in envelopes:
             current = highlightfit._guard_peaks(jets[ix], size)
             if not highlightfit._improves_peaks(current, peaks):
-                return
+                if blockers is None or not current:
+                    return
+                for k, key in enumerate(("direction", "logSpacing")):
+                    if current[key]["upper"] >= peaks[key]["lower"]:
+                        blockers.append((ix[current[key]["index"]], current[key]["angle"], k))
+                continue
             updated.append((ix, current))
-        return updated
+        if len(updated) == len(envelopes):
+            return updated
+
+    walks = tuple(np.linspace(0, 1, n) for n in basis.grid)
+
+    # A rectangular quadrature walk can miss a narrow band of bad
+    # sections across the shorter axis. Also walk both axes at the
+    # denser spacing before and after the local correction.
+    correction_walks = [walks]
+    if len(walks[0]) != len(walks[1]):
+        correction_walks.append((max(walks, key=len),)*2)
+
+    def both_directions(net, sections):
+        evaluator = classa._BSplineFace.from_surface(candidate(net))
+        screens = sections + [axes] + [(np.linspace(0, 1, n),)*2 for n in grids]
+        return all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens)
 
     def repair_turns(result, envelopes):
         # A turn may disappear on a dense walk but persist at intermediate
         # resolutions. Screen a uniform walk at the quadrature density in
         # both directions, separately from the knot-aligned peak stations.
-        walks = tuple(np.linspace(0, 1, n) for n in basis.grid)
         penalty = _bracket_penalty(result, span, walks, transform)
         if penalty is None:
-            return result
+            return result, envelopes
         base = result.poles[:, :, 2]
         model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES, penalty=penalty)
         repaired = _refine(base, project, basis, model, origin, T, transform, 1, None, certify,
                            screen=regular,
                            accept_loss=lambda values: np.all(model.energies(values) < model.reference))
-        if repaired is base or not _forward_reflections(repaired, knots, span):
-            return result
-        evaluator = classa._BSplineFace.from_surface(candidate(repaired))
-        screens = [walks, axes] + [(np.linspace(0, 1, n),)*2 for n in grids]
-        if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens):
-            return result
-        # Re-evaluate every angular envelope against the accepted second
-        # step, including when the peak moved to another light or station.
-        if improved_peaks(coordinates(repaired), envelopes) is None:
-            return result
+        if (repaired is base or not _forward_reflections(repaired, knots, span)
+                or not both_directions(repaired, [walks])):
+            return result, envelopes
+        updated = improved_peaks(coordinates(repaired), envelopes)
+        if updated is None:
+            return result, envelopes
         trial = checked(repaired, result, check)
-        if trial is not result:
-            trial.fit["stripeCombRepair"] = "accepted"
-        return trial
+        if trial is result:
+            return result, envelopes
+        trial.fit["stripeCombRepair"] = "accepted"
+        return trial, updated
 
-    try:
-        c = coordinates(heights)
-        scan = _TensorBasis(poles, span, axes, inverse, knots=knots)
-        reference, gradients = _patch_peaks(scan, c, axes, peak_regions, size)
+    def peak_pass(start, c, reference, gradients, *, local):
+        base = start.poles[:, :, 2]
         model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES)
+        solve = _peak_model(basis, c, origin, model, local)
+        if solve is None:
+            return start, reference
 
-        def direction(contacts):
-            return _peak_direction(basis, c, origin, model, gradients, contacts)
+        def propose():
+            return _peak_step(base, z, Bu, Bv, rows, targets, limit, precision, transform,
+                              lambda contacts: solve(gradients, contacts), exchange=local)
 
-        step = _peak_step(heights, z, Bu, Bv, rows, targets, limit, precision, transform, direction)
+        step = propose()
         if step is None:
-            return incumbent
-        for _ in range(32):
-            trial = heights + step
+            return start, reference
+        for i in range(32):
+            trial = base + step
             step *= .5
             point = coordinates(trial)
             if np.linalg.norm(point - c) <= np.sqrt(np.finfo(float).eps) * np.linalg.norm(c - origin):
@@ -1729,22 +1782,53 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                 continue
             if not np.all(model.energies(model(basis @ point)) < model.reference):
                 continue
-            envelopes = improved_peaks(point, reference)
+            # If a competing light overtakes the old maximum on the full
+            # correction, include its gradient at the starting net once.
+            blockers = [] if local and i == 0 else None
+            envelopes = improved_peaks(point, reference, blockers)
             if envelopes is None:
+                if blockers:
+                    extra = _peak_gradients(scan, scan @ c, size, blockers)
+                    rising = [g for g in extra if g @ (point - c) > 0]
+                    if rising:
+                        gradients.extend(rising)
+                        retry = propose()
+                        if retry is not None:
+                            step = retry
                 continue
-            if regular(trial):
-                bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
-                if bound["upper"] <= peak - precision/2:
-                    result = checked(trial, incumbent, bound)
-                    if result is not incumbent:
-                        result.fit["stripePeakRefinement"] = "accepted"
-                        # Keep the certified second step on a singular repair.
-                        incumbent = result
-                        return repair_turns(result, envelopes)
+            if not regular(trial) or (local and not both_directions(trial, correction_walks)):
+                continue
+            bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
+            if bound["upper"] <= peak - precision/2:
+                result = checked(trial, start, bound)
+                if result is not start:
+                    return result, envelopes
+        return start, reference
+
+    try:
+        c = coordinates(heights)
+        scan = _TensorBasis(poles, span, axes, inverse, knots=knots)
+        reference, gradients = _patch_peaks(scan, c, axes, peak_regions, size)
+        result, envelopes = peak_pass(incumbent, c, reference, gradients, local=False)
+        if result is incumbent:
+            return incumbent
+        result.fit["stripePeakRefinement"] = "accepted"
+        incumbent = result
+        incumbent, envelopes = repair_turns(incumbent, envelopes)
+        # Do not use peak correction to step over an unresolved reversal.
+        evaluator = classa._BSplineFace.from_surface(incumbent)
+        if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in correction_walks):
+            return incumbent
+        c = coordinates(incumbent.poles[:, :, 2])
+        gradients = _peak_gradients(scan, scan @ c, size, _peak_sites(envelopes))
+        result, _ = peak_pass(incumbent, c, envelopes, gradients, local=True)
+        if result is not incumbent:
+            result.fit["stripePeakCorrection"] = "accepted"
+        return result
     except (ValueError, np.linalg.LinAlgError):
-        # Unresolved envelope or singular model.
-        pass
-    return incumbent
+        # An unresolved envelope or singular model preserves the last
+        # certified step, including any accepted curvature repair.
+        return incumbent
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
