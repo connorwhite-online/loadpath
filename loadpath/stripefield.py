@@ -12,6 +12,8 @@ periodic spline, a skew parabolic corner and six reopened Carrera scans.
 Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and against dense edge scans on reopened Carrera panels.
+Checked singular boundary filtering on triangular polynomial and rational
+patches, periodic seams and triangular regions of the reopened panels.
 """
 from functools import lru_cache
 
@@ -334,6 +336,8 @@ class Field:
         square, including periodic seams. These are samples, not bounds
         or trim curves. boundarySamples counts regular sites with defined
         phase. If none remain, both boundary peak fields are None.
+        For native splines, also check clamped sides and corners for
+        singular frames identifiable from the control net.
 
         With boundary=True, boundary_factor splits each gap between
         perimeter sites into that many equal UV intervals. This retains
@@ -350,7 +354,9 @@ class Field:
         if boundary_factor != 1 and not boundary:
             raise ValueError("boundary_factor requires boundary=True")
         u = (np.arange(n) + .5) / n
-        if isinstance(surface, Surface) and getattr(surface.derivative, "__func__", None) is Surface.derivative:
+        native = (isinstance(surface, Surface)
+                  and getattr(surface.derivative, "__func__", None) is Surface.derivative)
+        if native:
             # Translate before weighting. Cancellation of the world origin
             # can otherwise turn a singular reflection into a false peak.
             poles = surface.poles - surface.poles[0, 0]
@@ -372,11 +378,18 @@ class Field:
                 from .surfaceedit import _span_grid
                 # The two gaps next to the corners are half as wide.
                 edge = _span_grid(np.r_[0., u, 1.], int(boundary_factor))[1:-1]
-            for row, peak in zip(rows, self._boundary(jets, edge)):
+            sides = corners = ()
+            if native:
+                sides, corners, apex = _singular_boundary(surface)
+                if apex is not None:
+                    # Centre the perimeter derivatives at the collapsed
+                    # vertex. Nearby regular tangents can be very short.
+                    poles = surface.poles - apex
+            for row, peak in zip(rows, self._boundary(jets, edge, sides, corners)):
                 row.update(peak)
         return rows
 
-    def _boundary(self, jets, u):
+    def _boundary(self, jets, u, sides, corners):
         # Two thin grids cover the perimeter once without changing the
         # centre quadrature or repeating the interior for each light.
         ends = np.array([0., 1.])
@@ -389,10 +402,78 @@ class Field:
         if not np.isfinite(area).all():
             raise ValueError("nonfinite boundary area")
         regular = area > 0
+        for axis, end in sides:
+            regular[uv[:, axis] == end] = False
+        for u0, v0 in corners:
+            regular[(uv[:, 0] == u0) & (uv[:, 1] == v0)] = False
         if not regular.all():
             d, uv = d[regular], uv[regular]
         t, _, frame = fairfit._Exact.tensor(d, frame=True)
         return self._inspect(t, frame, uv=uv)
+
+
+def _collinear(p, a, b):
+    """Test the stored coordinates exactly. A tiny angle can be regular."""
+    # Clear a common denominator per coordinate. This scales both
+    # legs equally on that axis, preserving rank without rounding.
+    direction = None
+    for x, y, z in zip(p, a, b):
+        if x == y == z:
+            continue
+        nx, dx = x.as_integer_ratio()
+        ny, dy = y.as_integer_ratio()
+        nz, dz = z.as_integer_ratio()
+        u = (ny*dx - nx*dy)*dz
+        v = (nz*dx - nx*dz)*dy
+        if direction is None:
+            direction = u, v
+        elif u*direction[1] != v*direction[0]:
+            return False
+    return True
+
+
+def _dependent_rows(edge, weights, i, j):
+    if weights is None or np.array_equal(weights[i], weights[j]):
+        return True  # Identical rows give a zero transverse derivative.
+    # Repeated Cartesian rows can trace different curves when weighted.
+    # A common weight scale still gives identical curves. If all poles
+    # lie on a line, both tangents lie on it for any weights.
+    from fractions import Fraction
+
+    scale = Fraction(weights[i, 0]) / Fraction(weights[j, 0])
+    if all(Fraction(a) == scale * Fraction(b) for a, b in zip(weights[i], weights[j])):
+        return True
+    other = next(p for p in edge if not np.array_equal(p, edge[0]))
+    return all(_collinear(edge[0], other, p) for p in edge)
+
+
+def _singular_boundary(surface):
+    """Roundoff in a singular tangent frame can manufacture a huge peak."""
+    sides, corners, tips = [], [], []
+    ends = ((0, 0, 1), (1, -1, -2))
+    for axis, wraps in enumerate((surface.uperiodic, surface.vperiodic)):
+        if wraps:
+            continue  # A periodic seam blends rows.
+        poles = surface.poles.swapaxes(0, axis)
+        weights = None if surface.weights is None else surface.weights.swapaxes(0, axis)
+        for end, i, j in ends:
+            edge = poles[i]
+            if np.all(edge == edge[0]):  # Constant for any positive weights.
+                sides.append((axis, end))
+                tips.append(edge[0])
+            elif np.array_equal(edge, poles[j]) and _dependent_rows(edge, weights, i, j):
+                sides.append((axis, end))
+
+    if not surface.uperiodic and not surface.vperiodic:
+        # At a doubly clamped corner, weights and knot widths only
+        # scale the two adjacent control polygon legs.
+        p = surface.poles
+        for u, i, a in ends:
+            for v, j, b in ends:
+                if _collinear(p[i, j], p[a, j], p[i, b]):
+                    corners.append((u, v))
+    apex = tips[0] if tips and all(np.array_equal(t, tips[0]) for t in tips[1:]) else None
+    return sides, corners, apex
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1):

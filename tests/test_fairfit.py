@@ -4140,6 +4140,70 @@ def test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame():
     assert row["boundaryPeakUV"][0] != 0.
 
 
+def test_stripe_metrics_skip_a_triangular_apex_even_with_roundoff():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # The plane z=x/10 has no phase variation. At u=1 the entire
+    # boundary maps to a point, but its computed tangent can be nonzero.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:4j]
+    poles = np.stack((x, (1-x)*y, .1*x), axis=2)
+    field = stripefield.Field(angles=[31., 125.])
+    for axis, weights in enumerate((None, 1+x*y)):
+        s = surfacing.Surface(poles.swapaxes(0, axis), weights=weights)
+        centre = field.metrics(s, n=4)
+        rows = field.metrics(s, n=4, boundary=True, boundary_factor=8)
+        for row, interior in zip(rows, centre):
+            assert row["boundarySamples"] == 160 - 41
+            assert row["boundaryPeakUV"][axis] != 1.
+            assert row["boundaryPeak"] < 1.e-8
+            assert all(row[k] == v for k, v in interior.items())
+
+    # Keep even a very short regular side. An overridden derivative
+    # also defines its own frame independently of the stored poles.
+    thin = surfacing.Surface(np.stack((x, (1-x+2.**-40*x)*y, 0*x), axis=2))
+    assert stripefield.metrics(thin, n=4, boundary=True)["boundarySamples"] == 20
+    with patch.object(s, "derivative", wraps=thin.derivative):
+        assert stripefield.metrics(s, n=4, boundary=True)["boundarySamples"] == 20
+
+    # The periodic U seam blends several rows, including a constant one.
+    p = np.stack((np.cos(1.5*np.pi*x), np.sin(1.5*np.pi*x), y), axis=2)
+    p[-1, :, 2] = 0.
+    ring = surfacing.Surface(p, uperiodic=True)
+    assert stripefield.metrics(ring, n=4, boundary=True)["boundarySamples"] == 20
+
+
+def test_stripe_metrics_distinguish_repeated_nurbs_rows_and_singular_corners():
+    from loadpath import stripefield, surfacing
+
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:4j]
+
+    def samples(poles, weights):
+        s = surfacing.Surface(poles, weights=weights)
+        return stripefield.metrics(s, n=4, angle=31., boundary=True, boundary_factor=8)["boundarySamples"]
+
+    # Identical curved rows with proportional weights have zero cross
+    # derivative. Moving one weight can restore it except at the corners.
+    p = np.stack((x-.1*y*y, y, 0*x), axis=2)
+    p[-2] = p[-1]
+    w = 1+x*y
+    w[-2] = 2*w[-1]
+    assert samples(p, w) == 119
+    w = np.ones_like(x)
+    w[-2, -1] = 2.
+    assert samples(p, w) == 158
+    # On a line, both tangents remain parallel for any weights.
+    p[-2:, :, 0] = 1.
+    assert samples(p, w) == 119
+
+    # Neither incident edge collapses, but the corner legs are parallel.
+    p = np.stack((x, y, .1*y), axis=2)
+    p[-1, -2], p[-2, -1] = [.875, 1., .1], [.75, 1., .1]
+    assert samples(p, 1+x*y) == 159
+    p[-1, -2, 1] -= 2.**-40
+    assert samples(p, 1+x*y) == 160
+
+
 def test_stripe_metrics_keep_a_distant_parabola_and_its_singular_column():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -5514,6 +5578,8 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
+              test_stripe_metrics_skip_a_triangular_apex_even_with_roundoff,
+              test_stripe_metrics_distinguish_repeated_nurbs_rows_and_singular_corners,
               test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows,
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,

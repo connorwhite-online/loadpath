@@ -2569,6 +2569,27 @@ Use successive multiples such as 1, 2, 4 and 8 to retain the earlier
 sites. Increase `n` to investigate interior peaks. These checks sample
 the UV rectangle, including seams, and do not follow trim curves.
 
+At a collapsed side the UV map loses a tangent. Roundoff can leave a
+tiny positive area and a spurious peak when the metric is inverted.
+For native splines the perimeter check also uses the control net to
+exclude constant clamped sides, repeated rows with dependent tangents
+and doubly clamped corners with collinear control legs. There is no
+minimum angle or edge length cutoff. If all collapsed sides meet at
+one point, perimeter derivatives use that point as their origin.
+Other singularities can still be hard to detect numerically.
+
+To exercise this on the Carrera, restrict the first Bézier span of the
+low-X, low-Y patch in each reopened C3 window to `(u, (1-u)v)` in local
+span coordinates. This makes `u=1` a single vertex. The original STEP
+windows are rectangular. At the settings above each triangle retained
+1,583 regular perimeter sites. Across six windows, two probe sets and
+three lights the previous check selected the collapsed vertex 36 times.
+The corrected peaks matched 35 of 36 sampled locations from independent
+derivatives on the original STEP faces. The hood sites at 125° differed
+by 0.100 mm and the peak magnitudes by 0.00144%. On the 24 standard
+rectangular patches the same inspection took 75.3 → 78.6 ms CPU
+(40 warm alternating pairs) with identical reports.
+
 The six rectangular windows above use 33 × 33 fitting stations each.
 The second run adds 43,630 mesh probes, disjoint from the 6,144 test
 centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project
