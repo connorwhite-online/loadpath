@@ -4132,6 +4132,37 @@ def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
     assert rows == [stripefield.metrics(adapter, n=4, angle=a, peak_factor=3) for a in angles]
 
 
+def test_stripe_metrics_share_refined_axes_without_changing_either_search():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # A nonuniform rational patch with a collapsed last side. Its
+    # perimeter and interior derivatives use different translations.
+    x, y = np.mgrid[0.:1.:5j, 0.:1.:4j]
+    poles = np.stack((x, (1-x)*y, x*x + (1-x)*y**3), axis=2)
+    surface = surfacing.Surface(poles, weights=1+x*y,
+                                uknots=[0.]*4 + [.3] + [1.]*4)
+    field = stripefield.Field(angles=[35., 125., 80., 35.])
+    calls = []
+    basis = surfacing.Surface._basis
+
+    def record(self, axis, t, d):
+        calls.append((axis, d, len(t)))
+        return basis(self, axis, t, d)
+
+    with patch.object(surfacing.Surface, "_basis", record):
+        shared = field.metrics(surface, n=5, boundary=True, boundary_factor=3, peak_factor=3)
+    # No additional basis construction per winner or at the endpoints.
+    assert sorted(calls) == sorted((axis, d, n) for axis in "uv" for d in range(4) for n in (5, 19))
+    for s in (surface, SimpleNamespace(derivative=surface.derivative)):
+        local = field.metrics(s, n=5, peak_factor=3)
+        rim = field.metrics(s, n=5, boundary=True, boundary_factor=3)
+        both = shared if s is surface else field.metrics(s, n=5, boundary=True, boundary_factor=3, peak_factor=3)
+        for row, centre, edge in zip(both, local, rim):
+            assert row == {**edge, **centre}
+
+
 def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     from loadpath import stripefield, surfacing
 
@@ -5645,6 +5676,7 @@ if __name__ == "__main__":
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
+              test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,

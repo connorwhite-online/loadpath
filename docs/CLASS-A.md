@@ -2604,6 +2604,27 @@ strongest actual sample, keeping the original on a tie. This also works
 without `boundary=True`. Area averages and perimeter reports stay fixed.
 The search is local. Increase `n` to check for a peak in another region.
 
+When both factors are equal and greater than one, the local axes are
+slices of the perimeter grid. Native splines reuse the basis rows through
+the third derivative. Each light still searches only its own neighbourhood.
+At `n=65` with both factors set to 8, the 180-light sweep on 24 reopened
+Carrera C3 patches requested 384 basis tables, down from 5,280 on the
+standard fit and 5,256 on the dense fit. Counts include cache hits.
+
+| Fit probes | Three lights, ms | 180 lights, ms | Sweep CPU saved (95% interval) |
+|---|---:|---:|---:|
+| 45,735 | 123.2 → 112.7 | 2,121 → 1,925 | 9.2% (5.4–14.4%) |
+| 438,951 | 131.0 → 114.7 | 2,315 → 2,002 | 13.5% (10.5–16.7%) |
+
+These are warm inspection CPU medians against `ba840f2b` on one logical
+CPU, excluding fitting and STEP reads. The three angles above used 30
+alternating pairs. The sweep from 0.5° through 179.5° used 12 pairs,
+resampling adjacent pairs together. All derivatives, probe positions
+and reports matched. Perimeter-only timing was inconclusive. Separately,
+Open Cascade derivatives at 64 × 64 centres and 5× local refinement
+confirmed all 144 sampled interior peak locations across the two fits
+and three lights. Those sites were disjoint from the fitting samples.
+
 At a collapsed side the UV map loses a tangent. Roundoff can leave a
 tiny positive area and a spurious peak when the metric is inverted.
 For native splines the perimeter check also uses the control net to
