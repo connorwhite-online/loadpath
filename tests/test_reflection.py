@@ -69,22 +69,58 @@ def test_panel_chain_rule_and_direction_spacing_split():
     np.testing.assert_allclose(stats["energy"], r @ r)
 
 
-def test_measure_face_excludes_a_trimmed_opening():
+def _with_opening(panel):
     from loadpath.surfacing import trim_panel
 
-    a, b = np.mgrid[:4, :4]
-    panel = Surface(np.stack((a, b, a*0.), axis=2))
-    panel.sample_uv = panel.poles[:, :, :2].reshape(-1, 2)/3.
     triangles = []
     for i, j in np.ndindex(3, 3):
         if (i, j) != (1, 1):
             k = 4*i + j
             triangles.extend([(k, k+4, k+1), (k+4, k+5, k+1)])
-    face = trim_panel(panel, np.array(triangles))
+    return trim_panel(panel, np.array(triangles))
+
+
+def test_measure_face_excludes_a_trimmed_opening():
+    a, b = np.mgrid[:4, :4]
+    panel = Surface(np.stack((a, b, a*0.), axis=2))
+    panel.sample_uv = panel.poles[:, :, :2].reshape(-1, 2)/3.
+    face = _with_opening(panel)
     stats = hf.measure_face(face, views=[([0., 0., 1.], [1., 0., 0.])], grid=6)
     assert stats["samples"] == 32
     np.testing.assert_allclose(stats["area"], 8.)
     assert stats["fieldRms"] < 1.e-12
+
+
+def test_measure_face_reuses_trim_runs_without_losing_boundary_samples():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    # All four sides of the offset opening pass through cell centres.
+    # OCCT keeps those points, leaving 4 x 9 strictly inside the hole.
+    panel = _graph()
+    u, v = np.meshgrid([0., .125, .375, 1.], [0., .375, .875, 1.], indexing="ij")
+    panel.sample_uv = np.column_stack((u.ravel(), v.ravel()))
+    face = _with_opening(panel)
+    views = [([.1, .2, 1.], [1., 0., 0.])]
+    with patch.object(classa, "_inside", wraps=classa._inside) as query:
+        actual = hf.measure_face(face, views=views, grid=20)
+    assert sum(len(call.args[1]) for call in query.call_args_list) < 20**2
+    assert actual["samples"] == 20**2 - 4*9
+    with patch.object(classa, "_spline_inside", side_effect=lambda f, uv, u, v: classa._inside(f, uv)):
+        assert actual == hf.measure_face(face, views=views, grid=20)
+
+
+def test_measure_face_classifies_a_periodic_tube_pointwise():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    angle = np.linspace(0, 2*np.pi, 8, endpoint=False)
+    poles = [[[2*np.cos(t), np.sin(t), z] for z in (0., 1.)] for t in angle]
+    face = Surface(poles, vdeg=1, uperiodic=True).face()
+    with patch.object(classa, "_spline_inside") as runs:
+        stats = hf.measure_face(face, views=[([1., 0., 0.], [0., 0., 1.])], grid=12)
+    runs.assert_not_called()
+    assert stats["samples"] == 12**2
 
 
 def test_constant_curvature_cylinder_still_depends_on_the_light_axis():

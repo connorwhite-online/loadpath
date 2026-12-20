@@ -14,6 +14,8 @@ Integrate squared residuals in physical area over all requested views.
 This is a local surface measure, without visibility or camera foreshortening.
 Checked against finite differences of reflected angles on curved graphs
 and against fairfit's limit derivatives, including the control-point Jacobian.
+Trimmed STEP sampling checked against pointwise classification on a curved
+panel with an opening and six reimported Carrera faces.
 """
 from __future__ import annotations
 
@@ -210,7 +212,7 @@ def measure_panel(surface, *, views=None):
 
 
 class _StepField(_Field):
-    """Area quadrature at cell centres strictly inside a STEP trim."""
+    """Area quadrature at cell centres inside or on a STEP trim."""
 
     def __init__(self, face, views, grid):
         from OCP.BRepTools import BRepTools
@@ -218,15 +220,24 @@ class _StepField(_Field):
 
         if not isinstance(grid, (int, np.integer)) or grid < 2:
             raise ValueError("expected grid of at least two cells per direction")
-        u0, u1, v0, v1 = BRepTools.UVBounds_s(face)
+        evaluator = classa._face_eval(face)
+        spline = isinstance(evaluator, classa._BSplineFace)
+        u0, u1, v0, v1 = evaluator.bounds if spline else BRepTools.UVBounds_s(face)
         x = (np.arange(grid) + .5) / grid
-        uv = np.column_stack([np.repeat(u0 + (u1-u0)*x, grid), np.tile(v0 + (v1-v0)*x, grid)])
-        points = uv[classa._inside(face, uv)]
+        us, vs = u0 + (u1-u0)*x, v0 + (v1-v0)*x
+        uv = np.column_stack([np.repeat(us, grid), np.tile(vs, grid)])
+        # Reuse classifications between trim boxes only in a single UV
+        # chart. Keep the same paired derivatives at retained sites.
+        if spline and evaluator.wrap is None:
+            inside = classa._spline_inside(face, uv, us, vs)
+        else:
+            inside = classa._inside(face, uv)
+        points = uv[inside]
         if not len(points):
             raise ValueError("no samples inside face")
         self.views = _views(views)
         self.w = np.full(len(points), (u1-u0)*(v1-v0)/grid**2)
-        d = classa._face_eval(face).derivs(points)
+        d = evaluator.derivs(points)
         self.D = np.stack([d[key] for key in ff._DERIVS], axis=1)
 
     def derivs(self, C):
