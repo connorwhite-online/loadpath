@@ -5,6 +5,9 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+Whole-grid refinement assumes a rectangular height scan across C3 seams.
+Checked against independent reflection samples on the reopened Carrera
+networks and a synthetic scan with unequal spans.
 The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Splitting each local Gram matrix by derivative order was checked against
@@ -125,11 +128,14 @@ def _isotropic(jet, diagonal):
     return (R.reshape(-1, 2, 2) @ h.reshape(-1, 2, 4)).reshape(-1, 8)
 
 
-def _axes(poles, lengths, axes, transforms):
+def _axes(poles, lengths, axes, transforms, knots=None):
     # Transform each 1D derivative before forming the tensor product.
     basis = []
     for axis, (n, length, t) in enumerate(zip(poles, lengths, axes)):
-        values = [S.basis(n, 5, False, t, i) / length**i for i in range(4)]
+        if knots is None:
+            values = [S.basis(n, 5, False, t, i) / length**i for i in range(4)]
+        else:
+            values = [S._axis_basis(knots[axis], 5, False, t, i) / length**i for i in range(4)]
         if transforms is not None:
             values = [B @ transforms[axis] for B in values]
         basis.append(values)
@@ -161,8 +167,8 @@ def _column_jet(left, v):
 class _TensorBasis:
     """Keep the two spline axes separate on tensor quadrature grids."""
 
-    def __init__(self, poles, lengths, nodes, transforms, *, columns=True):
-        self.u, self.v = _axes(poles, lengths, nodes, transforms)
+    def __init__(self, poles, lengths, nodes, transforms, *, columns=True, knots=None):
+        self.u, self.v = _axes(poles, lengths, nodes, transforms, knots)
         self.grid = tuple(map(len, nodes))
         self.poles = poles
         self.columns = columns
@@ -1170,8 +1176,124 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     return surface
 
 
+def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision):
+    """One guarded Gauss-Newton step on the unsplit quintic height grid."""
+    from . import classa, highlightfit, panelerror
+    from .paneltrim import _regular_trim
+
+    whole.fit["stripeRefinement"] = "fallback"
+    knots = whole.uknots, whole.vknots
+    poles = whole.poles.shape[:2]
+    if (poles[0]*poles[1])**2 * X.itemsize > S._BASIS_CACHE_MAX_ENTRY:
+        return whole
+    span = X[-1, -1, :2] - X[0, 0, :2]
+    size = np.linalg.norm(span)
+    Bu, Bv = (S._axis_basis(k, 5, False, np.linspace(0, 1, m)) for k, m in zip(knots, X.shape))
+    Q, T = zip(*(np.linalg.qr(B) for B in (Bu, Bv)))
+    if any(np.linalg.matrix_rank(t) < len(t) for t in T):
+        return whole
+    inverse = [np.linalg.inv(t) for t in T]
+    z = X[:, :, 2]
+    origin = (Q[0].T @ z @ Q[1]).ravel()
+    # Integrate on the actual spans, including short spans beside a seam.
+    # Six Gauss nodes integrate squared quintic polynomials exactly.
+    nodes, weights = zip(*(S._quadrature(np.unique(k), 6) for k in knots))
+    basis = _TensorBasis(poles, span, nodes, inverse, knots=knots)
+    weight = np.sqrt(np.kron(*weights))[:, None]
+    base = whole.poles[:, :, 2]
+
+    def fields(jet):
+        curvature = fairfit.graph_variation(jet) * weight
+        rates = highlightfit.zebra_field(jet, size, highlightfit._REFINED_ANGLES)
+        return curvature, rates * weight[:, :, None, None]
+
+    # Give curvature and the two stripe rates together equal weight.
+    # Normalize each rate separately so spacing cannot swamp direction.
+    initial = basis @ (T[0] @ base @ T[1].T).ravel()
+    try:
+        curvature, rates = fields(initial)
+    except ValueError:  # A light parallel to the reflected ray has no phase.
+        return whole
+    scale = np.sqrt(np.sum(rates**2, axis=(0, 1, 3)))
+    norm = np.linalg.norm(curvature)
+    if not norm or not np.all(scale > 0):
+        return whole
+    factor = norm / (np.sqrt(2.) * scale)
+
+    def residual(jet):
+        curvature, rates = fields(jet)
+        return np.column_stack((curvature, (rates * factor[:, None]).reshape(len(jet), -1)))
+
+    def energies(values):
+        n = curvature.shape[1]
+        stripes = values[:, n:].reshape(len(values), -1, 2, 2)
+        return np.r_[np.sum(values[:, :n]**2), np.sum(stripes**2, axis=(0, 1, 3))]
+
+    reference = energies(residual(initial))
+    if not np.all(np.isfinite(reference)):
+        return whole
+    rows, targets = S._height_constraints(X, *knots, samples, fixed, witnesses)
+    warm = S._HeightActiveSet()
+    limit = peak - precision
+
+    def project(trial, modes, keep):
+        return S._limit_heights(z, Bu, Bv, targets, *rows, trial, modes, keep, limit, warm=warm)
+
+    check = None
+
+    def certify(heights):
+        nonlocal witnesses, rows, targets, check
+        net = whole.poles.copy()
+        net[:, :, 2] = heights
+        trial = S.Surface(net, 5, 5, uknots=knots[0], vknots=knots[1])
+        check, hits = panelerror._grid_peak(trial, vertices, faces, precision/2, limit)
+        if check["upper"] <= peak - precision/2:
+            return True
+        additions = sorted(set(map(tuple, hits)) - set(map(tuple, witnesses)))
+        if not additions:
+            raise ValueError("cannot resolve a moving stripe constraint")
+        witnesses = np.vstack((witnesses, additions))
+        rows, targets = S._height_constraints(X, *knots, samples, fixed, witnesses)
+        return False
+
+    try:
+        heights = _refine(base, project, basis, residual, origin, T, np.kron(*inverse), 1, None, certify,
+                          accept_loss=lambda values: np.all(energies(values) < reference))
+    except (ValueError, np.linalg.LinAlgError):  # Singular phase or projection on a trial.
+        return whole
+    if heights is base:
+        return whole
+
+    # Recheck in XYZ. A rejected trial and its extra contacts must leave
+    # the incumbent control net, probe statistics and certificate intact.
+    net = whole.poles.copy()
+    net[:, :, 2] = heights
+    d = np.linalg.norm(np.moveaxis(Bu @ net.transpose(2, 0, 1) @ Bv.T, 0, -1) - X, axis=2)
+    rms = float(np.sqrt(np.mean(d**2)))
+    extra = float(S._height_peak(net, rows, samples))
+    if not (rms <= whole.fit["rmsDeviation"] and d.max() <= peak and extra <= peak
+            and S._height_peak(net, rows, witnesses, len(samples)) <= peak):
+        return whole
+    trial = S.Surface(net, 5, 5, uknots=knots[0], vknots=knots[1])
+    face = trial.face()
+    if not _regular_trim(face, nested_comb=True, bracket_turns=True):
+        return whole
+    # A reversal on a source station can fall between the standard comb
+    # sections. Include both original station counts for modest scans.
+    for m in set(X.shape[:2]):
+        if m*m*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY:
+            comb = classa._comb_metrics(face, m, [face], bracket_turns=True)[0]
+            if comb["wiggle"] or comb["singular"]:
+                return whole
+    trial.fit = dict(whole.fit, stripeRefinement="accepted", trianglePeak=check,
+                     triangleWitnessUV=witnesses[:, :2].tolist(), peakSampleMax=extra,
+                     gridMaxDeviation=float(d.max()), rmsDeviation=rms, meanDeviation=float(d.mean()),
+                     maxDeviation=max(float(d.max()), extra, check["upper"]))
+    return trial
+
+
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
-            screen=None, hold_corners=False, evaluate=None, balance_rim=False):
+            screen=None, hold_corners=False, evaluate=None, balance_rim=False, accept_loss=None):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -1294,7 +1416,8 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
                     return heights
                 next_jet, values = evaluate(trial)
-                if np.sum(values**2) < r @ r and (screen is None or screen(best)):
+                if (np.sum(values**2) < r @ r and (accept_loss is None or accept_loss(values))
+                        and (screen is None or screen(best))):
                     break
                 best = (heights + best)/2
             else:

@@ -1290,6 +1290,79 @@ def test_panel_grid_reuses_fixed_probes_across_triangle_retries():
     np.testing.assert_array_equal(fit.poles, fresh.poles)
 
 
+def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
+    from unittest.mock import patch
+    from loadpath import classa, fairfit, highlightfit, panelerror
+
+    def panel(u, v):
+        x, y = 2*u - 1, 1 - 2*v
+        z = -.4*x*x - .48*y*y + .05*x*y + .3*np.sin(2.1*x - .6*y)
+        return np.stack((3*x, 3*y, z), axis=-1)
+
+    # Reverse V and give the four patches unequal lengths. A uniform
+    # single-patch derivative basis would miss the double seam knots.
+    X = panel(*np.mgrid[0:1:19j, 0:1:16j])
+    uv = np.mgrid[0:1:4j, 0:1:4j].reshape(2, -1).T
+    xyz = panel(*uv.T)
+    i = np.arange(16).reshape(4, 4)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 4], [4, 1, 5]]).reshape(-1, 3)
+    opts = dict(u_seams=[7], v_seams=[6], poles=(7, 7), max_deviation=.11, peak_method="project",
+                peak_samples=np.column_stack((uv, xyz)), peak_triangles=triangles, triangle_precision=1e-5)
+    first, _ = S.fit_panel_grid(X, .08, **opts)
+    refined, pieces = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
+    assert refined.fit["stripeRefinement"] == "accepted"
+    assert len(refined.fit["triangleWitnessUV"]) > len(first.fit["triangleWitnessUV"])
+    assert refined.fit["peakSampleCount"] == len(uv)
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .11
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
+
+    def rates(s):
+        # Independent midpoints in both UV and light angle.
+        t = (np.arange(51) + .5)/51
+        D = classa._BSplineFace.from_surface(s).grid_derivs(t, t, order=3)
+        span = X[-1, -1, :2] - X[0, 0, :2]
+        jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
+        angles = np.deg2rad(np.arange(7.5, 180, 15))
+        field = highlightfit.zebra_field(jets, np.linalg.norm(span), angles)
+        curvature = fairfit.variation_residual(np.stack([D[k] for k in fairfit._DERIVS], axis=1))
+        return np.r_[np.sum(curvature**2), np.sum(field**2, axis=(0, 1, 3))]
+
+    assert np.all(rates(refined) < rates(first))
+
+    # A late reversal on a source station must discard the new contacts
+    # and restore the original triangle bound as well as the poles.
+    measure = classa._comb_metrics
+
+    def reversal(shape, grid, faces, **kwargs):
+        metrics = measure(shape, grid, faces, **kwargs)
+        if grid == len(X):
+            metrics[0]["wiggle"] = True
+        return metrics
+
+    with patch.object(classa, "_comb_metrics", reversal):
+        kept, _ = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit == dict(first.fit, stripeRefinement="fallback")
+
+
+def test_panel_grid_stripe_step_requires_triangles_and_preserves_a_plane():
+    x, y = np.mgrid[0:1:13j, 0:1:9j]
+    X = np.stack((x, y, x + y), axis=-1)
+    xyz = X[[0, 12, 0], [0, 0, 8]]
+    opts = dict(max_deviation=.1, peak_method="project", peak_samples=np.column_stack((xyz[:, :2], xyz)),
+                u_seams=[6], poles=(6, 6))
+    with np.testing.assert_raises_regex(ValueError, "refine_stripes"):
+        S.fit_panel_grid(X, .05, **opts, refine_stripes=True)
+    opts.update(peak_triangles=[[0, 1, 2]], triangle_precision=1e-5)
+    with np.testing.assert_raises_regex(ValueError, "refine_stripes"):
+        S.fit_panel_grid(X, .05, **opts, refine_stripes="yes")
+    first, _ = S.fit_panel_grid(X, .05, **opts)
+    other, _ = S.fit_panel_grid(X, .05, **opts, refine_stripes=True)
+    np.testing.assert_array_equal(other.poles, first.poles)
+    assert other.fit == dict(first.fit, stripeRefinement="fallback")
+
+
 def test_panel_grid_triangle_inputs_and_already_bounded_net():
     x, y = np.mgrid[0:1:13j, 0:1:9j]
     X = np.stack((x, y, x + y), axis=-1)

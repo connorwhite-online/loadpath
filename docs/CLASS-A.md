@@ -665,6 +665,47 @@ for 438,951 probes. Clearing the probe cache before each fit still saved
 their exact control nets, STEP data, triangle bounds, independent ray
 errors and zebra pixels at all three light angles.
 
+### Refining stripe direction and spacing across the grid
+
+Add `refine_stripes=True` to the triangle example above to try one
+Gauss–Newton step before splitting. This assumes an orthographic view
+along Z. The solver moves only heights, integrating over the actual
+knot spans with six Gauss nodes per direction and 12 light angles
+spaced 15° apart. At the starting net, curvature variation has half
+the weight and the regularized rates of stripe direction and log spacing
+have a quarter each. All three integrated squared rates must decrease.
+
+The step must keep the measured grid RMS at or below its starting value.
+The solver checks XYZ deviations, adds contacts for moving triangle peaks
+and screens the unsplit surface for curvature reversals. Read
+`whole.fit["stripeRefinement"]` for `"accepted"` or `"fallback"`. A fallback
+keeps the original net and triangle certificate, including when the dense
+solve would exceed the matrix budget. Grade the exported joins separately.
+
+Against the triangle fit at `efb14993`, the two Carrera doors accepted
+the step. The roof, hood and both glass windows retained their original
+nets. On reopened STEP, sample 128 × 128 midpoints and 32 independent
+lights at half steps of 180°/32. Include a 129 × 129 lattice for sampled
+peaks. Measure curvature variation from full surface derivatives.
+
+| Door metric, before → after | +X | −X |
+|---|---:|---:|
+| Curvature variation RMS, /m² | 8.527 → 8.489 | 8.956 → 8.914 |
+| Stripe direction RMS, rad/m | 1.020 → 0.833 | 0.942 → 0.785 |
+| Stripe direction peak, rad/m | 13.404 → 10.373 | 8.114 → 6.124 |
+| Log spacing RMS, /m | 5.341 → 5.245 | 5.658 → 5.556 |
+| Log spacing peak, /m | 21.755 → 19.445 | 21.695 → 19.187 |
+
+Direction RMS fell at every inspection angle. Spacing RMS increased at
+7 of 32 angles on each door, by up to 4.3%. Across the six windows,
+midpoint distance RMS fell from 0.147578 to 0.147451 mm. The upper bound
+on all 4,186 clipped triangles stayed at 0.480000 mm rounded up.
+All 24 internal joins passed A+ at five densities. The 48 exterior edges
+remain open. Median CPU time for the six fits including patch extraction
+rose from 255 to 1,618 ms for 45,735 probes and from 960 to 3,121 ms
+for 438,951 probes over ten alternating warm pairs on one logical CPU
+with one BLAS thread. Both runs exclude STEP and independent checks.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

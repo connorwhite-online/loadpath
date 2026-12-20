@@ -49,7 +49,9 @@ does:
   and reopened STEP networks on all six windows. Triangle constraints
   were checked on those networks and a crown peaking inside a triangle.
   Reusing probe rows during triangle correction was checked against
-  fresh projections on the crown and the same six STEP networks;
+  fresh projections on the crown and the same six STEP networks.
+  Optional stripe refinement was checked on those reopened networks
+  and a synthetic height scan with unequal knot spans;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -1630,7 +1632,7 @@ def _panel_extraction(knots, cuts):
 
 def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8),
                    max_deviation=None, peak_method="backoff", peak_samples=None,
-                   peak_triangles=None, triangle_precision=None):
+                   peak_triangles=None, triangle_precision=None, refine_stripes=False):
     """Fit one grid of uniformly spaced samples as a network of C3 patches.
 
     Seams are increasing interior row (u) and column (v) indices. Each seam
@@ -1656,6 +1658,14 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     statistics and records added constraints in triangleWitnessUV.
     maxDeviation includes the trianglePeak upper bound. Check the split
     faces and grade the joins separately.
+
+    With peak_triangles, refine_stripes=True tries one reflection-line
+    refinement of the whole height net before splitting. Keep the original
+    fit unless integrated curvature variation and both sampled stripe
+    rates (direction and log spacing viewed along Z) decrease within
+    the original grid RMS and deviation limits. Individual lights and
+    local peaks may worsen. Inspect fit["stripeRefinement"] for the
+    outcome and check the exported faces under other lights.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:
@@ -1663,6 +1673,8 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
     shape = len(ku) - 6, len(kv) - 6
+    if not isinstance(refine_stripes, (bool, np.bool_)) or (refine_stripes and peak_triangles is None):
+        raise ValueError("refine_stripes must be boolean and requires peak_triangles when enabled")
     probe_rows = None
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
@@ -1704,6 +1716,10 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
             # Refit from the original grid so old contacts can release.
             whole = _quintic_panel(X, rms_tolerance, shape, ku, kv, target, peak_method="project",
                                     peak_samples=peak_samples, probe_rows=probe_rows, witnesses=witnesses)
+        if refine_stripes:
+            from .highlight import _refine_grid
+            whole = _refine_grid(X, whole, peak_samples, probe_rows, witnesses, vertices, faces,
+                                 max_deviation, triangle_precision)
     _record_peak(whole, max_deviation)
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
@@ -1916,6 +1932,31 @@ def _height_rows(X, ku, kv, samples, *, indexed=False, cache=True):
         if np.max(np.abs(expected - samples[:, axis+2])) > tol:
             raise ValueError("peak_samples XY must match their grid parameters with 'project'")
     return probe_axis(ku, samples[:, 0]), probe_axis(kv, samples[:, 1])
+
+
+def _height_constraints(X, tu, tv, samples, fixed, witnesses):
+    heights = samples[:, 4]
+    if witnesses is None or not len(witnesses):
+        return fixed, heights
+    # Transient contacts must not evict reusable probe axes.
+    contacts = _height_rows(X, tu, tv, witnesses, cache=False)
+    rows = tuple(map(_AppendedProbeBasis, fixed, contacts))
+    return rows, np.concatenate((heights, witnesses[:, 4]))
+
+
+def _height_peak(P, extra, targets, start=0):
+    # Verify all three coordinates even though the solver moves only Z.
+    # Budget both bases, three U @ P products, XYZ targets and errors.
+    U, W = extra
+    block = _probe_block_size((U.shape[1] + 4 * W.shape[1] + 6) * P.itemsize)
+    peak = 0.
+    for rows in _probe_blocks(len(targets), block):
+        # A final block may extend beyond the end of its own group.
+        indices = slice(start + rows.start, start + min(rows.stop, len(targets)))
+        delta = np.einsum('kij,ij->ik', U[indices] @ P.transpose(2, 0, 1), W[indices])
+        delta -= targets[rows, 2:]
+        peak = np.maximum(peak, np.linalg.norm(delta, axis=1).max())
+    return peak
 
 
 class _HeightActiveSet:
@@ -2221,34 +2262,18 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             raise ValueError("peak_samples requires max_deviation and peak_method='fair' or 'project'")
         samples = _panel_samples(peak_samples) if probe_rows is None else peak_samples
         if project:
-            extra = probe_rows if probe_rows is not None else _height_rows(X, tu, tv, samples, indexed=True)
-            heights = samples[:, 4]
-            if witnesses is not None and len(witnesses):
-                # Transient contacts must not evict reusable probe axes.
-                contacts = _height_rows(X, tu, tv, witnesses, cache=False)
-                extra = tuple(map(_AppendedProbeBasis, extra, contacts))
-                heights = np.concatenate((heights, witnesses[:, 4]))
+            if probe_rows is None:
+                probe_rows = _height_rows(X, tu, tv, samples, indexed=True)
+            extra, heights = _height_constraints(X, tu, tv, samples, probe_rows, witnesses)
         else:
             extra = _rowkron(BSpline.design_matrix(samples[:, 0], tu, degree),
                              BSpline.design_matrix(samples[:, 1], tv, degree))
 
     def extra_peak(P, targets, start=0):
-        if not project:
-            points = extra @ P.reshape(-1, 3)
-            return np.linalg.norm(points - targets[:, 2:], axis=1).max()
-
-        # Verify all three coordinates even though the solver moves only Z.
-        # Budget both bases, three U @ P products, XYZ targets and errors.
-        U, W = extra
-        block = _probe_block_size((U.shape[1] + 4 * W.shape[1] + 6) * P.itemsize)
-        peak = 0.
-        for rows in _probe_blocks(len(targets), block):
-            # A final block may extend beyond the end of its own group.
-            indices = slice(start + rows.start, start + min(rows.stop, len(targets)))
-            delta = np.einsum('kij,ij->ik', U[indices] @ P.transpose(2, 0, 1), W[indices])
-            delta -= targets[rows, 2:]
-            peak = np.maximum(peak, np.linalg.norm(delta, axis=1).max())
-        return peak
+        if project:
+            return _height_peak(P, extra, targets, start)
+        points = extra @ P.reshape(-1, 3)
+        return np.linalg.norm(points - targets[:, 2:], axis=1).max()
 
     def grid(P):
         return np.moveaxis((Bu @ P.transpose(2, 0, 1)) @ Bv.T, 0, -1)
