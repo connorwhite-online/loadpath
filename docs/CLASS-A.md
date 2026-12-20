@@ -2677,6 +2677,33 @@ Open Cascade derivatives at 64 × 64 centres and 5× local refinement
 confirmed all 144 sampled interior peak locations across the two fits
 and three lights. Those sites were disjoint from the fitting samples.
 
+For multi-light inspection with Numba, local and perimeter searches
+keep the first maximum as they evaluate the phase Hessian. They skip
+the direction and spacing split. At the centres, weight all three
+squared norms in the same pass and share the area sum across lights.
+NumPy still sums each row independently. A masked phase or nonfinite
+product sends the batch back to NumPy.
+
+| Fit probes | Three lights, ms | 180 lights, ms | Sweep CPU saved (95% interval) |
+|---|---:|---:|---:|
+| 45,735 | 102.8 → 89.0 | 1,727 → 1,472 | 14.8% (10.3–19.1%) |
+| 438,951 | 94.0 → 96.7 | 1,765 → 1,441 | 18.3% (11.5–23.5%) |
+
+These repeat the warm protocol above against `21c2ef43`. All reports
+matched. The dense three-light result was inconclusive. Compiling a
+separate peak loop costs time on first use. With an empty Numba cache,
+the standard three-light run took 2.64 → 2.87 s (four alternating pairs).
+The centre buffer grows from two to three doubles per sample. Peak
+searches no longer allocate either norm array.
+
+On the standard windows, check 180 angles starting at 0.375° in 1°
+steps with 64 × 64 centres and 5× local refinement. Independent Open
+Cascade derivatives confirmed all 4,320 sampled interior peak locations.
+On both fits, projecting the phase Hessian along and across the gradient
+at nine angles starting at 7.375° in 20° steps confirmed all 1,296 RMS
+values within 2.7 × 10⁻¹² relative error. These checks use positions
+separate from fit probes and quadrature. The local peaks are estimates.
+
 At a collapsed side the UV map loses a tangent. Roundoff can leave a
 tiny positive area and a spurious peak when the metric is inverted.
 For native splines the perimeter check also uses the control net to

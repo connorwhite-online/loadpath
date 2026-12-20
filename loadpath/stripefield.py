@@ -21,6 +21,8 @@ Checked singular boundary filtering on triangular polynomial and rational
 patches, periodic seams and triangular regions of the reopened panels.
 Checked tangent rank at interior folds on planar and parabolic charts,
 weighted splines and folded spans of the reopened Carrera windows.
+Compared fused peak searches and area sums with separate NumPy lights
+on oblique and masked charts and sweeps on the reopened panels.
 """
 from functools import lru_cache
 
@@ -143,7 +145,8 @@ def _residual_kernel():
         register_jitable(fn)
 
     @njit(cache=True)
-    def evaluate(t, b, eye, strip, weights, out):
+    def evaluate(t, b, eye, strip, weights, out, area=None):
+        winner, peak = -1, -1.
         for i in range(len(t)):
             square = _shape_square(b[i])
             view = _projection(t[i], b[i], square, eye[0][i], eye[1][i], eye[2][i])
@@ -153,19 +156,30 @@ def _residual_kernel():
                 # Masked lights need their own area and index maps. Leave
                 # them and exceptional arithmetic to the NumPy path.
                 if not (m > np.finfo(np.float64).eps and np.isfinite(m)):
-                    return False
+                    return -1, -1.
                 mm = m*m
                 xx, xy, yy = h[0]/mm, h[1]/mm, h[2]/mm
-                out[i, 0] = xx*xx + 2*(xy*xy) + yy*yy
+                total = xx*xx + 2*(xy*xy) + yy*yy
+                if not (np.isfinite(mm) and np.isfinite(total)):
+                    return -1, -1.
+                if total > peak:  # First maximum, as in NumPy argmax.
+                    winner, peak = i, total
+                if area is None:
+                    continue  # Local and rim probes only need the maximum.
                 k = np.sqrt(g[0]*g[0] + g[1]*g[1])
                 if not np.isfinite(k):
-                    return False
+                    return -1, -1.
                 p, q = (g[0]/k, g[1]/k) if k > 0 else g
-                out[i, 1] = _direction2(p, q, xx, xy, yy)
+                direction = _direction2(p, q, xx, xy, yy)
+                out[0, i] = total * area[i]
+                out[1, i] = max(total - direction, 0.) * area[i]
+                out[2, i] = direction * area[i]
+                if not (np.isfinite(out[0, i]) and np.isfinite(out[2, i])):
+                    return -1, -1.
             else:
                 for j in range(3):
                     out[i, j] = h[j]*weights[j]
-        return True
+        return winner, peak
 
     return evaluate
 
@@ -312,21 +326,34 @@ class Field:
         evaluate = self._packed_kernel(t, frame)
         if evaluate is None:
             return numpy_rows()
-        # Keep the same dot products and NumPy reductions as _per_light.
-        # Only the two squared norms need storage, reused for every light.
+        # Centre lights share the denominator unless a phase is masked.
+        # Keep each weighted row contiguous for NumPy's pairwise sums.
+        values = None
+        if uv is None:
+            if not (type(area) is np.ndarray and area.dtype == np.float64
+                    and area.flags.aligned and area.shape == (len(t),)):
+                return numpy_rows()
+            with np.errstate(over="ignore"):
+                mass = area.sum()
+            if not (mass > 0 and np.isfinite(mass)):
+                return numpy_rows()
+            values = np.empty((3, len(t)))
+        else:
+            area = None  # Peak-only probes have no area reduction.
         n, e, f, b = frame
         eye = n @ self.view, e @ self.view, f @ self.view
-        values = np.empty((len(t), 2), order="F")
         rows = []
         for axis in self.across[lights]:
             strip = n @ axis, e @ axis, f @ axis
-            if not evaluate(t, b, eye, strip, None, values) or not np.isfinite(values).all():
+            i, peak = evaluate(t, b, eye, strip, None, values, area)
+            if i < 0:
                 return numpy_rows()
-            total, direction = values.T
             if uv is not None:
-                rows.append(_peak_summary(uv, total))
+                rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
             else:
-                rows.append(_summary(area, total, direction, centres))
+                # Reduce separately to preserve per-component diagnostics.
+                rms = [np.sqrt(row.sum() / mass) for row in values]
+                rows.append(_report(rms, peak, i, centres))
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1):
@@ -804,14 +831,21 @@ def _metrics(area, g, h, m, centres=None):
 
 def _summary(area, total, direction, centres, excluded=0., ok=None):
     def rms(sq):
-        return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area)))
-    row = dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
-               spacingRms=rms(total-direction), directionRms=rms(direction),
-               excludedArea=excluded)
+        return np.sqrt(np.average(np.maximum(sq, 0.), weights=area))
+
+    i = None
     if centres is not None:
         i = total.argmax()
         if ok is not None and not ok.all():
             i = np.flatnonzero(ok)[i]
+    return _report((rms(total), rms(total-direction), rms(direction)), total.max(), i, centres, excluded)
+
+
+def _report(rms, peak, i, centres, excluded=0.):
+    row = dict(fieldRms=float(rms[0]), fieldPeak=float(np.sqrt(peak)),
+               spacingRms=float(rms[1]), directionRms=float(rms[2]),
+               excludedArea=excluded)
+    if centres is not None:
         if centres.ndim == 2:  # A folded grid retains only its regular sites.
             row["fieldPeakUV"] = centres[i].tolist()
         else:

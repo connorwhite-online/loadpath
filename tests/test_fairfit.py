@@ -3994,6 +3994,58 @@ def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
     assert expected[1]["boundarySamples"] == 18 and expected[1]["boundaryPeakUV"] == [0., 0.]
 
 
+def test_stripe_metrics_match_separate_lights_through_both_refinements():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Vary the area weights across a non-power-of-two grid. Repeating
+    # the first ray also exercises shared local probes on the same chart.
+    x, y = np.mgrid[:1:5j, :1:4j]
+    z = np.random.default_rng(248).normal(size=x.shape)
+    s = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 3, weights=1.+x*y)
+    angles, view = [37., 102., 37., 69.], [1., -1., 3.]
+    field = stripefield.Field(angles=angles, view=view)
+    opts = dict(n=17, boundary=True, peak_factor=4, boundary_factor=4)
+    with np.errstate(all="ignore"):
+        expected = [stripefield.Field(angles=[a], view=view).metrics(s, **opts)[0] for a in angles]
+        with patch.object(field, "_per_light", wraps=field._per_light) as fallback:
+            assert field.metrics(s, **opts) == expected
+            if stripefield._residual_kernel() is not None:
+                fallback.assert_not_called()
+
+    # The first maximum can be exactly zero, including on the perimeter.
+    plane = surfacing.Surface(np.stack((x, y, 0*x), axis=2), 3, 3)
+    for row in field.metrics(plane, **opts):
+        assert row["boundaryPeak"] == row["fieldPeak"] == 0.
+        assert row["boundaryPeakUV"] == [0., 0.]
+        assert row["fieldPeakUV"] == [.5/17, .5/17]
+
+
+def test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow():
+    import warnings
+    from loadpath import stripefield
+
+    # The individual squared norms fit in a double. Summing five of
+    # them or multiplying by four exceeds the range for two components.
+    d = np.zeros((5, 9, 3))
+    d[:, 0, 0] = d[:, 1, 1] = 1.
+    d[:, 6, 2] = -4.e153
+    t, area, frame = ff._Exact.tensor(d, frame=True)
+    field = stripefield.Field(angles=[0., 0.])
+    uv = np.column_stack((np.arange(5)/5, np.zeros(5)))
+    for weights in (area, 4*area):
+        with np.errstate(over="warn"), warnings.catch_warnings(record=True) as reports:
+            warnings.simplefilter("always", RuntimeWarning)
+            assert field._inspect(t, frame, uv=uv) == [(8.e153, [0., 0.], 5)]*2
+            assert not reports
+            rows = field._inspect(t, frame, area=weights, centres=uv)
+        assert sum("overflow" in str(w.message) for w in reports) == 4
+        for row in rows:
+            assert row["fieldRms"] == row["spacingRms"] == np.inf
+            assert row["directionRms"] == 0. and row["fieldPeak"] == 8.e153
+            assert row["fieldPeakUV"] == [0., 0.]
+
+
 def test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites():
     import warnings
     from unittest.mock import patch
@@ -5768,6 +5820,8 @@ if __name__ == "__main__":
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_match_numpy_for_oblique_and_masked_lights,
+              test_stripe_metrics_match_separate_lights_through_both_refinements,
+              test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
