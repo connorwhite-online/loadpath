@@ -949,6 +949,15 @@ def test_fit_brackets_late_turns_without_changing_the_grade_walk():
         assert C._open_comb_peak(row[None], ds, 1., bracket=True) == 3
         assert C._open_comb_peak(row[None], ds, 1.) == 1
         assert C._open_turns(row, ds[0, :-1], 1.) == [1]
+    # Place that dip on the return walk only. Reversing precomputed
+    # lengths would use the short first leg at the end and miss it.
+    u, v = np.arange(2.), np.arange(len(k), dtype=float)
+    speed = np.ones((len(u), len(v)))
+    speed[1, 0] = .2
+    flat = np.ones(speed.size), np.zeros(speed.size)
+    combs = flat, (speed.ravel(), np.r_[np.zeros_like(k), k[::-1]])
+    assert C._clear_span_walks(combs, u, v, 1., C.EXTREMA_OPEN, False)
+    assert not C._clear_span_walks(combs, u, v, 1., C.EXTREMA_OPEN, True)
     # A straight rest still separates the two bumps. A weaker second
     # peak stays below the very same angular threshold in both walks.
     assert C._open_comb_peak((k-k[2])[None], ds, 1., bracket=True) == 1

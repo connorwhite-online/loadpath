@@ -1565,6 +1565,36 @@ on a shared host. Intervals resample adjacent pairs in blocks of two.
 | 45,735 | 4,462 → 4,829 | 8.2% (6.5% to 13.5%) |
 | 438,951 | 8,493 → 9,637 | 13.5% (5.9% to 13.7%) |
 
+### Counting turns before checking flat rests
+
+On a complete open grid, an inactive section or a flat rest can
+only reduce the number of turns. The compiled fitter first walks
+the actual intervals in each requested direction, including the
+bracketed alternative when it can differ. If any count exceeds
+two, it repeats the full check with the original NumPy reductions
+at the angular threshold. This happened on three grids per set.
+
+Against `9fdc77eb`, all 547 standard and 625 dense decisions matched,
+including the rejected trials. Replaying those grids with warm spline
+rows took 194 → 104 ms and 260 → 133 ms respectively (40 alternating
+pairs each). The six-fit times below use 20 alternating warm pairs
+on one logical CPU with the same interval method as above. After
+warming the shared routines, the first new check took a median
+533 ms with an empty compiler cache and 5 ms with a populated
+cache (three fresh processes each).
+
+| Probes | Six fits, ms | CPU saved (95% interval) |
+|---|---:|---:|
+| 45,735 | 2,069 → 1,960 | 5.3% (1.4% to 10.0%) |
+| 438,951 | 3,363 → 3,234 | 3.8% (0.4% to 8.8%) |
+
+Both sets kept identical control nets and reopened STEP geometry.
+All 4,186 clipped triangles met 0.48 mm, all 24 internal joins kept
+A+ at six densities and all 14,747,616 zebra pixels per set matched
+at 35°, 80° and 125°. On each windshield, OCCT derivatives at 1,024
+shifted transverse positions gave no excess turns across the four
+directions and 25 walk densities. This is a sampled check.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

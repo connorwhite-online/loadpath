@@ -1468,6 +1468,12 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
     _, _, combs = classa._screen_grid(evaluator, *axes)
     if combs is None:
         return False
+    eps = np.radians(classa.KINK_DEG)
+    # Inactive sections and flat rests can only remove turns. If a
+    # raw walk exceeds the limit, keep NumPy's exact threshold sums.
+    if (hasattr(classa._clear_span_walks, "py_func") and all(t.dtype == np.float64 for t in axes)
+            and classa._clear_span_walks(combs, *axes, eps, classa.EXTREMA_OPEN, reverse)):
+        return True
     shape = tuple(map(len, axes))
     for axis, (speed, curvature) in enumerate(combs):
         t = axes[axis]
@@ -1476,7 +1482,7 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
         for step in ((1, -1) if reverse else (1,)):
             path = t[::step]
             ds = speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
-            turns = classa._open_comb_peak(k[:, ::step], ds, np.radians(classa.KINK_DEG), bracket=True)
+            turns = classa._open_comb_peak(k[:, ::step], ds, eps, bracket=True)
             if turns > classa.EXTREMA_OPEN:
                 return False
     return True

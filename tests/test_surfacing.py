@@ -1802,6 +1802,27 @@ def test_stripe_peak_step_exchanges_first_tied_contact_and_skips_zero_motion():
     assert change[0, 1] == -.25
 
 
+def test_span_walks_keep_flat_rests_and_reverse_interval_lengths():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    # The middle turn sits at the flat-rest threshold. Rounding the
+    # actual intervals to 1/12 would also split the return walk.
+    t = np.linspace(0, 1, 13)
+    eps = np.radians(classa.KINK_DEG)
+    k = np.zeros((len(t), 3))
+    k[4:7, 1] = np.array([3., 1., 3.]) * (eps / (1/12))
+    flat = np.ones(k.size), np.zeros(k.size)
+    across = np.linspace(0, 1, 3)
+    for axes, combs in [((t, across), ((np.ones(k.size), k.ravel()), flat)),
+                        ((across, t), (flat, (np.ones(k.size), k.T.ravel())))]:
+        # Even forward, the three raw turns require the full rest test.
+        assert not classa._clear_span_walks(combs, *axes, eps, classa.EXTREMA_OPEN, False)
+        with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
+            assert highlight._regular_span_combs(None, axes)
+            assert not highlight._regular_span_combs(None, axes, reverse=True)
+
+
 def test_panel_grid_light_sweep_catches_a_turn_between_square_grid_sections():
     from loadpath import classa, highlight
     from loadpath.panel import _GRADE_GRIDS

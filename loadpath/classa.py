@@ -134,6 +134,8 @@ The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
+The early pass for open span grids is checked against the full range
+and rest tests on reversed, unequal sections and both Carrera probe sets.
 Reusing grid basis rows on a fixed polynomial graph is checked against
 fresh OpenCascade faces on changing height nets and the Carrera trials.
 Local spline derivatives for paired probes are checked against the dense
@@ -1579,6 +1581,34 @@ def _count_open_rows(K, ds, active, eps, limit, bracket=False):
                 else:
                     peak = max(peak, len(other))
     return peak, revisit
+
+
+@njit(cache=True)
+def _clear_span_walks(combs, u, v, eps, limit, reverse):
+    """Sufficient for a pass. An excess still needs the range and rest tests."""
+    for axis in range(2):
+        speed, curvature = combs[axis]
+        t = u if axis == 0 else v
+        stride = len(v) if axis == 0 else 1
+        n = len(t)
+        k, ds = np.empty(n), np.empty(n-1)
+        for row in range(len(speed) // n):
+            start = row if axis == 0 else row*n
+            for back in range(2 if reverse else 1):
+                # Use the speed at the start of each leg, including
+                # on the way back. Knot intervals can be unequal.
+                step = -1 if back else 1
+                j = n-1 if back else 0
+                for i in range(n-1):
+                    index = start + j*stride
+                    k[i] = curvature[index]
+                    ds[i] = speed[index] * abs(t[j+step] - t[j])
+                    j += step
+                k[-1] = curvature[start + j*stride]
+                turns, ambiguous = _turn_walk(k, ds, eps, False)
+                if len(turns) > limit or (ambiguous and len(_turns(k, ds, eps, True)) > limit):
+                    return False
+    return True
 
 
 def _open_rows(K, seg, eps):
