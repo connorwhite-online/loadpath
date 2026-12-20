@@ -1345,6 +1345,36 @@ on 45,735 probes and 5.53 to 7.14 s on 438,951 probes. Each series used
 ten alternating warm pairs on one logical CPU with one BLAS thread on
 a shared host, excluding STEP export and inspection.
 
+### Evaluating the four sides of a C3 window
+
+Compute the quintic basis and its first three derivatives together on
+each explicit knot vector. The initial curvature norm still sets the
+two stripe scales on each side. Only direction and log spacing enter
+the side constraints, so form just those two gradients and evaluate
+just those two energies on trials. The whole-grid curvature check stays
+in force.
+
+Against `0aace78c`, each Carrera probe set gave identical values for
+296 basis tables, 6,912 side gradient entries and 64 trial energies.
+The side timings replay the 24 sides and 32 trial evaluations with
+stored trial derivatives over 40 alternating warm pairs. The six fits
+include patch extraction over 20 alternating warm pairs and exclude
+input preparation, STEP export and inspection. Each comparison used
+one logical CPU and one BLAS thread on a shared host.
+
+| Probes | Median side CPU, ms | Side CPU saved (95% interval) | Median six fits, ms |
+|---|---:|---:|---:|
+| 45,735 | 57.3 → 30.5 | 46.9% (44.9–48.4%) | 1,641 → 1,598 |
+| 438,951 | 52.0 → 29.0 | 44.1% (43.3–44.8%) | 2,563 → 2,537 |
+
+Resampling adjacent pairs in blocks of two gave 95% intervals for
+full-fit savings of 0.1% to 6.3% and −4.5% to 4.2%. The dense full-fit
+result is inconclusive. On each set the fit reports, control nets,
+reopened STEP geometry and 14,747,616 zebra pixels matched. RMS at
+matching XY on 442,368 independent rays stayed at 0.14741 mm. All
+4,186 clipped triangles met 0.48 mm. The 24 internal joins retained
+A+ at six readback densities. The 48 exterior edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

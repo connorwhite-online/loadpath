@@ -1711,6 +1711,39 @@ def test_grid_loss_component_gradients_in_solve_coordinates():
         np.testing.assert_allclose(2 * loss.gradients @ d, rates, rtol=1e-11)
 
 
+def test_grid_loss_side_gradients_and_trials_match_full_loss():
+    from unittest.mock import patch
+    from loadpath import highlight as h, surfacing as S
+
+    rng = np.random.default_rng(619)
+    knots = (np.r_[np.zeros(6), .25, .25, .65, np.ones(6)],
+             np.r_[np.zeros(6), .55, .55, np.ones(6)])
+    poles = tuple(len(k)-6 for k in knots)
+    span = (6., -4.)
+    inverse = [rng.normal(size=(n, n)) for n in poles]
+    sites = [-.1, 0., np.nextafter(.25, 0.), .25, .55, .65, 1., 1.1]
+    axes = h._axes(poles, span, (sites, sites), inverse, knots)
+    for axis, k, length, transform in zip(axes, knots, span, inverse):
+        for order, actual in enumerate(axis):
+            expected = S._axis_basis(k, 5, False, sites, order) / length**order
+            np.testing.assert_array_equal(actual, expected @ transform)
+
+    nodes, weights = zip(*(S._quadrature(np.unique(k), 6) for k in knots))
+    c = rng.normal(0., .01, np.prod(poles))
+    with patch.object(h, "_partials", side_effect=AssertionError):
+        edges = h._edge_losses(poles, span, nodes, weights, inverse, knots, c)
+    assert len(edges) == 4
+    for edge, model, gradients in edges:
+        full = h._GridLoss(model.curvature.weights, model.size, model.angles)
+        jet = edge @ c
+        full.linearize(edge, jet, full(jet))
+        np.testing.assert_array_equal(model.reference, full.reference)
+        np.testing.assert_array_equal(model.factor, full.factor)
+        np.testing.assert_array_equal(gradients, full.gradients[1:])
+        trial = edge @ (c + rng.normal(0., .001, len(c)))
+        np.testing.assert_array_equal(model.edge_energies(trial), full.energies(full(trial))[1:])
+
+
 def test_grid_loss_preserves_component_gradient_order():
     from loadpath import highlightfit as hf
 
@@ -1776,8 +1809,10 @@ def test_grid_loss_trials_match_full_rates_and_check_every_phase():
         actual = loss(rows)
         np.testing.assert_array_equal(actual, expected)
         np.testing.assert_array_equal(loss.energies(actual)[1:], np.sum(rates**2, axis=(0, 1, 3)))
+        np.testing.assert_array_equal(loss.edge_energies(rows), loss.energies(actual)[1:])
         with patch.object(hf.config, "DISABLE_JIT", True):
             np.testing.assert_array_equal(loss(rows), expected)
+            np.testing.assert_array_equal(loss.edge_energies(rows), loss.energies(actual)[1:])
 
     # One quadrature weight for the whole scan must still broadcast.
     uniform = h._GridLoss(weights[:1], 340., list(loss.angles))
@@ -1789,6 +1824,8 @@ def test_grid_loss_trials_match_full_rates_and_check_every_phase():
     jets[-1, 1] = 1.
     with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
         loss(jets)
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        loss.edge_energies(jets)
 
 
 def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
@@ -5262,6 +5299,7 @@ if __name__ == "__main__":
               test_grid_loss_freezes_light_weights_and_matches_complex_steps,
               test_grid_loss_packs_the_same_weighted_columns_as_numpy,
               test_grid_loss_component_gradients_in_solve_coordinates,
+              test_grid_loss_side_gradients_and_trials_match_full_loss,
               test_slope_mix_checks_crossings_and_endpoints,
               test_grid_loss_preserves_pairwise_stripe_energy_order,
               test_grid_loss_trials_match_full_rates_and_check_every_phase,

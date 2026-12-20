@@ -24,6 +24,9 @@ synthetic crown with unequal spans.
 The final correction integrates each projected edge separately.
 Checked against independent light sweeps on a synthetic crown and
 the outer edges of the six reopened Carrera windows.
+The shared quintic recurrence and stripe-only edge gradients were
+checked against separate derivative orders and full grid losses on
+unequal spans and both Carrera probe sets.
 Rectangular probe evaluation of the initial heights and their step
 was checked against paired products on the six Carrera networks.
 Screening step fractions by remaining travel was checked on tied
@@ -161,7 +164,11 @@ def _axes(poles, lengths, axes, transforms, knots=None):
         if knots is None:
             values = [S.basis(n, 5, False, t, i) / length**i for i in range(4)]
         else:
-            values = [S._axis_basis(knots[axis], 5, False, t, i) / length**i for i in range(4)]
+            # One open-axis recurrence supplies all four orders, including
+            # right derivatives at a repeated seam and the closed last span.
+            t = np.clip(np.atleast_1d(np.asarray(t, float)), 0, 1)
+            jet = S._coxdeboor(knots[axis], 5, t, 3, through=True)
+            values = [B / length**i for i, B in enumerate(jet)]
         if transforms is not None:
             values = [B @ transforms[axis] for B in values]
         basis.append(values)
@@ -1250,8 +1257,7 @@ class _GridLoss:
                                         (classa.STRIPE_PITCH/self.size)**2, not jet[:, :2].any(),
                                         self.curvature.weights[:, 0], self.factor, values[:, 4:])
             return values
-        rates = highlightfit.zebra_field(jet, self.size, self.angles)
-        rates *= self.curvature.weights[:, :, None, None]
+        rates = self._weighted_stripes(jet)
         initial = self.factor is None
         if initial:
             # Match the two rates together to curvature. Keep their
@@ -1268,6 +1274,19 @@ class _GridLoss:
             if not np.all(np.isfinite(self.reference)):
                 raise ValueError("nonfinite stripe refinement")
         return values
+
+    def _weighted_stripes(self, jet):
+        from . import highlightfit
+
+        rates = highlightfit.zebra_field(jet, self.size, self.angles)
+        rates *= self.curvature.weights[:, :, None, None]
+        return rates
+
+    def edge_energies(self, jet):
+        """Compare a trial side using the two frozen scales from edge_gradients."""
+        rates = self._weighted_stripes(jet)
+        rates *= self.factor[:, None]
+        return np.einsum("ijkl,ijkl->k", rates, rates)
 
     @staticmethod
     def energies(values):
@@ -1294,35 +1313,55 @@ class _GridLoss:
             highlightfit._grid_gradient_rows(p, values, rows)
         else:
             np.einsum("ni,nij->nj", values[:, :4], p[:, :4], out=rows[0])
-            np.einsum("nlka,nlkaj->knj", values[:, 4:].reshape(n, -1, 2, 2),
-                      p[:, 4:].reshape(n, -1, 2, 2, 9), out=rows[1:])
+            self._stripe_rows(values[:, 4:], p[:, 4:], rows[1:])
         self.gradients = basis.adjoint(rows.reshape(3, *basis.grid, 9)).reshape(3, -1)
         return p
 
+    @staticmethod
+    def _stripe_rows(values, partials, rows):
+        n = len(values)
+        np.einsum("nlka,nlkaj->knj", values.reshape(n, -1, 2, 2),
+                  partials.reshape(n, -1, 2, 2, 9), out=rows)
+
+    def edge_gradients(self, basis, jet):
+        # The initial curvature norm sets the stripe scales. Only the two
+        # stripe integrals enter the descent problem for each open side.
+        values = self(jet)
+        # Keep the strided layout of the grid Jacobian so the compiled
+        # stripe kernel can reuse its existing specialization.
+        partials = np.empty((*values.shape, 9))[:, 4:]
+        self._stripe_partials(jet, partials)
+        rows = np.empty((2, len(jet), 9))
+        self._stripe_rows(values[:, 4:], partials, rows)
+        return basis.adjoint(rows.reshape(2, *basis.grid, 9)).reshape(2, -1)
+
     def partials(self, jet):
+        out = np.empty((len(jet), 4 + 4*len(self.angles), 9))
+        out[:, :4] = _partials(self.curvature, jet)
+        self._stripe_partials(jet, out[:, 4:])
+        return out
+
+    def _stripe_partials(self, jet, out):
         from . import highlightfit
 
         # The real evaluation has already checked every phase. Reuse
         # the mirror-law derivatives for all nine jet columns.
         n = len(self.angles)
-        out = np.empty((len(jet), 4 + 4*n, 9))
-        out[:, :4] = _partials(self.curvature, jet)
         # Budget for the NumPy fallback's derivative and transpose.
         # The packed path only needs the complex phase arrays.
-        block = max(1, S._BASIS_CACHE_MAX_ENTRY // (2 * out[0, 4:].nbytes))
+        block = max(1, S._BASIS_CACHE_MAX_ENTRY // (2 * out[0].nbytes))
         packed = self._can_pack(jet)
         for start in range(0, len(jet), block):
             rows = slice(start, start+block)
             if packed:
-                highlightfit._zebra_jacobian(jet[rows], self.size, self.angles, out=out[rows, 4:],
+                highlightfit._zebra_jacobian(jet[rows], self.size, self.angles, out=out[rows],
                                              weights=self.curvature.weights[rows, 0], factor=self.factor)
                 continue
             dr = highlightfit._zebra_jacobian(jet[rows], self.size, self.angles)
-            target = out[rows, 4:].reshape(-1, n, 2, 2, 9)
-            np.multiply(dr, self.curvature.weights[rows, :, None], out=out[rows, 4:])
+            target = out[rows].reshape(-1, n, 2, 2, 9)
+            np.multiply(dr, self.curvature.weights[rows, :, None], out=out[rows])
             target *= self.factor[:, None, None]
             del dr
-        return out
 
 
 def _slope_mix(a, b):
@@ -1528,9 +1567,7 @@ def _edge_losses(poles, span, nodes, weights, inverse, knots, c):
             axes[axis] = np.array([endpoint])
             edge = _TensorBasis(poles, span, axes, inverse, knots=knots)
             model = _GridLoss(weight, np.linalg.norm(span), highlightfit._REFINED_ANGLES)
-            jets = edge @ c
-            model.linearize(edge, jets, model(jets))
-            edges.append((edge, model))
+            edges.append((edge, model, model.edge_gradients(edge, edge @ c)))
     return edges
 
 
@@ -1861,8 +1898,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                         if retry is not None:
                             step = retry
                 continue
-            if any(not np.all(loss.energies(loss(edge @ point))[1:] < loss.reference[1:])
-                   for edge, loss in edges):
+            if any(not np.all(loss.edge_energies(edge @ point) < loss.reference[1:])
+                   for edge, loss, _ in edges):
                 continue
             if not regular(trial) or (local and not both_directions(trial, correction_walks)):
                 continue
@@ -1899,8 +1936,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             edges = ()
             if correction == "stripeRimCorrection":
                 edges = _edge_losses(poles, span, nodes, weights, inverse, knots, c)
-                for _, model in edges:
-                    gradients.extend(model.gradients[1:])
+                for _, _, side_gradients in edges:
+                    gradients.extend(side_gradients)
             result, envelopes = peak_pass(incumbent, c, reference, gradients, local=True, edges=edges)
             if result is incumbent:
                 break
