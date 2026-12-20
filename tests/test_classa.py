@@ -1026,6 +1026,35 @@ def test_trim_gaps_separate_turns_and_inflections():
                                 (1, False, [7], 0)]
 
 
+def test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak():
+    gap = np.nan
+    # The first two-turn stretch starts after a gap. The tied second
+    # row supplies the most inflections. Ignore the last two-point hit.
+    k = np.array([[-1, 1, -1, gap, 0, 1, 0, 1, gap, -1, 1],
+                  [gap, -1, 1, -1, 1, gap, 0, 0, 0, 0, 0]])
+    for order in ("C", "F"):
+        values = k.copy(order=order)
+        ds = np.ones_like(values)
+        assert C._trimmed_comb_peak(values, ds, 1., False) == (4, 2, 0, 6, 3)
+        assert C._trimmed_comb_peak(values, ds, 1., True) == (4, 2, 0, 6, 0)
+
+    # A flat rest separates two teeth. Only the individual walk
+    # can decide whether this is a ripple.
+    k = np.array([[gap, 0., 1., 0., 1., 0.]])
+    assert C._trimmed_comb_peak(k, np.ones_like(k), 1., True) is None
+
+    # Prefix sums in the walk can round up while NumPy's range test
+    # rounds down. In that case a later tied turn can win instead.
+    eps = 1.e-12
+    k = np.r_[np.zeros(19), 1., 0., gap, 0., 1., 0.]
+    ds = np.r_[np.full(19, eps / 19), 1.e-30, np.ones(5)]
+    rows = list(C._comb_sections(k[None], ds[None], np.array([False]), eps, False))
+    expected = (2, 1, 0, next(t[0] for _, _, t, _ in rows if t), 0)
+    if C._turns(k[:21], ds[:20], eps) and not rows[0][2]:
+        expected = None
+    assert C._trimmed_comb_peak(k[None], ds[None], eps, False) == expected
+
+
 def test_comb_grid_agrees_with_individual_samples():
     from OCP.BRepTools import BRepTools
     panel = _graph(lambda x, y: x * x * y + y ** 3, 0, 1, 0, 1)
@@ -1394,6 +1423,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_fit_brackets_late_turns_without_changing_the_grade_walk,
          test_bracket_replay_keeps_both_rest_decisions,
          test_trim_gaps_separate_turns_and_inflections,
+         test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,

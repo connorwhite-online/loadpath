@@ -2216,6 +2216,30 @@ searches including STEP export and readback took 341.89 vs 372.18 CPU
 seconds on different cores under variable load. The STEP data sections
 and all three zebra views matched exactly.
 
+For open combs on regular trimmed splines, batch the walks between gaps.
+Keep the first stretch with the most turns and count inflections on
+each stretch separately. The angular range test can only remove turns,
+so it suffices to check the winner with the original NumPy sum. If it
+fails, or a stretch exceeds the turn limit before checking for flat
+rests, walk the sections individually.
+
+Against `5e74f353`, all 6,345 comb reports matched during the disjoint
+search and STEP readback, including rejected candidates. All 163 open
+faces retained A+ individually. The exported STEP data and three zebra
+views were identical. Reopening eight notched panels with and without
+ripples gave the same 112 checks, including the reported turn locations.
+
+Screening the 163 fixed cuts on grids 12, 36, 72 and 143 took 16.58 vs
+14.89 CPU seconds. Grid 143 reports on the reopened faces with sizes
+precomputed took 7.96 vs 7.44 CPU seconds. Fairing all 163 fixed cuts
+took 25.07 vs 23.31 CPU seconds. These are medians of four, six and
+four warm pairs respectively, alternating order by face and pass on
+one logical CPU. With an empty compiler cache, the first roof screen
+took 5.07 vs 6.71 CPU seconds (four fresh processes per version).
+The separate full searches took 208.68 vs 352.22 CPU seconds under
+different processor loads. Those runs do not establish an end-to-end
+speedup.
+
 ### Redistributing poles on dense trims
 
 Against `668394c2`, the directional refit kept all 67 earlier improvements

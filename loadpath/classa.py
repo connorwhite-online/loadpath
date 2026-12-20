@@ -135,6 +135,8 @@ The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
 Trimmed combs and curvature rates are checked on a notched patch and
 the reopened disjoint Carrera faces.
+Batching open stretches between trim gaps is checked against individual
+walks on split ripples, flat rests and the disjoint Carrera panels.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
 The early pass for open span grids is checked against the full range
@@ -1426,7 +1428,18 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 if r_ > rate:
                     rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
                 cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
-            sections_ = _comb_sections(K, SP * h, closed, eps, checks_only)
+            seg = SP * h
+            if (combs is not None and not panel.rectangle and not closed.any()
+                    and form is None and reference is None and not bracket_turns):
+                summary = _trimmed_comb_peak(K, seg, eps, checks_only)
+                if summary is not None:
+                    sections[tag], count, r, j, infl = summary
+                    infl_max = max(infl_max, infl)
+                    if (count - EXTREMA_OPEN, count) > rep[:2]:
+                        marker = r * g + j if tag == "v" else j * g + r
+                        rep = (count - EXTREMA_OPEN, count, False, marker, count)
+                    continue
+            sections_ = _comb_sections(K, seg, closed, eps, checks_only)
             added_ = None
             if form is not None:
                 # the turns of the face's comb less the form's: what the face adds to the form (the form's
@@ -1666,6 +1679,52 @@ def _open_comb_peak(K, seg, eps, *, bracket=False):
         turns = _turns(K[r], ds[r], eps, alternate)
         peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
     return peak
+
+
+@njit(cache=True)
+def _walk_trimmed_rows(K, ds, eps, limit, checks_only):
+    """Count usable stretches and keep the first largest turn count in grid order."""
+    sections = peak = infl = 0
+    row = left = right = marker = 0
+    for r in range(len(K)):
+        start = 0
+        for stop in range(K.shape[1] + 1):
+            if stop < K.shape[1] and not np.isnan(K[r, stop]):
+                continue
+            if stop - start >= 3:
+                sections += 1
+                turns = _turns(K[r, start:stop], ds[r, start:stop-1], eps)
+                if len(turns) > limit:
+                    return None  # a straight rest can split the ripple
+                if len(turns) > peak:
+                    peak = len(turns)
+                    row, left, right, marker = r, start, stop, start + turns[peak // 2]
+                if not checks_only:
+                    changes = 0
+                    for i in range(start, stop-1):
+                        a, b = K[r, i], K[r, i+1]
+                        if (a < 0 < b or b < 0 < a) and max(abs(a), abs(b)) * ds[r, i] >= eps:
+                            changes += 1
+                    infl = max(infl, changes)
+            start = stop + 1
+    return sections, peak, row, left, right, marker, infl
+
+
+def _trimmed_comb_peak(K, seg, eps, checks_only):
+    """Summarise open sections, or defer to the individual walks."""
+    K = np.ascontiguousarray(K)
+    ds = np.ascontiguousarray(seg[:, :-1])
+    result = _walk_trimmed_rows(K, ds, eps, EXTREMA_OPEN, checks_only)
+    if result is None:
+        return None
+    sections, peak, row, start, stop, marker, infl = result
+    if peak:
+        # The range test can only remove turns. If the first winner
+        # survives NumPy's original sum, no later stretch can displace it.
+        k = K[row, start:stop]
+        if not (k.max() - k.min()) * ds[row, start:stop-1].sum() >= eps:
+            return None
+    return sections, peak, row, marker, infl
 
 
 def _trimmed_open_sections(K, ds, eps, checks_only):
