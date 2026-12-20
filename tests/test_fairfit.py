@@ -3730,6 +3730,38 @@ def test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights():
                 field.residual(np.zeros((len(jet), 5), order="F"), frame)
 
 
+def test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows():
+    from unittest.mock import patch
+    from loadpath import stripefield
+
+    jet = np.random.default_rng(187).normal(size=(53, 9))
+    jet[0] = 0.
+    jet[1, :2] = [1., 0.]  # First strip parallel to the reflection.
+    jet[2, :2] = [-12., 8.]
+    for field in (stripefield.Field(angles=[0., 117., 0.]),
+                  stripefield.Field(.7, angles=[37.], view=[1., -2., 3.])):
+        def derivatives():
+            # The seven columns share storage with the two slope steps.
+            rows = np.full((4 + 3*len(field.across), 9, len(jet)), np.nan)
+            ff._graph_partials(jet, field, rows[:, 2:].transpose(2, 0, 1))
+            assert np.isnan(rows[:, :2]).all() and np.isfinite(rows[:, 2:]).all()
+            return rows[:, 2:]
+
+        with np.errstate(under="raise"), patch.object(stripefield, "_partial_kernel", side_effect=AssertionError):
+            expected = derivatives()
+        with np.errstate(all="ignore"), patch.object(stripefield, "_partial_kernel",
+                                                    wraps=stripefield._partial_kernel) as kernel:
+            np.testing.assert_array_equal(derivatives(), expected)
+            kernel.assert_called_once()
+
+        def incomplete(*args):
+            args[-1][0] = np.inf
+            return False
+
+        with np.errstate(all="ignore"), patch.object(stripefield, "_partial_kernel", return_value=incomplete):
+            np.testing.assert_array_equal(derivatives(), expected)
+
+
 def test_graph_loss_partials_match_nine_independent_complex_steps():
     from loadpath import highlight, stripefield
 
@@ -5779,6 +5811,7 @@ if __name__ == "__main__":
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
+              test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows,
               test_graph_loss_partials_match_nine_independent_complex_steps,
               test_mixed_graph_loss_matches_both_moments_and_complex_steps,
               test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes,

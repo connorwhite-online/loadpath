@@ -3121,6 +3121,61 @@ reported value and peak location matched. On a fresh installation
 compiling the extra loop can outweigh the time saved on a short run.
 Single-light checks still use NumPy for the curvature frame.
 
+### Fixed-slope derivatives in the mixed reflection fit
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .001 --refine 2 --mixed --mark-deviations --repeats 1
+```
+
+The existing mixed option balances the quadratic and quartic terms
+at the highest local variation on the projected net's Gauss grid.
+The scale stays fixed during refinement. For each light the compiled
+derivative now keeps six coefficients per sample, two from the phase
+gradient and four from the phase Hessian times the second form.
+Apply these to the seven fixed-slope columns in sample order. This
+avoids writing 21 widely separated arrays at once on large grids.
+The two slope steps still use complex arithmetic in NumPy.
+
+Against `35105ff3`, all 1,555,848 fixed-slope stripe derivatives in
+the six mixed fits agreed bit for bit. Their median CPU time fell from
+23.1 to 8.8 ms over 16 alternating warm pairs. Timing all six fits
+as a group during other tests was inconclusive over 32 pairs
+(601 → 621 ms, 95% interval for savings −6.5% to 4.8%). With the
+other jobs finished, 32 pairs of complete runs took 547.3 → 527.4 ms
+(3.6% saved, 95% interval 0.5–7.3%). Timing each window back to back
+over 64 alternating pairs gave a sum of medians of 524.4 → 510.2 ms
+(2.7% saved, 95% interval 1.7–3.7%).
+
+These timings use one logical CPU and one BLAS thread and exclude
+input preparation, STEP, grading and rendering. The bootstrap intervals
+resample adjacent pairs of opposite order together. With empty Numba
+caches, median CPU for the first roof fit rose from 3.74 to 4.95 s
+across six fresh processes per version.
+
+All 42 STEP exports matched apart from timestamps and product
+counters. All four zebra sheets matched byte for byte. The table
+compares objectives on the reopened faces. For each use 256 × 256
+cell centres and 1,024 midpoints per edge at 32 strip angles
+`3.1875 + 5.625*i` degrees for i from 0 to 31. The sites exclude
+fit samples, probes and added triangle constraints. Check the
+reflection Hessian with OpenCascade third derivatives. Weight the
+face RMS by area within each window and give each window and light
+equal weight. All three reflection columns use µrad/mm².
+
+| Fit | Face RMS | Interior peak | Rim peak | RMS to GLB (mm) |
+|---|---:|---:|---:|---:|
+| Fairfit | 7.767 | 69.00 | 69.29 | 0.14351 |
+| Angular | 7.699 | 69.95 | 70.25 | 0.14406 |
+| Angular, quadratic refinement | 7.695 | 68.98 | 69.27 | 0.14413 |
+| Angular, mixed refinement | 7.773 | 61.48 | 61.96 | 0.14460 |
+| Angular, quartic refinement | 8.335 | 55.78 | 56.29 | 0.14532 |
+
+For each fit all 393,216 independent first-hit rays stayed within
+0.5 mm. The six mixed windows retained A+ at grids 65 and 129.
+Their largest triangle upper bound was 0.499298 mm rounded up.
+The mixed fit's highest sampled variation was at the +X door rim
+under 87.5625° strips. These are open windows with no shared joins.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

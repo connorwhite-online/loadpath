@@ -23,6 +23,8 @@ Checked tangent rank at interior folds on planar and parabolic charts,
 weighted splines and folded spans of the reopened Carrera windows.
 Compared fused peak searches and area sums with separate NumPy lights
 on oblique and masked charts and sweeps on the reopened panels.
+Checked fixed-slope stripe derivatives against NumPy and direct complex
+steps and compared the resulting fits on the six Carrera windows.
 """
 from functools import lru_cache
 
@@ -131,9 +133,25 @@ def _direction2(p, q, xx, xy, yy):
     return (q*xx - p*xy)**2 + (q*xy - p*yy)**2
 
 
+def _sphere(value, p, q):
+    # The Hessian of a linear function on the sphere is -value * I.
+    return value, (p, q), (-value, -value*0., -value)
+
+
+def _pullback(view, across, terms, B):
+    g, (a, b, c), m = _phase_components(view, across, terms)
+    u, v, w = B
+    return (-m*g[0], -m*g[1]), (a*u + b*v, a*v + b*w, b*u + c*v, b*v + c*w)
+
+
+def _form_change(product, u, v, w):
+    # dB K B and its transpose, in packed symmetric order.
+    a, b, c, d = product
+    return 2*(a*u + c*v), b*u + (a+d)*v + c*w, 2*(b*v + d*w)
+
+
 @lru_cache(maxsize=1)
-def _residual_kernel():
-    """Fuse real phase derivatives, either for inspection or for a weighted fit."""
+def _phase_jit():
     try:
         from numba import config, njit
         from numba.extending import register_jitable
@@ -141,8 +159,57 @@ def _residual_kernel():
         return None
     if config.DISABLE_JIT:
         return None
-    for fn in (_shape_square, _projection, _sym, _view_terms, _phase_components, _direction2):
+    for fn in (_shape_square, _projection, _sym, _view_terms, _phase_components, _direction2,
+               _sphere, _pullback, _form_change):
         register_jitable(fn)
+    return njit
+
+
+@lru_cache(maxsize=1)
+def _partial_kernel():
+    """Apply the stripe chain rule to the seven fixed-slope columns."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
+
+    @njit(cache=True)
+    def evaluate(eye, strip, B, dB, dt, weights, rows):
+        count = B.shape[1]
+        # Store only the two gradient and four matrix coefficients.
+        # Access each of the 21 result columns in sample order to avoid
+        # competing writes to cache sets on power-of-two grids.
+        coeff = np.empty((6, count))
+        for i in range(count):
+            view = _sphere(eye[0][i], eye[1][i], eye[2][i])
+            across = _sphere(strip[0][i], strip[1][i], strip[2][i])
+            (gx, gy), product = _pullback(view, across, _view_terms(view), B[:, i])
+            coeff[0, i], coeff[1, i] = gx, gy
+            for k in range(4):
+                coeff[k+2, i] = product[k]
+        for j in range(7):
+            for i in range(count):
+                change = None
+                if j < 3:  # Only xx, xy and yy affect B.
+                    change = _form_change(coeff[2:, i], dB[0, j, i], dB[1, j, i], dB[2, j, i])
+                for k in range(3):
+                    v = coeff[0, i]*dt[k, j, i] + coeff[1, i]*dt[k+1, j, i]
+                    if change is not None:
+                        v += change[k]
+                    value = v * weights[k]
+                    if not np.isfinite(value):
+                        return False
+                    rows[k, j, i] = value
+        return True
+
+    return evaluate
+
+
+@lru_cache(maxsize=1)
+def _residual_kernel():
+    """Fuse real phase derivatives, either for inspection or for a weighted fit."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
 
     @njit(cache=True)
     def evaluate(t, b, eye, strip, weights, out, area=None):
@@ -231,14 +298,19 @@ class Field:
         scale = np.sqrt(self.strength / (2 * len(self.across)))
         return np.array([scale, np.sqrt(2)*scale, scale])
 
+    def _packed_frame(self, count, n, e, f, *arrays):
+        """Check common shapes, mutable lights and NumPy diagnostics before JIT indexing."""
+        errors = np.geterr()
+        return (errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}
+                and all(type(a) is np.ndarray and a.dtype == np.float64 and a.flags.aligned
+                        for a in (n, e, f, self.view, self.across, *arrays))
+                and n.shape == e.shape == f.shape == (count, 3)
+                and self.view.shape == (3,) and self.across.shape[1:] == (3,))
+
     def _packed_kernel(self, t, frame, weights=None):
-        """Check layout and dimensions before JIT indexing, including mutable light arrays."""
         n, e, f, b = frame
-        if not all(type(a) is np.ndarray and a.dtype == np.float64 and a.flags.aligned
-                   for a in (t, b, n, e, f, self.view, self.across)):
-            return None
-        if not (t.shape[1:] == (4,) and b.shape == n.shape == e.shape == f.shape == (len(t), 3)
-                and self.view.shape == (3,) and self.across.shape[1:] == (3,)):
+        if not (self._packed_frame(len(t), n, e, f, t, b)
+                and t.shape[1:] == (4,) and b.shape == n.shape):
             return None
         # Tensor samples are contiguous by site, graph residuals by component.
         if weights is None:
@@ -246,9 +318,6 @@ class Field:
                 return None
         elif not (type(weights) is np.ndarray and weights.dtype == np.float64 and weights.flags.aligned
                   and weights.shape == (3,) and t.flags.f_contiguous and b.flags.f_contiguous):
-            return None
-        errors = np.geterr()
-        if errors["under"] != "ignore" or not set(errors.values()) <= {"ignore", "warn"}:
             return None
         return _residual_kernel()
 
@@ -288,30 +357,37 @@ class Field:
         """
         n, e, f = frame
 
-        def sphere(ray):
-            # Hessian of a linear function on the sphere is -value * I.
-            value = n @ ray
-            return value, (e @ ray, f @ ray), (-value, -value*0., -value)
+        def projection(ray):
+            return n @ ray, e @ ray, f @ ray
 
-        view = sphere(self.view)
-        terms = _view_terms(view)
+        eye = projection(self.view)
         weights = self._weights()
-        u, v, w = B
+        count = len(n)
+        # Retain the order of the NumPy dot products, including at
+        # grazing incidence. The output is a slice of the Jacobian.
+        if (type(self) is Field and count > 1
+                and self._packed_frame(count, n, e, f, B, dB, dt, out, weights)
+                and B.shape == (3, count) and dB.shape == (3, 3, count) and dt.shape == (4, 7, count)
+                and out.shape == (3*len(self.across), 7, count) and out.flags.writeable
+                and weights.shape == (3,)):
+            evaluate = _partial_kernel()
+            if evaluate is not None:
+                for i, axis in enumerate(self.across):
+                    rows = out[3*i:3*i+3]
+                    if not evaluate(eye, projection(axis), B, dB, dt, weights, rows):
+                        break  # Replay with NumPy diagnostics.
+                else:
+                    return
+
+        view = _sphere(*eye)
+        terms = _view_terms(view)
         for i, axis in enumerate(self.across):
-            g, K, m = _phase(view, sphere(axis), terms)
+            (gx, gy), product = _pullback(view, _sphere(*projection(axis)), terms, B)
             rows = out[3*i:3*i+3]
-            gx, gy = (-m*g).T
-            # Accumulate directly into this light's three Hessian rows.
             np.multiply(gx, dt[:3], out=rows)
             rows += gy*dt[1:]
-            # Add dB K B and its transpose in packed symmetric order.
-            # Only xx, xy and yy affect B.
-            a, b, c = K.T
-            m00, m01 = a*u + b*v, a*v + b*w
-            m10, m11 = b*u + c*v, b*v + c*w
-            rows[0, :3] += 2*(m00*dB[0] + m10*dB[1])
-            rows[1, :3] += m01*dB[0] + (m00+m11)*dB[1] + m10*dB[2]
-            rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
+            for row, change in zip(rows, _form_change(product, *dB)):
+                row[:3] += change
             rows *= weights[:, None, None]
 
     def _inspect(self, t, frame, *, area=None, centres=None, uv=None, lights=slice(None)):
