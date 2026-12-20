@@ -2760,6 +2760,39 @@ def test_peak_inequalities_preserve_row_order_and_signs():
         np.testing.assert_array_equal(rows["fun"](-x) - rows["fun"](x), rows["jac"](x) @ (-2*x))
 
 
+def test_packed_peak_constraints_keep_dynamic_rows_and_refresh_exchanged_contacts():
+    from loadpath.highlightfit import _peak_inequalities, _quadratic_callbacks, _solver_constraints
+
+    rng = np.random.default_rng(911)
+    x = rng.normal(size=23)
+    H = np.eye(len(x))[None]
+    value, gradient = _quadratic_callbacks(H, np.ones((1, len(x))), np.ones(1))
+    bounds = [dict(type="ineq", fun=value, jac=gradient)]
+    assert _solver_constraints(bounds, x) is bounds
+    bounds.append(_peak_inequalities(rng.normal(size=(5, len(x))), np.arange(5.)))
+    assert _solver_constraints(bounds, x) is bounds
+    bounds.append(_peak_inequalities(x[None], 1.))
+    bounds.append(_peak_inequalities(rng.normal(size=(3, len(x))), np.ones(3), -np.ones(3)))
+
+    def check():
+        quadratic, packed = _solver_constraints(bounds, x)
+        assert quadratic is bounds[0]
+        J = packed["jac"](x)
+        assert J.flags.f_contiguous
+        for _ in range(2):
+            x[:] = rng.normal(size=len(x))
+            assert packed["jac"](x) is J
+            np.testing.assert_array_equal(packed["fun"](x), np.concatenate([b["fun"](x) for b in bounds[1:]]))
+            np.testing.assert_array_equal(J, np.vstack([b["jac"](x) for b in bounds[1:]]))
+
+    check()
+    # Triangle separation replaces the first linear block. New trim
+    # contacts follow the existing blocks in the next solver call.
+    bounds[1] = _peak_inequalities(rng.normal(size=(7, len(x))), np.arange(7.))
+    bounds.append(_peak_inequalities(rng.normal(size=(2, len(x))), -1.))
+    check()
+
+
 def test_guarded_peak_fit_reduces_whole_triangle_error():
     from loadpath import highlightfit, panelerror
 
@@ -4754,6 +4787,7 @@ if __name__ == "__main__":
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
               test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,
+              test_packed_peak_constraints_keep_dynamic_rows_and_refresh_exchanged_contacts,
               test_guarded_peak_fit_reduces_whole_triangle_error,
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,

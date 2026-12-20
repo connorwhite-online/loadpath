@@ -62,6 +62,8 @@ constraints before the next solve are checked against the original
 control nets and STEP readbacks on both Carrera losses.
 Sharing initial trim solves is checked against independent fits in
 both sweep orders and the six Carrera panels with both losses.
+Packing linear constraints for SLSQP is checked against the separate
+callbacks, both Carrera control nets per face and the reopened STEPs.
 """
 from copy import copy, deepcopy
 from typing import NamedTuple
@@ -735,6 +737,23 @@ def _peak_inequalities(A, upper, lower=None):
 
     J = np.asfortranarray(np.vstack((A, -A)))
     return dict(type="ineq", fun=margins, jac=lambda x: J)
+
+
+def _solver_constraints(bounds, initial):
+    """Pack the constant peak Jacobians once for this SLSQP solve."""
+    if len(bounds) <= 2:
+        return bounds
+    # Only the first (quadratic) block changes with x. Keep the other
+    # blocks in order and preserve their individual products for identical
+    # rounding. Contact exchanges can replace or append rows between solves.
+    linear = bounds[1:]
+    J = np.asfortranarray(np.vstack([row["jac"](initial) for row in linear]))
+    values = [row["fun"] for row in linear]
+
+    def margins(x):
+        return np.concatenate([value(x) for value in values])
+
+    return [bounds[0], dict(type="ineq", fun=margins, jac=lambda x: J)]
 
 
 def _quadratic_callbacks(H, g, slack=None):
@@ -1474,7 +1493,7 @@ class _Guard:
                 fit = common[index]
             else:
                 fit = minimize(objective, initial, method="SLSQP", jac=gradient,
-                               constraints=bounds, options=dict(ftol=eps**.75))
+                               constraints=_solver_constraints(bounds, initial), options=dict(ftol=eps**.75))
                 if common is not None:
                     common.append(_TrimSolve(fit.x.copy(), fit.success))
             index += 1
