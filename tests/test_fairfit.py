@@ -5355,6 +5355,65 @@ def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
         assert result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale():
+    from loadpath import highlight as h, stripefield
+
+    poles = (6, 7)
+    _, weights = h._quadrature(poles, 9, boundary=True)
+    rim = h._rim_rule(poles, 9)
+    jet = np.random.default_rng(819).normal(scale=.4, size=(len(weights), 9))
+    face = np.flatnonzero(weights[:, 0] > 0)[0]
+    edge = rim[0][0]
+    jet[face, 2:] = jet[edge, 2:] = 0.
+    jet[rim[0][1], :2] = [1., 0.]  # Singular reflection for the 0° strip.
+    k = 1.7
+    for field in (None, stripefield.Field(angles=[0., 37., 90.])):
+        loss = h._GraphLoss(field, weights, 6, rim, quadratic_weight=k)
+        ordinary = h._GraphLoss(field, weights, 6, rim, area_scale=np.sqrt(k))
+        face_only = h._GraphLoss(field, weights, 6)
+        np.testing.assert_allclose(loss(jet)**2, ordinary(jet)**2 + face_only(jet)**2, rtol=1e-12)
+        expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)], axis=2)
+        actual = h._partials(loss, jet)
+        np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-12)
+        assert np.any(actual[face] != 0)
+        np.testing.assert_array_equal(actual[edge], 0.)
+
+
+def test_balanced_mixed_rim_targets_both_peaks_and_keeps_the_certificate_on_rejection():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, stripefield, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    field = stripefield.Field(angles=(np.arange(16)+.5)*180/16)
+
+    def peaks(s):
+        panel = surfacing.Surface(s.poles[:, :, [0, 2, 1]], 5, 5)
+        lights = field.metrics(panel, n=88, boundary=True)
+        return np.array([max(m[key] for m in lights) for key in ("fieldPeak", "boundaryPeak")])
+
+    for energy in ("angular", "fairfit"):
+        opts["energy"] = energy
+        projected = highlight.fit(**opts)
+        ordinary = highlight.fit(**opts, refine_loss="mixed_rim", refine=2)
+        balanced = highlight.fit(**opts, refine_loss="mixed_rim", refine=2, balance_rim=True)
+        assert "rimStatus" not in ordinary.fit and balanced.fit["rimStatus"] == "accepted"
+        assert np.all(peaks(balanced) < peaks(ordinary))
+        assert balanced.fit["rmsDeviation"] <= projected.fit["rmsDeviation"]
+        assert max(balanced.fit["maxProbeDeviation"], balanced.fit["maxDeviation"]) <= .5
+        samples = opts["peak_samples"]
+        check = panelerror.triangle_peak(balanced.face(), samples[:, 2:], opts["peak_triangles"],
+                                         samples[:, :2], .00005)
+        assert balanced.fit["trianglePeak"] == check and check["upper"] <= .5
+
+    with patch.object(highlight._GraphLoss, "decreases_on_face_and_rim", return_value=False):
+        kept = highlight.fit(**opts, refine_loss="mixed_rim", refine=1, balance_rim=True)
+    assert kept.fit["rimStatus"] == "fallback"
+    np.testing.assert_array_equal(kept.poles, projected.poles)
+    assert kept.fit["trianglePeak"] == projected.fit["trianglePeak"]
+
+
 def test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall():
     from loadpath import highlight, stripefield
 
@@ -6202,6 +6261,8 @@ if __name__ == "__main__":
               test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps,
               test_mixed_rim_applies_the_power_correction_only_on_padded_rows,
               test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
+              test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale,
+              test_balanced_mixed_rim_targets_both_peaks_and_keeps_the_certificate_on_rejection,
               test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall,
               test_mixed_adaptive_rim_selects_edge_peaks_and_keeps_the_triangle_bound,
               test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan,

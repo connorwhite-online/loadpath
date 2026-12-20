@@ -11,6 +11,8 @@ Adaptive mixed perimeter weighting was checked against arc length
 and complex steps on tilted jets and offset lights on the six windows.
 The quadratic face and sixth-power rim fit was checked on unequal
 spans, a crowned scan and the same six windows after STEP readback.
+Adding a sixth power on the face with separate descent on the rim
+was checked against complex steps and independent lights after STEP.
 Checked the rim-only power correction against a full-grid evaluation
 on oblique jets and the six windows, including both slope steps.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
@@ -598,8 +600,16 @@ class _GraphLoss:
             # of zero derivatives when the quadrature weights are applied.
             self.edge_rows = np.flatnonzero(weights[:, 0] == 0)
 
+    def _sixth_scale(self, square):
+        # Preserve the pure sextic rim, even at zero variation. Only
+        # the face has a quadratic term under the square root.
+        return np.where(self.weights > 0, np.sqrt(square*square + self.quadratic_weight), square)
+
     def __call__(self, jet):
         if self.power == 6:
+            if self.quadratic_weight:
+                r, square = _variation(jet, self.field)
+                return r * self._sixth_scale(square) * _rim_weights(jet, self.weights, self.rim)
             if self.area_scale is not None:
                 # Only edge quadrature has a changing multiplier. Keep
                 # the full graph for the face and both complex slope steps.
@@ -643,8 +653,8 @@ class _GraphLoss:
             out[rows] = edge
 
     def _power_partials(self, jet, out, weights):
-        # For s = (r.r)/area the residual is r sqrt(s + k) or r s.
-        # At r=0 the first still has derivative sqrt(k) times dr.
+        # For s = (r.r)/area use r sqrt(s + k), r sqrt(s² + k) or r s.
+        # At r=0 both mixed losses have derivative sqrt(k) times dr.
         # At fixed slopes each component is quadratic in the second
         # derivatives plus linear in the thirds, including the stripe
         # Hessian. Scaling these by t and t² scales r by t². Its
@@ -657,6 +667,9 @@ class _GraphLoss:
         if self.power == 4:
             scale = np.sqrt(square + self.quadratic_weight)
             change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
+        elif self.quadratic_weight:
+            scale = self._sixth_scale(square)
+            change = np.divide(2*square*dot, scale, out=np.zeros_like(dot), where=scale > 0)
         else:
             scale, change = square, 2*dot
         # Apply the rank-one correction one residual at a time.
@@ -722,6 +735,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     power along its four edges, using the widths of the clamped end
     bases. Match their densities at the projected peak over the face,
     rim and corners. Keep this scale fixed throughout refinement.
+    Set balance_rim=True here to add the sixth power on the face and
+    require separate decreases of the combined face integral and the
+    perimeter integral. rimStatus is 'accepted' or 'fallback' as above.
     'sextic' spends the first refine // 2 rounds on quartic refinement
     and the rest on the sixth power. Keep the quartic result unless the
     sampled maximum of the same local norm also falls, including the
@@ -808,8 +824,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("focus_interior must be boolean and requires focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and refine_loss != "focus"):
         raise ValueError("focus_edge_energy must be boolean and requires focus when enabled")
-    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and refine_loss not in ("mixed", "rim", "focus")):
-        raise ValueError("balance_rim must be boolean and requires mixed, rim or focus when enabled")
+    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and refine_loss not in (
+            "mixed", "mixed_rim", "rim", "focus")):
+        raise ValueError("balance_rim must be boolean and requires mixed, mixed_rim, rim or focus when enabled")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -1044,10 +1061,17 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 # over the face and s³ over the clamped edge strips.
                 start = (Ts[0] @ heights @ Ts[1].T).ravel()
                 peak = float(_variation(basis @ start, highlights)[1].max())
+                projected, rim = heights, _rim_rule(poles, 9)
                 if peak > 0:
-                    loss = _GraphLoss(highlights, weights, 6, _rim_rule(poles, 9), area_scale=peak)
+                    if balance_rim:
+                        # Add s³ to the area integral at the same frozen scale.
+                        loss = _GraphLoss(highlights, weights, 6, rim, quadratic_weight=peak*peak)
+                    else:
+                        loss = _GraphLoss(highlights, weights, 6, rim, area_scale=peak)
                     heights = _refine(heights, project, basis, loss, origin, Ts, transform,
-                                      refine, None, certify, screen=regular)
+                                      refine, None, certify, screen=regular,
+                                      accept_loss=loss.decreases_on_face_and_rim if balance_rim else None)
+                accepted = heights is not projected
             elif refine_loss == "repair":
                 repair_status = "skipped"
                 if not regular(heights):
@@ -1323,7 +1347,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if refine_loss == "focus":
         status = "accepted" if successes else "fallback" if attempts else "skipped"
         surface.fit.update(focusStatus=status, focusAttempts=attempts, focusAccepted=successes)
-    if refine_loss in ("rim", "focus") or (refine_loss == "mixed" and balance_rim):
+    if refine_loss in ("rim", "focus") or (refine_loss in ("mixed", "mixed_rim") and balance_rim):
         surface.fit["rimStatus"] = "interior" if rim is None else ("accepted" if accepted else "fallback")
     return surface
 

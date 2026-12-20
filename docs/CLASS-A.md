@@ -3370,6 +3370,57 @@ Timing each panel back to back over 64 alternating pairs gave
 95% interval 1.1% to 4.3%). Both bootstrap intervals resample
 adjacent pairs of opposite order together.
 
+### Reducing interior peaks alongside the rim
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb out --triangle-precision .001 \
+    --refine 2 --mixed-rim --balance-rim --mark-deviations --repeats 1
+```
+
+A quadratic face penalty can spread variation unevenly while a strong
+edge penalty smooths the perimeter. Set `balance_rim=True` with
+`refine_loss="mixed_rim"` to integrate `M² s + s³` over the face and
+keep `s³` on the four edges. Here `s` is the squared local norm and
+`M` is its frozen maximum on the projected net, including the rim and
+corners. The two face terms have equal density at that peak. Backtrack
+until the face and pooled edge integrals each decrease. Keep the last
+certified net if a round fails. The RMS ceiling, comb checks, triangle
+bounds and round count stay the same.
+
+For a separate check on the six reopened Carrera windows, differentiate
+the reflected ray using OpenCascade D3. Use 384 × 384 cell centres and
+1,536 midpoints per edge under 32 lights at `0.84375 + 5.625*i` degrees
+for i from 0 to 31. Exclude fitting and guard sites. The angular fits
+use 35° and 125°. Weight windows and lights equally for RMS. Peaks
+are sampled maxima, all reflection values in µrad/mm².
+
+| Fit | Direction RMS | Spacing RMS | Face RMS | Interior peak | Rim peak | RMS to GLB (mm) |
+|---|---:|---:|---:|---:|---:|---:|
+| Guarded fairfit | 1.481 | 7.624 | 7.767 | 69.09 | 69.28 | 0.14353 |
+| Quartic | 1.710 | 8.158 | 8.335 | 55.97 | 56.31 | 0.14534 |
+| Mixed rim | 1.477 | 7.572 | 7.715 | 61.11 | 61.26 | 0.14407 |
+| Balanced mixed rim | 1.521 | 7.674 | 7.824 | 56.87 | 57.13 | 0.14465 |
+
+Against mixed rim, both peaks fell on five windows. The hood interior
+fell from 5.159 to 4.495. Rear glass rose from 2.178 to 2.235 inside
+and 2.172 to 2.236 on the rim. Across 192 window and light pairs,
+interior peaks fell on 140 and rim peaks on 118. Face RMS rose on
+all six windows. Quartic still gave the lowest overall peaks of these
+four fits, at higher RMS.
+
+All six balanced fits retained A+ on grids 65, 129 and 257. The
+largest triangle upper bound after STEP was 0.499131 mm rounded up
+at 0.00001 mm precision. All 884,736 first-hit rays on the original
+GLB stayed within 0.5 mm at matching scan coordinates. These are
+separate windows without shared joins.
+
+Across 32 warm runs per method in alternating order on one logical
+CPU with one BLAS thread, median CPU time for all six fits was 162 ms
+for guarded fairfit, 555 ms for mixed rim and 658 ms for balanced
+mixed rim. The extra 18.6% over mixed rim includes all guards and
+excludes input preparation, STEP export, grading and rendering.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh
