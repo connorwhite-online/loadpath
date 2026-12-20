@@ -20,6 +20,8 @@ results on a fixed projection is checked against the six Carrera nets.
 The optional light refinement is checked on an oblique stripe maximum
 and on the six trimmed Carrera faces after STEP readback. Screening
 steps by distance first is checked on a crest between vertices.
+The packed stripe field is checked against the NumPy mirror law on
+mixed slopes and independent light sweeps on six reopened Carrera grids.
 The all-angle peak search is checked against analytic oblique maxima
 and direct light sweeps on the reopened Carrera panels.
 The optional peak correction trains on triangle centroids. It is checked
@@ -118,6 +120,14 @@ def zebra_field(jets, size, angles=_ANGLES):
     jets = np.asarray(jets)
     angles = np.atleast_1d(angles)
     _check_field(jets, size, angles)
+    if (not config.DISABLE_JIT and jets.dtype == angles.dtype == np.float64
+            and np.ndim(size) == 0 and np.asarray(size).dtype == np.float64):
+        # A full sweep needs one output vector per site and light. Write
+        # these directly, without materializing the phase derivatives.
+        out = np.empty((len(jets), 4*len(angles)))
+        _trial_stripes(np.ascontiguousarray(jets), np.cos(angles), np.sin(angles),
+                       (classa.STRIPE_PITCH/size)**2, not jets[:, :2].any(), None, None, out)
+        return out.reshape(len(jets), len(angles), 2, 2)
     return _field_values(jets, size, angles)
 
 
@@ -182,18 +192,34 @@ def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
 
 
+@register_jitable
+def _check_light_phases(row, c, s, pitch2, normal):
+    # For real jets b² bounds L = a² + b² from below at every light.
+    # Near unit slope check the actual lights before entering the
+    # exception-free loop, even if this site never wins a maximum.
+    p, q = row[0], row[1]
+    b = 1 - p*p - q*q
+    if b*b <= _phase_cutoff(p, q):
+        for j in range(len(c)):
+            _stripe_terms(row, c[j], s[j], pitch2, normal)
+
+
 @njit(cache=True, error_model="numpy")
 def _trial_stripes(jets, c, s, pitch2, normal, weights, factor, out):
-    """Write real stripe residuals directly into the trial's light columns."""
+    """Write a full stripe field or the weighted columns of a trial residual."""
     for i in range(len(jets)):
+        row = jets[i]
+        _check_light_phases(row, c, s, pitch2, normal)
         for j in range(len(c)):
-            x, y, u, v, d = _stripe_terms(jets[i], c[j], s[j], pitch2, normal)
-            # Keep zebra_field's normalization before quadrature and the
-            # frozen balance factors. Combining divisors can change a tie.
-            out[i, 4*j] = x/d * weights[i] * factor[0]
-            out[i, 4*j+1] = y/d * weights[i] * factor[0]
-            out[i, 4*j+2] = u/d * weights[i] * factor[1]
-            out[i, 4*j+3] = v/d * weights[i] * factor[1]
+            x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal, False)
+            # Normalize before quadrature and the frozen balance factors.
+            # Combining divisors can change a tie.
+            x, y, u, v = x/d, y/d, u/d, v/d
+            if weights is not None:
+                x, y = x * weights[i] * factor[0], y * weights[i] * factor[0]
+                u, v = u * weights[i] * factor[1], v * weights[i] * factor[1]
+            out[i, 4*j], out[i, 4*j+1] = x, y
+            out[i, 4*j+2], out[i, 4*j+3] = u, v
 
 
 @njit(cache=True)
@@ -891,14 +917,7 @@ def _scan_lights(jets, c, s, pitch2, normal):
     sites = np.zeros((2, len(c)), dtype=np.intp)
     for i in range(len(jets)):
         row = jets[i]
-        # For real jets b² bounds L = a² + b² from below at every light.
-        # Near unit slope check the actual lights before entering the
-        # exception-free loop, even if this site never wins a maximum.
-        p, q = row[0], row[1]
-        b = 1 - p*p - q*q
-        if b*b <= _phase_cutoff(p, q):
-            for j in range(len(c)):
-                _stripe_terms(row, c[j], s[j], pitch2, normal)
+        _check_light_phases(row, c, s, pitch2, normal)
         for j in range(len(c)):
             x, y, u, v, d = _stripe_terms(row, c[j], s[j], pitch2, normal, False)
             # Normalize before squaring, in the same order as zebra_field.

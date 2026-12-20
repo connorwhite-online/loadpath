@@ -1048,6 +1048,44 @@ The control nets, STEP geometry, 48 local reflection peak estimates and
 stayed within 0.48 mm at matching XY. The 24 internal joins retained
 A+ at six readback densities. All 48 exterior edges remain open.
 
+### Evaluating the full stripe field
+
+For real double-precision derivatives, angles and panel size,
+`highlightfit.zebra_field` writes the four rate components directly
+into the output. It shares the weighted trial calculation, omitting
+the quadrature and balance factors. The squared vertical component
+of the reflected ray bounds the phase denominator from below. Near
+unit slope, check every requested light for singularities before
+evaluating that site's rates. Other precisions, complex steps and
+runs with JIT disabled retain the NumPy calculation.
+
+Against `5fa1d71e`, take the six reopened Carrera networks with both
+stripe options enabled. Prepare the nine height derivatives in mm at
+64 × 64 cell centres per patch, then evaluate the 32 half-step lights
+above, one patch at a time. The warm sweep covers 3,145,728 site and
+light pairs. It excludes STEP import, differentiation and rendering.
+
+| Fit probes | Field CPU, ms | Peak traced MiB during sweep | Six fits, ms |
+|---|---:|---:|---:|
+| 45,735 | 217.7 → 19.2 | 17.10 → 4.01 | 894 → 875 |
+| 438,951 | 222.5 → 20.0 | 17.10 → 4.01 | 1,673 → 1,667 |
+
+Each sweep was faster in 20 of 20 alternating warm pairs on one
+logical CPU with one BLAS thread. The complete fits include patch
+extraction. Their 95% intervals for CPU savings both include zero.
+Compilation can dominate a single inspection. With Numba initialized,
+the first roof patch took 2.10 s CPU with an empty cache and 13 ms
+in a fresh process with the cached kernel.
+
+All 12,582,912 rate components per set matched byte for byte. An
+independent complex-log calculation agreed within 1.5 × 10⁻¹⁴ rad/m
+for direction and 1.5 × 10⁻¹⁴ /m for log spacing. The control nets,
+reopened STEP geometry and 14,747,616 zebra pixels per set matched.
+All 24 internal joins retained A+ at six densities. Corresponding
+RMS on 442,368 independent rays stayed at 0.1475 mm. All 4,186 clipped
+triangles stayed within 0.48 mm at matching XY. The 48 exterior edges
+remain open.
+
 ### Reusing repeated probe rows in peak checks
 
 On a rectangular scan, the XYZ acceptance check can multiply each

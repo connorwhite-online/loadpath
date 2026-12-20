@@ -541,6 +541,27 @@ def test_zebra_rates_match_reflected_light_differences_and_a_cylinder():
         highlightfit.zebra_field([[0, 1, 0, 0, 0, 0, 0, 0, 0]], 1., [0.])
 
 
+def test_zebra_field_matches_numpy_and_checks_the_last_light():
+    from loadpath import highlightfit as hf
+
+    jets = np.random.default_rng(61).normal(0., .2, (17, 9))[::2]
+    jets[0, :2] = 0.
+    jets[-1, :2] = [0., 1. - 1e-12]
+    normal = jets.copy()
+    normal[:, :2] = 0.
+    angles = np.array([0., .37, np.pi/2, .37])[::-1]
+    for rows in (normal, jets, jets[-1:], jets + 1e-30j):
+        expected = hf._field_values(rows, 350., angles)
+        np.testing.assert_array_equal(hf.zebra_field(rows, 350., angles), expected)
+
+    # Only the final site at the last light has a ray along the strip.
+    jets[-1, 1] = 1.
+    np.testing.assert_array_equal(hf.zebra_field(jets, 350., angles[:-1]),
+                                  hf._field_values(jets, 350., angles[:-1]))
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        hf.zebra_field(jets, 350., angles)
+
+
 def test_refined_lights_resolve_an_oblique_stripe_maximum():
     from loadpath import classa, highlightfit as hf
 
@@ -5048,6 +5069,7 @@ if __name__ == "__main__":
               test_shortened_step_reports_the_residual_and_noise_of_the_kept_surface,
               test_crease_bounded_panels_retain_their_interior_spans,
               test_zebra_rates_match_reflected_light_differences_and_a_cylinder,
+              test_zebra_field_matches_numpy_and_checks_the_last_light,
               test_refined_lights_resolve_an_oblique_stripe_maximum,
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
