@@ -5,8 +5,9 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
-Fixed-cut fairing, including the single-span bisection fallback, is
-checked on polynomial and cosine crowns and the disjoint Carrera trims.
+Fixed-cut fairing, including bisection and redistributing poles on
+dense nets, is checked on polynomial and cosine crowns, a perforated
+crown and the disjoint Carrera trims.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -628,7 +629,7 @@ def _fairer_trim(face, candidate, reference=None):
 
     if reference is None:
         reference = {}
-    if not reference:
+    if "size" not in reference:
         reference["size"] = classa.part_size(face)
     size = reference["size"]
     for grid in (72, 143):
@@ -679,12 +680,11 @@ def _front_reflections(evaluator, uv, view):
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
-    """Extend a square quintic along U, then V, then both if needed.
+    """Fair a square quintic in the same trim and principal frame.
 
-    Knot insertion preserves the original spans exactly. Every trial starts
-    on the original trim in the same UV frame, so blending the nets only
-    changes heights. Keep the first passing layout. On a single span,
-    try the original full extensions first, then just a midpoint knot.
+    Keep the first passing layout in the original UV frame. Blend only
+    after exact knot insertion. When bisection exceeds the pole budget,
+    test direct fits on different knot grids without blending.
     """
     from . import classa, panelerror, surfacing
 
@@ -699,9 +699,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     limit = _REGION_POLES[-1]
     single = n == surface.udeg + 1
     bisected = n + (n - surface.udeg)
-    extensions = (limit, bisected) if single else (bisected,)
+    refit = bisected * n > limit**2
     uv, points = surface.sample_uv, panel.vertices
-    centres = uv[panel.faces].mean(axis=1) if max_normal_deg is not None else None
+    centres = uv[panel.faces].mean(axis=1) if refit or max_normal_deg is not None else None
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
@@ -712,11 +712,12 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                                max_deviation=peak, peak_method="project")
         if not np.array_equal(uv, target.sample_uv):
             return None
-        start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
-                                     v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
+        if not refit:
+            start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
+                                         v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
         fraction = 1.
         while fraction > tol:
-            poles = start.poles + fraction * (target.poles - start.poles)
+            poles = target.poles if refit else start.poles + fraction * (target.poles - start.poles)
             trial = surfacing.Surface(poles, 5, 5)
             trial.sample_uv = uv
             # Check the polynomial net directly. Only the surviving step
@@ -724,14 +725,30 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             ev = classa._BSplineFace.from_surface(trial)
             d = np.linalg.norm(ev.derivs(uv, order=0)[0, 0] - points, axis=1)
             error = float(np.sqrt(np.mean(d*d)))
-            if (error <= rms and d.max() <= peak and
-                    (centres is None or _normal_error(panel, uv, ev.derivs(centres, order=1)).max() <= max_normal_deg)):
-                break
+            if error <= rms and d.max() <= peak:
+                if centres is None:
+                    break
+                angles = _normal_error(panel, uv, ev.derivs(centres, order=1))
+                if max_normal_deg is None or angles.max() <= max_normal_deg:
+                    break
+            if refit:
+                return None
             fraction *= .5
         else:
             return None
 
-        if single and bisected in layout:
+        if refit:
+            # Moving knots can change the whole cut. Preserve mean vertex
+            # error and both worst and area-weighted RMS normal agreement.
+            if d.mean() > fit["meanDeviation"]:
+                return None
+            if "angles" not in reference:
+                reference["angles"] = _centre_angles(panel, surface, face)
+            old_angles = reference["angles"]
+            if not (angles.max() <= old_angles.max()
+                    and angles**2 @ panel.area_faces <= old_angles**2 @ panel.area_faces):
+                return None
+        if refit or (single and bisected in layout):
             # Along the principal-plane normal, a grazing reflection can
             # align with a strip light and make its phase undefined.
             view = target._scattered[1][2]
@@ -740,14 +757,20 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
             return None
-        if bisected in layout:
-            # Bisection can improve the two combs while sharpening an
+        if refit or bisected in layout:
+            # A refit can improve the two combs while sharpening an
             # oblique section near the rim. Leave triangle centres out.
             if "variation" not in reference:
                 reference["variation"] = _section_variation(face, uv)
             old, new = reference["variation"], _section_variation(trim, uv)
             if not (new.mean() <= old.mean() and new.max() <= old.max()):
                 return None
+            if refit:
+                # A finely tessellated rim can dominate a vertex average.
+                # Also integrate the linear interpolant on each triangle.
+                change = (new - old)[panel.faces].mean(axis=1)
+                if not (change @ panel.area_faces <= 0):
+                    return None
         if triangle_precision is not None:
             def upper(f):
                 return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
@@ -759,19 +782,28 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                          maxDeviation=float(d.max()), fairFraction=fraction)
         return panel, trial, trim
 
-    # A finer net can sharpen the rim enough to fail the peak checks.
-    # Bisection adds the least possible freedom on a single span.
-    for extended in extensions:
-        for layout in ((extended, n), (n, extended), (extended, extended)):
-            if layout[0] * layout[1] > limit**2:
-                break
-            try:
-                result = attempt(layout)
-            except ValueError:
-                # A failed projection or unresolved bound loses only this trial.
-                continue
-            if result is not None:
-                return result
+    if refit:
+        # Reserve one quintic span across the strip and spend the rest
+        # of the budget along it. Try both principal directions.
+        short = surface.udeg + 1
+        long = limit**2 // short
+        layouts = [(long, short), (short, long)]
+    else:
+        # A finer net can sharpen the rim. Try a single midpoint on a
+        # single span if none of the full extensions passes.
+        layouts = []
+        for extended in ((limit, bisected) if single else (bisected,)):
+            layouts.extend(((extended, n), (n, extended)))
+            if extended <= limit:
+                layouts.append((extended, extended))
+    for layout in layouts:
+        try:
+            result = attempt(layout)
+        except ValueError:
+            # A failed projection or unresolved bound loses only this trial.
+            continue
+        if result is not None:
+            return result
     return original
 
 
@@ -992,11 +1024,15 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     support if no closer fit passes all the trim and curvature checks.
     Alternatively, fair=True tries extra spans along the first principal
     direction, then the second, then both within 100 total poles.
-    Bisect multi-span fits directly. For single spans, try bisection
-    only if every full extension fails and the trial reflects the
-    principal view forwards at every sample vertex. All bisections require the
-    vertex mean and peak of direction-averaged squared curvature rate
-    to stay level or fall.
+    Bisect multi-span fits when the budget allows. Otherwise refit with
+    one span across the strip and the remaining poles along it. Direct
+    refits must also preserve mean vertex deviation, peak and RMS normal
+    agreement, and area-weighted vertex section variation. For single
+    spans, try bisection only if every full extension fails. Both direct
+    refits and single-span bisection must reflect the principal view
+    forwards at every sample vertex. Direct refits and all bisections
+    require the vertex mean and peak of direction-averaged squared
+    curvature rate to stay level or fall.
     Keep the first layout that lowers both mean squared and peak
     curvature variation at grids 72 and 143, with
     no extra turns or inflections, no increase in vertex RMS or peak

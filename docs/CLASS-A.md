@@ -1875,7 +1875,7 @@ from the original 6 × 6 net.
 For a multi-span fit, bisect the existing spans in the same order of
 directions. Keep the total pole count within the initial search budget
 of 100 per face. A 7 × 7 net can grow to 9 × 7, 7 × 9 or 9 × 9. An
-8 × 8 net can grow to 11 × 8 or 8 × 11. Larger nets stay unchanged.
+8 × 8 net can grow to 11 × 8 or 8 × 11.
 Only insert the missing knots so the original interior knots stay simple.
 Stop at the first passing layout.
 
@@ -1885,6 +1885,16 @@ the new net until the vertex errors and any normal limit pass. The
 accepted fraction appears in `fit.fairFraction`. Quadratic fits stay
 unchanged.
 
+For 9 × 9 and 10 × 10 nets, bisecting all spans along even one axis
+exceeds the budget.
+Try a single quintic span across the strip and use the remaining
+budget along it, first 16 × 6 then 6 × 16. The new knots can displace
+old ones, so accept only a complete refit in the original UV frame
+(`fairFraction = 1`). Reject any increase in mean vertex distance or
+in peak or area-weighted RMS normal error at triangle centres, even
+when no normal cap is set. Require forward reflections at the vertices
+in the principal view.
+
 At grids 72 and 143, both `cvEnergy` and peak curvature rate must fall
 at the original face size, without increasing significant turns or
 inflections. At grid 72, energy normalized by each face's own size must
@@ -1893,13 +1903,17 @@ the new upper bound must stay within the old one. Recheck the changed
 faces on the nested grid after STEP import. These checks apply to each
 open face separately.
 
-On a bisected trim, also check oblique normal sections at the source
-vertices. At each vertex the arclength derivative of normal curvature
-is cubic in the unit tangent. Its square has only angular harmonics
+On a bisected or directly refitted trim, also check oblique normal
+sections at the source vertices. The arclength derivative of normal
+curvature is cubic in the unit tangent. Its square has only harmonics
 0, 2, 4 and 6, so four equally spaced directions over a half turn give
 the exact angular mean square. Reject a move if either the average or
-the maximum of that quantity over the vertices rises. This leaves the
-triangle centres available for independent curvature measurements.
+the maximum of that quantity over the vertices rises. For a direct
+refit, also require its area-weighted mean to stay level or fall.
+Average the three vertex values on each source triangle and weight by
+that triangle's area, so a densely sampled rim cannot dominate this
+check. Triangle centres remain available for independent curvature
+measurements.
 
 For the last two rows add `--max-deviation 2.5` or `--max-deviation 2` to the `--wraps` fit.
 Compare the runs with `--regions --deviation --bands` on the renderer.
@@ -2182,6 +2196,26 @@ runs per version). The disjoint search reproduced the STEP data and
 all three zebra views exactly. Its 163 individual A+ grades exclude
 joins. Separately, the six saved four-patch regions retained A+ on
 all 24 internal joins.
+
+### Redistributing poles on dense trims
+
+Against `668394c2`, the directional refit kept all 67 earlier improvements
+and changed two more rear trims (faces 60 and 86, 1,057 triangles).
+On the reopened STEP, curvature variation energy fell 0.15% and 8.55%
+respectively at grid 427. Peak curvature rate fell 2.87% and 4.41%.
+Both measures also fell on grids 216 and 285. Across the two trims the
+area-weighted RMS of the reflected phase Hessian at triangle centres
+fell 4.37% over 180 strip angles. Most of the gain came from face 86.
+The direction term on face 60 rose 0.04%.
+
+Centre RMS on those trims fell from 0.3543 to 0.3535 mm and the
+triangle bound from 1.9561 to 1.9251 mm. Two more centres exceeded
+0.5 mm, with a maximum local error increase of 0.0101 mm across all
+centres. All 163 open faces kept their individual A+ grades on the
+same cuts. No joins were tested. Fairing the 163 fixed cuts took
+35.69 vs 46.76 CPU seconds. Timing the 72 dense cuts separately gave
+0.01 vs 2.71 seconds. Both comparisons use medians of three alternating
+warm pairs on one logical CPU of a shared machine.
 
 ## Porsche panel comparison
 
