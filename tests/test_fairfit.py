@@ -3906,6 +3906,41 @@ def test_stripe_field_matches_separate_lights():
             np.testing.assert_array_equal(group.residual(t, frame), expected)
 
 
+def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Unequal mixed derivatives exercise both spacing and direction.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:4j]
+    z = np.random.default_rng(637).normal(size=x.shape)
+    s = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 3)
+    field = stripefield.Field(angles=[35., 125., 35.], view=[-1., 2., 3.])
+    with np.errstate(all="ignore"):
+        with patch.object(stripefield, "_residual_kernel", return_value=None) as kernel:
+            expected = field.metrics(s, n=9, boundary=True)
+            assert kernel.call_count == 2
+        with patch.object(field, "_per_light", wraps=field._per_light) as fallback:
+            assert field.metrics(s, n=9, boundary=True) == expected
+            if stripefield._residual_kernel() is not None:
+                fallback.assert_not_called()
+
+    # A single light should not trigger compilation.
+    with patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
+        single = stripefield.Field(angles=[35.], view=[-1., 2., 3.])
+        assert single.metrics(s, n=9, boundary=True) == expected[:1]
+
+    # Only the second light is singular along the first line of centres.
+    # After replay, tied peaks must still map to the first valid site.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    s = surfacing.Surface(np.stack((x, y, .75*x + (x == 1.)), axis=2), 2, 2)
+    field = stripefield.Field(angles=[31., 0., 90., 31.])
+    with np.errstate(under="raise"), patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
+        expected = field.metrics(s, n=4, boundary=True)
+    assert field.metrics(s, n=4, boundary=True) == expected
+    assert expected[1]["fieldPeakUV"] == [.375, .125]
+    assert expected[1]["boundarySamples"] == 18 and expected[1]["boundaryPeakUV"] == [0., 0.]
+
+
 def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     from unittest.mock import patch
     from loadpath import stripefield as h, surfacing as S
@@ -5350,6 +5385,7 @@ if __name__ == "__main__":
               test_energy_points_cover_the_surface_but_a_crease_takes_a_band_of_it,
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
+              test_stripe_metrics_match_numpy_for_oblique_and_masked_lights,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,

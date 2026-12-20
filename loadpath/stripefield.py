@@ -9,6 +9,8 @@ zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
 a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
+Compared compiled peak locations and area statistics with NumPy on
+these scans and on rational spline patches.
 """
 from functools import lru_cache
 
@@ -112,9 +114,14 @@ def _phase(view, across, terms=None):
     return np.stack(g).T, np.stack(h).T, m[:, None]
 
 
+def _direction2(p, q, xx, xy, yy):
+    """Squared projection of the Hessian columns perpendicular to the phase gradient."""
+    return (q*xx - p*xy)**2 + (q*xy - p*yy)**2
+
+
 @lru_cache(maxsize=1)
 def _residual_kernel():
-    """Fuse the real graph residual without materialising phase derivatives."""
+    """Fuse real phase derivatives, either for inspection or for a weighted fit."""
     try:
         from numba import config, njit
         from numba.extending import register_jitable
@@ -122,7 +129,7 @@ def _residual_kernel():
         return None
     if config.DISABLE_JIT:
         return None
-    for fn in (_shape_square, _projection, _sym, _view_terms, _phase_components):
+    for fn in (_shape_square, _projection, _sym, _view_terms, _phase_components, _direction2):
         register_jitable(fn)
 
     @njit(cache=True)
@@ -131,9 +138,24 @@ def _residual_kernel():
             square = _shape_square(b[i])
             view = _projection(t[i], b[i], square, eye[0][i], eye[1][i], eye[2][i])
             across = _projection(t[i], b[i], square, strip[0][i], strip[1][i], strip[2][i])
-            _, h, _ = _phase_components(view, across, _view_terms(view))
-            for j in range(3):
-                out[i, j] = h[j]*weights[j]
+            g, h, m = _phase_components(view, across, _view_terms(view))
+            if weights is None:
+                # Masked lights need their own area and index maps. Leave
+                # them and exceptional arithmetic to the NumPy path.
+                if not (m > np.finfo(np.float64).eps and np.isfinite(m)):
+                    return False
+                mm = m*m
+                xx, xy, yy = h[0]/mm, h[1]/mm, h[2]/mm
+                out[i, 0] = xx*xx + 2*(xy*xy) + yy*yy
+                k = np.sqrt(g[0]*g[0] + g[1]*g[1])
+                if not np.isfinite(k):
+                    return False
+                p, q = (g[0]/k, g[1]/k) if k > 0 else g
+                out[i, 1] = _direction2(p, q, xx, xy, yy)
+            else:
+                for j in range(3):
+                    out[i, j] = h[j]*weights[j]
+        return True
 
     return evaluate
 
@@ -185,20 +207,30 @@ class Field:
         scale = np.sqrt(self.strength / (2 * len(self.across)))
         return np.array([scale, np.sqrt(2)*scale, scale])
 
-    def _packed_residual(self, t, frame, weights):
-        """Use the real graph layout only, with checked dimensions before JIT indexing."""
+    def _packed_kernel(self, t, frame, weights=None):
+        """Check layout and dimensions before JIT indexing, including mutable light arrays."""
         n, e, f, b = frame
         if not all(type(a) is np.ndarray and a.dtype == np.float64 and a.flags.aligned
-                   for a in (t, b, n, e, f, self.view, self.across, weights)):
+                   for a in (t, b, n, e, f, self.view, self.across)):
             return None
-        if not (t.flags.f_contiguous and b.flags.f_contiguous
-                and t.shape[1:] == (4,) and b.shape == n.shape == e.shape == f.shape == (len(t), 3)
-                and self.view.shape == weights.shape == (3,) and self.across.shape[1:] == (3,)):
+        if not (t.shape[1:] == (4,) and b.shape == n.shape == e.shape == f.shape == (len(t), 3)
+                and self.view.shape == (3,) and self.across.shape[1:] == (3,)):
+            return None
+        # Tensor samples are contiguous by site, graph residuals by component.
+        if weights is None:
+            if not (t.flags.c_contiguous and b.flags.c_contiguous):
+                return None
+        elif not (type(weights) is np.ndarray and weights.dtype == np.float64 and weights.flags.aligned
+                  and weights.shape == (3,) and t.flags.f_contiguous and b.flags.f_contiguous):
             return None
         errors = np.geterr()
         if errors["under"] != "ignore" or not set(errors.values()) <= {"ignore", "warn"}:
             return None
-        evaluate = _residual_kernel()
+        return _residual_kernel()
+
+    def _packed_residual(self, t, frame, weights):
+        n, e, f, b = frame
+        evaluate = self._packed_kernel(t, frame, weights)
         if evaluate is None:
             return None
         # Retain NumPy's dot-product order. Batching rays together
@@ -258,11 +290,42 @@ class Field:
             rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
             rows *= weights[:, None, None]
 
+    def _inspect(self, t, frame, *, area=None, centres=None, uv=None):
+        def numpy_rows():
+            if uv is not None:
+                return self._per_light(t, frame, lambda g, h, m: _boundary_peak(uv, h, m))
+            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres))
+
+        if (type(self) is not Field or len(self.across) == 1 or len(t) < 2
+                or (area is not None and not np.isfinite(area).all())):
+            return numpy_rows()
+        evaluate = self._packed_kernel(t, frame)
+        if evaluate is None:
+            return numpy_rows()
+        # Keep the same dot products and NumPy reductions as _per_light.
+        # Only the two squared norms need storage, reused for every light.
+        n, e, f, b = frame
+        eye = n @ self.view, e @ self.view, f @ self.view
+        values = np.empty((len(t), 2), order="F")
+        rows = []
+        for axis in self.across:
+            strip = n @ axis, e @ axis, f @ axis
+            if not evaluate(t, b, eye, strip, None, values) or not np.isfinite(values).all():
+                return numpy_rows()
+            total, direction = values.T
+            if uv is not None:
+                rows.append(_rim_summary(uv, total))
+            else:
+                rows.append(_summary(area, total, direction, centres))
+        return rows
+
     def metrics(self, surface, n=65, *, boundary=False):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
         only its own singular phase directions from its area averages.
+        Multi-light sweeps can use Numba. Single lights stay on NumPy
+        to avoid compilation for one-off checks.
 
         With boundary=True, also locate fieldPeak at fieldPeakUV and
         report boundaryPeak and boundaryPeakUV separately. Check both
@@ -291,7 +354,7 @@ class Field:
                                  for a, b in fairfit._DERIVS], 1)
         t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True)
         centres = u if boundary else None
-        rows = self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres))
+        rows = self._inspect(t, frame, area=area, centres=centres)
         if boundary:
             for row, peak in zip(rows, self._boundary(jets, u)):
                 row.update(peak)
@@ -313,7 +376,7 @@ class Field:
         if not regular.all():
             d, uv = d[regular], uv[regular]
         t, _, frame = fairfit._Exact.tensor(d, frame=True)
-        return self._per_light(t, frame, lambda g, h, m: _boundary_peak(uv, h, m))
+        return self._inspect(t, frame, uv=uv)
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False):
@@ -341,6 +404,10 @@ def _boundary_peak(uv, h, m):
     if not ok.all():
         uv, h, m = uv[ok], h[ok], m[ok]
     _, total = _hessian_and_norm2(h, m)
+    return _rim_summary(uv, total)
+
+
+def _rim_summary(uv, total):
     i = total.argmax()
     return dict(boundaryPeak=float(np.sqrt(total[i])), boundaryPeakUV=uv[i].tolist(), boundarySamples=len(uv))
 
@@ -358,9 +425,12 @@ def _metrics(area, g, h, m, centres=None):
     h, total = _hessian_and_norm2(h, m)
     k = np.linalg.norm(g, axis=1)
     p, q = (g / np.where(k > 0, k, 1.)[:, None]).T
-    # Parallel and orthogonal projections of the two columns of H.
     # At a stationary point no direction exists, assign all to spacing.
-    direction = (q*h[:, 0]-p*h[:, 1])**2 + (q*h[:, 1]-p*h[:, 2])**2
+    direction = _direction2(p, q, *h.T)
+    return _summary(area, total, direction, centres, excluded, ok)
+
+
+def _summary(area, total, direction, centres, excluded=0., ok=None):
     def rms(sq):
         return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area)))
     row = dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
@@ -368,7 +438,7 @@ def _metrics(area, g, h, m, centres=None):
                excludedArea=excluded)
     if centres is not None:
         i = total.argmax()
-        if not ok.all():
+        if ok is not None and not ok.all():
             i = np.flatnonzero(ok)[i]
         a, b = divmod(i, len(centres))
         row["fieldPeakUV"] = [float(centres[a]), float(centres[b])]
