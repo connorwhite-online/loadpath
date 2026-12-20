@@ -866,6 +866,30 @@ def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
             _zebra_arcs(broken, True, best, upper, 1+1e-6)
 
 
+def test_zebra_split_guards_the_underflow_range():
+    from loadpath import highlightfit as hf
+
+    # Zero itself is safe. The smallest potentially rounded product
+    # can also come from a normal input just below the cutoff.
+    cutoff = np.finfo(float).tiny * 2**12
+    net = np.zeros((2, 13, 3))
+    net[0, 1] = [cutoff, -cutoff, -0.]
+    net[1, 1] = [0., 0., -np.nextafter(cutoff, 0.)]
+    halves = hf._STRIPE_HALVES
+    for rows in (np.array([0, 2]), np.array([1, 3])):
+        children = hf._split_controls(net, rows, halves, True)
+        if rows[0] == 0:
+            assert children is not None
+        else:
+            assert children is None
+        parents = net[rows % len(net)]
+        parents[1, 1::2] *= -1.
+        with np.errstate(under="ignore"):
+            expected = (halves @ parents).reshape(-1, 13, 3)
+            actual = hf._zebra_children(net, rows, halves, True)
+        np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+
+
 def test_zebra_children_match_dense_halves_at_cancelling_weights():
     from unittest.mock import patch
     from loadpath import highlightfit as hf
@@ -5847,6 +5871,7 @@ if __name__ == "__main__":
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_peaks_keep_the_winning_probe_and_dyadic_light,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
+              test_zebra_split_guards_the_underflow_range,
               test_zebra_children_match_dense_halves_at_cancelling_weights,
               test_zebra_peak_report_locates_the_step_probe,
               test_zebra_change_finds_switches_missed_by_540_lights,

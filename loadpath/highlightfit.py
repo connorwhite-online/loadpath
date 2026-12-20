@@ -48,9 +48,10 @@ synthetic graphs and both sets of reopened Carrera grids.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
 Subdivision with implicit reflection is checked against dense de Casteljau
-products on cancelling weights, tied dyadic lights and every peak search
-of six Carrera grids. The compiled path assumes the same contraction
-order as the local matrix multiply, probed once before use.
+products on cancelling weights, signed underflow, tied dyadic lights and
+every peak search of six Carrera grids. The compiled path assumes the
+same contraction order as the local matrix multiply, probed once before
+use. Products that could round to signed zero use the matrix path.
 Reusing peak locations after knot insertion is checked on a quintic
 crown and the six reopened Carrera panels with both distance losses.
 The optional one-degree trim sweep is checked against peaks moving
@@ -578,6 +579,11 @@ def _zebra_arcs(net, both, best, upper, factor):
 @njit(cache=True, fastmath={"contract"})
 def _split_controls(net, rows, halves, both):
     """Gather, reflect and subdivide each arc directly into the child net."""
+    # Every degree-12 midpoint weight is an integer multiple of 2**-12.
+    # Above this cutoff even the low bit of each input times 2**-12
+    # is representable. Below it a negative product can round to -0,
+    # whose sign depends on how BLAS adds the omitted zero products.
+    cutoff = np.finfo(np.float64).tiny * 2**12
     children = np.empty((len(rows), 26, 3))
     for i, row in enumerate(rows):
         reflected = both and row >= len(net)
@@ -588,6 +594,8 @@ def _split_controls(net, rows, halves, both):
             x = sign * net[source, j, 0]
             y = sign * net[source, j, 1]
             w = sign * net[source, j, 2]
+            if 0. < abs(x) < cutoff or 0. < abs(y) < cutoff or 0. < abs(w) < cutoff:
+                return None
             # Column j contributes to left rows j..12 and right rows
             # 0..j. Keep the inner-product order and allow FMA as in @.
             for k in range(j, j+14):
@@ -595,14 +603,6 @@ def _split_controls(net, rows, halves, both):
                 children[i, k, 0] += x*t
                 children[i, k, 1] += y*t
                 children[i, k, 2] += w*t
-        # A left row can underflow to -0. Match the signs of the omitted
-        # zero products by summing each suffix once, from right to left.
-        for c in range(3):
-            tail = -0.
-            for k in range(12, 0, -1):
-                zero = -0. if reflected and k % 2 else 0.
-                tail += zero * net[source, k, c]
-                children[i, k-1, c] += tail
     return children.reshape(-1, 13, 3)
 
 
@@ -618,13 +618,15 @@ def _split_matches_matmul():
     parents[1, 1::2] *= -1.
     expected = (_STRIPE_HALVES @ parents).reshape(-1, 13, 3)
     actual = _split_controls(net, np.arange(2), _STRIPE_HALVES, True)
-    return np.array_equal(actual, expected)
+    return np.array_equal(actual.view(np.uint64), expected.view(np.uint64))
 
 
 def _zebra_children(net, rows, halves, both):
     """Bound the parent copies while preserving the complete child order."""
     if not config.DISABLE_JIT and halves is _STRIPE_HALVES and _split_matches_matmul():
-        return _split_controls(net, rows, halves, both)
+        children = _split_controls(net, rows, halves, both)
+        if children is not None:
+            return children
     # The last few splits usually have only one or two surviving arcs.
     if not both and len(rows) * net[0].nbytes <= S._BASIS_CACHE_MAX_ENTRY:
         return (halves @ net[rows]).reshape(-1, 13, 3)
