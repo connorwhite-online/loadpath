@@ -3868,6 +3868,46 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_keep_a_distant_parabola_and_its_singular_column():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Translating (u, v, u²) leaves all pole differences exactly representable.
+    # At 0° the phase is constant on each side of the singular column.
+    # At 90° differentiate 2 atan(2u) twice with respect to arc length.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    poles = np.stack((x, y, x == 1.), axis=2) + [2.**34, -2.**33, 2.**32]
+    s = surfacing.Surface(poles.copy(), 2, 2)
+    with patch.object(s, "_partials", wraps=s._partials) as sample:
+        along, across = stripefield.Field(angles=[0., 90.]).metrics(s, n=5)
+    u = (np.arange(5) + .5)/5
+    length = np.sqrt(1 + 4*u*u)
+    np.testing.assert_allclose(along["excludedArea"], length[2]/length.sum())
+    assert along["fieldPeak"] < 1.e-12
+    curvature = 48*u/length**6
+    np.testing.assert_allclose(across["fieldPeak"], curvature.max())
+    np.testing.assert_allclose(across["fieldRms"], np.sqrt(np.average(curvature**2, weights=length)))
+    assert sample.call_count == 1
+    np.testing.assert_array_equal(s.poles, poles)
+
+
+def test_stripe_metrics_translate_before_weighting_a_periodic_spline():
+    from types import SimpleNamespace
+    from loadpath import stripefield, surfacing
+
+    xy = [(0, 0), (2, -1), (4, 0), (5, 2), (4, 4), (2, 5), (0, 4), (-1, 2)]
+    poles = np.array([[[x, y, z] for z in (0., 1.)] for x, y in xy])
+    weights = np.tile([[1., 1.], [1.5, 1.5]], (4, 1))
+    s = surfacing.Surface(poles, 3, 1, uperiodic=True, weights=weights)
+    far = s.with_poles(poles + [2.**34, -2.**33, 2.**32])
+    light = stripefield.Field(angles=[25., 57.], view=[1., 0., 2.])
+    # Independent derivative calls on a local copy also exercise adapters
+    # that supply only the derivative interface.
+    expected = light.metrics(SimpleNamespace(derivative=s.derivative), n=13)
+    for row, ref in zip(light.metrics(far, n=13), expected):
+        np.testing.assert_allclose(list(row.values()), list(ref.values()), rtol=1.e-11, atol=1.e-12)
+
+
 def test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows():
     from loadpath import stripefield, surfacing
 

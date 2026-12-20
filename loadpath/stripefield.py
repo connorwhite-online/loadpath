@@ -7,7 +7,8 @@ norm splits into |grad k|^2 and k^2 times the squared rate of turn of
 the stripe direction. This stays meaningful as the frequency goes to
 zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
-partly singular light directions and six reopened Carrera scans.
+a translated parabola with a singular light direction, a rational
+periodic spline and six reopened Carrera scans.
 """
 from functools import lru_cache
 
@@ -263,10 +264,20 @@ class Field:
         Sample the surface once at n × n cell centres. Each light excludes
         only its own singular phase directions from its area averages.
         """
+        from .surfacing import Surface
+
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
         u = (np.arange(n) + .5) / n
-        d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in fairfit._DERIVS], 1)
+        if isinstance(surface, Surface) and getattr(surface.derivative, "__func__", None) is Surface.derivative:
+            # Translate before weighting. Cancellation of the world origin
+            # can otherwise turn a singular reflection into a false peak.
+            poles = surface.poles - surface.poles[0, 0]
+            U, V = [{k: surface._basis(axis, u, k) for k in range(4)} for axis in ("u", "v")]
+            d = fairfit._grid_jets(surface, U, V, poles)
+        else:
+            # Respect custom derivative implementations and surface adapters.
+            d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in fairfit._DERIVS], 1)
         t, area, frame = fairfit._Exact.tensor(d, frame=True)
         del d  # Release the sampled jets before evaluating the lights.
         return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m))

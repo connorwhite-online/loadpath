@@ -322,6 +322,20 @@ ORDER = 1      # midpoint of each fine span (sixteen a cage face at level 2); tw
 _DERIVS = ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3))
 
 
+def _grid_jets(surface, U, V, poles):
+    """Pack first through third surface derivatives in the layout used by _Exact.tensor."""
+    # Write the nine derivatives directly in tensor() order. Each
+    # coordinate stays contiguous across the grid. The quotient rule
+    # needs a weight plane per derivative until the last subtraction.
+    channels = poles.shape[-1]
+    count = channels + int(surface.weights is not None)
+    planes = np.empty((len(_DERIVS), count, len(U[0]), len(V[0])),
+                      dtype=np.result_type(poles, float))
+    surface._partials(U, V, values=poles, order=3, include_lower=True,
+                      planes_out=dict(zip(_DERIVS, planes)))
+    return planes[:, :channels].reshape(len(_DERIVS), channels, -1).transpose(2, 0, 1)
+
+
 def _cubic(t, d):
     """The four uniform cubic B-spline basis functions on one span, d-th derivative at t in [0, 1]."""
     t = np.asarray(t, float)
