@@ -1479,6 +1479,42 @@ def test_grid_loss_freezes_light_weights_and_matches_complex_steps():
     assert [len(call.args[0]) for call in jac.call_args_list] == [3]*9 + [2]
 
 
+def test_grid_loss_trials_match_full_rates_and_check_every_phase():
+    from unittest.mock import patch
+    from loadpath import highlight as h, highlightfit as hf
+
+    rng = np.random.default_rng(42)
+    jets = rng.normal(size=(47, 9))*.2
+    weights = rng.random((len(jets), 1))
+    loss = h._GridLoss(weights, 340., hf._REFINED_ANGLES)
+    loss(jets)
+    jets[0, :2] = [-12., 8.]
+    jets[-1, :2] = [0., 1. - 1e-12]
+    flat = jets.copy()
+    flat[:, :2] = 0.
+    for rows in (jets[::-1], np.asfortranarray(jets), flat):
+        rates = hf.zebra_field(rows, loss.size, loss.angles) * weights[:, :, None, None]
+        rates *= loss.factor[:, None]
+        curvature = ff.graph_variation(rows) * weights
+        expected = np.column_stack((curvature, rates.reshape(len(rows), -1)))
+        actual = loss(rows)
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(loss.energies(actual)[1:], np.sum(rates**2, axis=(0, 1, 3)))
+        with patch.object(hf.config, "DISABLE_JIT", True):
+            np.testing.assert_array_equal(loss(rows), expected)
+
+    # One quadrature weight for the whole scan must still broadcast.
+    uniform = h._GridLoss(weights[:1], 340., list(loss.angles))
+    first = uniform(jets)
+    np.testing.assert_array_equal(uniform(jets), first)
+
+    # The first evaluation had valid phases. A later trial can still
+    # line up with a strip at just one site.
+    jets[-1, 1] = 1.
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        loss(jets)
+
+
 def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
     from loadpath import highlightfit
 
@@ -4746,6 +4782,7 @@ if __name__ == "__main__":
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_grid_loss_freezes_light_weights_and_matches_complex_steps,
+              test_grid_loss_trials_match_full_rates_and_check_every_phase,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_guarded_light_blocks_match_one_pass,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,

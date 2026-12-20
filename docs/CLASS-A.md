@@ -731,6 +731,18 @@ Across 442,368 independent rays the largest corresponding error was
 65, 72, 129 and 257 stations. Zebra pixels matched at 35°, 80° and
 125° using 90 stripes and 1,212 pixels along each window's longer side.
 
+After normalization, real double-precision line searches now write the
+four weighted rates per light directly into the residual. Direction and
+spacing still have separate energies. Against `f7c53d73` with
+`refine_stripes=True`, median CPU time over 20 alternating warm pairs
+fell from 1,185 to 1,008 ms for 45,735 probes and from 1,831 to 1,678 ms
+for 438,951 probes. Savings concentrated on the hood, roof and rear
+glass. With Numba initialized, the first 36 × 36 trial alone took
+4.42 s to compile and run with an empty cache, or 13.3 ms when loading
+the disk cache in a fresh process. Both probe sets kept all 74 trial
+decisions, identical STEP geometry, the 0.480000 mm bound and all 24
+A+ joins at the six densities above. All 14,747,616 zebra pixels matched.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

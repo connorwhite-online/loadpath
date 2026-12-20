@@ -5,6 +5,8 @@ strip lights run in four directions. The image derivatives below are checked
 against finite differences of the mirror law and an analytic parabolic
 cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
+The weighted trial rows for C3 grids were checked against full fields on
+flat, steep and nearly singular scans and the six reopened Carrera networks.
 Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
 is checked on a nonuniform triangulation with a hole, the trim
@@ -161,6 +163,20 @@ def _stripe_rates(pitch2, gx, gy, hxx, hxy, hyy):
     # det(g, dg)/|g|² and its spacing is pitch/|g|.
     d = gx*gx + gy*gy + pitch2
     return gx*hxy - gy*hxx, gx*hyy - gy*hxy, -gx*hxx - gy*hxy, -gx*hxy - gy*hyy, d
+
+
+@njit(cache=True, error_model="numpy")
+def _trial_stripes(jets, c, s, pitch2, normal, weights, factor, out):
+    """Write real stripe residuals directly into the trial's light columns."""
+    for i in range(len(jets)):
+        for j in range(len(c)):
+            x, y, u, v, d = _stripe_terms(jets[i], c[j], s[j], pitch2, normal)
+            # Keep zebra_field's normalization before quadrature and the
+            # frozen balance factors. Combining divisors can change a tie.
+            out[i, 4*j] = x/d * weights[i] * factor[0]
+            out[i, 4*j+1] = y/d * weights[i] * factor[0]
+            out[i, 4*j+2] = u/d * weights[i] * factor[1]
+            out[i, 4*j+3] = v/d * weights[i] * factor[1]
 
 
 def _zebra_blocks(net, count):

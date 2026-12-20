@@ -9,6 +9,8 @@ Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
 Jacobian was checked against complex steps with frozen light weights.
+Packing real line-search trials and summing the two stripe energies
+were checked against separate array operations on the same grids.
 The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Splitting each local Gram matrix by derivative order was checked against
@@ -1184,13 +1186,26 @@ class _GridLoss:
 
     def __init__(self, weight, size, angles):
         self.curvature = _GraphLoss(None, weight)
-        self.size, self.angles = size, angles
+        self.size, self.angles = size, np.atleast_1d(angles)
         self.factor = None
 
     def __call__(self, jet):
-        from . import highlightfit
+        from . import classa, highlightfit
 
         curvature = self.curvature(jet)
+        # The first evaluation needs both unscaled fields. Subsequent
+        # real trials with one weight per site can write directly into
+        # the packed residual. Leave broadcasting to NumPy.
+        if (self.factor is not None and not highlightfit.config.DISABLE_JIT
+                and self.curvature.weights.shape == (len(jet), 1)
+                and jet.dtype == self.angles.dtype == self.curvature.weights.dtype == np.float64):
+            highlightfit._check_field(jet, self.size, self.angles)
+            values = np.empty((len(jet), 4 + 4*len(self.angles)))
+            values[:, :4] = curvature
+            highlightfit._trial_stripes(np.ascontiguousarray(jet), np.cos(self.angles), np.sin(self.angles),
+                                        (classa.STRIPE_PITCH/self.size)**2, not jet[:, :2].any(),
+                                        self.curvature.weights[:, 0], self.factor, values[:, 4:])
+            return values
         rates = highlightfit.zebra_field(jet, self.size, self.angles)
         rates *= self.curvature.weights[:, :, None, None]
         initial = self.factor is None
@@ -1213,7 +1228,7 @@ class _GridLoss:
     @staticmethod
     def energies(values):
         stripes = values[:, 4:].reshape(len(values), -1, 2, 2)
-        return np.r_[np.sum(values[:, :4]**2), np.sum(stripes**2, axis=(0, 1, 3))]
+        return np.r_[np.sum(values[:, :4]**2), np.einsum('ijkl,ijkl->k', stripes, stripes)]
 
     def partials(self, jet):
         from . import highlightfit
