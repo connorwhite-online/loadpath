@@ -14,7 +14,9 @@ these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
 Compared both with dense scans on reopened Carrera panels. Checked
 shared refinement grids against separate evaluations on these panels,
-rational splines, periodic seams and collapsed edges.
+rational splines, periodic seams and collapsed edges. Checked batched
+curvature frames against separate lights on a folded chart and against
+unbatched sweeps on the reopened panels.
 Checked singular boundary filtering on triangular polynomial and rational
 patches, periodic seams and triangular regions of the reopened panels.
 """
@@ -381,6 +383,7 @@ class Field:
         t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True, packed_frame=len(self.across) > 1)
         centres = u if boundary or peak_factor > 1 else None
         rows = self._inspect(t, frame, area=area, centres=centres)
+        del t, area, frame
         shared = peak_factor == boundary_factor > 1
         if boundary:
             grid = np.r_[0., u, 1.]
@@ -404,7 +407,7 @@ class Field:
 
         if peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
-                               grid if shared else None)
+                               grid if shared else None, native)
         if boundary:
             sides = corners = ()
             if native:
@@ -417,7 +420,7 @@ class Field:
                 row.update(boundaryPeak=peak, boundaryPeakUV=uv, boundarySamples=count)
         return rows
 
-    def _refine_peaks(self, jets, u, rows, factor, grid):
+    def _refine_peaks(self, jets, u, rows, factor, grid, native):
         from .surfaceedit import _span_grid
 
         # Share the grid only among lights with the same winning centre.
@@ -447,15 +450,36 @@ class Field:
                 axes[t] = values, original[start:stop], arg
             return axes[t]
 
-        for (a, b), lights in groups.items():
+        def probes(a, b):
             (x, old_x, ix), (y, old_y, iy) = refine(a), refine(b)
             uv = _grid_uv(x, y)
             # Skip sites already inspected, including the original winner.
             fresh = ~np.outer(old_x, old_y).ravel()
-            peaks = self._probe_peaks(jets(ix, iy)[fresh], uv[fresh], lights)
-            for i, (peak, point, _) in zip(lights, peaks):
-                if peak is not None and peak > rows[i]["fieldPeak"]:
-                    rows[i].update(fieldPeak=peak, fieldPeakUV=point)
+            return jets(ix, iy)[fresh], uv[fresh]
+
+        # Stack at most one centre grid's worth of rows, or one window
+        # if taller. Adapters can change dtype between calls. Keep those
+        # grids separate so concatenation cannot promote their derivatives.
+        batch = max(1, len(u) // (2*factor + 1)) if native else 1
+        items = list(groups.items())
+        for start in range(0, len(items), batch):
+            block = items[start:start+batch]
+            ds, sites = zip(*(probes(*point) for point, _ in block))
+            d = ds[0] if len(ds) == 1 else np.concatenate(ds)
+            uv = sites[0] if len(sites) == 1 else np.concatenate(sites)
+            t, frame, uv, valid = self._probe_frames(d, uv)
+            # Split after filtering. Keep each light's ray products and
+            # tie order even if another window lost a collapsed grid line.
+            offset = kept = 0
+            for (_, lights), window in zip(block, sites):
+                stop = offset + len(window)
+                count = np.count_nonzero(valid[offset:stop])
+                part = slice(kept, kept + count)
+                peaks = self._inspect(t[part], tuple(x[part] for x in frame), uv=uv[part], lights=lights)
+                for i, (peak, point, _) in zip(lights, peaks):
+                    if peak is not None and peak > rows[i]["fieldPeak"]:
+                        rows[i].update(fieldPeak=peak, fieldPeakUV=point)
+                offset, kept = stop, kept + count
 
     def _boundary(self, grid_jets, grid, sides, corners):
         # Two thin grids cover the perimeter once without changing the
@@ -464,22 +488,24 @@ class Field:
         grids = [(ends, slice(None)), (slice(1, -1), ends)]
         d = np.concatenate([grid_jets(x, y) for x, y in grids])
         uv = np.concatenate([_grid_uv(grid[x], grid[y]) for x, y in grids])
-        return self._probe_peaks(d, uv, sides=sides, corners=corners)
+        t, frame, uv, _ = self._probe_frames(d, uv, sides, corners)
+        return self._inspect(t, frame, uv=uv)
 
-    def _probe_peaks(self, d, uv, lights=None, *, sides=(), corners=()):
+    @staticmethod
+    def _probe_frames(d, uv, sides=None, corners=()):
         # A chart can collapse at a probe. No tangent frame exists there.
         area = np.linalg.norm(fairfit._Exact._cross(d[:, 0], d[:, 1]), axis=1)
         if not np.isfinite(area).all():
-            raise ValueError("nonfinite boundary area" if lights is None else "nonfinite probe area")
+            raise ValueError("nonfinite boundary area" if sides is not None else "nonfinite probe area")
         regular = area > 0
-        for axis, end in sides:
+        for axis, end in sides or ():
             regular[uv[:, axis] == end] = False
         for u0, v0 in corners:
             regular[(uv[:, 0] == u0) & (uv[:, 1] == v0)] = False
         if not regular.all():
             d, uv = d[regular], uv[regular]
         t, _, frame = fairfit._Exact.tensor(d, frame=True)
-        return self._inspect(t, frame, uv=uv, lights=slice(None) if lights is None else lights)
+        return t, frame, uv, regular
 
 
 def _grid_uv(x, y):

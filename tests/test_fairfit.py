@@ -4163,6 +4163,29 @@ def test_stripe_metrics_share_refined_axes_without_changing_either_search():
             assert row == {**edge, **centre}
 
 
+def test_stripe_metrics_batch_local_frames_without_mixing_peaks():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfaceedit, surfacing
+
+    # On (x, v, xv) with x=(u-1/2)^2 only some windows cross the
+    # collapsed line u=1/2. Their filtered lengths differ within a batch.
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    x = (u == 1.) - u + .25
+    s = surfacing.Surface(np.stack((x, v, x*v), axis=2), 2, 2)
+    angles = [0., 35., 90., 125., 0., 149., 70., 20.]
+    field = stripefield.Field(angles=angles)
+    centres = {tuple(r["fieldPeakUV"]) for r in field.metrics(s, n=16, boundary=True)}
+    opts = dict(n=16, boundary=True, boundary_factor=2, peak_factor=2)
+    with np.errstate(divide="raise", invalid="raise"):
+        expected = [stripefield.metrics(s, angle=a, **opts) for a in angles]
+        with patch.object(ff._Exact, "tensor", wraps=ff._Exact.tensor) as frames, \
+                patch.object(surfaceedit, "_span_grid", wraps=surfaceedit._span_grid) as grid:
+            assert field.metrics(s, **opts) == expected
+    grid.assert_called_once()  # One set of stations for all windows and the rim.
+    assert 1 < frames.call_count - 2 < len(centres)  # Exclude the centre grid and rim.
+    assert expected[0]["fieldPeakUV"] == [.46875, .984375]
+
+
 def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     from loadpath import stripefield, surfacing
 
@@ -5677,6 +5700,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
+              test_stripe_metrics_batch_local_frames_without_mixing_peaks,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
