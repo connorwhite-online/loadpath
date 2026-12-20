@@ -32,6 +32,8 @@ Further corrections on that net treat each trim loop separately. Their
 peaks are checked on denser edge samples after reopening the STEP files.
 Matching each fitting light separately is checked against moving peaks
 and one-degree light sweeps on those same six faces.
+The ordered polynomial products and final angle reconstruction were
+checked against the original controls and winners of the Carrera scans.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
 Reusing peak locations after knot insertion is checked on a quintic
@@ -112,6 +114,11 @@ def zebra_field(jets, size, angles=_ANGLES):
     jets = np.asarray(jets)
     angles = np.atleast_1d(angles)
     _check_field(jets, size, angles)
+    return _field_values(jets, size, angles)
+
+
+def _field_values(jets, size, angles):
+    """Use a shared light vector or a column of one checked angle per site."""
     terms = _stripe_terms(jets.T[:, :, None], np.cos(angles), np.sin(angles),
                           (classa.STRIPE_PITCH/size)**2, not jets[:, :2].any())
     d = terms[-1]
@@ -228,6 +235,17 @@ def _zebra_controls(jets, size, *, common_frame=False):
     return net
 
 
+@njit(cache=True)
+def _stripe_product(a, b):
+    """Multiply homogeneous polynomials in order, vectorizing across probes."""
+    result = np.zeros((len(a)+len(b)-1, a.shape[1]))
+    for i in range(len(a)):
+        for j in range(len(b)):
+            for k in range(a.shape[1]):
+                result[i+j, k] += a[i, k] * b[j, k]
+    return result
+
+
 def _write_zebra_controls(jets, size, common_frame, net):
     """Write one block of homogeneous stripe controls in probe order."""
     from math import comb
@@ -235,6 +253,8 @@ def _write_zebra_controls(jets, size, common_frame, net):
     # Rows store coefficients in increasing powers of v, one column
     # per probe. Set u=1-t and v=t after multiplying the polynomials.
     def mul(a, b):
+        if not config.DISABLE_JIT and a.dtype == b.dtype == np.float64:
+            return _stripe_product(a, b)
         result = np.zeros((len(a)+len(b)-1, len(jets)))
         for i, row in enumerate(a):
             result[i:i+len(b)] += row*b
@@ -373,6 +393,9 @@ def _zebra_children(net, rows, halves, both):
     return children.reshape(-1, 13, 3)
 
 
+_STRIPE_HALVES = classa._halves(12)
+
+
 def zebra_peaks(jets, size, rtol):
     """Bound the maximum of each zebra_field rate over all light angles.
 
@@ -394,27 +417,25 @@ def zebra_peaks(jets, size, rtol):
         raise ValueError("expected 0 < rtol < 1")
     jets = jets.astype(float, copy=False)
     net = _zebra_controls(jets, size)
-    ids = np.tile(np.arange(len(jets)), 2)
-    sign = np.repeat([1, -1], len(jets))
+    # Retain the root arc number. Its quadrant and probe index are
+    # needed only for the two final witnesses, never during pruning.
+    ids = np.arange(2*len(jets))
     start = np.zeros(len(ids))
-    halves = classa._halves(12)
     # Applying rtol to the squares leaves room for the original-frame
     # check. Form the factor in the caller's precision, then pass it in
     # the same float64 format as the controls, including for float16.
     factor = float(1 + rtol)
     best, upper = np.full(2, -1.), np.zeros(2)
     witness = [None, None]
-    pending = [(net, ids, sign, start, 0)]
+    pending = [(net, ids, start, 0)]
     while pending:
-        net, ids, sign, start, depth = pending.pop()
+        net, ids, start, depth = pending.pop()
         ends, active = _zebra_arcs(net, depth == 0, best, upper, factor)
         for k, i in enumerate(ends):
             if i >= 0:
                 j, end = divmod(i, 2)
                 t = start[j] + end*2.**-depth
-                p, q = jets[ids[j], :2]
-                angle = (np.arctan2(q, p) + np.arctan2(sign[j]*t, 1-t)) % np.pi
-                witness[k] = int(ids[j]), float(angle) if angle < np.pi else 0.
+                witness[k] = int(ids[j]), t
         if not len(active):
             continue
         if depth >= np.finfo(float).nmant:
@@ -422,14 +443,18 @@ def zebra_peaks(jets, size, rtol):
         # Limit breadth for large sets of equally competitive probes.
         for i in range(0, len(active), len(jets)):
             rows = active[i:i+len(jets)]
-            children = _zebra_children(net, rows, halves, depth == 0)
-            offsets = np.repeat(start[rows], 2)
+            children = _zebra_children(net, rows, _STRIPE_HALVES, depth == 0)
+            offsets = start[rows].repeat(2)
             offsets[1::2] += 2.**(-depth-1)
-            pending.append((children, np.repeat(ids[rows], 2), np.repeat(sign[rows], 2), offsets, depth+1))
+            pending.append((children, ids[rows].repeat(2), offsets, depth+1))
 
     result = {}
     for k, name in enumerate(("direction", "logSpacing")):
-        index, angle = witness[k]
+        arc, t = witness[k]
+        reflected, index = divmod(arc, len(jets))
+        p, q = jets[index, :2]
+        angle = (np.arctan2(q, p) + np.arctan2(-t if reflected else t, 1-t)) % np.pi
+        angle = float(angle) if angle < np.pi else 0.
         value = zebra_field(jets[index:index+1], size, [angle])[0, 0, k]
         lower = float(np.hypot(*value))
         bound = float(np.sqrt(upper[k]))
@@ -447,6 +472,7 @@ def _zebra_jacobian(jets, size, angles=_ANGLES):
     three derivatives in the two slope variables follow from Zpp=Zqq=-2,
     Zpq=0. Reuse them for all nine columns of the chain rule. The caller
     has already checked for singular phases while computing the residual.
+    Pass a column of angles to pair one light with each site.
     """
     p, q, u, v, w, xxx, xxy, xyy, yyy = jets.T[:, :, None]
     c, s = np.cos(angles), np.sin(angles)

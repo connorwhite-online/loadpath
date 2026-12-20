@@ -941,6 +941,44 @@ excludes export and inspection. On 12 synthetic scans in opposite
 orientations, eight accepted the step and reduced all three independent
 RMS measures. Four retained the original fit.
 
+### Finding the same peak lights faster
+
+Multiply the homogeneous stripe polynomials across probes in coefficient
+order. Carry the original arc index through subdivision and reconstruct
+angles only at the two winning endpoints. Differentiate the winning
+site and light pairs together, keeping each two-component dot product
+in the original column layout. The six Carrera windows need six batches
+of peak derivatives instead of 48 single-site calls.
+
+With both stripe options enabled, compare against `8d03db1f` using 20
+alternating warm pairs on one logical CPU with one BLAS thread. The
+timings include patch extraction and exclude STEP export and inspection.
+The first column of times replays only the angle searches. The intervals
+resample adjacent pairs together.
+
+| Probes | Angle searches, ms (saved) | Six fits, ms | CPU saved | 95% interval for fits |
+|---|---:|---:|---:|---:|
+| 45,735 | 168.0 → 134.2 (20.1%) | 905.8 → 843.0 | 6.9% | 2.4–10.6% |
+| 438,951 | 193.3 → 146.2 (24.3%) | 1,734.4 → 1,649.6 | 4.9% | −0.6% to 9.9% |
+
+The dense fits used less CPU in 17 of 20 pairs. Their interval includes
+zero, so the size of the overall saving is uncertain.
+
+The 51 standard and 55 dense searches matched the original polynomial
+controls, peak bounds, winning sites and angles, including rejected
+trials. All 96 gradient rows matched. With Numba already initialized,
+the first polynomial product on 1,369 sites took 440 ms including
+compilation and 4.1 ms loading the cache in a fresh process. These
+are single measurements.
+
+The six reopened STEP networks matched in geometry and in all
+14,747,616 zebra pixels per set at 35°, 80° and 125°. An independent
+search starting at 33 × 33 sites and 180 lights per patch found the
+same peaks. Corresponding RMS over 442,368 independent rays stayed
+at 0.1475 mm. All 4,186 clipped triangles remained within 0.48 mm.
+All 24 internal joins retained A+ at six densities. The 48 exterior
+edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

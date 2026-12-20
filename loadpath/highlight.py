@@ -15,6 +15,8 @@ Balancing conflicting directional derivatives was checked on cubic height
 scans with moving contacts and the six reopened Carrera networks.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
+Paired peak derivatives were compared with one light at a time on
+mixed slopes and both probe densities of the same six networks.
 Knot-aligned combs on open height graphs were checked against individual
 sections on unequal spans and a density sweep across the windshield seams.
 Packing real line-search trials and summing the two stripe energies
@@ -1339,7 +1341,7 @@ def _patch_peaks(basis, c, axes, cuts, size):
     indices = np.arange(np.prod(basis.grid)).reshape(basis.grid)
     u, v = (np.searchsorted(t, breaks) for t, breaks in zip(axes, cuts))
     jets = basis @ c
-    reference, gradients = [], []
+    reference, winners, angles = [], [], []
     for a, b in zip(u, u[1:]):
         for s, t in zip(v, v[1:]):
             sites = indices[a:b+1, s:t+1].ravel()
@@ -1347,19 +1349,27 @@ def _patch_peaks(basis, c, axes, cuts, size):
             if not peaks:
                 raise ValueError("unresolved stripe peak")
             reference.append((sites, peaks))
-            # Differentiate the squared norm at the current maximizing
-            # site and angle. Recompute the envelope on every trial as
-            # the maximizer can move or be tied across several sites.
-            for k, key in enumerate(("direction", "logSpacing")):
+            for key in ("direction", "logSpacing"):
                 peak = peaks[key]
-                j = sites[peak["index"]]
-                angle = np.array([peak["angle"]])
-                field = highlightfit.zebra_field(jets[j:j+1], size, angle)[0, 0, k]
-                jac = highlightfit._zebra_jacobian(jets[j:j+1], size, angle).reshape(2, 2, 9)[k]
-                i, col = divmod(j, basis.grid[1])
-                row = sum(w * np.outer(basis.u[p][i], basis.v[q][col])
-                          for w, (p, q) in zip(field @ jac, fairfit._DERIVS))
-                gradients.append(row.ravel())
+                winners.append(sites[peak["index"]])
+                angles.append(peak["angle"])
+
+    # One light per winning site, in patch and rate order. The two
+    # maxima may coincide or move to new sites on the next trial.
+    points = jets[winners]
+    angles = np.asarray(angles)[:, None]
+    fields = highlightfit._field_values(points, size, angles)
+    jac = highlightfit._zebra_jacobian(points, size, angles).reshape(-1, 2, 2, 9)
+    gradients = []
+    for r, site in enumerate(winners):
+        k = r % 2
+        # Preserve the single-site column layout for this dot product.
+        # A strided pair can take a different summation path at a tie.
+        weights = fields[r, 0, k] @ np.asfortranarray(jac[r, k])
+        i, col = divmod(site, basis.grid[1])
+        row = sum(w * np.outer(basis.u[p][i], basis.v[q][col])
+                  for w, (p, q) in zip(weights, fairfit._DERIVS))
+        gradients.append(row.ravel())
     return reference, gradients
 
 

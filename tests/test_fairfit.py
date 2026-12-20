@@ -625,6 +625,50 @@ def test_zebra_peaks_in_tilted_frames():
             assert np.linalg.norm(sweep[:, :, k], axis=-1).max() <= r["upper"] <= r["lower"]*(1+1e-6)
 
 
+def test_zebra_products_and_paired_lights_match_individual_peaks():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    jets = np.random.default_rng(52).normal(0., .17, (34, 9))[::-2]
+    jets[0, :2] = 0.
+    jets[1, :2] = [.6, .7999]
+    jets[-1] = jets[2]  # One site can win under two different lights.
+    for common in (False, True):
+        with patch.object(hf.config, "DISABLE_JIT", True):
+            expected = hf._zebra_controls(jets, 350., common_frame=common)
+        np.testing.assert_array_equal(hf._zebra_controls(jets, 350., common_frame=common), expected)
+
+    angles = np.linspace(.03, 3., len(jets))[:, None]
+    fields = hf._field_values(jets, 350., angles)
+    jac = hf._zebra_jacobian(jets, 350., angles)
+    for i, angle in enumerate(angles):
+        point = jets[i:i+1]
+        np.testing.assert_allclose(fields[i:i+1], hf.zebra_field(point, 350., angle), rtol=1e-12)
+        np.testing.assert_allclose(jac[i:i+1], hf._zebra_jacobian(point, 350., angle), rtol=1e-12)
+
+
+def test_patch_peak_gradients_use_each_winning_site_and_light():
+    from loadpath import highlight as h, highlightfit as hf
+
+    axes = np.linspace(0., 1., 7), np.linspace(0., 1., 9)
+    cuts = axes[0][[0, 2, 6]], axes[1][[0, 5, 8]]
+    basis = h._TensorBasis((6, 7), (4., 3.), axes, None)
+    rng = np.random.default_rng(77)
+    c, change = rng.normal(0., .02, (2, 42))
+    reference, gradients = h._patch_peaks(basis, c, axes, cuts, 5.)
+    assert len(gradients) == 2*len(reference) == 8
+    # Differentiate half the squared rate at the fixed witness. A new
+    # search under perturbation could select a different tied maximum.
+    jets = basis @ c + 1e-30j * (basis @ change)
+    for r, (sites, peaks) in enumerate(reference):
+        for k, key in enumerate(("direction", "logSpacing")):
+            winner = peaks[key]
+            j = sites[winner["index"]]
+            field = hf.zebra_field(jets[j:j+1], 5., [winner["angle"]])[0, 0, k]
+            expected = (field @ field).imag * 5e29
+            np.testing.assert_allclose(gradients[2*r+k] @ change, expected, rtol=1e-10, atol=1e-12)
+
+
 def test_zebra_control_blocks_keep_ties_and_check_the_last_probe():
     from math import comb
     from unittest.mock import patch
@@ -4922,6 +4966,8 @@ if __name__ == "__main__":
               test_refined_lights_resolve_an_oblique_stripe_maximum,
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
+              test_zebra_products_and_paired_lights_match_individual_peaks,
+              test_patch_peak_gradients_use_each_winning_site_and_light,
               test_zebra_control_blocks_keep_ties_and_check_the_last_probe,
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
