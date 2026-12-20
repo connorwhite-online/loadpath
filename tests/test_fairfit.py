@@ -1294,9 +1294,68 @@ def test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors():
             np.testing.assert_allclose(other["fourLightMax"], r["fourLightMax"], rtol=1e-10)
 
 
+def test_split_trim_probes_replay_separate_vertex_and_midpoint_peaks():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import classa, surfacing as S
+    from loadpath.benchmarks.highlightfit import _measure
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.cos(x*.4)*np.cos(y*.6)
+    hole = np.unique(faces[[54, 55]])
+    panel = trimesh.Trimesh(points, np.delete(faces, [54, 55], axis=0), process=False)
+    base = S.fit_scattered_panel(points, .5, (7, 7))
+    fine = S.fit_scattered_panel(points, .5, (9, 9))
+    # A single interval per edge omits all midpoints. Two intervals
+    # include all of them but still obscure the outer loop's spacing rise.
+    cache = 17*len(ff._DERIVS)*points.itemsize
+    with TemporaryDirectory() as folder, patch.object(S, "_BASIS_CACHE_MAX_ENTRY", cache):
+        def measure(spacing, split):
+            return _measure(panel, fine, Path(folder)/"panel.step", zebra_rtol=1e-6, trim_spacing=spacing,
+                            reference=classa._face_eval(base.face()), change_atol=1e-5, split_trim_probes=split)
+
+        plain = measure(1.3, False)
+        result = measure(1.3, True)
+        coarse = measure(3., True)
+
+    assert "worstTrimPeakChange" not in plain
+    boundary = panel.edges_unique[np.bincount(panel.edges_unique_inverse) == 1]
+    q = fine.sample_uv
+    for i, loop in enumerate(result["trimLoops"]):
+        assert {k: v for k, v in loop.items() if k != "probeChanges"} == plain["trimLoops"][i]
+        edges = boundary[np.isin(boundary, hole).all(axis=1) == bool(i)]
+        for group, t, probes in (("vertices", 0., q[np.unique(edges)]), ("midpoints", .5, q[edges].mean(1))):
+            for k, units in enumerate(("directionRadPerM", "logSpacingPerM")):
+                peak = loop["probeChanges"][group][units]
+                assert 0 <= peak["upper"] - peak["lower"] <= 1e-5
+                other = coarse["trimLoops"][i]["probeChanges"][group][units]
+                assert abs(peak["lower"] - other["lower"]) <= 1e-5
+                angle = np.deg2rad(peak["angleDeg"])
+                for role, fit in (("reference", base), ("candidate", fine)):
+                    site = peak[role]
+                    assert site["loop"] == i and site["fraction"] == t
+                    a, b = site["edge"]
+                    np.testing.assert_allclose(site["uv"], (1-t)*q[a] + t*q[b])
+                    for sites in (probes, np.array([site["uv"]])):
+                        rates = _zebra_scores(points, panel.faces, fit, sites, by_light=True, lights=[angle])
+                        np.testing.assert_allclose(site["rate"], 1000*rates[0, k], rtol=1e-9)
+                np.testing.assert_allclose(peak["lower"], peak["candidate"]["rate"] - peak["reference"]["rate"])
+    for key, group in (("directionRadPerM", "vertices"), ("logSpacingPerM", "midpoints")):
+        outer = result["trimLoops"][0]
+        peak = outer["probeChanges"][group][key]
+        assert peak["lower"] > outer["peakChange"][key]["upper"]
+        assert result["worstTrimPeakChange"][key] == dict(peak, probeSet=group)
+
+
 def test_trim_zebra_spacing_requires_a_light_search_and_positive_distance():
     from loadpath.benchmarks.highlightfit import benchmark
 
+    for split, atol in ((True, None), (1, 1e-5)):
+        with np.testing.assert_raises_regex(ValueError, "split_trim_probes"):
+            benchmark(None, None, split_trim_probes=split, trim_change_atol=atol)
     for spacing, rtol in ((1., None), (0., 1e-6), (-1., 1e-6), (np.inf, 1e-6), (np.nan, 1e-6)):
         with np.testing.assert_raises_regex(ValueError, "trim spacing"):
             benchmark(None, None, zebra_rtol=rtol, trim_spacing=spacing)
@@ -4534,6 +4593,7 @@ if __name__ == "__main__":
               test_step_trim_error_bounds_are_independent_per_loop,
               test_step_trim_rejects_unrepresentable_world_space_witness,
               test_trim_zebra_peaks_cover_hole_corners_and_outer_edge_interiors,
+              test_split_trim_probes_replay_separate_vertex_and_midpoint_peaks,
               test_trim_zebra_spacing_requires_a_light_search_and_positive_distance,
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,

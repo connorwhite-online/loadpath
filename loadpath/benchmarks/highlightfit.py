@@ -74,6 +74,15 @@ the worst signed increase from the corresponding span fit at matching
 light angles, in rad/m and 1/m. Each loop's peakChange compares two
 maxima at the same angle, possibly on different edges. This optional
 search holds one loop's derivatives and angular controls in memory.
+With --split-trim-probes, also compare the original source vertices
+and the source edge midpoints as two separate sets on each loop.
+Each set has one site per edge regardless of --trim-spacing. A high
+vertex peak can mask a midpoint regression even if the regular grid
+includes that midpoint. trimLoops[].probeChanges keeps both searches
+separate from peakChange. worstTrimPeakChange covers all three sets
+and all loops, with probeSet naming the attained witness (standard,
+vertices or midpoints). Its upper bound may come from another set,
+loop or face. These checks do not change fitting or acceptance.
 Use --interior-change-atol to bound the largest signed increase in
 the interior peaks at matching light angles, in rad/m and 1/m. This
 works independently of the trim and absolute peak searches. At each
@@ -115,6 +124,8 @@ moving peaks across a cutout panel and against the mirror law at the
 winning lights on both losses of the six reopened Carrera faces.
 The degree-four checks replay a spacing increase on the front roof
 strip and preserve the separate door witnesses on the original sites.
+The split trim check exposes midpoint increases on the cubic combined
+door cutouts missed by both the regular grid and 540 uniform lights.
 """
 import argparse
 import json
@@ -164,6 +175,12 @@ def _combine_peaks(groups, faces=None):
         if faces is not None:
             result[units]["face"] = faces[i]
     return result
+
+
+def _worst_probe_change(standard, extra):
+    sets = dict(standard=standard, **extra)
+    return _combine_peaks([{key: dict(peak, probeSet=name) for key, peak in changes.items()}
+                           for name, changes in sets.items()])
 
 
 def _peak_change(pair, reference, evaluate, axes, span, atol, stations):
@@ -218,7 +235,7 @@ def _worst_trim(rows, method):
 
 
 def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, lights=None,
-                  reference=None, change_atol=None):
+                  reference=None, change_atol=None, split_trim_probes=False):
     """Sample straight UV trims by 3D source edge length, including corners."""
     # Bound each STEP derivative evaluation even for very fine spacing.
     block = max(1, S._BASIS_CACHE_MAX_ENTRY // (len(fairfit._DERIVS)*uv.itemsize))
@@ -240,11 +257,7 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
             # the largest blockwise difference would overstate the rise.
             pair = np.empty((2, total, len(fairfit._DERIVS)))
 
-        def stations(station):
-            # Each segment owns its first vertex. The following segment
-            # contributes its last, including the wrap back to vertex zero.
-            edge = np.searchsorted(offsets[1:], station, side="right")
-            t = (station - offsets[edge]) / counts[edge]
+        def sites(edge, t):
             i, j = a[edge], b[edge]
             q = uv[i] + t[:, None]*(uv[j] - uv[i])
 
@@ -252,6 +265,18 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
                 return dict(loop=number, edge=[int(i[k]), int(j[k])], fraction=float(t[k]))
 
             return q, locate
+
+        def stations(station):
+            # Each segment owns its first vertex. The following segment
+            # contributes its last, including the wrap back to vertex zero.
+            edge = np.searchsorted(offsets[1:], station, side="right")
+            return sites(edge, (station - offsets[edge]) / counts[edge])
+
+        def vertices(edge):
+            return sites(edge, np.zeros(len(edge)))
+
+        def midpoints(edge):
+            return sites(edge, np.full(len(edge), .5))
 
         for start in range(0, total, block):
             stop = min(start + block, total)
@@ -267,6 +292,20 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
         row = dict(edges=len(a), probes=total, zebraPeaks=_combine_peaks(peaks))
         if reference is not None:
             row["peakChange"] = _peak_change(pair, reference, evaluate, axes, span, change_atol, stations)
+            if split_trim_probes:
+                # Vertices are already present. Odd subdivision counts
+                # skip the midpoint, so sample it directly on every edge.
+                corners = _peak_change(pair[:, offsets[:-1]], reference, evaluate, axes, span,
+                                       change_atol, vertices)
+                normal = np.cross(*axes)
+                mid = np.empty((2, len(a), len(fairfit._DERIVS)))
+                for start in range(0, len(a), block):
+                    stop = min(start + block, len(a))
+                    q, _ = midpoints(np.arange(start, stop))
+                    for k, face in enumerate((reference, evaluate)):
+                        mid[k, start:stop] = _jets(face.derivs(q), normal, span)
+                centres = _peak_change(mid, reference, evaluate, axes, span, change_atol, midpoints)
+                row["probeChanges"] = dict(vertices=corners, midpoints=centres)
         if lights is not None:
             row["lightPeaks"] = {units: (1000*maxima[:, k]).tolist() for k, (_, units) in enumerate(_ZEBRA_RATES)}
         result.append(row)
@@ -275,7 +314,7 @@ def _trim_stripes(evaluate, loops, panel, uv, axes, span, spacing, rtol, *, ligh
 
 def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol=None, trim_spacing=None,
              *, match_lights=False, sweep_lights=False, reference=None, change_atol=None,
-             interior=None, method=None):
+             interior=None, method=None, split_trim_probes=False):
     face, loops = S._trim_panel_with_loops(surface, panel.faces)
     saved = step.write_step(face, str(path), pcurves=True, decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
@@ -324,9 +363,13 @@ def _measure(panel, surface, path, rim=None, triangle_precision=None, zebra_rtol
         if trim_spacing is not None:
             lights = highlightfit._trim_angles(sweep_lights)
             trims = _trim_stripes(evaluate, loops, panel, surface.sample_uv, axes, span, trim_spacing, zebra_rtol,
-                                  lights=lights if match_lights else None, reference=reference, change_atol=change_atol)
+                                  lights=lights if match_lights else None, reference=reference,
+                                  change_atol=change_atol, split_trim_probes=split_trim_probes)
             result["trimLoops"] = trims
             result["trimZebraPeaks"] = _combine_peaks([loop["zebraPeaks"] for loop in trims])
+            if split_trim_probes and reference is not None:
+                result["worstTrimPeakChange"] = _combine_peaks([
+                    _worst_probe_change(loop["peakChange"], loop["probeChanges"]) for loop in trims])
     return result
 
 
@@ -369,9 +412,7 @@ _INTERIOR_ORBITS = {"nearEdge": .445948490915965, "nearVertex": .091576213509771
 
 
 def _worst_interior_change(row):
-    sets = dict(standard=row["interiorPeakChange"], **row["interiorProbeChanges"])
-    return _combine_peaks([{key: dict(peak, probeSet=name) for key, peak in changes.items()}
-                           for name, changes in sets.items()])
+    return _worst_probe_change(row["interiorPeakChange"], row["interiorProbeChanges"])
 
 
 class _InteriorChanges:
@@ -475,7 +516,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
               triangle_precision=None, light_rounds=0, zebra_rtol=None, zebra_refine=False, span_refine=False,
               trim_spacing=None, trim_rounds=0, match_lights=False, sweep_lights=False, trim_change_atol=None,
               protect_trims=False, protect_stripes=False, interior_change_atol=None, protect_interior=False,
-              dense_interior=False, combined_guards=False):
+              dense_interior=False, combined_guards=False, split_trim_probes=False):
     import trimesh
 
     highlightfit._check_light_rounds(light_rounds, triangle_precision, zebra_refine, span_refine,
@@ -485,6 +526,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
         raise ValueError("combined_guards must be a boolean and requires match_lights when enabled")
     if not isinstance(dense_interior, (bool, np.bool_)) or (dense_interior and interior_change_atol is None):
         raise ValueError("dense_interior must be a boolean and requires interior_change_atol when enabled")
+    if not isinstance(split_trim_probes, (bool, np.bool_)) or (split_trim_probes and trim_change_atol is None):
+        raise ValueError("split_trim_probes must be a boolean and requires trim_change_atol when enabled")
     if zebra_rtol is not None and not 0 < zebra_rtol < 1:
         raise ValueError("expected 0 < zebra_rtol < 1")
     if trim_spacing is not None:
@@ -577,7 +620,7 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             row[method] = _measure(panel, fit, out / f"{i+1:02}-{method}.step", rim,
                                    triangle_precision, zebra_rtol, trim_spacing, match_lights=match_lights,
                                    sweep_lights=sweep_lights, reference=reference, change_atol=trim_change_atol,
-                                   interior=interior, method=method)
+                                   interior=interior, method=method, split_trim_probes=split_trim_probes)
             if reference is not None:
                 row[method]["trimChangeReference"] = base
             if "trimLimitsMm" in fit.fit:
@@ -610,6 +653,9 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             summary[method]["trimPeak"] = _worst_trim(rows, method)
             summary[method]["maxTriangleMm"] = max(v["trianglePeak"]["upper"] for v in values)
         faces = [row["face"] for row in rows]
+        if "worstTrimPeakChange" in values[0]:
+            summary[method]["trimChangeReference"] = values[0]["trimChangeReference"]
+            summary[method]["worstTrimPeakChange"] = _combine_peaks([v["worstTrimPeakChange"] for v in values], faces)
         if "interiorPeakChange" in values[0]:
             summary[method]["interiorChangeReference"] = values[0]["interiorChangeReference"]
             summary[method]["interiorPeakChange"] = _combine_peaks([v["interiorPeakChange"] for v in values], faces)
@@ -645,6 +691,8 @@ def benchmark(source, out, band=.5, repeats=0, *, balanced=False, cubic=False, g
             for name, a in dict(standard=1/6, **_INTERIOR_ORBITS).items()}
     if trim_change_atol is not None:
         report["trimChangeAtolPerM"] = float(trim_change_atol)
+    if split_trim_probes:
+        report["splitTrimProbes"] = True
     if match_lights:
         lights = highlightfit._trim_angles(sweep_lights)
         report["matchedAnglesDeg"] = np.rad2deg(lights).tolist()
@@ -685,6 +733,8 @@ if __name__ == "__main__":
                         help="compare two extra sets of STEP probes separately (requires --interior-change-atol)")
     parser.add_argument("--trim-change-atol", type=float,
                         help="bound matched-angle peak increases over span in rad/m and 1/m on each trim")
+    parser.add_argument("--split-trim-probes", action="store_true",
+                        help="check vertices and edge midpoints separately (requires --trim-change-atol)")
     parser.add_argument("--match-lights", action="store_true",
                         help="also protect individual light peaks on each loop during --trim-rounds")
     parser.add_argument("--protect-interior", action="store_true",
@@ -709,5 +759,5 @@ if __name__ == "__main__":
                        trim_change_atol=args.trim_change_atol, protect_trims=args.protect_trims,
                        protect_stripes=args.protect_stripes, interior_change_atol=args.interior_change_atol,
                        protect_interior=args.protect_interior, dense_interior=args.dense_interior,
-                       combined_guards=args.combined_guards)
+                       combined_guards=args.combined_guards, split_trim_probes=args.split_trim_probes)
     print(json.dumps(report["summary"], indent=2))
