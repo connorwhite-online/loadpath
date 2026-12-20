@@ -7,6 +7,8 @@ frames with Z out of the panel. Hold back every cell centre from the fits.
 Compare fairfit curvature variation with the angular and screen-space
 reflection terms in highlight.fit. Grade each face without joins. STEP
 and JSON include all four fits. Render curvature vs angular after STEP.
+JSON keeps cell-centre fieldPeak and boundaryPeak separate, with UV
+locations for both. Peak comparisons on the sheets use the larger.
 
 Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
@@ -142,7 +144,7 @@ def measure(s, path, grid, band, *, mesh=None, precision=None):
         raise ValueError(f"{path} lost its linear mapping to the source grid")
     delta = np.linalg.norm(xyz - grid, axis=-1)
     train, test = delta[::2, ::2], delta[1::2, 1::2]
-    field35, field125, field80 = Field(angles=[35., 125., 80.]).metrics(back, n=65)
+    field35, field125, field80 = Field(angles=[35., 125., 80.]).metrics(back, n=65, boundary=True)
     stats = dict(poles=list(back.poles.shape[:2]), degree=[back.udeg, back.vdeg],
                  grade65=report["class"], extrema65=face["extrema"], cvEnergy65=face["cvEnergy"],
                  grade129=classa.check(shape, target="A+", grid=129, samples=129)["class"],
@@ -255,9 +257,10 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
         label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
         label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
-        label(60, y + 238, "Sampled field peak" if quartic or sextic or rim or focus else "Field RMS", 27, muted)
-        metric = "fieldPeak" if quartic or sextic or rim or focus else "fieldRms"
-        a, b = (1e6 * row[f"field{angle}"][metric] for _, row in pair)
+        peak = quartic or sextic or rim or focus
+        label(60, y + 238, "Grid + rim peak" if peak else "Field RMS", 27, muted)
+        fields = [row[f"field{angle}"] for _, row in pair]
+        a, b = (1e6 * (max(f["fieldPeak"], f["boundaryPeak"] or 0.) if peak else f["fieldRms"]) for f in fields)
         label(60, y + 285, f"{a:.3f} → {b:.3f}", 33, accent if b < a else ink, True)
         label(60, y + 337, "µrad/mm²", 23, muted)
         for cx, (tiles, row) in zip((846, 1640), pair):

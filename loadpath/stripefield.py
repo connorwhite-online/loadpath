@@ -8,7 +8,7 @@ the stripe direction. This stays meaningful as the frequency goes to
 zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
 a translated parabola with a singular light direction, a rational
-periodic spline and six reopened Carrera scans.
+periodic spline, a skew parabolic corner and six reopened Carrera scans.
 """
 from functools import lru_cache
 
@@ -258,11 +258,18 @@ class Field:
             rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
             rows *= weights[:, None, None]
 
-    def metrics(self, surface, n=65):
+    def metrics(self, surface, n=65, *, boundary=False):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
         only its own singular phase directions from its area averages.
+
+        With boundary=True, also locate fieldPeak at fieldPeakUV and
+        report boundaryPeak and boundaryPeakUV separately. Check both
+        endpoints of each centre line and the four corners of the UV
+        square, including periodic seams. These are samples, not bounds
+        or trim curves. boundarySamples counts regular sites with defined
+        phase. If none remain, both boundary peak fields are None.
         """
         from .surfacing import Surface
 
@@ -273,26 +280,72 @@ class Field:
             # Translate before weighting. Cancellation of the world origin
             # can otherwise turn a singular reflection into a false peak.
             poles = surface.poles - surface.poles[0, 0]
-            U, V = [{k: surface._basis(axis, u, k) for k in range(4)} for axis in ("u", "v")]
-            d = fairfit._grid_jets(surface, U, V, poles)
+            def jets(x, y):
+                U = {k: surface._basis("u", x, k) for k in range(4)}
+                V = {k: surface._basis("v", y, k) for k in range(4)}
+                return fairfit._grid_jets(surface, U, V, poles)
         else:
             # Respect custom derivative implementations and surface adapters.
-            d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in fairfit._DERIVS], 1)
-        t, area, frame = fairfit._Exact.tensor(d, frame=True)
-        del d  # Release the sampled jets before evaluating the lights.
-        return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m))
+            def jets(x, y):
+                return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
+                                 for a, b in fairfit._DERIVS], 1)
+        t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True)
+        centres = u if boundary else None
+        rows = self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres))
+        if boundary:
+            for row, peak in zip(rows, self._boundary(jets, u)):
+                row.update(peak)
+        return rows
+
+    def _boundary(self, jets, u):
+        # Two thin grids cover the perimeter once without changing the
+        # centre quadrature or repeating the interior for each light.
+        ends = np.array([0., 1.])
+        grids = [(ends, np.r_[0., u, 1.]), (u, ends)]
+        d = np.concatenate([jets(x, y) for x, y in grids])
+        uv = np.concatenate([np.column_stack((np.repeat(x, len(y)), np.tile(y, len(x))))
+                             for x, y in grids])
+        # A chart can collapse on an edge. No tangent frame exists there.
+        area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
+        if not np.isfinite(area).all():
+            raise ValueError("nonfinite boundary area")
+        regular = area > 0
+        if not regular.all():
+            d, uv = d[regular], uv[regular]
+        t, _, frame = fairfit._Exact.tensor(d, frame=True)
+        return self._per_light(t, frame, lambda g, h, m: _boundary_peak(uv, h, m))
 
 
-def metrics(surface, n=65, angle=35.):
+def metrics(surface, n=65, angle=35., *, boundary=False):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Exclude
     only singular phase directions. Return their excluded area fraction.
+    See Field.metrics for optional UV boundary inspection.
     """
-    return Field(angles=[angle]).metrics(surface, n)[0]
+    return Field(angles=[angle]).metrics(surface, n, boundary=boundary)[0]
 
 
-def _metrics(area, g, h, m):
+def _hessian_and_norm2(h, m):
+    """Unweighted phase Hessian and its squared Frobenius norm."""
+    # Keep the three Hessian columns together for the row-wise norm,
+    # independent of whether boolean indexing copied the rows.
+    h = np.divide(h, m**2, order="C")
+    return h, (h*h) @ [1., 2., 1.]
+
+
+def _boundary_peak(uv, h, m):
+    ok = m[:, 0] > np.finfo(float).eps
+    if not ok.any():
+        return dict(boundaryPeak=None, boundaryPeakUV=None, boundarySamples=0)
+    if not ok.all():
+        uv, h, m = uv[ok], h[ok], m[ok]
+    _, total = _hessian_and_norm2(h, m)
+    i = total.argmax()
+    return dict(boundaryPeak=float(np.sqrt(total[i])), boundaryPeakUV=uv[i].tolist(), boundarySamples=len(uv))
+
+
+def _metrics(area, g, h, m, centres=None):
     ok = m[:, 0] > np.finfo(float).eps
     if not np.isfinite(area).all() or not ok.any():
         raise ValueError("degenerate surface or singular reflected phase")
@@ -302,17 +355,21 @@ def _metrics(area, g, h, m):
     if not ok.all():
         excluded = float(area[~ok].sum()/area.sum())
         area, g, h, m = area[ok], g[ok], h[ok], m[ok]
-    # Keep the three Hessian columns together for the row-wise norm
-    # below, independent of whether boolean indexing copied the rows.
-    h = np.divide(h, m**2, order="C")
+    h, total = _hessian_and_norm2(h, m)
     k = np.linalg.norm(g, axis=1)
     p, q = (g / np.where(k > 0, k, 1.)[:, None]).T
     # Parallel and orthogonal projections of the two columns of H.
     # At a stationary point no direction exists, assign all to spacing.
-    total = (h*h) @ [1., 2., 1.]
     direction = (q*h[:, 0]-p*h[:, 1])**2 + (q*h[:, 1]-p*h[:, 2])**2
     def rms(sq):
         return float(np.sqrt(np.average(np.maximum(sq, 0.), weights=area)))
-    return dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
-                spacingRms=rms(total-direction), directionRms=rms(direction),
-                excludedArea=excluded)
+    row = dict(fieldRms=rms(total), fieldPeak=float(np.sqrt(total.max())),
+               spacingRms=rms(total-direction), directionRms=rms(direction),
+               excludedArea=excluded)
+    if centres is not None:
+        i = total.argmax()
+        if not ok.all():
+            i = np.flatnonzero(ok)[i]
+        a, b = divmod(i, len(centres))
+        row["fieldPeakUV"] = [float(centres[a]), float(centres[b])]
+    return row

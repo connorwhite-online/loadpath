@@ -3888,6 +3888,67 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
+    from types import SimpleNamespace
+    from loadpath import stripefield, surfacing
+
+    # z = t²/8 with t = (1-u+v)/sqrt(2), extruded along the strips.
+    # Two arc length derivatives of 2 atan(t/4) give a magnitude of
+    # 3t / (32 (1+t²/16)³), increasing up to the corner t = sqrt(2).
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    z = ((x == 0) + 2*(1-x)*y + (y == 1)) / 16
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 2, 2)
+    centre = stripefield.metrics(surface, n=4, angle=45.)
+    for s in (surface, SimpleNamespace(derivative=surface.derivative)):
+        row = stripefield.metrics(s, n=4, angle=45., boundary=True)
+        np.testing.assert_allclose([row[k] for k in centre], list(centre.values()))
+        assert row["boundarySamples"] == 20 and row["boundaryPeakUV"] == [0., 1.]
+        assert row["fieldPeakUV"] == [.125, .875] and row["fieldPeak"] < row["boundaryPeak"]
+        np.testing.assert_allclose(row["boundaryPeak"], 16*np.sqrt(2)/243)
+
+
+def test_stripe_metrics_filter_singular_boundary_sites_per_light():
+    from loadpath import stripefield, surfacing
+
+    # The unit slope on u=1 of z=u²/2 makes only the first light singular.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    surface = surfacing.Surface(np.stack((x, y, (x == 1.)/2), axis=2), 2, 2)
+    along, across = stripefield.Field(angles=[0., 90.]).metrics(surface, n=4, boundary=True)
+    assert along["excludedArea"] == across["excludedArea"] == 0.
+    assert along["boundarySamples"] == 14 and along["boundaryPeakUV"][0] != 1.
+    assert across["boundarySamples"] == 20 and across["boundaryPeakUV"][1] in (0., 1.)
+
+    # Shift the singular column to the first line of centres. All
+    # remaining phases are constant, so the first valid sample wins.
+    z = .75*x + (x == 1.)
+    shifted = surfacing.Surface(np.stack((x, y, z), axis=2), 2, 2)
+    row = stripefield.metrics(shifted, n=4, angle=0., boundary=True)
+    assert row["excludedArea"] > 0. and row["fieldPeakUV"] == [.375, .125]
+
+    # A quartic bump in the middle of z=u leaves the entire rim
+    # singular for the first light, with regular interior samples.
+    x, y = np.mgrid[0.:1.:5j, 0.:1.:5j]
+    z = x.copy()
+    z[2, 2] += .125
+    bump = surfacing.Surface(np.stack((x, y, z), axis=2), 4, 4)
+    along, across = stripefield.Field(angles=[0., 90.]).metrics(bump, n=4, boundary=True)
+    assert along["boundarySamples"] == 0 and along["fieldPeak"] > 0.
+    assert along["boundaryPeak"] is None and along["boundaryPeakUV"] is None
+    assert across["boundarySamples"] == 20
+
+
+def test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame():
+    from loadpath import stripefield, surfacing
+
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    # The u=0 edge of (u²,v,0) has no tangent frame.
+    collapsed = surfacing.Surface(np.stack((x == 1., y, 0*x), axis=2), 2, 2)
+    with np.errstate(divide="raise", invalid="raise"):
+        row = stripefield.metrics(collapsed, n=4, boundary=True)
+    assert row["boundarySamples"] == 14 and row["boundaryPeak"] == 0.
+    assert row["boundaryPeakUV"][0] != 0.
+
+
 def test_stripe_metrics_keep_a_distant_parabola_and_its_singular_column():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -5252,6 +5313,9 @@ if __name__ == "__main__":
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
+              test_stripe_metrics_filter_singular_boundary_sites_per_light,
+              test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
               test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows,
               test_highlight_cage_linearisation_and_fit,
               test_highlight_fit_reduces_phase_variation_on_a_rippled_scan,
