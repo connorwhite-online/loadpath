@@ -2225,6 +2225,41 @@ def test_interior_retry_protects_vertices_midpoints_and_the_middle_triplet():
     np.testing.assert_array_equal(kept.poles, span.poles)
 
 
+def test_combined_guard_separates_trim_vertices_and_midpoints_on_each_loop():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf, surfacing as S
+
+    points, faces = _cosine_panel()
+    x, y = points[:, :2].T
+    points[:, 2] = np.exp(-(x/4)**2 - (y/3)**2)
+    faces = np.delete(faces, [52, 53], axis=0)
+    options = dict(energy="guarded", rounds=1, loss="quadratic", triangle_precision=1e-5,
+                   light_rounds=1, zebra_refine=True, span_refine=True, protect_trims=False)
+    with patch.object(hf, "_preserves_sites", wraps=hf._preserves_sites) as check:
+        span, fitted = hf._panel_fits(points, faces, .08, (7, 7), **options,
+                                     trim_modes=[(0, False, False), (1, True, "continuous", True)])
+    first = check.call_args_list[0].args[1]
+    assert fitted.fit["trimPeakTrailMm"] == [fitted.fit["trianglePeak"]["upper"]]
+    assert fitted.fit["trianglePeak"]["upper"] < span.fit["trianglePeak"]["lower"]
+
+    # At these intermediate lights the combined vertex and midpoint
+    # maximum falls on both outlines, hiding a rise in each subset.
+    lights = np.deg2rad(np.arange(180) + .5)
+    loops, _ = S._panel_loops(span.sample_uv, faces)
+    assert len(loops) == 2
+    for loop in loops:
+        midpoints = (loop + np.roll(loop, -1, axis=0))/2
+        scores = []
+        for sites in (loop, midpoints):
+            before, trial, after = [_zebra_scores(points, faces, fit, sites, by_light=True, lights=lights)
+                                    for fit in (span, first, fitted)]
+            assert (trial > before).any()
+            assert (after < before).all()
+            scores.append((before, trial))
+        pooled_before, pooled_trial = np.maximum(*scores)
+        assert (pooled_trial < pooled_before).all()
+
+
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
     from loadpath import highlightfit as hf, surfacing as S
 
@@ -4660,6 +4695,7 @@ if __name__ == "__main__":
               test_export_fits_share_only_within_a_loss_and_keep_failed_span_metadata,
               test_interior_guard_protects_both_triangle_groups_between_lights,
               test_interior_retry_protects_vertices_midpoints_and_the_middle_triplet,
+              test_combined_guard_separates_trim_vertices_and_midpoints_on_each_loop,
               test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole,
               test_zebra_correction_preserves_refined_fit_limits,
               test_span_refinement_keeps_the_incumbent_limits_and_falls_back,

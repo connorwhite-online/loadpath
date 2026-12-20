@@ -53,9 +53,10 @@ triggers a retry with these three groups in the model. The degree-two
 inspection sites remain independent. Use --interior-change-atol to
 check those sites against the same span fit after STEP readback.
 Use --combined-guards with --match-lights to also fit a combined
-branch with continuous light protection on both the interior and
-each trim loop. It uses the same span reference. These fitting
-options leave the separate STEP inspection grids unchanged.
+branch with continuous light protection on the interior and each
+trim loop. It also guards the vertices and edge midpoints of each loop
+as separate sets. Use --split-trim-probes to recheck those same sets
+after export. The independent regularly spaced grid remains unchanged.
 Add --sweep-lights with --match-lights to include a separate swept
 fit guarding every whole degree. In this comparison all methods report
 the same 180 angles, including the twelve fitting lights.
@@ -124,8 +125,8 @@ moving peaks across a cutout panel and against the mirror law at the
 winning lights on both losses of the six reopened Carrera faces.
 The degree-four checks replay a spacing increase on the front roof
 strip and preserve the separate door witnesses on the original sites.
-The split trim check exposes midpoint increases on the cubic combined
-door cutouts missed by both the regular grid and 540 uniform lights.
+The split trim check tests whether the combined guard prevents midpoint
+increases missed by the regular grid and 540 lights on the door cutouts.
 """
 import argparse
 import json
