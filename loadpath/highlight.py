@@ -21,9 +21,12 @@ on unequal synthetic patches and six reopened Carrera networks.
 A further local step includes newly limiting samples and lights. Its
 perimeter and patch peaks were checked on the reopened scans and a
 synthetic crown with unequal spans.
-The final correction integrates each projected edge separately.
+The rim correction integrates each projected edge separately.
 Checked against independent light sweeps on a synthetic crown and
 the outer edges of the six reopened Carrera windows.
+The subsequent perimeter sweep checks both maxima for each whole
+degree. Checked at offset lights and stations on the same windows
+and an unequal-span crown.
 The shared quintic recurrence and stripe-only edge gradients were
 checked against separate derivative orders and full grid losses on
 unequal spans and both Carrera probe sets.
@@ -1506,6 +1509,52 @@ def _peak_sites(envelopes):
             for ix, peaks in envelopes for k, key in enumerate(("direction", "logSpacing"))]
 
 
+def _rim_sites(grid):
+    sites = np.arange(np.prod(grid)).reshape(grid)
+    return np.r_[sites[0], sites[1:-1, [0, -1]].ravel(), sites[-1]]
+
+
+def _rim_lights(basis, c, size):
+    """Seed the fitting lights but check each whole degree on the perimeter."""
+    from . import highlightfit
+
+    rim = _rim_sites(basis.grid)
+    jets = basis @ c
+    angles = highlightfit._SWEEP
+    limits, sites = highlightfit._light_maxima(jets[rim], size, angles)
+    if not np.isfinite(limits).all() or limits.min() <= 0:
+        raise ValueError("degenerate perimeter light")
+    stride = len(angles) // len(highlightfit._REFINED_ANGLES)
+    winners = [(rim[sites[i, k]], angles[i], k)
+               for i in range(0, len(angles), stride) for k in (0, 1)]
+    seen = set(winners)
+
+    def improve(trial, blockers):
+        rates, current = highlightfit._light_maxima(trial[rim], size, angles)
+        if np.all(rates < limits):
+            return True
+        if not np.isfinite(rates).all():
+            return False
+        # Take the worst relative rise in each fitting interval.
+        # A new winner can hide a rise at the old site, so include both.
+        ratio = (rates / limits).reshape(-1, stride, 2)
+        interval, kind = np.where(ratio.max(axis=1) >= 1)
+        light = interval*stride + ratio.argmax(axis=1)[interval, kind]
+        for source in (sites, current):
+            for i, k in zip(light, kind):
+                # Bound the extra gradient matrix by the existing Gram
+                # budget. Every trial still has to pass the full sweep.
+                if len(seen) >= len(c):
+                    return False
+                row = rim[source[i, k]], angles[i], k
+                if row not in seen:
+                    seen.add(row)
+                    blockers.append(row)
+        return False
+
+    return improve, _peak_gradients(basis, jets, size, winners)
+
+
 def _local_peaks(basis, c, size, envelopes):
     """Guard the outside of the unsplit scan separately from interior peaks."""
     from . import highlightfit
@@ -1518,8 +1567,7 @@ def _local_peaks(basis, c, size, envelopes):
         ix, peaks = max(envelopes, key=lambda pair: pair[1][key]["lower"])
         i, j = divmod(ix[peaks[key]["index"]], n)
         if 0 < i < m-1 and 0 < j < n-1:
-            sites = np.arange(m*n).reshape(m, n)
-            rim = np.r_[sites[0], sites[1:-1, [0, -1]].ravel(), sites[-1]]
+            rim = _rim_sites(basis.grid)
             peaks = highlightfit._guard_peaks(jets[rim], size)
             if not peaks:
                 raise ValueError("unresolved stripe peak on the perimeter")
@@ -1806,8 +1854,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     def coordinates(net):
         return (T[0] @ net @ T[1].T).ravel()
 
-    def improved_peaks(point, envelopes, blockers=None):
-        jets = scan @ point
+    def improved_peaks(jets, envelopes, blockers=None):
         updated = []
         for ix, peaks in envelopes:
             current = highlightfit._guard_peaks(jets[ix], size)
@@ -1831,9 +1878,17 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     if len(walks[0]) != len(walks[1]):
         correction_walks.append((max(walks, key=len),)*2)
 
-    def both_directions(net, sections):
+    def both_directions(net, sections, *, sweep=False):
         evaluator = classa._BSplineFace.from_surface(candidate(net))
         screens = sections + [axes] + [(np.linspace(0, 1, n),)*2 for n in grids]
+        if sweep:
+            from .panel import _GRADE_GRIDS
+
+            # A light correction can bring back a bracketed turn on
+            # a coarser return walk. Check every uniform density between
+            # the panel grades, even when the finer walks are clear.
+            low, high = _GRADE_GRIDS
+            screens.extend((np.linspace(0, 1, n),)*2 for n in range(low, high+1) if n not in grids)
         return all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens)
 
     def repair_turns(result, envelopes):
@@ -1851,7 +1906,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         if (repaired is base or not _forward_reflections(repaired, knots, span)
                 or not both_directions(repaired, [walks])):
             return result, envelopes
-        updated = improved_peaks(coordinates(repaired), envelopes)
+        updated = improved_peaks(scan @ coordinates(repaired), envelopes)
         if updated is None:
             return result, envelopes
         trial = checked(repaired, result, check)
@@ -1860,7 +1915,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         trial.fit["stripeCombRepair"] = "accepted"
         return trial, updated
 
-    def peak_pass(start, c, reference, gradients, *, local, edges=()):
+    def peak_pass(start, c, reference, gradients, *, local, edges=(), lights=None):
         base = start.poles[:, :, 2]
         model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES)
         solve = _peak_model(basis, c, origin, model, local)
@@ -1884,10 +1939,14 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                 continue
             if not np.all(model.energies(model(basis @ point)) < model.reference):
                 continue
-            # If a competing light overtakes the old maximum on the full
-            # correction, include its gradient at the starting net once.
-            blockers = [] if local and i == 0 else None
-            envelopes = improved_peaks(point, reference, blockers)
+            # Retry competing patch peaks on the full step. In the
+            # perimeter sweep a new light may also block a shorter step.
+            blockers = []
+            jets = scan @ point
+            if lights is not None and not lights(jets, blockers):
+                envelopes = None
+            else:
+                envelopes = improved_peaks(jets, reference, blockers if local and i == 0 else None)
             if envelopes is None:
                 if blockers:
                     extra = _peak_gradients(scan, scan @ c, size, blockers)
@@ -1901,7 +1960,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             if any(not np.all(loss.edge_energies(edge @ point) < loss.reference[1:])
                    for edge, loss, _ in edges):
                 continue
-            if not regular(trial) or (local and not both_directions(trial, correction_walks)):
+            if not regular(trial) or (local and not both_directions(trial, correction_walks,
+                                                                   sweep=lights is not None)):
                 continue
             bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
             if bound["upper"] <= peak - precision/2:
@@ -1927,18 +1987,24 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         # An improvement in the worst perimeter rates can hide an
         # increase along one side. After the local peak step, seek
         # common descent with each side's two line integrals as well.
+        # Then keep all those checks and protect individual lights.
         patch_count = len(envelopes)
-        for correction in ("stripePeakCorrection", "stripeRimCorrection"):
+        for correction in ("stripePeakCorrection", "stripeRimCorrection", "stripeLightCorrection"):
             c = coordinates(incumbent.poles[:, :, 2])
             # Recompute the perimeter witnesses from the patch envelopes
             # alone. The limiting station may have moved on or off the rim.
             reference, gradients = _local_peaks(scan, c, size, envelopes[:patch_count])
             edges = ()
-            if correction == "stripeRimCorrection":
+            if correction != "stripePeakCorrection":
                 edges = _edge_losses(poles, span, nodes, weights, inverse, knots, c)
                 for _, _, side_gradients in edges:
                     gradients.extend(side_gradients)
-            result, envelopes = peak_pass(incumbent, c, reference, gradients, local=True, edges=edges)
+            lights = None
+            if correction == "stripeLightCorrection":
+                lights, light_gradients = _rim_lights(scan, c, size)
+                gradients.extend(light_gradients)
+            result, envelopes = peak_pass(incumbent, c, reference, gradients, local=True,
+                                          edges=edges, lights=lights)
             if result is incumbent:
                 break
             result.fit[correction] = "accepted"

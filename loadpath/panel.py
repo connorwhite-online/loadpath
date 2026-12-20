@@ -15,6 +15,9 @@ import time
 import numpy as np
 
 
+_GRADE_GRIDS = (12, 36)
+
+
 def _grid(a, b):
     return np.stack(np.meshgrid(a, b, indexing="ij"), axis=-1).reshape(-1, 2)
 
@@ -208,7 +211,7 @@ def _grade(shape, lines):
 
     m, n = [len(a) - 1 for a in lines]
     joins = (m - 1)*n + (n - 1)*m
-    for count in (12, 36):
+    for count in _GRADE_GRIDS:
         report = classa.check(shape, crease_deg=180., samples=count, grid=count)
         c = report["counts"]
         if (c["faces"] != m*n or c["openEdges"] != 2*(m+n) or c["singularFaces"]

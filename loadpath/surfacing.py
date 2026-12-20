@@ -1699,6 +1699,11 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     Require integrated stripe direction and log-spacing variation to
     fall separately on each of the four outer sides as well. Success
     records fit["stripeRimCorrection"] = "accepted".
+
+    Finally try to lower both perimeter maxima separately at every
+    whole degree of strip orientation. Keep all preceding checks.
+    Success records fit["stripeLightCorrection"] = "accepted".
+    Maxima between these lights or stations can still rise.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:

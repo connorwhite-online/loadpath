@@ -1619,6 +1619,62 @@ def test_panel_grid_rim_correction_lowers_both_rates_on_each_side():
     assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
 
 
+def test_panel_grid_checks_perimeter_peaks_at_individual_lights():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, highlightfit, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(4., 2.1, .1)
+    opts.update(refine_stripes=True, refine_stripe_peaks=True)
+    with patch.object(highlight, "_rim_lights", side_effect=ValueError):
+        first, _ = S.fit_panel_grid(X, .08, **opts)
+    assert first.fit["stripeRimCorrection"] == "accepted"
+    assert "stripeLightCorrection" not in first.fit
+
+    # A tie in spacing at one light between the fitting angles must
+    # veto even an otherwise successful step. Keep the prior certificate.
+    measure = highlightfit._light_maxima
+    reference = []
+
+    def tie(*args):
+        np.testing.assert_array_equal(args[2], highlightfit._SWEEP)
+        rates, sites = measure(*args)
+        reference.append(rates[1, 1])
+        rates[1, 1] = reference[0]
+        return rates, sites
+
+    with patch.object(highlightfit, "_light_maxima", tie):
+        kept, _ = S.fit_panel_grid(X, .08, **opts)
+    assert len(reference) > 1
+    assert kept.fit == first.fit
+    np.testing.assert_array_equal(kept.poles, first.poles)
+
+    # Use separate stations and half-degree lights for the comparison.
+    t = (np.arange(128) + .5)/128
+    rim = np.concatenate([np.column_stack((t, np.full_like(t, end)))[:, ::stride]
+                          for stride in (1, -1) for end in (0., 1.)])
+    span = X[-1, -1, :2] - X[0, 0, :2]
+
+    def peaks(surface):
+        D = classa._BSplineFace.from_surface(surface).derivs(rim, order=3)
+        jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
+        field = highlightfit.zebra_field(jets, np.linalg.norm(span), np.deg2rad(np.arange(180) + .5))
+        return np.max(np.sum(field**2, axis=-1), axis=0)
+
+    # A coarser return walk can see a bracketed turn the denser
+    # screens miss. Include every density between the two grades.
+    from loadpath.panel import _GRADE_GRIDS
+
+    with patch.object(highlight, "_regular_span_combs", wraps=highlight._regular_span_combs) as screen:
+        refined, _ = S.fit_panel_grid(X, .08, **opts)
+    sizes = {tuple(map(len, call.args[1])) for call in screen.call_args_list if call.kwargs.get("reverse")}
+    low, high = _GRADE_GRIDS
+    assert all((n, n) in sizes for n in range(low, high+1))
+    assert refined.fit["stripeLightCorrection"] == "accepted"
+    assert np.all(peaks(refined) < peaks(first))
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
+
+
 def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
     from unittest.mock import patch
     from loadpath import highlight

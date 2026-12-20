@@ -1407,6 +1407,41 @@ Both probe sets preserved all fit reports, reopened STEP geometry,
 clipped triangles stayed within 0.48 mm at matching XY and all 24
 internal joins retained A+ at six densities. The 48 outer edges stay open.
 
+### Checking perimeter peaks at individual lights
+
+With both stripe options enabled, an accepted rim correction now
+allows one further step. Seed the direction and log-spacing peaks at
+the 12 integration lights. If an intervening light blocks the step,
+consider the old and new peak locations at the worst relative rise
+in each interval. Keep the step only if both perimeter peaks fall at
+every whole degree on the knot-aligned stations and all prior checks
+pass. Only then set `fit["stripeLightCorrection"]` to `"accepted"`.
+
+The first trial exposed a third turn on a reverse windshield walk at
+22 stations. Screen both directions at every density from the coarse
+to the fine panel grade (12 through 36) before accepting this step.
+This shortened the windshield step. Both reopened windshield networks
+passed 252 walk densities, including those used for screening.
+
+Against `49b0411d` on each Carrera probe set, all 2,160 fitted maxima
+fell after STEP export. Inspecting 256 separate midpoints per side at
+180 half-degree lights, 2,157 fell by a median 0.04% across all checks.
+Three rose by up to 0.085%. All 48 side RMS rates fell. A separate
+search over position and angle found 47 of 48 patch peak estimates
+lower and one hood direction peak up 0.0133%.
+
+| Probes | Matching-XY RMS, mm | Median CPU for six fits, ms | Extra CPU (95% interval) |
+|---|---:|---:|---:|
+| 45,735 | 0.147410 → 0.147412 | 1,542 → 2,074 | 34.4% (28.8–37.2%) |
+| 438,951 | 0.147409 → 0.147411 | 2,666 → 3,303 | 23.9% (17.9–31.1%) |
+
+The 442,368 independent rays and all 4,186 clipped triangles stayed
+within 0.48 mm. All 24 internal joins retained A+ at six densities.
+The 48 outer edges remain open. Each timing used 20 alternating warm
+pairs on one logical CPU with one BLAS thread. Intervals resample
+adjacent pairs in blocks of two. Fits include patch extraction and
+exclude input preparation, STEP export and inspection.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
