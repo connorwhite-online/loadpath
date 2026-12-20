@@ -2082,6 +2082,15 @@ between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
 sample and the same curvature thresholds.
 
+During fitting, the straight trim segments are already known in the
+unit UV square. Start each constant-U row with an OpenCascade query.
+Query again whenever the interval from the previous V station meets a
+segment's bounding box. This includes the first station after a box
+that fits entirely between two stations. Allow one extra UV tolerance
+around the box because reconstructing the endpoint of a line from its
+direction and length can round it towards a station. The classifier
+tolerance and the independent STEP checks stay unchanged.
+
 With the smaller detail areas and 10° limit above, the nested search
 returned 163 faces. Two shared one source vertex. Adding
 `--disjoint-vertices` kept all 163 by refitting one sill trim without a
@@ -2196,6 +2205,16 @@ runs per version). The disjoint search reproduced the STEP data and
 all three zebra views exactly. Its 163 individual A+ grades exclude
 joins. Separately, the six saved four-patch regions retained A+ on
 all 24 internal joins.
+
+Compared with `21c2ef43`, the straight trim screen made fewer OpenCascade
+queries on every candidate grid, from 5,367,224 to 3,192,309 in total.
+All 27,968,265 decisions matched across 4,759 grids. Screening the 163
+fixed cuts at grids 12, 36, 72 and 143 took 9.87 vs 7.15 CPU seconds.
+Fairing the same cuts took 32.59 vs 30.07 (medians of four warm pairs
+on one logical CPU, alternating order by cut and pass). The two full
+searches including STEP export and readback took 341.89 vs 372.18 CPU
+seconds on different cores under variable load. The STEP data sections
+and all three zebra views matched exactly.
 
 ### Redistributing poles on dense trims
 

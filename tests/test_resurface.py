@@ -925,6 +925,31 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
         assert screened == classa._comb_metrics(face, 72, [face])
 
 
+def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # The incoming line can round its endpoint closer to (.5, .5)
+    # than the outgoing line's start. Ask OCCT at the tip, even though
+    # the supplied vertex falls just outside the classifier tolerance.
+    x, y = np.meshgrid(np.linspace(0., 1., 6), np.linspace(0., 1., 6), indexing="ij")
+    support = surfacing.Surface(np.stack((x, y, np.zeros_like(x)), axis=2), 5, 5)
+    tip = np.nextafter(.5 - classa._UV_TOL, 0.)
+    support.sample_uv = np.array([(0., 0.), (1., 0.), (1., .17), (.02, .17),
+                                  (tip, .5), (.02, .8), (.02, 1.), (0., 1.)])
+    triangles = np.array([(0, 1, 2), (0, 2, 3), (0, 3, 7), (3, 4, 5), (3, 5, 7), (5, 6, 7)])
+    face, loops = surfacing._trim_panel_with_loops(support, triangles)
+    axis = np.linspace(0., 1., 17)
+    uv = np.column_stack([np.repeat(axis, len(axis)), np.tile(axis, len(axis))])
+    with patch.object(classa, "_inside", wraps=classa._inside) as classify:
+        actual = classa._panel_inside(face, uv, axis, axis, loops)
+    probes = classify.call_args.args[1]
+    assert np.any(np.all(probes == .5, axis=1))
+    # One row farther out, only the low horizontal band meets the row.
+    assert not np.any(np.all(probes == (axis[9], .5), axis=1))
+    np.testing.assert_array_equal(actual, classa._inside(face, uv))
+
+
 def test_nested_comb_reuses_only_the_unchanged_face():
     from unittest.mock import patch
     from loadpath import classa, paneltrim, surfacing

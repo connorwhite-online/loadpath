@@ -128,7 +128,8 @@ A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
 Candidate panel grid masks are checked against pointwise classification
-on notched and perforated sheets. Shared comb normals are checked against
+on notched and perforated sheets, near a trim tip and on the disjoint
+Carrera panels. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
@@ -1865,9 +1866,27 @@ def _spline_inside(face, uv, us, vs):
 
 
 def _panel_inside(face, uv, us, vs, loops):
-    """Use the exact straight UV segments just supplied to trim_panel."""
-    return _inside_runs(face, uv, us, vs, np.concatenate(loops),
-                        np.concatenate([np.roll(loop, -1, axis=0) for loop in loops]))
+    """Classify the straight UV segments just supplied to trim_panel.
+
+    At fixed U the state can change only if the gap from the previous
+    V station meets a segment box. Query all stations in each box and
+    the first one after it, even when the entire box lies in one gap.
+    """
+    start = np.concatenate(loops)
+    end = np.concatenate([np.roll(loop, -1, axis=0) for loop in loops])
+    # In the unit panel domain allow one extra UV tolerance for rounding
+    # the far endpoint of an OCCT line from its direction and length.
+    # This expands only the query set, never the classifier tolerance.
+    lo = np.minimum(start, end) - 2 * _UV_TOL
+    hi = np.maximum(start, end) + 2 * _UV_TOL
+    left = np.searchsorted(us, lo[:, 0])
+    right = np.searchsorted(us, hi[:, 0], side="right")
+    bottom = np.searchsorted(vs, lo[:, 1])
+    top = np.searchsorted(vs, hi[:, 1], side="right") + 1
+    query = np.zeros((len(us), len(vs)), bool)
+    for a, b, c, d in zip(left, right, bottom, top):
+        query[a:b, c:d] = True
+    return _classify_runs(face, uv, query)
 
 
 def _inside_runs(face, uv, us, vs, start, end):
@@ -1883,8 +1902,13 @@ def _inside_runs(face, uv, us, vs, start, end):
     for a, b, c, d in zip(left, right, bottom, top):
         near[a:b, c:d] = True
     query = near.copy()
-    query[:, 0] = True
     query[:, 1:] |= near[:, :-1]
+    return _classify_runs(face, uv, query)
+
+
+def _classify_runs(face, uv, query):
+    """Start each row afresh and propagate only across uninterrupted runs."""
+    query[:, 0] = True
     samples = _inside(face, uv[query.ravel()])
     return samples[np.cumsum(query) - 1]
 
