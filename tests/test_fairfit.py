@@ -2402,15 +2402,20 @@ def test_combined_guard_separates_trim_vertices_and_midpoints_on_each_loop():
     assert fitted.fit["trimPeakTrailMm"] == [fitted.fit["trianglePeak"]["upper"]]
     assert fitted.fit["trianglePeak"]["upper"] < span.fit["trianglePeak"]["lower"]
 
-    # At these intermediate lights the combined vertex and midpoint
-    # maximum falls on both outlines, hiding a rise in each subset.
+    # At these intermediate lights pooling sites hides a rise in
+    # each subset, both on the outlines and at triangle centroids.
     lights = np.deg2rad(np.arange(180) + .5)
     loops, _ = S._panel_loops(span.sample_uv, faces)
     assert len(loops) == 2
-    for loop in loops:
-        midpoints = (loop + np.roll(loop, -1, axis=0))/2
+    boundary = set(map(tuple, np.vstack(loops)))
+    on_rim = np.array([tuple(q) in boundary for q in span.sample_uv])
+    adjacent = on_rim[faces].any(axis=1)
+    centres = span.sample_uv[faces].mean(axis=1)
+    pairs = [(loop, (loop + np.roll(loop, -1, axis=0))/2) for loop in loops]
+    pairs.append((centres[adjacent], centres[~adjacent]))
+    for pair in pairs:
         scores = []
-        for sites in (loop, midpoints):
+        for sites in pair:
             before, trial, after = [_zebra_scores(points, faces, fit, sites, by_light=True, lights=lights)
                                     for fit in (span, first, fitted)]
             assert (trial > before).any()
@@ -2418,6 +2423,30 @@ def test_combined_guard_separates_trim_vertices_and_midpoints_on_each_loop():
             scores.append((before, trial))
         pooled_before, pooled_trial = np.maximum(*scores)
         assert (pooled_trial < pooled_before).all()
+
+    # Leave the hole midpoints out of the first retry, then stall it.
+    # Adding that last group must recover the fully checked correction.
+    hole = loops[1]
+    deferred = hole + .5*(np.roll(hole, -1, axis=0) - hole)
+    preserves, step = hf._preserves_sites, hf._Guard.step
+    attempts = []
+
+    def defer(before, after, normal, span, groups):
+        return np.array_equal(groups[0], deferred) or preserves(before, after, normal, span, groups)
+
+    def stall_partial(guard, h, *args):
+        if len(guard.interior) > 1:
+            attempts.append(any(np.array_equal(q, deferred) for q, _ in guard.interior_bases))
+            if not attempts[-1]:
+                return np.zeros_like(h)
+        return step(guard, h, *args)
+
+    with patch.object(hf, "_preserves_sites", defer), patch.object(hf._Guard, "step", stall_partial):
+        recovered = hf.fit_panel(points, faces, .08, (7, 7), **options, trim_rounds=1, match_lights=True,
+                                 sweep_lights="continuous", protect_interior=True)
+    assert attempts == [False, True]
+    np.testing.assert_array_equal(recovered.poles, fitted.poles)
+    assert recovered.fit["trimPeakTrailMm"] == fitted.fit["trimPeakTrailMm"]
 
 
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():

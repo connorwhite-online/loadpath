@@ -54,9 +54,11 @@ inspection sites remain independent. Use --interior-change-atol to
 check those sites against the same span fit after STEP readback.
 Use --combined-guards with --match-lights to also fit a combined
 branch with continuous light protection on the interior and each
-trim loop. It also guards the vertices and edge midpoints of each loop
-as separate sets. Use --split-trim-probes to recheck those same sets
-after export. The independent regularly spaced grid remains unchanged.
+trim loop. It guards centroids on triangles touching any trim vertex
+separately from the remaining centroids. It also guards the vertices
+and edge midpoints of each loop as separate sets. Use --split-trim-probes
+to recheck the trim vertices and midpoints after export. The independent
+regularly spaced grid remains unchanged.
 Add --sweep-lights with --match-lights to include a separate swept
 fit guarding every whole degree. In this comparison all methods report
 the same 180 angles, including the twelve fitting lights.

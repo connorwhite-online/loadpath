@@ -59,6 +59,8 @@ The extra vertex, edge and interior checks are compared with independent
 degree-two and degree-four triangle sites on both Carrera losses.
 Separate trim vertex and midpoint guards are checked on a cutout panel
 and against the reopened outlines of all six Carrera faces.
+Separate centroid guards near and away from trims are checked on the
+cutout panel and at independent sites on both Carrera losses.
 Reusing continuous light searches and collecting inactive linear
 constraints before the next solve are checked against the original
 control nets and STEP readbacks on both Carrera losses.
@@ -1764,10 +1766,12 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     the middle three-point orbit of the degree-eight rule as separate groups.
     If any extra interior check fails, retry from the same incumbent with
     all three groups in the model. When combined with sweep_lights='continuous',
-    also protect the vertices and the edge midpoints of each trim loop
-    separately at every light. A failed trim check adds just that group
-    to the model. Recheck the remaining groups after every retry.
-    Between sites the rates can still rise.
+    also guard centroids on triangles touching any trim vertex separately
+    from the remaining centroids. Protect the vertices and edge midpoints
+    of each trim loop separately at every light. A failed regional or trim
+    check adds just that group to the model. Recheck the remaining groups
+    after every retry. If a partial retry stalls, try one last solve with
+    every remaining group. Between sites the rates can still rise.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -2033,6 +2037,12 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                 branch.add_interior([other.reshape(-1, 2)], shape, span)
                 pending.append(_extra_sites(corners))
                 if mode.sweep_lights == "continuous":
+                    # The pooled centroid peak can move from the interior
+                    # to a trim. Include corner contacts on holes as well
+                    # as the outer boundary. Skip a redundant pooled check.
+                    adjacent = np.isin(triangles, branch.rim_sources).any(axis=1)
+                    if adjacent.any() and not adjacent.all():
+                        pending.extend(((centres[~adjacent],), (centres[adjacent],)))
                     # A decreasing peak on the pooled rim can mask a rise
                     # on a cutout, or at midpoints between high corners.
                     for loop in loops:
@@ -2045,8 +2055,8 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                 # Retries and later rounds start with branch-specific contacts.
                 branch.common_solves = None
                 while update is not None and pending:
-                    # Keep the three interior checks together. Each trim
-                    # set can enter the solve independently. Once added,
+                    # Keep the three extra site checks together. Each trim
+                    # or region enters the solve independently. Once added,
                     # the model checks it on the actual world-space poles
                     # of every later candidate. Each set can trigger one retry.
                     remaining, failed = [], []
@@ -2060,6 +2070,13 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                     pending = remaining
                     branch.add_interior(failed, shape, span)
                     update = advance(current, fitted, branch)
+                    if update is None and pending:
+                        # Each group also contributes to the objective.
+                        # Modelling all of them can steer a stalled step
+                        # toward a direction that passes every check.
+                        branch.add_interior([q for groups in pending for q in groups], shape, span)
+                        pending = []
+                        update = advance(current, fitted, branch)
                 if update is None:
                     break
                 current, fitted = update
