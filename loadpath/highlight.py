@@ -1240,8 +1240,16 @@ class _GridLoss:
 
     @staticmethod
     def energies(values):
+        from . import highlightfit
+
         stripes = values[:, 4:].reshape(len(values), -1, 2, 2)
-        return np.r_[np.sum(values[:, :4]**2), np.einsum('ijkl,ijkl->k', stripes, stripes)]
+        # Follow the packed trial's reduction order. Complex steps and
+        # other layouts retain NumPy's own traversal and precision.
+        if not highlightfit.config.DISABLE_JIT and values.dtype == np.float64 and values.flags.c_contiguous:
+            rates = highlightfit._stripe_energies(stripes)
+        else:
+            rates = np.einsum('ijkl,ijkl->k', stripes, stripes)
+        return np.array([np.sum(values[:, :4]**2), *rates])
 
     def linearize(self, basis, jet, r):
         """Save one J.T @ r row per energy before the solve discards the partials."""

@@ -1158,6 +1158,40 @@ def test_height_projection_preserves_mixed_rectangles_and_contacts():
         assert S._probe_rectangle(U, W, 4) is None
 
 
+def test_height_projection_reuses_only_fixed_rectangle_layout():
+    from unittest.mock import patch
+
+    grid = np.zeros((2, 2))
+    t = np.linspace(0., 1., 4)
+    table = np.column_stack((1-t, t))
+    U = S._IndexedProbeBasis(table, np.repeat(np.arange(4), 4))
+    W = S._IndexedProbeBasis(table, np.tile(np.arange(4), 4))
+    warm = S._HeightActiveSet()
+    budget = 5 * (U.shape[1] + 2*W.shape[1] + 2) * grid.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), \
+            patch.object(S, "_find_probe_rectangle", wraps=S._find_probe_rectangle) as find:
+        for n in range(3):
+            # A changing target in the rectangle, then a tighter contact
+            # beside it. Only the fixed axes can survive these retries.
+            axes = [S._AppendedProbeBasis(b, b[:n]) for b in (U, W)]
+            targets = np.zeros(len(U) + n)
+            targets[0] = .6 + .05*n
+            if n:
+                targets[-1] = .8
+            args = grid, np.eye(2), np.eye(2), targets
+            tail = grid, np.eye(4), np.ones(4), .5
+            expected = S._limit_heights(*args, axes[0][:], axes[1][:], *tail)
+            actual = S._limit_heights(*args, *axes, *tail, warm=warm)
+            assert expected is not None
+            np.testing.assert_array_equal(actual, expected)
+        assert find.call_count == 1
+        assert len(S._probe_rectangle(U, W, 8, warm=warm)[3]) == 8
+        other = S._IndexedProbeBasis(table, np.arange(16) // 4)
+        assert S._probe_rectangle(U, other, 8, warm=warm) is None
+        assert S._probe_rectangle(U, other, 8, warm=warm) is None
+        assert find.call_count == 3
+
+
 def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
     from unittest.mock import patch
     from scipy.optimize import nnls

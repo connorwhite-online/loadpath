@@ -47,6 +47,8 @@ does:
   networks with extra grid probes and on shuffled repeated coordinates.
   Rectangular scans mixed with scattered probes and triangle contacts
   were checked against paired products and the reopened Carrera patches.
+  Reusing a fixed rectangle through a multiplier search was checked
+  against fresh scans with changing targets, contacts and block sizes.
   Reusing both probe axes across panels was checked against fresh fits
   and reopened STEP networks on all six windows. Triangle constraints
   were checked on those networks and a crown peaking inside a triangle.
@@ -1971,6 +1973,7 @@ class _HeightActiveSet:
 
     def __init__(self):
         self.modes = self.rows = self.signs = self.projected = None
+        self.probe_axes = self.rectangle = None
 
 
 def _probe_block_size(row_bytes):
@@ -1989,7 +1992,7 @@ def _probe_blocks(count, block):
         start = stop
 
 
-def _probe_rectangle(U, W, block):
+def _probe_rectangle(U, W, block, *, warm=None):
     """Find a row-major grid at either end of the fixed probes, in scan order."""
     if isinstance(U, _AppendedProbeBasis):
         U, W = U.fixed, W.fixed
@@ -1997,6 +2000,28 @@ def _probe_rectangle(U, W, block):
         return None
     if len(U) < 2 * block:
         return None
+    # Only the fixed indexed axes and the product shape determine the
+    # layout. Remember failed searches too, but keep the padded basis
+    # local to this projection. Contacts and targets can change on retry.
+    key = U, W, block
+    if warm is not None and warm.probe_axes == key:
+        layout = warm.rectangle
+    else:
+        layout = _find_probe_rectangle(U, W, block)
+        if warm is not None:
+            warm.probe_axes, warm.rectangle = key, layout
+    if layout is None:
+        return None
+    first, height, width = layout
+    end = first + height * width
+    # Match the ordinary block shape. Shortening U @ z can
+    # change the BLAS kernel and the rounding at a tight limit.
+    basis = np.zeros((block, U.shape[1]), dtype=U.dtype)
+    basis[:height] = U[first:end:width]
+    return first, end, height, basis, W[first:first+width]
+
+
+def _find_probe_rectangle(U, W, block):
     for step in (1, -1):
         u, w = U.indices[::step], W.indices[::step]
         # The first constant U run suggests a width. No change in
@@ -2014,12 +2039,7 @@ def _probe_rectangle(U, W, block):
         # A single full block already costs one matrix product.
         if height * width >= 2 * block:
             first = 0 if step == 1 else len(u) - height * width
-            end = first + height * width
-            # Match the ordinary block shape. Shortening U @ z can
-            # change the BLAS kernel and the rounding at a tight limit.
-            basis = np.zeros((block, U.shape[1]), dtype=U.dtype)
-            basis[:height] = U[first:end:width]
-            return first, end, height, basis, W[first:first+width]
+            return first, height, width
     return None
 
 
@@ -2035,7 +2055,7 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
 
     # Keep the two basis slices, U @ z, targets and errors together.
     block = _probe_block_size((U.shape[1] + 2 * W.shape[1] + 2) * P.itemsize)
-    rectangle = _probe_rectangle(U, W, block)
+    rectangle = _probe_rectangle(U, W, block, warm=warm)
 
     def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()

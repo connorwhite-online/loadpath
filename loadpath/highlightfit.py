@@ -7,6 +7,8 @@ cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
 The weighted trial rows for C3 grids were checked against full fields on
 flat, steep and nearly singular scans and the six reopened Carrera networks.
+Their paired energy sums were checked against NumPy on mixed scales and
+on every line search trial for both Carrera probe sets.
 Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
 is checked on a nonuniform triangulation with a hole, the trim
@@ -179,6 +181,19 @@ def _trial_stripes(jets, c, s, pitch2, normal, weights, factor, out):
             out[i, 4*j+1] = y/d * weights[i] * factor[0]
             out[i, 4*j+2] = u/d * weights[i] * factor[1]
             out[i, 4*j+3] = v/d * weights[i] * factor[1]
+
+
+@njit(cache=True)
+def _stripe_energies(stripes):
+    """Sum each squared XY pair before accumulating over sites and lights."""
+    direction = spacing = 0.
+    for i in range(len(stripes)):
+        for j in range(stripes.shape[1]):
+            x, y = stripes[i, j, 0, 0], stripes[i, j, 0, 1]
+            u, v = stripes[i, j, 1, 0], stripes[i, j, 1, 1]
+            direction += x*x + y*y
+            spacing += u*u + v*v
+    return direction, spacing
 
 
 def _zebra_blocks(net, count):

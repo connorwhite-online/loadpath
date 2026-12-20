@@ -872,6 +872,36 @@ On both probe sets, the poles, STEP geometry, triangle bounds and
 14,747,616 zebra pixels per set matched exactly. All 24 internal joins
 retained A+ at six densities. The 48 exterior edges remain open.
 
+### Reducing work in C3 stripe searches
+
+For packed double-precision trials, sum the squared X and Y components
+of each rate together before adding the pair to the running total.
+Keep direction and spacing separate and visit sites and lights in
+order. During repeated height projections, remember the layout of the
+fixed probes, including unsuccessful rectangle searches. Rebuild the
+padded basis locally and check updated targets and appended contacts
+on every accepted net. Dense rectangle searches fell from 149 to 20.
+
+| Six refined windows against `ac36fca6` | Median CPU, ms | Saved | 95% interval |
+|---|---:|---:|---:|
+| 45,735 probes | 662.5 → 531.3 | 19.8% | 17.1–21.9% |
+| 438,951 probes | 1,429.5 → 1,173.3 | 17.9% | 9.7–20.4% |
+
+We timed 20 alternating warm pairs on one logical CPU with one BLAS
+thread, including patch extraction and excluding STEP export and inspection.
+The intervals resample adjacent pairs together. The largest median
+peak traced per window in four dense pairs stayed at 10.32 MiB. With
+Numba initialized, the first reduction of a 36 × 36 grid at 12 lights
+took 124 ms including compilation and 2.5 ms loading the disk cache
+in a fresh process. These are single measurements.
+
+All 91 field evaluations in each set matched, including rejected
+trials. The 150 standard and 149 dense projections matched exactly.
+So did the control nets, STEP geometry and 14,747,616 zebra pixels per
+set. All 4,186 clipped triangles remained within 0.48 mm and all 24
+internal joins passed A+ at six densities. The 48 exterior edges remain
+open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

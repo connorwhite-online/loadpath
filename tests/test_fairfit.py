@@ -1563,6 +1563,22 @@ def test_slope_mix_checks_crossings_and_endpoints():
     assert _slope_mix(a, a) == 0.
 
 
+def test_grid_loss_preserves_pairwise_stripe_energy_order():
+    from unittest.mock import patch
+    from loadpath import highlight as h, highlightfit as hf
+
+    rng = np.random.default_rng(127)
+    for sites, lights in ((1, 1), (9, 5), (36**2, 12)):
+        packed = rng.standard_normal((sites, 4 + 4*lights))
+        packed *= np.exp2(rng.integers(-20, 21, size=packed.shape))
+        for values in (packed, packed[::-1], packed.astype(np.float32), packed + 1e-30j):
+            stripes = values[:, 4:].reshape(sites, lights, 2, 2)
+            expected = np.r_[np.sum(values[:, :4]**2), np.einsum("ijkl,ijkl->k", stripes, stripes)]
+            np.testing.assert_array_equal(h._GridLoss.energies(values), expected)
+            with patch.object(hf.config, "DISABLE_JIT", True):
+                np.testing.assert_array_equal(h._GridLoss.energies(values), expected)
+
+
 def test_grid_loss_trials_match_full_rates_and_check_every_phase():
     from unittest.mock import patch
     from loadpath import highlight as h, highlightfit as hf
@@ -4898,6 +4914,7 @@ if __name__ == "__main__":
               test_grid_loss_freezes_light_weights_and_matches_complex_steps,
               test_grid_loss_component_gradients_in_solve_coordinates,
               test_slope_mix_checks_crossings_and_endpoints,
+              test_grid_loss_preserves_pairwise_stripe_energy_order,
               test_grid_loss_trials_match_full_rates_and_check_every_phase,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_guarded_light_blocks_match_one_pass,
