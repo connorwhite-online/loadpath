@@ -3306,6 +3306,43 @@ on 10 by up to 0.94%. All six faces retained A+ at grids 65, 129
 and 257. The largest triangle upper bound after STEP readback
 was 0.499312 mm rounded up. These windows have no shared joins.
 
+### Applying the mixed rim correction only on the perimeter
+
+Repeat the six-window `--mixed-rim` command above. The initial peak
+still uses all 4,225 sites. During refinement the multiplier on the
+face is fixed. Only the 252 edge sites need the local squared norm
+and its derivative. Keep the four corners in that calculation too,
+so their zero weights retain the same signs. Gather the derivative
+columns with samples contiguous to preserve the contraction order.
+
+Against `bac55344`, the 4,563,000 local derivative entries in the
+six mixed rim fits matched bit for bit. So did the real and complex
+residuals, normal equations and poles. Across this command and
+`--mixed --balance-rim` with deviation sheets, all 96 STEP exports
+matched apart from timestamps and product counters. All eight
+zebra sheets matched byte for byte.
+
+On the reopened mixed rim faces, use 320 × 320 cell centres and
+1,280 midpoints per edge under 32 lights at `1.78125 + 5.625*i`
+degrees for i from 0 to 31. Exclude fitting and guard samples.
+Face RMS stayed at 7.715 µrad/mm² and the sampled rim peak at
+61.232 µrad/mm². All 614,400 independent rays stayed within
+0.5 mm with RMS 0.14406 mm. The largest triangle upper bound was
+0.499095 mm rounded up at 0.00001 mm precision. All six faces
+retained A+ at grids 65, 129 and 257. They have no shared joins.
+
+Time warm pairs on one logical CPU with one BLAS thread, alternating
+the order. Replaying the 12 fixed-slope derivative calls took
+27.75 → 22.61 ms median CPU over 32 pairs. The 49 real and complex
+residual calls took 95.19 → 84.27 ms over 24 pairs. For all six
+fits together, including guards and excluding input preparation,
+export and inspection, the change was inconclusive over 48 pairs
+(579 → 588 ms, 95% interval for savings −3.9% to 2.0%).
+Timing each panel back to back over 64 alternating pairs gave
+609 → 594 ms for the sum of the six CPU medians (2.6% saved,
+95% interval 1.1% to 4.3%). Both bootstrap intervals resample
+adjacent pairs of opposite order together.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

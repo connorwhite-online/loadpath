@@ -5267,6 +5267,53 @@ def test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps():
     np.testing.assert_allclose(np.sum(loss(jet)**2), 8*scale**2*4 + 12*4**3/3, rtol=1e-13)
 
 
+def test_mixed_rim_applies_the_power_correction_only_on_padded_rows():
+    from unittest.mock import patch
+    from loadpath import highlight as h, stripefield
+
+    poles, order = (7, 9), 9
+    axes, weights = h._quadrature(poles, order, boundary=True)
+    rim = h._rim_rule(poles, order)
+    boundary = np.zeros(tuple(map(len, axes)), dtype=bool)
+    boundary[[0, -1], :] = boundary[:, [0, -1]] = True
+    rows = np.flatnonzero(boundary)
+    field = stripefield.Field(angles=[7., 41., 117.], view=[1., -2., 3.])
+    scale = 1.7
+    mixed = h._GraphLoss(field, weights, 6, rim, area_scale=scale)
+    # Reference both powers on the full grid before selecting by site.
+    face = h._GraphLoss(field, np.full_like(weights, scale))
+    sixth = h._GraphLoss(field, weights, 6, rim)
+    jet = np.random.default_rng(647).normal(size=(len(weights), 9))
+    jet[rows[1]] = 0.
+    jet[rows[-2], :2] = [-4., 8.]
+    jet.flags.writeable = False
+    slopes = []
+    perturbations = [np.asfortranarray(jet + 1e-30j*d) for d in np.eye(9)[:2]]
+    for z in [jet, *perturbations]:
+        expected = face(z) * weights
+        expected[rows] = sixth(z)[rows]
+        if np.iscomplexobj(z):
+            slopes.append(expected.imag * 1e30)  # Apply weights before undoing the step.
+        with patch.object(h, "_local_square", wraps=h._local_square) as square:
+            np.testing.assert_array_equal(mixed(z), expected)
+        square.assert_called_once()
+        np.testing.assert_array_equal(square.call_args.args[0], z[rows])
+
+    # The two slope columns and seven fixed-slope columns use different
+    # paths. Changing the layout of the edge slice can alter the latter.
+    expected = h._partials(face, jet) * weights[:, :, None]
+    expected[rows] = h._partials(sixth, jet)[rows]
+    expected[:, :, :2] = np.stack(slopes, axis=-1)
+    with patch.object(mixed, "_power_partials", wraps=mixed._power_partials) as correction:
+        actual = h._partials(mixed, jet)
+    np.testing.assert_array_equal(actual, expected)
+    # All four corner weights vanish. Check signed zeros there too.
+    corners = np.setdiff1d(rows, rim[0])
+    np.testing.assert_array_equal(np.signbit(actual[corners]), np.signbit(expected[corners]))
+    correction.assert_called_once()
+    np.testing.assert_array_equal(correction.call_args.args[0], jet[rows])
+
+
 def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
     from unittest.mock import patch
     from loadpath import highlight, panelerror, stripefield, surfacing
@@ -6153,6 +6200,7 @@ if __name__ == "__main__":
               test_mixed_refinement_freezes_the_projected_peak_across_rounds,
               test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan,
               test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps,
+              test_mixed_rim_applies_the_power_correction_only_on_padded_rows,
               test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
               test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall,
               test_mixed_adaptive_rim_selects_edge_peaks_and_keeps_the_triangle_bound,

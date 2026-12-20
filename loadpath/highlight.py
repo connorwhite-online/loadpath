@@ -11,6 +11,8 @@ Adaptive mixed perimeter weighting was checked against arc length
 and complex steps on tilted jets and offset lights on the six windows.
 The quadratic face and sixth-power rim fit was checked on unequal
 spans, a crowned scan and the same six windows after STEP readback.
+Checked the rim-only power correction against a full-grid evaluation
+on oblique jets and the six windows, including both slope steps.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
@@ -441,11 +443,15 @@ def _quadrature(poles, order, *, boundary=False):
 def _variation(jet, highlights):
     """Area-weighted residual and squared local norm before quadrature."""
     r = fairfit.graph_variation(jet, highlights=highlights)
+    return r, _local_square(jet, r)
+
+
+def _local_square(jet, r):
     # r already contains sqrt(dA). Remove it from the local norm so
     # higher powers still integrate against one factor of area. Use
     # products without conjugation for the complex-step Jacobian.
     area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
-    return r, np.sum(r*r, axis=1, keepdims=True) / area
+    return np.sum(r*r, axis=1, keepdims=True) / area
 
 
 def _quartic(jet, highlights, quadratic_weight=0.):
@@ -587,17 +593,22 @@ class _GraphLoss:
         self.power, self.rim = power, rim
         self.quadratic_weight = quadratic_weight
         self.area_scale = area_scale
-
-    def _edge_scale(self, square):
-        # Interior quadrature carries area. The padded rows receive
-        # arc weights separately, with no point mass at the corners.
-        return np.where(self.weights > 0, self.area_scale, square)
+        if area_scale is not None:
+            # Include the four zero-mass corners to preserve the signs
+            # of zero derivatives when the quadrature weights are applied.
+            self.edge_rows = np.flatnonzero(weights[:, 0] == 0)
 
     def __call__(self, jet):
         if self.power == 6:
             if self.area_scale is not None:
-                r, square = _variation(jet, self.field)
-                return r * self._edge_scale(square) * _rim_weights(jet, self.weights, self.rim)
+                # Only edge quadrature has a changing multiplier. Keep
+                # the full graph for the face and both complex slope steps.
+                r = fairfit.graph_variation(jet, highlights=self.field)
+                rows = self.edge_rows
+                edge = r[rows]
+                r *= self.area_scale
+                r[rows] = edge * _local_square(jet[rows], edge)
+                return r * _rim_weights(jet, self.weights, self.rim)
             return _weighted_sixth(jet, self.field, self.weights, self.rim)
         if self.power == 4:
             weights = _rim_weights(jet, self.weights, self.rim)
@@ -615,38 +626,47 @@ class _GraphLoss:
         # At fixed slopes the frame, surface area and arc length are
         # constant. Both slope columns still use the complete loss above.
         fairfit._graph_partials(jet, self.field, out)
-        weights = self.weights
-        if self.power > 2:
-            # For s = (r.r)/area the residual is r sqrt(s + k) or r s.
-            # At r=0 the first still has derivative sqrt(k) times dr.
-            # At fixed slopes each component is quadratic in the second
-            # derivatives plus linear in the thirds, including the stripe
-            # Hessian. Scaling these by t and t² scales r by t². Its
-            # derivative at t=1 recovers 2r without revisiting the lights.
-            direction = jet[:, 2:] * [.5, .5, .5, 1., 1., 1., 1.]
-            r = np.einsum("ijk,ik->ij", out, direction)
-            area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
-            square = np.sum(r*r, axis=1, keepdims=True) / area
-            dot = np.einsum("ij,ijk->ik", r, out) / area
-            if self.power == 4:
-                scale = np.sqrt(square + self.quadratic_weight)
-                change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
-            else:
-                scale, change = square, 2*dot
-                if self.area_scale is not None:
-                    scale = self._edge_scale(square)
-                    change[weights[:, 0] > 0] = 0.  # Frozen area multiplier.
-            weights = _rim_weights(jet, weights, self.rim)
-            # Apply the rank-one correction one residual at a time.
-            # A full outer product duplicates all seven columns for
-            # every light, even though each row is independent.
-            for i in range(out.shape[1]):
-                row = out[:, i]
-                row *= scale
-                row += r[:, i:i+1] * change
-                row *= weights
+        if self.power == 2:
+            out *= self.weights[:, :, None]
+            return
+        weights = _rim_weights(jet, self.weights, self.rim)
+        if self.area_scale is None:
+            self._power_partials(jet, out, weights)
         else:
-            out *= weights[:, :, None]
+            # Preserve sample-contiguous columns for the contractions
+            # below. Gathering into sample-major order changes rounding.
+            rows = self.edge_rows
+            edge = out[rows].transpose(1, 2, 0).copy().transpose(2, 0, 1)
+            self._power_partials(jet[rows], edge, weights[rows])
+            out *= self.area_scale
+            out *= self.weights[:, :, None]
+            out[rows] = edge
+
+    def _power_partials(self, jet, out, weights):
+        # For s = (r.r)/area the residual is r sqrt(s + k) or r s.
+        # At r=0 the first still has derivative sqrt(k) times dr.
+        # At fixed slopes each component is quadratic in the second
+        # derivatives plus linear in the thirds, including the stripe
+        # Hessian. Scaling these by t and t² scales r by t². Its
+        # derivative at t=1 recovers 2r without revisiting the lights.
+        direction = jet[:, 2:] * [.5, .5, .5, 1., 1., 1., 1.]
+        r = np.einsum("ijk,ik->ij", out, direction)
+        area = np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True))
+        square = np.sum(r*r, axis=1, keepdims=True) / area
+        dot = np.einsum("ij,ijk->ik", r, out) / area
+        if self.power == 4:
+            scale = np.sqrt(square + self.quadratic_weight)
+            change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
+        else:
+            scale, change = square, 2*dot
+        # Apply the rank-one correction one residual at a time.
+        # A full outer product duplicates all seven columns for
+        # every light, even though each row is independent.
+        for i in range(out.shape[1]):
+            row = out[:, i]
+            row *= scale
+            row += r[:, i:i+1] * change
+            row *= weights
 
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
