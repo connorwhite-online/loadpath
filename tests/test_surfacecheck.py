@@ -75,6 +75,34 @@ def test_zebra_scan_shares_reflections_across_lights_and_strips():
             Q.zebra_scan(panel, *args)
 
 
+def test_zebra_scan_flat_mirror_at_a_distant_origin():
+    # All pole differences survive the translation exactly. A horizontal
+    # mirror reflects straight up at every pixel, with zero stripe phase.
+    u, v = np.mgrid[:6, :6]
+    poles = np.stack((u, v, 0*u), axis=2) * 2.**-10
+    panel = _Panel(poles + [2.**34, -2.**33, 2.**32], 5, 5)
+    image, = Q.zebra_scan(panel, 65, 41, [0.], stripes=90)
+    assert np.all(image == 140)
+
+
+def test_zebra_scan_normal_is_independent_of_units():
+    # Represent (u, v, uv/2) with denominator 1 + 2u. The homogeneous
+    # X coefficients of u + 2u² are 0, 1/2, 3 in the quadratic basis.
+    u, v = np.meshgrid([0., .25, 1.], [0., 1.], indexing="ij")
+    poles = np.stack((u, v, u*v/2), axis=2)
+    weights = [[1., 1.], [2., 2.], [3., 3.]]
+
+    def scan(scale):
+        panel = _Panel(poles*scale, 2, 1, weights=weights)
+        return Q.zebra_scan(panel, 17, 13, [0., 35.], stripes=90)
+
+    reference = Q.zebra_scan(_Panel(poles[::2], 1, 1), 17, 13, [0., 35.], stripes=90)
+    for scale in (2.**-25, 2.**-300, 2.**300):
+        np.testing.assert_array_equal(scan(scale), reference)
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        scan(0.)
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 

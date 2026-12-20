@@ -24,7 +24,8 @@ catch a phantom ridge or a lump before anyone looks:
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
   `zebra_sweep` for a moving stripe pattern checked on a tilted mirror,
-  `zebra_scan` for several light angles on an affine XY scan,
+  `zebra_scan` for several light angles on an affine XY scan, checked
+  on a translated mirror and a scaled rational saddle,
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -719,10 +720,12 @@ def _zebra_axis(surface, axis, count):
 
 def _zebra_normals(a, b):
     n = np.cross(a, b).reshape(-1, 3)
-    lengths = np.linalg.norm(n, axis=1, keepdims=True)
+    # Reuse the cross product buffer and avoid a second XYZ grid of squares.
+    lengths = np.sqrt(np.einsum("ij,ij->i", n, n))
     if not np.all(np.isfinite(lengths) & (lengths > 0)):
         raise ValueError("undefined surface normal on the zebra grid")
-    return n / lengths
+    n /= lengths[:, None]
+    return n
 
 
 @lru_cache(maxsize=1)
@@ -839,7 +842,8 @@ def zebra_scan(surface, width, height, angles, stripes=14):
     Return one grayscale uint8 image per strip angle in degrees from +X.
     The scan spans the image, with u to the right and v up. Use analytic
     spline normals at pixel centres, with no tessellation or visibility
-    test. Checked on a bilinear mirror and six reopened Carrera windows.
+    test. A singular sample has no reflection and raises ValueError.
+    Checked on a bilinear mirror and six reopened Carrera windows.
     """
     from .raster import Camera
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -862,11 +866,17 @@ def zebra_scan(surface, width, height, angles, stripes=14):
     u, v = [(np.arange(n) + .5) / n for n in (width, height)]
     Bu = {i: surface._basis("u", u, i) for i in (0, 1)}
     Bv = {i: surface._basis("v", v, i) for i in (0, 1)}
+    # Only tangent directions matter. Remove the origin before weighting
+    # so its rounding error cannot look like a ripple. A common binary
+    # scale keeps the cross product and its squared length in range.
+    poles = surface.poles - surface.poles[0, 0]
+    _, exponent = np.frexp(np.max(np.abs(poles)))
+    np.ldexp(poles, -exponent, out=poles)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * v.nbytes))
     for start in range(0, width, step):
         cols = slice(start, start + step)
-        d = surface._partials({i: b[cols] for i, b in Bu.items()}, Bv, order=1)
-        normals = np.cross(d[1, 0], d[0, 1]).reshape(-1, 3)
+        d = surface._partials({i: b[cols] for i, b in Bu.items()}, Bv, values=poles, order=1)
+        normals = _zebra_normals(d[1, 0], d[0, 1])
         rays = _reflected_rays(normals, None, camera)
         for image, light in zip(images, lights):
             phase = stripes * _stripe_angles(rays, light)
@@ -949,11 +959,12 @@ def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
 
 
 def _reflection_angles(n, m, camera, axis):
+    n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     return _stripe_angles(_reflected_rays(n, m, camera), _stripe_axes(camera, axis))
 
 
 def _reflected_rays(n, m, camera):
-    n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+    """Reflect the camera rays about unit normals."""
     d = camera.forward
     if camera.perspective:
         # Invert Camera.project at the pixel centre. Only the reflected
@@ -962,7 +973,7 @@ def _reflected_rays(n, m, camera):
         x = (i + 0.5 - camera.width / 2) / camera.focal
         y = (camera.height / 2 - j - 0.5) / camera.focal
         d = d + x[:, None] * camera.right + y[:, None] * camera.up
-    return d - 2.0 * (n * d).sum(axis=1, keepdims=True) * n
+    return d - 2.0 * np.einsum("...i,...i->...", n, d)[:, None] * n
 
 
 def _stripe_axes(camera, axis):
