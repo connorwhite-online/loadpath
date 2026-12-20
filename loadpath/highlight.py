@@ -18,6 +18,8 @@ Its angular derivatives were checked against complex steps and its
 reflection peaks against six reopened Carrera networks.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
+Rectangular probe evaluation of the initial heights and their step
+was checked against paired products on the six Carrera networks.
 Paired peak derivatives were compared with one light at a time on
 mixed slopes and both probe densities of the same six networks.
 Knot-aligned combs on open height graphs were checked against individual
@@ -1514,12 +1516,12 @@ def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform
     """Form only near-contact rows. Limit the step against every height."""
     U, V = rows
     block = S._probe_block_size((U.shape[1] + 2*V.shape[1] + 2) * heights.itemsize)
+    rectangle = S._probe_rectangle(U, V, block)
 
     def evaluate(net):
         values = np.empty(grid.size + len(targets))
         values[:grid.size] = (Bu @ net @ Bv.T).ravel()
-        for sl in S._probe_blocks(len(targets), block):
-            np.einsum('ij,ij->i', U[sl] @ net, V[sl], out=values[grid.size:][sl])
+        S._probe_heights(net, U, V, block, rectangle, values[grid.size:])
         return values
 
     error = evaluate(heights) - np.r_[grid.ravel(), targets]

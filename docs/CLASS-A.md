@@ -1048,6 +1048,46 @@ The control nets, STEP geometry, 48 local reflection peak estimates and
 stayed within 0.48 mm at matching XY. The 24 internal joins retained
 A+ at six readback densities. All 48 exterior edges remain open.
 
+### Reusing repeated probe rows in peak checks
+
+On a rectangular scan, the XYZ acceptance check can multiply each
+distinct U row by the control net once and reuse it across V. Keep the
+usual block shape with padding so the matrix product rounds as before.
+Only full blocks inside the rectangle share products. Check crossing
+blocks, tails and separate triangle contacts in their original order.
+The stripe peak step also uses the height projection's rectangular
+evaluation for both the starting surface and the proposed change.
+
+Compare the six Carrera windows against `952d7ce9` with both stripe
+options enabled. The dense set adds 256 × 256 first hits per window.
+Across 48 dense XYZ checks, the U products processed 285,209 rows
+including padding, down from 1,944,089. All 1,944,089 XYZ results and
+23,130,066 scalar heights matched the paired evaluations exactly.
+
+| Probes | XYZ checks, ms | Stripe step limits, ms | Six fits, ms | Peak traced MiB |
+|---|---:|---:|---:|---:|
+| 45,735 | 14.87 → 15.27 | 3.85 → 3.90 | 847 → 877 | 8.84 → 8.83 |
+| 438,951 | 190.55 → 164.11 | 32.54 → 21.06 | 1,874 → 1,865 | 12.58 → 12.98 |
+
+Medians use 20 alternating warm pairs on one logical CPU with one BLAS
+thread. The first two timings replay the checks separately, holding the
+search direction fixed for the stripe step. On dense probes they saved
+13.9% and 35.3% CPU respectively. Each was faster in 19 of 20 pairs.
+The standard probes had no reusable XYZ blocks.
+
+The six fits include patch extraction and exclude input preparation,
+STEP export, inspection and memory tracing. Overall timing was
+inconclusive. Resampling adjacent pairs together gave 95% intervals
+for CPU savings of −9.2% to 0.7% on the standard set and −3.6% to 5.7%
+on the dense set.
+
+Both sets retained identical control nets, fit reports and reopened STEP
+geometry. All 14,747,616 zebra pixels per set matched at 35°, 80° and
+125°. Corresponding RMS stayed at 0.1475 mm over 442,368 independent
+rays. All 4,186 clipped triangles stayed within 0.48 mm at matching XY.
+All 24 internal joins retained A+ at six densities. The 48 outer edges
+remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

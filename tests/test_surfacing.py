@@ -1520,6 +1520,34 @@ def test_panel_grid_stripe_peaks_preserve_certified_first_step():
     assert kept.fit == dict(first.fit, stripePeakRefinement="skipped")
 
 
+def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
+    from unittest.mock import patch
+    from loadpath import highlight
+
+    # The active site steers the step. A different site limits its length,
+    # then a new measurement at the same UV tightens it further.
+    net = np.arange(16.).reshape(4, 4)
+    u, v = np.indices(net.shape).reshape(2, -1)
+    axes = [S._IndexedProbeBasis(np.eye(4), indices) for indices in (u, v)]
+    rows = tuple(S._AppendedProbeBasis(b, b[9:10]) for b in axes)
+    targets = np.r_[net.ravel(), net[2, 1]]
+    targets[4] += .5
+    targets[9] -= .375
+    shift = net + 1
+
+    def direction(active):
+        np.testing.assert_array_equal(active, -np.eye(16)[4:5])
+        return shift.ravel()
+
+    budget = 5 * (4 + 2*4 + 2) * net.itemsize  # four probes per block
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+        for margin in (.5, .0625):
+            targets[-1] = net[2, 1] - (.5 - margin)
+            change = highlight._peak_step(net, net, np.eye(4), np.eye(4), rows, targets,
+                                          .5, .001, np.eye(16), direction)
+            np.testing.assert_array_equal(change, shift * (min(.125, margin) / shift[2, 1]))
+
+
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():
     from loadpath import highlight
 
@@ -1714,6 +1742,36 @@ def test_panel_grid_scans_xyz_once_on_an_accepted_quadratic():
     np.testing.assert_array_equal(actual.poles, expected.poles)
     assert actual.fit == expected.fit
     assert np.isclose(actual.fit["maxDeviation"], .125)
+
+
+def test_rectangular_xyz_peak_keeps_all_targets_and_separate_contacts():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(558)
+    P = rng.normal(size=(9, 12, 3))*1000
+    block = 32
+    budget = (block+1) * (9 + 4*12 + 6) * P.itemsize
+    # A 14-column scan with a repeated site, an off-grid point and
+    # a lone tail absorbed by the last block. Reverse to move the
+    # scattered point to the other side of the scan.
+    u = np.r_[16, np.arange(16).repeat(14)]
+    v = np.r_[3, np.tile(np.r_[np.arange(13), 12], 16)]
+    for order in (1, -1):
+        U = S._IndexedProbeBasis(rng.normal(size=(17, 9)), u[::order])
+        W = S._IndexedProbeBasis(rng.normal(size=(13, 12)), v[::order])
+        axes = tuple(S._AppendedProbeBasis(b, b[:2]) for b in (U, W))
+        targets = np.zeros((len(U), 5))
+        for rows in S._probe_blocks(len(U), block):
+            targets[rows, 2:] = np.einsum('kij,ij->ik', U[rows] @ P.transpose(2, 0, 1), W[rows])
+        contacts = targets[:2].copy()
+        contacts[1, 3] += .75
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+            assert S._height_peak(P, axes, targets) == 0.
+            for i, k in ((0, 1), (65, 0), (70, 2), (-1, 1)):
+                other = targets.copy()
+                other[i, 2+k] += .125
+                assert S._height_peak(P, axes, other) == S._height_peak(P, (U[:], W[:]), other) > .12
+            assert np.isclose(S._height_peak(P, axes, contacts, len(U)), .75)
 
 
 def test_panel_grid_indexes_repeated_coordinates_without_merging_constraints():

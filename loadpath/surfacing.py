@@ -43,6 +43,8 @@ does:
   position and the first three derivatives, checked on sewn STEP joins.
   Blocked XYZ peak checks were compared with full scans on six Carrera
   networks and a quadratic with its largest error in the final block.
+  Reusing the rectangular XYZ products was checked against paired
+  rows on mixed scans with appended contacts and both Carrera probe sets.
   Indexed probe bases were checked against dense rows on the same six
   networks with extra grid probes and on shuffled repeated coordinates.
   Rectangular scans mixed with scattered probes and triangle contacts
@@ -1972,11 +1974,33 @@ def _height_peak(P, extra, targets, start=0):
     # Budget both bases, three U @ P products, XYZ targets and errors.
     U, W = extra
     block = _probe_block_size((U.shape[1] + 4 * W.shape[1] + 6) * P.itemsize)
+    net = P.transpose(2, 0, 1)
+    rectangle = _probe_rectangle(U, W, block) if not start and len(targets) >= 2*block else None
+    if rectangle is not None:
+        first, end, height, u, v = rectangle
+        # Apply the padded basis to all three coordinates with the
+        # usual block shape. Only complete blocks can share its rows.
+        end = min(end, len(targets))
+        product = (u @ net)[:, :height]
+        width = len(v)
+        del rectangle, u
+    else:
+        first = end = 0
     peak = 0.
     for rows in _probe_blocks(len(targets), block):
-        # A final block may extend beyond the end of its own group.
-        indices = slice(start + rows.start, start + min(rows.stop, len(targets)))
-        delta = np.einsum('kij,ij->ik', U[indices] @ P.transpose(2, 0, 1), W[indices])
+        if rows.stop <= end and first <= rows.start and rows.stop - rows.start == block:
+            # A full block may start partway along a grid row. Evaluate
+            # the enclosing rows and compare only this block's targets.
+            lo, skip = divmod(rows.start - first, width)
+            hi = (rows.stop - first + width - 1) // width
+            # Keep each coordinate contiguous across the probe rows.
+            points = np.einsum('kij,lj->kil', product[:, lo:hi], v)
+            delta = points.reshape(3, -1).T[skip:skip+block]
+        else:
+            # Keep crossing blocks, short tails and appended contacts
+            # in the same groups as a fully scattered scan.
+            indices = slice(start + rows.start, start + min(rows.stop, len(targets)))
+            delta = np.einsum('kij,ij->ik', U[indices] @ net, W[indices])
         delta -= targets[rows, 2:]
         peak = np.maximum(peak, np.linalg.norm(delta, axis=1).max())
     return peak
@@ -2062,6 +2086,21 @@ def _find_probe_rectangle(U, W, block):
     return None
 
 
+def _probe_heights(z, U, W, block, rectangle, out):
+    """Write one height per probe, preserving the original block reductions."""
+    if rectangle is not None:
+        first, end, height, u, v = rectangle
+        # Keep the same inner dot product and one result per probe.
+        np.einsum('ij,kj->ik', (u @ z)[:height], v, out=out[first:end].reshape(height, len(v)))
+    for rows in _probe_blocks(len(out), block):
+        # Keep crossing and partial blocks in their original shape,
+        # including any appended contacts.
+        if (rectangle is not None and first <= rows.start and rows.stop <= end
+                and rows.stop - rows.start == block):
+            continue
+        np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=out[rows])
+
+
 def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
     """Project the heights into slabs using only active point constraints.
 
@@ -2090,17 +2129,7 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         error = np.empty(a.size + len(probes), dtype=np.result_type(a, U, W, z, probes))
         error[:a.size] = a
         b = error[a.size:]
-        if rectangle is not None:
-            first, end, height, u, v = rectangle
-            # Keep the same inner dot product and one result per probe.
-            np.einsum('ij,kj->ik', (u @ z)[:height], v, out=b[first:end].reshape(height, len(v)))
-        for rows in _probe_blocks(len(b), block):
-            # Keep crossing and partial blocks in their original shape,
-            # including any appended contacts.
-            if (rectangle is not None and first <= rows.start and rows.stop <= end
-                    and rows.stop - rows.start == block):
-                continue
-            np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=b[rows])
+        _probe_heights(z, U, W, block, rectangle, b)
         b -= probes
         return error
 
