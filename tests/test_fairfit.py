@@ -2849,6 +2849,44 @@ def test_balanced_rim_matches_dense_sixth_power_model():
         np.testing.assert_array_equal(value, 0.)
 
 
+def test_balanced_rim_shares_only_builtin_slope_steps():
+    from unittest.mock import patch
+    from loadpath import highlight as h, stripefield
+
+    class CustomField(stripefield.Field):
+        def residual(self, t, frame):
+            return t[:, :2]**2
+
+    poles = (7, 6)
+    nodes, weights = h._quadrature(poles, 3, boundary=True)
+    rows, tangent, w = h._rim_rule(poles, 3)
+    rim = rows, tangent, w * np.linspace(0., 1., len(w))**3
+    basis = h._TensorBasis(poles, (9., 15.), nodes, None)
+    rng = np.random.default_rng(5873)
+    jet = rng.normal(size=(len(weights), 9))
+    flat, tilted, steep = np.flatnonzero(weights[:, 0])[:3]
+    jet[flat] = 0.
+    jet[tilted, 2:] = 0.
+    jet[steep, :2] = [-12., 8.]
+    jet.flags.writeable = False
+    delta = rng.normal(size=np.prod(poles))
+    for field in (None, stripefield.Field(angles=[0., 90.]), CustomField()):
+        face = h._GraphLoss(field, weights)
+        loss = h._GraphLoss(field, weights, 6, rim)
+        r = loss(jet).ravel()
+        r.flags.writeable = False
+        with patch.object(ff, "graph_variation", wraps=ff.graph_variation) as graph, \
+                patch.object(basis, "normal_equations", wraps=basis.normal_equations) as solve:
+            h._balanced_rim_equations(basis, loss, jet, delta, r)
+        steps = sum(np.iscomplexobj(call.args[0]) for call in graph.call_args_list)
+        assert steps == (18 if isinstance(field, CustomField) else 2)
+        # Even where the sixth power has zero derivative, the area
+        # loss retains its own fixed-slope columns and face weights.
+        actual, _, value = solve.call_args.args
+        np.testing.assert_array_equal(actual, h._partials(face, jet))
+        np.testing.assert_array_equal(value, face(jet).ravel())
+
+
 def test_highlight_tensor_refinement_matches_dense_normal_equations():
     from loadpath import highlight, stripefield
 
@@ -4541,6 +4579,7 @@ if __name__ == "__main__":
               test_height_graph_variation_and_jacobian_match_fairfit,
               test_highlight_rectangular_basis_and_quartic_derivatives,
               test_balanced_rim_matches_dense_sixth_power_model,
+              test_balanced_rim_shares_only_builtin_slope_steps,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_highlight_local_gram_keeps_cross_terms_between_derivative_orders,
               test_highlight_blocked_products_match_both_rectangular_orientations,

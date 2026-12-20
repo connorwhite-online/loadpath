@@ -18,7 +18,8 @@ bounds on a moving peak with interleaved probes and six Carrera scans.
 The optional rim loss is checked against line integrals on a tilted
 graph and independent reflection scans of the reopened windows.
 The balanced rim model linearizes variation before taking its sixth
-power. Checked against dense derivatives and the reopened Carrera doors.
+power. Shared slope derivatives were checked against separate loss
+evaluations, dense derivatives and the reopened Carrera doors.
 The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. Repeated steps and perimeter backtracking
 were checked on the same reopened scans and synthetic height fields.
@@ -256,14 +257,24 @@ class _TensorBasis:
         return gram
 
 
-def _partials(residual, jet):
+def _partials(residual, jet, *, face_slopes=None):
     # Each perturbation and the graph formulas read one column at a time.
     # Custom fields may change the residual, so differentiate those in full.
     graph = isinstance(residual, _GraphLoss) and (residual.field is None or type(residual.field) is Field)
     perturbed = jet.astype(complex, order="F")
     for i in range(2 if graph else jet.shape[1]):
         perturbed[:, i] += 1e-30j
-        values = residual(perturbed).imag
+        if face_slopes is None:
+            values = residual(perturbed).imag
+        else:
+            # Both rim losses use the same perturbed graph. Extract
+            # the area term before applying the local sixth power and
+            # replacing surface weights by arc lengths on edge rows.
+            raw, square = _variation(perturbed, residual.field)
+            face_slopes[:, :, i] = (raw * residual.weights).imag * 1e30
+            weights = _sixth_weights(perturbed, residual.weights, residual.rim)
+            values = (raw * square * weights).imag
+            del raw, square
         if i == 0:
             # Keep only the two slope columns during the complex light
             # evaluations. Their work arrays can be larger than the jets.
@@ -274,13 +285,18 @@ def _partials(residual, jet):
         perturbed[:, i] -= 1e-30j
     if graph:
         del perturbed
-        # The analytic derivatives fill entire sample columns. Keep
-        # them contiguous until the per-sample matrix products below.
-        columns = np.empty((partials.shape[1], jet.shape[1], len(jet)), dtype=partials.dtype)
-        columns[:, :2] = partials.transpose(1, 2, 0)
-        partials = columns.transpose(2, 0, 1)
-        residual.fixed_slope_partials(jet, partials[:, :, 2:])
+        partials = _complete_partials(residual, jet, partials)
     return np.ascontiguousarray(partials)
+
+
+def _complete_partials(residual, jet, slopes):
+    # The analytic derivatives fill entire sample columns. Keep
+    # them contiguous until the per-sample matrix products below.
+    columns = np.empty((slopes.shape[1], jet.shape[1], len(jet)), dtype=slopes.dtype)
+    columns[:, :2] = slopes.transpose(1, 2, 0)
+    partials = columns.transpose(2, 0, 1)
+    residual.fixed_slope_partials(jet, partials[:, :, 2:])
+    return partials
 
 
 def _linearise(residual, jet, basis):
@@ -305,13 +321,21 @@ def _balanced_rim_equations(basis, loss, jet, delta, r):
     counter-scale R in its radial direction to preserve J.T @ R.
     """
     values = r.reshape(len(jet), -1)
+    # Retain only the two complex-step columns for the face solve.
+    # Custom lighting still differentiates each full loss separately.
+    slopes = None
+    if loss.field is None or type(loss.field) is Field:
+        slopes = np.empty((*values.shape, 2))
+    partials = _partials(loss, jet, face_slopes=slopes)
     length = np.linalg.norm(values, axis=1, keepdims=True)
     unit = np.divide(values, length, out=np.zeros_like(values), where=length > 0)
-    partials = _partials(loss, jet)
     transverse, radial = np.sqrt(3.), np.sqrt(15./9.)
     along = np.einsum("ij,ijk->ik", unit, partials)
     partials *= transverse
-    partials += (radial - transverse) * unit[:, :, None] * along[:, None, :]
+    # Apply one row at a time to leave room for the saved slopes.
+    for i in range(unit.shape[1]):
+        partials[:, i] += (radial - transverse) * unit[:, i:i+1] * along
+    del along, unit, length
     H, g = basis.normal_equations(partials, delta, r / radial)
     del partials
 
@@ -322,7 +346,13 @@ def _balanced_rim_equations(basis, loss, jet, delta, r):
     residual = quadratic(jet).ravel()
     area = np.sum(loss.weights**2 * np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True)))
     scale = ((residual @ residual) / area)**2
-    Q, b = _normal_equations(basis, quadratic, jet, delta, residual)
+    if slopes is None:
+        Q, b = _normal_equations(basis, quadratic, jet, delta, residual)
+    else:
+        partials = _complete_partials(quadratic, jet, slopes)
+        del slopes
+        partials = np.ascontiguousarray(partials)
+        Q, b = basis.normal_equations(partials, delta, residual)
     return H + scale * Q, g + scale * b
 
 

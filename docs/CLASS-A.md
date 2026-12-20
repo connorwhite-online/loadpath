@@ -3342,6 +3342,43 @@ rendering. The median total rose 4.6% (95% bootstrap interval of
 1.8% to 8.0%, resampling adjacent pairs of opposite order together).
 Time guarded fairfit separately over 20 warm runs.
 
+### Sharing the two slope derivatives during balanced rim fitting
+
+Compare `balancedRim` in the preceding command with `f47314f6`.
+Each complex slope step already evaluates the surface and lights.
+Keep the two face derivatives before applying the local sixth power
+and the edge weights. This preserves the area term even where the
+powered residual or a rim weight vanishes. Compute the other seven
+columns separately for each loss. Apply the radial correction one
+residual at a time to make room for the saved columns. Custom fields
+still differentiate both complete losses.
+
+Only the doors took balanced rim steps. Across their nine systems,
+complex graph evaluations fell from 36 to 18. All nine matrices and
+right-hand sides matched exactly. The largest median peak allocation
+traced by Python over four warm pairs stayed at 7.02 MiB per system
+and 12.56 MiB per door fit.
+
+| Median warm CPU | Before | After | 95% interval for savings |
+|---|---:|---:|---:|
+| Nine systems | 270.0 ms | 243.8 ms | 8.3% to 14.1% |
+| Both doors | 732.6 ms | 674.8 ms | 5.6% to 11.0% |
+| All six fits | 2036.9 ms | 1986.7 ms | −1.0% to 4.5% |
+
+Replay the nine systems over 40 alternating pairs. Time complete fits
+over 20 alternating pairs per window as above.
+The door fits took 7.9% less CPU at the median and were faster in 18
+of 20 pairs. The six-window median fell 2.5%, with an interval that
+includes zero.
+
+All 78 STEP data sections and both zebra sheets matched. The six
+balanced windows retained A+ on 74 grading grids, with the same
+0.499917 mm triangle upper bound. RMS stayed at 0.145494 mm on
+221,184 midpoint rays and 0.145547 mm on another 884,736 disjoint
+rays (384 × 384 per window). No ray missed by more than 0.5 mm.
+The 40-light field RMS and peak stayed at 8.606 and 51.116 µrad/mm².
+All 32 synthetic crest fits kept the same control points and decisions.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
