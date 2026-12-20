@@ -668,6 +668,26 @@ def test_zebra_products_and_paired_lights_match_individual_peaks():
         np.testing.assert_allclose(jac[i:i+1], hf._zebra_jacobian(point, 350., angle), rtol=1e-12)
 
 
+def test_zebra_squared_controls_keep_product_order_and_signed_zeros():
+    from math import comb
+    from loadpath import highlightfit as hf
+
+    rng = np.random.default_rng(415)
+    terms = rng.normal(size=(5, 7, 17))
+    terms *= np.exp2(rng.integers(-30, 31, size=terms.shape))
+    terms[:, ::2, -1] = -0.
+    # Accumulate the full five products before reducing either vector.
+    products = np.zeros((5, 13, 17))
+    for i in range(7):
+        products[:, i:i+7] += terms[:, i:i+1] * terms
+    dx, dy, sx, sy, den = products
+    expected = np.stack((dx+dy, sx+sy, den), axis=-1).swapaxes(0, 1)
+    expected /= np.array([comb(12, i) for i in range(13)])[None, :, None]
+    got = np.empty((17, 13, 3))
+    hf._squared_zebra_controls(*terms, got)
+    np.testing.assert_array_equal(got.view(np.uint64), expected.view(np.uint64))
+
+
 def test_patch_peak_gradients_use_each_winning_site_and_light():
     from loadpath import highlight as h, highlightfit as hf
 

@@ -1251,6 +1251,35 @@ matched. RMS at matching XY on 442,368 independent rays stayed at
 The 24 internal joins retained A+ at six densities. The 48 exterior
 edges remain open.
 
+### Building the squared stripe bounds one probe at a time
+
+The all-angle search squares five degree-six polynomials at each probe.
+Reuse two rows of 13 coefficients to write the squared direction,
+spacing and denominator controls directly. Accumulate each product
+in the original order before adding vector components. This preserves
+ties and keeps the temporary storage for those products independent of
+the number of probes. The common-frame comparison still uses signed
+degree-six vectors.
+
+Against `22273f05`, all 9,930,726 coefficients matched bit for bit on the
+two Carrera sets. All 186 searches, including rejected trials, returned
+identical bounds, probes and angles. On 1,369 probes, peak traced memory
+for building the controls fell from 1,590 to 1,301 KiB. The 24 internal
+joins retained A+ on STEP readback at all six densities. The 48 exterior
+edges remain open. All 14,747,616 zebra pixels matched on each set.
+
+| Probes | Control construction, ms | All-angle search, ms | Search CPU saved (95% interval) | Six fits, ms |
+|---|---:|---:|---:|---:|
+| 45,735 | 253 → 203 | 598 → 550 | 8.0% (6.2–10.7%) | 3,882 → 3,856 |
+| 438,951 | 271 → 217 | 628 → 575 | 8.4% (6.1–13.9%) | 6,123 → 5,999 |
+
+Each column gives median CPU time over 20 alternating warm pairs with
+one logical CPU and one BLAS thread per series. Search includes control
+construction. The full fits include patch extraction and exclude STEP
+export and checks. Resampling adjacent pairs together gave inconclusive
+full-fit savings on both sets. With empty compilation caches the first
+roof search took 11.24 → 12.37 s on average over two runs per version.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

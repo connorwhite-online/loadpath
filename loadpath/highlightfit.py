@@ -40,6 +40,8 @@ Matching each fitting light separately is checked against moving peaks
 and one-degree light sweeps on those same six faces.
 The ordered polynomial products and final angle reconstruction were
 checked against the original controls and winners of the Carrera scans.
+Squaring the degree-six polynomials one probe at a time was checked
+against the full products on mixed scales and both Carrera probe sets.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
 Gathering reflected parents and tracking subdivision intervals were
@@ -86,6 +88,7 @@ Packing linear constraints for SLSQP is checked against the separate
 callbacks, both Carrera control nets per face and the reopened STEPs.
 """
 from copy import copy, deepcopy
+from math import comb
 from typing import NamedTuple
 
 import numpy as np
@@ -296,9 +299,40 @@ def _stripe_product(a, b):
     return result
 
 
+_SQUARE_WEIGHTS = np.array([comb(12, i) for i in range(13)], dtype=float)
+
+
+@register_jitable(inline="always")
+def _stripe_square(a, probe, out):
+    """Square one degree-six polynomial in the order of _stripe_product."""
+    # Doubling cross terms would change the rounding of nearly tied peaks.
+    for j in range(13):
+        out[j] = 0.
+    for i in range(7):
+        for j in range(7):
+            out[i+j] += a[i, probe] * a[j, probe]
+
+
+@njit(cache=True, error_model="numpy")
+def _squared_zebra_controls(dx, dy, sx, sy, den, net):
+    """Write degree-twelve Bernstein controls using two fixed scratch rows."""
+    x, y = np.empty(13), np.empty(13)
+    for p in range(len(net)):
+        _stripe_square(dx, p, x)
+        _stripe_square(dy, p, y)
+        for j in range(13):
+            net[p, j, 0] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
+        _stripe_square(sx, p, x)
+        _stripe_square(sy, p, y)
+        for j in range(13):
+            net[p, j, 1] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
+        _stripe_square(den, p, x)
+        for j in range(13):
+            net[p, j, 2] = x[j] / _SQUARE_WEIGHTS[j]
+
+
 def _write_zebra_controls(jets, size, common_frame, net):
     """Write one block of homogeneous stripe controls in probe order."""
-    from math import comb
 
     # Rows store coefficients in increasing powers of v, one column
     # per probe. Set u=1-t and v=t after multiplying the polynomials.
@@ -371,10 +405,13 @@ def _write_zebra_controls(jets, size, common_frame, net):
     # Bound the squared norms directly. A constant rate can have a
     # rotating vector, whose component hull would need many splits.
     # Keep each probe's controls together for the hull scan and splits.
+    if not config.DISABLE_JIT:
+        _squared_zebra_controls(dx, dy, sx, sy, den, net)
+        return
     net[:, :, 0] = (mul(dx, dx) + mul(dy, dy)).T
     net[:, :, 1] = (mul(sx, sx) + mul(sy, sy)).T
     net[:, :, 2] = mul(den, den).T
-    net /= np.array([comb(12, i) for i in range(13)])[None, :, None]
+    net /= _SQUARE_WEIGHTS[None, :, None]
 
 
 @njit(cache=True)
