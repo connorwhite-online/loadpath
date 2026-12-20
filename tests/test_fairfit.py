@@ -931,6 +931,39 @@ def test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order():
             assert zd.zebra_change(base, trial, 1., 1e-9) == expected
 
 
+def test_zebra_change_reuses_only_fixed_reference_hulls():
+    from unittest.mock import patch
+    from loadpath import surfacing as S, zebradelta as zd
+
+    # Tied reference probes survive both quadrants. Changing just the
+    # candidate count switches the same arc between eager and deferred
+    # subdivision under the small matrix budget. An identity Hessian
+    # and a diagonal rank-one cubic give a spacing peak at 45 degrees.
+    trial = np.array([[0., 0., 1., 0., 1., 1., 1., 1., 1.]])
+    base = np.tile(trial, (24, 1))
+    base[:, 5:] *= .1
+    cache = zd._ReferenceCache()
+
+    def check(candidate, size=45.):
+        expected = zd.zebra_change(base, candidate, size, 1e-7)
+        assert zd.zebra_change(base, candidate, size, 1e-7, _cache=cache) == expected
+
+    budget = 32*7*6*base.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+        check(trial)
+        saved = cache.arcs.copy()
+        assert len(saved) > 2
+        check(np.tile(trial, (24, 1)))
+        check(trial*.9)
+        assert all(cache.arcs[k] is v for k, v in saved.items())
+        assert base.nbytes + sum(a.nbytes for v in cache.arcs.values() for a in v) <= budget
+        # In-place edits and a change in physical scale must invalidate
+        # the old hulls even if the number and order of probes agree.
+        base[-1, 5:] *= 2
+        check(trial)
+        check(trial, 10.)
+
+
 def test_zebra_change_shared_weights_match_separate_control_bounds():
     from loadpath import zebradelta as zd
 
@@ -5029,6 +5062,7 @@ if __name__ == "__main__":
               test_zebra_change_checks_equal_fields_once_and_keeps_the_winners,
               test_zebra_change_keeps_the_first_site_and_winning_light,
               test_zebra_change_deferred_children_keep_both_quadrants_and_probe_order,
+              test_zebra_change_reuses_only_fixed_reference_hulls,
               test_zebra_change_shared_weights_match_separate_control_bounds,
               test_zebra_change_checks_residuals_only_on_resolved_arcs,
               test_zebra_change_only_counts_bounds_on_final_arcs,

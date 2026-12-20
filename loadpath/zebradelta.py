@@ -8,6 +8,8 @@ Deferred subdivisions and separate hull allocations are checked against
 the same searches, including ties and unresolved denominator controls.
 Shared weights for direction and spacing are checked against independent
 control reductions and both losses on the reopened Carrera faces.
+Reusing reference bounds is checked against fresh searches and both
+continuous fit losses on all six Carrera panels.
 """
 from math import comb
 
@@ -119,7 +121,9 @@ def _reference_bounds(x):
     a = _squares(x)
     al, ah, ae, ai = _envelope(a)
     floor = _residual_bound(a, ai, ae, True) if np.isfinite(ah).all() else None
-    return al, ah, ae, ai, floor
+    # Keep one array signature when the bounds cross the JIT boundary.
+    # A missing floor only matters if both hulls resolve on this arc.
+    return al, ah, ae, ai, np.empty(0) if floor is None else floor
 
 
 @njit(cache=True)
@@ -129,7 +133,12 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
     Keep the small hull reductions and endpoint comparisons together.
     A tie retains the first endpoint visited, including at quadrant seams.
     """
-    al, ah, ae, ai, floor = _reference_bounds(x)
+    return _compare(_reference_bounds(x), y, start, width, sign, margin, best, upper, lights)
+
+
+@njit(cache=True)
+def _compare(bounds, y, start, width, sign, margin, best, upper, lights):
+    al, ah, ae, ai, floor = bounds
     b = _squares(y)
     bl, bh, be, bi = _envelope(b)
     for end in range(2):
@@ -147,7 +156,7 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
     # using its upper bound for a negative numerator. The independent
     # bound also covers zero sums.
     ceiling = _residual_bound(b, bi, ae, False)
-    if floor is None or ceiling is None:
+    if not len(floor) or ceiling is None:
         raise ValueError("nonfinite stripe residual")
     delta = ceiling - floor
     cap = bh - al
@@ -171,7 +180,41 @@ def _child(matrix, net, indices):
     return out
 
 
-def _changes(before, after, atol):
+class _ReferenceCache:
+    """Keep only the fixed half of repeated searches on one local model."""
+
+    # In warmed two-trial comparisons the cost of crossing the JIT
+    # boundary outweighed reuse below 16 reference sites per arc.
+    min_sites = 16
+
+    def __init__(self):
+        self.key = None
+        self.arcs = {}
+
+    def prepare(self, reference, size):
+        # The traversal reflects its control net in place. Neither those
+        # controls nor a mutable view of the input can identify the model.
+        if len(reference) < self.min_sites or reference.nbytes >= S._BASIS_CACHE_MAX_ENTRY:
+            return None
+        key = float((classa.STRIPE_PITCH/size)**2), reference.tobytes()
+        if key != self.key:
+            self.arcs.clear()
+            self.key = key
+            self.room = S._BASIS_CACHE_MAX_ENTRY - len(key[1])
+        return self
+
+    def bounds(self, node, x):
+        bounds = self.arcs.get(node)
+        if bounds is None:
+            bounds = _reference_bounds(x)
+            cost = sum(v.nbytes for v in bounds)
+            if cost <= self.room:
+                self.arcs[node] = bounds
+                self.room -= cost
+        return bounds
+
+
+def _changes(before, after, atol, cache=None):
     halves = classa._halves(6)
     left, right = halves[:7], halves[7:]
     limit = S._BASIS_CACHE_MAX_ENTRY // before[0].nbytes
@@ -179,18 +222,21 @@ def _changes(before, after, atol):
     upper = best.copy()
     lights = np.empty((2, 2))
     margin = float(atol/2)
-    for sign in (1, -1):
+    for root, sign in enumerate((1, -1), 1):
         if sign < 0:
             # Reflect the second light coordinate for the other quadrant.
             for net in (before, after):
                 net[:, 1::2, :5] *= -1
-        pending = [(before, after, 0., 1., None)]
+        pending = [(before, after, 0., 1., None, root)]
         while pending:
-            x, y, start, width, deferred = pending.pop()
+            x, y, start, width, deferred, node = pending.pop()
             if deferred is not None:
                 x = _child(right, x, deferred[0])
                 y = _child(right, y, deferred[1])
-            active = _visit(x, y, start, width, sign, margin, best, upper, lights)
+            if cache is None or len(x) < cache.min_sites:
+                active = _visit(x, y, start, width, sign, margin, best, upper, lights)
+            else:
+                active = _compare(cache.bounds(node, x), y, start, width, sign, margin, best, upper, lights)
             if active is None:
                 continue
             if width <= np.finfo(float).eps:
@@ -199,13 +245,20 @@ def _changes(before, after, atol):
             width *= .5
             # Visit the left half first. For large arcs retain the parents
             # and active indices until the right half is actually needed.
+            # The reference winners depend only on the reference path.
+            # Encode left/right and separate/batched matrix products so
+            # even a change in subdivision layout cannot reuse a bound.
+            node *= 4
             if len(ai) + len(bi) > limit:
-                pending.append((x, y, start + width, width, active))
-                pending.append((_child(left, x, ai), _child(left, y, bi), start, width, None))
+                pending.append((x, y, start + width, width, active, node+3))
+                pending.append((_child(left, x, ai), _child(left, y, bi), start, width, None, node+2))
             else:
-                a, b = halves @ x[ai], halves @ y[bi]
-                pending.append((a[:, 7:], b[:, 7:], start + width, width, None))
-                pending.append((a[:, :7], b[:, :7], start, width, None))
+                # flatnonzero keeps sites in order. Below the root
+                # each 7x6 matrix is contiguous even in a sibling view.
+                a = halves @ (x if len(ai) == len(x) and x[0].flags.c_contiguous else x[ai])
+                b = halves @ (y if len(bi) == len(y) and y[0].flags.c_contiguous else y[bi])
+                pending.append((a[:, 7:], b[:, 7:], start + width, width, None, node+1))
+                pending.append((a[:, :7], b[:, :7], start, width, None, node))
 
     # Preserve NumPy's scalar arctan2 rounding for the mirror-law recheck.
     angles = np.array([np.arctan2(v, u) % np.pi for v, u in lights])
@@ -213,7 +266,7 @@ def _changes(before, after, atol):
     return best, upper, angles
 
 
-def zebra_change(reference, candidate, size, atol):
+def zebra_change(reference, candidate, size, atol, *, _cache=None):
     """Bound the largest signed change in each peak over a half turn.
 
     At each light take the maximum over each surface's probes separately,
@@ -250,7 +303,9 @@ def zebra_change(reference, candidate, size, atol):
     if same:
         best = upper = angles = np.zeros(2)
     else:
-        best, upper, angles = _changes(before, controls(candidate), atol)
+        if _cache is not None:
+            _cache = _cache.prepare(reference, size)
+        best, upper, angles = _changes(before, controls(candidate), atol, _cache)
 
     # Recheck every site in the original mirror law, including ties and
     # sites discarded on earlier arcs. Reserve half the tolerance for this.

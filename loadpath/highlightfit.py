@@ -974,14 +974,14 @@ def _height_jets(D, normal, span):
     return np.column_stack([(D[i, j] @ normal) / (sx**i * sy**j) for i, j in fairfit._DERIVS])
 
 
-def _peak_changes(reference, candidate, size, peaks):
+def _peak_changes(reference, candidate, size, peaks, cache=None):
     from .zebradelta import zebra_change
 
     if not peaks:
         return None
     atol = _GUARD_RTOL * min(p["lower"] for p in peaks.values())
     try:
-        return zebra_change(reference, candidate, size, atol)
+        return zebra_change(reference, candidate, size, atol, _cache=cache)
     except ValueError:
         return None
 
@@ -1032,7 +1032,9 @@ class _ZebraObjective:
                 self.base = jets, uv, poles, span
                 self.active = set(zip(sites, light*self.stride, kind))
                 if self.continuous:
+                    from .zebradelta import _ReferenceCache
                     self.crossings = set()
+                    self._arc_cache = _ReferenceCache()
                 self._last_scan = None
         for k, key in enumerate(("direction", "logSpacing")):
             peak = self.reference[key]
@@ -1110,7 +1112,10 @@ class _ZebraObjective:
         return _peak_inequalities(rows, -norm/limit)
 
     def _changes(self, trial, *, reference=None):
-        return _peak_changes(self.base[0] if reference is None else reference, trial, self.size, self.reference)
+        # Reopened or materialized poles get their own full comparison.
+        if reference is not None:
+            return _peak_changes(reference, trial, self.size, self.reference)
+        return _peak_changes(self.base[0], trial, self.size, self.reference, self._arc_cache)
 
     def separate_changes(self, trial, Q):
         """Add both winning sites at a rise between protected lights."""
