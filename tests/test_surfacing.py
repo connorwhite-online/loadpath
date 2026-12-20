@@ -1669,6 +1669,13 @@ def test_panel_grid_checks_perimeter_peaks_at_individual_lights():
     sizes = {tuple(map(len, call.args[1])) for call in screen.call_args_list if call.kwargs.get("reverse")}
     low, high = _GRADE_GRIDS
     assert all((n, n) in sizes for n in range(low, high+1))
+    # Include the original scan densities too. A square grid of the
+    # same size does not necessarily pass through the off-centre seam.
+    walks = [call.args[1] for call in screen.call_args_list if call.kwargs.get("reverse")]
+    for axis, knots in enumerate((refined.uknots, refined.vknots)):
+        breaks = np.unique(knots)
+        crossed = {len(grid[1-axis]) for grid in walks if np.isin(breaks, grid[axis]).all()}
+        assert set(range(low, high+1)) <= crossed
     assert refined.fit["stripeLightCorrection"] == "accepted"
     assert np.all(peaks(refined) < peaks(first))
     assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
@@ -1795,6 +1802,30 @@ def test_stripe_peak_step_exchanges_first_tied_contact_and_skips_zero_motion():
     assert change[0, 1] == -.25
 
 
+def test_panel_grid_light_sweep_catches_a_turn_between_square_grid_sections():
+    from loadpath import classa, highlight
+    from loadpath.panel import _GRADE_GRIDS
+
+    # Two quintic spans across a ripple, with amplitude 4v(1-v).
+    # The 22-station walk detects a third turn only near the centre,
+    # which falls between the 22 transverse stations.
+    x, y = np.meshgrid([0., 10., 30., 50., 70., 90., 100.], np.arange(6)*20., indexing="ij")
+    z = np.outer([1, -1, 1, -3, 0, -3, 2], [0., .8, 1.2, 1.2, .8, 0.])
+    low, high = _GRADE_GRIDS
+    for xyz in ((x, y, z), (y.T, x.T, z.T)):
+        surface = S.Surface(np.stack(xyz, axis=-1), 5, 5)
+        ev = classa._BSplineFace.from_surface(surface)
+        axes = tuple(np.linspace(0, 1, 12*(n-5)+1) for n in surface.poles.shape[:2])
+        for n in range(low, high+1):
+            assert highlight._regular_span_combs(ev, (np.linspace(0, 1, n),)*2, reverse=True)
+        assert highlight._regular_span_combs(ev, axes, reverse=True)
+        grid = next(grid for grid in highlight._crossed_grids(axes)
+                    if not highlight._regular_span_combs(ev, grid, reverse=True))
+        assert sorted(map(len, grid)) == [13, 22]
+        assert highlight._regular_span_combs(ev, grid)
+        assert not highlight._regular_span_combs(ev, grid, reverse=True)
+
+
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():
     from loadpath import highlight
 
@@ -1811,14 +1842,11 @@ def test_turn_leg_includes_arc_and_cross_slope_derivatives():
         np.testing.assert_allclose(np.sum(gradient*direction), perturbed.imag/1e-20, rtol=1e-10)
 
 
-def test_panel_grid_repairs_bracketed_turns_after_peak_step():
-    from unittest.mock import patch
-    from loadpath import classa, highlight, panelerror
-
+def _bracket_grid(size, frequency):
     def panel(u, v):
         x, y = 2*u - 1, 1 - 2*v
-        z = -.4*x*x - .48*y*y + .2*x*y + .025*np.cos(8.5*x - .2*y + .3) + .25*y**3
-        return np.stack((6.9*x, 6.9*y, z), axis=-1)
+        z = -.4*x*x - .48*y*y + .2*x*y + .025*np.cos(frequency*x - .2*y + .3) + .25*y**3
+        return np.stack((size*x, size*y, z), axis=-1)
 
     X = panel(*np.mgrid[0:1:19j, 0:1:16j])
     uv = np.mgrid[0:1:9j, 0:1:9j].reshape(2, -1).T
@@ -1828,6 +1856,14 @@ def test_panel_grid_repairs_bracketed_turns_after_peak_step():
     opts = dict(u_seams=[9], v_seams=[], poles=(7, 7), max_deviation=.05, peak_method="project",
                 peak_samples=np.column_stack((uv, xyz)), peak_triangles=triangles, triangle_precision=1e-5,
                 refine_stripes=True, refine_stripe_peaks=True)
+    return X, opts, uv, xyz, triangles
+
+
+def test_panel_grid_repairs_bracketed_turns_after_peak_step():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelerror
+
+    X, opts, uv, xyz, triangles = _bracket_grid(6.9, 8.5)
     with patch.object(highlight, "_bracket_penalty", return_value=None):
         first, _ = S.fit_panel_grid(X, .025, **opts)
     refined, pieces = S.fit_panel_grid(X, .025, **opts)
@@ -1849,6 +1885,28 @@ def test_panel_grid_repairs_bracketed_turns_after_peak_step():
         kept, _ = S.fit_panel_grid(X, .025, **opts)
     assert repair.called and kept.fit == first.fit
     np.testing.assert_array_equal(kept.poles, first.poles)
+
+
+def test_panel_grid_redirects_a_light_step_blocked_by_a_bracketed_turn():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelerror
+
+    X, opts, uv, xyz, triangles = _bracket_grid(7.5, 8.)
+    # Here the earlier repair has no work to do. Only the final light
+    # correction brings back a turn. Compare against backtracking alone.
+    with patch.object(highlight, "_bracket_penalty", return_value=None):
+        shortened, _ = S.fit_panel_grid(X, .025, **opts)
+    with patch.object(highlight, "_bracket_penalty", wraps=highlight._bracket_penalty) as penalty:
+        refined, pieces = S.fit_panel_grid(X, .025, **opts)
+    assert "stripeCombRepair" not in refined.fit
+    assert refined.fit["stripeLightCorrection"] == "accepted"
+    assert not np.array_equal(refined.poles, shortened.poles)
+    blocked, _, grid, _ = penalty.call_args.args
+    for surface, clear in ((blocked, False), (refined, True)):
+        ev = classa._BSplineFace.from_surface(surface)
+        assert highlight._regular_span_combs(ev, grid, reverse=True) == clear
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .05
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
 
 
 def test_panel_grid_peak_correction_respects_reversals_between_short_axis_sections():

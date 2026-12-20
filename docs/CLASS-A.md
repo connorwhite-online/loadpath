@@ -1478,7 +1478,7 @@ zebra pixels matched. All 4,186 clipped triangles remained within
 0.48 mm at matching XY. All 24 internal joins retained A+ at six
 densities. The 48 exterior edges remain open.
 
-A separate off-grid check still flags a windshield reversal on both
+A separate off-grid check flagged a windshield reversal on both
 revisions and both probe sets. Walking U backwards at 22 stations
 and V = 0.2925 gives three bracketed turns (limit two). The 22 × 22
 screen misses that section. Using the knot-aligned transverse
@@ -1516,6 +1516,54 @@ All 4,186 clipped triangles met 0.48 mm. All 24 internal joins kept
 A+ at six densities. The 48 exterior edges remain open. At 1,000
 transverse midpoints the 22-station reverse windshield walk above
 still found three turns on four standard and nine dense sections.
+
+### Checking return walks between square grid sections
+
+The final light correction repeats each walk of 12 through 36 stations
+at the knot-aligned transverse stations. Keep the intervals along the
+walk intact. A finer walk can miss the same reversal. If a bracketed
+turn blocks the step, try one direction that also reduces the rising
+squared turn angles. Use derivatives only along uniform walks. Check
+both directions on every grid before accepting the correction.
+
+Against `3cb5901c`, only the Carrera windshield changed. At 22
+stations along reverse U, OCCT derivatives on the reopened STEP
+patches gave the following counts of sections exceeding two turns.
+The last two columns show the largest local reflection rates found
+by searching patch position and light angle together.
+
+| Probes | Flags per 1,000 | Flags per 4,096 | Direction, rad/m | Log spacing, 1/m |
+|---|---:|---:|---:|---:|
+| 45,735 | 4 → 0 | 15 → 0 | 16.989 → 16.924 | 19.089 → 19.050 |
+| 438,951 | 9 → 0 | 35 → 0 | 16.992 → 16.964 | 19.094 → 19.078 |
+
+The fit entering the lighting step had zero flags on both sets.
+The curvature extrema remain. The larger central excursion measured
+between stationary points over 513 dense-fit sections fell from
+0.884° to 0.882°. With integrated arc lengths in the 22-station
+test, flags per 4,096 fell from nine to zero on the dense fit and
+stayed at zero on the standard fit. These are sampled checks.
+
+Across 180 half-degree offset lights and 256 midpoints per outer
+side, one of eight windshield RMS rates rose on the standard fit
+and three rose on the dense fit, by at most 0.029%. The dense
+perimeter direction peak rose 0.025%. All eight rates and both
+perimeter peaks still fell relative to the fit entering the step.
+
+All 4,186 clipped triangles remained within 0.48 mm at matching XY.
+The 24 internal joins across the six separate windows retained A+
+at six densities. The 48 outer edges remain open.
+
+The extra checks cost time on the optional light correction.
+These are six-fit CPU medians over 20 alternating warm pairs per
+set, including patch extraction and excluding preparation and STEP
+inspection. Each set ran on one logical CPU with one BLAS thread
+on a shared host. Intervals resample adjacent pairs in blocks of two.
+
+| Probes | Six fits, ms | Extra CPU (95% interval) |
+|---|---:|---:|
+| 45,735 | 4,462 → 4,829 | 8.2% (6.5% to 13.5%) |
+| 438,951 | 8,493 → 9,637 | 13.5% (5.9% to 13.7%) |
 
 ## Fairing a shallow panel from mesh vertices
 

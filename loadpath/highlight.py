@@ -27,6 +27,9 @@ the outer edges of the six reopened Carrera windows.
 The subsequent perimeter sweep checks both maxima for each whole
 degree. Checked at offset lights and stations on the same windows
 and an unequal-span crown.
+Crossing the return walks with knot-aligned sections and steering
+away from bracketed turns were checked on a two-span ripple and
+the Carrera windshield with shifted sections and integrated arcs.
 Reusing spline rows and retrying failed return walks first were
 checked against fresh grids on unequal spans and both Carrera probe sets.
 The shared quintic recurrence and stripe-only edge gradients were
@@ -1420,6 +1423,10 @@ def _bracket_penalty(whole, span, axes, transform):
     tables = None
     rows, angles = [], []
     for axis, (speed, curvature) in enumerate(combs):
+        # The leg derivative assumes equal intervals along the walk.
+        # A crossed grid may be nonuniform in the transverse direction.
+        if not np.array_equal(axes[axis], np.linspace(0, 1, shape[axis])):
+            continue
         for step in (1, -1):
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
             seg = np.moveaxis(speed.reshape(shape), axis, -1)[:, ::step]/(shape[axis]-1)
@@ -1473,6 +1480,20 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
             if turns > classa.EXTREMA_OPEN:
                 return False
     return True
+
+
+def _crossed_grids(axes):
+    """Repeat each uniform walk at the knot-aligned transverse stations."""
+    from .panel import _GRADE_GRIDS
+
+    # A narrow band of reversals can fall between the transverse
+    # sections of a square. Adding stations *along* the walk can
+    # also hide it, so keep the original intervals on that axis.
+    low, high = _GRADE_GRIDS
+    for n in range(low, high+1):
+        t = np.linspace(0, 1, n)
+        yield t, axes[1]
+        yield axes[0], t
 
 
 def _forward_reflections(heights, knots, span):
@@ -1942,12 +1963,24 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             return _peak_step(base, z, Bu, Bv, rows, targets, limit, precision, transform,
                               lambda contacts: solve(gradients, contacts), exchange=local)
 
+        def redirect(extra, motion, fallback):
+            rising = [g for g in extra if g @ motion > 0]
+            if rising:
+                gradients.extend(rising)
+                retry = propose()
+                if retry is not None:
+                    return retry
+            return fallback
+
         step = propose()
         if step is None:
             return start, reference
         screens = []
         if local:
             screens = correction_walks + uniform_grids(correction_walks, sweep=lights is not None)
+        steer = lights is not None
+        if steer:
+            screens.extend(_crossed_grids(axes))
         failed = None
         for i in range(32):
             trial = base + step
@@ -1974,12 +2007,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             if envelopes is None:
                 if blockers:
                     extra = _peak_gradients(scan, scan @ c, size, blockers)
-                    rising = [g for g in extra if g @ (point - c) > 0]
-                    if rising:
-                        gradients.extend(rising)
-                        retry = propose()
-                        if retry is not None:
-                            step = retry
+                    step = redirect(extra, point - c, step)
                 continue
             if any(not np.all(loss.edge_energies(edge @ point) < loss.reference[1:])
                    for edge, loss, _ in edges):
@@ -1991,6 +2019,14 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             failed = next((grid for grid in screens if grid is not failed
                            and not _regular_span_combs(comb, grid, reverse=True)), None)
             if failed is not None:
+                # Try one new direction that also lowers the rising
+                # squared turn angles. Screen the new step in full.
+                if steer:
+                    steer = False
+                    penalty = _bracket_penalty(candidate(trial), span, failed, transform)
+                    if penalty is not None:
+                        legs, angles = penalty
+                        step = redirect(legs * angles[:, None], point - c, step)
                 continue
             bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
             if bound["upper"] <= peak - precision/2:

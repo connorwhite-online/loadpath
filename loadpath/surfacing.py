@@ -1702,6 +1702,8 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
 
     Finally try to lower both perimeter maxima separately at every
     whole degree of strip orientation. Keep all preceding checks.
+    Repeat the uniform curvature walks between the two panel grades
+    at knot-aligned transverse stations in both directions.
     Success records fit["stripeLightCorrection"] = "accepted".
     Maxima between these lights or stations can still rise.
     """
