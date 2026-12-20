@@ -1579,6 +1579,28 @@ def test_grid_loss_freezes_light_weights_and_matches_complex_steps():
     assert [len(call.args[0]) for call in jac.call_args_list] == [3]*9 + [2]
 
 
+def test_grid_loss_packs_the_same_weighted_columns_as_numpy():
+    from unittest.mock import patch
+    from loadpath import highlight as h, highlightfit as hf, surfacing as S
+
+    rng = np.random.default_rng(23)
+    jets = rng.normal(size=(17, 9))*.2
+    jets[0] = 0.
+    jets[1, :2] = [1. - 1e-6, 0.]  # Near the singular light at pi/2.
+    jets[-1, :2] = [-12., 8.]
+    weights = np.geomspace(.001, 1., len(jets))[:, None]
+    loss = h._GridLoss(weights, 350., hf._REFINED_ANGLES)
+    loss(jets)
+    # Put the steep site alone in the tail. Reversed walks must read
+    # each derivative and its quadrature weight in the given order.
+    block_bytes = 8 * 2 * 4 * len(loss.angles) * 9 * jets.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", block_bytes):
+        for sites in (jets, jets[::-1]):
+            with patch.object(hf.config, "DISABLE_JIT", True):
+                expected = loss.partials(sites)
+            np.testing.assert_array_equal(loss.partials(sites), expected)
+
+
 def test_grid_loss_component_gradients_in_solve_coordinates():
     from loadpath import highlight as h, highlightfit as hf
 
@@ -5024,6 +5046,7 @@ if __name__ == "__main__":
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
               test_grid_loss_freezes_light_weights_and_matches_complex_steps,
+              test_grid_loss_packs_the_same_weighted_columns_as_numpy,
               test_grid_loss_component_gradients_in_solve_coordinates,
               test_slope_mix_checks_crossings_and_endpoints,
               test_grid_loss_preserves_pairwise_stripe_energy_order,

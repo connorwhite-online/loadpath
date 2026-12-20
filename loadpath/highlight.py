@@ -1218,6 +1218,13 @@ class _GridLoss:
         self.size, self.angles = size, np.atleast_1d(angles)
         self.factor = None
 
+    def _can_pack(self, jet):
+        from . import highlightfit
+
+        return (self.factor is not None and not highlightfit.config.DISABLE_JIT
+                and self.angles.ndim == 1 and self.curvature.weights.shape == (len(jet), 1)
+                and jet.dtype == self.angles.dtype == self.curvature.weights.dtype == np.float64)
+
     def __call__(self, jet):
         from . import classa, highlightfit
 
@@ -1225,9 +1232,7 @@ class _GridLoss:
         # The first evaluation needs both unscaled fields. Subsequent
         # real trials with one weight per site can write directly into
         # the packed residual. Leave broadcasting to NumPy.
-        if (self.factor is not None and not highlightfit.config.DISABLE_JIT
-                and self.curvature.weights.shape == (len(jet), 1)
-                and jet.dtype == self.angles.dtype == self.curvature.weights.dtype == np.float64):
+        if self._can_pack(jet):
             highlightfit._check_field(jet, self.size, self.angles)
             values = np.empty((len(jet), 4 + 4*len(self.angles)))
             values[:, :4] = curvature
@@ -1287,11 +1292,16 @@ class _GridLoss:
         n = len(self.angles)
         out = np.empty((len(jet), 4 + 4*n, 9))
         out[:, :4] = _partials(self.curvature, jet)
-        # The derivative work array and the packed light Jacobian
-        # coexist during the transpose. Budget for both buffers.
+        # Budget for the NumPy fallback's derivative and transpose.
+        # The packed path only needs the complex phase arrays.
         block = max(1, S._BASIS_CACHE_MAX_ENTRY // (2 * out[0, 4:].nbytes))
+        packed = self._can_pack(jet)
         for start in range(0, len(jet), block):
             rows = slice(start, start+block)
+            if packed:
+                highlightfit._zebra_jacobian(jet[rows], self.size, self.angles, out=out[rows, 4:],
+                                             weights=self.curvature.weights[rows, 0], factor=self.factor)
+                continue
             dr = highlightfit._zebra_jacobian(jet[rows], self.size, self.angles)
             target = out[rows, 4:].reshape(-1, n, 2, 2, 9)
             np.multiply(dr, self.curvature.weights[rows, :, None], out=out[rows, 4:])

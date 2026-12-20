@@ -7,7 +7,9 @@ cylinder. The six open paint faces of the Carrera are the comparison with
 fairfit's covariant curvature variation on the same quintic control nets.
 The weighted trial rows for C3 grids were checked against full fields on
 flat, steep and nearly singular scans and the six reopened Carrera networks.
-Their paired energy sums were checked against NumPy on mixed scales and
+The packed weighted stripe Jacobian was compared with the full NumPy
+columns on mixed slopes and both probe sets of the same six networks.
+The paired energy sums were checked against NumPy on mixed scales and
 on every line search trial for both Carrera probe sets.
 Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
@@ -467,16 +469,19 @@ def zebra_peaks(jets, size, rtol):
     return result
 
 
-def _zebra_jacobian(jets, size, angles=_ANGLES):
+def _zebra_jacobian(jets, size, angles=_ANGLES, *, out=None, weights=None, factor=None):
     """d(zebra_field)/d(jets) for the real panel solver.
 
     Write the angular phase as Im log Z, with Z=b+i a. Its first
     three derivatives in the two slope variables follow from Zpp=Zqq=-2,
     Zpq=0. Reuse them for all nine columns of the chain rule. The caller
     has already checked for singular phases while computing the residual.
-    Pass a column of angles to pair one light with each site.
+    Pass a column of angles to pair one light with each site. For the
+    grid fit, write the weighted columns directly into its output block.
     """
-    p, q, u, v, w, xxx, xxy, xyy, yyy = jets.T[:, :, None]
+    # Keep NumPy's complex arithmetic in both paths. A rounded phase
+    # derivative can change a later active constraint at a tie.
+    p, q = jets.T[:2, :, None]
     c, s = np.cos(angles), np.sin(angles)
     inv = 1 / (1-p*p-q*q - 2j*(p*c+q*s))
     P, Q = -2*(p+1j*c)*inv, -2*(q+1j*s)*inv
@@ -485,6 +490,24 @@ def _zebra_jacobian(jets, size, angles=_ANGLES):
     fppp, fppq = (2*P*(3*inv+P*P)).imag, (2*Q*(inv+P*P)).imag
     fpqq, fqqq = (2*P*(inv+Q*Q)).imag, (2*Q*(3*inv+Q*Q)).imag
 
+    phase = fp, fq, fpp, fpq, fqq, fppp, fppq, fpqq, fqqq
+    pitch2 = (classa.STRIPE_PITCH/size)**2
+    if out is not None:
+        if (out.shape != (len(jets), 4*fp.shape[1], 9) or jets.shape[1] != 9
+                or np.shape(weights) != (len(jets),) or np.shape(factor) != (2,)):
+            raise ValueError("expected a grid block with one weight per site and two stripe factors")
+        _weighted_jacobian(jets, phase, pitch2, weights, factor, out)
+        return out
+    J = np.empty((9, 4, *fp.shape))
+    _stripe_columns(jets.T[2:, :, None], phase, pitch2, J)
+    return J.transpose(2, 3, 1, 0).reshape(len(jets), -1, 9)
+
+
+@register_jitable
+def _stripe_columns(derivatives, phase, pitch2, J):
+    """Write the real chain rule for a single light or a broadcast array."""
+    u, v, w, xxx, xxy, xyy, yyy = derivatives
+    fp, fq, fpp, fpq, fqq, fppp, fppq, fpqq, fqqq = phase
     # u, v, w are the surface's xx, xy, yy derivatives. px and qx
     # differentiate the phase gradient gx with respect to p and q.
     gx, gy = fp*u+fq*v, fp*v+fq*w
@@ -493,12 +516,10 @@ def _zebra_jacobian(jets, size, angles=_ANGLES):
     hxx = fp*xxx + fq*xxy + px*u + qx*v
     hxy = fp*xxy + fq*xyy + px*v + qx*w
     hyy = fp*xyy + fq*yyy + py*v + qy*w
-    den = 1/(gx*gx+gy*gy+(classa.STRIPE_PITCH/size)**2)
+    den = 1/(gx*gx+gy*gy+pitch2)
     x, y = gx*den, gy*den
     dx, dy = x*hxy-y*hxx, x*hyy-y*hxy
     sx, sy = -x*hxx-y*hxy, -x*hxy-y*hyy
-
-    J = np.zeros((9, 4, *gx.shape))
 
     def column(i, a, b, xx, xy, yy):
         # A change in g affects both numerators and the visibility weight.
@@ -517,11 +538,26 @@ def _zebra_jacobian(jets, size, angles=_ANGLES):
     column(3, fq, fp, 2*qx, qy+px, 2*py)
     column(4, 0, fq, 0, qx, 2*qy)
     # Third derivatives enter just the phase Hessian, linearly.
+    J[5, 1] = J[5, 3] = J[8, 0] = J[8, 2] = 0.
     J[5, 0], J[5, 2] = -y*fp, -x*fp
-    J[6] = x*fp-y*fq, -y*fp, -x*fq-y*fp, -x*fp
-    J[7] = x*fq, x*fp-y*fq, -y*fq, -x*fq-y*fp
+    J[6, 0], J[6, 1], J[6, 2], J[6, 3] = x*fp-y*fq, -y*fp, -x*fq-y*fp, -x*fp
+    J[7, 0], J[7, 1], J[7, 2], J[7, 3] = x*fq, x*fp-y*fq, -y*fq, -x*fq-y*fp
     J[8, 1], J[8, 3] = x*fq, -y*fq
-    return J.transpose(2, 3, 1, 0).reshape(len(jets), -1, 9)
+
+
+@njit(cache=True, error_model="numpy")
+def _weighted_jacobian(jets, phase, pitch2, weights, factor, out):
+    """Use one light's scratch space and preserve the two weight multiplications."""
+    values = np.empty(len(phase))
+    for i in range(len(jets)):
+        for j in range(phase[0].shape[1]):
+            for k in range(len(phase)):
+                values[k] = phase[k][i, j]
+            J = out[i, 4*j:4*j+4].T
+            _stripe_columns(jets[i, 2:], values, pitch2, J)
+            for k in range(4):
+                for m in range(9):
+                    J[m, k] = J[m, k]*weights[i]*factor[k//2]
 
 
 def _axes(uv, poles, span):

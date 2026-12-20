@@ -1018,6 +1018,36 @@ warm pairs on one logical CPU on a shared host, excluding export and
 inspection. Repeating the fits on `66da090c` gave identical nets and
 reports for each version.
 
+### Writing stripe derivatives directly into the grid Jacobian
+
+For a double-precision grid with one quadrature weight per site, write
+the four rows for each light directly into the solver's matrix. Keep
+NumPy's complex phase derivatives and apply the quadrature weight
+before the frozen direction or spacing factor. The compiled loop and
+the NumPy fallback share the real chain rule.
+
+Against `fa8bdf48`, all 7,884,864 entries in the 13 derivative matrices
+matched byte for byte per Carrera probe set. The table gives median
+CPU milliseconds over 20 alternating warm pairs on a shared host.
+Each set used one logical CPU and one BLAS thread. The six fits include
+patch extraction and exclude export and inspection. The derivative
+replay times the same inputs separately.
+
+| Probes | Derivative replay | Six fits | CPU saved on fits | Faster pairs |
+|---|---:|---:|---:|---:|
+| 45,735 | 542 → 227 | 3,555 → 3,154 | 11.3% | 20/20 |
+| 438,951 | 567 → 235 | 5,566 → 5,272 | 5.3% | 17/20 |
+
+Peak traced allocations during replay fell from 7.74 to 5.48 MiB.
+On this host a first call with Numba initialized took 3.81 s CPU with
+an empty cache and 21 ms in a fresh process with a populated cache.
+Compilation can outweigh the saving on a single job.
+
+The control nets, STEP geometry, 48 local reflection peak estimates and
+14,747,616 zebra pixels matched per set. The 4,186 clipped triangles
+stayed within 0.48 mm at matching XY. The 24 internal joins retained
+A+ at six readback densities. All 48 exterior edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
