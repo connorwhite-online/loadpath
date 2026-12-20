@@ -13,6 +13,8 @@ Screening shorter steps at scan stations and their midpoints was checked
 on a rippled graph with unequal patches and the reopened Carrera windshield.
 Balancing conflicting directional derivatives was checked on cubic height
 scans with moving contacts and the six reopened Carrera networks.
+The optional patch peak step was checked against separate light sweeps
+on unequal synthetic patches and six reopened Carrera networks.
 Knot-aligned combs on open height graphs were checked against individual
 sections on unequal spans and a density sweep across the windshield seams.
 Packing real line-search trials and summing the two stripe energies
@@ -1317,8 +1319,132 @@ def _regular_span_combs(evaluator, axes):
     return True
 
 
-def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision):
-    """One guarded Gauss-Newton step on the unsplit quintic height grid."""
+def _forward_reflections(heights, knots, span):
+    # The vertical ray component changes sign at unit slope. An
+    # all-angle peak near that horizon can be singular between stations.
+    # Bound each physical partial by its derivative control polygon.
+    bounds = []
+    for net, t, length in zip((heights, heights.T), knots, span):
+        widths = t[6:-1] - t[1:-6]
+        slopes = 5*np.diff(net, axis=0) / (length * widths[:, None])
+        bounds.append(np.max(np.abs(slopes)))
+    return np.hypot(*bounds) < 1
+
+
+def _patch_peaks(basis, c, axes, cuts, size):
+    """Bound both rates over all light angles at each patch's span stations."""
+    from . import highlightfit
+
+    # A shared edge belongs to both patches, even on unequal spans.
+    indices = np.arange(np.prod(basis.grid)).reshape(basis.grid)
+    u, v = (np.searchsorted(t, breaks) for t, breaks in zip(axes, cuts))
+    jets = basis @ c
+    reference, gradients = [], []
+    for a, b in zip(u, u[1:]):
+        for s, t in zip(v, v[1:]):
+            sites = indices[a:b+1, s:t+1].ravel()
+            peaks = highlightfit._guard_peaks(jets[sites], size)
+            if not peaks:
+                raise ValueError("unresolved stripe peak")
+            reference.append((sites, peaks))
+            # Differentiate the squared norm at the current maximizing
+            # site and angle. Recompute the envelope on every trial as
+            # the maximizer can move or be tied across several sites.
+            for k, key in enumerate(("direction", "logSpacing")):
+                peak = peaks[key]
+                j = sites[peak["index"]]
+                angle = np.array([peak["angle"]])
+                field = highlightfit.zebra_field(jets[j:j+1], size, angle)[0, 0, k]
+                jac = highlightfit._zebra_jacobian(jets[j:j+1], size, angle).reshape(2, 2, 9)[k]
+                i, col = divmod(j, basis.grid[1])
+                row = sum(w * np.outer(basis.u[p][i], basis.v[q][col])
+                          for w, (p, q) in zip(field @ jac, fairfit._DERIVS))
+                gradients.append(row.ravel())
+    return reference, gradients
+
+
+def _peak_direction(basis, c, origin, loss, gradients, contacts):
+    """Seek common descent in the damped Gauss-Newton metric."""
+    from scipy.linalg import solve_triangular
+    from scipy.optimize import nnls
+
+    jet = basis @ c
+    r = loss(jet).ravel()
+    partial = loss.linearize(basis, jet, r)
+    delta = c - origin
+    H, rhs = basis.normal_equations(partial, delta, r)
+    budget = np.linalg.norm(delta)
+    if not budget:
+        return
+    damping = np.linalg.norm(rhs) / budget
+    L = np.linalg.cholesky(H + damping * np.eye(len(c)))
+    # Find the shortest convex combination of unit objective gradients
+    # plus nonnegative multiples of the outward contact normals. A soft
+    # sum-to-one row changes only the length because all multipliers
+    # scale together. A zero result means no common descent.
+    objectives = np.vstack((loss.gradients, gradients, delta))
+    rows = np.vstack((objectives, contacts))
+    D = solve_triangular(L, rows.T, lower=True).T
+    norm = np.linalg.norm(D, axis=1)
+    if not np.all(norm > 0):
+        return
+    D /= norm[:, None]
+    scale = np.r_[np.ones(len(objectives)), np.zeros(len(contacts))]
+    try:
+        y, _ = nnls(np.vstack((D.T, scale)), np.r_[np.zeros(len(c)), 1.])
+    except RuntimeError:  # NNLS exhausted its iteration budget.
+        return
+    d = solve_triangular(L.T, -(D.T @ y))
+    if not np.all(objectives @ d < 0):
+        return
+    # Stop at the first quadratic minimum among RMS and the three
+    # integrated energies. The peak envelopes need an actual line search.
+    dr = (partial @ (basis @ d)[:, :, None])[:, :, 0]
+    energy = loss.energies(dr)
+    if np.all(energy > 0):
+        return d * min(-(delta @ d) / (d @ d), np.min(-(loss.gradients @ d) / energy))
+
+
+def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform, direction):
+    """Form only near-contact rows. Limit the step against every height."""
+    U, V = rows
+    block = S._probe_block_size((U.shape[1] + 2*V.shape[1] + 2) * heights.itemsize)
+
+    def evaluate(net):
+        values = np.empty(grid.size + len(targets))
+        values[:grid.size] = (Bu @ net @ Bv.T).ravel()
+        for sl in S._probe_blocks(len(targets), block):
+            np.einsum('ij,ij->i', U[sl] @ net, V[sl], out=values[grid.size:][sl])
+        return values
+
+    error = evaluate(heights) - np.r_[grid.ravel(), targets]
+    # Use the subdivision margin to identify nearly binding rows and
+    # keep the dense contact matrix within the existing Gram budget.
+    near = np.flatnonzero(np.abs(error) >= limit - precision/2)
+    if len(near) > heights.size:
+        return
+    n = near.searchsorted(grid.size)
+    i, j = np.divmod(near[:n], grid.shape[1])
+    extra = near[n:] - grid.size
+    u = np.vstack((Bu[i], U[extra]))
+    v = np.vstack((Bv[j], V[extra]))
+    active = (u[:, :, None] * v[:, None, :]).reshape(len(near), heights.size)
+    d = direction((np.sign(error[near])[:, None] * active) @ transform)
+    if d is None:
+        return
+    change = (transform @ d).reshape(heights.shape)
+    shift = evaluate(change)
+    moving = shift != 0
+    if moving.any():
+        margin = limit - np.sign(shift[moving]) * error[moving]
+        fraction = min(1., np.min(margin / np.abs(shift[moving])))
+        if fraction > 0:
+            return change * fraction
+
+
+def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision, *,
+                 peak_regions=None):
+    """Refine the unsplit quintic height grid, optionally reducing patch peaks."""
     from . import classa, highlightfit, panelerror
     from .paneltrim import _regular_trim
 
@@ -1408,21 +1534,69 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     if heights is base:
         return whole
 
-    # Recheck in XYZ. A rejected trial and its extra contacts must leave
-    # the incumbent control net, probe statistics and certificate intact.
-    trial = candidate(heights)
-    net = trial.poles
-    d = np.linalg.norm(np.moveaxis(Bu @ net.transpose(2, 0, 1) @ Bv.T, 0, -1) - X, axis=2)
-    rms = float(np.sqrt(np.mean(d**2)))
-    extra = float(S._height_peak(net, rows, samples))
-    if not (rms <= whole.fit["rmsDeviation"] and d.max() <= peak and extra <= peak
-            and S._height_peak(net, rows, witnesses, len(samples)) <= peak):
-        return whole
-    trial.fit = dict(whole.fit, stripeRefinement="accepted", trianglePeak=check,
-                     triangleWitnessUV=witnesses[:, :2].tolist(), peakSampleMax=extra,
-                     gridMaxDeviation=float(d.max()), rmsDeviation=rms, meanDeviation=float(d.mean()),
-                     maxDeviation=max(float(d.max()), extra, check["upper"]))
-    return trial
+    def checked(heights, incumbent, certificate):
+        # Recheck in XYZ. A rejected trial and its extra contacts must leave
+        # the incumbent control net, probe statistics and certificate intact.
+        trial = candidate(heights)
+        net = trial.poles
+        d = np.linalg.norm(np.moveaxis(Bu @ net.transpose(2, 0, 1) @ Bv.T, 0, -1) - X, axis=2)
+        rms = float(np.sqrt(np.mean(d**2)))
+        extra = float(S._height_peak(net, rows, samples))
+        if not (rms <= incumbent.fit["rmsDeviation"] and d.max() <= peak and extra <= peak
+                and S._height_peak(net, rows, witnesses, len(samples)) <= peak):
+            return incumbent
+        trial.fit = dict(incumbent.fit, stripeRefinement="accepted", trianglePeak=certificate,
+                         triangleWitnessUV=witnesses[:, :2].tolist(), peakSampleMax=extra,
+                         gridMaxDeviation=float(d.max()), rmsDeviation=rms, meanDeviation=float(d.mean()),
+                         maxDeviation=max(float(d.max()), extra, certificate["upper"]))
+        return trial
+
+    incumbent = checked(heights, whole, check)
+    if peak_regions is None or incumbent is whole or not check_spans:
+        return incumbent
+    if not _forward_reflections(heights, knots, span):
+        return incumbent
+    incumbent.fit["stripePeakRefinement"] = "fallback"
+    try:
+        def coordinates(net):
+            return (T[0] @ net @ T[1].T).ravel()
+
+        c = coordinates(heights)
+        scan = _TensorBasis(poles, span, axes, inverse, knots=knots)
+        reference, gradients = _patch_peaks(scan, c, axes, peak_regions, size)
+        model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES)
+
+        def direction(contacts):
+            return _peak_direction(basis, c, origin, model, gradients, contacts)
+
+        step = _peak_step(heights, z, Bu, Bv, rows, targets, limit, precision, np.kron(*inverse), direction)
+        if step is None:
+            return incumbent
+        for _ in range(32):
+            trial = heights + step
+            step *= .5
+            point = coordinates(trial)
+            if np.linalg.norm(point - c) <= np.sqrt(np.finfo(float).eps) * np.linalg.norm(c - origin):
+                break
+            if not _forward_reflections(trial, knots, span):
+                continue
+            if not np.all(model.energies(model(basis @ point)) < model.reference):
+                continue
+            jets = scan @ point
+            if not all(highlightfit._improves_peaks(highlightfit._guard_peaks(jets[ix], size), peaks)
+                       for ix, peaks in reference):
+                continue
+            if regular(trial):
+                bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
+                if bound["upper"] <= peak - precision/2:
+                    result = checked(trial, incumbent, bound)
+                    if result is not incumbent:
+                        result.fit["stripePeakRefinement"] = "accepted"
+                        return result
+    except (ValueError, np.linalg.LinAlgError):
+        # Unresolved envelope or singular model.
+        pass
+    return incumbent
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,

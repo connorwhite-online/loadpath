@@ -902,6 +902,45 @@ set. All 4,186 clipped triangles remained within 0.48 mm and all 24
 internal joins passed A+ at six densities. The 48 exterior edges remain
 open.
 
+### Reducing the worst reflection rates on each C3 patch
+
+Use `refine_stripe_peaks=True` with `refine_stripes=True` in
+`fit_panel_grid` for a second, optional step on a shallow height scan.
+It starts from the accepted stripe fit. For each future patch, find
+the worst direction and log-spacing rates over all strip angles at
+12 intervals per knot span. Both patches include a shared edge. Seek
+a direction that lowers those peaks, the three integrated energies
+and grid RMS together. Shorten the step against all height constraints
+and recheck the moving peaks, combs, XYZ deviations and triangle bound.
+The net stays unsplit until both steps finish.
+
+Check `fit["stripePeakRefinement"]`. A skipped step includes cases
+where the derivative control nets cannot bound the slope below one.
+At unit slope a reflected ray reaches the horizon and the stripe phase
+can be singular. A fallback keeps the first fit and its certificate.
+An accepted step lowers both peak bounds on every patch at the sampled
+stations. A peak between stations or under an individual light can rise.
+
+Against `06823bd5`, an independent search on the six reopened Carrera
+networks started with 33 × 33 sites per patch and 180 lights and
+refined position and angle together. All 48 local peak estimates fell
+on both probe sets. The largest window change was on the −X door.
+Its direction peak fell from 6.596 to 5.608 rad/m and its log-spacing
+peak from 19.198 to 18.891 /m. Across all six windows the 32-light RMS
+changes were small, 1.38357 → 1.38334 rad/m and 3.48825 → 3.48743 /m
+on the standard set. Of 2,160 individual perimeter maxima, 514 rose,
+by up to 18.5% on the −X door. The windshield still showed extra turns
+at 12 of 252 reversed-U scan densities and none in the forward scan.
+
+All 4,186 clipped triangles stayed within 0.48 mm after STEP readback.
+All 24 internal joins retained A+ at six densities. The 48 outer edges
+are open. In 20 alternating warm pairs on one logical CPU, median time
+for the six fits including extraction rose from 0.910 to 1.516 s with
+45,735 probes and from 1.595 to 2.406 s with 438,951 probes. Timing
+excludes export and inspection. On 12 synthetic scans in opposite
+orientations, eight accepted the step and reduced all three independent
+RMS measures. Four retained the original fit.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

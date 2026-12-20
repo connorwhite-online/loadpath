@@ -1466,6 +1466,60 @@ def test_panel_grid_stripe_step_keeps_rms_and_rechecks_moving_contacts():
     assert kept.fit == dict(first.fit, stripeRefinement="fallback")
 
 
+def test_panel_grid_stripe_peaks_fall_on_each_unequal_patch():
+    from loadpath import classa, highlightfit, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(3, 2.1, .11)
+    opts["refine_stripes"] = True
+    first, old = S.fit_panel_grid(X, .08, **opts)
+    refined, pieces = S.fit_panel_grid(X, .08, **opts, refine_stripe_peaks=True)
+    assert refined.fit["stripePeakRefinement"] == "accepted"
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert np.all(_stripe_rates(X, refined) < _stripe_rates(X, first))
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .11
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
+
+    # Rescan the split faces under different lights. Derivatives scale
+    # with each patch, while the stripe pitch uses the full diagonal.
+    def peaks(patch):
+        t = np.linspace(0, 1, 41)
+        D = classa._BSplineFace.from_surface(patch).grid_derivs(t, t, order=3)
+        span = patch.poles[-1, -1, :2] - patch.poles[0, 0, :2]
+        jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
+        angles = (np.arange(64) + .5)*np.pi/64
+        field = highlightfit.zebra_field(jets, np.linalg.norm(X[-1, -1, :2] - X[0, 0, :2]), angles)
+        return np.max(np.linalg.norm(field, axis=-1), axis=(0, 1))
+
+    for before, after in zip(sum(old, []), sum(pieces, [])):
+        assert np.all(peaks(after) < peaks(before))
+
+
+def test_panel_grid_stripe_peaks_preserve_certified_first_step():
+    from unittest.mock import patch
+    from loadpath import highlightfit
+
+    X, opts, *_ = _stripe_grid(3, 2.1, .11)
+    with np.testing.assert_raises_regex(ValueError, "refine_stripe_peaks"):
+        S.fit_panel_grid(X, .08, **opts, refine_stripe_peaks=True)
+    opts["refine_stripes"] = True
+    with np.testing.assert_raises_regex(ValueError, "refine_stripe_peaks"):
+        S.fit_panel_grid(X, .08, **opts, refine_stripe_peaks=1)
+    first, _ = S.fit_panel_grid(X, .08, **opts)
+    with patch.object(highlightfit, "_improves_peaks", return_value=False) as guard:
+        kept, _ = S.fit_panel_grid(X, .08, **opts, refine_stripe_peaks=True)
+    assert guard.called
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit == dict(first.fit, stripePeakRefinement="fallback")
+
+    # The steeper graph crosses unit slope between scan stations.
+    X, opts, *_ = _stripe_grid(1.5, 4.4, .25)
+    first, _ = S.fit_panel_grid(X, .08, **opts, refine_stripes=True)
+    kept, _ = S.fit_panel_grid(X, .08, **opts, refine_stripes=True, refine_stripe_peaks=True)
+    assert first.fit["stripeRefinement"] == "accepted"
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit == dict(first.fit, stripePeakRefinement="skipped")
+
+
 def test_panel_grid_stripe_step_shortens_past_turns_between_stations():
     from unittest.mock import patch
     from loadpath import classa, panelerror
