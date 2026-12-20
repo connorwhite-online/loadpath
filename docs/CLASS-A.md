@@ -1485,6 +1485,38 @@ screen misses that section. Using the knot-aligned transverse
 stations with the same U walk reproduces it at V = 7/24. This
 concerns the curvature within the surface, separate from join grades.
 
+### Reusing spline rows during curvature checks
+
+Height trials share the same XY poles and knots. Cache the spline
+rows within one fit and refresh the Z origin and centred heights on
+every trial. Walk the knot grid in both directions together. On a
+retry, check the last failed uniform grid after any lights that can
+change the search direction. An accepted step still has to pass
+every distinct grid, including the rectangular walks.
+
+Against `d5f1f733`, replaying the spline and curvature calculations
+for all six Carrera fits, including rejected steps, took less CPU in
+all 40 alternating warm pairs per set. The replay omits turn counting
+and face construction. The full fits include both and patch extraction.
+
+| Probes | Grid calls | Grid CPU, ms | Six fits, ms | Fit CPU saved (95% interval) |
+|---|---:|---:|---:|---:|
+| 45,735 | 575 → 506 | 162.9 → 112.4 | 1,955 → 1,926 | 1.5% (−3.5% to 6.7%) |
+| 438,951 | 582 → 513 | 168.0 → 124.1 | 3,260 → 3,141 | 3.6% (0.6% to 7.3%) |
+
+Full-fit medians use 20 alternating warm pairs on one logical CPU
+with one BLAS thread on a shared host, excluding preparation, STEP
+export and inspection. Intervals resample adjacent pairs in blocks
+of two. The standard full-fit change is inconclusive. Peak traced
+allocations rose from 10.24 to 10.87 MiB and 13.03 to 14.26 MiB.
+
+The nets, fit reports, reopened STEP geometry, 2,160 independent
+perimeter peaks and 14,747,616 zebra pixels matched on each set.
+All 4,186 clipped triangles met 0.48 mm. All 24 internal joins kept
+A+ at six densities. The 48 exterior edges remain open. At 1,000
+transverse midpoints the 22-station reverse windshield walk above
+still found three turns on four standard and nine dense sections.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

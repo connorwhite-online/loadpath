@@ -27,6 +27,8 @@ the outer edges of the six reopened Carrera windows.
 The subsequent perimeter sweep checks both maxima for each whole
 degree. Checked at offset lights and stations on the same windows
 and an unequal-span crown.
+Reusing spline rows and retrying failed return walks first were
+checked against fresh grids on unequal spans and both Carrera probe sets.
 The shared quintic recurrence and stripe-only edge gradients were
 checked against separate derivative orders and full grid losses on
 unequal spans and both Carrera probe sets.
@@ -1789,16 +1791,25 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                  for t in breaks)
     check_spans = len(axes[0])*len(axes[1])*3*X.itemsize <= S._BASIS_CACHE_MAX_ENTRY
 
-    def regular(heights):
+    # The projection changes only Z. Share the bounded spline row
+    # cache across trials, never heights, curvature or trim decisions.
+    comb = classa._BSplineFace.from_surface(whole, cache_grid=True)
+
+    def trial_comb(heights):
+        comb.origin[2] = heights[0, 0]
+        comb.A[:, :, 2] = heights - comb.origin[2]
+        return comb
+
+    def regular(heights, *, reverse=False):
         face = candidate(heights).face()
-        panel = classa._CombFace(face)
+        panel = classa._CombFace(face, evaluator=trial_comb(heights))
         for m in grids:
-            comb = classa._comb_metrics(face, m, [panel], bracket_turns=True)[0]
-            if comb["wiggle"] or comb["singular"]:
+            metrics = classa._comb_metrics(face, m, [panel], bracket_turns=True)[0]
+            if metrics["wiggle"] or metrics["singular"]:
                 return False
-        if check_spans and not _regular_span_combs(panel.evaluator, axes):
+        if check_spans and not _regular_span_combs(comb, axes, reverse=reverse):
             return False
-        return _regular_trim(face, nested_comb=True, evaluator=panel.evaluator, bracket_turns=True)
+        return _regular_trim(face, nested_comb=True, evaluator=comb, bracket_turns=True)
 
     check = None
 
@@ -1878,9 +1889,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     if len(walks[0]) != len(walks[1]):
         correction_walks.append((max(walks, key=len),)*2)
 
-    def both_directions(net, sections, *, sweep=False):
-        evaluator = classa._BSplineFace.from_surface(candidate(net))
-        screens = sections + [axes] + [(np.linspace(0, 1, n),)*2 for n in grids]
+    def uniform_grids(sections, *, sweep=False):
+        sizes = list(grids)
         if sweep:
             from .panel import _GRADE_GRIDS
 
@@ -1888,8 +1898,11 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             # a coarser return walk. Check every uniform density between
             # the panel grades, even when the finer walks are clear.
             low, high = _GRADE_GRIDS
-            screens.extend((np.linspace(0, 1, n),)*2 for n in range(low, high+1) if n not in grids)
-        return all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens)
+            sizes.extend(range(low, high+1))
+        # Only identical uniform squares can stand in for one another.
+        # Neither a rectangular walk nor knot-aligned axes suffice.
+        covered = {len(u) for u, v in sections if len(u) == len(v)}
+        return [(np.linspace(0, 1, n),)*2 for n in dict.fromkeys(sizes) if n not in covered]
 
     def repair_turns(result, envelopes):
         # A turn may disappear on a dense walk but persist at intermediate
@@ -1903,8 +1916,11 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         repaired = _refine(base, project, basis, model, origin, T, transform, 1, None, certify,
                            screen=regular,
                            accept_loss=lambda values: np.all(model.energies(values) < model.reference))
-        if (repaired is base or not _forward_reflections(repaired, knots, span)
-                or not both_directions(repaired, [walks])):
+        if repaired is base or not _forward_reflections(repaired, knots, span):
+            return result, envelopes
+        evaluator = trial_comb(repaired)
+        screens = [walks, axes] + uniform_grids([walks])
+        if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens):
             return result, envelopes
         updated = improved_peaks(scan @ coordinates(repaired), envelopes)
         if updated is None:
@@ -1929,6 +1945,10 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         step = propose()
         if step is None:
             return start, reference
+        screens = []
+        if local:
+            screens = correction_walks + uniform_grids(correction_walks, sweep=lights is not None)
+        failed = None
         for i in range(32):
             trial = base + step
             step *= .5
@@ -1945,6 +1965,10 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             jets = scan @ point
             if lights is not None and not lights(jets, blockers):
                 envelopes = None
+            elif failed is not None and not _regular_span_combs(trial_comb(trial), failed, reverse=True):
+                # Only a retry can reach this point. The lights above
+                # can still add blockers, but patch peaks no longer can.
+                continue
             else:
                 envelopes = improved_peaks(jets, reference, blockers if local and i == 0 else None)
             if envelopes is None:
@@ -1960,8 +1984,13 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
             if any(not np.all(loss.edge_energies(edge @ point) < loss.reference[1:])
                    for edge, loss, _ in edges):
                 continue
-            if not regular(trial) or (local and not both_directions(trial, correction_walks,
-                                                                   sweep=lights is not None)):
+            if not regular(trial, reverse=local):
+                continue
+            # A retry that got here has passed the previous failed grid
+            # on this very trial. Check every remaining grid on it too.
+            failed = next((grid for grid in screens if grid is not failed
+                           and not _regular_span_combs(comb, grid, reverse=True)), None)
+            if failed is not None:
                 continue
             bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
             if bound["upper"] <= peak - precision/2:
@@ -1981,7 +2010,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         incumbent = result
         incumbent, envelopes = repair_turns(incumbent, envelopes)
         # Do not use peak correction to step over an unresolved reversal.
-        evaluator = classa._BSplineFace.from_surface(incumbent)
+        evaluator = trial_comb(incumbent.poles[:, :, 2])
         if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in correction_walks):
             return incumbent
         # An improvement in the worst perimeter rates can hide an

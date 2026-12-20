@@ -1675,6 +1675,43 @@ def test_panel_grid_checks_perimeter_peaks_at_individual_lights():
     assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
 
 
+def test_panel_grid_retries_the_failed_return_walk_on_the_new_heights():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+    from loadpath.panel import _GRADE_GRIDS
+
+    X, opts, *_ = _stripe_grid(4., 2.1, .1)
+    screen = highlight._regular_span_combs
+    walks, retries = [], []
+
+    def reject_twice(ev, grid, *, reverse=False):
+        size = tuple(map(len, grid))
+        walks.append((size, reverse))
+        if size == (22, 22):
+            retries.append((ev, ev.origin.copy(), ev.A.copy()))
+            if len(retries) <= 2:
+                return False
+        return screen(ev, grid, reverse=reverse)
+
+    with patch.object(highlight, "_regular_span_combs", reject_twice):
+        result, _ = S.fit_panel_grid(X, .08, **opts, refine_stripes=True, refine_stripe_peaks=True)
+    assert result.fit["stripeLightCorrection"] == "accepted"
+    first = walks.index(((22, 22), True))
+    assert walks[first:first+3] == [((22, 22), True)]*3
+    # Success still requires every intermediate density on the last net.
+    low, high = _GRADE_GRIDS
+    for n in range(low, high+1):
+        assert walks[first+2:].count(((n, n), True)) == 1
+    assert len(retries) == 3
+    assert len({id(ev) for ev, _, _ in retries}) == 1
+    assert 0 < retries[-1][0]._grid_bytes <= S._BASIS_CACHE_MAX_ENTRY
+    for (_, old, a), (_, new, b) in zip(retries, retries[1:]):
+        assert old[2] != new[2] and not np.array_equal(a, b)
+    fresh = classa._BSplineFace.from_surface(result)
+    np.testing.assert_array_equal(retries[-1][1], fresh.origin)
+    np.testing.assert_array_equal(retries[-1][2], fresh.A)
+
+
 def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
     from unittest.mock import patch
     from loadpath import highlight
