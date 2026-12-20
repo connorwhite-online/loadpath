@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+The mixed quadratic and quartic refinement was checked against both
+pure losses on a synthetic crown and six reopened Carrera windows.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
@@ -442,10 +444,10 @@ def _variation(jet, highlights):
     return r, np.sum(r*r, axis=1, keepdims=True) / area
 
 
-def _quartic(jet, highlights):
-    """Residual for the area integral of the fourth power of local variation."""
+def _quartic(jet, highlights, quadratic_weight=0.):
+    """Residual for the area integral of s² + quadratic_weight*s, s = |variation|²."""
     r, square = _variation(jet, highlights)
-    return r * np.sqrt(square)
+    return r * np.sqrt(square + quadratic_weight)
 
 
 def _sextic(jet, highlights):
@@ -576,15 +578,16 @@ def _refined_peak_falls(nodes, lengths, field, heights, square, candidate, trial
 class _GraphLoss:
     """Area or rim weighted curvature and reflection variation."""
 
-    def __init__(self, field, weights, power=2, rim=None):
+    def __init__(self, field, weights, power=2, rim=None, *, quadratic_weight=0.):
         self.field, self.weights = field, weights
         self.power, self.rim = power, rim
+        self.quadratic_weight = quadratic_weight
 
     def __call__(self, jet):
         if self.power == 6:
             return _weighted_sixth(jet, self.field, self.weights, self.rim)
         if self.power == 4:
-            return _quartic(jet, self.field) * self.weights
+            return _quartic(jet, self.field, self.quadratic_weight) * self.weights
         return fairfit.graph_variation(jet, highlights=self.field) * self.weights
 
     def fixed_slope_partials(self, jet, out):
@@ -593,8 +596,8 @@ class _GraphLoss:
         fairfit._graph_partials(jet, self.field, out)
         weights = self.weights
         if self.power > 2:
-            # For s = (r.r)/area the residual is r sqrt(s) or r s.
-            # At r=0 the derivative of either product is zero.
+            # For s = (r.r)/area the residual is r sqrt(s + k) or r s.
+            # At r=0 the first still has derivative sqrt(k) times dr.
             # At fixed slopes each component is quadratic in the second
             # derivatives plus linear in the thirds, including the stripe
             # Hessian. Scaling these by t and t² scales r by t². Its
@@ -605,7 +608,7 @@ class _GraphLoss:
             square = np.sum(r*r, axis=1, keepdims=True) / area
             dot = np.einsum("ij,ijk->ik", r, out) / area
             if self.power == 4:
-                scale = np.sqrt(square)
+                scale = np.sqrt(square + self.quadratic_weight)
                 change = np.divide(dot, scale, out=np.zeros_like(dot), where=scale > 0)
             else:
                 scale, change = square, 2*dot
@@ -658,11 +661,15 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     returns the original projected net, which may still have extra turns.
     With 'angular' or 'fairfit', refine_loss='quartic' targets local
     concentrations by integrating the fourth power of the combined
-    variation norm during refinement. 'sextic' spends the first
-    refine // 2 rounds on quartic refinement and the rest on the
-    sixth power. Keep the quartic result unless the sampled maximum
-    of the same local norm also falls, including the boundary. 'rim'
-    adds a perimeter integral to the sixth power when the quartic
+    variation norm during refinement. 'mixed' adds the squared norm
+    to penalize variation away from the peaks. Scale its contribution
+    to match the quartic term at the strongest interior Gauss sample
+    of the projected net and freeze that scale across refinement steps.
+    Neither peak nor RMS at any individual light is guaranteed to fall.
+    'sextic' spends the first refine // 2 rounds on quartic refinement
+    and the rest on the sixth power. Keep the quartic result unless the
+    sampled maximum of the same local norm also falls, including the
+    boundary. 'rim' adds a perimeter integral to the sixth power when the quartic
     maximum lies on an edge. The surface integral alone must still
     decrease relative to the quartic result. In rim mode, rimStatus is
     'interior' for ordinary sextic refinement, 'accepted' for an accepted
@@ -726,8 +733,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if (not isinstance(refine, (int, np.integer)) or refine < 0
             or (refine and peak_samples is None)):
         raise ValueError("refine must be a nonnegative count and requires peak_samples when positive")
-    if refine_loss not in ("quadratic", "repair", "quartic", "sextic", "rim", "focus"):
-        raise ValueError("expected quadratic, repair, quartic, sextic, rim or focus refine_loss")
+    if refine_loss not in ("quadratic", "repair", "mixed", "quartic", "sextic", "rim", "focus"):
+        raise ValueError("expected quadratic, repair, mixed, quartic, sextic, rim or focus refine_loss")
     if refine_loss == "repair" and not refine:
         raise ValueError("repair refine_loss requires positive refine")
     if refine_loss not in ("quadratic", "repair") and (not refine or energy not in ("angular", "fairfit")):
@@ -1002,11 +1009,17 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 # can concentrate the correction at a few extreme samples.
                 nodes, weights = _quadrature(poles, 6)
                 basis = _TensorBasis(poles, lengths, nodes, inv)
-                loss = _GraphLoss(highlights, weights, 4)
+                quadratic_weight = 0.
+                if refine_loss == "mixed":
+                    # Keep both terms in the same units. Match their local
+                    # energies before quadrature and without the area factor.
+                    start = (Ts[0] @ heights @ Ts[1].T).ravel()
+                    quadratic_weight = float(_variation(basis @ start, highlights)[1].max())
+                loss = _GraphLoss(highlights, weights, 4, quadratic_weight=quadratic_weight)
 
                 # Reset the multiplier when changing physical units.
                 staged = int(refine) - int(focus_steps) if refine_loss == "focus" else refine
-                first = staged if refine_loss == "quartic" else staged // 2
+                first = staged if refine_loss in ("quartic", "mixed") else staged // 2
                 heights = _refine(heights, project, basis, loss, origin, Ts, transform,
                                   first, None, certify, screen=regular)
                 if refine_loss in ("sextic", "rim", "focus"):

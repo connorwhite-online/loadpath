@@ -23,6 +23,8 @@ With --guard --refine N, also fit N constrained angular refinement
 rounds and render the angular pair before and after refinement.
 Add --quartic to compare quadratic and quartic refinement from the
 same guarded fit. Both use the same number of refinement rounds.
+Use --mixed to include both baselines and draw quadratic and mixed
+refinement side by side at the same round count.
 Use --sextic to compare quartic with staged quartic then sextic
 refinement at the same total round count (at least two).
 Use --rim to compare staged sextic with adaptive perimeter weighting.
@@ -230,7 +232,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
 
 def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False, focus=False,
            repair=None, focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False,
-           mark_deviations=False):
+           mark_deviations=False, mixed=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -257,7 +259,7 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sex
             outputs.append((path.with_stem(path.stem + "-deviation"), True))
         for target, marked in outputs:
             _sheet(rendered, target, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair,
-                   focus_steps, focus_interior, focus_edge_energy, balance_rim, marked)
+                   focus_steps, focus_interior, focus_edge_energy, balance_rim, marked, mixed=mixed)
 
 
 def _mark_deviations(draw, box, rotated, report, witness=None):
@@ -281,7 +283,7 @@ def _mark_deviations(draw, box, rotated, report, witness=None):
 
 
 def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair=None,
-           focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, marked=False):
+           focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, marked=False, mixed=False):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -325,6 +327,8 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         titles = ("Quartic then sextic", "Adaptive rim weighting")
     elif sextic:
         titles = ("Quartic refinement", "Quartic then sextic")
+    elif mixed:
+        titles = ("Quadratic refinement", "Mixed refinement")
     elif quartic:
         titles = ("Quadratic refinement", "Quartic refinement")
     label(846, 222, titles[0], 33, bold=True, anchor="mt")
@@ -337,7 +341,7 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         title = name.replace("door-", "Door −").replace("door+", "Door +").replace("_", " ")
         label(60, y + 80, title[0].upper() + title[1:], 40, bold=True)
         label(60, y + 145, f"{extent[0]:.0f} × {extent[1]:.0f} mm", 27, muted)
-        peak = quartic or sextic or rim or focus
+        peak = mixed or quartic or sextic or rim or focus
         label(60, y + 238, "Grid + rim peak" if peak else "Field RMS", 27, muted)
         fields = [row[f"field{angle}"] for _, row in pair]
         a, b = (1e6 * (max(f["fieldPeak"], f["boundaryPeak"] or 0.) if peak else f["fieldRms"]) for f in fields)
@@ -373,7 +377,9 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
 
 def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
               quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1, focus_interior=False,
-              focus_edge_energy=False, balance_rim=False, mark_deviations=False, audit_precision=None):
+              focus_edge_energy=False, balance_rim=False, mark_deviations=False, audit_precision=None, mixed=False):
+    if mixed and (refine < 1 or quartic or sextic or rim or focus or repair):
+        raise ValueError("mixed comparison needs positive refinement and no other comparison")
     if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and not (rim or focus)):
         raise ValueError("balance_rim must be boolean and needs rim or focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and not focus):
@@ -409,11 +415,14 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
     rim = rim or focus
     if (sextic or rim) and refine < 2:
         raise ValueError("sextic comparison requires at least two refinement rounds")
-    if quartic or sextic or rim:
+    if mixed or quartic or sextic or rim:
         if not refine:
             raise ValueError("quartic comparison requires refinement")
         methods["quartic"] = dict(methods["refined"], refine_loss="quartic")
         render = ("refined", "quartic")
+    if mixed:
+        methods["mixed"] = dict(methods["refined"], refine_loss="mixed")
+        render = ("refined", "mixed")
     if sextic or rim:
         methods["sextic"] = dict(methods["refined"], refine_loss="sextic")
         render = ("quartic", "sextic")
@@ -491,7 +500,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         sheets(pairs, paths, band, probes is not None, refine, bounded=precision is not None,
                quartic=quartic, sextic=sextic, rim=rim, focus=focus, repair=title, focus_steps=focus_steps,
                focus_interior=focus_interior, focus_edge_energy=focus_edge_energy, balance_rim=balance_rim,
-               mark_deviations=mark_deviations)
+               mark_deviations=mark_deviations, mixed=mixed)
     return results
 
 
@@ -509,6 +518,7 @@ if __name__ == "__main__":
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument("--repair", action="store_true", help="compare comb repair on screen fits")
     comparison.add_argument("--quartic", action="store_true", help="compare quartic and quadratic refinement")
+    comparison.add_argument("--mixed", action="store_true", help="compare mixed refinement with both pure losses")
     comparison.add_argument("--sextic", action="store_true", help="compare quartic and staged sextic refinement")
     comparison.add_argument("--rim", action="store_true", help="compare staged sextic with adaptive rim weighting")
     comparison.add_argument("--focus", action="store_true", help="compare rim with one extra focused edge step")
@@ -530,6 +540,8 @@ if __name__ == "__main__":
         parser.error("--repair needs positive --refine")
     if args.quartic and not args.refine:
         parser.error("--quartic needs positive --refine")
+    if args.mixed and not args.refine:
+        parser.error("--mixed needs positive --refine")
     if args.sextic and args.refine < 2:
         parser.error("--sextic needs --refine of at least two")
     if args.rim and args.refine < 2:
@@ -559,4 +571,4 @@ if __name__ == "__main__":
               quartic=args.quartic, sextic=args.sextic, rim=args.rim, focus=args.focus, repair=args.repair,
               focus_steps=args.focus_steps, focus_interior=args.focus_interior,
               focus_edge_energy=args.focus_edge_energy, balance_rim=args.balance_rim,
-              mark_deviations=args.mark_deviations, audit_precision=args.audit_triangles)
+              mark_deviations=args.mark_deviations, audit_precision=args.audit_triangles, mixed=args.mixed)

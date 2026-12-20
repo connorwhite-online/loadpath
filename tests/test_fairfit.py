@@ -3761,6 +3761,25 @@ def test_graph_loss_partials_match_nine_independent_complex_steps():
                 np.testing.assert_array_equal(actual[[flat, tilted]], 0.)
 
 
+def test_mixed_graph_loss_matches_both_moments_and_complex_steps():
+    from loadpath import highlight, stripefield
+
+    _, weights = highlight._quadrature((6, 7), 3)
+    field = stripefield.Field(angles=[17., 92.])
+    jet = np.random.default_rng(723).normal(size=(len(weights), 9))
+    jet[0] = 0.
+    jet[1, 2:] = 0.
+    quadratic = highlight._GraphLoss(field, weights)
+    quartic = highlight._GraphLoss(field, weights, 4)
+    # Freeze the scale from a different iterate, including at flat sites.
+    k = highlight._variation(jet[2:3], field)[1].item()
+    loss = highlight._GraphLoss(field, weights, 4, quadratic_weight=k)
+    np.testing.assert_allclose(loss(jet)**2, quartic(jet)**2 + k*quadratic(jet)**2)
+    expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)], axis=2)
+    assert np.all(np.any(expected[:2] != 0, axis=(1, 2)))
+    np.testing.assert_allclose(highlight._partials(loss, jet), expected, rtol=1e-11, atol=1e-12)
+
+
 def test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes():
     from loadpath import highlight, stripefield
 
@@ -5086,6 +5105,59 @@ def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
     assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_mixed_refinement_freezes_the_projected_peak_across_rounds():
+    from unittest.mock import patch
+    from loadpath import highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    opts = _focus_window(x, y, 3*np.exp(-((x-30)/18)**2-y/27))
+    equations = highlight._normal_equations
+    peaks, weights = [], []
+
+    def record(basis, loss, jet, delta, r):
+        if loss.power == 4:
+            peaks.append(highlight._variation(jet, loss.field)[1].max())
+            weights.append(loss.quadratic_weight)
+        return equations(basis, loss, jet, delta, r)
+
+    with patch.object(highlight, "_normal_equations", record):
+        highlight.fit(**opts, refine=2, refine_loss="mixed")
+    assert len(peaks) == 2 and peaks[0] != peaks[1]
+    assert weights == [peaks[0], peaks[0]]
+
+
+def test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan():
+    from loadpath import highlight, panelerror, stripefield, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    with np.testing.assert_raises_regex(ValueError, "mixed"):
+        highlight.fit(**opts, refine_loss="mixed")
+    field = stripefield.Field(angles=(np.arange(32)+.5)*180/32)
+
+    def stripes(s):
+        panel = surfacing.Surface(s.poles[:, :, [0, 2, 1]], 5, 5)
+        lights = field.metrics(panel, n=88, boundary=True)
+        return (sum(m["fieldRms"]**2 for m in lights),
+                max(max(m["fieldPeak"], m["boundaryPeak"]) for m in lights))
+
+    for energy in ("angular", "fairfit"):
+        opts["energy"] = energy
+        guarded = highlight.fit(**opts)
+        quadratic, mixed, quartic = [highlight.fit(**opts, refine=1, refine_loss=loss)
+                                     for loss in ("quadratic", "mixed", "quartic")]
+        rms, peak = stripes(mixed)
+        assert peak < stripes(quadratic)[1] and rms < stripes(quartic)[0]
+        assert mixed.fit["refineLoss"] == "mixed"
+        assert mixed.fit["rmsDeviation"] <= guarded.fit["rmsDeviation"]
+        assert max(mixed.fit["maxProbeDeviation"], mixed.fit["maxDeviation"]) <= .5
+        samples = opts["peak_samples"]
+        check = panelerror.triangle_peak(mixed.face(), samples[:, 2:], opts["peak_triangles"],
+                                         samples[:, :2], .00005)
+        assert mixed.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
 def test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan():
     from loadpath import highlight, panelerror, stripefield, surfacing
 
@@ -5708,6 +5780,7 @@ if __name__ == "__main__":
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
               test_graph_loss_partials_match_nine_independent_complex_steps,
+              test_mixed_graph_loss_matches_both_moments_and_complex_steps,
               test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes,
               test_higher_graph_powers_recover_residual_without_revisiting_lights,
               test_reflection_phase_derivatives_match_the_mirror_law,
@@ -5855,6 +5928,8 @@ if __name__ == "__main__":
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
+              test_mixed_refinement_freezes_the_projected_peak_across_rounds,
+              test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan,
               test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan,
               test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
               test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,
