@@ -17,6 +17,8 @@ Fixed triangle vertex rows and knot spans are checked against fresh
 bounds on a moving peak with interleaved probes and six Carrera scans.
 The optional rim loss is checked against line integrals on a tilted
 graph and independent reflection scans of the reopened windows.
+The balanced rim model linearizes variation before taking its sixth
+power. Checked against dense derivatives and the reopened Carrera doors.
 The optional focus step assumes that larger local variation at a scan
 edge warrants more weight. Repeated steps and perimeter backtracking
 were checked on the same reopened scans and synthetic height fields.
@@ -293,6 +295,37 @@ def _normal_equations(basis, residual, jet, delta, r):
     return J.T @ J, J.T @ (J @ delta - r)
 
 
+def _balanced_rim_equations(basis, loss, jet, delta, r):
+    """Model the sixth power of a locally affine variation vector.
+
+    At one site write the weighted residual as R = x |x|², absorbing
+    the cube root of the residual weight into x. The Hessian of
+    |x|⁶/2 has transverse and radial factors 3 and 15 times |x|⁴.
+    J.T @ J for R gives 1 and 9. Rescale the two parts of J, and
+    counter-scale R in its radial direction to preserve J.T @ R.
+    """
+    values = r.reshape(len(jet), -1)
+    length = np.linalg.norm(values, axis=1, keepdims=True)
+    unit = np.divide(values, length, out=np.zeros_like(values), where=length > 0)
+    partials = _partials(loss, jet)
+    transverse, radial = np.sqrt(3.), np.sqrt(15./9.)
+    along = np.einsum("ij,ijk->ik", unit, partials)
+    partials *= transverse
+    partials += (radial - transverse) * unit[:, :, None] * along[:, None, :]
+    H, g = basis.normal_equations(partials, delta, r / radial)
+    del partials
+
+    # At the current RMS variation the two terms have equal energy
+    # density. Freeze that scale for this solve. The face integral
+    # excludes the extra line weights on the four edges.
+    quadratic = _GraphLoss(loss.field, loss.weights)
+    residual = quadratic(jet).ravel()
+    area = np.sum(loss.weights**2 * np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1, keepdims=True)))
+    scale = ((residual @ residual) / area)**2
+    Q, b = _normal_equations(basis, quadratic, jet, delta, residual)
+    return H + scale * Q, g + scale * b
+
+
 def _quadrature(poles, order, *, boundary=False):
     q, weights = np.polynomial.legendre.leggauss(order)
     nodes = [(np.arange(n-5)[:, None] + (1+q)/2).ravel() / (n-5) for n in poles]
@@ -497,7 +530,7 @@ class _GraphLoss:
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
-        focus_steps=1, focus_interior=False, focus_edge_energy=False):
+        focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -540,6 +573,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     decrease relative to the quartic result. In rim mode, rimStatus is
     'interior' for ordinary sextic refinement, 'accepted' for an accepted
     edge trial or 'fallback' when an edge trial keeps the quartic net.
+    Set balance_rim=True in 'rim' or 'focus' to also target distributed
+    variation on perimeter steps before interior weighting. Model the
+    sixth power after linearizing local variation and add the quadratic
+    area loss scaled to match it at the current RMS variation. This
+    changes proposals only. The original acceptance tests still apply.
     'focus' reserves the last focus_steps rounds (default one) for
     successive reweighting after at least two rounds of 'rim'. By
     default only continue while an accepted net peaks on the perimeter.
@@ -613,6 +651,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("focus_interior must be boolean and requires focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and refine_loss != "focus"):
         raise ValueError("focus_edge_energy must be boolean and requires focus when enabled")
+    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and refine_loss not in ("rim", "focus")):
+        raise ValueError("balance_rim must be boolean and requires rim or focus when enabled")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -996,7 +1036,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                         screen = focus_screen if hold_corners else regular
                         candidate = _refine(h, project, basis, sixth, origin, Ts, transform,
                                             count, None, certify, screen=screen, hold_corners=hold_corners,
-                                            evaluate=evaluate)
+                                            evaluate=evaluate,
+                                            balance_rim=balance_rim and rule is not None and density is None)
                         if candidate is not h:
                             trial, energy6 = measures(candidate)
                             if improves(trial, energy6):
@@ -1100,7 +1141,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
 
 def _refine(heights, project, basis, residual, origin, Ts, transform, count, multiplier, certify, *,
-            screen=None, hold_corners=False, evaluate=None):
+            screen=None, hold_corners=False, evaluate=None, balance_rim=False):
     """Reoptimize fairing inside the measured point limits and RMS ball.
 
     QR makes squared training error a constant plus ||c - origin||².
@@ -1192,8 +1233,9 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
 
     jet, values = evaluate(c)
     r = values.ravel()
+    equations = _balanced_rim_equations if balance_rim else _normal_equations
     for _ in range(count):
-        H, g = _normal_equations(basis, residual, jet, c - centre, r)
+        H, g = equations(basis, residual, jet, c - centre, r)
         if hold_corners:
             w, V = np.linalg.eigh(space.T @ H @ space)
             V = space @ V

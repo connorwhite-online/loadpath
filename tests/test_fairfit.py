@@ -2750,6 +2750,46 @@ def test_highlight_rectangular_basis_and_quartic_derivatives():
     np.testing.assert_allclose(J @ direction, expected, rtol=1e-11, atol=1e-12)
 
 
+def test_balanced_rim_matches_dense_sixth_power_model():
+    from loadpath import highlight as h, stripefield
+
+    poles, lengths = (6, 7), (9., 15.)
+    nodes, weights = h._quadrature(poles, 3, boundary=True)
+    rim = h._rim_rule(poles, 3)
+    basis = h._TensorBasis(poles, lengths, nodes, None)
+    dense = h._matrix(poles, lengths, nodes)
+    c, delta = np.random.default_rng(903).normal(size=(2, np.prod(poles)))
+    jet = basis @ c
+    light = stripefield.Field(angles=[18., 61., 119.], view=[1., -2., 3.])
+    loss = h._GraphLoss(light, weights, 6, rim)
+
+    def terms(z):
+        area = np.sqrt(1 + np.sum(z[:, :2]**2, axis=1, keepdims=True))
+        raw = ff.graph_variation(z, highlights=light)
+        # Differentiate the underlying vector x whose sixth power
+        # includes the quadrature and line or surface measure.
+        w = h._sixth_weights(z, weights, rim)
+        return raw * (w / area)**(1./3), raw * weights
+
+    x, y = terms(jet)
+    dx, dy = [np.stack(cols, axis=-1).imag / 1e-30 for cols in zip(*(
+        terms(jet + 1e-30j*d) for d in dense.transpose(2, 0, 1)))]
+    size = np.sum(x*x, axis=1)
+    along = np.einsum('ij,ijk->ik', x, dx)
+    area = np.sum(weights.ravel()**2 * np.sqrt(1 + np.sum(jet[:, :2]**2, axis=1)))
+    scale = (np.sum(y*y) / area)**2
+    expected = (3*np.einsum('i,ijk,ijl->kl', size**2, dx, dx)
+                + 12*along.T @ (size[:, None]*along)
+                + scale*np.einsum('ijk,ijl->kl', dy, dy))
+    gradient = 3*along.T @ (size**2) + scale*np.einsum('ij,ijk->k', y, dy)
+    H, g = h._balanced_rim_equations(basis, loss, jet, delta, loss(jet).ravel())
+    for value, target in [(H, expected), (g, expected @ delta - gradient)]:
+        np.testing.assert_allclose(value, target, rtol=0, atol=1e-13*np.max(abs(target)))
+    flat = jet*0
+    for value in h._balanced_rim_equations(basis, loss, flat, delta, loss(flat).ravel()):
+        np.testing.assert_array_equal(value, 0.)
+
+
 def test_highlight_tensor_refinement_matches_dense_normal_equations():
     from loadpath import highlight, stripefield
 
@@ -3830,6 +3870,38 @@ def test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate():
     assert second.fit["trianglePeak"] == result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan():
+    from loadpath import highlight, panelerror, stripefield, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    for loss, flag in [("sextic", True), ("focus", 1)]:
+        with np.testing.assert_raises_regex(ValueError, "balance_rim"):
+            highlight.fit(**opts, refine=4, refine_loss=loss, balance_rim=flag)
+    rim = highlight.fit(**opts, refine=4, refine_loss="rim", balance_rim=True)
+    opts.update(refine=7, refine_loss="focus", focus_steps=3, focus_interior=True, focus_edge_energy=True)
+    original = highlight.fit(**opts)
+    balanced = highlight.fit(**opts, balance_rim=True)
+    assert balanced.fit["rmsDeviation"] <= rim.fit["rmsDeviation"]
+    for a, b in ((0, 0), *ff._DERIVS):
+        np.testing.assert_array_equal(balanced.derivative([0., 1.], [0., 1.], a, b),
+                                      rim.derivative([0., 1.], [0., 1.], a, b))
+
+    def stripes(s):
+        # Rotate the height axis to Z for an independent lighting sweep.
+        panel = surfacing.Surface(s.poles[:, :, [0, 2, 1]], 5, 5)
+        field = stripefield.Field(angles=(np.arange(32)+.5)*180/32)
+        lights = field.metrics(panel, n=88)
+        return sum(m["fieldRms"]**2 for m in lights), max(m["fieldPeak"] for m in lights)
+
+    assert all(a < b for a, b in zip(stripes(balanced), stripes(original)))
+    samples = opts["peak_samples"]
+    check = panelerror.triangle_peak(balanced.face(), samples[:, 2:], opts["peak_triangles"],
+                                     samples[:, :2], .00005)
+    assert balanced.fit["trianglePeak"] == check and check["upper"] <= .5
+
+
 def test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan():
     from unittest.mock import patch
     from loadpath import highlight, panelerror, surfacing
@@ -4409,6 +4481,7 @@ if __name__ == "__main__":
     for f in (test_isotropic_light_integral_and_derivative,
               test_height_graph_variation_and_jacobian_match_fairfit,
               test_highlight_rectangular_basis_and_quartic_derivatives,
+              test_balanced_rim_matches_dense_sixth_power_model,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_highlight_local_gram_keeps_cross_terms_between_derivative_orders,
               test_highlight_blocked_products_match_both_rectangular_orientations,
@@ -4528,6 +4601,7 @@ if __name__ == "__main__":
               test_focus_comb_trials_match_fresh_faces_as_the_height_net_changes,
               test_focus_step_requires_a_second_improvement_and_preserves_rim_fallback,
               test_edge_energy_focus_concentrates_a_step_and_keeps_the_last_certificate,
+              test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan,
               test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
               test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,
               test_focus_balances_opposing_edge_trials_and_rechecks_the_bound,

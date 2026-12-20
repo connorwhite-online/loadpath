@@ -3279,6 +3279,60 @@ rear-glass grids above and nine grids per other window. An additional
 4,608 sections at off-grid offsets had at most two significant turns
 each. The six windows have no shared joins.
 
+### Balancing average variation and perimeter peaks
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --triangle-precision .0001 --refine 4 --focus --focus-steps 3 --focus-interior --focus-edge-energy --balance-rim --repeats 1
+```
+
+Compare `edgeEnergy` at `c9d502ef` with `balancedRim` at the same
+round budget. Set `balance_rim=True` in `highlight.fit` for rim or
+focus refinement. On perimeter steps before any interior reweighting,
+linearize the local variation vector and take the Hessian of its
+sixth power. Include the quadratic face integral, scaled by the
+fourth power of the current RMS variation so the two energy densities
+match there. Only the proposed step changes. The original peak,
+energy, RMS, comb and distance checks still decide acceptance.
+
+On the reopened STEP windows, sample two Gauss points per axis in
+each of 192 × 192 cells and 40 lights at `(i + .5) * 4.5 + .125`
+degrees for i from 0 to 39. Average squared variation by surface area
+within each window and give windows and lights equal weight. All
+reflection values below are in µrad/mm².
+
+| Six windows | Guarded fairfit | Original rim steps | Balanced rim steps |
+|---|---:|---:|---:|
+| Direction RMS | 1.477 | 1.884 | 1.787 |
+| Spacing RMS | 7.622 | 8.538 | 8.419 |
+| Field RMS | 7.764 | 8.744 | 8.606 |
+| Field peak | 69.071 | 51.216 | 51.116 |
+| RMS on 221,184 fresh midpoint rays, mm | 0.143467 | 0.145520 | 0.145494 |
+| Median warm fit CPU, s | 0.201 | 1.967 | 2.057 |
+
+Only the doors changed. Compared with the original rim steps,
+direction RMS fell 8.75% on −X and 6.85% on +X. Spacing RMS fell
+1.36% and 1.53%. Both measures improved under all 40 lights.
+On a separate scan of 4,096 midpoints per edge at 180 lights
+(`i + 0.61803398875` degrees), the worst peaks fell from 49.663 to
+49.587 and 51.404 to 51.289. Individual peaks rose at 67 and 72
+angles. The sixth-power face integrals at 16 Gauss points per span
+rose 0.245% and 0.120%. On 16 synthetic crests and their transposes,
+field RMS fell in 30 cases and tied in two, but the sampled peak
+rose in 20 cases by up to 3.29%. The option is off by default.
+
+All six balanced fits retained A+ on the grids above and stayed
+within 0.5 mm over the clipped source triangles (largest upper bound
+0.499917 mm at 0.00001 mm precision). The largest midpoint error
+rose from 0.499284 to 0.499327 mm and RMS normal error against
+triangle normals rose from 0.59752° to 0.59767°. These open windows
+have no joins.
+
+Time 20 alternating warm pairs per window on one logical CPU with
+one BLAS thread, excluding mesh preparation, export, grading and
+rendering. The median total rose 4.6% (95% bootstrap interval of
+1.8% to 8.0%, resampling adjacent pairs of opposite order together).
+Time guarded fairfit separately over 20 warm runs.
+
 ## Reducing peak error on the six trimmed faces
 
 ```sh
