@@ -1280,6 +1280,41 @@ export and checks. Resampling adjacent pairs together gave inconclusive
 full-fit savings on both sets. With empty compilation caches the first
 roof search took 11.24 → 12.37 s on average over two runs per version.
 
+### Protecting the perimeter during local correction
+
+An interior peak can fall while spacing variation rises along the edge.
+With both stripe options enabled, require the last local
+correction to lower both all-angle peak rates on the combined outer
+perimeter as well as on every patch. Use the same knot-aligned stations.
+If the largest attained value of each rate is already on the perimeter,
+the patch checks imply this result. Otherwise include the perimeter
+maxima in the common descent and check them again on each candidate.
+A shared witness contributes its gradient only once.
+
+The comparison with `cf55d6d0` used 256 separate midpoints per side
+of each reopened Carrera window and 180 strip angles from 0.5° to 179.5°.
+Both windshield perimeter maxima fell at every tested angle on both
+probe sets. The table gives the largest rates across angles and median
+CPU time for six fits including extraction over 20 alternating warm
+pairs on one logical CPU with one BLAS thread.
+
+| Probes | Windshield rim direction, rad/m | Rim log spacing, /m | Six fits |
+|---|---:|---:|---:|
+| 45,735 | 13.736 → 13.557 | 14.645 → 13.763 | 1,047 → 1,131 ms |
+| 438,951 | 13.738 → 13.559 | 14.645 → 13.770 | 1,613 → 1,699 ms |
+
+The −X door was the only other window to change. Its worst perimeter
+rates fell, but 58 of its 360 individual maxima rose by up to 0.224%.
+On the standard set, pooled 32-light RMS rose from 1.35708 to 1.35717
+rad/m and 3.48397 to 3.48402 /m. Matching-XY RMS over 442,368 fresh
+rays rose from 0.147413 to 0.147417 mm. Both sets kept all 4,186
+clipped triangles within 0.48 mm and all 24 internal joins at A+
+across six STEP readback densities. The 48 exterior edges remain open.
+
+Timing excludes STEP export and inspection. Resampling adjacent pairs
+in blocks of two gave 95% intervals for CPU change of −2.2% to 13.0%
+and −8.8% to 10.3% respectively on a shared host.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

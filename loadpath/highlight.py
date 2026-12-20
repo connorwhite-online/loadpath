@@ -18,9 +18,9 @@ Its angular derivatives were checked against complex steps and its
 reflection peaks against six reopened Carrera networks.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
-A further local step includes newly limiting samples and lights. Checked
-against independent peak searches on the reopened scans and a synthetic
-crown with unequal spans.
+A further local step includes newly limiting samples and lights. Its
+perimeter and patch peaks were checked on the reopened scans and a
+synthetic crown with unequal spans.
 Rectangular probe evaluation of the initial heights and their step
 was checked against paired products on the six Carrera networks.
 Screening step fractions by remaining travel was checked on tied
@@ -1464,6 +1464,31 @@ def _peak_sites(envelopes):
             for ix, peaks in envelopes for k, key in enumerate(("direction", "logSpacing"))]
 
 
+def _local_peaks(basis, c, size, envelopes):
+    """Guard the outside of the unsplit scan separately from interior peaks."""
+    from . import highlightfit
+
+    # If the largest attained rate lies on the rim, lowering every
+    # patch below its old witness already lowers that rim maximum.
+    jets = basis @ c
+    m, n = basis.grid
+    for key in ("direction", "logSpacing"):
+        ix, peaks = max(envelopes, key=lambda pair: pair[1][key]["lower"])
+        i, j = divmod(ix[peaks[key]["index"]], n)
+        if 0 < i < m-1 and 0 < j < n-1:
+            sites = np.arange(m*n).reshape(m, n)
+            rim = np.r_[sites[0], sites[1:-1, [0, -1]].ravel(), sites[-1]]
+            peaks = highlightfit._guard_peaks(jets[rim], size)
+            if not peaks:
+                raise ValueError("unresolved stripe peak on the perimeter")
+            envelopes = envelopes + [(rim, peaks)]
+            break
+
+    # A perimeter witness may already be a patch objective.
+    winners = list(dict.fromkeys(_peak_sites(envelopes)))
+    return envelopes, _peak_gradients(basis, jets, size, winners)
+
+
 def _peak_gradients(basis, jets, size, sites):
     """Differentiate specific lights and stations at the current net."""
     from . import highlightfit
@@ -1836,7 +1861,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in correction_walks):
             return incumbent
         c = coordinates(incumbent.poles[:, :, 2])
-        gradients = _peak_gradients(scan, scan @ c, size, _peak_sites(envelopes))
+        envelopes, gradients = _local_peaks(scan, c, size, envelopes)
         result, _ = peak_pass(incumbent, c, envelopes, gradients, local=True)
         if result is not incumbent:
             result.fit["stripePeakCorrection"] = "accepted"

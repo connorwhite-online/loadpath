@@ -1690,9 +1690,10 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     Once the curvature walk is clear in both directions, try one local
     correction. Include samples that would stop the step and lights
     that would set new maxima. Keep it only if both peak rates drop
-    again on every patch, the integrated rates fall and the error and
-    comb checks pass. Inspect fit.get("stripePeakCorrection") for
-    "accepted".
+    again on every patch and on the combined outer perimeter at the
+    same knot-aligned stations. The integrated rates must fall and
+    the error and comb checks must pass. Inspect
+    fit.get("stripePeakCorrection") for "accepted".
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:

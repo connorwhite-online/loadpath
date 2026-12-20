@@ -1548,6 +1548,33 @@ def test_panel_grid_local_peak_correction_preserves_last_certificate_on_failure(
     assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
 
 
+def test_panel_grid_local_correction_reduces_peaks_on_the_outer_rim():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, highlightfit
+
+    # Interior peaks on these unequal patches hide a rise in spacing
+    # variation on the perimeter if only the patch maxima are checked.
+    X, opts, *_ = _stripe_grid(3., 4.5, .21)
+    opts.update(refine_stripes=True, refine_stripe_peaks=True)
+    with patch.object(highlight, "_local_peaks", side_effect=ValueError):
+        first, _ = S.fit_panel_grid(X, .08, **opts)
+    refined, _ = S.fit_panel_grid(X, .08, **opts)
+    assert first.fit["stripePeakRefinement"] == refined.fit["stripePeakCorrection"] == "accepted"
+    assert "stripePeakCorrection" not in first.fit
+
+    def peaks(surface):
+        panel = classa._BSplineFace.from_surface(surface)
+        span = X[-1, -1, :2] - X[0, 0, :2]
+        t, ends = (np.arange(128) + .5)/128, np.array([0., 1.])
+        jets = np.vstack([highlightfit._height_jets(panel.grid_derivs(u, v, order=3),
+                                                    np.array([0., 0., 1.]), span)
+                          for u, v in ((t, ends), (ends, t))])
+        field = highlightfit.zebra_field(jets, np.linalg.norm(span), np.deg2rad(np.arange(180) + .5))
+        return np.max(np.linalg.norm(field, axis=-1), axis=(0, 1))
+
+    assert np.all(peaks(refined) < peaks(first))
+
+
 def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
     from unittest.mock import patch
     from loadpath import highlight
