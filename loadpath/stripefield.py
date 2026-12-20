@@ -11,7 +11,8 @@ a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
 Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
-on a stationary cubic and against dense edge scans on reopened Carrera panels.
+on a stationary cubic and local interior refinement on a modulated cubic.
+Compared both with dense scans on reopened Carrera panels.
 Checked singular boundary filtering on triangular polynomial and rational
 patches, periodic seams and triangular regions of the reopened panels.
 """
@@ -183,7 +184,7 @@ class Field:
             raise ValueError("expected a finite nonnegative highlight strength")
         self.across = np.cos(theta[:, None])*up - np.sin(theta[:, None])*right
 
-    def _per_light(self, t, frame, measure):
+    def _per_light(self, t, frame, measure, *, lights=slice(None)):
         # Share only within this frame. Each complex step changes the
         # derivatives, and different cage chunks may run concurrently.
         # Keep each derivative component contiguous across samples for
@@ -201,7 +202,7 @@ class Field:
             across = _normal_projection(t, frame, axis, square)
             return measure(*_phase(view, across, terms))
 
-        return [evaluate(axis) for axis in self.across]
+        return [evaluate(axis) for axis in self.across[lights]]
 
     def _weights(self):
         # Weight the Hessian by m². Lights parallel to the reflection
@@ -293,10 +294,10 @@ class Field:
             rows[2, :3] += 2*(m01*dB[1] + m11*dB[2])
             rows *= weights[:, None, None]
 
-    def _inspect(self, t, frame, *, area=None, centres=None, uv=None):
+    def _inspect(self, t, frame, *, area=None, centres=None, uv=None, lights=slice(None)):
         def numpy_rows():
             if uv is not None:
-                return self._per_light(t, frame, lambda g, h, m: _boundary_peak(uv, h, m))
+                return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m), lights=lights)
             return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres))
 
         if (type(self) is not Field or len(self.across) == 1 or len(t) < 2
@@ -311,18 +312,18 @@ class Field:
         eye = n @ self.view, e @ self.view, f @ self.view
         values = np.empty((len(t), 2), order="F")
         rows = []
-        for axis in self.across:
+        for axis in self.across[lights]:
             strip = n @ axis, e @ axis, f @ axis
             if not evaluate(t, b, eye, strip, None, values) or not np.isfinite(values).all():
                 return numpy_rows()
             total, direction = values.T
             if uv is not None:
-                rows.append(_rim_summary(uv, total))
+                rows.append(_peak_summary(uv, total))
             else:
                 rows.append(_summary(area, total, direction, centres))
         return rows
 
-    def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1):
+    def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -343,14 +344,20 @@ class Field:
         perimeter sites into that many equal UV intervals. This retains
         the original sites and gives 4 * (n + 1) * boundary_factor samples
         before filtering, without changing the interior grid or RMS values.
+
+        With peak_factor > 1, refine fieldPeak and fieldPeakUV around
+        each light's strongest centre. Subdivide the gaps to both adjacent
+        centres along each axis, stopping short of the UV boundary. Recheck
+        the surface at the new sites without changing the area averages.
+        This local search can miss a stronger peak elsewhere.
         """
         from .surfacing import Surface
 
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
-        if (isinstance(boundary_factor, bool) or not isinstance(boundary_factor, (int, np.integer))
-                or boundary_factor < 1):
-            raise ValueError("boundary_factor must be a positive integer")
+        for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor)):
+            if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
+                raise ValueError(f"{name} must be a positive integer")
         if boundary_factor != 1 and not boundary:
             raise ValueError("boundary_factor requires boundary=True")
         u = (np.arange(n) + .5) / n
@@ -370,8 +377,10 @@ class Field:
                 return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
                                  for a, b in fairfit._DERIVS], 1)
         t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True, packed_frame=len(self.across) > 1)
-        centres = u if boundary else None
+        centres = u if boundary or peak_factor > 1 else None
         rows = self._inspect(t, frame, area=area, centres=centres)
+        if peak_factor > 1:
+            self._refine_peaks(jets, u, rows, int(peak_factor))
         if boundary:
             edge = u
             if boundary_factor > 1:
@@ -385,9 +394,34 @@ class Field:
                     # Centre the perimeter derivatives at the collapsed
                     # vertex. Nearby regular tangents can be very short.
                     poles = surface.poles - apex
-            for row, peak in zip(rows, self._boundary(jets, edge, sides, corners)):
-                row.update(peak)
+            for row, (peak, uv, count) in zip(rows, self._boundary(jets, edge, sides, corners)):
+                row.update(boundaryPeak=peak, boundaryPeakUV=uv, boundarySamples=count)
         return rows
+
+    def _refine_peaks(self, jets, u, rows, factor):
+        from .surfaceedit import _span_grid
+
+        # Share the grid only among lights with the same winning centre.
+        # Adding another light must not expand an existing light's search.
+        groups = {}
+        for i, row in enumerate(rows):
+            groups.setdefault(tuple(row["fieldPeakUV"]), []).append(i)
+        nodes = np.r_[0., u, 1.]
+
+        def refine(t):
+            i = nodes.searchsorted(t)
+            values = _span_grid(nodes[i-1:i+2], factor)
+            return values[(values > 0) & (values < 1)]
+
+        for (a, b), lights in groups.items():
+            x, y = refine(a), refine(b)
+            uv = np.column_stack((np.repeat(x, len(y)), np.tile(y, len(x))))
+            # Skip sites already inspected, including the original winner.
+            fresh = ~np.outer(np.isin(x, u), np.isin(y, u)).ravel()
+            peaks = self._probe_peaks(jets(x, y)[fresh], uv[fresh], lights)
+            for i, (peak, point, _) in zip(lights, peaks):
+                if peak is not None and peak > rows[i]["fieldPeak"]:
+                    rows[i].update(fieldPeak=peak, fieldPeakUV=point)
 
     def _boundary(self, jets, u, sides, corners):
         # Two thin grids cover the perimeter once without changing the
@@ -397,10 +431,13 @@ class Field:
         d = np.concatenate([jets(x, y) for x, y in grids])
         uv = np.concatenate([np.column_stack((np.repeat(x, len(y)), np.tile(y, len(x))))
                              for x, y in grids])
-        # A chart can collapse on an edge. No tangent frame exists there.
+        return self._probe_peaks(d, uv, sides=sides, corners=corners)
+
+    def _probe_peaks(self, d, uv, lights=None, *, sides=(), corners=()):
+        # A chart can collapse at a probe. No tangent frame exists there.
         area = np.linalg.norm(np.cross(d[:, 0], d[:, 1]), axis=1)
         if not np.isfinite(area).all():
-            raise ValueError("nonfinite boundary area")
+            raise ValueError("nonfinite boundary area" if lights is None else "nonfinite probe area")
         regular = area > 0
         for axis, end in sides:
             regular[uv[:, axis] == end] = False
@@ -409,7 +446,7 @@ class Field:
         if not regular.all():
             d, uv = d[regular], uv[regular]
         t, _, frame = fairfit._Exact.tensor(d, frame=True)
-        return self._inspect(t, frame, uv=uv)
+        return self._inspect(t, frame, uv=uv, lights=slice(None) if lights is None else lights)
 
 
 def _collinear(p, a, b):
@@ -476,14 +513,15 @@ def _singular_boundary(surface):
     return sides, corners, apex
 
 
-def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1):
+def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Exclude
     only singular phase directions. Return their excluded area fraction.
-    See Field.metrics for optional UV boundary inspection and refinement.
+    See Field.metrics for optional boundary inspection and local peak refinement.
     """
-    return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor)[0]
+    return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
+                                        peak_factor=peak_factor)[0]
 
 
 def _hessian_and_norm2(h, m):
@@ -494,19 +532,19 @@ def _hessian_and_norm2(h, m):
     return h, (h*h) @ [1., 2., 1.]
 
 
-def _boundary_peak(uv, h, m):
+def _sample_peak(uv, h, m):
     ok = m[:, 0] > np.finfo(float).eps
     if not ok.any():
-        return dict(boundaryPeak=None, boundaryPeakUV=None, boundarySamples=0)
+        return None, None, 0
     if not ok.all():
         uv, h, m = uv[ok], h[ok], m[ok]
     _, total = _hessian_and_norm2(h, m)
-    return _rim_summary(uv, total)
+    return _peak_summary(uv, total)
 
 
-def _rim_summary(uv, total):
+def _peak_summary(uv, total):
     i = total.argmax()
-    return dict(boundaryPeak=float(np.sqrt(total[i])), boundaryPeakUV=uv[i].tolist(), boundarySamples=len(uv))
+    return float(np.sqrt(total[i])), uv[i].tolist(), len(uv)
 
 
 def _metrics(area, g, h, m, centres=None):

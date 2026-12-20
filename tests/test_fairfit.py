@@ -4060,6 +4060,11 @@ def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
         assert row["fieldPeakUV"] == [.125, .875] and row["fieldPeak"] < row["boundaryPeak"]
         np.testing.assert_allclose(row["boundaryPeak"], 16*np.sqrt(2)/243)
 
+        # Refine the half-gaps to the corner, keeping the rim separate.
+        fine = stripefield.metrics(s, n=4, angle=45., boundary=True, peak_factor=2)
+        assert fine["fieldPeakUV"] == [.0625, .9375]
+        assert row["fieldPeak"] < fine["fieldPeak"] < row["boundaryPeak"] == fine["boundaryPeak"]
+
 
 def test_stripe_metrics_refine_only_the_perimeter():
     from types import SimpleNamespace
@@ -4089,6 +4094,69 @@ def test_stripe_metrics_refine_only_the_perimeter():
             stripefield.metrics(surface, boundary=True, boundary_factor=bad)
     with np.testing.assert_raises_regex(ValueError, "boundary=True"):
         stripefield.metrics(surface, boundary_factor=2)
+
+
+def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from loadpath import stripefield, surfacing
+
+    # z = (u-1/2)^3 (1-(v-1/2)^2). At the centre the slopes and
+    # second derivatives vanish. Only z_uuu=6 contributes to the peak.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:3j]
+    z = np.outer([-1., 1., -1., 1.], [3., 5., 3.])/32
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 2)
+    adapter = SimpleNamespace(derivative=Mock(wraps=surface.derivative))
+    for s in (surface, adapter):
+        coarse = stripefield.metrics(s, n=4, angle=90., boundary=True, boundary_factor=2)
+        fine = stripefield.metrics(s, n=4, angle=90., boundary=True, boundary_factor=2,
+                                   peak_factor=np.int64(2))
+        assert coarse["boundaryPeak"] < coarse["fieldPeak"] < fine["fieldPeak"]
+        assert fine["fieldPeakUV"] == [.5, .5]
+        np.testing.assert_allclose(fine["fieldPeak"], 12.)
+        for key in coarse:
+            if key not in ("fieldPeak", "fieldPeakUV"):
+                assert fine[key] == coarse[key]
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "peak_factor"):
+            stripefield.metrics(surface, peak_factor=bad)
+
+    # Refine each distinct winning centre once, even for repeated lights.
+    angles = [90., 0., 90.]
+    field = stripefield.Field(angles=angles)
+    base = field.metrics(surface, n=4, boundary=True)
+    centres = {tuple(r["fieldPeakUV"]) for r in base}
+    adapter.derivative.reset_mock()
+    rows = field.metrics(adapter, n=4, peak_factor=3)
+    assert adapter.derivative.call_count == len(ff._DERIVS)*(1 + len(centres))
+    assert rows == [stripefield.metrics(adapter, n=4, angle=a, peak_factor=3) for a in angles]
+
+
+def test_stripe_metrics_refine_only_regular_sites_for_each_light():
+    from loadpath import stripefield, surfacing
+
+    # At u=1/2 the slope of u+(u-1/2)^3 is one. Only the first light
+    # is singular there. The second sees a peak of 2 z'''/(1+z'²)².
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    z = x + np.array([-1., 1., -1., 1.])[:, None]/8
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 1)
+    field = stripefield.Field(angles=[0., 90.])
+    coarse = field.metrics(surface, n=2, boundary=True)
+    with np.errstate(divide="raise", invalid="raise"):
+        along, across = field.metrics(surface, n=2, peak_factor=2)
+    assert along["excludedArea"] == across["excludedArea"] == 0.
+    assert along["fieldPeakUV"] == coarse[0]["fieldPeakUV"]
+    assert along["fieldPeak"] == 0.
+    assert across["fieldPeakUV"][0] == .5
+    np.testing.assert_allclose(across["fieldPeak"], 3.)
+
+    # On ((u-1/2)^2, v, 0) a new grid line collapses. The flat field
+    # must retain its first centre, even when the frame would divide by zero.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:2j]
+    folded = surfacing.Surface(np.stack(((x == 1.) - x + .25, y, 0*x), axis=2), 2, 1)
+    with np.errstate(divide="raise", invalid="raise"):
+        rows = field.metrics(folded, n=2, peak_factor=2)
+    assert all(r["fieldPeak"] == 0. and r["fieldPeakUV"] == [.25, .25] for r in rows)
 
 
 def test_stripe_metrics_filter_singular_boundary_sites_per_light():
@@ -5576,6 +5644,8 @@ if __name__ == "__main__":
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
+              test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
+              test_stripe_metrics_refine_only_regular_sites_for_each_light,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
               test_stripe_metrics_skip_a_triangular_apex_even_with_roundoff,

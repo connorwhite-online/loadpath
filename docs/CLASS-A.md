@@ -2569,6 +2569,16 @@ Use successive multiples such as 1, 2, 4 and 8 to retain the earlier
 sites. Increase `n` to investigate interior peaks. These checks sample
 the UV rectangle, including seams, and do not follow trim curves.
 
+To check for an interior peak between samples, pass `peak_factor=8`
+to the same call. For each light this subdivides the gaps from the
+strongest centre to its neighbours along both axes. At the first and
+last centres it subdivides the half-gap to the edge, excluding the edge
+itself. Lights with the same winning centre share a grid of at most
+17 × 17 sites. The reported `fieldPeak` and `fieldPeakUV` use the
+strongest actual sample, keeping the original on a tie. This also works
+without `boundary=True`. Area averages and perimeter reports stay fixed.
+The search is local. Increase `n` to check for a peak in another region.
+
 At a collapsed side the UV map loses a tangent. Roundoff can leave a
 tiny positive area and a spurious peak when the metric is inverted.
 For native splines the perimeter check also uses the control net to
