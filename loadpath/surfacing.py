@@ -1694,6 +1694,11 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     same knot-aligned stations. The integrated rates must fall and
     the error and comb checks must pass. Inspect
     fit.get("stripePeakCorrection") for "accepted".
+
+    After that correction, try one more step with the same checks.
+    Require integrated stripe direction and log-spacing variation to
+    fall separately on each of the four outer sides as well. Success
+    records fit["stripeRimCorrection"] = "accepted".
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:

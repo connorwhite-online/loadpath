@@ -1575,6 +1575,50 @@ def test_panel_grid_local_correction_reduces_peaks_on_the_outer_rim():
     assert np.all(peaks(refined) < peaks(first))
 
 
+def test_panel_grid_rim_correction_lowers_both_rates_on_each_side():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, highlightfit, panelerror
+
+    X, opts, uv, xyz, triangles = _stripe_grid(4., 2.1, .1)
+    opts.update(refine_stripes=True, refine_stripe_peaks=True)
+    with patch.object(highlight, "_edge_losses", side_effect=np.linalg.LinAlgError):
+        first, _ = S.fit_panel_grid(X, .08, **opts)
+    assert first.fit["stripePeakCorrection"] == "accepted"
+    assert "stripeRimCorrection" not in first.fit
+
+    # Even one side with no room to improve vetoes the entire step.
+    # Keep the preceding net and its certificate on either failure.
+    build = highlight._edge_losses
+
+    def blocked(*args):
+        edges = build(*args)
+        edges[-1][1].reference[-1] = 0.
+        return edges
+
+    with patch.object(highlight, "_edge_losses", blocked):
+        kept, _ = S.fit_panel_grid(X, .08, **opts)
+    assert kept.fit == first.fit
+    np.testing.assert_array_equal(kept.poles, first.poles)
+
+    def side_energies(surface):
+        # Different spatial midpoints and lights from the fit quadrature.
+        t = (np.arange(128) + .5)/128
+        rim = np.concatenate([np.column_stack((t, np.full_like(t, end)))[:, ::stride]
+                              for stride in (1, -1) for end in (0., 1.)])
+        D = classa._BSplineFace.from_surface(surface).derivs(rim, order=3)
+        span = X[-1, -1, :2] - X[0, 0, :2]
+        jets = highlightfit._height_jets(D, np.array([0., 0., 1.]), span)
+        angles = (np.arange(64) + .5)*np.pi/64
+        field = highlightfit.zebra_field(jets, np.linalg.norm(span), angles)
+        return np.sum(field.reshape(4, -1, 2, 2)**2, axis=(1, 3))
+
+    refined, _ = S.fit_panel_grid(X, .08, **opts)
+    assert refined.fit["stripeRimCorrection"] == "accepted"
+    assert np.all(side_energies(refined) < side_energies(first))
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .1
+
+
 def test_stripe_peak_step_checks_interior_rows_and_appended_contacts():
     from unittest.mock import patch
     from loadpath import highlight

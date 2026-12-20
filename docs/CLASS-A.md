@@ -1315,6 +1315,36 @@ Timing excludes STEP export and inspection. Resampling adjacent pairs
 in blocks of two gave 95% intervals for CPU change of −2.2% to 13.0%
 and −8.8% to 10.3% respectively on a shared host.
 
+### Reducing reflection variation along each side
+
+The worst perimeter rate can fall while a quieter side gets worse.
+After an accepted local peak correction, try a final step with eight
+additional objectives. Integrate squared direction and log-spacing
+rates separately along each projected side using the span quadrature
+and 12 light angles. Require all eight to fall alongside the existing
+patch, perimeter, whole-grid, comb and deviation checks. Only success
+sets `fit["stripeRimCorrection"]` to `"accepted"`.
+
+Against `5300afe9`, all 48 side RMS values fell on each Carrera probe
+set at 256 independent midpoints per side and 180 lights on reopened
+STEP. The median decrease was 0.032%. On the −X door at u = 0, direction
+fell from 0.56543 to 0.51032 rad/m and log spacing from 0.82760 to
+0.79332 /m. All 48 patch peak estimates fell in a separate search over
+position and angle. Individual lights can worsen. On the standard set
+383 of 2,160 perimeter peaks at fixed lights rose, by up to 2.86%.
+
+The largest central windshield curvature excursion rose from 0.868°
+to 0.882° with no extra turns across 252 densities. RMS over 442,368
+fresh rays fell from 0.147409 to 0.147403 mm and the worst ray rose
+from 0.479909 to 0.479912 mm. All 4,186 clipped triangles stayed within
+0.48 mm at matching XY. All 24 internal joins retained A+ at six STEP
+readback densities. The 48 exterior edges remain open.
+
+Median CPU for six fits with patch extraction rose from 3.45 to 4.61 s
+on 45,735 probes and 5.53 to 7.14 s on 438,951 probes. Each series used
+ten alternating warm pairs on one logical CPU with one BLAS thread on
+a shared host, excluding STEP export and inspection.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

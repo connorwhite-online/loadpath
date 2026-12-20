@@ -21,6 +21,9 @@ on unequal synthetic patches and six reopened Carrera networks.
 A further local step includes newly limiting samples and lights. Its
 perimeter and patch peaks were checked on the reopened scans and a
 synthetic crown with unequal spans.
+The final correction integrates each projected edge separately.
+Checked against independent light sweeps on a synthetic crown and
+the outer edges of the six reopened Carrera windows.
 Rectangular probe evaluation of the initial heights and their step
 was checked against paired products on the six Carrera networks.
 Screening step fractions by remaining travel was checked on tied
@@ -1510,6 +1513,27 @@ def _peak_gradients(basis, jets, size, sites):
     return gradients
 
 
+def _edge_losses(poles, span, nodes, weights, inverse, knots, c):
+    """Integrate each stripe energy on each open side of the height grid."""
+    from . import highlightfit
+
+    edges = []
+    for axis in (0, 1):
+        # Fix one coordinate and integrate the other on its actual spans.
+        # The constant projected length cancels in the normalized gradient
+        # and in comparisons on the same edge.
+        weight = np.sqrt(weights[1-axis])[:, None]
+        for endpoint in (0., 1.):
+            axes = list(nodes)
+            axes[axis] = np.array([endpoint])
+            edge = _TensorBasis(poles, span, axes, inverse, knots=knots)
+            model = _GridLoss(weight, np.linalg.norm(span), highlightfit._REFINED_ANGLES)
+            jets = edge @ c
+            model.linearize(edge, jets, model(jets))
+            edges.append((edge, model))
+    return edges
+
+
 def _peak_model(basis, c, origin, loss, local):
     """Share the linearization and factorization across contact changes."""
     jet = basis @ c
@@ -1799,7 +1823,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         trial.fit["stripeCombRepair"] = "accepted"
         return trial, updated
 
-    def peak_pass(start, c, reference, gradients, *, local):
+    def peak_pass(start, c, reference, gradients, *, local, edges=()):
         base = start.poles[:, :, 2]
         model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES)
         solve = _peak_model(basis, c, origin, model, local)
@@ -1837,6 +1861,9 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                         if retry is not None:
                             step = retry
                 continue
+            if any(not np.all(loss.energies(loss(edge @ point))[1:] < loss.reference[1:])
+                   for edge, loss in edges):
+                continue
             if not regular(trial) or (local and not both_directions(trial, correction_walks)):
                 continue
             bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
@@ -1860,12 +1887,26 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         evaluator = classa._BSplineFace.from_surface(incumbent)
         if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in correction_walks):
             return incumbent
-        c = coordinates(incumbent.poles[:, :, 2])
-        envelopes, gradients = _local_peaks(scan, c, size, envelopes)
-        result, _ = peak_pass(incumbent, c, envelopes, gradients, local=True)
-        if result is not incumbent:
-            result.fit["stripePeakCorrection"] = "accepted"
-        return result
+        # An improvement in the worst perimeter rates can hide an
+        # increase along one side. After the local peak step, seek
+        # common descent with each side's two line integrals as well.
+        patch_count = len(envelopes)
+        for correction in ("stripePeakCorrection", "stripeRimCorrection"):
+            c = coordinates(incumbent.poles[:, :, 2])
+            # Recompute the perimeter witnesses from the patch envelopes
+            # alone. The limiting station may have moved on or off the rim.
+            reference, gradients = _local_peaks(scan, c, size, envelopes[:patch_count])
+            edges = ()
+            if correction == "stripeRimCorrection":
+                edges = _edge_losses(poles, span, nodes, weights, inverse, knots, c)
+                for _, model in edges:
+                    gradients.extend(model.gradients[1:])
+            result, envelopes = peak_pass(incumbent, c, reference, gradients, local=True, edges=edges)
+            if result is incumbent:
+                break
+            result.fit[correction] = "accepted"
+            incumbent = result
+        return incumbent
     except (ValueError, np.linalg.LinAlgError):
         # An unresolved envelope or singular model preserves the last
         # certified step, including any accepted curvature repair.
