@@ -141,6 +141,26 @@ def test_zebra_scan_normal_is_independent_of_units():
         scan(0.)
 
 
+def test_zebra_rgb_preserves_quantization_and_mask_order():
+    # Put the wave at integer gray levels where regrouping the floating
+    # point operations can change the byte. Include a strided mask.
+    levels = np.arange(41., 240.)
+    pattern = np.arcsin(np.arctanh((levels - 140)/100)/6)
+    pattern.flags.writeable = False
+    mask = np.zeros((20, 20), bool).T
+    mask[::2] = True
+    mask[0, 0] = False
+    background = np.arange(-100., 1100.).reshape(20, 20, 3)
+    for phase in (0., -1.2, 7.):
+        shifted = pattern + phase % (2*np.pi)
+        response = .5 + .5*np.tanh(6*np.sin(shifted))
+        expected = np.clip(background, 0, 255).astype(np.uint8)
+        expected[mask] = (40 + 200*response)[:, None]
+        np.testing.assert_array_equal(Q._stripe_frame(pattern, mask, background[None], phase), expected)
+    empty = Q._stripe_frame(pattern[:0], np.zeros_like(mask), (-1, 127.5, 256), 0.)
+    assert np.all(empty == [0, 127, 255])
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 

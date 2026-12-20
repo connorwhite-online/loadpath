@@ -30,7 +30,9 @@ catch a phantom ridge or a lump before anyone looks:
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
-  derivatives at repeated knots and periodic seams.
+  derivatives at repeated knots and periodic seams. In-place RGB stripe shading
+  checked against separate phase and intensity arrays on masked images
+  and six reopened Carrera windows.
 """
 from __future__ import annotations
 
@@ -1035,10 +1037,29 @@ def _stripe_angles(refl, axes):
 def _stripe_frame(pattern, mask, background, phase):
     if not isinstance(phase, Real) or not np.isfinite(phase):
         raise ValueError("stripe phase must be a finite angle in radians")
-    val = 0.5 + 0.5 * np.tanh(6.0 * np.sin(pattern + (phase % (2 * np.pi))))
+    # Leave the cached sweep pattern untouched. Keep the RGB arithmetic
+    # in order since regrouping it can shift a quantized edge by a level.
+    val = pattern + (phase % (2 * np.pi))
+    np.sin(val, out=val)
+    val *= 6.
+    np.tanh(val, out=val)
+    val *= .5
+    val += .5
+    val *= 200
+    val += 40
+    gray = val.astype(np.uint8)
+    del val
+    # Applying the 2D mask to the whole RGB image would allocate pairs
+    # of row and column indices for every visible pixel.
     img = np.empty(mask.shape + (3,), np.uint8)
-    img[:] = np.clip(np.asarray(background, float), 0, 255)
-    img[mask] = (40 + 200 * val)[:, None]
+    bg = np.clip(np.asarray(background, float), 0, 255)
+    if bg.shape == (3,):
+        for channel in range(3):
+            img[..., channel] = bg[channel]
+    else:
+        img[:] = bg
+    for channel in range(3):
+        img[..., channel][mask] = gray
     return img
 
 
