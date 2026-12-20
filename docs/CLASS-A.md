@@ -1874,9 +1874,11 @@ from the original 6 × 6 net.
 
 For a multi-span fit, bisect the existing spans in the same order of
 directions. Keep the total pole count within the initial search budget
-of 100 per face. A 7 × 7 net can grow to 9 × 7, 7 × 9 or 9 × 9. An
-8 × 8 net can grow to 11 × 8 or 8 × 11.
-Only insert the missing knots so the original interior knots stay simple.
+of 100 per face. For a 7 × 7 net, try 9 × 7, 7 × 9 and 9 × 9. If
+all three fail, trisect the original spans along one axis, first
+11 × 7 then 7 × 11. An 8 × 8 net can grow to 11 × 8 or 8 × 11.
+Trisection there would require 112 poles. Only insert the missing
+knots so the original interior knots stay simple.
 Stop at the first passing layout.
 
 Project the new fit under the original face's measured vertex peak and
@@ -1884,6 +1886,14 @@ RMS. Insert the same knots in the old net and halve the move towards
 the new net until the vertex errors and any normal limit pass. The
 accepted fraction appears in `fit.fairFraction`. Quadratic fits stay
 unchanged.
+
+For trisection, also cap the displacement of each fitted vertex at
+the original face's measured RMS error. Both nets use the same basis
+after insertion, so scale the first move by the ratio of that budget
+to the largest displacement if necessary. Check the resulting motion
+again. This limits local changes even where the overall fit improves.
+Apply the same mean distance, normal and reflection checks as for
+direct refits.
 
 For 9 × 9 and 10 × 10 nets, bisecting all spans along even one axis
 exceeds the budget.
@@ -1903,13 +1913,14 @@ the new upper bound must stay within the old one. Recheck the changed
 faces on the nested grid after STEP import. These checks apply to each
 open face separately.
 
-On a bisected or directly refitted trim, also check oblique normal
-sections at the source vertices. The arclength derivative of normal
+On bisected, trisected and directly refitted trims, also check oblique
+normal sections at the source vertices. The arclength derivative of normal
 curvature is cubic in the unit tangent. Its square has only harmonics
 0, 2, 4 and 6, so four equally spaced directions over a half turn give
 the exact angular mean square. Reject a move if either the average or
 the maximum of that quantity over the vertices rises. For a direct
-refit, also require its area-weighted mean to stay level or fall.
+refit or trisection, also require its area-weighted mean to stay level
+or fall.
 Average the three vertex values on each source triangle and weight by
 that triangle's area, so a densely sampled rim cannot dominate this
 check. Triangle centres remain available for independent curvature
@@ -2281,6 +2292,22 @@ faces kept their individual A+ grades after STEP import. No joins
 were graded on that compound. Fairing the same 163 cuts took 45.75
 vs 52.44 CPU seconds (medians of three warm pairs, alternating order
 by cut and pass on one logical CPU).
+
+Trisection kept all 71 earlier fits from `bac55344` and improved one
+more cut on the rear bumper (STEP face 24, 804 triangles). At grid
+427 after STEP readback, curvature variation energy fell 25.83% and
+peak curvature rate fell 39.12%. Both fell at grids 216 and 285 too.
+Over 180 light angles at triangle centres, RMS reflection variation
+fell 10.54% and the peak fell 46.02%. At the rim, sampling five
+stations per edge, RMS reflection variation fell 21.97%.
+
+Centre RMS error on this cut fell from 0.4735 to 0.4518 mm and 196
+centres exceeded 0.5 mm, down from 222. The centre 99th percentile
+rose from 1.314 to 1.360 mm. The largest local increases were 0.2153 mm
+at a centre and 0.3841 mm at a vertex. All 163 open faces retained
+individual A+ grades, with no joins graded. Fairing these fixed cuts
+took 49.95 vs 50.28 CPU seconds (medians of three warm pairs on one
+logical CPU, alternating order by cut and pass).
 
 ## Porsche panel comparison
 

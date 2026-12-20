@@ -5,9 +5,9 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
-Fixed-cut fairing, including bisection and redistributing poles on
-dense nets, is checked on polynomial and cosine crowns, perforated
-and double crowns and the disjoint Carrera trims.
+Fixed-cut fairing with bisection, trisection and pole redistribution
+is checked on cosine, off-centre polynomial, perforated and double
+crowns and the disjoint Carrera trims.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -699,14 +699,18 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     limit = _REGION_POLES[-1]
     single = n == surface.udeg + 1
     bisected = n + (n - surface.udeg)
+    trisected = n + 2*(n - surface.udeg)
     refit = bisected * n > limit**2
     uv, points = surface.sample_uv, panel.vertices
-    centres = uv[panel.faces].mean(axis=1) if refit or max_normal_deg is not None else None
+    can_trisect = not single and trisected * n <= limit**2
+    centres = uv[panel.faces].mean(axis=1) if max_normal_deg is not None or refit or can_trisect else None
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
 
     def attempt(layout):
+        trisect = can_trisect and trisected in layout
+        strict = refit or trisect
         # Give the visible trim extra weight on multi-span refits.
         trim_faces = panel.faces if refit and min(layout) > surface.udeg + 1 else None
         # Leave room for roundoff when evaluating world-space poles.
@@ -717,6 +721,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         if not refit:
             start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                          v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
+        if trisect and "positions" not in reference:
+            reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
         fraction = 1.
         while fraction > tol:
             poles = target.poles if refit else start.poles + fraction * (target.poles - start.poles)
@@ -725,10 +731,19 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             # Check the polynomial net directly. Only the surviving step
             # needs an OCCT face for trimming and curvature checks.
             ev = classa._BSplineFace.from_surface(trial)
-            d = np.linalg.norm(ev.derivs(uv, order=0)[0, 0] - points, axis=1)
+            positions = ev.derivs(uv, order=0)[0, 0]
+            # A finer grid can move one vertex far while lowering the
+            # overall RMS. Limit that motion to the measured RMS too.
+            if trisect:
+                motion = np.linalg.norm(positions - reference["positions"], axis=1).max()
+                if motion > rms:
+                    # In the common basis, motion scales with fraction.
+                    fraction = float((1 - tol) * rms / motion) if fraction == 1. else fraction * .5
+                    continue
+            d = np.linalg.norm(positions - points, axis=1)
             error = float(np.sqrt(np.mean(d*d)))
             if error <= rms and d.max() <= peak:
-                if centres is None:
+                if max_normal_deg is None and not strict:
                     break
                 angles = _normal_error(panel, uv, ev.derivs(centres, order=1))
                 if max_normal_deg is None or angles.max() <= max_normal_deg:
@@ -739,9 +754,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         else:
             return None
 
-        if refit:
-            # Moving knots can change the whole cut. Preserve mean vertex
-            # error and both worst and area-weighted RMS normal agreement.
+        if strict:
+            # Preserve mean vertex error and both worst and
+            # area-weighted RMS normal agreement on the extra layouts.
             if d.mean() > fit["meanDeviation"]:
                 return None
             if "angles" not in reference:
@@ -750,7 +765,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             if not (angles.max() <= old_angles.max()
                     and angles**2 @ panel.area_faces <= old_angles**2 @ panel.area_faces):
                 return None
-        if refit or (single and bisected in layout):
+        if strict or (single and bisected in layout):
             # Along the principal-plane normal, a grazing reflection can
             # align with a strip light and make its phase undefined.
             view = target._scattered[1][2]
@@ -759,15 +774,15 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
             return None
-        if refit or bisected in layout:
-            # A refit can improve the two combs while sharpening an
+        if strict or bisected in layout:
+            # A fit can improve the two combs while sharpening an
             # oblique section near the rim. Leave triangle centres out.
             if "variation" not in reference:
                 reference["variation"] = _section_variation(face, uv)
             old, new = reference["variation"], _section_variation(trim, uv)
             if not (new.mean() <= old.mean() and new.max() <= old.max()):
                 return None
-            if refit:
+            if strict:
                 # A finely tessellated rim can dominate a vertex average.
                 # Also integrate the linear interpolant on each triangle.
                 change = (new - old)[panel.faces].mean(axis=1)
@@ -801,6 +816,10 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             layouts.extend(((extended, n), (n, extended)))
             if extended <= limit:
                 layouts.append((extended, extended))
+        if can_trisect:
+            # Try thirds only after all bisections fail. As with halves,
+            # preserve every original knot and start from the old net.
+            layouts.extend(((trisected, n), (n, trisected)))
     for layout in layouts:
         try:
             result = attempt(layout)
@@ -1029,16 +1048,20 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     support if no closer fit passes all the trim and curvature checks.
     Alternatively, fair=True tries extra spans along the first principal
     direction, then the second, then both within 100 total poles.
-    Bisect multi-span fits when the budget allows. Otherwise refit with
+    Bisect multi-span fits when the budget allows. If those layouts
+    fail, try thirds along one axis within the same budget. Limit
+    vertex motion to the original measured RMS on that finer grid.
+    When even bisection would exceed the budget, refit with
     one span across the strip and the remaining poles along it. If that
     fails, trade one pole row for a column or vice versa. Add the
     projected trim's squared jerk to the rectangle integral. Direct
-    refits must also preserve mean vertex deviation, peak and RMS normal
-    agreement, and area-weighted vertex section variation. For single
-    spans, try bisection only if every full extension fails. Both direct
-    refits and single-span bisection must reflect the principal view
-    forwards at every sample vertex. Direct refits and all bisections
-    require the vertex mean and peak of direction-averaged squared
+    refits and trisections also preserve mean vertex deviation and
+    peak and RMS normal agreement, as well as area-weighted vertex
+    section variation. For single spans, try bisection only if every
+    full extension fails. Direct refits, trisections and single-span
+    bisections must reflect the principal view forwards at every sample
+    vertex. Direct refits, trisections and bisections require the
+    vertex mean and peak of direction-averaged squared
     curvature rate to stay level or fall.
     Keep the first layout that lowers both mean squared and peak
     curvature variation at grids 72 and 143, with

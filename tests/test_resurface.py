@@ -1236,6 +1236,34 @@ def test_fairing_bisects_existing_spans_within_the_pole_budget():
     assert paneltrim._fair_region(*full, 3., .0001)[1] is full[1]
 
 
+def test_fairing_trisects_two_spans_and_limits_local_motion():
+    from loadpath import classa, paneltrim
+
+    # Bisection misses this off-centre crown. A complete move to the
+    # finer net would displace some fitted vertices by more than the RMS.
+    x = np.linspace(-20., 20., 17)
+    sheet = _panel_sheet(x, .5*np.maximum(0., 1 - (x/20 + .7)**2)**6, 11)
+    sheet.apply_scale([1., 2., 1.])
+    sheet.vertices[:, 2] *= (1 - (sheet.vertices[:, 1]/10 - 1)**2)**2
+    original = paneltrim._fit_region(sheet, .01, (7,), .2, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, None, .0001)
+    assert trial.fit["poles"] == [11, 7] and 0 < trial.fit["fairFraction"] < 1
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.breaks("u")[::3], base.breaks("u"))
+    np.testing.assert_array_equal(trial.breaks("v"), base.breaks("v"))
+    a, b = [classa._face_eval(f).derivs(base.sample_uv, order=0)[0, 0] for f in (before, after)]
+    assert np.linalg.norm(b - a, axis=1).max() <= base.fit["rmsDeviation"]
+    for key in ("maxDeviation", "rmsDeviation", "meanDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    a, b = [paneltrim._centre_angles(sheet, s, f) for s, f in ((base, before), (trial, after))]
+    assert b.max() <= a.max() and b**2 @ sheet.area_faces <= a**2 @ sheet.area_faces
+    a, b = [paneltrim._section_variation(f, base.sample_uv) for f in (before, after)]
+    assert (b - a)[sheet.faces].mean(axis=1) @ sheet.area_faces <= 0
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_fairing_redistributes_poles_on_a_dense_perforated_crown():
     from loadpath import classa, panelerror, paneltrim, step
 
