@@ -1442,6 +1442,49 @@ pairs on one logical CPU with one BLAS thread. Intervals resample
 adjacent pairs in blocks of two. Fits include patch extraction and
 exclude input preparation, STEP export and inspection.
 
+### Subdividing reflection arcs without a parent copy
+
+Each column of the degree-12 midpoint matrix contributes to 14
+consecutive rows across the two children. Accumulate those rows
+directly from the selected arc, reflecting odd coefficients for the
+second quadrant. Preserve the order of the products and account for
+signed zeros after underflow. A nearly cancelling denominator can
+change which arcs survive. Compare a trial split with the local
+matrix multiply once and use the dense path if the results differ
+or compilation is disabled.
+
+Across the six Carrera regions and both probe sets, all 460 peak
+searches, including rejected trials, returned the same bounds and
+witnesses as `2280b28a`. All 67,390,752 child coefficients matched bit
+for bit. Peak traced allocations on the largest split in each set
+fell from 1.28 to 0.85 MB including the output. Other allocations
+set the full-fit peak.
+
+| Probes | Subdivision, ms | All-angle searches, ms | Six fits, ms | Fit CPU saved (95% interval) |
+|---|---:|---:|---:|---:|
+| 45,735 | 572 → 445 | 1,272 → 1,172 | 7,646 → 7,400 | 3.2% (0.9% to 6.0%) |
+| 438,951 | 575 → 456 | 1,357 → 1,204 | 12,821 → 12,352 | 3.7% (−3.1% to 8.0%) |
+
+Timings are separate CPU medians over 20 alternating warm
+pairs on one logical CPU per series with one BLAS thread on a shared
+host. Intervals resample adjacent pairs in blocks of two. Fits include
+patch extraction and exclude input preparation, STEP export and
+inspection. The dense full-fit result is inconclusive.
+The first roof search averaged 15.24 → 15.41 s CPU with an empty
+Numba cache and 0.89 → 0.80 s on restart (two runs each).
+
+On both sets, STEP geometry, all 48 side RMS rates and 14,747,616
+zebra pixels matched. All 4,186 clipped triangles remained within
+0.48 mm at matching XY. All 24 internal joins retained A+ at six
+densities. The 48 exterior edges remain open.
+
+A separate off-grid check still flags a windshield reversal on both
+revisions and both probe sets. Walking U backwards at 22 stations
+and V = 0.2925 gives three bracketed turns (limit two). The 22 × 22
+screen misses that section. Using the knot-aligned transverse
+stations with the same U walk reproduces it at V = 7/24. This
+concerns the curvature within the surface, separate from join grades.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

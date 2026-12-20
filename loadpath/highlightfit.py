@@ -47,8 +47,10 @@ checked against the array products and independent light sweeps on
 synthetic graphs and both sets of reopened Carrera grids.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
-Gathering reflected parents and tracking subdivision intervals were
-checked on tied dyadic lights and every peak search of six Carrera grids.
+Subdivision with implicit reflection is checked against dense de Casteljau
+products on cancelling weights, tied dyadic lights and every peak search
+of six Carrera grids. The compiled path assumes the same contraction
+order as the local matrix multiply, probed once before use.
 Reusing peak locations after knot insertion is checked on a quintic
 crown and the six reopened Carrera panels with both distance losses.
 The optional one-degree trim sweep is checked against peaks moving
@@ -91,6 +93,7 @@ Packing linear constraints for SLSQP is checked against the separate
 callbacks, both Carrera control nets per face and the reopened STEPs.
 """
 from copy import copy, deepcopy
+from functools import cache
 from math import comb
 from typing import NamedTuple
 
@@ -572,31 +575,63 @@ def _zebra_arcs(net, both, best, upper, factor):
     return ends, np.flatnonzero(keep)
 
 
-@njit(cache=True)
-def _zebra_parents(net, rows):
-    """Gather both root quadrants, reflecting odd controls during the copy."""
-    parents = np.empty((len(rows), 13, 3))
+@njit(cache=True, fastmath={"contract"})
+def _split_controls(net, rows, halves, both):
+    """Gather, reflect and subdivide each arc directly into the child net."""
+    children = np.empty((len(rows), 26, 3))
     for i, row in enumerate(rows):
-        reflected = row >= len(net)
+        reflected = both and row >= len(net)
         source = row - len(net) if reflected else row
+        children[i, :, :] = 0.
         for j in range(13):
             sign = -1. if reflected and j % 2 else 1.
-            for k in range(3):
-                parents[i, j, k] = sign * net[source, j, k]
-    return parents
+            x = sign * net[source, j, 0]
+            y = sign * net[source, j, 1]
+            w = sign * net[source, j, 2]
+            # Column j contributes to left rows j..12 and right rows
+            # 0..j. Keep the inner-product order and allow FMA as in @.
+            for k in range(j, j+14):
+                t = halves[k, j]
+                children[i, k, 0] += x*t
+                children[i, k, 1] += y*t
+                children[i, k, 2] += w*t
+        # A left row can underflow to -0. Match the signs of the omitted
+        # zero products by summing each suffix once, from right to left.
+        for c in range(3):
+            tail = -0.
+            for k in range(12, 0, -1):
+                zero = -0. if reflected and k % 2 else 0.
+                tail += zero * net[source, k, c]
+                children[i, k-1, c] += tail
+    return children.reshape(-1, 13, 3)
+
+
+@cache
+def _split_matches_matmul():
+    """BLAS and Numba need not contract multiply-adds the same way."""
+    # In row 3, weights 1/8 and 3/8 nearly cancel for (1, -1/3).
+    # The sign of a rounded weight decides whether a hull may retire.
+    net = 1. / np.arange(1, 1+13*3).reshape(1, 13, 3)
+    net[0, 1:, 0] = 0.
+    net[0, 1, 0] = -1./3
+    parents = net[[0, 0]]
+    parents[1, 1::2] *= -1.
+    expected = (_STRIPE_HALVES @ parents).reshape(-1, 13, 3)
+    actual = _split_controls(net, np.arange(2), _STRIPE_HALVES, True)
+    return np.array_equal(actual, expected)
 
 
 def _zebra_children(net, rows, halves, both):
     """Bound the parent copies while preserving the complete child order."""
+    if not config.DISABLE_JIT and halves is _STRIPE_HALVES and _split_matches_matmul():
+        return _split_controls(net, rows, halves, both)
     # The last few splits usually have only one or two surviving arcs.
     if not both and len(rows) * net[0].nbytes <= S._BASIS_CACHE_MAX_ENTRY:
         return (halves @ net[rows]).reshape(-1, 13, 3)
     children = np.empty((len(rows), 26, 3))
     for block in _zebra_blocks(net, len(rows)):
         selected = rows[block]
-        if both and not config.DISABLE_JIT:
-            parents = _zebra_parents(net, selected)
-        elif both:
+        if both:
             # At the root the second quadrant reuses the first net.
             # Within each sorted block the reflected rows still come last.
             parents = net[selected % len(net)]

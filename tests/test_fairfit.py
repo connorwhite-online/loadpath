@@ -861,6 +861,33 @@ def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
             _zebra_arcs(broken, True, best, upper, 1+1e-6)
 
 
+def test_zebra_children_match_dense_halves_at_cancelling_weights():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    # The cubic row has weights (1, 3, 3, 1)/8. Contraction can change
+    # whether this denominator is positive, forcing a different split.
+    net = np.random.default_rng(801).normal(size=(5, 13, 3))
+    net[1, :4, 2] = [1., -1./3, 0., 0.]
+    net[3, :4, 2] = [1., 1./3, 0., 0.]
+    net[4, :, 0] = 0.
+    net[4, 1, 0] = -np.nextafter(0., 1.)
+    net[4, :, 1] = -0.
+    net[4, 1, 1] = -np.nextafter(0., 1.)
+    net.setflags(write=False)
+    halves = hf._STRIPE_HALVES
+    explicit = np.concatenate((net, net))
+    explicit[len(net):, 1::2] *= -1.
+    rows = np.array([0, 1, 4, 6, 8, 9])
+    expected = (halves @ explicit[rows]).reshape(-1, 13, 3)
+    for controls, both in ((net, True), (explicit, False)):
+        got = hf._zebra_children(controls, rows, halves, both)
+        np.testing.assert_array_equal(got.view(np.uint64), expected.view(np.uint64))
+        with patch.object(hf, "_split_matches_matmul", return_value=False):
+            fallback = hf._zebra_children(controls, rows, halves, both)
+        np.testing.assert_array_equal(fallback.view(np.uint64), expected.view(np.uint64))
+
+
 def test_zebra_change_finds_switches_missed_by_540_lights():
     from loadpath import classa, highlightfit as hf
     from loadpath.zebradelta import zebra_change
@@ -5329,6 +5356,7 @@ if __name__ == "__main__":
               test_zebra_peak_hulls_reflect_both_rates_independently,
               test_zebra_peaks_keep_the_winning_probe_and_dyadic_light,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
+              test_zebra_children_match_dense_halves_at_cancelling_weights,
               test_zebra_peak_report_locates_the_step_probe,
               test_zebra_change_finds_switches_missed_by_540_lights,
               test_zebra_change_matches_tilted_fields_and_checks_singularities,
