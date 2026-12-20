@@ -706,6 +706,31 @@ rose from 255 to 1,618 ms for 45,735 probes and from 960 to 3,121 ms
 for 438,951 probes over ten alternating warm pairs on one logical CPU
 with one BLAS thread. Both runs exclude STEP and independent checks.
 
+The grid solver now evaluates the initial field once for normalization,
+reference energies and the first linearization. It reuses the analytic
+mirror-law derivatives from `highlightfit` for the nine height derivatives,
+keeping both rate weights fixed during the step. The two temporary Jacobian
+layouts share a block budget. On the six standard windows, calls to
+`zebra_field` fell from 146 to 80 including the line searches.
+
+| Six fits against `76bf0471` | Median CPU, ms | CPU saved | Peak traced MiB |
+|---|---:|---:|---:|
+| 45,735 probes | 730 → 597 | 18.2% | 12.20 → 10.12 |
+| 438,951 probes | 1,549 → 1,457 | 6.0% | 17.99 → 15.91 |
+
+Use the same setup with stripe refinement enabled on both sides.
+Time 20 alternating warm pairs, then trace allocations over four
+more pairs. Resampling adjacent pairs together gave 95% intervals
+of 12.0–25.5% and 0.5–15.2% CPU savings respectively.
+
+Only the doors accepted refinement in each run. Analytic derivatives
+changed their poles by less than 5 × 10⁻¹² mm. Both probe sets retained
+the 0.480000 mm upper bound on 4,186 triangles after STEP readback.
+Across 442,368 independent rays the largest corresponding error was
+0.479893 mm to six decimal places. All 24 joins passed A+ at 12, 36,
+65, 72, 129 and 257 stations. Zebra pixels matched at 35°, 80° and
+125° using 90 stripes and 1,212 pixels along each window's longer side.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

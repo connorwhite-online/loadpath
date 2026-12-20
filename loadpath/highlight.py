@@ -7,7 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
 Checked against independent reflection samples on the reopened Carrera
-networks and a synthetic scan with unequal spans.
+networks and a synthetic scan with unequal spans. Its weighted stripe
+Jacobian was checked against complex steps with frozen light weights.
 The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Splitting each local Gram matrix by derivative order was checked against
@@ -264,6 +265,8 @@ class _TensorBasis:
 
 
 def _partials(residual, jet, *, face_slopes=None):
+    if isinstance(residual, _GridLoss):
+        return residual.partials(jet)
     # Each perturbation and the graph formulas read one column at a time.
     # Custom fields may change the residual, so differentiate those in full.
     graph = isinstance(residual, _GraphLoss) and (residual.field is None or type(residual.field) is Field)
@@ -1176,6 +1179,63 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     return surface
 
 
+class _GridLoss:
+    """Freeze the balance of the three losses at the first real evaluation."""
+
+    def __init__(self, weight, size, angles):
+        self.curvature = _GraphLoss(None, weight)
+        self.size, self.angles = size, angles
+        self.factor = None
+
+    def __call__(self, jet):
+        from . import highlightfit
+
+        curvature = self.curvature(jet)
+        rates = highlightfit.zebra_field(jet, self.size, self.angles)
+        rates *= self.curvature.weights[:, :, None, None]
+        initial = self.factor is None
+        if initial:
+            # Match the two rates together to curvature. Keep their
+            # scales separate so spacing cannot swamp direction.
+            scale = np.sqrt(np.sum(rates**2, axis=(0, 1, 3)))
+            norm = np.linalg.norm(curvature)
+            if not norm or not np.all(scale > 0):
+                raise ValueError("degenerate stripe refinement")
+            self.factor = norm / (np.sqrt(2.) * scale)
+        rates *= self.factor[:, None]
+        values = np.column_stack((curvature, rates.reshape(len(jet), -1)))
+        if initial:
+            self.reference = self.energies(values)
+            if not np.all(np.isfinite(self.reference)):
+                raise ValueError("nonfinite stripe refinement")
+        return values
+
+    @staticmethod
+    def energies(values):
+        stripes = values[:, 4:].reshape(len(values), -1, 2, 2)
+        return np.r_[np.sum(values[:, :4]**2), np.sum(stripes**2, axis=(0, 1, 3))]
+
+    def partials(self, jet):
+        from . import highlightfit
+
+        # The real evaluation has already checked every phase. Reuse
+        # the mirror-law derivatives for all nine jet columns.
+        n = len(self.angles)
+        out = np.empty((len(jet), 4 + 4*n, 9))
+        out[:, :4] = _partials(self.curvature, jet)
+        # The derivative work array and the packed light Jacobian
+        # coexist during the transpose. Budget for both buffers.
+        block = max(1, S._BASIS_CACHE_MAX_ENTRY // (2 * out[0, 4:].nbytes))
+        for start in range(0, len(jet), block):
+            rows = slice(start, start+block)
+            dr = highlightfit._zebra_jacobian(jet[rows], self.size, self.angles)
+            target = out[rows, 4:].reshape(-1, n, 2, 2, 9)
+            np.multiply(dr, self.curvature.weights[rows, :, None], out=out[rows, 4:])
+            target *= self.factor[:, None, None]
+            del dr
+        return out
+
+
 def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, precision):
     """One guarded Gauss-Newton step on the unsplit quintic height grid."""
     from . import classa, highlightfit, panelerror
@@ -1202,36 +1262,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     weight = np.sqrt(np.kron(*weights))[:, None]
     base = whole.poles[:, :, 2]
 
-    def fields(jet):
-        curvature = fairfit.graph_variation(jet) * weight
-        rates = highlightfit.zebra_field(jet, size, highlightfit._REFINED_ANGLES)
-        return curvature, rates * weight[:, :, None, None]
-
-    # Give curvature and the two stripe rates together equal weight.
-    # Normalize each rate separately so spacing cannot swamp direction.
-    initial = basis @ (T[0] @ base @ T[1].T).ravel()
-    try:
-        curvature, rates = fields(initial)
-    except ValueError:  # A light parallel to the reflected ray has no phase.
-        return whole
-    scale = np.sqrt(np.sum(rates**2, axis=(0, 1, 3)))
-    norm = np.linalg.norm(curvature)
-    if not norm or not np.all(scale > 0):
-        return whole
-    factor = norm / (np.sqrt(2.) * scale)
-
-    def residual(jet):
-        curvature, rates = fields(jet)
-        return np.column_stack((curvature, (rates * factor[:, None]).reshape(len(jet), -1)))
-
-    def energies(values):
-        n = curvature.shape[1]
-        stripes = values[:, n:].reshape(len(values), -1, 2, 2)
-        return np.r_[np.sum(values[:, :n]**2), np.sum(stripes**2, axis=(0, 1, 3))]
-
-    reference = energies(residual(initial))
-    if not np.all(np.isfinite(reference)):
-        return whole
+    loss = _GridLoss(weight, size, highlightfit._REFINED_ANGLES)
     rows, targets = S._height_constraints(X, *knots, samples, fixed, witnesses)
     warm = S._HeightActiveSet()
     limit = peak - precision
@@ -1257,8 +1288,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         return False
 
     try:
-        heights = _refine(base, project, basis, residual, origin, T, np.kron(*inverse), 1, None, certify,
-                          accept_loss=lambda values: np.all(energies(values) < reference))
+        heights = _refine(base, project, basis, loss, origin, T, np.kron(*inverse), 1, None, certify,
+                          accept_loss=lambda values: np.all(loss.energies(values) < loss.reference))
     except (ValueError, np.linalg.LinAlgError):  # Singular phase or projection on a trial.
         return whole
     if heights is base:

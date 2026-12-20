@@ -1439,6 +1439,46 @@ def test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives():
         np.testing.assert_allclose(hf._zebra_jacobian(jets, size, angles), ref, rtol=1e-11, atol=1e-11)
 
 
+def test_grid_loss_freezes_light_weights_and_matches_complex_steps():
+    from unittest.mock import patch
+    from loadpath import highlight as h, highlightfit as hf, surfacing as S
+
+    rng = np.random.default_rng(39)
+    jets = rng.normal(0., .2, (29, 9))
+    jets[0] = 0.  # Flat, stationary site among curved neighbours.
+    jets[1, :2] = [-12., 8.]
+    weights = rng.random((len(jets), 1))
+    size, angles = 340., hf._REFINED_ANGLES
+    flat = np.zeros_like(jets)
+    with np.testing.assert_raises_regex(ValueError, "degenerate stripe"):
+        h._GridLoss(weights, size, angles)(flat)
+    flat[0, 1] = 1.  # The reflected ray points along the first strip.
+    with np.testing.assert_raises_regex(ValueError, "singular reflection phase"):
+        h._GridLoss(weights, size, angles)(flat)
+
+    loss = h._GridLoss(weights, size, angles)
+    curvature = ff.graph_variation(jets) * weights
+    rates = hf.zebra_field(jets, size, angles) * weights[:, :, None, None]
+    scale = np.sqrt(np.sum(rates**2, axis=(0, 1, 3)))
+    factor = np.linalg.norm(curvature) / (np.sqrt(2.) * scale)
+    expected = np.column_stack((curvature, (rates * factor[:, None]).reshape(len(jets), -1)))
+    with patch.object(hf, "zebra_field", wraps=hf.zebra_field) as field:
+        np.testing.assert_array_equal(loss(jets), expected)
+        actual = h._partials(loss, jets)
+        assert field.call_count == 1
+    reference = loss.reference.copy()
+    np.testing.assert_allclose(reference, np.sum(curvature**2) * np.array([1., .5, .5]))
+    loss(jets * .7)
+    np.testing.assert_array_equal(loss.reference, reference)
+    np.testing.assert_array_equal(loss.factor, factor)
+    ref = np.stack([loss(jets + 1e-30j*d).imag for d in np.eye(9)], axis=-1) * 1e30
+    np.testing.assert_allclose(actual, ref, rtol=1e-11, atol=1e-11)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 3 * 2 * actual[0, 4:].nbytes), \
+            patch.object(hf, "_zebra_jacobian", wraps=hf._zebra_jacobian) as jac:
+        np.testing.assert_array_equal(h._partials(loss, jets), actual)
+    assert [len(call.args[0]) for call in jac.call_args_list] == [3]*9 + [2]
+
+
 def test_highlight_fit_fairs_inside_the_trim_at_matched_distance():
     from loadpath import highlightfit
 
@@ -4672,6 +4712,7 @@ if __name__ == "__main__":
               test_highlight_layout_on_plane_and_rational_cylinder,
               test_highlight_layout_adjoint_and_preserved_jets,
               test_zebra_jacobian_matches_complex_steps_for_all_nine_derivatives,
+              test_grid_loss_freezes_light_weights_and_matches_complex_steps,
               test_trimmed_highlight_cell_assembly_matches_dense_spline,
               test_guarded_light_blocks_match_one_pass,
               test_highlight_fit_fairs_inside_the_trim_at_matched_distance,
