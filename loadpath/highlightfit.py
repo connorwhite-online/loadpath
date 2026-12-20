@@ -42,6 +42,8 @@ The ordered polynomial products and final angle reconstruction were
 checked against the original controls and winners of the Carrera scans.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
+Gathering reflected parents and tracking subdivision intervals were
+checked on tied dyadic lights and every peak search of six Carrera grids.
 Reusing peak locations after knot insertion is checked on a quintic
 crown and the six reopened Carrera panels with both distance losses.
 The optional one-degree trim sweep is checked against peaks moving
@@ -424,12 +426,31 @@ def _zebra_arcs(net, both, best, upper, factor):
     return ends, np.flatnonzero(keep)
 
 
+@njit(cache=True)
+def _zebra_parents(net, rows):
+    """Gather both root quadrants, reflecting odd controls during the copy."""
+    parents = np.empty((len(rows), 13, 3))
+    for i, row in enumerate(rows):
+        reflected = row >= len(net)
+        source = row - len(net) if reflected else row
+        for j in range(13):
+            sign = -1. if reflected and j % 2 else 1.
+            for k in range(3):
+                parents[i, j, k] = sign * net[source, j, k]
+    return parents
+
+
 def _zebra_children(net, rows, halves, both):
     """Bound the parent copies while preserving the complete child order."""
+    # The last few splits usually have only one or two surviving arcs.
+    if not both and len(rows) * net[0].nbytes <= S._BASIS_CACHE_MAX_ENTRY:
+        return (halves @ net[rows]).reshape(-1, 13, 3)
     children = np.empty((len(rows), 26, 3))
     for block in _zebra_blocks(net, len(rows)):
         selected = rows[block]
-        if both:
+        if both and not config.DISABLE_JIT:
+            parents = _zebra_parents(net, selected)
+        elif both:
             # At the root the second quadrant reuses the first net.
             # Within each sorted block the reflected rows still come last.
             parents = net[selected % len(net)]
@@ -439,6 +460,27 @@ def _zebra_children(net, rows, halves, both):
         np.matmul(halves, parents, out=children[block])
         del parents
     return children.reshape(-1, 13, 3)
+
+
+@njit(cache=True)
+def _zebra_split(net, ids, start, depth, best, upper, factor, winners, parameters):
+    """Record winning ends and propagate only the surviving arc intervals."""
+    ends, rows = _zebra_arcs(net, depth == 0, best, upper, factor)
+    width = 2.**(-depth)
+    for k, i in enumerate(ends):
+        if i >= 0:
+            j, end = divmod(i, 2)
+            winners[k] = ids[j]
+            parameters[k] = start[j] + end*width
+
+    # Match the left and right halves of each parent in subdivision order.
+    arcs = np.empty(2*len(rows), dtype=np.intp)
+    offsets = np.empty(2*len(rows))
+    for i, row in enumerate(rows):
+        arcs[2*i] = arcs[2*i+1] = ids[row]
+        offsets[2*i] = start[row]
+        offsets[2*i+1] = start[row] + .5*width
+    return rows, arcs, offsets
 
 
 _STRIPE_HALVES = classa._halves(12)
@@ -474,16 +516,12 @@ def zebra_peaks(jets, size, rtol):
     # the same float64 format as the controls, including for float16.
     factor = float(1 + rtol)
     best, upper = np.full(2, -1.), np.zeros(2)
-    witness = [None, None]
+    winners, parameters = np.zeros(2, dtype=np.intp), np.zeros(2)
     pending = [(net, ids, start, 0)]
     while pending:
         net, ids, start, depth = pending.pop()
-        ends, active = _zebra_arcs(net, depth == 0, best, upper, factor)
-        for k, i in enumerate(ends):
-            if i >= 0:
-                j, end = divmod(i, 2)
-                t = start[j] + end*2.**-depth
-                witness[k] = int(ids[j]), t
+        active, arcs, offsets = _zebra_split(net, ids, start, depth, best, upper, factor,
+                                             winners, parameters)
         if not len(active):
             continue
         if depth >= np.finfo(float).nmant:
@@ -492,13 +530,12 @@ def zebra_peaks(jets, size, rtol):
         for i in range(0, len(active), len(jets)):
             rows = active[i:i+len(jets)]
             children = _zebra_children(net, rows, _STRIPE_HALVES, depth == 0)
-            offsets = start[rows].repeat(2)
-            offsets[1::2] += 2.**(-depth-1)
-            pending.append((children, ids[rows].repeat(2), offsets, depth+1))
+            span = slice(2*i, 2*(i+len(rows)))
+            pending.append((children, arcs[span], offsets[span], depth+1))
 
     result = {}
     for k, name in enumerate(("direction", "logSpacing")):
-        arc, t = witness[k]
+        arc, t = int(winners[k]), parameters[k]
         reflected, index = divmod(arc, len(jets))
         p, q = jets[index, :2]
         angle = (np.arctan2(q, p) + np.arctan2(-t if reflected else t, 1-t)) % np.pi

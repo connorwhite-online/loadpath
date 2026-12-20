@@ -760,6 +760,25 @@ def test_zebra_peak_hulls_reflect_both_rates_independently():
                                    [b["lower"], b["upper"], b["angle"]], rtol=1e-12)
 
 
+def test_zebra_peaks_keep_the_winning_probe_and_dyadic_light():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    # A rank-one cubic on an isotropic bowl peaks in spacing at t=13/16.
+    # When the last two copies are mirrored, the reflected batch is
+    # visited first, and its first probe wins the tie across quadrants.
+    jets = np.zeros((7, 9))
+    c, s = np.array([3., 13.])/np.hypot(3., 13.)
+    for sign, index in ((1, 1), (-1, 3)):
+        jets[[1, 3, 6]] = [0., 0., 1., 0., 1., c**3, c*c*s, c*s*s, s**3]
+        jets[3:, [6, 8]] *= sign
+        peaks = hf.zebra_peaks(jets, 1., 1e-9)
+        assert peaks["logSpacing"]["index"] == index
+        assert peaks["logSpacing"]["angle"] == np.arctan2(sign*13., 3.) % np.pi
+        with patch.object(hf.S, "_BASIS_CACHE_MAX_ENTRY", 2*13*3*jets.itemsize):
+            assert hf.zebra_peaks(jets, 1., 1e-9) == peaks
+
+
 def test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order():
     from unittest.mock import patch
     from loadpath import classa, surfacing as S
@@ -5094,6 +5113,7 @@ if __name__ == "__main__":
               test_patch_peak_gradients_use_each_winning_site_and_light,
               test_zebra_control_blocks_keep_ties_and_check_the_last_probe,
               test_zebra_peak_hulls_reflect_both_rates_independently,
+              test_zebra_peaks_keep_the_winning_probe_and_dyadic_light,
               test_zebra_arcs_match_explicit_quadrants_and_keep_witness_order,
               test_zebra_peak_report_locates_the_step_probe,
               test_zebra_change_finds_switches_missed_by_540_lights,

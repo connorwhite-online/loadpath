@@ -1221,6 +1221,36 @@ STEP geometry, 48 local stripe peak estimates and 14,747,616 zebra
 pixels matched on each set. The 24 internal joins retained A+ at six
 STEP readback densities. All 48 exterior edges remain open.
 
+### Tracking winning lights through subdivision
+
+The all-angle search keeps the original probe and quadrant together as
+one index. When a peak improves, record that index and the winning end
+of the current interval. Pass the index and half intervals to surviving
+children in subdivision order. Copy reflected controls with their odd
+coefficients negated. This preserves the matrix products, tie order and
+final checks of both rates in the original frame.
+
+Against `b2469f0e`, all 186 Carrera searches including rejected trials
+returned the same bounds, probes and angles. All 4,104 batches of child
+controls matched byte for byte. The table gives median CPU time over
+20 alternating warm pairs per set on one logical CPU with one BLAS
+thread. The full fits include patch extraction and exclude input
+preparation, STEP export and inspection.
+
+| Probes | Searches | Search CPU, ms | Search CPU saved (95% interval) | Six fits, ms |
+|---|---:|---:|---:|---:|
+| 45,735 | 91 | 244.9 → 199.7 | 18.5% (14.4–20.4%) | 1,184 → 1,163 |
+| 438,951 | 95 | 257.1 → 218.4 | 15.1% (9.4–18.4%) | 2,146 → 2,077 |
+
+Resampling adjacent pairs together gave inconclusive full-fit savings
+(−0.7% to 4.6% and −4.4% to 5.5%). A first roof search with an empty
+compilation cache took 4.43 → 5.36 s, one observation per version.
+On each set the reopened STEP geometry and 14,747,616 zebra pixels
+matched. RMS at matching XY on 442,368 independent rays stayed at
+0.14741 mm. All 4,186 clipped triangles stayed within 0.48 mm.
+The 24 internal joins retained A+ at six densities. The 48 exterior
+edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
