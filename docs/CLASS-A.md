@@ -1162,6 +1162,37 @@ on 45,735 probes and from 5.09 to 6.69 s on 438,951 probes. Each series
 used ten alternating warm pairs on one logical CPU with one BLAS thread
 on a shared host, excluding export and inspection.
 
+### Limiting a step at the first height contact
+
+Each proposed direction still visits the whole grid and every probe.
+At the starting heights, compute the signed travel to both limits
+once. Only moving samples that would cross a limit need a step
+fraction. Keep the first sample in scan order on ties. Comparing
+travel directly catches crossings that would round back onto the
+limit if the proposed change were added to the height error first.
+
+Against `115d148c`, replay all 14 calls to the step limiter on the six
+Carrera windows above. Hold the 38 proposed directions fixed, including
+all contact and light retries. The active rows and limited steps matched
+exactly. The counts include repeated visits to the same sample.
+
+| Probes | Fractions before → after | Limiter CPU, ms | Limiter peak traced MiB | Six fits, ms |
+|---|---:|---:|---:|---:|
+| 45,735 | 217,452 → 390 | 17.37 → 15.58 | 1.13 → 0.92 | 1,261 → 1,206 |
+| 438,951 | 2,707,742 → 1,184 | 116.14 → 90.29 | 4.87 → 3.16 | 2,242 → 2,244 |
+
+Use 20 alternating warm pairs on one logical CPU with one BLAS thread.
+Resampling adjacent pairs together gave 95% intervals for limiter CPU
+savings of 7.3–21.2% and 16.6–31.4%. Time the full fits separately with
+patch extraction, excluding input preparation, STEP export and checks
+on the reopened surfaces. Both full-fit intervals include zero.
+
+On both sets all six corrections were accepted. Control nets, fit
+reports, reopened STEP geometry and 14,747,616 zebra pixels matched.
+RMS over 442,368 separate rays stayed at 0.14741 mm. All 4,186 clipped
+triangles stayed within 0.48 mm at matching XY. The 24 internal joins
+retained A+ at six densities. The 48 exterior edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

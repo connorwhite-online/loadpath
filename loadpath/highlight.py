@@ -23,6 +23,8 @@ against independent peak searches on the reopened scans and a synthetic
 crown with unequal spans.
 Rectangular probe evaluation of the initial heights and their step
 was checked against paired products on the six Carrera networks.
+Screening step fractions by remaining travel was checked on tied
+contacts and against full scans on both Carrera probe sets.
 Paired peak derivatives were compared with one light at a time on
 mixed slopes and both probe densities of the same six networks.
 Knot-aligned combs on open height graphs were checked against individual
@@ -1538,19 +1540,25 @@ def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform
     block = S._probe_block_size((U.shape[1] + 2*V.shape[1] + 2) * heights.itemsize)
     rectangle = S._probe_rectangle(U, V, block)
 
-    def evaluate(net):
-        values = np.empty(grid.size + len(targets))
+    def evaluate(net, values):
         values[:grid.size] = (Bu @ net @ Bv.T).ravel()
         S._probe_heights(net, U, V, block, rectangle, values[grid.size:])
-        return values
 
-    error = evaluate(heights) - np.r_[grid.ravel(), targets]
+    error = np.empty(grid.size + len(targets))
+    evaluate(heights, error)
+    error[:grid.size] -= grid.ravel()
+    error[grid.size:] -= targets
     # Use the subdivision margin to identify nearly binding rows and
     # keep the dense contact matrix within the existing Gram budget.
     near = np.flatnonzero(np.abs(error) >= limit - precision/2)
     if len(near) > heights.size:
         return
     signs = np.sign(error[near])
+    # Compare the proposed motion to the remaining travel on each
+    # side. Adding the motion to the error first could round a small
+    # crossing back onto the limit. These bounds survive every retry.
+    lower, upper = -limit - error, limit - error
+    shift = error  # Reuse the scan buffer for each proposed motion.
     while True:
         n = near.searchsorted(grid.size)
         i, j = np.divmod(near[:n], grid.shape[1])
@@ -1562,18 +1570,21 @@ def _peak_step(heights, grid, Bu, Bv, rows, targets, limit, precision, transform
         if d is None:
             return
         change = (transform @ d).reshape(heights.shape)
-        shift = evaluate(change)
-        moving = np.flatnonzero(shift)
-        if not len(moving):
-            return
-        margin = limit - np.sign(shift[moving]) * error[moving]
-        fractions = margin / np.abs(shift[moving])
-        fraction = min(1., fractions.min())
+        evaluate(change, shift)
+        # Only crossings can shorten a full step. Preserve scan order
+        # for ties and ignore stationary rows even at a tight contact.
+        crossing = np.flatnonzero(((shift < lower) | (shift > upper)) & (shift != 0))
+        if not len(crossing):
+            return change if np.any(shift) else None
+        motion = shift[crossing]
+        fractions = np.where(motion > 0, upper[crossing], lower[crossing]) / motion
+        first = fractions.argmin()
+        fraction = min(1., fractions[first])
         # A previously slack sample can stop the entire step. Add the
         # first such contact, then recompute which rows actually bind.
         # Its outward sign is the side crossed, even across zero error.
         if exchange and fraction < 1 and len(near) < heights.size:
-            index = moving[fractions.argmin()]
+            index = crossing[first]
             if index not in near:
                 pos = near.searchsorted(index)
                 near = np.insert(near, pos, index)

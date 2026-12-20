@@ -1602,6 +1602,35 @@ def test_stripe_peak_step_adds_grid_and_probe_contacts_with_outward_signs():
     np.testing.assert_array_equal(change, [[0., -.25], [0., 0.]])
 
 
+def test_stripe_peak_step_exchanges_first_tied_contact_and_skips_zero_motion():
+    from loadpath import highlight
+
+    net = np.zeros((2, 2))
+    grid = np.array([[0., .25]])
+    axis = np.eye(2)
+    rows = axis[1:], axis[1:]
+    e = np.eye(4)
+    args = net, grid, axis[:1], axis, rows, np.zeros(1), .5, .001, e
+
+    def direction(active):
+        if not len(active):
+            # The grid and probe hit opposite limits halfway through the step.
+            return -.5 * e[1] + e[3]
+        np.testing.assert_array_equal(active, -e[1:2])
+        return .5 * e[3]  # The probe now reaches its limit at the full step.
+
+    change = highlight._peak_step(*args, direction, exchange=True)
+    np.testing.assert_array_equal(change, [[0., 0.], [0., .5]])
+    assert highlight._peak_step(*args, lambda active: np.zeros(4), exchange=True) is None
+
+    # The final error rounds to exactly -.5, but the requested motion
+    # exceeds the remaining travel by one representable step.
+    motion = np.nextafter(-.25, -1.)
+    assert motion - .25 == -.5
+    change = highlight._peak_step(*args, lambda active: motion * e[1])
+    assert change[0, 1] == -.25
+
+
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():
     from loadpath import highlight
 
