@@ -4061,6 +4061,36 @@ def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
         np.testing.assert_allclose(row["boundaryPeak"], 16*np.sqrt(2)/243)
 
 
+def test_stripe_metrics_refine_only_the_perimeter():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from loadpath import stripefield, surfacing
+
+    # On z = (u - 1/2)^3 the phase Hessian at u=1/2 has magnitude 12.
+    # The two centre lines miss the peak. Bisecting their gap finds it.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    z = np.broadcast_to(np.array([-1., 1., -1., 1.])[:, None] / 8, x.shape)
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 1)
+    adapter = SimpleNamespace(derivative=Mock(wraps=surface.derivative))
+    for s in (surface, adapter):
+        coarse = stripefield.metrics(s, n=2, angle=90., boundary=True)
+        fine = stripefield.metrics(s, n=2, angle=90., boundary=True, boundary_factor=np.int64(2))
+        assert coarse["boundarySamples"] == 12 and fine["boundarySamples"] == 24
+        assert coarse["boundaryPeak"] < fine["boundaryPeak"]
+        assert fine["boundaryPeakUV"] == [.5, 0.]
+        np.testing.assert_allclose(fine["boundaryPeak"], 12.)
+        for key in coarse:
+            if not key.startswith("boundary"):
+                assert fine[key] == coarse[key]
+    # Original sites and half-width end gaps on the last edge grid.
+    np.testing.assert_array_equal(adapter.derivative.call_args.args[0], [.125, .25, .5, .75, .875])
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "boundary_factor"):
+            stripefield.metrics(surface, boundary=True, boundary_factor=bad)
+    with np.testing.assert_raises_regex(ValueError, "boundary=True"):
+        stripefield.metrics(surface, boundary_factor=2)
+
+
 def test_stripe_metrics_filter_singular_boundary_sites_per_light():
     from loadpath import stripefield, surfacing
 
@@ -4071,6 +4101,13 @@ def test_stripe_metrics_filter_singular_boundary_sites_per_light():
     assert along["excludedArea"] == across["excludedArea"] == 0.
     assert along["boundarySamples"] == 14 and along["boundaryPeakUV"][0] != 1.
     assert across["boundarySamples"] == 20 and across["boundaryPeakUV"][1] in (0., 1.)
+
+    # Only the new sites at (.5, 0) and (.5, 1) have unit slope on z=u².
+    parabola = surfacing.Surface(np.stack((x, y, x == 1.), axis=2), 2, 2)
+    along, across = stripefield.Field(angles=[0., 90.]).metrics(
+        parabola, n=2, boundary=True, boundary_factor=2)
+    assert along["excludedArea"] == across["excludedArea"] == 0.
+    assert along["boundarySamples"] == 22 and across["boundarySamples"] == 24
 
     # Shift the singular column to the first line of centres. All
     # remaining phases are constant, so the first valid sample wins.
@@ -5474,6 +5511,7 @@ if __name__ == "__main__":
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
+              test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
               test_stripe_metrics_keep_stationary_peaks_and_filter_singular_rows,

@@ -10,7 +10,8 @@ Checked on a cylindrical section, a stationary phase on a cubic graph,
 a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
 Compared compiled peak locations and area statistics with NumPy on
-these scans and on rational spline patches.
+these scans and on rational spline patches. Checked perimeter refinement
+on a stationary cubic and against dense edge scans on reopened Carrera panels.
 """
 from functools import lru_cache
 
@@ -319,7 +320,7 @@ class Field:
                 rows.append(_summary(area, total, direction, centres))
         return rows
 
-    def metrics(self, surface, n=65, *, boundary=False):
+    def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -333,11 +334,21 @@ class Field:
         square, including periodic seams. These are samples, not bounds
         or trim curves. boundarySamples counts regular sites with defined
         phase. If none remain, both boundary peak fields are None.
+
+        With boundary=True, boundary_factor splits each gap between
+        perimeter sites into that many equal UV intervals. This retains
+        the original sites and gives 4 * (n + 1) * boundary_factor samples
+        before filtering, without changing the interior grid or RMS values.
         """
         from .surfacing import Surface
 
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
+        if (isinstance(boundary_factor, bool) or not isinstance(boundary_factor, (int, np.integer))
+                or boundary_factor < 1):
+            raise ValueError("boundary_factor must be a positive integer")
+        if boundary_factor != 1 and not boundary:
+            raise ValueError("boundary_factor requires boundary=True")
         u = (np.arange(n) + .5) / n
         if isinstance(surface, Surface) and getattr(surface.derivative, "__func__", None) is Surface.derivative:
             # Translate before weighting. Cancellation of the world origin
@@ -356,7 +367,12 @@ class Field:
         centres = u if boundary else None
         rows = self._inspect(t, frame, area=area, centres=centres)
         if boundary:
-            for row, peak in zip(rows, self._boundary(jets, u)):
+            edge = u
+            if boundary_factor > 1:
+                from .surfaceedit import _span_grid
+                # The two gaps next to the corners are half as wide.
+                edge = _span_grid(np.r_[0., u, 1.], int(boundary_factor))[1:-1]
+            for row, peak in zip(rows, self._boundary(jets, edge)):
                 row.update(peak)
         return rows
 
@@ -379,14 +395,14 @@ class Field:
         return self._inspect(t, frame, uv=uv)
 
 
-def metrics(surface, n=65, angle=35., *, boundary=False):
+def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Exclude
     only singular phase directions. Return their excluded area fraction.
-    See Field.metrics for optional UV boundary inspection.
+    See Field.metrics for optional UV boundary inspection and refinement.
     """
-    return Field(angles=[angle]).metrics(surface, n, boundary=boundary)[0]
+    return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor)[0]
 
 
 def _hessian_and_norm2(h, m):

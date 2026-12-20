@@ -2553,6 +2553,22 @@ derivatives and the reflected component along the view are shared.
 Each angle has its own excluded area where the phase is singular.
 The fit also shares view derivatives within each residual evaluation.
 
+For a peak near an edge, increase the perimeter density independently.
+
+```python
+field = stripefield.Field(angles=[35., 125., 80.])
+reports = field.metrics(surface, n=65, boundary=True, boundary_factor=8)
+```
+
+This splits each gap between the original perimeter samples into eight
+equal UV intervals, including the shorter gaps beside the corners.
+It checks 2,112 perimeter sites instead of 264 before filtering. Compare
+`boundaryPeak` at `boundaryPeakUV` with `fieldPeak` at `fieldPeakUV`.
+The 65 × 65 interior samples and all RMS measurements stay fixed.
+Use successive multiples such as 1, 2, 4 and 8 to retain the earlier
+sites. Increase `n` to investigate interior peaks. These checks sample
+the UV rectangle, including seams, and do not follow trim curves.
+
 The six rectangular windows above use 33 × 33 fitting stations each.
 The second run adds 43,630 mesh probes, disjoint from the 6,144 test
 centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project
