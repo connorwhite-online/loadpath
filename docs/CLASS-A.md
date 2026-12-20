@@ -3269,6 +3269,43 @@ That includes the triangle checks during fitting and excludes input
 preparation, STEP, grading and rendering. The padded rule evaluates
 4,225 sites per refinement round on a 12 × 12 net, up from 1,764.
 
+### Adaptive perimeter weighting for the mixed fit
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out \
+    --triangle-precision .001 --refine 2 --mixed --balance-rim --repeats 1
+```
+
+Use `refine_loss="mixed", balance_rim=True` to target peaks on open
+edges while retaining the mixed loss across the face. The fitter
+compares the projected net's largest local variation at interior Gauss
+points with the maximum on the edges and corners. An interior win or
+tie keeps the ordinary mixed solve. Otherwise integrate the same
+quadratic plus quartic loss along the perimeter using arc length and
+the width of each clamped end basis. Corners carry no point mass.
+Each accepted step must lower both the area integral and the summed
+edge integral relative to the last accepted net. The point, RMS,
+comb and triangle checks still apply.
+
+On six reopened Carrera windows, evaluate 32 offset lights at
+`2.8125 + 5.625*i` degrees for i from 0 to 31. Use 129 × 129 cell
+centres with fourfold local and perimeter refinement. The table
+reports reflection variation in µrad/mm² and distance RMS at 1,024
+held-out centres per window. All fits used two refinement rounds.
+
+| Option | Face RMS | Largest sampled peak | RMS to GLB (mm) |
+|---|---:|---:|---:|
+| `--mixed` | 7.773 | 61.95 | 0.14333 |
+| `--mixed-rim` | 7.715 | 61.24 | 0.14268 |
+| `--mixed --balance-rim` | 7.810 | 60.07 | 0.14314 |
+
+Relative to ordinary mixed fitting, the adaptive option lowered
+the maximum on five windows and kept the hood unchanged. Peaks
+fell on 150 window and light pairs, stayed equal on 32 and rose
+on 10 by up to 0.94%. All six faces retained A+ at grids 65, 129
+and 257. The largest triangle upper bound after STEP readback
+was 0.499312 mm rounded up. These windows have no shared joins.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

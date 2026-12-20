@@ -24,7 +24,8 @@ rounds and render the angular pair before and after refinement.
 Add --quartic to compare quadratic and quartic refinement from the
 same guarded fit. Both use the same number of refinement rounds.
 Use --mixed to include both baselines and draw quadratic and mixed
-refinement side by side at the same round count.
+refinement side by side at the same round count. Add --balance-rim
+to compare mixed refinement with its adaptive perimeter term.
 Use --mixed-rim to compare that mixed fit with a quadratic face
 integral and a sixth-power perimeter penalty on the reopened panels.
 Use --sextic to compare quartic with staged quartic then sextic
@@ -317,6 +318,8 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
     titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
     if repair:
         titles = (repair, "With comb repair")
+    elif mixed and balance_rim:
+        titles = ("Mixed refinement", "Mixed with adaptive rim")
     elif balance_rim:
         titles = ("Original rim steps", "Balanced rim steps")
     elif focus_edge_energy:
@@ -387,11 +390,11 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
               mixed=False, mixed_rim=False):
     if mixed_rim and mixed:
         raise ValueError("choose one mixed comparison")
+    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and not (mixed or rim or focus)):
+        raise ValueError("balance_rim must be boolean and needs mixed, rim or focus when enabled")
     mixed = mixed or mixed_rim
     if mixed and (refine < 1 or quartic or sextic or rim or focus or repair):
         raise ValueError("mixed comparison needs positive refinement and no other comparison")
-    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and not (rim or focus)):
-        raise ValueError("balance_rim must be boolean and needs rim or focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and not focus):
         raise ValueError("focus_edge_energy must be boolean and needs focus when enabled")
     if not isinstance(focus_interior, (bool, np.bool_)) or (focus_interior and not focus):
@@ -539,7 +542,7 @@ if __name__ == "__main__":
     parser.add_argument("--focus-steps", type=int, default=1, help="compare one with up to N focused steps")
     parser.add_argument("--focus-interior", action="store_true", help="also focus on interior peaks")
     parser.add_argument("--focus-edge-energy", action="store_true", help="also focus edges by local energy")
-    parser.add_argument("--balance-rim", action="store_true", help="also balance peak and distributed variation")
+    parser.add_argument("--balance-rim", action="store_true", help="balance area and edge terms for mixed, rim or focus")
     source_check = parser.add_mutually_exclusive_group()
     source_check.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     source_check.add_argument("--audit-triangles", type=float, metavar="MM",
@@ -568,8 +571,8 @@ if __name__ == "__main__":
         parser.error("--focus-interior needs --focus")
     if args.focus_edge_energy and not args.focus:
         parser.error("--focus-edge-energy needs --focus")
-    if args.balance_rim and not (args.rim or args.focus):
-        parser.error("--balance-rim needs --rim or --focus")
+    if args.balance_rim and not (args.mixed or args.rim or args.focus):
+        parser.error("--balance-rim needs --mixed, --rim or --focus")
     if args.focus_steps < 1 or (args.focus_steps != 1 and not args.focus):
         parser.error("--focus-steps must be positive and needs --focus when changed")
     if args.repeats < 1:

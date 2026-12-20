@@ -3454,7 +3454,7 @@ def test_balanced_rim_matches_dense_sixth_power_model():
         raw = ff.graph_variation(z, highlights=light)
         # Differentiate the underlying vector x whose sixth power
         # includes the quadrature and line or surface measure.
-        w = h._sixth_weights(z, weights, rim)
+        w = h._rim_weights(z, weights, rim)
         return raw * (w / area)**(1./3), raw * weights
 
     x, y = terms(jet)
@@ -5308,6 +5308,76 @@ def test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band():
         assert result.fit["trianglePeak"] == check and check["upper"] <= .5
 
 
+def test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall():
+    from loadpath import highlight, stripefield
+
+    poles = (6, 7)
+    _, weights = highlight._quadrature(poles, 6, boundary=True)
+    rim = highlight._rim_rule(poles, 6)
+    rows, tangent, w = rim
+    field = stripefield.Field(angles=[17., 92.])
+    jet = np.random.default_rng(372).normal(size=(len(weights), 9))
+    _, square = highlight._variation(jet, field)
+    k = square[weights > 0].max()
+    loss = highlight._GraphLoss(field, weights, 4, rim, quadratic_weight=k)
+    result = loss(jet)
+    speed = np.hypot(1., jet[rows, tangent])
+    density = (square**2 + k*square)[rows, 0]
+    np.testing.assert_allclose(np.sum(result[rows]**2, axis=1), w**2 * speed * density)
+    expected = np.stack([loss(jet + 1e-30j*d).imag * 1e30 for d in np.eye(9)], axis=2)
+    np.testing.assert_allclose(highlight._partials(loss, jet), expected, rtol=1e-11, atol=1e-12)
+
+    assert loss.decreases_on_face_and_rim(.5*result, result)
+    for part in (rows, weights[:, 0] > 0):
+        # The total falls, but one integral stays unchanged.
+        trial = .5*result
+        trial[part] = result[part]
+        assert np.sum(trial**2) < np.sum(result**2)
+        assert not loss.decreases_on_face_and_rim(trial, result)
+
+
+def test_mixed_adaptive_rim_selects_edge_peaks_and_keeps_the_triangle_bound():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, stripefield, surfacing
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    field = stripefield.Field(angles=(np.arange(32)+.5)*180/32)
+
+    def peak(s):
+        panel = surfacing.Surface(s.poles[:, :, [0, 2, 1]], 5, 5)
+        lights = field.metrics(panel, n=88, boundary=True)
+        return max(max(m["fieldPeak"], m["boundaryPeak"]) for m in lights)
+
+    opts = _focus_window(x, y, 1.5*np.exp(-y/17)*np.sin(x/13))
+    for energy in ("angular", "fairfit"):
+        opts["energy"] = energy
+        projected = highlight.fit(**opts)
+        mixed = highlight.fit(**opts, refine_loss="mixed", refine=2)
+        balanced = highlight.fit(**opts, refine_loss="mixed", refine=2, balance_rim=True)
+        assert "rimStatus" not in mixed.fit and balanced.fit["rimStatus"] == "accepted"
+        assert peak(balanced) < peak(mixed)
+        assert balanced.fit["rmsDeviation"] <= projected.fit["rmsDeviation"]
+        assert max(balanced.fit["maxProbeDeviation"], balanced.fit["maxDeviation"]) <= .5
+        samples = opts["peak_samples"]
+        check = panelerror.triangle_peak(balanced.face(), samples[:, 2:], opts["peak_triangles"],
+                                         samples[:, :2], .00005)
+        assert balanced.fit["trianglePeak"] == check and check["upper"] <= .5
+
+    # No joint descent leaves the projected net and its certificate intact.
+    with patch.object(highlight._GraphLoss, "decreases_on_face_and_rim", return_value=False):
+        kept = highlight.fit(**opts, refine_loss="mixed", refine=1, balance_rim=True)
+    assert kept.fit["rimStatus"] == "fallback"
+    np.testing.assert_array_equal(kept.poles, projected.poles)
+    assert kept.fit["trianglePeak"] == projected.fit["trianglePeak"]
+
+    opts = _focus_window(x, y, np.sin(x/10)*np.cos(y/12))
+    mixed = highlight.fit(**opts, refine_loss="mixed", refine=2)
+    interior = highlight.fit(**opts, refine_loss="mixed", refine=2, balance_rim=True)
+    assert interior.fit["rimStatus"] == "interior"
+    np.testing.assert_array_equal(interior.poles, mixed.poles)
+    assert interior.fit["trianglePeak"] == mixed.fit["trianglePeak"]
+
+
 def test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan():
     from loadpath import highlight, panelerror, stripefield, surfacing
 
@@ -6084,6 +6154,8 @@ if __name__ == "__main__":
               test_mixed_refinement_balances_peak_and_rms_on_a_crowned_scan,
               test_mixed_rim_matches_separate_face_and_line_integrals_and_complex_steps,
               test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
+              test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall,
+              test_mixed_adaptive_rim_selects_edge_peaks_and_keeps_the_triangle_bound,
               test_balanced_rim_reduces_stripe_variation_on_a_crowned_scan,
               test_focus_shortens_a_repeated_edge_step_on_a_crowned_scan,
               test_focus_keeps_the_edge_retry_when_shortening_spreads_variation,

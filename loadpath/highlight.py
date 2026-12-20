@@ -7,6 +7,8 @@ Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
 The mixed quadratic and quartic refinement was checked against both
 pure losses on a synthetic crown and six reopened Carrera windows.
+Adaptive mixed perimeter weighting was checked against arc length
+and complex steps on tilted jets and offset lights on the six windows.
 The quadratic face and sixth-power rim fit was checked on unequal
 spans, a crowned scan and the same six windows after STEP readback.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
@@ -330,7 +332,7 @@ def _partials(residual, jet, *, face_slopes=None):
             # replacing surface weights by arc lengths on edge rows.
             raw, square = _variation(perturbed, residual.field)
             face_slopes[:, :, i] = (raw * residual.weights).imag * 1e30
-            weights = _sixth_weights(perturbed, residual.weights, residual.rim)
+            weights = _rim_weights(perturbed, residual.weights, residual.rim)
             values = (raw * square * weights).imag
             del raw, square
         if i == 0:
@@ -476,7 +478,7 @@ def _rim_rule(poles, order):
     return rows, tangent, np.sqrt(np.tile(q, 2*(nu+nv)) * (2/(degree+1)))
 
 
-def _sixth_weights(jet, weights, rim):
+def _rim_weights(jet, weights, rim):
     if rim is not None:
         # Replace sqrt(surface area) by sqrt(arc length) on edge rows.
         # Keep the slope dependence in the complex-step derivative.
@@ -490,7 +492,7 @@ def _sixth_weights(jet, weights, rim):
 
 
 def _weighted_sixth(jet, highlights, weights, rim):
-    return _sextic(jet, highlights) * _sixth_weights(jet, weights, rim)
+    return _sextic(jet, highlights) * _rim_weights(jet, weights, rim)
 
 
 def _sixth_sampler(basis, field):
@@ -595,11 +597,19 @@ class _GraphLoss:
         if self.power == 6:
             if self.area_scale is not None:
                 r, square = _variation(jet, self.field)
-                return r * self._edge_scale(square) * _sixth_weights(jet, self.weights, self.rim)
+                return r * self._edge_scale(square) * _rim_weights(jet, self.weights, self.rim)
             return _weighted_sixth(jet, self.field, self.weights, self.rim)
         if self.power == 4:
-            return _quartic(jet, self.field, self.quadratic_weight) * self.weights
+            weights = _rim_weights(jet, self.weights, self.rim)
+            return _quartic(jet, self.field, self.quadratic_weight) * weights
         return fairfit.graph_variation(jet, highlights=self.field) * self.weights
+
+    def decreases_on_face_and_rim(self, trial, previous):
+        # Area weights vanish on the padded boundary. Corner rows
+        # carry zero mass in both integrals.
+        interior = self.weights[:, 0] > 0
+        return all(np.sum(trial[rows]**2) < np.sum(previous[rows]**2)
+                   for rows in (interior, ~interior))
 
     def fixed_slope_partials(self, jet, out):
         # At fixed slopes the frame, surface area and arc length are
@@ -626,7 +636,7 @@ class _GraphLoss:
                 if self.area_scale is not None:
                     scale = self._edge_scale(square)
                     change[weights[:, 0] > 0] = 0.  # Frozen area multiplier.
-                weights = _sixth_weights(jet, weights, self.rim)
+            weights = _rim_weights(jet, weights, self.rim)
             # Apply the rank-one correction one residual at a time.
             # A full outer product duplicates all seven columns for
             # every light, even though each row is independent.
@@ -679,6 +689,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     to penalize variation away from the peaks. Scale its contribution
     to match the quartic term at the strongest interior Gauss sample
     of the projected net and freeze that scale across refinement steps.
+    With balance_rim=True in mixed mode, compare that initial maximum
+    with the edges and corners. If the perimeter peaks higher, include
+    the same mixed energy along each edge, weighted by arc length and
+    the projected width of the clamped end basis. Require the area and
+    edge integrals to decrease separately at each accepted step.
+    rimStatus is 'interior' for the ordinary mixed solve, 'accepted'
+    for a successful edge solve or 'fallback' for the projected net
+    if no edge step passed. The round budget does not change.
     Neither peak nor RMS at any individual light is guaranteed to fall.
     'mixed_rim' integrates the squared norm over the face and the sixth
     power along its four edges, using the widths of the clamped end
@@ -770,8 +788,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         raise ValueError("focus_interior must be boolean and requires focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and refine_loss != "focus"):
         raise ValueError("focus_edge_energy must be boolean and requires focus when enabled")
-    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and refine_loss not in ("rim", "focus")):
-        raise ValueError("balance_rim must be boolean and requires rim or focus when enabled")
+    if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and refine_loss not in ("mixed", "rim", "focus")):
+        raise ValueError("balance_rim must be boolean and requires mixed, rim or focus when enabled")
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_triangles is None or peak_samples is None:
@@ -1039,18 +1057,32 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                 nodes, weights = _quadrature(poles, 6)
                 basis = _TensorBasis(poles, lengths, nodes, inv)
                 quadratic_weight = 0.
+                rim = None
                 if refine_loss == "mixed":
                     # Keep both terms in the same units. Match their local
                     # energies before quadrature and without the area factor.
                     start = (Ts[0] @ heights @ Ts[1].T).ravel()
                     quadratic_weight = float(_variation(basis @ start, highlights)[1].max())
-                loss = _GraphLoss(highlights, weights, 4, quadratic_weight=quadratic_weight)
+                    if balance_rim:
+                        # Keep the original grid and linearization for interior
+                        # peaks, including the rounding of the unpadded solve.
+                        closed, area = _quadrature(poles, 6, boundary=True)
+                        padded = _TensorBasis(poles, lengths, closed, inv)
+                        edge = (padded @ start)[area[:, 0] == 0]
+                        if _variation(edge, highlights)[1].max() > quadratic_weight:
+                            basis, weights = padded, area
+                            rim = _rim_rule(poles, 6)
+                loss = _GraphLoss(highlights, weights, 4, rim, quadratic_weight=quadratic_weight)
 
                 # Reset the multiplier when changing physical units.
                 staged = int(refine) - int(focus_steps) if refine_loss == "focus" else refine
                 first = staged if refine_loss in ("quartic", "mixed") else staged // 2
+                projected = heights
                 heights = _refine(heights, project, basis, loss, origin, Ts, transform,
-                                  first, None, certify, screen=regular)
+                                  first, None, certify, screen=regular,
+                                  accept_loss=loss.decreases_on_face_and_rim if rim is not None else None)
+                if refine_loss == "mixed" and balance_rim:
+                    accepted = heights is not projected
                 if refine_loss in ("sextic", "rim", "focus"):
                     nodes, weights = _quadrature(poles, 9, boundary=True)
                     basis = _TensorBasis(poles, lengths, nodes, inv)
@@ -1138,7 +1170,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             # Only real trials share samples. Complex slope
                             # steps still differentiate the complete loss.
                             jet, powered, _ = sample(c)
-                            return jet, powered * _sixth_weights(jet, local, rule)
+                            return jet, powered * _rim_weights(jet, local, rule)
 
                         # With active interior weights the area test runs
                         # inside the line search. Remember why it rejected
@@ -1271,7 +1303,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     if refine_loss == "focus":
         status = "accepted" if successes else "fallback" if attempts else "skipped"
         surface.fit.update(focusStatus=status, focusAttempts=attempts, focusAccepted=successes)
-    if refine_loss in ("rim", "focus"):
+    if refine_loss in ("rim", "focus") or (refine_loss == "mixed" and balance_rim):
         surface.fit["rimStatus"] = "interior" if rim is None else ("accepted" if accepted else "fallback")
     return surface
 
@@ -1901,7 +1933,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         transform = np.kron(*inverse)
         heights = _refine(base, project, basis, loss, origin, T, transform, 1, None, certify,
                           screen=regular,
-                          accept_loss=lambda values: np.all(loss.energies(values) < loss.reference))
+                          accept_loss=lambda values, _: np.all(loss.energies(values) < loss.reference))
     except (ValueError, np.linalg.LinAlgError):  # Singular phase or projection on a trial.
         return whole
     if heights is base:
@@ -1984,7 +2016,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES, penalty=penalty)
         repaired = _refine(base, project, basis, model, origin, T, transform, 1, None, certify,
                            screen=regular,
-                           accept_loss=lambda values: np.all(model.energies(values) < model.reference))
+                           accept_loss=lambda values, _: np.all(model.energies(values) < model.reference))
         if repaired is base or not _forward_reflections(repaired, knots, span):
             return result, envelopes
         evaluator = trial_comb(repaired)
@@ -2215,7 +2247,8 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             if project_anchor and attempt and np.linalg.norm(trial - origin) > budget:
                 break
             next_jet, values = evaluate(trial)
-            if (np.sum(values**2) < r @ r and (accept_loss is None or accept_loss(values))
+            if (np.sum(values**2) < r @ r
+                    and (accept_loss is None or accept_loss(values, r.reshape(values.shape)))
                     and (screen is None or screen(best))):
                 return best, trial, next_jet, values
             if project_anchor and not attempt:
