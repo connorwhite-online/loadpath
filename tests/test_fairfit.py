@@ -2508,6 +2508,36 @@ def test_combined_guard_separates_trim_vertices_and_midpoints_on_each_loop():
     np.testing.assert_array_equal(recovered.poles, fitted.poles)
     assert recovered.fit["trimPeakTrailMm"] == fitted.fit["trimPeakTrailMm"]
 
+    # Propose the checked correction directly. It passes every pending
+    # group but still raises a peak off the trims and near interior corners.
+    # A stalled corner retry must not discard this valid step.
+    axes = np.linalg.svd(points - points.mean(0), full_matrices=False)[2][:2]
+    move = ((fitted.poles - span.poles) @ np.cross(*axes)).ravel()
+    vertices = span.sample_uv[~on_rim]
+    tri = span.sample_uv[faces[~adjacent]]
+    near = (.7*tri + .1*tri.sum(axis=1, keepdims=True)).reshape(-1, 2)
+    retries = []
+
+    def stall_corners(guard, h, *args):
+        if not guard.interior:
+            return step(guard, h, *args)
+        if len(guard.interior) == 1:
+            return move
+        retries.append([q for q, _ in guard.interior_bases[1:]])
+        return np.zeros_like(h)
+
+    with patch.object(hf._Guard, "step", stall_corners), patch.object(hf, "_preserves_sites", wraps=preserves) as check:
+        kept = hf.fit_panel(points, faces, .08, (7, 7), **options, trim_rounds=1, match_lights=True,
+                            sweep_lights="continuous", protect_interior=True)
+    (inside, nearby), = retries
+    np.testing.assert_array_equal(inside, vertices)
+    np.testing.assert_allclose(nearby, near, rtol=0, atol=1e-15)
+    before, trial, normal, extent, _ = check.call_args.args
+    for sites in (inside, nearby):
+        assert not preserves(before, trial, normal, extent, [sites])
+    np.testing.assert_array_equal(kept.poles, trial.poles)
+    assert kept.fit["trimPeakTrailMm"] == [trial.fit["trianglePeak"]["upper"]]
+
 
 def test_trim_sweep_reduces_the_peak_without_trading_an_edge_for_a_hole():
     from loadpath import highlightfit as hf, surfacing as S

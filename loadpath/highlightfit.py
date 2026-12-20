@@ -65,6 +65,8 @@ Separate trim vertex and midpoint guards are checked on a cutout panel
 and against the reopened outlines of all six Carrera faces.
 Separate centroid guards near and away from trims are checked on the
 cutout panel and at independent sites on both Carrera losses.
+The optional interior corner retry is checked at source vertices and
+independent degree-two, four and five sites on the reopened Carrera faces.
 Reordering reflection checks during backtracking is checked against
 fixed-order fits and STEP readback for both losses on all six faces.
 Reusing continuous light searches and collecting inactive linear
@@ -1828,7 +1830,10 @@ def fit_panel(points, triangles, band=0.5, poles=(10, 10), *, energy="highlight"
     of each trim loop separately at every light. A failed regional or trim
     check adds just that group to the model. Recheck the remaining groups
     after every retry. If a partial retry stalls, try one last solve with
-    every remaining group. Between sites the rates can still rise.
+    every remaining group. If the checks pass before that full model
+    is needed, try to remove any rise at non-trim vertices and near
+    the corners of interior triangles. Keep the checked step if this
+    extra solve fails. Between sites the rates can still rise.
     'maxDeviation' still measures vertices. 'trianglePeak' reports the
     corresponding-point distance bounds for the returned surface in 3D.
     Check the exported trim independently.
@@ -2088,6 +2093,7 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
             branch = checks.trim_branch() if len(trim_modes) > 1 else checks
             branch.split_rim(uv, loops, match_lights=mode.match_lights, sweep_lights=mode.sweep_lights)
             pending = []
+            corner_sites = ()
             if mode.protect_interior:
                 # Keep the (3, 1, 1)/5 sites separate from the centroids.
                 other = (corners.sum(1, keepdims=True) + 2*corners)/5
@@ -2100,6 +2106,12 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                     adjacent = np.isin(triangles, branch.rim_sources).any(axis=1)
                     if adjacent.any() and not adjacent.all():
                         pending.extend(((centres[~adjacent],), (centres[adjacent],)))
+                        # A trim vertex can dominate the pooled vertex peak.
+                        # Bisect the gap from each interior triangle corner
+                        # to its corresponding off-centre degree-three site.
+                        inside = np.setdiff1d(triangles, branch.rim_sources)
+                        near = (corners[~adjacent] + other[~adjacent])/2
+                        corner_sites = (uv[inside], near.reshape(-1, 2))
                     # A decreasing peak on the pooled rim can mask a rise
                     # on a cutout, or at midpoints between high corners.
                     for loop in loops:
@@ -2123,6 +2135,17 @@ def _panel_fits(points, triangles, band, poles=(10, 10), *, energy, rounds=5, lo
                         else:
                             failed.extend(groups)
                     if not failed:
+                        # With the pending checks satisfied, spend at most
+                        # one more solve on interior corners. Isolate new
+                        # contacts so a failed retry cannot affect later steps.
+                        if corner_sites and not _preserves_sites(fitted, update[1], normal, span, corner_sites):
+                            retry = branch.trim_branch()
+                            retry.add_interior(corner_sites, shape, span)
+                            candidate = advance(current, fitted, retry)
+                            if candidate is not None and all(
+                                    _preserves_sites(fitted, candidate[1], normal, span, g) for g in pending):
+                                update, branch = candidate, retry
+                                corner_sites = ()
                         break
                     pending = remaining
                     branch.add_interior(failed, shape, span)
