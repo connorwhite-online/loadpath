@@ -10,6 +10,13 @@ and JSON include all four fits. Render curvature vs angular after STEP.
 JSON keeps cell-centre fieldPeak and boundaryPeak separate, with UV
 locations for both. Peak comparisons on the sheets use the larger.
 
+gridDeviation compares all 65 × 65 source samples with the reopened
+STEP, including 2,112 training-cell edge midpoints. Only cell centres
+are reserved for testing. Add --mark-deviations for companion zebra
+sheets locating every sampled miss outside the band. These grid checks
+do not bound the error between samples. Checked on both doors, the
+hood, roof and glass, including the outermost sample rows.
+
 Add --guard to check a separate final projection at training points
 and mesh probes. Centre samples stay disjoint from all fit points.
 With --guard --refine N, also fit N constrained angular refinement
@@ -31,6 +38,10 @@ Use --repair with positive --refine to compare all three screen fits
 before and after optional curvature comb repair.
 --triangle-precision also bounds the interiors of clipped GLB triangles
 and repeats the bound after STEP import.
+Use --audit-triangles MM instead to check the exported fit against
+those triangles without adding any constraints. A peak interval that
+straddles the band is unresolved. Checked on the guarded windshield
+where the grid passes but a triangle exceeds the band.
 
 OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out
 """
@@ -131,7 +142,39 @@ def readback(path):
     return shape, surfacing.Surface.from_geom(geom)
 
 
-def measure(s, path, grid, band, *, mesh=None, precision=None):
+def _grid_deviation(delta, dz, band):
+    """3D misses at matching UV, with signed height along the outward Z axis."""
+    # One odd index marks a cell-edge midpoint. Include the outer rim
+    # and count each shared edge once. Guard probes can overlap this set.
+    nu, nv = delta.shape
+    mid = delta[np.arange(nu)[:, None] % 2 != np.arange(nv) % 2]
+    scale = np.array([nu - 1, nv - 1])
+    peak = np.unravel_index(delta.argmax(), delta.shape)
+    outside = np.argwhere(delta > band)
+    return dict(samples=delta.size, rmsMm=float(np.mean(delta**2)**.5),
+                maxMm=float(delta[peak]), peakUV=(peak / scale).tolist(),
+                peakDeltaZMm=float(dz[peak]), aboveBand=len(outside),
+                outsideUV=(outside / scale).tolist(),
+                trainAboveBand=int((delta[::2, ::2] > band).sum()),
+                midpointSamples=mid.size, midpointRmsMm=float(np.mean(mid**2)**.5),
+                midpointMaxMm=float(mid.max()), midpointAboveBand=int((mid > band).sum()))
+
+
+def _triangle_status(peak, band):
+    if peak["upper"] <= band:
+        return "inside"
+    return "outside" if peak["lower"] > band else "unresolved"
+
+
+def _peak_label(peak):
+    """Round the displayed interval outwards. Classify at full precision."""
+    lo, hi = peak["lower"], peak["upper"]
+    if lo == hi:
+        return f"≈ {lo:.5f}"
+    return f"{np.floor(lo*1e5)/1e5:.5f}–{np.ceil(hi*1e5)/1e5:.5f}"
+
+
+def measure(s, path, grid, band, *, mesh=None, precision=None, audit_precision=None):
     from loadpath.stripefield import Field
 
     with stepedit._quiet():
@@ -142,7 +185,8 @@ def measure(s, path, grid, band, *, mesh=None, precision=None):
     xyz = back.grid(*grid.shape[:2])[2]
     if not np.allclose(xyz[:, :, :2], grid[:, :, :2], atol=1e-7, rtol=0):
         raise ValueError(f"{path} lost its linear mapping to the source grid")
-    delta = np.linalg.norm(xyz - grid, axis=-1)
+    error = xyz - grid
+    delta = np.linalg.norm(error, axis=-1)
     train, test = delta[::2, ::2], delta[1::2, 1::2]
     field35, field125, field80 = Field(angles=[35., 125., 80.]).metrics(back, n=65, boundary=True)
     stats = dict(poles=list(back.poles.shape[:2]), degree=[back.udeg, back.vdeg],
@@ -150,16 +194,20 @@ def measure(s, path, grid, band, *, mesh=None, precision=None):
                  grade129=classa.check(shape, target="A+", grid=129, samples=129)["class"],
                  trainRmsMm=float(np.mean(train**2)**.5), trainMaxMm=float(train.max()),
                  testRmsMm=float(np.mean(test**2)**.5), testMaxMm=float(test.max()),
-                 testAboveBand=int((test > band).sum()), field35=field35,
-                 field125=field125, field80=field80)
+                 testAboveBand=int((test > band).sum()),
+                 gridDeviation=_grid_deviation(delta, error[:, :, 2], band),
+                 field35=field35, field125=field125, field80=field80)
     if mesh is not None:
         from loadpath import panelerror
         xyz, triangles, uv = mesh
         face, = classa._topology(shape)[0]
-        check = panelerror.triangle_peak(face, xyz, triangles, uv, precision/4)
-        if check["upper"] > band:
-            raise ValueError(f"{path} exceeds the triangle limit after STEP import")
-        stats.update(trianglePeak=check, triangles=len(triangles), triangleWitnessUV=s.fit["triangleWitnessUV"])
+        tolerance = precision/4 if precision is not None else audit_precision
+        check = panelerror.triangle_peak(face, xyz, triangles, uv, tolerance)
+        stats.update(trianglePeak=check, triangles=len(triangles), triangleStatus=_triangle_status(check, band))
+        if precision is not None:
+            if check["upper"] > band:
+                raise ValueError(f"{path} exceeds the triangle limit after STEP import")
+            stats["triangleWitnessUV"] = s.fit["triangleWitnessUV"]
     return back, stats
 
 
@@ -181,7 +229,8 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
 
 
 def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False, focus=False,
-           repair=None, focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False):
+           repair=None, focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False,
+           mark_deviations=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -202,12 +251,37 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sex
     rendered = [(name, extent, [(tiles(s, extent), row) for s, row in pair])
                 for name, extent, pair in rows]
     for angle, path in paths.items():
-        _sheet(rendered, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair,
-               focus_steps, focus_interior, focus_edge_energy, balance_rim)
+        outputs = [(path, False)]
+        if mark_deviations:
+            path = Path(path)
+            outputs.append((path.with_stem(path.stem + "-deviation"), True))
+        for target, marked in outputs:
+            _sheet(rendered, target, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair,
+                   focus_steps, focus_interior, focus_edge_energy, balance_rim, marked)
+
+
+def _mark_deviations(draw, box, rotated, report, witness=None):
+    """Map UV to the pixel-centred zebra scan, including its 90° CCW rotation."""
+    left, top, width, height = box
+
+    def bounds(u, v, r):
+        x, y = (1 - v, 1 - u) if rotated else (u, 1 - v)
+        x, y = left + x * width - .5, top + y * height - .5
+        return x - r, y - r, x + r, y + r
+
+    for u, v in report["outsideUV"]:
+        draw.ellipse(bounds(u, v, 5), fill="#FF775F", outline="#101A24", width=1)
+    if report["aboveBand"]:
+        u, v = report["peakUV"]
+        draw.ellipse(bounds(u, v, 13), outline="#101A24", width=6)
+        draw.ellipse(bounds(u, v, 12), outline="#FFD76E", width=4)
+    if witness is not None:
+        draw.rectangle(bounds(*witness, 19), outline="#101A24", width=6)
+        draw.rectangle(bounds(*witness, 18), outline="#65E3C6", width=4)
 
 
 def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair=None,
-           focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False):
+           focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, marked=False):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -221,6 +295,12 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         draw.text((x, y), text, color, ImageFont.truetype(font, size), anchor=anchor)
 
     label(60, 52, "LOADPATH     /     REFLECTION STUDY", 25, accent, True)
+    triangles = marked and any("trianglePeak" in row for _, _, pair in rows for _, row in pair)
+    if marked:
+        key = "Coral dots mark grid misses. Gold rings mark the worst."
+        if triangles:
+            key += " Teal squares mark triangle misses."
+        label(2020, 52, key, 25, ink, anchor="rt")
     label(60, 116, "Porsche 911 Carrera 4S", 56, bold=True)
     axis = "fit axis" if angle == 35 else "unseen axis"
     if repair:
@@ -265,11 +345,27 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         label(60, y + 337, "µrad/mm²", 23, muted)
         for cx, (tiles, row) in zip((846, 1640), pair):
             tile = tiles[angle]
-            image.paste(tile, (cx - tile.width // 2, y))
+            left = cx - tile.width // 2
+            image.paste(tile, (left, y))
             grade = "No A grade" if row["grade129"] == "none" else f"Grade {row['grade129']}"
-            label(cx, bottom + 20, f"RMS {row['testRmsMm']:.3f}    Peak {row['testMaxMm']:.3f} mm    {grade}",
-                  30, anchor="mt")
-        y = bottom + 112
+            caption = f"RMS {row['testRmsMm']:.3f}    Peak {row['testMaxMm']:.3f} mm    {grade}"
+            if marked:
+                report = row["gridDeviation"]
+                rotated = extent[1] > extent[0] and tile.width != tile.height
+                witness = row["trianglePeak"]["uv"] if row.get("triangleStatus") == "outside" else None
+                _mark_deviations(draw, (left, y, *tile.size), rotated, report, witness)
+                label(cx, bottom + 22, "Centres    " + caption, 27, anchor="mt")
+                label(cx, bottom + 65, f"Grid    {report['aboveBand']} / {report['samples']:,} outside"
+                      f"    Peak {report['maxMm']:.3f} mm", 27,
+                      "#FF9883" if report["aboveBand"] else accent, anchor="mt")
+                if "trianglePeak" in row:
+                    check, status = row["trianglePeak"], row["triangleStatus"]
+                    colour = {"inside": accent, "outside": "#FF9883", "unresolved": "#FFD76E"}[status]
+                    label(cx, bottom + 106, f"Triangle peak    {_peak_label(check)} mm    {status}",
+                          26, colour, anchor="mt")
+            else:
+                label(cx, bottom + 20, caption, 30, anchor="mt")
+        y = bottom + 112 + 40*marked + 42*triangles
     label(60, y, "Reopened STEP    /    129 × 129 face check    /    Error at 1,024 withheld cell centres per panel", 29)
     label(60, y + 56, "Adapted from the Porsche model by Karol Miklas via PlayCanvas    ·    CC BY-SA 4.0", 26, muted)
     image.crop((0, 0, image.width, y + 140)).save(path)
@@ -277,7 +373,7 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
 
 def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
               quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1, focus_interior=False,
-              focus_edge_energy=False, balance_rim=False):
+              focus_edge_energy=False, balance_rim=False, mark_deviations=False, audit_precision=None):
     if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and not (rim or focus)):
         raise ValueError("balance_rim must be boolean and needs rim or focus when enabled")
     if not isinstance(focus_edge_energy, (bool, np.bool_)) or (focus_edge_energy and not focus):
@@ -290,7 +386,10 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
     focus_steps = int(focus_steps)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    if meshes is not None and (probes is None or precision is None):
+    if audit_precision is not None:
+        if meshes is None or precision is not None or not np.isfinite(audit_precision) or audit_precision <= 0:
+            raise ValueError("triangle audit needs meshes, a positive precision and no triangle constraints")
+    elif meshes is not None and (probes is None or precision is None):
         raise ValueError("triangle checks need probes and a precision")
     rows, panels = [], {}
     methods = {"fairfit": {}, "angular": dict(strength=strength, angles=[35., 125.]), "highlight": {}, "isotropic": {}}
@@ -341,17 +440,21 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         samples = None if probes is None else probes[name]
         mesh = triangles = None
         if meshes is not None:
-            xyz, triangles = meshes[name]
+            xyz, faces = meshes[name]
             lo, hi = grid[0, 0, :2], grid[-1, -1, :2]
             uv = (xyz[:, :2] - lo) / (hi - lo)
-            mesh = xyz, triangles, uv
-            samples = np.vstack((np.column_stack((uv, xyz)), samples))
+            mesh = xyz, faces, uv
+            # An audit must not feed mesh vertices or triangles to the fit.
+            if precision is not None:
+                triangles = faces
+                samples = np.vstack((np.column_stack((uv, xyz)), samples))
         for key, s, stats in timed(grid[::2, ::2], band, methods, repeats, samples, triangles, precision):
-            if mesh is not None:
+            if triangles is not None:
                 used = np.vstack((uv, np.asarray(s.fit["triangleWitnessUV"]).reshape(-1, 2)))
                 if np.any(np.all(np.isclose(used*32 % 1, .5, rtol=0, atol=1e-12), axis=1)):
                     raise ValueError(f"{name} triangle constraint overlaps a test centre")
-            back, quality = measure(s, out / f"{name}-{key}.step", grid, band, mesh=mesh, precision=precision)
+            back, quality = measure(s, out / f"{name}-{key}.step", grid, band, mesh=mesh,
+                                    precision=precision, audit_precision=audit_precision)
             if probes is not None:
                 extra = probes[name]
                 U, W = surfacing._height_rows(grid, back.uknots, back.vknots, extra)
@@ -373,7 +476,9 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         rows.append((name, np.ptp(grid[:, :, :2], axis=(0, 1)), views))
     results = dict(softBandMm=band, guarded=probes is not None, strength=strength, warmRepeats=repeats, trainGrid=33,
                    testCentresPerFace=1024, methods=methods, panels=panels)
-    if meshes is not None:
+    if audit_precision is not None:
+        results["triangleAuditPrecisionMm"] = audit_precision
+    elif meshes is not None:
         results["trianglePrecisionMm"] = precision
     (out / "results.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
     comparisons = [(render, None)]
@@ -383,9 +488,10 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         pairs = [(name, extent, [views[k] for k in keys]) for name, extent, views in rows]
         prefix = f"zebra-{keys[0]}" if repair else "zebra"
         paths = {angle: out / f"{prefix}-{angle}.png" for angle in (35, 80)}
-        sheets(pairs, paths, band, probes is not None, refine, bounded=meshes is not None,
+        sheets(pairs, paths, band, probes is not None, refine, bounded=precision is not None,
                quartic=quartic, sextic=sextic, rim=rim, focus=focus, repair=title, focus_steps=focus_steps,
-               focus_interior=focus_interior, focus_edge_energy=focus_edge_energy, balance_rim=balance_rim)
+               focus_interior=focus_interior, focus_edge_energy=focus_edge_energy, balance_rim=balance_rim,
+               mark_deviations=mark_deviations)
     return results
 
 
@@ -397,6 +503,8 @@ if __name__ == "__main__":
     parser.add_argument("--strength", type=float, default=1.)
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--guard", action="store_true", help="also project into the band at mesh probes")
+    parser.add_argument("--mark-deviations", action="store_true",
+                        help="also mark full-grid misses outside the band on companion zebra sheets")
     parser.add_argument("--refine", type=int, default=0, help="additional constrained rounds with --guard")
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument("--repair", action="store_true", help="compare comb repair on screen fits")
@@ -408,9 +516,14 @@ if __name__ == "__main__":
     parser.add_argument("--focus-interior", action="store_true", help="also focus on interior peaks")
     parser.add_argument("--focus-edge-energy", action="store_true", help="also focus edges by local energy")
     parser.add_argument("--balance-rim", action="store_true", help="also balance peak and distributed variation")
-    parser.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
+    source_check = parser.add_mutually_exclusive_group()
+    source_check.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
+    source_check.add_argument("--audit-triangles", type=float, metavar="MM",
+                              help="bound deviations over source triangles after export without changing the fit")
     args = parser.parse_args()
     guard = args.guard or args.triangle_precision is not None
+    if args.audit_triangles is not None and not (np.isfinite(args.audit_triangles) and args.audit_triangles > 0):
+        parser.error("--audit-triangles needs a positive finite precision in mm")
     if args.refine < 0 or (args.refine and not guard):
         parser.error("--refine needs a nonnegative count and --guard when positive")
     if args.repair and not args.refine:
@@ -435,7 +548,7 @@ if __name__ == "__main__":
         parser.error("--repeats must be positive")
     grids, probes = six_faces(args.glb, guard=True) if guard else (six_faces(args.glb), None)
     source = None
-    if args.triangle_precision is not None:
+    if args.triangle_precision is not None or args.audit_triangles is not None:
         if __package__:
             from .porsche_window_mesh import meshes
         else:
@@ -445,4 +558,5 @@ if __name__ == "__main__":
               probes=probes, refine=args.refine, meshes=source, precision=args.triangle_precision,
               quartic=args.quartic, sextic=args.sextic, rim=args.rim, focus=args.focus, repair=args.repair,
               focus_steps=args.focus_steps, focus_interior=args.focus_interior,
-              focus_edge_energy=args.focus_edge_energy, balance_rim=args.balance_rim)
+              focus_edge_energy=args.focus_edge_energy, balance_rim=args.balance_rim,
+              mark_deviations=args.mark_deviations, audit_precision=args.audit_triangles)

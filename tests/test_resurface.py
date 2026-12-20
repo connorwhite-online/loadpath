@@ -105,6 +105,78 @@ def test_porsche_triangle_bound_refines_a_bowed_interior():
     assert ok["bounded"] and 1 <= ok["upperMm"] <= 1.1
 
 
+def test_porsche_grid_deviation_finds_misses_between_training_and_test_sites():
+    from bench.porsche_reflection import _grid_deviation
+
+    # Both orientations of cell edge, including a peak on the outer rim.
+    dz = np.zeros((5, 7))
+    dz[1, 6], dz[2, 3] = -.75, .625
+    dz[4, 0], dz[1, 1] = .55, -.6  # Training point and test centre.
+    dz[0, 1] = .5  # Exactly on the band.
+    d = _grid_deviation(abs(dz), dz, .5)
+    assert d["samples"] == 35 and d["midpointSamples"] == 17
+    assert d["aboveBand"] == 4 and d["midpointAboveBand"] == 2 and d["trainAboveBand"] == 1
+    assert d["maxMm"] == d["midpointMaxMm"] == .75 and d["peakDeltaZMm"] == -.75
+    assert d["peakUV"] == [.25, 1.]
+    assert d["outsideUV"] == [[.25, 1/6], [.25, 1.], [.5, .5], [1., 0.]]
+    np.testing.assert_allclose(d["midpointRmsMm"], np.sqrt((.75**2 + .625**2 + .5**2)/17))
+
+
+def test_porsche_zebra_marks_follow_the_rotated_door_and_skip_in_band_peaks():
+    from PIL import Image, ImageDraw
+    from bench.porsche_reflection import _grid_deviation, _mark_deviations
+
+    dz = np.zeros((5, 7))
+    dz[1, 6] = -.75
+    image = Image.new("RGB", (240, 140))
+    draw = ImageDraw.Draw(image)
+    box = (20, 20, 200, 100)
+    _mark_deviations(draw, box, False, _grid_deviation(abs(dz), dz, .75))
+    assert image.getbbox() is None
+    report = _grid_deviation(abs(dz), dz, .5)
+    _mark_deviations(draw, box, False, report)
+    assert image.getpixel((70, 20)) != (0, 0, 0)
+    assert image.getpixel((20, 95)) == (0, 0, 0)
+    _mark_deviations(draw, box, True, report)
+    assert image.getpixel((20, 95)) == image.getpixel((70, 20))
+    # The grid can pass while a source triangle exceeds the band.
+    image.paste("black", (0, 0, *image.size))
+    _mark_deviations(draw, box, True, _grid_deviation(abs(dz), dz, .75), [.25, 1.])
+    assert image.getbbox() is not None and image.getpixel((20, 95)) == (0, 0, 0)
+
+
+def test_porsche_triangle_audit_keeps_the_source_mesh_out_of_the_fit():
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from bench import porsche_reflection as study
+
+    assert study._triangle_status(dict(lower=.49, upper=.5), .5) == "inside"
+    assert study._triangle_status(dict(lower=.5, upper=.51), .5) == "unresolved"
+    assert study._triangle_status(dict(lower=.501, upper=.51), .5) == "outside"
+    assert study._peak_label(dict(lower=.514639, upper=.514663)) == "0.51463–0.51467"
+
+    # The third vertex coincides with a withheld centre. It can only be
+    # used by the post-export audit, never as a probe during the solve.
+    u, v = np.mgrid[0:1:65j, 0:1:65j]
+    grid = np.stack((u, v, u*v), axis=-1)
+    points = grid[[0, 64, 1], [0, 0, 1]]
+    meshes = {"panel": (points, np.array([[0, 1, 2]]))}
+    with tempfile.TemporaryDirectory() as out, patch.object(study, "sheets"), \
+            patch.object(study, "timed") as timed, patch.object(study, "measure") as measure:
+        timed.return_value = [(mode, SimpleNamespace(fit={}), {}) for mode in ("fairfit", "angular")]
+        measure.return_value = (None, {})
+        results = study.benchmark({"panel": grid}, out, meshes=meshes, audit_precision=.001)
+        assert not results["guarded"] and results["triangleAuditPrecisionMm"] == .001
+        assert "trianglePrecisionMm" not in results
+        np.testing.assert_array_equal(timed.call_args.args[0], grid[::2, ::2])
+        assert timed.call_args.args[4:] == (None, None, None)
+        assert measure.call_args.kwargs["audit_precision"] == .001
+        np.testing.assert_array_equal(measure.call_args.kwargs["mesh"][2], points[:, :2])
+        with np.testing.assert_raises_regex(ValueError, "triangle audit"):
+            study.benchmark({"panel": grid}, out, meshes=meshes, audit_precision=.001, precision=.01)
+
+
 def test_porsche_zebra_viewer_matches_scalar_pixels_and_batches_drag_events():
     import shutil
     import subprocess
