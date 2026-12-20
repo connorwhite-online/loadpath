@@ -29,6 +29,11 @@ def test_curvature_frame_on_packed_grids_and_active_sites():
         tensor, weight = ff._Exact.tensor(jets)
         np.testing.assert_array_equal(tensor, t)
         np.testing.assert_array_equal(weight, da)
+        # The ray projections depend on layout as well as the frame values.
+        tensor, weight, basis = ff._Exact.tensor(jets, frame=True, packed_frame=True)
+        for got, want in zip((tensor, weight, *basis), (t, da, n, e, f, form)):
+            assert got.strides == want.strides
+            np.testing.assert_array_equal(got, want)
         np.testing.assert_array_equal(da, area)
         np.testing.assert_array_equal(n, normal / area[:, None])
         np.testing.assert_allclose(np.cross(e, f), n, atol=1.e-14, rtol=1.e-14)
@@ -3962,7 +3967,8 @@ def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
     s = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 3)
     field = stripefield.Field(angles=[35., 125., 35.], view=[-1., 2., 3.])
     with np.errstate(all="ignore"):
-        with patch.object(stripefield, "_residual_kernel", return_value=None) as kernel:
+        with patch.object(ff, "_packed_tensor_kernel", return_value=None), \
+                patch.object(stripefield, "_residual_kernel", return_value=None) as kernel:
             expected = field.metrics(s, n=9, boundary=True)
             assert kernel.call_count == 2
         with patch.object(field, "_per_light", wraps=field._per_light) as fallback:
@@ -3971,7 +3977,8 @@ def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
                 fallback.assert_not_called()
 
     # A single light should not trigger compilation.
-    with patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
+    with patch.object(ff, "_packed_tensor_kernel", side_effect=AssertionError), \
+            patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
         single = stripefield.Field(angles=[35.], view=[-1., 2., 3.])
         assert single.metrics(s, n=9, boundary=True) == expected[:1]
 
@@ -3985,6 +3992,35 @@ def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
     assert field.metrics(s, n=4, boundary=True) == expected
     assert expected[1]["fieldPeakUV"] == [.375, .125]
     assert expected[1]["boundarySamples"] == 18 and expected[1]["boundaryPeakUV"] == [0., 0.]
+
+
+def test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites():
+    import warnings
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Off-axis lights on a weighted chart exercise all three entries of
+    # the second form. The coordinate planes have gaps for weight data.
+    x, y = np.mgrid[0.:1.:5j, 0.:1.:4j]
+    z = x*y + y**3 - x*x
+    s = surfacing.Surface(np.stack((x+y, y, z), axis=2), 3, 3, weights=1.+x*y)
+    field = stripefield.Field(angles=[17., 93., 125.], view=[1., -1., 3.])
+    with patch.object(ff, "_packed_tensor_kernel", return_value=None):
+        expected = field.metrics(s, n=13, boundary=True)
+    with patch.object(ff, "_packed_tensor_kernel", wraps=ff._packed_tensor_kernel) as kernel:
+        assert field.metrics(s, n=13, boundary=True) == expected
+        kernel.assert_called_once()
+
+    # A collapsed chart must retain the NumPy diagnostics, including
+    # when the packed loop has already produced nonfinite values.
+    singular = s.with_poles(np.zeros_like(s.poles))
+    with np.errstate(invalid="raise"), np.testing.assert_raises(FloatingPointError):
+        field.metrics(singular, n=5)
+    with np.errstate(invalid="warn", divide="ignore"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        with np.testing.assert_raises_regex(ValueError, "degenerate"):
+            field.metrics(singular, n=5)
+    assert any(r.category == RuntimeWarning for r in reports)
 
 
 def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
@@ -5435,6 +5471,7 @@ if __name__ == "__main__":
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_match_numpy_for_oblique_and_masked_lights,
+              test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,

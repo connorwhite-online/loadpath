@@ -352,7 +352,7 @@ class Field:
             def jets(x, y):
                 return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
                                  for a, b in fairfit._DERIVS], 1)
-        t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True)
+        t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True, packed_frame=len(self.across) > 1)
         centres = u if boundary else None
         rows = self._inspect(t, frame, area=area, centres=centres)
         if boundary:

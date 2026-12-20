@@ -26,6 +26,8 @@ the same cage with
    difference of the energy (1e-5), rigid motions free
    (tests/test_fairfit.py). The packed calculation was checked against
    the full curvature frame on skew charts and Carrera C3 grids.
+   The packed tangent frame and second form were compared with NumPy
+   on skew and rational grids and six reopened Carrera windows.
    Reusing the curvature rows for fixed-slope derivatives was checked
    against complex steps and the original systems on six Carrera scans.
    `"plate"` is thin-plate bending on the fine
@@ -407,6 +409,13 @@ def _curvature_components(E, F, da, b, u, v, third):
     return (a*a*a*c0, a*a*d0, a*g0, h*g0 + k*g1), (a, h, k)
 
 
+def _second_form(b, a, h, k):
+    """Change the second form to the same orthonormal frame as grad A."""
+    b0, b1, b2 = b
+    l, m = h*b0 + k*b1, h*b1 + k*b2
+    return a*a*b0, a*l, h*l + k*m
+
+
 @lru_cache(maxsize=1)
 def _packed_tensor_kernel():
     """Fuse the frame and projections on coordinate-major C3 grids."""
@@ -418,9 +427,10 @@ def _packed_tensor_kernel():
     if config.DISABLE_JIT:
         return None
     register_jitable(_curvature_components)
+    register_jitable(_second_form)
 
     @njit(cache=True, error_model="numpy")
-    def packed(D, E, F, N, da):
+    def packed(D, E, F, N, da, normals=None, tangents=None, forms=None):
         def dot(x, y):
             return x[0]*y[0] + x[1]*y[1] + x[2]*y[2]
 
@@ -438,8 +448,13 @@ def _packed_tensor_kernel():
             u = dot(su, d[2]), dot(su, d[3]), dot(su, d[4])
             v = dot(sv, d[2]), dot(sv, d[3]), dot(sv, d[4])
             third = dot(n, d[5]), dot(n, d[6]), dot(n, d[7]), dot(n, d[8])
-            row, _ = _curvature_components(E[i], F[i], area, b, u, v, third)
+            row, (a, h, k) = _curvature_components(E[i], F[i], area, b, u, v, third)
             t[i, 0], t[i, 1], t[i, 2], t[i, 3] = row
+            if normals is not None:
+                for j in range(3):
+                    normals[i, j] = n[j]
+                    tangents[i, j] = d[0, j]*a
+                forms[i, 0], forms[i, 1], forms[i, 2] = _second_form(b, a, h, k)
         return t
 
     return packed
@@ -529,10 +544,11 @@ class _Exact:
         return out
 
     @staticmethod
-    def tensor(D, *, graph=False, frame=False):
+    def tensor(D, *, graph=False, frame=False, packed_frame=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
-        complex step differentiates it to rounding."""
+        complex step differentiates it to rounding. Multi-light inspection
+        can opt into compiling the frame outputs with packed_frame."""
         dot = _Exact._dot
         Su, Sv = D[:, 0], D[:, 1]
         E, F = dot(Su, Su), dot(Su, Sv)
@@ -549,14 +565,25 @@ class _Exact:
         # Keep NumPy's area reduction above, even on that layout. A
         # finite result can mask underflow, so respect its diagnostics.
         errors = np.geterr()
-        if (order == "F" and not (frame or graph) and len(D) > 1
+        if (order == "F" and not graph and (not frame or packed_frame) and len(D) > 1
                 and type(D) is np.ndarray and D.flags.aligned and D.shape[1:] == (9, 3)
                 and errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}):
             packed = _packed_tensor_kernel()
             if packed is not None:
-                t = packed(D, E, F, N, da)
-                if np.isfinite(t).all():
-                    return t, da
+                if frame:
+                    # Match the NumPy strides for subsequent ray dot products.
+                    n = np.empty_like(N, order="F")
+                    e = np.empty_like(N, order="F")
+                    B = np.empty_like(N)
+                    t = packed(D, E, F, N, da, n, e, B)
+                    if all(np.isfinite(x).all() for x in (t, n, e, B)):
+                        return t, da, (n, e, _Exact._cross(n, e), B)
+                    del n, e, B
+                else:
+                    t = packed(D, E, F, N, da)
+                    if np.isfinite(t).all():
+                        return t, da
+                del t
                 # Replay degenerate sites with the usual NumPy diagnostics.
         n = np.divide(N, da[:, None], order=order)
         dual_u = _Exact._cross(Sv, n, order)
@@ -566,13 +593,15 @@ class _Exact:
         b = tuple(dot(n, D[:, j]) for j in (2, 3, 4))
         u = tuple(dot(dual_u, D[:, j]) for j in (2, 3, 4))
         v = tuple(dot(dual_v, D[:, j]) for j in (2, 3, 4))
+        # Release grid-sized intermediates before the next projections.
+        del N, dual_u, dual_v
         third = tuple(dot(n, D[:, j]) for j in (5, 6, 7, 8))
         components, (a, h, k) = _curvature_components(E, F, da, b, u, v, third)
+        del E, F, u, v, third
         t = np.stack(components, 1)
+        del components
         if frame or graph:
-            b0, b1, b2 = b
-            l, m = h*b0 + k*b1, h*b1 + k*b2
-            B = np.stack((a*a*b0, a*l, h*l + k*m), 1)
+            B = np.stack(_second_form(b, a, h, k), 1)
             if graph:
                 # In the tangent graph the gradient and Christoffel symbols
                 # vanish, so II and its covariant derivative are the jets.

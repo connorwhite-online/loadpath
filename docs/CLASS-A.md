@@ -2819,6 +2819,15 @@ STEP import, fitting and rendering. All five reported values matched
 exactly for every light and face. Peak traced memory for the dense
 sweep stayed at about 43 MiB.
 
+For repeated multi-light inspection, Numba can also build the tangent
+frame and second fundamental form in the curvature loop. On the six
+reopened angular fits at 513 × 513 with the perimeter and three lights
+(35°, 80°, 125°), median peak allocation per face measured by
+`tracemalloc` fell from 168.7 to 102.4 MiB against `d5f1f73`. Every
+reported value and peak location matched. On a fresh installation
+compiling the extra loop can outweigh the time saved on a short run.
+Single-light checks still use NumPy for the curvature frame.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh
