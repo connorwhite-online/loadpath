@@ -498,6 +498,32 @@ def test_regular_comb_grid_matches_both_directions_on_a_skew_patch():
         np.testing.assert_array_equal(curvature, C._dot(aa, normal) / square)
 
 
+def test_regular_comb_rates_match_the_directional_frames():
+    from OCP.Precision import Precision
+
+    panel = _graph(lambda x, y: .03*x*x*y - .02*y**3, -1, 2, -2, 1)
+    panel.geom.SetWeight(2, 3, .75)
+    t = np.linspace(0, 1, 17)
+    D = C._face_eval(panel.face()).grid_derivs(t, t)
+    u, v = D[1, 0], D[0, 1]
+    shared = C._comb_normal(np.cross(u, v))
+    rates = np.empty(len(u)), np.empty(len(u))
+    args = (u, v, D[2, 0], D[0, 2], 1., 1., Precision.Confusion_s()**2, C.SINGULAR,
+            (D[1, 1], D[3, 0], D[0, 3], *rates))
+    combs = C._regular_comb_grid(*args)
+    assert combs is not None
+    for tag, a, aa, aaa, actual in (("u", u, D[2, 0], D[3, 0], rates[0]),
+                                   ("v", v, D[0, 2], D[0, 3], rates[1])):
+        n, dn = C._comb_frame(D, tag, len(t), 1., shared)
+        square = C._dot(a, a)
+        k = C._dot(aa, n) / square
+        dk = (C._dot(aaa, n) + C._dot(aa, dn)) / square - k * 2. * C._dot(a, aa) / square
+        np.testing.assert_array_equal(actual, dk / np.sqrt(square))
+    # A bad third derivative must send the whole grid back to the general path.
+    D[0, 3][-1, 1] = np.nan
+    assert C._regular_comb_grid(*args) is None
+
+
 def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
     # Separate axis counts catch swapped section order. Restore the world
     # offset before comparing positions at either end of every section.
@@ -1127,6 +1153,12 @@ def test_ripple_on_the_shorter_arm_of_a_notched_face():
     # The normal grid misses this ripple. A finer comb must veto the
     # pass and locate it exactly as an independent inspection would.
     from unittest.mock import patch
+    # Neither the curvature walk nor its energy can bridge the notch.
+    screen = C._comb_metrics(face, 48, [face])
+    assert screen[0]["combSections"]["u"] > 48 and screen[0]["wiggle"]
+    with patch.object(C, "_regular_comb_grid", None):
+        assert C._comb_metrics(face, 48, [face]) == screen
+        assert C.face_metrics(face, grid=48, size=1.5) == [m]
     assert C.check(face)["pass"]
     dense = C.check(face, grid=36, detail=True)
     assert not dense["pass"]
@@ -1347,6 +1379,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
+         test_regular_comb_rates_match_the_directional_frames,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,

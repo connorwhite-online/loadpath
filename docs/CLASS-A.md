@@ -2165,6 +2165,24 @@ No joins were graded. Fairing the 79 fixed single spans took 25.42 vs
 29.61 CPU seconds (medians of three alternating warm runs per version
 on one logical CPU, excluding selection, export and verification).
 
+### Curvature checks on trimmed faces
+
+On regular spline grids, both combs now share one pass over the
+derivatives, including curvature rates for dimensional reports. The
+trim mask still splits each section at gaps. Uncertain grids use the
+directional calculation, including its limits at collapsed edges.
+
+Against `ba840f2b`, screening all 163 reopened faces on grid 143 took
+7.41 vs 6.45 CPU seconds and dimensional comb reports with precomputed
+sizes took 8.32 vs 6.22. Fairing the same 79 fixed single spans took
+21.88 vs 18.98. These are medians of four alternating warm pairs on
+one logical CPU. Compiling with an empty cache raised the first grid
+143 report on the four-face hood from 3.49 to 6.26 CPU seconds (three
+runs per version). The disjoint search reproduced the STEP data and
+all three zebra views exactly. Its 163 individual A+ grades exclude
+joins. Separately, the six saved four-patch regions retained A+ on
+all 24 internal joins.
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

@@ -132,6 +132,8 @@ on notched and perforated sheets. Shared comb normals are checked against
 directional frames on a rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
+Trimmed combs and curvature rates are checked on a notched patch and
+the reopened disjoint Carrera faces.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
 The early pass for open span grids is checked against the full range
@@ -1199,25 +1201,38 @@ class _CombFace:
 
 
 @njit(cache=True, error_model="numpy")
-def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular):
+def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None):
     """Both combs in one pass, or None if a sample might need masking.
 
     Keep the XYZ reduction order of _dot and normalize the cross product
     before projecting. A last-bit difference can change a turn at the limit.
+    For a full report, rates supplies Suv, Suuu, Svvv and two output
+    arrays for dk/ds. Only use those arrays when the grid passes.
     """
     def dot(a, b):
         return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
 
+    def cross(a, b):
+        return (a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0])
+
+    def rate(a, b, aa, ab, aaa, sign, square, speed, k, n, length):
+        # Same normal derivative as _comb_frame, with no collapsed ends.
+        p, q = cross(aa, b), cross(a, ab)
+        d = sign*(p[0]+q[0]), sign*(p[1]+q[1]), sign*(p[2]+q[2])
+        h = dot(n, d)
+        dn = (d[0]-n[0]*h)/length, (d[1]-n[1]*h)/length, (d[2]-n[2]*h)/length
+        return ((dot(aaa, n) + dot(aa, dn)) / square - k * 2.0 * dot(a, aa) / square) / speed
+
     su, ku = np.empty(len(u)), np.empty(len(u))
     sv, kv = np.empty(len(v)), np.empty(len(v))
+    if rates is not None:
+        uv, uuu, vvv, ru, rv = rates
     umin = vmin = np.inf
     umax = vmax = 0.
     for i in range(len(u)):
         a, b = u[i], v[i]
         E, G = dot(a, a), dot(b, b)
-        x = a[1]*b[2] - a[2]*b[1]
-        y = a[2]*b[0] - a[0]*b[2]
-        z = a[0]*b[1] - a[1]*b[0]
+        x, y, z = cross(a, b)
         length = np.sqrt(x*x + y*y + z*z)
         if not (length > 0 and np.isfinite(length) and E > 0 and G > 0):
             return None
@@ -1226,6 +1241,11 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular):
         ku[i], kv[i] = dot(uu[i], n)/E, dot(vv[i], n)/G
         if not (np.isfinite(ku[i]) and np.isfinite(kv[i])):
             return None
+        if rates is not None:
+            ru[i] = rate(a, b, uu[i], uv[i], uuu[i], 1, E, su[i], ku[i], n, length)
+            rv[i] = rate(b, a, vv[i], uv[i], vvv[i], -1, G, sv[i], kv[i], n, length)
+            if not (np.isfinite(ru[i]) and np.isfinite(rv[i])):
+                return None
         umin, umax = min(umin, E), max(umax, E)
         vmin, vmax = min(vmin, G), max(vmax, G)
 
@@ -1241,7 +1261,7 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular):
 
 
 def _screen_grid(e, us, vs, *, need_positions=False):
-    """Two curvature combs on a rectangular spline, with positions for closure."""
+    """Two curvature combs on a spline grid, with positions for closure."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -1321,11 +1341,18 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
         ends = combs = None
-        if (checks_only and panel.rectangle and isinstance(e, _BSplineFace)
-                and hasattr(_regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore"):
+        fast = (isinstance(e, _BSplineFace) and hasattr(_regular_comb_grid, "py_func")
+                and np.geterr()["under"] == "ignore")
+        if fast and checks_only:
             D, ends, combs = _screen_grid(e, us, vs, need_positions=form is not None or reference is not None)
         elif isinstance(e, _BSplineFace):
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
+            if fast:
+                from OCP.Precision import Precision
+                rates = np.empty(len(inside)), np.empty(len(inside))
+                combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                                           (u1-u0)**2, (v1-v0)**2, Precision.Confusion_s()**2,
+                                           SINGULAR, (D[1, 1], D[3, 0], D[0, 3], *rates))
         else:
             D = e.derivs(uv)
         if combs is None:
@@ -1341,6 +1368,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             ax = 0 if tag == "u" else 1
             if combs is not None:
                 sp, kn = combs[ax]
+                # The speed test bounds the median on any subset. Exclude
+                # only the exterior, leaving gaps for the section walks.
+                if not panel.rectangle:
+                    kn[~inside] = np.nan
                 masked[tag] = 0
             else:
                 Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
@@ -1369,7 +1400,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 closed = _closed(points, tangents, gap, bend)
             # A fit can request both turn walks even without the compiled
             # grid kernel. Only complete open rows admit the batch screen.
-            complete = combs is not None or (bracket_turns and checks_only and np.isfinite(K).all())
+            complete = checks_only and ((combs is not None and panel.rectangle)
+                                        or (bracket_turns and np.isfinite(K).all()))
             if complete and form is None and reference is None and not closed.any():
                 # Every row is a complete open section with the same limit.
                 # A candidate screen only reports the largest count, without
@@ -1380,9 +1412,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     rep = (count - EXTREMA_OPEN, count, False, None, count)
                 continue
             if not checks_only:
-                Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
-                dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
-                dk = dk_da / np.sqrt(Ea)
+                if combs is not None:
+                    dk = rates[ax]
+                    if not panel.rectangle:
+                        dk[~inside] = np.nan
+                else:
+                    Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
+                    dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
+                    dk = dk_da / np.sqrt(Ea)
                 kmax = max(kmax, float(np.nanmax(np.abs(kn))))
                 r_ = np.nanmax(np.abs(dk)) * size * size
                 if r_ > rate:
