@@ -656,6 +656,15 @@ from 37.7 to 188.6 ms over 20 alternating warm pairs on one logical CPU
 with one BLAS thread. This includes patch extraction and excludes STEP
 and the independent checks.
 
+Triangle retries now reuse the original probe rows. Temporary contacts
+stay out of the shared basis cache. Against `8e00ddd3`, with triangle
+checks enabled on both sides and the same timing protocol, median CPU
+fell from 212.2 to 173.5 ms for 45,735 probes and from 761.1 to 663.8 ms
+for 438,951 probes. Clearing the probe cache before each fit still saved
+8.7% and 17.4% respectively over eight alternating pairs. Both sets kept
+their exact control nets, STEP data, triangle bounds, independent ray
+errors and zebra pixels at all three light angles.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

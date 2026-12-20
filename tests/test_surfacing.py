@@ -1264,6 +1264,32 @@ def test_panel_grid_bounds_an_interior_miss_across_a_seam():
     assert classa.check(S.sew(sum(patches, [])), target="A+")["pass"]
 
 
+def test_panel_grid_reuses_fixed_probes_across_triangle_retries():
+    from unittest.mock import patch
+
+    x, y = np.mgrid[-1:1:17j, -1:1:13j]
+    X = np.stack((x, y, -.225*x*x - .30*y*y), axis=-1)
+    xyz = X[[0, 16, 8], [3, 3, 12]]
+    # U is scattered and V repeats. A contact crosses the last scan
+    # block and the RMS bound requires a second smoothing weight.
+    t = np.linspace(-1, 1, 3*4096 + 1 - len(xyz))
+    xyz = np.vstack((xyz, np.column_stack((t, 0*t, -.225*t*t))))
+    samples = np.column_stack(((xyz[:, :2] + 1)/2, xyz))
+    opts = dict(u_seams=[8], poles=(7, 6), peak_method="project")
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 512 * 1024), \
+            patch.object(S, "_height_rows", wraps=S._height_rows) as rows:
+        fit, _ = S.fit_panel_grid(X, .025, **opts, peak_samples=samples, max_deviation=.25,
+                                  peak_triangles=[[0, 1, 2]], triangle_precision=.005)
+    batches = [c.args[3] for c in rows.call_args_list]
+    assert len(batches) > 2 and batches[0] is samples
+    assert all(len(batch) < len(samples) for batch in batches[1:])
+    contacts = batches[-1]
+    np.testing.assert_array_equal(contacts[:, :2], fit.fit["triangleWitnessUV"])
+    fresh, _ = S.fit_panel_grid(X, .025, **opts, peak_samples=np.vstack((samples, contacts)),
+                                max_deviation=.25 - .005)
+    np.testing.assert_array_equal(fit.poles, fresh.poles)
+
+
 def test_panel_grid_triangle_inputs_and_already_bounded_net():
     x, y = np.mgrid[0:1:13j, 0:1:9j]
     X = np.stack((x, y, x + y), axis=-1)

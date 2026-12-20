@@ -47,7 +47,9 @@ does:
   networks with extra grid probes and on shuffled repeated coordinates.
   Reusing both probe axes across panels was checked against fresh fits
   and reopened STEP networks on all six windows. Triangle constraints
-  were checked on those networks and a crown peaking inside a triangle;
+  were checked on those networks and a crown peaking inside a triangle.
+  Reusing probe rows during triangle correction was checked against
+  fresh projections on the crown and the same six STEP networks;
 - `fair_patch`: the variational patch. A surface (a height over a plane)
   pinned where it must be (a flat plateau, a known edge) and otherwise as
   fair as it can be: the minimum-bending surface between the constraints.
@@ -1661,18 +1663,22 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     u, ku = _panel_axis(X.shape[0], poles[0], u_seams)
     v, kv = _panel_axis(X.shape[1], poles[1], v_seams)
     shape = len(ku) - 6, len(kv) - 6
+    probe_rows = None
     if peak_triangles is not None or triangle_precision is not None:
         from . import panelerror
         if peak_method != "project" or peak_samples is None or peak_triangles is None:
             raise ValueError("peak_triangles require peak_method='project' and peak_samples")
         panelerror._check_precision(triangle_precision, max_deviation)
+        # Only the new contacts change between solves. Keep even a scan
+        # too large for the shared basis cache local to this grid.
+        peak_samples = _panel_samples(peak_samples)
+        probe_rows = _height_rows(X, ku, kv, peak_samples, indexed=True)
     whole = _quintic_panel(X, rms_tolerance, shape, ku, kv, max_deviation,
-                            peak_method=peak_method, peak_samples=peak_samples)
+                            peak_method=peak_method, peak_samples=peak_samples, probe_rows=probe_rows)
     if peak_triangles is not None:
-        samples = np.asarray(peak_samples, float)
-        faces = panelerror._indices(peak_triangles, len(samples))
+        faces = panelerror._indices(peak_triangles, len(peak_samples))
         used, inverse = np.unique(faces.ravel(), return_inverse=True)
-        vertices, faces = samples[used], inverse.reshape(faces.shape)
+        vertices, faces = peak_samples[used], inverse.reshape(faces.shape)
         witnesses = np.empty((0, 5))
         gap = triangle_precision / 2
         target = max_deviation - triangle_precision
@@ -1697,7 +1703,7 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
                 witnesses = np.vstack((witnesses, additions))
             # Refit from the original grid so old contacts can release.
             whole = _quintic_panel(X, rms_tolerance, shape, ku, kv, target, peak_method="project",
-                                    peak_samples=samples, witnesses=witnesses)
+                                    peak_samples=peak_samples, probe_rows=probe_rows, witnesses=witnesses)
     _record_peak(whole, max_deviation)
     # Insert knots to full internal multiplicity without refitting. The
     # resulting adjacent control nets overlap by their common boundary.
@@ -1838,13 +1844,50 @@ class _IndexedProbeBasis:
         return self.basis.take(self.indices[rows], axis=0)
 
 
-def _height_rows(X, ku, kv, samples, *, indexed=False):
+def _panel_samples(peak_samples):
+    samples = np.asarray(peak_samples, float)
+    if (samples.ndim != 2 or samples.shape[1] != 5 or not len(samples) or not np.isfinite(samples).all()
+            or (samples[:, :2] < 0).any() or (samples[:, :2] > 1).any()):
+        raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
+    return samples
+
+
+class _AppendedProbeBasis:
+    """Scan a fixed basis and new contacts as one, copying only a crossing block."""
+
+    def __init__(self, fixed, contacts):
+        self.fixed, self.contacts = fixed, contacts
+        self.shape = (len(fixed) + len(contacts), fixed.shape[1])
+        self.dtype = fixed.dtype
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, rows):
+        # Projection requests contiguous blocks or sorted active indices.
+        n = len(self.fixed)
+        if isinstance(rows, slice):
+            start, stop, _ = rows.indices(len(self))
+            if stop <= n:
+                return self.fixed[rows]
+            if start >= n:
+                return self.contacts[start-n:stop-n]
+            return np.concatenate((self.fixed[start:], self.contacts[:stop-n]))
+        split = rows.searchsorted(n)
+        if split == len(rows):
+            return self.fixed[rows]
+        return np.concatenate((self.fixed[rows[:split]], self.contacts[rows[split:]-n]))
+
+
+def _height_rows(X, ku, kv, samples, *, indexed=False, cache=True):
     """On a rectangular height scan the XY coordinates are affine in UV."""
     from scipy.interpolate import BSpline
 
     def probe_axis(knots, t):
         n = len(knots) - 6
         capacity = _BASIS_CACHE_MAX_ENTRY // (n * t.itemsize)
+        if not cache:
+            return BSpline(knots, np.eye(n), 5)(t)
         if len(t) <= capacity:
             return _probe_basis(tuple(knots), t.tobytes())
         if indexed and capacity:
@@ -2126,7 +2169,7 @@ def _sparse_peaks(X, Bu, Bv, lengths, knots, rms, peak, initial):
 
 
 def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation=None, *,
-                    peak_method="backoff", peak_samples=None, witnesses=None):
+                    peak_method="backoff", peak_samples=None, probe_rows=None, witnesses=None):
     """Fit an open grid with minimum integrated squared third derivatives
     within a specified RMS point error (same units as points). Assumes
     evenly spaced sections in each direction. Mean section lengths set
@@ -2176,13 +2219,15 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
         from scipy.interpolate import BSpline
         if not fair and not (project and max_deviation is not None):
             raise ValueError("peak_samples requires max_deviation and peak_method='fair' or 'project'")
-        samples = np.asarray(peak_samples, float)
-        if (samples.ndim != 2 or samples.shape[1] != 5 or not len(samples) or not np.isfinite(samples).all()
-                or (samples[:, :2] < 0).any() or (samples[:, :2] > 1).any()):
-            raise ValueError("expected finite peak_samples rows (u, v, x, y, z) with u, v in [0, 1]")
+        samples = _panel_samples(peak_samples) if probe_rows is None else peak_samples
         if project:
-            constraints = samples if witnesses is None else np.vstack((samples, witnesses))
-            extra = _height_rows(X, tu, tv, constraints, indexed=True)
+            extra = probe_rows if probe_rows is not None else _height_rows(X, tu, tv, samples, indexed=True)
+            heights = samples[:, 4]
+            if witnesses is not None and len(witnesses):
+                # Transient contacts must not evict reusable probe axes.
+                contacts = _height_rows(X, tu, tv, witnesses, cache=False)
+                extra = tuple(map(_AppendedProbeBasis, extra, contacts))
+                heights = np.concatenate((heights, witnesses[:, 4]))
         else:
             extra = _rowkron(BSpline.design_matrix(samples[:, 0], tu, degree),
                              BSpline.design_matrix(samples[:, 1], tv, degree))
@@ -2303,7 +2348,7 @@ def _quintic_panel(points, rms_tolerance, poles, ku=None, kv=None, max_deviation
             keep = np.r_[np.ones(6), 1 - removed(weight)]
             P = base.copy()
             P[:, :, 2] += (V @ (coeff[:, 2] * keep)).reshape(nu, nv)
-            Z = _limit_heights(X[:, :, 2], Bu, Bv, constraints[:, 4], U, W, P[:, :, 2], V, keep, max_deviation)
+            Z = _limit_heights(X[:, :, 2], Bu, Bv, heights, U, W, P[:, :, 2], V, keep, max_deviation)
             if Z is None:
                 continue
             P[:, :, 2] = Z
