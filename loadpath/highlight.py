@@ -1281,13 +1281,18 @@ class _GridLoss:
 
     def linearize(self, basis, jet, r):
         """Save one J.T @ r row per energy before the solve discards the partials."""
+        from . import highlightfit
+
         p = self.partials(jet)
         values = r.reshape(p.shape[:2])
         n = len(jet)
         rows = np.empty((3, n, 9))
-        np.einsum("ni,nij->nj", values[:, :4], p[:, :4], out=rows[0])
-        np.einsum("nlka,nlkaj->knj", values[:, 4:].reshape(n, -1, 2, 2),
-                  p[:, 4:].reshape(n, -1, 2, 2, 9), out=rows[1:])
+        if not highlightfit.config.DISABLE_JIT and values.dtype == np.float64 and values.flags.c_contiguous:
+            highlightfit._grid_gradient_rows(p, values, rows)
+        else:
+            np.einsum("ni,nij->nj", values[:, :4], p[:, :4], out=rows[0])
+            np.einsum("nlka,nlkaj->knj", values[:, 4:].reshape(n, -1, 2, 2),
+                      p[:, 4:].reshape(n, -1, 2, 2, 9), out=rows[1:])
         self.gradients = basis.adjoint(rows.reshape(3, *basis.grid, 9)).reshape(3, -1)
         return p
 

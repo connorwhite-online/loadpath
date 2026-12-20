@@ -1193,6 +1193,34 @@ RMS over 442,368 separate rays stayed at 0.14741 mm. All 4,186 clipped
 triangles stayed within 0.48 mm at matching XY. The 24 internal joins
 retained A+ at six densities. The 48 exterior edges remain open.
 
+### Accumulating the three grid gradients together
+
+At each grid site, read the nine partials for each residual once.
+Accumulate curvature, stripe direction and log spacing separately.
+Adding X and Y in order keeps the same rounding as the original NumPy
+contractions, including in nearly tied descent directions. Strided
+residuals and runs with compilation disabled still use NumPy.
+
+Against `0a86c844`, replaying all 19 linearizations on the six Carrera
+windows reproduced all 664,848 gradient entries bit for bit per probe
+set. The table shows median CPU time for 40 alternating warm pairs of
+gradient replays and 16 pairs of complete fits with patch extraction.
+Each series used one logical CPU and one BLAS thread on a shared host.
+The timings exclude export and inspection.
+
+| Probes | Gradient sums, ms | Six fits, ms | Fits faster |
+|---|---:|---:|---:|
+| 45,735 | 249 → 43 | 4,019 → 3,789 | 16/16 |
+| 438,951 | 253 → 40 | 6,008 → 5,915 | 14/16 |
+
+Resampling adjacent pairs together gave 95% intervals for full-fit CPU
+savings of 4.2–6.9% and 0.4–3.7%, respectively.
+The first gradient call took 753 ms with an empty compilation cache
+and 10 ms on restart, so a single cold job can take longer. The nets,
+STEP geometry, 48 local stripe peak estimates and 14,747,616 zebra
+pixels matched on each set. The 24 internal joins retained A+ at six
+STEP readback densities. All 48 exterior edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

@@ -11,6 +11,8 @@ The packed weighted stripe Jacobian was compared with the full NumPy
 columns on mixed slopes and both probe sets of the same six networks.
 The paired energy sums were checked against NumPy on mixed scales and
 on every line search trial for both Carrera probe sets.
+The separate grid gradients were checked against NumPy contractions
+at every linearization on those same networks.
 Local normal equations are checked against the dense spline Jacobian,
 including at knot lines and clamped ends. The guarded angular step
 is checked on a nonuniform triangulation with a hole, the trim
@@ -233,6 +235,22 @@ def _stripe_energies(stripes):
             direction += x*x + y*y
             spacing += u*u + v*v
     return direction, spacing
+
+
+@njit(cache=True)
+def _grid_gradient_rows(partials, values, rows):
+    """Accumulate the three J.T @ r contributions in one pass per site."""
+    for i in range(len(partials)):
+        for k in range(3):
+            for m in range(9):
+                rows[k, i, m] = 0.
+        # Four curvature rows, then direction XY and spacing XY per light.
+        # Preserve einsum's order within each sum, including the two
+        # separate additions for X and Y, to keep slope ties unchanged.
+        for j in range(partials.shape[1]):
+            k = 0 if j < 4 else 1 + (j % 4) // 2
+            for m in range(9):
+                rows[k, i, m] += values[i, j] * partials[i, j, m]
 
 
 def _zebra_blocks(net, count):

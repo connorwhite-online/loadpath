@@ -1672,6 +1672,23 @@ def test_grid_loss_component_gradients_in_solve_coordinates():
         np.testing.assert_allclose(2 * loss.gradients @ d, rates, rtol=1e-11)
 
 
+def test_grid_loss_preserves_component_gradient_order():
+    from loadpath import highlightfit as hf
+
+    rng = np.random.default_rng(270)
+    for sites, lights in ((1, 1), (9, 5), (31, 12)):
+        values = rng.normal(size=(sites, 4 + 4*lights))
+        values *= np.exp2(rng.integers(-20, 21, size=values.shape))
+        p = rng.normal(size=(*values.shape, 9))
+        rows = np.full((3, sites, 9), np.nan)
+        hf._grid_gradient_rows(p, values, rows)
+        expected = np.empty_like(rows)
+        np.einsum("ni,nij->nj", values[:, :4], p[:, :4], out=expected[0])
+        np.einsum("nlka,nlkaj->knj", values[:, 4:].reshape(sites, lights, 2, 2),
+                  p[:, 4:].reshape(sites, lights, 2, 2, 9), out=expected[1:])
+        np.testing.assert_array_equal(rows, expected)
+
+
 def test_slope_mix_checks_crossings_and_endpoints():
     from loadpath.highlight import _slope_mix
 
