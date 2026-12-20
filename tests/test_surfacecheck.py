@@ -75,6 +75,44 @@ def test_zebra_scan_shares_reflections_across_lights_and_strips():
             Q.zebra_scan(panel, *args)
 
 
+def test_zebra_scan_frames_share_rays_and_shade_only_requested_lights():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A steep saddle flips the reflected Z. Fractional stripes make the
+    # sign at the atan2 cut observable, including near vertical lights.
+    u, v = np.mgrid[0:2, 0:2]
+    panel = _Panel(np.stack((u, v, 2*u*v), axis=2), 1, 1)
+    angles = [35., 90., 89.9999999, -45., 35.]
+    w, h = 13, 7
+    # Three four-column strips plus a one-column tail.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*h*8):
+        expected = Q.zebra_scan(panel, w, h, angles, stripes=10.5)
+        with patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as rays, \
+                patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as shade:
+            frames = Q.zebra_scan_frames(panel, w, h, angles, stripes=10.5)
+            assert shade.call_count == 0
+            first = next(frames)
+            assert shade.call_count == 4
+            np.testing.assert_array_equal(first, expected[0])
+            first.fill(0)
+            rest = list(frames)
+            assert rays.call_count == 4 and shade.call_count == 4*len(angles)
+    np.testing.assert_array_equal(rest, expected[1:])
+    assert not np.any(first) and not np.shares_memory(rest[0], rest[-1])
+
+
+def test_zebra_scan_frames_reject_a_singular_final_strip():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # The last sample is u=7/8, where the derivative 1.75 - 2u vanishes.
+    panel = _Panel([[[x, y, 0.] for y in (0., 1.)] for x in (0., .875, .75)], 2, 1)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 3*8):
+        with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+            Q.zebra_scan_frames(panel, 4, 1, [0., 90.])
+
+
 def test_zebra_scan_flat_mirror_at_a_distant_origin():
     # All pole differences survive the translation exactly. A horizontal
     # mirror reflects straight up at every pixel, with zero stripe phase.

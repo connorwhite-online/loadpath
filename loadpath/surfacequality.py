@@ -24,8 +24,9 @@ catch a phantom ridge or a lump before anyone looks:
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
   `zebra_sweep` for a moving stripe pattern checked on a tilted mirror,
-  `zebra_scan` for several light angles on an affine XY scan, checked
-  on a translated mirror and a scaled rational saddle,
+  `zebra_scan` and `zebra_scan_frames` for several light angles on an
+  affine XY scan, checked on a translated mirror, a scaled rational
+  saddle and six reopened Carrera windows,
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -844,7 +845,39 @@ def zebra_scan(surface, width, height, angles, stripes=14):
     spline normals at pixel centres, with no tessellation or visibility
     test. A singular sample has no reflection and raises ValueError.
     Checked on a bilinear mirror and six reopened Carrera windows.
+    For long sequences consumed one image at a time, use zebra_scan_frames.
     """
+    lights, blocks = _scan_setup(surface, width, height, angles, stripes)
+    lights = list(lights)
+    images = [np.empty((height, width), np.uint8) for _ in lights]
+    for cols, rays in blocks:
+        for image, light in zip(images, lights):
+            _scan_strip(image, cols, rays, light, stripes)
+    return images
+
+
+def zebra_scan_frames(surface, width, height, angles, stripes=14):
+    """Iterate over independent zebra_scan images as the light rotates.
+
+    Cache the reflected rays once (three float64 values per pixel) and
+    shade one complete image on demand. For a few angles zebra_scan
+    uses less memory by keeping only a strip of rays at a time.
+    """
+    lights, blocks = _scan_setup(surface, width, height, angles, stripes)
+    # Keep the same strip boundaries as zebra_scan, including the tail,
+    # so both paths use the same dot products at every pixel.
+    strips = list(blocks)
+
+    def render(light):
+        image = np.empty((height, width), np.uint8)
+        for cols, rays in strips:
+            _scan_strip(image, cols, rays, light, stripes)
+        return image
+
+    return (render(light) for light in lights)
+
+
+def _scan_setup(surface, width, height, angles, stripes):
     from .raster import Camera
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -858,8 +891,7 @@ def zebra_scan(surface, width, height, angles, stripes=14):
         raise ValueError("expected finite strip angles in degrees")
     axes = np.column_stack((np.cos(theta), np.sin(theta), np.zeros_like(theta)))
     camera = Camera(direction="top")
-    lights = [_stripe_axes(camera, axis) for axis in axes]
-    images = [np.empty((height, width), np.uint8) for _ in lights]
+    lights = (_stripe_axes(camera, axis) for axis in axes)
 
     # Slice the global bases, keeping v contiguous and each XYZ grid
     # within the spline array budget (or one column for a very tall scan).
@@ -873,15 +905,19 @@ def zebra_scan(surface, width, height, angles, stripes=14):
     _, exponent = np.frexp(np.max(np.abs(poles)))
     np.ldexp(poles, -exponent, out=poles)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * v.nbytes))
-    for start in range(0, width, step):
+
+    def block(start):
         cols = slice(start, start + step)
         d = surface._partials({i: b[cols] for i, b in Bu.items()}, Bv, values=poles, order=1)
         normals = _zebra_normals(d[1, 0], d[0, 1])
-        rays = _reflected_rays(normals, None, camera)
-        for image, light in zip(images, lights):
-            phase = stripes * _stripe_angles(rays, light)
-            image[::-1, cols] = (140 + 100*np.tanh(6*np.sin(phase))).reshape(-1, height).T
-    return images
+        return cols, _reflected_rays(normals, None, camera)
+
+    return lights, (block(start) for start in range(0, width, step))
+
+
+def _scan_strip(image, cols, rays, light, stripes):
+    phase = stripes * _stripe_angles(rays, light)
+    image[::-1, cols] = (140 + 100*np.tanh(6*np.sin(phase))).reshape(-1, len(image)).T
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),

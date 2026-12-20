@@ -2568,6 +2568,14 @@ returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
+For a long rotation, iterate over
+`surfacequality.zebra_scan_frames(surface, width, height, range(141), stripes=90)`.
+It caches three float64 ray components per pixel and shades each complete
+grayscale frame on demand. Resize or encode each frame as it arrives to
+keep memory use down. For a few angles, `zebra_scan` uses less memory
+because it only keeps a strip of rays alongside the output images.
+The separate `zebra_sweep` moves the phase at a fixed light angle.
+
 The scan renderer evaluates both tangents at pixel centres in strips
 and shares the reflected rays across lights. The benchmark downsamples
 each complete image so the filter crosses strip boundaries. Comparing
