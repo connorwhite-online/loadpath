@@ -1001,6 +1001,44 @@ def test_fairing_a_single_span_reduces_curvature_variation_on_the_same_trim():
     assert not paneltrim._fairer_trim(after, before)
 
 
+def test_fairing_checks_for_grazing_reflections_at_the_rim():
+    from loadpath import classa, paneltrim, surfacing
+
+    # z = x² reflects the top view horizontally at x = 1/2.
+    poles = [[(x, y, z) for y in (0., 1.)] for x, z in ((0., 0.), (.5, 0.), (1., 1.))]
+    ev = classa._BSplineFace.from_surface(surfacing.Surface(poles, 2, 1))
+    uv = np.array([[0., .5], [.25, .5], [.75, .5]])
+    assert paneltrim._front_reflections(ev, uv[:2], [0., 0., 1.])
+    assert not paneltrim._front_reflections(ev, np.array([[.5, .5]]), [0., 0., 2.])
+    assert not paneltrim._front_reflections(ev, uv, [0., 0., 1.])
+
+
+def test_fairing_can_bisect_a_single_span_when_full_extensions_fail():
+    from loadpath import classa, panelerror, paneltrim
+
+    # A narrow crown. Adding a single midpoint in U passes on the
+    # original trim after all three ten-pole layouts fail.
+    x = np.linspace(-20., 20., 17)
+    sheet = _panel_sheet(x, .5*(1 - (x/20)**2)**8, 7)
+    original = paneltrim._fit_region(sheet, .1, (6,), .12, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+    assert trial.fit["poles"] == [7, 6]
+    assert paneltrim._centre_angles(*original).max() <= 3.
+    assert paneltrim._centre_angles(sheet, trial, after).max() <= 3.
+    np.testing.assert_array_equal(trial.breaks("u"), [0., .5, 1.])
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("maxDeviation", "rmsDeviation"):
+        assert trial.fit[key] <= base.fit[key]
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [paneltrim._section_variation(f, base.sample_uv) for f in (before, after)]
+    assert b.mean() < a.mean() and b.max() < a.max()
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_fairing_across_a_long_sheet_survives_step_readback():
     from tempfile import TemporaryDirectory
     from pathlib import Path

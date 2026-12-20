@@ -2140,6 +2140,31 @@ metric matched. Both searches kept the same 61 improvements on 91
 eligible cuts. The STEP data sections and all three fitted zebra views
 were identical.
 
+When none of the three full extensions passes on a single span, try
+one midpoint knot along U, V or both. Use the same directional check
+as for multi-span bisection. Also require the reflected ray to stay
+in the viewer's hemisphere at every source vertex when looking along
+the principal-plane normal. A grazing ray can line up with a strip
+light, making stripe spacing unstable even as curvature improves.
+This check samples one view and does not bound the whole trim.
+
+Compared with `71ca1e78`, the fallback kept all 61 earlier improvements
+and changed six more trims covering 2,751 triangles (0.339 m²). All six
+had lower energy and peak curvature rate after STEP import on grids
+216, 285 and 427 at the original face sizes. Median reductions on grid
+427 were 2.86% and 1.57%. The independent directional RMS and sampled
+peak at triangle centres also fell on each of the six.
+
+Across those six faces, the area-weighted RMS of the reflected phase
+Hessian at triangle centres fell 3.21% over 180 strip angles (0° to
+179° in the principal view). The spacing term fell on all six. The
+direction term rose 0.14% on the upper door. For the entire selection,
+centre RMS stayed near 0.4426 mm and normal RMS rose from 1.60565° to
+1.60622°. All 163 open faces passed A+ individually on the same cuts.
+No joins were graded. Fairing the 79 fixed single spans took 25.42 vs
+29.61 CPU seconds (medians of three alternating warm runs per version
+on one logical CPU, excluding selection, export and verification).
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)
