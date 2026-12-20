@@ -1520,6 +1520,62 @@ def test_panel_grid_stripe_peaks_preserve_certified_first_step():
     assert kept.fit == dict(first.fit, stripePeakRefinement="skipped")
 
 
+def test_turn_leg_includes_arc_and_cross_slope_derivatives():
+    from loadpath import highlight
+
+    knots = S._panel_axis(19, 7, [7])[1], S._panel_axis(16, 7, [6])[1]
+    span = (-6., 5.)
+    axes = np.linspace(0, 1, 24), np.array([.31])
+    rng = np.random.default_rng(19)
+    z, direction = rng.normal(size=(2, len(knots[0])-6, len(knots[1])-6))*.2
+    u, v = highlight._axes(z.shape, span, axes, None, knots=knots)
+    for step in (1, -1):
+        args = [a[::step] for a in u[:3]], [a[0] for a in v[:2]], span[0], 5, 14
+        _, gradient = highlight._turn_leg(z, *args)
+        perturbed, _ = highlight._turn_leg(z + 1e-20j*direction, *args)
+        np.testing.assert_allclose(np.sum(gradient*direction), perturbed.imag/1e-20, rtol=1e-10)
+
+
+def test_panel_grid_repairs_bracketed_turns_after_peak_step():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelerror
+
+    def panel(u, v):
+        x, y = 2*u - 1, 1 - 2*v
+        z = -.4*x*x - .48*y*y + .2*x*y + .025*np.cos(8.5*x - .2*y + .3) + .25*y**3
+        return np.stack((6.9*x, 6.9*y, z), axis=-1)
+
+    X = panel(*np.mgrid[0:1:19j, 0:1:16j])
+    uv = np.mgrid[0:1:9j, 0:1:9j].reshape(2, -1).T
+    xyz = panel(*uv.T)
+    i = np.arange(81).reshape(9, 9)[:-1, :-1].ravel()
+    triangles = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    opts = dict(u_seams=[9], v_seams=[], poles=(7, 7), max_deviation=.05, peak_method="project",
+                peak_samples=np.column_stack((uv, xyz)), peak_triangles=triangles, triangle_precision=1e-5,
+                refine_stripes=True, refine_stripe_peaks=True)
+    with patch.object(highlight, "_bracket_penalty", return_value=None):
+        first, _ = S.fit_panel_grid(X, .025, **opts)
+    refined, pieces = S.fit_panel_grid(X, .025, **opts)
+    assert first.fit["stripePeakRefinement"] == refined.fit["stripeCombRepair"] == "accepted"
+
+    def turns(surface, bracket):
+        face = surface.face()
+        return classa._comb_metrics(face, 24, [face], bracket_turns=bracket)[0]["extrema"]
+
+    assert turns(first, False) == 1 and turns(first, True) == 3
+    assert turns(refined, True) == 1
+    assert refined.fit["rmsDeviation"] <= first.fit["rmsDeviation"]
+    assert np.all(_stripe_rates(X, refined) < _stripe_rates(X, first))
+    assert panelerror.triangle_peak(refined.face(), xyz, triangles, uv, 1e-6)["upper"] <= .05
+    assert classa.check(S.sew(sum(pieces, [])), target="A+")["pass"]
+
+    # An unresolved repair must preserve the complete certified peak step.
+    with patch.object(highlight, "_bracket_penalty", side_effect=ValueError) as repair:
+        kept, _ = S.fit_panel_grid(X, .025, **opts)
+    assert repair.called and kept.fit == first.fit
+    np.testing.assert_array_equal(kept.poles, first.poles)
+
+
 def test_panel_grid_stripe_step_shortens_past_turns_between_stations():
     from unittest.mock import patch
     from loadpath import classa, panelerror

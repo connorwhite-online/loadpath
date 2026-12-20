@@ -13,6 +13,9 @@ Screening shorter steps at scan stations and their midpoints was checked
 on a rippled graph with unequal patches and the reopened Carrera windshield.
 Balancing conflicting directional derivatives was checked on cubic height
 scans with moving contacts and the six reopened Carrera networks.
+The optional comb correction assumes uniformly spaced open sections.
+Its angular derivatives were checked against complex steps and its
+reflection peaks against six reopened Carrera networks.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
 Paired peak derivatives were compared with one light at a time on
@@ -333,7 +336,15 @@ def _linearise(residual, jet, basis):
 def _normal_equations(basis, residual, jet, delta, r):
     if isinstance(basis, _TensorBasis):
         if isinstance(residual, _GridLoss):
-            return basis.normal_equations(residual.linearize(basis, jet, r), delta, r)
+            H, g = basis.normal_equations(residual.linearize(basis, jet, r), delta, r)
+            if residual.penalty is not None:
+                # Linearize the offending angular excursions only for
+                # the proposal. Keep all three acceptance energies intact.
+                rows, angles = residual.penalty
+                weighted = residual.reference[0] * rows.T
+                H += weighted @ rows
+                g += weighted @ (rows @ delta - angles)
+            return H, g
         return basis.normal_equations(_partials(residual, jet), delta, r)
     J = _linearise(residual, jet, basis)
     return J.T @ J, J.T @ (J @ delta - r)
@@ -1201,7 +1212,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 class _GridLoss:
     """Freeze the balance of the three losses at the first real evaluation."""
 
-    def __init__(self, weight, size, angles):
+    def __init__(self, weight, size, angles, *, penalty=None):
+        self.penalty = penalty
         self.curvature = _GraphLoss(None, weight)
         self.size, self.angles = size, np.atleast_1d(angles)
         self.factor = None
@@ -1303,7 +1315,77 @@ def _slope_mix(a, b):
     return min(fractions, key=lambda t: np.max(a + t*(b-a)))
 
 
-def _regular_span_combs(evaluator, axes):
+def _turn_leg(z, along, across, length, i, j):
+    """Signed normal curvature change times arc length, and its pole gradient."""
+    A, B, C = along
+    V, W = across
+    x, y = B @ (z @ V), A @ (z @ W)
+    m = 1 + x*x
+    g = m + y*y
+    k = (C @ (z @ V))/(m*np.sqrt(g))
+
+    def dk(q):
+        row = C[q]/(m[q]*np.sqrt(g[q])) - k[q]*x[q]*(2/m[q] + 1/g[q])*B[q]
+        return np.outer(row, V) - (k[q]*y[q]/g[q])*np.outer(A[q], W)
+
+    # Match the comb's left-endpoint arc rule even on a reversed walk.
+    ds = abs(length)*np.sqrt(m[i:j])/(len(A)-1)
+    arc = ds.sum()
+    d_arc = np.outer((ds*x[i:j]/m[i:j]) @ B[i:j], V)
+    change = k[i] - k[j]
+    return change*arc, (dk(i)-dk(j))*arc + change*d_arc
+
+
+def _bracket_penalty(whole, span, axes, transform):
+    """Penalize extra curvature turns revealed by bracketing a reversal."""
+    from . import classa
+
+    _, _, combs = classa._screen_grid(classa._BSplineFace.from_surface(whole), *axes)
+    if combs is None:
+        return
+    heights = whole.poles[:, :, 2]
+    z = heights - heights[0, 0]
+    shape = tuple(map(len, axes))
+    eps = np.radians(classa.KINK_DEG)
+    limit = classa.EXTREMA_OPEN
+    tables = None
+    rows, angles = [], []
+    for axis, (speed, curvature) in enumerate(combs):
+        for step in (1, -1):
+            K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
+            seg = np.moveaxis(speed.reshape(shape), axis, -1)[:, ::step]/(shape[axis]-1)
+            K, ds, active = classa._open_rows(K, seg, eps)
+            _, revisit = classa._count_open_rows(K, ds, active, eps, limit, True)
+            for r, bracket in revisit:
+                if not bracket:
+                    continue
+                k, d = K[r], ds[r]
+                turns = classa._turns_between_rests(k, d, classa._turns(k, d, eps, True), eps)
+                if len(turns) <= limit or len(classa._open_turns(k, d, eps)) > limit:
+                    continue
+                if tables is None:
+                    tables = _axes(z.shape, span, axes, None, knots=(whole.uknots, whole.vknots))
+                along = [a[::step] for a in tables[axis][:3]]
+                across = [a[r] for a in tables[1-axis][:2]]
+                # Include both sides of a ripple. Leave the final leg
+                # running to the open boundary out of the penalty.
+                for i in turns[:-1]:
+                    hits = np.flatnonzero(abs(k[i+1:]-k[i])*np.cumsum(d[i:]) >= eps)
+                    if not len(hits):
+                        continue
+                    if len(rows) >= z.size:
+                        return
+                    value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, i+1+hits[0])
+                    # One threshold-sized excursion carries the mean
+                    # curvature energy of one transverse section.
+                    unit = eps*np.sqrt(shape[1-axis])
+                    angles.append(value/unit)
+                    rows.append((row.T if axis else row).ravel()/unit)
+    if rows:
+        return np.vstack(rows) @ transform, np.asarray(angles)
+
+
+def _regular_span_combs(evaluator, axes, *, reverse=False):
     """Check complete open sections with the actual UV length of each interval."""
     from . import classa
 
@@ -1314,10 +1396,13 @@ def _regular_span_combs(evaluator, axes):
     for axis, (speed, curvature) in enumerate(combs):
         t = axes[axis]
         k = np.moveaxis(curvature.reshape(shape), axis, -1)
-        ds = np.moveaxis(speed.reshape(shape), axis, -1) * np.diff(t, append=t[-1])
-        turns = classa._open_comb_peak(k, ds, np.radians(classa.KINK_DEG), bracket=True)
-        if turns > classa.EXTREMA_OPEN:
-            return False
+        speed_rows = np.moveaxis(speed.reshape(shape), axis, -1)
+        for step in ((1, -1) if reverse else (1,)):
+            path = t[::step]
+            ds = speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
+            turns = classa._open_comb_peak(k[:, ::step], ds, np.radians(classa.KINK_DEG), bracket=True)
+            if turns > classa.EXTREMA_OPEN:
+                return False
     return True
 
 
@@ -1536,7 +1621,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     try:
         # Shorten a step that introduces a reversal before adding
         # triangle contacts for the new trial.
-        heights = _refine(base, project, basis, loss, origin, T, np.kron(*inverse), 1, None, certify,
+        transform = np.kron(*inverse)
+        heights = _refine(base, project, basis, loss, origin, T, transform, 1, None, certify,
                           screen=regular,
                           accept_loss=lambda values: np.all(loss.energies(values) < loss.reference))
     except (ValueError, np.linalg.LinAlgError):  # Singular phase or projection on a trial.
@@ -1567,10 +1653,49 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
     if not _forward_reflections(heights, knots, span):
         return incumbent
     incumbent.fit["stripePeakRefinement"] = "fallback"
-    try:
-        def coordinates(net):
-            return (T[0] @ net @ T[1].T).ravel()
 
+    def coordinates(net):
+        return (T[0] @ net @ T[1].T).ravel()
+
+    def improved_peaks(point, envelopes):
+        jets = scan @ point
+        updated = []
+        for ix, peaks in envelopes:
+            current = highlightfit._guard_peaks(jets[ix], size)
+            if not highlightfit._improves_peaks(current, peaks):
+                return
+            updated.append((ix, current))
+        return updated
+
+    def repair_turns(result, envelopes):
+        # A turn may disappear on a dense walk but persist at intermediate
+        # resolutions. Screen a uniform walk at the quadrature density in
+        # both directions, separately from the knot-aligned peak stations.
+        walks = tuple(np.linspace(0, 1, n) for n in basis.grid)
+        penalty = _bracket_penalty(result, span, walks, transform)
+        if penalty is None:
+            return result
+        base = result.poles[:, :, 2]
+        model = _GridLoss(weight, size, highlightfit._REFINED_ANGLES, penalty=penalty)
+        repaired = _refine(base, project, basis, model, origin, T, transform, 1, None, certify,
+                           screen=regular,
+                           accept_loss=lambda values: np.all(model.energies(values) < model.reference))
+        if repaired is base or not _forward_reflections(repaired, knots, span):
+            return result
+        evaluator = classa._BSplineFace.from_surface(candidate(repaired))
+        screens = [walks, axes] + [(np.linspace(0, 1, n),)*2 for n in grids]
+        if not all(_regular_span_combs(evaluator, grid, reverse=True) for grid in screens):
+            return result
+        # Re-evaluate every angular envelope against the accepted second
+        # step, including when the peak moved to another light or station.
+        if improved_peaks(coordinates(repaired), envelopes) is None:
+            return result
+        trial = checked(repaired, result, check)
+        if trial is not result:
+            trial.fit["stripeCombRepair"] = "accepted"
+        return trial
+
+    try:
         c = coordinates(heights)
         scan = _TensorBasis(poles, span, axes, inverse, knots=knots)
         reference, gradients = _patch_peaks(scan, c, axes, peak_regions, size)
@@ -1579,7 +1704,7 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
         def direction(contacts):
             return _peak_direction(basis, c, origin, model, gradients, contacts)
 
-        step = _peak_step(heights, z, Bu, Bv, rows, targets, limit, precision, np.kron(*inverse), direction)
+        step = _peak_step(heights, z, Bu, Bv, rows, targets, limit, precision, transform, direction)
         if step is None:
             return incumbent
         for _ in range(32):
@@ -1592,9 +1717,8 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                 continue
             if not np.all(model.energies(model(basis @ point)) < model.reference):
                 continue
-            jets = scan @ point
-            if not all(highlightfit._improves_peaks(highlightfit._guard_peaks(jets[ix], size), peaks)
-                       for ix, peaks in reference):
+            envelopes = improved_peaks(point, reference)
+            if envelopes is None:
                 continue
             if regular(trial):
                 bound, _ = panelerror._grid_peak(candidate(trial), vertices, faces, precision/2, limit)
@@ -1602,7 +1726,9 @@ def _refine_grid(X, whole, samples, fixed, witnesses, vertices, faces, peak, pre
                     result = checked(trial, incumbent, bound)
                     if result is not incumbent:
                         result.fit["stripePeakRefinement"] = "accepted"
-                        return result
+                        # Keep the certified second step on a singular repair.
+                        incumbent = result
+                        return repair_turns(result, envelopes)
     except (ValueError, np.linalg.LinAlgError):
         # Unresolved envelope or singular model.
         pass

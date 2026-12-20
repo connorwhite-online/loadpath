@@ -1680,6 +1680,10 @@ def fit_panel_grid(points, rms_tolerance, *, u_seams=(), v_seams=(), poles=(8, 8
     integrated and deviation checks. Peaks between stations and under
     individual lights can worsen.
     Inspect fit["stripePeakRefinement"] for skipped, fallback or accepted.
+    After an accepted step, try to remove extra curvature turns seen
+    only by bracketing a reversal. A successful correction records
+    fit["stripeCombRepair"] = "accepted" and must again lower both peak
+    rates on every patch while preserving the same checks.
     """
     X = np.asarray(points, float)
     if X.ndim != 3 or X.shape[-1] != 3:

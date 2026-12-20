@@ -979,6 +979,45 @@ at 0.1475 mm. All 4,186 clipped triangles remained within 0.48 mm.
 All 24 internal joins retained A+ at six densities. The 48 exterior
 edges remain open.
 
+### Reducing curvature turns that depend on scan direction
+
+After an accepted patch peak step, walk uniform sections in both
+directions at the quadrature sample count. If bracketing a reversal
+alone takes a section over the open-turn limit, linearize the curvature
+change times arc length on the interior legs. Include the change in
+arc length. Scale each leg by the existing visibility angle and average
+its squared cost over the transverse stations.
+
+This cost steers one proposal. Require all three integrated energies
+to fall across the grid and both peak rates to fall on each patch.
+Keep the previous fit if RMS rises or the point or triangle checks
+fail. Repeat the comb checks in both directions at the scan, midpoint,
+span and proposal densities. A successful step sets `fit["stripeCombRepair"]` to
+`"accepted"`. Other scan densities can still reveal turns.
+
+Against `45ecfd95`, only the Carrera windshield changed. On both probe
+sets, 12 of 252 reversed-U scans flagged extra turns before correction
+and none afterward. Forward scans stayed clear. A separate check
+located the central curvature extrema on 513 sections and integrated
+arc length between them. On the standard set the largest excursion fell
+from 0.936° to 0.844°. Both were below 1° even though the coarse reverse
+walks sometimes crossed that threshold.
+
+The windshield's 32-light RMS direction rate fell 2.72%, log-spacing
+rate 0.09% and grid RMS from 0.22423 to 0.22396 mm. All eight local
+peak estimates fell on the reopened patches. On the outer boundary
+alone, the worst direction rate over 180 lights rose from 12.28 to
+13.69 rad/m and RMS log-spacing rate rose 6.8%. All 4,186 clipped
+triangles stayed within 0.48 mm at matching XY. All 24 internal joins
+retained A+ after STEP readback. The 48 exterior edges remain open.
+
+With both stripe options enabled, median CPU time for the six fits
+including patch extraction rose from 3.14 to 3.42 s on 45,735 probes
+and from 5.08 to 5.68 s on 438,951. Each series used 20 alternating
+warm pairs on one logical CPU on a shared host, excluding export and
+inspection. Repeating the fits on `66da090c` gave identical nets and
+reports for each version.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
