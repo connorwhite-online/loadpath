@@ -840,6 +840,38 @@ median CPU time for six fits rose from 555 to 601 ms at 45,735 probes
 and from 1,399 to 1,647 ms at 438,951 probes. These times include patch
 extraction and exclude STEP export and inspection.
 
+### Projecting grids mixed with scattered probes
+
+When both probe axes use indexed bases, look for a rectangular scan
+at either end of the fixed measurements. Each row must repeat one U
+index and the same sequence of V indices. Multiply the height net once
+per grid row, padding to the original block size to preserve the BLAS
+operation shape. Keep partial blocks, boundary crossings and appended
+contacts in their original blocks. Equal coordinates can still have
+different targets.
+
+Against `67091feb` on the six refined Carrera networks, this reduced
+rows in the dense projection matrix products from 19.32 million to
+3.89 million including padding. Rechecking boundary blocks increased
+the final dot products from 19.32 million to 20.42 million. The 45,735
+standard probes used the original products throughout.
+
+Over 20 alternating warm pairs on one logical CPU with one BLAS thread,
+median CPU for all six fits at 438,951 probes fell from 1,826 to 1,455 ms
+(20.3% saved, 95% paired bootstrap interval 19.5–22.3%). The standard
+set took 764 → 763 ms, within timing noise. These times include patch
+extraction and exclude STEP and inspection. The largest per-window
+median peak traced by Python stayed at 10.30 MiB over four dense pairs.
+
+On the 262,145-probe cubic, median CPU fell from 85.4 to 68.8 ms
+while peak traced memory rose from 10.33 to 10.74 MiB. Shuffled and
+scattered controls at 65,537 probes showed no clear timing change in
+120 pairs each.
+
+On both probe sets, the poles, STEP geometry, triangle bounds and
+14,747,616 zebra pixels per set matched exactly. All 24 internal joins
+retained A+ at six densities. The 48 exterior edges remain open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

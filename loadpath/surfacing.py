@@ -45,6 +45,8 @@ does:
   networks and a quadratic with its largest error in the final block.
   Indexed probe bases were checked against dense rows on the same six
   networks with extra grid probes and on shuffled repeated coordinates.
+  Rectangular scans mixed with scattered probes and triangle contacts
+  were checked against paired products and the reopened Carrera patches.
   Reusing both probe axes across panels was checked against fresh fits
   and reopened STEP networks on all six windows. Triangle constraints
   were checked on those networks and a crown peaking inside a triangle.
@@ -1987,6 +1989,40 @@ def _probe_blocks(count, block):
         start = stop
 
 
+def _probe_rectangle(U, W, block):
+    """Find a row-major grid at either end of the fixed probes, in scan order."""
+    if isinstance(U, _AppendedProbeBasis):
+        U, W = U.fixed, W.fixed
+    if not (isinstance(U, _IndexedProbeBasis) and isinstance(W, _IndexedProbeBasis)):
+        return None
+    if len(U) < 2 * block:
+        return None
+    for step in (1, -1):
+        u, w = U.indices[::step], W.indices[::step]
+        # The first constant U run suggests a width. No change in
+        # the first block plus one returns zero and rules out this end.
+        width = int(np.argmax(u[:block+1] != u[0]))
+        if width < 2:
+            continue
+        # Bound the axis products by one block and each comparison by
+        # the matrix budget. Only exact index matches can share a row.
+        height = min(block, len(u) // width, _BASIS_CACHE_MAX_ENTRY // width)
+        a, b = (t[:height*width].reshape(height, width) for t in (u, w))
+        good = np.all(a == a[:, :1], axis=1) & np.all(b == b[:1], axis=1)
+        if not good.all():
+            height = int(np.argmin(good))
+        # A single full block already costs one matrix product.
+        if height * width >= 2 * block:
+            first = 0 if step == 1 else len(u) - height * width
+            end = first + height * width
+            # Match the ordinary block shape. Shortening U @ z can
+            # change the BLAS kernel and the rounding at a tight limit.
+            basis = np.zeros((block, U.shape[1]), dtype=U.dtype)
+            basis[:height] = U[first:end:width]
+            return first, end, height, basis, W[first:first+width]
+    return None
+
+
 def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=None):
     """Project the heights into slabs using only active point constraints.
 
@@ -1999,6 +2035,7 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
 
     # Keep the two basis slices, U @ z, targets and errors together.
     block = _probe_block_size((U.shape[1] + 2 * W.shape[1] + 2) * P.itemsize)
+    rectangle = _probe_rectangle(U, W, block)
 
     def residual(z, *, predicting=False):
         a = (Bu @ z @ Bv.T - grid).ravel()
@@ -2014,7 +2051,16 @@ def _limit_heights(grid, Bu, Bv, probes, U, W, P, modes, keep, peak, *, warm=Non
         error = np.empty(a.size + len(probes), dtype=np.result_type(a, U, W, z, probes))
         error[:a.size] = a
         b = error[a.size:]
+        if rectangle is not None:
+            first, end, height, u, v = rectangle
+            # Keep the same inner dot product and one result per probe.
+            np.einsum('ij,kj->ik', (u @ z)[:height], v, out=b[first:end].reshape(height, len(v)))
         for rows in _probe_blocks(len(b), block):
+            # Keep crossing and partial blocks in their original shape,
+            # including any appended contacts.
+            if (rectangle is not None and first <= rows.start and rows.stop <= end
+                    and rows.stop - rows.start == block):
+                continue
             np.einsum('ij,ij->i', U[rows] @ z, W[rows], out=b[rows])
         b -= probes
         return error

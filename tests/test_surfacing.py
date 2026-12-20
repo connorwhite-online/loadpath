@@ -1126,6 +1126,38 @@ def test_height_projection_checks_the_last_probe_of_a_blocked_scan():
     assert np.max(abs(np.sum((U @ projected)*W, axis=1) - probes)) <= .5
 
 
+def test_height_projection_preserves_mixed_rectangles_and_contacts():
+    from unittest.mock import patch
+
+    # Three irregular probes, a 3 x 4 grid with two measurements at the
+    # same site in each row, and one new contact in the final block.
+    P = np.array([[.1, -.2, .3], [.4, .05, -.15]])
+    t = np.linspace(0., 1., 3)
+    U = S._IndexedProbeBasis(np.column_stack((1-t, t)), np.r_[1, 0, 2, np.repeat(np.arange(3), 4)])
+    W = S._IndexedProbeBasis(np.eye(3), np.r_[1, 0, 1, np.tile([2, 0, 1, 2], 3)])
+    budget = 5 * (U.shape[1] + 2*W.shape[1] + 2) * P.itemsize
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget):
+        for step in (1, -1):
+            axes = [S._AppendedProbeBasis(S._IndexedProbeBasis(b.basis, b.indices[::step]), b[:1])
+                    for b in (U, W)]
+            u, v = (b[:] for b in axes)
+            first = 3 if step == 1 else 0
+            start, stop, height, basis, _ = S._probe_rectangle(*axes, 4)
+            assert (start, stop, height, len(basis)) == (first, first + 12, 3, 4)
+            for index in (first + 4, -1):
+                probes = np.einsum('ij,ij->i', u @ P, v)
+                probes[index] += .65
+                args = (P, np.eye(2), np.eye(3), probes)
+                tail = (P, np.eye(6), np.ones(6), .5)
+                expected = S._limit_heights(*args, u, v, *tail)
+                actual = S._limit_heights(*args, *axes, *tail)
+                np.testing.assert_array_equal(actual, expected)
+                assert np.max(abs(np.sum((u @ actual)*v, axis=1) - probes)) <= .5
+        # A single changed V column breaks the repeated pattern.
+        W.indices[10] = 1
+        assert S._probe_rectangle(U, W, 4) is None
+
+
 def test_height_projection_reuses_rows_with_new_weights_and_witnesses():
     from unittest.mock import patch
     from scipy.optimize import nnls
