@@ -42,6 +42,9 @@ The ordered polynomial products and final angle reconstruction were
 checked against the original controls and winners of the Carrera scans.
 Squaring the degree-six polynomials one probe at a time was checked
 against the full products on mixed scales and both Carrera probe sets.
+Forming and squaring the slope-frame coefficients in the same loop was
+checked against the array products and independent light sweeps on
+synthetic graphs and both sets of reopened Carrera grids.
 The shared quadrant search is checked against explicit reflected control
 nets and the peak values, witnesses and fits on both Carrera losses.
 Gathering reflected parents and tracking subdivision intervals were
@@ -276,7 +279,7 @@ def _zebra_controls(jets, size, *, common_frame=False):
     norms in each site's slope frame for maxima. For peak differences
     keep the vectors in one common frame until after subdivision.
     """
-    # The polynomial products need several times the size of the final
+    # The array products can need several times the size of the final
     # net. Build independent rows in blocks, then search the complete
     # net so a block boundary cannot change a tied winner or a bound.
     if common_frame:
@@ -303,32 +306,131 @@ _SQUARE_WEIGHTS = np.array([comb(12, i) for i in range(13)], dtype=float)
 
 
 @register_jitable(inline="always")
-def _stripe_square(a, probe, out):
+def _stripe_square(a, out):
     """Square one degree-six polynomial in the order of _stripe_product."""
     # Doubling cross terms would change the rounding of nearly tied peaks.
     for j in range(13):
         out[j] = 0.
     for i in range(7):
         for j in range(7):
-            out[i+j] += a[i, probe] * a[j, probe]
+            out[i+j] += a[i] * a[j]
+
+
+@register_jitable
+def _write_squares(dx, dy, sx, sy, den, x, y, out):
+    """Write degree-twelve Bernstein controls using two fixed scratch rows."""
+    _stripe_square(dx, x)
+    _stripe_square(dy, y)
+    for j in range(13):
+        out[j, 0] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
+    _stripe_square(sx, x)
+    _stripe_square(sy, y)
+    for j in range(13):
+        out[j, 1] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
+    _stripe_square(den, x)
+    for j in range(13):
+        out[j, 2] = x[j] / _SQUARE_WEIGHTS[j]
 
 
 @njit(cache=True, error_model="numpy")
 def _squared_zebra_controls(dx, dy, sx, sy, den, net):
-    """Write degree-twelve Bernstein controls using two fixed scratch rows."""
     x, y = np.empty(13), np.empty(13)
     for p in range(len(net)):
-        _stripe_square(dx, p, x)
-        _stripe_square(dy, p, y)
-        for j in range(13):
-            net[p, j, 0] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
-        _stripe_square(sx, p, x)
-        _stripe_square(sy, p, y)
-        for j in range(13):
-            net[p, j, 1] = (x[j]+y[j]) / _SQUARE_WEIGHTS[j]
-        _stripe_square(den, p, x)
-        for j in range(13):
-            net[p, j, 2] = x[j] / _SQUARE_WEIGHTS[j]
+        _write_squares(dx[:, p], dy[:, p], sx[:, p], sy[:, p], den[:, p], x, y, net[p])
+
+
+@register_jitable
+def _stripe_quadratic(a, b):
+    """Product of linear forms, in increasing powers of v."""
+    return 0. + a[0]*b[0], (0. + a[0]*b[1]) + a[1]*b[0], 0. + a[1]*b[1]
+
+
+@register_jitable
+def _stripe_quartic(a, b):
+    """Convolve quadratic forms in the same order as the general product."""
+    x, y, z = a
+    p, q, r = b
+    return 0. + x*p, 0. + x*q+y*p, 0. + x*r+y*q+z*p, 0. + y*r+z*q, 0. + z*r
+
+
+@register_jitable
+def _slope_polynomials(row, length, pitch2):
+    """The five degree-six forms for one probe, with u along its slope."""
+    # Fixed-length tuples keep the intermediate forms local to one site.
+    # Keep the convolution order of _write_zebra_controls, including
+    # the initial addition to zero for signed zero coefficients.
+    p, q, xx, xy, yy, xxx, xxy, xyy, yyy = row
+    c, s = (p/length, q/length) if length != 0. else (1., 0.)
+    a = -2*length, -0.
+    b = 1-p*p-q*q
+    bx, by = -2*(p*xx+q*xy), -2*(p*xy+q*yy)
+
+    def first(x, y, db):
+        ax, ay = -2*(c*x+s*y), -2*(c*y-s*x)
+        return (ax, ay), (b*ax-a[0]*db, b*ay-a[1]*db)
+
+    ax, nx = first(xx, xy, bx)
+    ay, ny = first(xy, yy, by)
+
+    def second(x, y, product):
+        v = p*x+q*y+product
+        return 2*(a[0]*v-b*(c*x+s*y)), 2*(a[1]*v-b*(c*y-s*x))
+
+    nxx = second(xxx, xxy, xx*xx+xy*xy)
+    mixed = second(xxy, xyy, xx*xy+xy*yy)
+    nyy = second(xyy, yyy, xy*xy+yy*yy)
+    skew = by*ax[0]-bx*ay[0], by*ax[1]-bx*ay[1]
+    nxy = mixed[0]-skew[0], mixed[1]-skew[1]
+    nyx = mixed[0]+skew[0], mixed[1]+skew[1]
+
+    def add(x, y):
+        return x[0]+y[0], x[1]+y[1], x[2]+y[2]
+
+    def times_s(v):
+        return v, 0.*v, v
+
+    D = add(_stripe_quadratic(a, a), times_s(b*b))
+    norm2 = add(_stripe_quadratic(nx, nx), _stripe_quadratic(ny, ny))
+
+    def shift(q):
+        # Multiply a quartic by u² + v².
+        r0, r1, r2, r3, r4 = q
+        return 0. + r0, 0. + r1, 0. + r2+r0, 0. + r3+r1, 0. + r4+r2, 0. + r3, 0. + r4
+
+    def rates(dx, dy, da, db):
+        # Direction uses det(N, dN). The derivative of D cancels there,
+        # but remains in log spacing.
+        x, y = _stripe_quadratic(nx, dy), _stripe_quadratic(ny, dx)
+        det = x[0]-y[0], x[1]-y[1], x[2]-y[2]
+        dot = add(_stripe_quadratic(nx, dx), _stripe_quadratic(ny, dy))
+        z0, z1, z2 = add(_stripe_quadratic(a, da), times_s(b*db))
+        x = _stripe_quartic(norm2, (2*z0, 2*z1, 2*z2))
+        y = _stripe_quartic(D, dot)
+        return (shift(_stripe_quartic(D, det)),
+                shift((x[0]-y[0], x[1]-y[1], x[2]-y[2], x[3]-y[3], x[4]-y[4])))
+
+    dx, sx = rates(nxx, nxy, ax, bx)
+    dy, sy = rates(nyx, nyy, ay, by)
+
+    # Convolve D with W = (u² + v²) |N|² + pitch² D². The central
+    # coefficient of W receives both shifted terms before the pitch term.
+    u, v, w = norm2
+    r, t, z = D
+    d0, d1, d2, d3, d4 = _stripe_quartic(D, D)
+    w0, w1, w2 = u+pitch2*d0, v+pitch2*d1, w+u+pitch2*d2
+    w3, w4 = v+pitch2*d3, w+pitch2*d4
+    den = (0. + r*w0, 0. + r*w1+t*w0, 0. + r*w2+t*w1+z*w0, 0. + r*w3+t*w2+z*w1,
+           0. + r*w4+t*w3+z*w2, 0. + t*w4+z*w3, 0. + z*w4)
+    return dx, dy, sx, sy, den
+
+
+@njit(cache=True, error_model="numpy")
+def _slope_controls(jets, length, pitch2, net):
+    """Finish one probe before starting the next, without block-sized intermediates."""
+    x, y = np.empty(13), np.empty(13)
+    for i in range(len(jets)):
+        dx, dy, sx, sy, den = _slope_polynomials(jets[i], length[i], pitch2)
+        _write_squares(dx, dy, sx, sy, den, x, y, net[i])
 
 
 def _write_zebra_controls(jets, size, common_frame, net):
@@ -364,6 +466,13 @@ def _write_zebra_controls(jets, size, common_frame, net):
         # Put u along the slope so D has no mixed term. This avoids
         # cancellation near unit slope. Hold this frame fixed in x and y.
         length = np.hypot(p, q)
+        # Retain NumPy hypot and the singularity check above. A different
+        # frame normalization can change the winning probe for nearly tied peaks.
+        pitch2 = (classa.STRIPE_PITCH/size)**2
+        if (not config.DISABLE_JIT and jets.dtype == np.float64
+                and np.ndim(pitch2) == 0 and np.asarray(pitch2).dtype == np.float64):
+            _slope_controls(np.ascontiguousarray(jets), length, pitch2, net)
+            return
         c = np.divide(p, length, out=np.ones_like(p), where=length != 0)
         s = np.divide(q, length, out=np.zeros_like(p), where=length != 0)
         a = -2*np.array([length, np.zeros_like(p)])

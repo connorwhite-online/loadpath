@@ -668,6 +668,25 @@ def test_zebra_products_and_paired_lights_match_individual_peaks():
         np.testing.assert_allclose(jac[i:i+1], hf._zebra_jacobian(point, 350., angle), rtol=1e-12)
 
 
+def test_zebra_slope_controls_match_array_products_across_scales():
+    from unittest.mock import patch
+    from loadpath import highlightfit as hf
+
+    rng = np.random.default_rng(917)
+    jets = rng.normal(size=(9, 38)).T[::-2]
+    jets[:, 2:] *= np.exp2(rng.integers(-30, 31, size=jets[:, 2:].shape))
+    jets[0, :2] = [-0., 0.]
+    jets[1, :2] = [.6, .8 - 1.e-12]
+    jets[2, :2] = [-.6, .8 + 1.e-12]
+    jets[-1] = np.copysign(0., jets[-1])
+    jets.setflags(write=False)
+    for size in (.125, 350.):
+        with patch.object(hf.config, "DISABLE_JIT", True):
+            expected = hf._zebra_controls(jets, size)
+        got = hf._zebra_controls(jets, size)
+        np.testing.assert_array_equal(got.view(np.uint64), expected.view(np.uint64))
+
+
 def test_zebra_squared_controls_keep_product_order_and_signed_zeros():
     from math import comb
     from loadpath import highlightfit as hf
@@ -5303,6 +5322,8 @@ if __name__ == "__main__":
               test_zebra_peaks_bound_distinct_oblique_maxima,
               test_zebra_peaks_in_tilted_frames,
               test_zebra_products_and_paired_lights_match_individual_peaks,
+              test_zebra_slope_controls_match_array_products_across_scales,
+              test_zebra_squared_controls_keep_product_order_and_signed_zeros,
               test_patch_peak_gradients_use_each_winning_site_and_light,
               test_zebra_control_blocks_keep_ties_and_check_the_last_probe,
               test_zebra_peak_hulls_reflect_both_rates_independently,

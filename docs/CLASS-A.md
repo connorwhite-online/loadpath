@@ -1375,6 +1375,38 @@ matching XY on 442,368 independent rays stayed at 0.14741 mm. All
 4,186 clipped triangles met 0.48 mm. The 24 internal joins retained
 A+ at six readback densities. The 48 exterior edges remain open.
 
+### Building all-angle reflection bounds one probe at a time
+
+For float64 slope frames, form and square the five degree-six
+polynomials at each probe before moving on. Keeping the convolution
+order preserves near ties. Comparisons between two surfaces still
+use a common frame and the original array products.
+
+Against `cb84b7b9`, replaying every search from the six Carrera fits,
+including rejected trials, gave identical coefficients, peak angles,
+winning sites and bounds. Peak traced memory while building the
+largest control array (1,369 sites) fell from 1.33 to 0.48 MB.
+
+| Probes | Searches | Median search CPU, ms | Search CPU saved (95% interval) | Median six fits, ms |
+|---|---:|---:|---:|---:|
+| 45,735 | 166 | 1,091 → 852 | 21.9% (17.5–24.1%) | 5,632 → 5,409 |
+| 438,951 | 170 | 1,094 → 820 | 25.0% (24.3–26.3%) | 8,349 → 8,219 |
+
+Each series used 20 alternating warm pairs on one logical CPU and
+one BLAS thread on a shared host. The fits include patch extraction
+and exclude STEP export and inspection. Resampling adjacent pairs in
+blocks of two gave 95% intervals for full-fit savings of 1.1% to 5.6%
+and −0.3% to 4.0%. The dense full-fit result is inconclusive.
+
+First use can cost more. The first roof search averaged 23.9 → 25.3 s
+CPU with an empty Numba cache and 1.39 → 2.09 s on restart with a
+populated cache (two runs each).
+
+Both probe sets preserved all fit reports, reopened STEP geometry,
+48 side RMS rates and 14,747,616 zebra pixels per set. All 4,186
+clipped triangles stayed within 0.48 mm at matching XY and all 24
+internal joins retained A+ at six densities. The 48 outer edges stay open.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for
