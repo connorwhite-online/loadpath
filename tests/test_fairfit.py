@@ -2878,6 +2878,42 @@ def test_backtracking_checks_the_triangle_peak_before_the_stripes():
         assert trail == [((expected[0] + 1)/2)**2 + upper**2]
 
 
+def test_backtracking_retries_the_blocking_reflection_check_first():
+    from types import SimpleNamespace
+    from loadpath import highlightfit as hf
+
+    # The second interior group blocks the full and half steps. The first
+    # group then blocks the quarter step despite passing on the full one.
+    seen = {}
+
+    def probe(name, scale=1, rejects=()):
+        def accepts(values):
+            height = values[0] / scale
+            seen.setdefault(height, []).append(name)
+            return height not in rejects
+        return SimpleNamespace(accepts=accepts)
+
+    h, R = np.ones(1), np.eye(1)
+    interior = [(probe("a", 3, (.75,)), 3*R), (probe("b", 4, (0., .5)), 4*R)]
+    peak = SimpleNamespace(upper=1., limit=1., upper_bound=lambda t: t[0])
+    guard = SimpleNamespace(step=lambda *_: -h, peak=peak, trims=(), accepts=lambda *_: True,
+                            zebra=probe("centre", 2), refining=True, accepts_rim=probe("rim").accepts,
+                            interior=interior, stripes=[probe("outer"), probe("hole")])
+
+    def residual(jets):
+        return np.array([[jets[0]/2, 0., 0., 0.]])
+
+    result, trail = hf._iterate(h, 2*R, R, np.zeros(1), 1., residual, 1, peak=1.,
+                                jacobian=lambda jets: None, guard=guard)
+    assert seen[0.] == ["centre", "rim", "a", "b"]
+    assert seen[.5] == ["b"]
+    assert seen[.75][0] == "b" and seen[.75][-1] == "a"
+    assert seen[.875][0] == "a"
+    assert sorted(seen[.875]) == ["a", "b", "centre", "hole", "outer", "rim"]
+    np.testing.assert_array_equal(result, [.875])
+    assert peak.upper == .875 and trail == [2*.875**2]
+
+
 def test_quadratic_callbacks_share_only_the_current_solver_product():
     from loadpath.highlightfit import _quadratic_callbacks
 
@@ -4955,6 +4991,7 @@ if __name__ == "__main__":
               test_protect_stripes_rechecks_shorter_steps_and_rejects_a_worsening_hole,
               test_protect_stripes_verifies_world_space_poles_after_solving,
               test_backtracking_checks_the_triangle_peak_before_the_stripes,
+              test_backtracking_retries_the_blocking_reflection_check_first,
               test_quadratic_callbacks_share_only_the_current_solver_product,
               test_peak_inequalities_preserve_row_order_and_signs,
               test_packed_peak_constraints_keep_dynamic_rows_and_refresh_exchanged_contacts,

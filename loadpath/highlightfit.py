@@ -63,6 +63,8 @@ Separate trim vertex and midpoint guards are checked on a cutout panel
 and against the reopened outlines of all six Carrera faces.
 Separate centroid guards near and away from trims are checked on the
 cutout panel and at independent sites on both Carrera losses.
+Reordering reflection checks during backtracking is checked against
+fixed-order fits and STEP readback for both losses on all six faces.
 Reusing continuous light searches and collecting inactive linear
 constraints before the next solve are checked against the original
 control nets and STEP readbacks on both Carrera losses.
@@ -1576,6 +1578,18 @@ class _Guard:
             initial = fit.x
 
 
+def _reflection_checks(guard):
+    """Independent vetoes on a trial net and its already computed centroid jets."""
+    if guard.zebra is not None:
+        yield lambda h, jets: guard.zebra.accepts(jets)
+    if guard.refining:
+        yield lambda h, jets: guard.accepts_rim(h)
+    for obj, basis in guard.interior:
+        yield lambda h, jets, obj=obj, basis=basis: obj.accepts(basis @ h)
+    for loop in guard.stripes:
+        yield lambda h, jets, loop=loop: loop.accepts(h)
+
+
 def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, loss="quadratic", guard=None):
     """Gauss-Newton and backtracking for each of the panel energies."""
     trail = []
@@ -1614,6 +1628,7 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
         value = np.sum(r*r)
         if objective is not None:
             value += (objective.upper/objective.limit)**2
+            checks = list(_reflection_checks(guard))
         fraction = 1.
         while fraction > np.sqrt(np.finfo(float).eps):
             trial = h + fraction*step
@@ -1646,15 +1661,16 @@ def _iterate(h, W, R, z, band, residual, rounds, peak=None, *, jacobian=None, lo
             if objective is None:
                 break
             cost += (upper/objective.limit)**2
-            if cost < value:
-                if guard.zebra is not None and not guard.zebra.accepts(jets):
-                    continue
-                if guard.refining and not guard.accepts_rim(trial):
-                    continue
-                if any(not obj.accepts(basis @ trial) for obj, basis in guard.interior):
-                    continue
-                if not all(loop.accepts(trial) for loop in guard.stripes):
-                    continue
+            if not cost < value:
+                continue
+            # The same local peak often blocks several successive halvings.
+            # Try that check first on the next fraction of this step.
+            # Only the order carries over. Every check must pass again.
+            for i, accepts in enumerate(checks):
+                if not accepts(trial, jets):
+                    checks.insert(0, checks.pop(i))
+                    break
+            else:
                 objective.upper = upper
                 break
         else:
