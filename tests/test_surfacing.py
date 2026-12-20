@@ -418,6 +418,26 @@ def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
     assert S._uniform_energy_term.cache_info() == info
 
 
+def test_trim_jerk_uses_physical_areas_and_mixed_derivatives():
+    from unittest.mock import patch
+
+    # Quintic Bernstein coefficients for z = x^4 + x^2 y, on a 2 by 3
+    # rectangle. The squared jerk at each corner is (24x)^2 + 3(2)^2.
+    i, j = np.mgrid[:6, :6]
+    h = 2**4 * i*(i-1)*(i-2)*(i-3)/120 + 2**2 * i*(i-1)/20 * (3*j/5)
+    u = np.array([0., 1., .5, 0., 1.])
+    v = np.array([0., 0., 1., 1., 1.])
+    faces = np.array([[0, 1, 2], [0, 2, 3]])
+    values = (24*2*u)**2 + 12
+    expected = values[faces].mean(axis=1) @ [3., 1.5]
+    E = S._trim_jerk(6, 6, u, v, 2., 3., faces)
+    np.testing.assert_allclose(h.ravel() @ E @ h.ravel(), expected)
+    # Reverse the winding and split into two full blocks and a partial one.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 2 * 36 * u.itemsize):
+        blocked = S._trim_jerk(6, 6, u, v, 2., 3., faces[:, ::-1])
+    np.testing.assert_allclose(blocked, E, atol=1e-11)
+
+
 def test_scattered_panel_fairing_spends_only_the_requested_error():
     # A tilted paraboloid lies in the null space of the jerk energy.
     x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))

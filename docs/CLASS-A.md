@@ -2236,6 +2236,28 @@ same cuts. No joins were tested. Fairing the 163 fixed cuts took
 0.01 vs 2.71 seconds. Both comparisons use medians of three alternating
 warm pairs on one logical CPU of a shared machine.
 
+If neither strip fit passes, try 11 × 9 and 9 × 11 poles. Minimise
+the integral of squared third derivatives on the support rectangle
+plus a second integral over the projected trim. For the latter, average
+the squared derivatives at each triangle's vertices and multiply by its
+projected area. The rectangle still controls the unused corners.
+
+Against `35105ff3`, the refits kept all 69 earlier improvements and
+changed only the roof and rear wheel arch (STEP faces 3 and 62).
+On the reopened STEP at grid 427, curvature variation energy fell
+2.49% and 17.53% and peak rate fell 9.40% and 14.59%, respectively.
+Both measures also fell at grids 216 and 285. Over 180 strip angles
+at triangle centres, peak reflection variation fell 7.68% and 14.76%.
+The direction component of RMS variation rose 1.08% and 3.30%.
+On the roof rim, overall RMS reflection variation rose 1.83%.
+
+Of the 3,213 centres on these two trims, 599 exceeded 0.5 mm, down
+from 613. The largest local increase was 0.3215 mm. All 163 open
+faces kept their individual A+ grades after STEP import. No joins
+were graded on that compound. Fairing the same 163 cuts took 45.75
+vs 52.44 CPU seconds (medians of three warm pairs, alternating order
+by cut and pass on one logical CPU).
+
 ## Porsche panel comparison
 
 The [Porsche 911 Carrera 4S GLB](https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84a657016813082075b1a0d5afb5d996b/examples/assets/models/porsche-911-carrera-4s.glb)

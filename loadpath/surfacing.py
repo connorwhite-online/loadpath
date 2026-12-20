@@ -35,6 +35,8 @@ does:
   and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
+  The extra trim energy for dense refits is checked on a polynomial
+  graph and the disjoint Carrera trims.
   `scattered_refinements` trades some fairness for lower peak error,
   checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
@@ -2674,6 +2676,26 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     raise ValueError("could not resolve max_deviation with this panel net")
 
 
+def _trim_jerk(nu, nv, u, v, sx, sy, faces):
+    """Integrate the linear interpolant of squared jerk on each projected triangle."""
+    a, b, c = faces.T
+    twice = (u[b] - u[a]) * (v[c] - v[a]) - (u[c] - u[a]) * (v[b] - v[a])
+    # One third of each UV area goes to each corner. _energy_terms
+    # supplies the physical Jacobian and the derivative length scales.
+    w = np.bincount(faces.ravel(), np.repeat(np.abs(twice) / 6, 3), minlength=len(u))
+    n = nu * nv
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (u.itemsize * n))
+    E = np.zeros((n, n))
+    for start in range(0, len(u), block):
+        sl = slice(start, start + block)
+        for du, dv, factor in _energy_terms("jerk", sx, sy):
+            U = basis(nu, 5, False, u[sl], du)
+            V = basis(nv, 5, False, v[sl], dv)
+            D = (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+            E += factor * (D.T @ (w[sl, None] * D))
+    return E
+
+
 def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
                         triangles=None, triangle_precision=None):
     """Quintic support surface for scattered samples of one shallow panel.
@@ -2693,6 +2715,14 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     use new samples. The RMS budget still applies to input vertices.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
+    return _fit_scattered_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
+                                peak_method=peak_method, triangles=triangles,
+                                triangle_precision=triangle_precision)
+
+
+def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_method,
+                         triangles=None, triangle_precision=None, trim=None):
+    """Use trim only for the refit's objective and triangles only for peak constraints."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
 
@@ -2748,6 +2778,10 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
         R = _rowbasis(nu, nv, 5, u, v)
         A = (R.T @ R).toarray()
         E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy).toarray()
+    if trim is not None:
+        # Count the visible part once more. Keep the full rectangle
+        # term so unsampled corners still have a well-defined solution.
+        E += _trim_jerk(nu, nv, u, v, sx, sy, trim)
     # Diagonalise both forms once. Their sum is positive definite even
     # with unsampled corners: only quadratics cost zero jerk, and the
     # samples determine all six quadratic coefficients. Balance units first.

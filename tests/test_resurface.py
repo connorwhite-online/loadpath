@@ -1269,6 +1269,29 @@ def test_fairing_redistributes_poles_on_a_dense_perforated_crown():
     assert paneltrim._centre_angles(*fitted).max() <= paneltrim._centre_angles(*original).max()
 
 
+def test_fairing_keeps_multiple_spans_across_a_double_crown():
+    from loadpath import classa, panelerror, paneltrim
+
+    # One span across either direction loses the second crown. On the
+    # narrower sheet the rectangular penalty alone misses the refit.
+    x = np.linspace(-20., 20., 17)
+    for power, width, layout in [(8, 30., [11, 9]), (6, 20., [9, 11])]:
+        sheet = _panel_sheet(x, .5*np.maximum(0., 1 - (x/20 + .25)**2)**power, 11)
+        sheet.apply_scale([1., width/10, 1.])
+        sheet.vertices[:, 2] += .25*(1 - (2*sheet.vertices[:, 1]/width - 1)**2)**power
+        original = paneltrim._fit_region(sheet, .1, (9,), .12, "backoff", .0001, True)
+        _, base, before = original
+        _, trial, after = paneltrim._fair_region(*original, 3., .0001)
+        assert trial.fit["poles"] == layout
+        np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+        for key in ("maxDeviation", "rmsDeviation", "meanDeviation"):
+            assert trial.fit[key] <= base.fit[key]
+        args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+        assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+        a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, after)]
+        assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_fairing_rejects_a_sharper_oblique_section():
     from loadpath import paneltrim
 

@@ -6,8 +6,8 @@ to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
 Fixed-cut fairing, including bisection and redistributing poles on
-dense nets, is checked on polynomial and cosine crowns, a perforated
-crown and the disjoint Carrera trims.
+dense nets, is checked on polynomial and cosine crowns, perforated
+and double crowns and the disjoint Carrera trims.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -707,9 +707,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     reference = {}
 
     def attempt(layout):
+        # Give the visible trim extra weight on multi-span refits.
+        trim_faces = panel.faces if refit and min(layout) > surface.udeg + 1 else None
         # Leave room for roundoff when evaluating world-space poles.
-        target = surfacing.fit_scattered_panel(points, rms * (1 - tol), layout,
-                                               max_deviation=peak, peak_method="project")
+        target = surfacing._fit_scattered_panel(points, rms * (1 - tol), layout,
+                                                max_deviation=peak, peak_method="project", trim=trim_faces)
         if not np.array_equal(uv, target.sample_uv):
             return None
         if not refit:
@@ -788,6 +790,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         short = surface.udeg + 1
         long = limit**2 // short
         layouts = [(long, short), (short, long)]
+        # For a crown that bends both ways, trade just one row of the
+        # largest square for one column. This keeps all but one pole.
+        layouts.extend(((limit + 1, limit - 1), (limit - 1, limit + 1)))
     else:
         # A finer net can sharpen the rim. Try a single midpoint on a
         # single span if none of the full extensions passes.
@@ -1025,7 +1030,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     Alternatively, fair=True tries extra spans along the first principal
     direction, then the second, then both within 100 total poles.
     Bisect multi-span fits when the budget allows. Otherwise refit with
-    one span across the strip and the remaining poles along it. Direct
+    one span across the strip and the remaining poles along it. If that
+    fails, trade one pole row for a column or vice versa. Add the
+    projected trim's squared jerk to the rectangle integral. Direct
     refits must also preserve mean vertex deviation, peak and RMS normal
     agreement, and area-weighted vertex section variation. For single
     spans, try bisection only if every full extension fails. Both direct
