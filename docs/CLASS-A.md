@@ -2664,6 +2664,30 @@ by 0.100 mm and the peak magnitudes by 0.00144%. On the 24 standard
 rectangular patches the same inspection took 75.3 → 78.6 ms CPU
 (40 warm alternating pairs) with identical reports.
 
+A fold inside the patch can corrupt the centre RMS, local peak and
+perimeter peak. For native splines, `Field.metrics` screens small
+Jacobians using the pole ranges, knot widths, degrees and weights.
+It checks the tangent minors exactly on the active support using the
+stored numbers. It drops singular samples. At flagged sites with full
+rank it recomputes derivatives through order three before rounding.
+A wholly degenerate centre grid still fails. The screen is an estimate
+and ill-conditioned regular frames can still lose precision.
+
+As a stress test, compose the same six reopened spans with
+`(4u(1-u), v)`. Both halves trace the original geometry and the
+u tangent vanishes at ½. Use 17 × 17 centres, 16 × 16 with 2× rim
+refinement, then 2 × 2 with both refinements at 2×. Across both probe
+sets at 35°, 80° and 125°, false peaks on the fold fell from 72 to zero
+in the interior and 108 to zero on the rim. The 108 reports agreed
+with independent Open Cascade derivatives on the original spans to
+within 8.4 × 10⁻¹⁰ relative error in peaks and RMS.
+
+Against `668394c2`, inspecting the 24 regular standard faces at 65 × 65
+with both refinements at 8× took 112.8 → 115.6 ms CPU for three lights
+(30 warm alternating pairs). Reports matched for both sets. On the six
+folded standard spans with 2× rim refinement and three lights, the
+same grid took 13.5 → 54.6 ms (24 pairs). Fitting is unchanged.
+
 The six rectangular windows above use 33 × 33 fitting stations each.
 The second run adds 43,630 mesh probes, disjoint from the 6,144 test
 centres. Supply `peak_samples` as rows of (u, v, x, y, z) to project

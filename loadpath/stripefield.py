@@ -19,6 +19,8 @@ curvature frames against separate lights on a folded chart and against
 unbatched sweeps on the reopened panels.
 Checked singular boundary filtering on triangular polynomial and rational
 patches, periodic seams and triangular regions of the reopened panels.
+Checked tangent rank at interior folds on planar and parabolic charts,
+weighted splines and folded spans of the reopened Carrera windows.
 """
 from functools import lru_cache
 
@@ -331,7 +333,9 @@ class Field:
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
-        only its own singular phase directions from its area averages.
+        its own singular phase directions from area averages. On native
+        splines, omit zero-area sites before building tangent frames.
+        A wholly degenerate centre grid still fails.
         Multi-light sweeps can use Numba. Single lights stay on NumPy
         to avoid compilation for one-off checks.
 
@@ -371,17 +375,54 @@ class Field:
             # Translate before weighting. Cancellation of the world origin
             # can otherwise turn a singular reflection into a false peak.
             poles = surface.poles - surface.poles[0, 0]
+            planar = False
+
+            def evaluate(U, V):
+                d = fairfit._grid_jets(surface, U, V, poles)
+                if planar:
+                    # The local tangent plane has the same first derivatives
+                    # and vanishing curvature, even close to the fold.
+                    d[:, 2:] = 0.
+                return d
+
             def jets(x, y):
                 U = {k: surface._basis("u", x, k) for k in range(4)}
                 V = {k: surface._basis("v", y, k) for k in range(4)}
-                return fairfit._grid_jets(surface, U, V, poles)
+                return evaluate(U, V)
         else:
             # Respect custom derivative implementations and surface adapters.
             def jets(x, y):
                 return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
                                  for a, b in fairfit._DERIVS], 1)
-        t, area, frame = fairfit._Exact.tensor(jets(u, u), frame=True, packed_frame=len(self.across) > 1)
+        check = None
+        if native and getattr(surface._basis, "__func__", None) is Surface._basis:
+            check = _rank_filter(surface)
         centres = u if boundary or peak_factor > 1 else None
+        d = jets(u, u)
+        if check is not None:
+            normal = fairfit._Exact._cross(d[:, 0], d[:, 1])
+            area = np.sqrt(fairfit._Exact._dot(normal, normal))
+            # Preserve tensor's NumPy diagnostics on a wholly collapsed grid.
+            if np.any(area > 0) and np.isfinite(area).all():
+                regular = np.ones(len(area), dtype=bool)
+                check(d, regular, area, u)
+                if not regular.any():
+                    raise ValueError("degenerate surface")
+                if not regular.all():
+                    # Denser probes near a fold can amplify roundoff
+                    # through third derivatives. Evaluate them in extended
+                    # precision where available, or use the exact plane.
+                    d = d[regular]
+                    planar = _coplanar(surface.poles)
+                    if planar:
+                        d[:, 2:] = 0.
+                    else:
+                        poles = surface.poles.astype(np.longdouble) - surface.poles[0, 0]
+                    if centres is not None:
+                        centres = _grid_uv(u, u)[regular]
+            del normal, area
+        t, area, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=len(self.across) > 1)
+        del d
         rows = self._inspect(t, frame, area=area, centres=centres)
         del t, area, frame
         shared = peak_factor == boundary_factor > 1
@@ -391,7 +432,7 @@ class Field:
                 from .surfaceedit import _span_grid
                 grid = _span_grid(grid, int(boundary_factor))
 
-            if shared and native and getattr(surface._basis, "__func__", None) is Surface._basis:
+            if shared and check is not None:
                 # Every local axis is a slice of the perimeter grid. Reuse
                 # basis rows, keeping each contraction the same size.
                 # The perimeter may use a different origin for the poles.
@@ -399,15 +440,15 @@ class Field:
                 V = [surface._basis("v", grid, k) for k in range(4)]
 
                 def grid_jets(x, y):
-                    return fairfit._grid_jets(surface, {k: A[x] for k, A in enumerate(U)},
-                                              {k: B[y] for k, B in enumerate(V)}, poles)
+                    return evaluate({k: A[x] for k, A in enumerate(U)},
+                                    {k: B[y] for k, B in enumerate(V)})
             else:
                 def grid_jets(x, y):
                     return jets(grid[x], grid[y])
 
         if peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
-                               grid if shared else None, native)
+                               grid if shared else None, native, check)
         if boundary:
             sides = corners = ()
             if native:
@@ -415,12 +456,12 @@ class Field:
                 if apex is not None:
                     # Centre the perimeter derivatives at the collapsed
                     # vertex. Nearby regular tangents can be very short.
-                    poles = surface.poles - apex
-            for row, (peak, uv, count) in zip(rows, self._boundary(grid_jets, grid, sides, corners)):
+                    poles = surface.poles.astype(poles.dtype, copy=False) - apex
+            for row, (peak, uv, count) in zip(rows, self._boundary(grid_jets, grid, sides, corners, check)):
                 row.update(boundaryPeak=peak, boundaryPeakUV=uv, boundarySamples=count)
         return rows
 
-    def _refine_peaks(self, jets, u, rows, factor, grid, native):
+    def _refine_peaks(self, jets, u, rows, factor, grid, native, check):
         from .surfaceedit import _span_grid
 
         # Share the grid only among lights with the same winning centre.
@@ -467,7 +508,7 @@ class Field:
             ds, sites = zip(*(probes(*point) for point, _ in block))
             d = ds[0] if len(ds) == 1 else np.concatenate(ds)
             uv = sites[0] if len(sites) == 1 else np.concatenate(sites)
-            t, frame, uv, valid = self._probe_frames(d, uv)
+            t, frame, uv, valid = self._probe_frames(d, uv, check)
             # Split after filtering. Keep each light's ray products and
             # tie order even if another window lost a collapsed grid line.
             offset = kept = 0
@@ -481,27 +522,29 @@ class Field:
                         rows[i].update(fieldPeak=peak, fieldPeakUV=point)
                 offset, kept = stop, kept + count
 
-    def _boundary(self, grid_jets, grid, sides, corners):
+    def _boundary(self, grid_jets, grid, sides, corners, check):
         # Two thin grids cover the perimeter once without changing the
         # centre quadrature or repeating the interior for each light.
         ends = [0, -1]
         grids = [(ends, slice(None)), (slice(1, -1), ends)]
         d = np.concatenate([grid_jets(x, y) for x, y in grids])
         uv = np.concatenate([_grid_uv(grid[x], grid[y]) for x, y in grids])
-        t, frame, uv, _ = self._probe_frames(d, uv, sides, corners)
+        t, frame, uv, _ = self._probe_frames(d, uv, check, sides, corners)
         return self._inspect(t, frame, uv=uv)
 
     @staticmethod
-    def _probe_frames(d, uv, sides=None, corners=()):
+    def _probe_frames(d, uv, check, sides=None, corners=()):
         # A chart can collapse at a probe. No tangent frame exists there.
         area = np.linalg.norm(fairfit._Exact._cross(d[:, 0], d[:, 1]), axis=1)
         if not np.isfinite(area).all():
             raise ValueError("nonfinite boundary area" if sides is not None else "nonfinite probe area")
-        regular = area > 0
+        regular = area > 0 if check is None else np.ones(len(area), dtype=bool)
         for axis, end in sides or ():
             regular[uv[:, axis] == end] = False
         for u0, v0 in corners:
             regular[(uv[:, 0] == u0) & (uv[:, 1] == v0)] = False
+        if check is not None:
+            check(d, regular, area, uv)
         if not regular.all():
             d, uv = d[regular], uv[regular]
         t, _, frame = fairfit._Exact.tensor(d, frame=True)
@@ -510,6 +553,137 @@ class Field:
 
 def _grid_uv(x, y):
     return np.column_stack((np.repeat(x, len(y)), np.tile(y, len(x))))
+
+
+def _rank_filter(surface):
+    """Check small Jacobians exactly before inverting the surface metric."""
+    # Estimate the scale of a minor from the two largest coordinate
+    # ranges and the derivative recurrence on the narrowest support.
+    # The screen only selects work. It never rejects a small determinant.
+    a, b = sorted(np.ptp(surface.poles, axis=(0, 1)))[-2:]
+    limit = float(a) * float(b) * float(np.finfo(float).eps)
+    for axis in ("u", "v"):
+        knots, p, _ = surface._axis(axis)
+        width = (knots[p+1:-1] - knots[1:-p-1]).min()
+        limit *= 2*p*(p+1) / float(width)
+    if surface.weights is not None:
+        ratio = float(surface.weights.max()) / float(surface.weights.min())
+        limit *= ratio * ratio
+
+    def check(d, regular, area, sites):
+        suspects = np.flatnonzero(regular & (area <= limit))
+        if len(suspects):
+            uv = sites[suspects] if sites.ndim == 2 else np.column_stack(
+                [sites[i] for i in divmod(suspects, len(sites))])
+            for i, jet in zip(suspects, _exact_jets(surface, uv)):
+                if jet is None:
+                    regular[i] = False
+                else:
+                    # Cancellation can hide a nonzero tangent or a
+                    # higher derivative needed for its curvature rate.
+                    d[i] = jet
+
+    return check
+
+
+def _integers(values):
+    """Clear a common denominator without rounding any stored coordinate."""
+    from math import lcm
+
+    pairs = [x.as_integer_ratio() for x in values]
+    scale = lcm(*(d for _, d in pairs))
+    return np.array([n*(scale//d) for n, d in pairs], dtype=object)
+
+
+def _coplanar(poles):
+    """A rational surface stays in the affine hull of its Cartesian poles."""
+    p = _integers(poles.ravel()).reshape(-1, 3)
+    offsets = p - p[0]
+    a = next((row for row in offsets if any(row)), None)
+    if a is None:
+        return True
+    for b in offsets:
+        n = [a[i-2]*b[i-1] - a[i-1]*b[i-2] for i in range(3)]
+        if any(n):
+            return not any(offsets @ np.array(n, dtype=object))
+    return True
+
+
+def _exact_jets(surface, uv):
+    """Resolve suspect frames on the active support. Yield None at rank loss."""
+    from fractions import Fraction
+    from math import comb
+
+    @lru_cache(None)
+    def basis(axis, t):
+        # As in _coxdeboor use the right derivative at repeated knots
+        # and the left limit at the last open endpoint. Every denominator
+        # below spans the selected nonempty interval.
+        knots, p, periodic = surface._axis(axis)
+        count = len(knots) - p - 1 - p*periodic
+        if periodic:
+            t %= 1.
+        span = min(knots.searchsorted(t, side="right") - 1, len(knots) - p - 2)
+        x = Fraction(t)
+        T = {i: Fraction(knots[i]) for i in range(span-p, span+p+2)}
+        rows = [{span: 1}]
+        for k in range(1, p+1):
+            indices = range(span-k, span+1)
+            scaled = [{i: v/(T[i+k]-T[i]) for i, v in row.items()} for row in rows]
+            q = scaled[0]
+            rows = [{i: (x-T[i])*q.get(i, 0) + (T[i+k+1]-x)*q.get(i+1, 0)
+                     for i in indices}]
+            if k > p-3:
+                rows.extend({i: k*(r.get(i, 0)-r.get(i+1, 0)) for i in indices}
+                            for r in scaled)
+        # One scale for all orders cancels in the homogeneous quotient.
+        rows.extend({} for _ in range(4-len(rows)))
+        weights = _integers(r.get(i, 0) for r in rows for i in indices)
+        return tuple(i % count for i in indices), weights.reshape(4, -1)
+
+    @lru_cache(None)
+    def support(rows, cols):
+        ij = np.ix_(rows, cols)
+        xyz = surface.poles[ij].reshape(-1, 3)
+        net = _integers(np.c_[xyz, np.ones(len(xyz))].ravel()).reshape(-1, 4)
+        if surface.weights is not None:
+            net *= _integers(surface.weights[ij].ravel())[:, None]
+        return net
+
+    # A single vanishing derivative along an entire parameter line
+    # can account for many suspect sites. Test its homogeneous control
+    # coefficients once before evaluating the other basis at every site.
+    for axis in range(2):
+        if len(uv) > 1 and np.all(uv[:, axis] == uv[0, axis]):
+            indices, weights = basis("uv"[axis], uv[0, axis])
+            other = tuple(range(surface.poles.shape[1-axis]))
+            net = support(indices, other) if axis == 0 else support(other, indices)
+            if axis == 1:
+                net = net.reshape(len(other), len(indices), 4).swapaxes(0, 1)
+            if not any(weights[1] @ net.reshape(len(indices), -1)):
+                yield from (None for _ in uv)
+                return
+
+    orders = ((0, 0), *fairfit._DERIVS)
+    for u, v in uv:
+        i, U = basis("u", u)
+        j, V = basis("v", v)
+        coefficients = np.stack([np.outer(U[a], V[b]) for a, b in orders])
+        H = coefficients.reshape(len(orders), -1) @ support(i, j)
+        # W² S_i = W H_i.xyz - W_i H.xyz. Test all tangent minors.
+        a, b = H[0, 3]*H[1:3, :3] - H[1:3, 3:]*H[0, :3]
+        if not any(a[k]*b[k-1] != a[k-1]*b[k] for k in range(3)):
+            yield None
+            continue
+        # Differentiate W S = H.xyz before rounding to the frame dtype.
+        W = dict(zip(orders, H[:, 3]))
+        S = {}
+        for (a, b), xyz in zip(orders, H[:, :3]):
+            for i, j in fairfit._DERIVS:
+                if i <= a and j <= b and W[i, j]:
+                    xyz = xyz - comb(a, i)*comb(b, j)*W[i, j]*S[a-i, b-j]
+            S[a, b] = xyz / Fraction(W[0, 0])
+        yield [S[key] for key in fairfit._DERIVS]
 
 
 def _collinear(p, a, b):
@@ -579,8 +753,8 @@ def _singular_boundary(surface):
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
-    Sample cell centres independently from fitting quadrature. Exclude
-    only singular phase directions. Return their excluded area fraction.
+    Sample cell centres independently from fitting quadrature. Report
+    the area fraction excluded by singular phase directions.
     See Field.metrics for optional boundary inspection and local peak refinement.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
@@ -638,6 +812,9 @@ def _summary(area, total, direction, centres, excluded=0., ok=None):
         i = total.argmax()
         if ok is not None and not ok.all():
             i = np.flatnonzero(ok)[i]
-        a, b = divmod(i, len(centres))
-        row["fieldPeakUV"] = [float(centres[a]), float(centres[b])]
+        if centres.ndim == 2:  # A folded grid retains only its regular sites.
+            row["fieldPeakUV"] = centres[i].tolist()
+        else:
+            a, b = divmod(i, len(centres))
+            row["fieldPeakUV"] = [float(centres[a]), float(centres[b])]
     return row

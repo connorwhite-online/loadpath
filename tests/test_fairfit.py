@@ -4213,6 +4213,80 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     assert all(r["fieldPeak"] == 0. and r["fieldPeakUV"] == [.25, .25] for r in rows)
 
 
+def test_stripe_metrics_skip_roundoff_at_a_fold_in_each_sampling_grid():
+    from loadpath import stripefield, surfacing
+
+    # At u=1/2 the symmetric cubic doubles back in the plane z=0.4x.
+    # Evaluated tangents can retain an orthogonal roundoff residual.
+    u, v = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    mid = (u > 0) & (u < 1)
+    poles = np.stack((.25*mid, v, .1*mid), axis=2)
+    for axis, degrees in enumerate(((3, 1), (1, 3))):
+        for weights in (None, 1.+mid+v):
+            w = None if weights is None else weights.swapaxes(0, axis)
+            s = surfacing.Surface(poles.swapaxes(0, axis), *degrees, weights=w)
+            for n in (2, 3):  # Fold in the local probes or in the centre grid.
+                row = stripefield.metrics(s, n, boundary=True, peak_factor=2, boundary_factor=2)
+                assert row["boundarySamples"] == 8*(n+1)-2
+                assert row["fieldPeakUV"][axis] != .5 and row["boundaryPeakUV"][axis] != .5
+                assert max(row["fieldPeak"], row["boundaryPeak"]) < 1.e-8
+
+    # A short third component restores rank on the entire centre line.
+    poles[:, :, 2] = 2.**-70*u
+    s = surfacing.Surface(poles, 3, 1)
+    assert stripefield.metrics(s, 2, boundary=True, boundary_factor=2)["boundarySamples"] == 24
+
+    # Cancellation can also hide a nonzero tangent, here z'=3*2**-62.
+    poles[:, :, 2] = np.array([0., 1., 2.**-60, 1.])[:, None]
+    s = surfacing.Surface(poles, 3, 1)
+    for n in (2, 3):
+        row = stripefield.metrics(s, n, boundary=True, boundary_factor=2, peak_factor=2)
+        assert row["boundarySamples"] == 8*(n+1)
+        assert row["boundaryPeakUV"][0] == row["fieldPeakUV"][0] == .5
+
+
+def test_stripe_metrics_recover_rational_derivatives_at_a_knot_and_seam():
+    from loadpath import fairfit, stripefield, surfacing
+
+    rng = np.random.default_rng(17)
+    s = surfacing.Surface(rng.normal(size=(6, 5, 3)), 3, 2, vperiodic=True,
+                          uknots=[0.]*4+[.375]*2+[1.]*4, weights=rng.uniform(.5, 2., (6, 5)))
+    # Right derivatives at the double knot and the wrapped seam.
+    uv = np.array([[.375, 1.], [1., .3], [.28, .75]])
+    jets = np.array(list(stripefield._exact_jets(s, uv)), float)
+    expected = np.stack([s.derivative(*uv.T, a, b, grid=False) for a, b in fairfit._DERIVS], axis=1)
+    np.testing.assert_allclose(jets, expected, rtol=1.e-11, atol=1.e-11)
+
+
+def test_stripe_metrics_preserve_phase_masks_and_area_across_a_diagonal_fold():
+    from loadpath import stripefield, surfacing
+
+    # X=(u-v)², Y=u+v. On the diagonal the two tangents coincide.
+    # For z=Y² the 0° phase Hessian norm is 48Y/(1+4Y²)³.
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    x = 1.*(u == 1.) - 2*u*v + (v == 1.)
+    poles = np.stack((x, u+v, x+4*u*v), axis=2)
+    s = surfacing.Surface(poles, 2, 2)
+    with np.errstate(divide="raise", invalid="raise"):
+        a, b = stripefield.Field(angles=[0., 90.]).metrics(s, 4, boundary=True, boundary_factor=2)
+    u, v = np.mgrid[.125:.875:4j, .125:.875:4j]
+    y = u+v
+    area = 4*abs(u-v)*np.sqrt(1+4*y*y)
+    rms = np.sqrt(np.average((48*y/(1+4*y*y)**3)**2, weights=area))
+    np.testing.assert_allclose([a["fieldRms"], a["fieldPeak"]], [rms, 3.])
+    assert sum(a["fieldPeakUV"]) == .5 and a["fieldPeakUV"][0] != a["fieldPeakUV"][1]
+    assert a["boundarySamples"] == 38 and b["boundarySamples"] == 36
+    np.testing.assert_allclose(b["excludedArea"], area[y == .5].sum()/area.sum())
+
+    # Rational reparameterization of an oblique plane. The diagonal
+    # remains singular. Keep the first regular centre on a true tie.
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    w = np.outer([1., 2., 4.], [1., 2., 4.])
+    p = np.stack((u*v, u+v, (u*v-2*(u+v))/8), axis=2)
+    row = stripefield.metrics(surfacing.Surface(p, 2, 2, weights=w), 8, peak_factor=2)
+    assert row["fieldPeak"] == 0. and row["fieldPeakUV"] == [.0625, .1875]
+
+
 def test_stripe_metrics_filter_singular_boundary_sites_per_light():
     from loadpath import stripefield, surfacing
 
@@ -5702,6 +5776,9 @@ if __name__ == "__main__":
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,
+              test_stripe_metrics_skip_roundoff_at_a_fold_in_each_sampling_grid,
+              test_stripe_metrics_recover_rational_derivatives_at_a_knot_and_seam,
+              test_stripe_metrics_preserve_phase_masks_and_area_across_a_diagonal_fold,
               test_stripe_metrics_filter_singular_boundary_sites_per_light,
               test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame,
               test_stripe_metrics_skip_a_triangular_apex_even_with_roundoff,
