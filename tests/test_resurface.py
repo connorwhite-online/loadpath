@@ -1404,6 +1404,40 @@ def test_fairing_rejects_a_sharper_oblique_section():
     assert paneltrim._fair_region(*original, None, None)[1] is original[1]
 
 
+def test_fairing_reuses_each_trim_only_within_its_own_combs():
+    from unittest.mock import patch
+    from loadpath import classa, paneltrim, surfacing
+
+    # Move the hole between trials. Both larger sheets reach the repeat
+    # at their own size, where only the shallower crown passes.
+    x = np.linspace(-20., 20., 21)
+
+    def fit(hole, span, height):
+        sheet = _panel_sheet(x, .5*np.cos(1.25*np.pi*x/20), 7, omit=[(2, hole)])
+        points = sheet.vertices * [span, span, height]
+        support = surfacing.fit_scattered_panel(points, .1*height, (6, 6))
+        return surfacing.trim_panel(support, sheet.faces)
+
+    base, steep, shallow = fit(6, 1., 1.), fit(7, 2., 2.2), fit(8, 2., 1.5)
+    reference, reports = {}, []
+    measure = classa._comb_metrics
+
+    def record(face, grid, faces, size):
+        result = measure(face, grid, faces, size)
+        reports.append((face, grid, size, result))
+        return result
+
+    with (patch.object(classa, "_comb_metrics", record),
+          patch.object(classa, "_face_eval", wraps=classa._face_eval) as evaluate,
+          patch.object(classa, "_inside", wraps=classa._inside) as classify):
+        assert not paneltrim._fairer_trim(base, steep, reference)
+        assert paneltrim._fairer_trim(base, shallow, reference)
+    assert evaluate.call_count == 3
+    assert classify.call_count == len(reports) == 8
+    for face, grid, size, result in reports:
+        assert result == measure(face, grid, [face], size)
+
+
 def test_fairing_preserves_the_own_size_energy_check():
     from loadpath import classa, paneltrim, surfacing
 

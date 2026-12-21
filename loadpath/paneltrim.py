@@ -9,6 +9,8 @@ Fixed-cut fairing with bisection, trisection and pole redistribution
 is checked on cosine, off-centre polynomial, perforated and double
 crowns and the disjoint Carrera trims. Facet-guided trisection is
 checked against the reopened Carrera reflections and normal errors.
+Reusing face evaluators during fairing is checked against fresh
+curvature reports on perforated sheets and the disjoint Carrera cuts.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -625,6 +627,8 @@ def _fairer_trim(face, candidate, reference=None):
     """Compare the same trimmed graph at the same physical scale.
 
     Reuse the original face's size and combs across trials on this cut.
+    Each trial gets its own evaluator and trim classifier. Reclassify
+    every grid, including the repeat at the candidate's own size.
     """
     from . import classa
 
@@ -632,12 +636,15 @@ def _fairer_trim(face, candidate, reference=None):
         reference = {}
     if "size" not in reference:
         reference["size"] = classa.part_size(face)
+    if "panel" not in reference:
+        reference["panel"] = classa._CombFace(face)
     size = reference["size"]
+    trial = classa._CombFace(candidate)
     for grid in (72, 143):
         if grid not in reference:
-            reference[grid] = classa._comb_metrics(face, grid, [face], size)
+            reference[grid] = classa._comb_metrics(face, grid, [reference["panel"]], size)
         old = reference[grid]
-        new = classa._comb_metrics(candidate, grid, [candidate], size)
+        new = classa._comb_metrics(candidate, grid, [trial], size)
         if not old or not new:
             return False
         a, b = old[0], new[0]
@@ -650,7 +657,7 @@ def _fairer_trim(face, candidate, reference=None):
     own = classa.part_size(candidate)
     if own <= size:
         return True
-    measured = classa._comb_metrics(candidate, 72, [candidate], own)
+    measured = classa._comb_metrics(candidate, 72, [trial], own)
     return bool(measured) and measured[0]["cvEnergy"] <= reference[72][0]["cvEnergy"]
 
 

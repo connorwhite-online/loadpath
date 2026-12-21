@@ -2112,6 +2112,22 @@ Carrera faces at grids 12, 36, 72 and 143, the median CPU time for this
 check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
 STEP I/O. All 908,300 query positions and answers matched.
 
+The dimensional fairing comparison keeps separate evaluators and trim
+classifiers for the original face and each trial. It repeats all queries
+at grids 72 and 143 and at the trial's own size when required. Across
+153 comparisons on the Carrera cuts, evaluator builds and trim box
+walks each fell from 445 to 243. All 876,328 OpenCascade query points
+and answers and all 445 curvature reports matched `4f23eca2`.
+
+The comparisons took 31.52 vs 29.95 CPU seconds (medians of five
+warm pairs on one logical CPU, alternating order by trial and pass).
+In a separate replay, full fairing on all 163 fixed cuts took 24.41
+vs 23.75 CPU seconds (means of two warm pairs, reversing the order
+on every cut for the second pair). Compare times within each study
+as CPU load varied. Both complete searches kept 73 improvements
+and the same STEP data. The unpaired builds took 254.08 vs 306.66
+CPU seconds, so the measurements establish no whole-build speedup.
+
 During fitting, the straight trim segments are already known in the
 unit UV square. Start each constant-U row with an OpenCascade query.
 Query again whenever the interval from the previous V station meets a
