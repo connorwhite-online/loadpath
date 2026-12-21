@@ -3709,6 +3709,45 @@ rose from 3.606340 to 3.606343 and distance RMS changed by less than
 0.000001 mm. The full and compressed 32-light fits matched each other
 on 256,020,000 raw zebra pixels at the offset directions, 35° and 80°.
 
+### Limiting temporary storage in a full light sweep
+
+Repeat the 32-light `--light-sweep` command above against `cd5530b1`.
+On the 4,225-site refinement grid the 100 residuals and nine derivatives
+occupy 29.0 MiB. The tensor solver used to copy the entire array to put
+each site's derivatives together. It now packs 238 sites at a time,
+keeping each light sum intact. The block size follows the 2 MiB basis
+budget, including the two residual vectors. Use a whole copy when it
+costs less than keeping the blocks alongside the local matrices and
+vectors. Both the two-light and compressed fits take that path.
+
+Alternate warm runs on one logical CPU with one BLAS thread. Time all
+six guarded fits including field setup, excluding scan preparation,
+STEP and grading. Bootstrap adjacent opposite-order pairs together.
+Measure peak allocation separately with `tracemalloc` and take the
+largest per-face median over three runs. This excludes untraced native
+allocations. The first measurements shared the host with geometry
+checks on other CPUs. Repeat the full sweep after the checks finish.
+
+| Balanced mixed rim | Pairs | Median CPU s | 95% interval for CPU savings | Peak MiB |
+|---|---:|---:|---:|---:|
+| 32 lights | 14 | 3.262 → 2.923 | 2.3–19.1% | 66.2 → 50.4 |
+| 32 lights after checks | 12 | 2.463 → 2.280 | 4.6–15.1% | — |
+| 32 lights compressed | 20 | 1.006 → 1.022 | −11.0–5.0% | 17.1 → 17.1 |
+| Two lights | 24 | 0.847 → 0.843 | −8.2–3.6% | 10.8 → 10.8 |
+
+Only the full sweep showed a clear timing change. The 144 matrices
+and right-hand sides of the normal equations matched bit for bit
+across the three configurations. All 66 STEP files matched
+apart from timestamps and translator counters. On the reopened full
+sweep, compare 704 × 704 cell centres and 2,816 midpoints per edge
+under 32 offset lights at `4.21875 + 5.625*i` degrees. OpenCascade D3
+gave reflection RMS 7.848 µrad/mm² and a sampled peak of 57.000 on
+the +X door rim. All 2,973,696 independent GLB hits stayed within
+0.5 mm, with RMS 0.14479 mm. All six faces retained A+ at 257 × 257
+and the worst triangle upper bound was 0.499096 mm rounded up at
+0.00001 mm precision. The 256,020,000 raw zebra pixels at the offset
+lights, 35° and 80° matched across revisions.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

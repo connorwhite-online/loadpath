@@ -65,6 +65,8 @@ The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Splitting each local Gram matrix by derivative order was checked against
 dense Jacobians and the original products on six Carrera windows.
+Packing derivative columns in blocks was checked against whole arrays
+on unequal grids and the six Carrera windows under 2 and 32 lights.
 Basis products assume fixed axes within a fit. Reuse across linearizations
 is checked against uncached products and the six Carrera windows.
 Reusing active constraints is checked against fresh projections and the
@@ -255,25 +257,53 @@ class _TensorBasis:
         first, leaving one small Gram matrix per sample.
         """
         derivs = fairfit._DERIVS
-        error = (partials @ (self @ delta)[:, :, None]).ravel() - r
-        projected = (error.reshape(len(partials), 1, -1) @ partials).reshape(*self.grid, -1)
-        nu, nv = self.poles
-        rhs = self.adjoint(projected)
-        del error, projected
-
-        # A single P.T @ P can dispatch a symmetric rank-k update for
-        # every tiny matrix. Write two rectangular products instead,
-        # separating the first and second derivatives from the thirds.
-        # Each row still contracts over all residual components at once.
+        n, components, width = partials.shape
         third = derivs.index((3, 0))
-        local = np.empty((len(partials), len(derivs), len(derivs)), dtype=partials.dtype)
-        for rows in (slice(None, third), slice(third, None)):
-            np.matmul(partials[:, :, rows].swapaxes(1, 2), partials, out=local[:, rows])
-        del partials  # The spline contractions only need the local matrices.
+
+        def project(p, step, values):
+            error = (p @ step)[:, :, 0] - values
+            return error[:, None, :] @ p
+
+        def products(p, out):
+            # A single P.T @ P can dispatch a symmetric rank-k update for
+            # every tiny matrix. Separate the third derivatives to keep
+            # two rectangular products, each summing over all lights.
+            for rows in (slice(None, third), slice(third, None)):
+                np.matmul(p[:, :, rows].swapaxes(1, 2), p, out=out[:, rows])
+
+        # Graph derivatives are contiguous along the sample axis. Packing
+        # them in blocks keeps the original columns alive alongside the
+        # local matrices and both vectors. Only do so if this saves space.
+        # Allow for the packed rows, their product and the subtraction.
+        per_site = components * (width + 2) * partials.itemsize
+        block = max(1, S._BASIS_CACHE_MAX_ENTRY // per_site)
+        overlap = n * width * (width + 2) * partials.itemsize
+        values = r.reshape(n, components)
+        if partials.flags.c_contiguous or partials.nbytes <= overlap + block * per_site:
+            p = np.ascontiguousarray(partials)
+            del partials
+            rhs = self.adjoint(project(p, (self @ delta)[:, :, None], values).reshape(*self.grid, width))
+            local = np.empty((n, width, width), dtype=p.dtype)
+            products(p, local)
+            del p
+        else:
+            step = (self @ delta)[:, :, None]
+            projected = np.empty((n, 1, width), dtype=np.result_type(partials, step, r))
+            local = np.empty((n, width, width), dtype=partials.dtype)
+            for start in range(0, n, block):
+                sites = slice(start, start + block)
+                p = np.ascontiguousarray(partials[sites])
+                projected[sites] = project(p, step[sites], values[sites])
+                products(p, local[sites])
+                del p
+            del partials, step
+            rhs = self.adjoint(projected.reshape(*self.grid, width))
+            del projected
 
         # Contract the shorter pole axis first. Its pair products occur
         # once per derivative pair, the longer ones only once per group.
-        local = local.reshape(*self.grid, len(derivs), len(derivs))
+        nu, nv = self.poles
+        local = local.reshape(*self.grid, width, width)
         if nu > nv:
             reversed_orders = [(j, i) for i, j in derivs]
             gram = self._gram(self.v, self.u, reversed_orders, local.swapaxes(0, 1)).T
@@ -356,7 +386,7 @@ def _partials(residual, jet, *, face_slopes=None):
     if graph:
         del perturbed
         partials = _complete_partials(residual, jet, partials)
-    return np.ascontiguousarray(partials)
+    return partials
 
 
 def _complete_partials(residual, jet, slopes):
@@ -370,7 +400,7 @@ def _complete_partials(residual, jet, slopes):
 
 
 def _linearise(residual, jet, basis):
-    J = _partials(residual, jet) @ basis
+    J = np.ascontiguousarray(_partials(residual, jet)) @ basis
     return J.reshape(-1, basis.shape[-1])
 
 
@@ -406,7 +436,7 @@ def _balanced_rim_equations(basis, loss, jet, delta, r):
     slopes = None
     if loss.field is None or type(loss.field) is Field:
         slopes = np.empty((*values.shape, 2))
-    partials = _partials(loss, jet, face_slopes=slopes)
+    partials = np.ascontiguousarray(_partials(loss, jet, face_slopes=slopes))
     length = np.linalg.norm(values, axis=1, keepdims=True)
     unit = np.divide(values, length, out=np.zeros_like(values), where=length > 0)
     transverse, radial = np.sqrt(3.), np.sqrt(15./9.)

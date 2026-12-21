@@ -3562,6 +3562,44 @@ def test_highlight_tensor_refinement_matches_dense_normal_equations():
         highlight.fit(np.zeros((24, 24, 3)), 2, poles=np.array([24, 24], np.int8))
 
 
+def test_highlight_packs_wide_graph_derivatives_without_splitting_light_sums():
+    from unittest.mock import patch
+    from loadpath import highlight as h, stripefield, surfacing as S
+
+    rng = np.random.default_rng(183)
+    poles = (8, 7)
+    nodes, weights = h._quadrature(poles, 3, boundary=True)
+    tensor = h._TensorBasis(poles, (51., 83.), nodes, None)
+    jet = tensor @ rng.normal(size=np.prod(poles))
+    delta = rng.normal(size=np.prod(poles))
+    rim = h._rim_rule(poles, 3)
+    # 88 sites leave a single sample at the end of three-site blocks.
+    # The two-light case would cost more to block than to pack in one go.
+    for lights in (2, 17):
+        field = stripefield.Field(angles=np.linspace(9., 171., lights), view=[1., -2., 3.])
+        loss = h._GraphLoss(field, weights, 6, rim, quadratic_weight=.1)
+        r = loss(jet).ravel()
+        columns = h._partials(loss, jet)
+        columns.flags.writeable = r.flags.writeable = False
+        whole = np.ascontiguousarray(columns)
+        expected = tensor.normal_equations(whole, delta, r)
+
+        packed = []
+        contiguous = np.ascontiguousarray
+
+        def record(a, *args, **kwargs):
+            if a.ndim == 3 and a.shape[1:] == columns.shape[1:]:
+                packed.append(len(a))
+            return contiguous(a, *args, **kwargs)
+
+        budget = 3 * (columns.shape[2] + 2) * columns.shape[1] * columns.itemsize
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", budget), patch.object(np, "ascontiguousarray", record):
+            actual = tensor.normal_equations(columns, delta, r)
+        assert packed == ([len(jet)] if lights == 2 else [3] * 29 + [1])
+        for a, b in zip(actual, expected):
+            np.testing.assert_array_equal(a, b)
+
+
 def test_highlight_local_gram_keeps_cross_terms_between_derivative_orders():
     from unittest.mock import patch
     from loadpath import highlight
@@ -6429,6 +6467,7 @@ if __name__ == "__main__":
               test_balanced_rim_matches_dense_sixth_power_model,
               test_balanced_rim_shares_only_builtin_slope_steps,
               test_highlight_tensor_refinement_matches_dense_normal_equations,
+              test_highlight_packs_wide_graph_derivatives_without_splitting_light_sums,
               test_highlight_local_gram_keeps_cross_terms_between_derivative_orders,
               test_highlight_blocked_products_match_both_rectangular_orientations,
               test_highlight_reuses_only_fixed_basis_products,
