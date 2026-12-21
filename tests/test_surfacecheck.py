@@ -123,6 +123,47 @@ def test_zebra_scan_flat_mirror_at_a_distant_origin():
     assert np.all(image == 140)
 
 
+def test_zebra_camera_flat_mirror_at_a_distant_origin():
+    u, v = np.mgrid[:6, :6]
+    poles = np.stack((u, v, 0*u), axis=2) * 2.**-10
+    panel = _Panel(poles + [2.**34, -2.**33, 2.**32], 5, 5)
+    cam = Camera(direction="top", width=65, height=41, ortho=5*2.**-10)
+    image = Q.zebra_surface(panel, cam, stripes=90, n=(21, 21))
+    # Differentiating the absolute coordinates makes this flat panel ripple.
+    assert np.all(image == 140)
+
+
+def test_zebra_camera_translation_preserves_rational_seams_and_sweep():
+    # Two rational patches share a sharp edge. All pole and camera
+    # differences remain exact after shifting the whole scene.
+    poles = np.array([[[x, y, .125*abs(y) + .0625*x*y] for y in (-1., 0., 1.)] for x in (-1., 1.)])
+
+    def images(shift, perspective, spline):
+        pair = [_Panel(poles[:, i:i+2] + shift, 1, 1, weights=[[1., 1.], [1.5, 1.5]]) for i in (0, 1)]
+        lens = dict(position=shift + [.125, -.0625, 3.], fov=39.) if perspective else {}
+        cam = Camera(direction="top", width=45, height=42, **lens)
+        options = dict(n=(9, 13), spline_normals=spline, stripes=56)
+        frames = list(Q.zebra_sweep(reversed(pair), cam, 3, **options))
+        # Reuse the same camera after automatic framing, reversing draw order.
+        np.testing.assert_array_equal(frames[0], Q.zebra_surfaces(pair, cam, **options))
+        assert np.all(frames[0][4:-4, 6:-6] != 255)
+        return frames
+
+    for perspective in (False, True):
+        for spline in (False, True):
+            local = images(np.zeros(3), perspective, spline)
+            moved = images(np.array([2.**41, -2.**40, 2.**39]), perspective, spline)
+            np.testing.assert_array_equal(moved, local)
+
+
+def test_zebra_camera_keeps_local_detail_with_distant_offscreen_patch():
+    poles = np.array([[[x, y, 0.] for y in (-.5, .5)] for x in (-.5, .5)])
+    near = _Panel(poles, 1, 1)
+    far = _Panel(8*poles - [2.**52, 0., 0.], 1, 1)
+    cam = Camera(position=(0., 0., 3.), direction="top", width=32, height=32, ortho=1.)
+    assert np.all(Q.zebra_surfaces([far, near], cam, n=(2, 2)) == 140)
+
+
 def test_zebra_scan_normal_is_independent_of_units():
     # Represent (u, v, uv/2) with denominator 1 + 2u. The homogeneous
     # X coefficients of u + 2u² are 0, 1/2, 3 in the quadratic basis.

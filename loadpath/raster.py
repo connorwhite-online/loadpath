@@ -125,11 +125,17 @@ class Camera:
         self.position = self._centre
         return self
 
-    def project(self, P):
+    def project(self, P, *, origin=None):
+        """Project world points or offsets from a shared world-space origin.
+
+        Keep the camera position in world coordinates for subsequent views.
+        Subtract it in the local frame to retain subpixel offsets on small
+        patches far from the world origin.
+        """
         P = np.asarray(P, float).reshape(-1, 3)
         if self.frame or self.position is None:
-            self.fit(P)
-        d = P - self.position
+            self.fit(P if origin is None else P + origin)
+        d = P - (self.position if origin is None else self.position - origin)
         x, y, z = d @ self.right, d @ self.up, d @ self.forward
         if self.perspective:
             zc = np.maximum(z, 1e-6)

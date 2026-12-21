@@ -32,7 +32,8 @@ catch a phantom ridge or a lump before anyone looks:
   crease and overlapping panels. Local spline normals checked against full
   derivatives at repeated knots and periodic seams. In-place RGB stripe shading
   checked against separate phase and intensity arrays on masked images
-  and six reopened Carrera windows.
+  and six reopened Carrera windows. Checked camera projection and
+  interpolated normals on a distant mirror and translated Carrera patches.
 """
 from __future__ import annotations
 
@@ -721,6 +722,16 @@ def _zebra_axis(surface, axis, count):
     return t, d
 
 
+def _normal_poles(surface):
+    # Only tangent directions matter. Remove the origin before weighting
+    # so its rounding error cannot look like a ripple. A common binary
+    # scale keeps the cross product and its squared length in range.
+    poles = surface.poles - surface.poles[0, 0]
+    _, exponent = np.frexp(np.max(np.abs(poles)))
+    np.ldexp(poles, -exponent, out=poles)
+    return poles
+
+
 def _zebra_normals(a, b):
     n = np.cross(a, b).reshape(-1, 3)
     # Reuse the cross product buffer and avoid a second XYZ grid of squares.
@@ -900,12 +911,7 @@ def _scan_setup(surface, width, height, angles, stripes):
     u, v = [(np.arange(n) + .5) / n for n in (width, height)]
     Bu = {i: surface._basis("u", u, i) for i in (0, 1)}
     Bv = {i: surface._basis("v", v, i) for i in (0, 1)}
-    # Only tangent directions matter. Remove the origin before weighting
-    # so its rounding error cannot look like a ripple. A common binary
-    # scale keeps the cross product and its squared length in range.
-    poles = surface.poles - surface.poles[0, 0]
-    _, exponent = np.frexp(np.max(np.abs(poles)))
-    np.ldexp(poles, -exponent, out=poles)
+    poles = _normal_poles(surface)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * v.nbytes))
 
     def block(start):
@@ -941,29 +947,55 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
 
 
 def _surface_angles(surfaces, camera, axis, n, spline_normals):
-    from .raster import _raster
+    from .raster import Camera, _raster
+    from .surfacing import Surface
     if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
+    surfaces = tuple(surfaces)
+    if not surfaces:
+        raise ValueError("zebra needs at least one surface")
+    # Shared edge vertices must be evaluated in the same frame, independent
+    # of patch order. Leave custom evaluators and camera projections alone.
+    native = [isinstance(s, Surface) and type(s).__call__ is Surface.__call__
+              and getattr(s.derivative, "__func__", None) is Surface.derivative for s in surfaces]
+    origin = None
+    if all(native) and getattr(camera.project, "__func__", None) is Camera.project:
+        # Remove only the translation common to the patch anchors. A
+        # distant off-screen patch must not displace a nearby one.
+        anchors = np.array([s.poles[0, 0] for s in surfaces])
+        origin = np.clip(0., anchors.min(axis=0), anchors.max(axis=0))
     points, samples, faces, patches = [], [], [], []
     offset = 0
-    for surface in surfaces:
+    for surface, standard in zip(surfaces, native):
         u, a = _zebra_axis(surface, "u", n[0])
         v, b = _zebra_axis(surface, "v", n[1])
-        points.append(surface(u, v).reshape(-1, 3))
+        if origin is None:
+            grid = surface(u, v)
+        else:
+            grid = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
+        points.append(grid.reshape(-1, 3))
         if spline_normals:
             samples.append(np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a)))))
             patches.append((surface, 2 * (len(u) - 1) * (len(v) - 1)))
+        elif standard:
+            # Tangents may use each patch's own origin. Keep one-sided
+            # derivative parameters distinct from the position grid.
+            Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
+            Bv = {i: surface._basis("v", b, i) for i in (0, 1)}
+            d = surface._partials(Bu, Bv, values=_normal_poles(surface), order=1)
+            samples.append(_zebra_normals(d[1, 0], d[0, 1]))
+            del d
         else:
             samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
         nv = len(v)
         i = np.arange(len(u) * nv).reshape(len(u), nv)[:-1, :-1].reshape(-1, 1) + offset
         faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
         offset += len(u) * nv
-    if not points:
-        raise ValueError("zebra needs at least one surface")
     # Project once per vertex. The generic mesh renderer would compute
     # face normals, then discard them in favour of the spline normals.
-    S = camera.project(np.concatenate(points))
+    vertices = np.concatenate(points)
+    S = camera.project(vertices) if origin is None else camera.project(vertices, origin=origin)
+    del vertices
     F = np.concatenate(faces)
     depth = np.full((camera.height, camera.width), np.inf)
     owner = np.full(depth.shape, -1, np.int64)
