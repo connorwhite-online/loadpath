@@ -4375,6 +4375,67 @@ def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
     assert rows == [stripefield.metrics(adapter, n=4, angle=a, peak_factor=3) for a in angles]
 
 
+def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
+    from types import SimpleNamespace
+    from loadpath import stripefield, surfacing
+
+    # One cardinal cubic has support [22h, 26h]. All four centre lines
+    # miss it and local refinement explores the flat first cell.
+    h = 1./32
+    knots = np.r_[np.zeros(4), np.arange(22, 27)*h, np.ones(4)]
+    x, y = np.meshgrid(np.convolve(knots[1:-1], np.ones(3)/3, "valid"), [0., 1.], indexing="ij")
+    z = np.zeros_like(x)
+    z[4] = h**3
+    surface = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 1, uknots=knots)
+    options = dict(n=4, angle=90., boundary=True, peak_factor=4)
+    coarse = stripefield.metrics(surface, **options)
+    assert coarse["fieldPeak"] == 0.
+    measured = stripefield.metrics(surface, span_samples=np.int64(1), **options)
+    assert abs(measured["fieldPeakUV"][0] - .75) == h/2
+    # At either inner midpoint |z'|=5h²/8, z''=-h/2 and |z'''|=3.
+    p = 5*h*h/8
+    expected = 6/(1+p*p)**2 + 6*p*(h/2)**2/(1+p*p)**3
+    np.testing.assert_allclose(measured["fieldPeak"], expected, rtol=1.e-12)
+    for key in coarse.keys() - {"fieldPeak", "fieldPeakUV"}:
+        assert measured[key] == coarse[key]
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "span_samples"):
+            stripefield.metrics(surface, span_samples=bad)
+    with np.testing.assert_raises_regex(ValueError, "native spline"):
+        stripefield.metrics(SimpleNamespace(derivative=surface.derivative), span_samples=2)
+
+
+def test_stripe_metrics_batch_span_probes_and_preserve_the_winner():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # More sites along v than a whole centre grid. Compare with one
+    # unsplit tensor grid and check that lights share the same batches.
+    rng = np.random.default_rng(81)
+    s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
+                          weights=rng.uniform(.5, 2., (5, 6)))
+    field = stripefield.Field(angles=[27., 123., 27.])
+    x, y = [(s.breaks(a)[:-1, None] + np.diff(s.breaks(a))[:, None] *
+             (.5 + .5*np.array([-1., 1.])/np.sqrt(2))).ravel() for a in "uv"]
+    d = np.stack([s.derivative(x, y, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+    t, _, frame = ff._Exact.tensor(d, frame=True)
+    direct = field._inspect(t, frame, uv=stripefield._grid_uv(x, y))
+    coarse = field.metrics(s, n=3, boundary=True)
+    with patch.object(ff._Exact, "tensor", wraps=ff._Exact.tensor) as frames:
+        rows = field.metrics(s, n=3, span_samples=2)
+    assert sum(len(call.args[0]) for call in frames.call_args_list) == 9 + len(x)*len(y)
+    assert max(len(call.args[0]) for call in frames.call_args_list) == 9
+    assert rows[0] == rows[2]
+    assert direct[0][0] > coarse[0]["fieldPeak"]
+    assert direct[1][0] < coarse[1]["fieldPeak"]
+    for row, centre, (peak, uv, _) in zip(rows, coarse, direct):
+        if peak <= centre["fieldPeak"]:
+            peak, uv = centre["fieldPeak"], centre["fieldPeakUV"]
+        np.testing.assert_allclose(row["fieldPeak"], peak, rtol=1.e-10)
+        np.testing.assert_allclose(row["fieldPeakUV"], uv)
+        assert row["fieldRms"] == centre["fieldRms"]
+
+
 def test_stripe_metrics_share_refined_axes_without_changing_either_search():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -4441,6 +4502,10 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     coarse = field.metrics(surface, n=2, boundary=True)
     with np.errstate(divide="raise", invalid="raise"):
         along, across = field.metrics(surface, n=2, peak_factor=2)
+        sampled = field.metrics(surface, n=2, span_samples=1)
+    assert sampled[0] == along
+    assert sampled[1]["fieldPeakUV"] == [.5, .5]
+    np.testing.assert_allclose(sampled[1]["fieldPeak"], 3.)
     assert along["excludedArea"] == across["excludedArea"] == 0.
     assert along["fieldPeakUV"] == coarse[0]["fieldPeakUV"]
     assert along["fieldPeak"] == 0.
@@ -4453,6 +4518,7 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     folded = surfacing.Surface(np.stack(((x == 1.) - x + .25, y, 0*x), axis=2), 2, 1)
     with np.errstate(divide="raise", invalid="raise"):
         rows = field.metrics(folded, n=2, peak_factor=2)
+        assert field.metrics(folded, n=2, span_samples=1) == rows
     assert all(r["fieldPeak"] == 0. and r["fieldPeakUV"] == [.25, .25] for r in rows)
 
 
@@ -6396,6 +6462,8 @@ if __name__ == "__main__":
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
+              test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
+              test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,

@@ -2786,6 +2786,16 @@ strongest actual sample, keeping the original on a tie. This also works
 without `boundary=True`. Area averages and perimeter reports stay fixed.
 The search is local. Increase `n` to check for a peak in another region.
 
+For a native spline, pass `span_samples=12` to probe every nonempty
+knot cell independently of the winning centre. This adds up to 12 × 12
+Chebyshev nodes per cell, concentrated near the knots. The lights share
+these probes. The strongest interior sample sets `fieldPeak` and
+`fieldPeakUV`. RMS, excluded area and boundary reports stay fixed.
+On the reopened Carrera windshield (`balancedRim`, 98.4375°), with
+`n=65` and both refinement factors at 4, this raised the interior
+reading from 11.354 to 11.904 µrad/mm². A 257 × 257 grid with the same
+refinement gave 11.949 µrad/mm². Both searches can miss narrower peaks.
+
 When both factors are equal and greater than one, the local axes are
 slices of the perimeter grid. Native splines reuse the basis rows through
 the third derivative. Each light still searches only its own neighbourhood.

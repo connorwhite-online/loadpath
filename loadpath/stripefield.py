@@ -29,6 +29,8 @@ Checked direct complex Hessian writes against separate phase arrays
 on oblique and singular lights and both slope steps of the six fits.
 Checked four-direction compression against full angular normal equations
 and dense light sweeps on the six Carrera windows.
+Checked span probes on a compact cubic ridge, a folded chart and
+the six reopened Carrera panels against denser interior grids.
 """
 from functools import lru_cache
 
@@ -507,7 +509,8 @@ class Field:
                 rows.append(_report(rms, peak, i, centres))
         return rows
 
-    def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1):
+    def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
+                span_samples=None):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -536,6 +539,12 @@ class Field:
         centres along each axis, stopping short of the UV boundary. Recheck
         the surface at the new sites without changing the area averages.
         This local search can miss a stronger peak elsewhere.
+
+        For native splines, span_samples=k also searches a k × k grid
+        of Chebyshev nodes inside each nonempty knot cell. This samples
+        narrow spans and both sides of knots without relying on the
+        strongest centre. Only fieldPeak and fieldPeakUV can change.
+        The resulting peak is still a sample, not an upper bound.
         """
         from .surfacing import Surface
 
@@ -549,6 +558,12 @@ class Field:
         u = (np.arange(n) + .5) / n
         native = (isinstance(surface, Surface)
                   and getattr(surface.derivative, "__func__", None) is Surface.derivative)
+        if span_samples is not None:
+            if (isinstance(span_samples, bool) or not isinstance(span_samples, (int, np.integer))
+                    or span_samples < 1):
+                raise ValueError("span_samples must be a positive integer")
+            if not native:
+                raise ValueError("span_samples requires a native spline surface")
         if native:
             # Translate before weighting. Cancellation of the world origin
             # can otherwise turn a singular reflection into a false peak.
@@ -575,7 +590,7 @@ class Field:
         check = None
         if native and getattr(surface._basis, "__func__", None) is Surface._basis:
             check = _rank_filter(surface)
-        centres = u if boundary or peak_factor > 1 else None
+        centres = u if boundary or peak_factor > 1 or span_samples is not None else None
         d = jets(u, u)
         if check is not None:
             normal = fairfit._Exact._cross(d[:, 0], d[:, 1])
@@ -627,6 +642,8 @@ class Field:
         if peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
                                grid if shared else None, native, check)
+        if span_samples is not None:
+            self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
         if boundary:
             sides = corners = ()
             if native:
@@ -638,6 +655,32 @@ class Field:
             for row, (peak, uv, count) in zip(rows, self._boundary(grid_jets, grid, sides, corners, check)):
                 row.update(boundaryPeak=peak, boundaryPeakUV=uv, boundarySamples=count)
         return rows
+
+    def _span_peaks(self, surface, jets, rows, count, budget, check):
+        # Cluster probes near each span end, where the strongest rates
+        # can lie. Avoid evaluating an ambiguous derivative at a knot
+        # even when an interior site rounds onto the endpoint.
+        nodes = (1 + np.polynomial.chebyshev.chebpts1(count)) / 2
+
+        def sites(axis):
+            breaks = surface.breaks(axis)
+            lo, hi = breaks[:-1, None], breaks[1:, None]
+            t = lo + (hi - lo) * nodes
+            return np.unique(t[(lo < t) & (t < hi)])
+
+        x, y = sites("u"), sites("v")
+        if not len(x) or not len(y):
+            return
+        # Visit in UV order, retaining at most one centre grid's worth
+        # of jets at a time. Share each set of frames across all lights.
+        step = max(1, budget // len(y))
+        for i in range(0, len(x), step):
+            for j in range(0, len(y), budget):
+                u, v = x[i:i+step], y[j:j+budget]
+                t, frame, uv, _ = self._probe_frames(jets(u, v), _grid_uv(u, v), check)
+                for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
+                    if peak is not None and peak > row["fieldPeak"]:
+                        row.update(fieldPeak=peak, fieldPeakUV=point)
 
     def _refine_peaks(self, jets, u, rows, factor, grid, native, check):
         from .surfaceedit import _span_grid
@@ -928,15 +971,16 @@ def _singular_boundary(surface):
     return sides, corners, apex
 
 
-def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1):
+def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
+            span_samples=None):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
     the area fraction excluded by singular phase directions.
-    See Field.metrics for optional boundary inspection and local peak refinement.
+    See Field.metrics for boundary, local and knot span peak inspection.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
-                                        peak_factor=peak_factor)[0]
+                                        peak_factor=peak_factor, span_samples=span_samples)[0]
 
 
 def _hessian_and_norm2(h, m):
