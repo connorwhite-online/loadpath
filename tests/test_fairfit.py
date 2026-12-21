@@ -6106,6 +6106,73 @@ def test_highlight_refine_reuses_bracket_projections():
         assert len(seen) == len(set(seen))
 
 
+def test_highlight_backtrack_projects_the_anchor_after_a_new_constraint():
+    from loadpath.highlight import _refine
+
+    # Fit 4 inside the unit RMS ball, starting at -1. A curvature
+    # screen requires h <= .6. The first midpoint h=0 fails the
+    # triangle check, which adds the tighter bound h >= .25.
+    unit = np.eye(1)
+    for fail in (False, True):
+        checked, anchors = [], []
+
+        def certify(net):
+            checked.append(net.item())
+            return net.item() >= .25
+
+        def project(trial, modes, keep):
+            if not checked:
+                return trial
+            if trial.item() == -1.:
+                np.testing.assert_array_equal(keep, [1.])
+                anchors.append(trial.item())
+                if fail:
+                    return None
+            return np.maximum(trial, .25)
+
+        result = _refine(-unit, project, unit[None], lambda h: h - 4, np.zeros(1),
+                         (unit, unit), unit, count=1, multiplier=3., certify=certify,
+                         screen=lambda h: h.item() <= .6)
+        assert anchors == [-1.]
+        # The .625 midpoint still fails the screen. Only the next
+        # halving to .4375 can pass all checks.
+        np.testing.assert_allclose(checked, [0.] if fail else [0., .4375], atol=1e-12)
+        np.testing.assert_allclose(result, [[-1. if fail else .4375]])
+
+
+def test_highlight_repeated_triangle_constraint_keeps_the_certified_net():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror
+
+    x, y = np.mgrid[-40.:40.:19j, -30.:30.:15j]
+    scan = np.stack((x, .4*(2 - (x/40)**2 - (y/30)**2)*(1 + x/80), y), axis=-1)
+    samples = np.array([[0., 0., -40., 0., -30.], [1., 0., 40., 0., -30.],
+                        [0., 1., -40., 0., 30.], [1., 1., 40., 0., 30.]])
+    opts = dict(axis=1, energy="angular", poles=(7, 8), peak_samples=samples,
+                peak_triangles=[[0, 1, 2], [1, 2, 3]], triangle_precision=.0001)
+    initial = highlight.fit(scan, **opts)
+    evaluate = panelerror._triangle_peak
+    reached = False
+    targets = iter((.1, .2, .1))
+
+    def overlapping(*args):
+        nonlocal reached
+        if not reached:
+            peak = evaluate(*args)
+            reached = peak == initial.fit["trianglePeak"]
+            return peak
+        # Model overlapping sheets at the same UV. Install both heights
+        # once. Repeating the first must terminate the retry loop.
+        return dict(upper=.501, uv=[.5, .5], point=[0., next(targets), 0.])
+
+    with patch.object(panelerror, "_triangle_peak", overlapping):
+        result = highlight.fit(scan, **opts, refine=2)
+    assert next(targets, None) is None
+    assert result.fit["triangleWitnessUV"] == initial.fit["triangleWitnessUV"] + [[.5, .5]]*2
+    np.testing.assert_array_equal(result.poles, initial.poles)
+    assert result.fit["trianglePeak"] == initial.fit["trianglePeak"]
+
+
 def test_triangle_guard_catches_a_bow_between_side_panel_probes():
     from loadpath.highlight import fit
 
@@ -6514,6 +6581,8 @@ if __name__ == "__main__":
               test_interior_focus_rejection_keeps_the_last_bound_and_stops,
               test_focus_retry_counts_against_budget_and_keeps_last_certified_net,
               test_highlight_refine_reuses_bracket_projections,
+              test_highlight_backtrack_projects_the_anchor_after_a_new_constraint,
+              test_highlight_repeated_triangle_constraint_keeps_the_certified_net,
               test_triangle_guard_catches_a_bow_between_side_panel_probes,
               test_triangle_refinement_follows_a_moving_peak,
               test_control_prior_interpolates_taper_and_tracks_mesh_scale,

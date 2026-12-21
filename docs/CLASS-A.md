@@ -3571,8 +3571,8 @@ When compression is requested, `lightsCompressed` in the fit report
 records whether the solver used it. The distance band, triangle checks
 and refinement rules are unchanged.
 
-On one logical CPU with one BLAS thread, alternate the order over
-12 warm pairs of six fits. Include field construction and all guards.
+At `e05cbe31`, alternate the order on one logical CPU with one BLAS
+thread over 12 warm pairs of six fits. Include field construction and all guards.
 Exclude input preparation, STEP, grading and rendering. Median wall
 time fell from 11.364 s to 4.716 s. Median CPU time fell from 11.335 s
 to 4.709 s, a 58.5% saving (95% paired bootstrap interval 56.1–62.1%,
@@ -3612,6 +3612,68 @@ RMS multiplier search stopped at slightly different feasible points.
 One of 15,060,000 zebra pixels at 35° and 80° changed by one grey level.
 All twelve STEP faces retained A+ and stayed inside the triangle limit.
 Use the full calculation when reproducing individual rounding decisions.
+
+### Keeping shorter steps inside new triangle constraints
+
+Repeat the 32-light command above against `5c216d51`. A new peak
+inside a triangle adds a limit on the spline height at that UV.
+The last certified net can satisfy the triangle bound but lie outside
+the tighter limit used for projection. Halving a step toward that net
+can undo the latest correction. On a single-face retry, try the full
+step first. Before halving it, project the old endpoint through the
+updated point limits and check the RMS budget along the segment.
+Recheck loss, curvature and the triangle bound as before. If the same
+UV and target height fail again, retain the last certified net.
+Overlapping triangles with distinct target heights keep separate limits.
+
+The windshield had 153 recorded witnesses but only ten distinct
+constraints. The revised fit needed ten and completed the second
+refinement. Point projections fell from 468 to 44, curvature screens
+from 728 to 18 and triangle checks from 155 to 13. Both the full and
+compressed sweeps made the same number of calls.
+
+Alternate parent and revised fits after warm-up on one logical CPU
+with one BLAS thread. Include field setup and all fitting checks.
+Exclude input preparation, STEP, grading and rendering. Times are
+median elapsed seconds for the same six guarded windows. Intervals
+bootstrap adjacent pairs of opposite order together.
+
+| Balanced mixed rim | Pairs | Six before → after | Windshield before → after | 95% interval for six-window savings |
+|---|---:|---:|---:|---:|
+| 32 lights | 8 | 13.265 → 3.079 | 10.778 → 0.696 | 74.7–77.8% |
+| 32 lights compressed | 10 | 5.725 → 1.124 | 4.821 → 0.271 | 78.9–81.5% |
+| Two lights | 16 | 0.736 → 0.749 | 0.173 → 0.180 | −8.9–7.2% |
+
+The speedup depends on repeated failures. The two-light control
+had unchanged poles and no clear timing difference.
+
+Inspect the reopened windshield with OpenCascade D3 at 640 × 640 cell
+centres and 2,560 midpoints per edge, disjoint from the fitting sites.
+Use 32 offset lights at `3.65625 + 5.625*i` degrees. Reflection values
+are in µrad/mm². Compare distances against first hits on the pinned GLB.
+
+| Windshield, 32-light fit | Before | After |
+|---|---:|---:|
+| Interior peak | 22.946 | 22.597 |
+| Rim peak | 23.243 | 22.886 |
+| Direction RMS | 1.91476 | 1.91542 |
+| Spacing RMS | 2.99179 | 2.98979 |
+| Combined RMS | 3.55206 | 3.55073 |
+| Distance RMS (mm) | 0.205965 | 0.205973 |
+| Triangle upper bound (mm, rounded up) | 0.499090 | 0.499078 |
+
+Both sampled peaks fell under every offset light. Direction RMS rose
+under 26 lights. The two-light balanced fit still gave a lower
+windshield rim peak of 20.633. Across all six windows the worst peak
+remained 57.005 on the +X door. All 2,457,600 rays per sweep stayed
+within 0.5 mm. At 0.00001 mm triangle precision, all six windows
+remained inside the limit and retained A+ at 257 × 257.
+
+Of 66 STEP exports, 63 matched after removing timestamps and translator
+counters. The quartic windshield also changed slightly. Its field RMS
+rose from 3.606340 to 3.606343 and distance RMS changed by less than
+0.000001 mm. The full and compressed 32-light fits matched each other
+on 256,020,000 raw zebra pixels at the offset directions, 35° and 80°.
 
 ### A second pass for concentrated reflection peaks
 

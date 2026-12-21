@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+Checked backtracking after a new triangle constraint on a scalar
+projection and the reopened Carrera windshield under 32 lights.
 Checked angular compression on a nearly unconstrained graph, a guarded
 side panel and the six reopened windows under 32 strip lights.
 The mixed quadratic and quartic refinement was checked against both
@@ -846,6 +848,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     across each triangle. The caller is responsible for domain coverage.
     Recheck the full triangle bound on each refinement. If the peak moves,
     constrain the new location and retry from the last certified net.
+    Before shortening a retry, project the old endpoint through the
+    added constraints. A repeated constraint leaves the certified net
+    in place if the triangle bound still fails.
     """
     from scipy.optimize import brentq
     X = np.asarray(points, float)
@@ -1049,6 +1054,7 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             used, inverse = np.unique(faces.ravel(), return_inverse=True)
             mesh = samples[used, 2:], inverse.reshape(faces.shape), samples[used, :2]
             witnesses = []
+            installed = set()
             limit -= triangle_precision
 
             # The scan is an open polynomial graph. Only the height poles
@@ -1078,8 +1084,15 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                     return True
                 # The lower bound at this witness exceeds the projection
                 # limit. Feed it back to the next constrained solve.
-                witnesses.append(peak["uv"])
                 u, v = peak["uv"]
+                # Different sheets can have different heights at one UV.
+                # Reinstalling the exact same slab cannot tighten a retry.
+                # As on a whole grid, keep the last certified net instead.
+                contact = (u, v, peak["point"][axis])
+                if check is not None and contact in installed:
+                    raise ValueError("cannot resolve a repeated triangle constraint")
+                installed.add(contact)
+                witnesses.append(peak["uv"])
                 U = np.vstack((U, S.basis(poles[0], 5, False, [u])))
                 W = np.vstack((W, S.basis(poles[1], 5, False, [v])))
                 values = np.append(values, peak["point"][axis])
@@ -2445,11 +2458,15 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         # A moving peak adds a point constraint, not a new linearization.
         # Reuse the Jacobian, eigensystem and original RMS budget. Limit
         # retries as in the initial projection and retain the last safe net.
-        for _ in range(c.size + 1):
+        for retry in range(c.size + 1):
             best, multiplier = solve(rhs, multiplier)
             if best is None:
                 return heights
-            step = backtrack(best)
+            # A newly added witness may exclude the old endpoint from
+            # the tighter projection slabs. Halving toward it can undo
+            # the projection and generate that same witness indefinitely.
+            # The grid solver handles its own balanced step below.
+            step = backtrack(best, project_anchor=retry > 0 and not isinstance(residual, _GridLoss))
             if step is None and isinstance(residual, _GridLoss) and isinstance(basis, _TensorBasis):
                 step = balance_step(best)
             if step is None:
