@@ -947,8 +947,9 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
 
 
 def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
+    from tempfile import TemporaryDirectory
     from unittest.mock import patch
-    from loadpath import classa, surfacing
+    from loadpath import classa, step, surfacing
 
     # The incoming line can round its endpoint closer to (.5, .5)
     # than the outgoing line's start. Ask OCCT at the tip, even though
@@ -969,6 +970,46 @@ def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
     # One row farther out, only the low horizontal band meets the row.
     assert not np.any(np.all(probes == (axis[9], .5), axis=1))
     np.testing.assert_array_equal(actual, classa._inside(face, uv))
+
+    # On readback there are no input loops. Recover the tip from the
+    # ordered wire and keep the next row clear of unnecessary probes.
+    with TemporaryDirectory() as folder:
+        saved = step.write_step(face, os.path.join(folder, "tip.step"), pcurves=True,
+                                decimals=None, verify=True, keep_readback=True)
+    reopened, = classa._topology(saved["readBackShape"])[0]
+    for trim in (face, reopened):
+        with patch.object(classa, "_inside", wraps=classa._inside) as classify:
+            actual = classa._spline_inside(trim, uv, axis, axis)
+        probes = classify.call_args.args[1]
+        assert np.any(np.all(probes == .5, axis=1))
+        assert not np.any(np.all(probes == (axis[9], .5), axis=1))
+        np.testing.assert_array_equal(actual, classa._inside(trim, uv))
+
+
+def test_panel_comb_defers_the_whole_face_for_a_tiny_uv_hole():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+    from loadpath import classa, surfacing
+
+    # This opening has real width in 3D, but its projected area is
+    # below the kernel's orientation test. Even a grid point outside
+    # its UV box can change classification when the kernel switches.
+    w = Precision.Confusion_s() / 10
+    x = [0., .500001, .500001 + w, 1.]
+    y = [0., .5 - w/2, .5 + w/2, 1.]
+    sheet = _panel_sheet(x, np.zeros(4), 4, omit=[(1, 1)])
+    u, v = np.meshgrid(np.linspace(0., 1., 6), np.linspace(0., 1., 6), indexing="ij")
+    support = surfacing.Surface(1.e4*np.stack((u, v, .005*u*v), axis=2), 5, 5)
+    support.sample_uv = np.array([(a, b) for b in y for a in x])
+    face, loops = surfacing._trim_panel_with_loops(support, sheet.faces)
+    axis = np.linspace(0., 1., 17)
+    uv = np.column_stack([np.repeat(axis, len(axis)), np.tile(axis, len(axis))])
+    expected = classa._inside(face, uv)
+    for classify, args in ((classa._spline_inside, ()), (classa._panel_inside, (loops,))):
+        with patch.object(classa, "_inside", wraps=classa._inside) as query:
+            actual = classify(face, uv, axis, axis, *args)
+        np.testing.assert_array_equal(query.call_args.args[1], uv)
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_nested_comb_reuses_only_the_unchanged_face():

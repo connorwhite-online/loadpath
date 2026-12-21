@@ -2119,6 +2119,23 @@ Carrera faces at grids 12, 36, 72 and 143, the median CPU time for this
 check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
 STEP I/O. All 908,300 query positions and answers matched.
 
+For a reopened face whose wires consist entirely of straight lines in
+the unit UV square, the grader can now use the same row queries as
+during fitting (below). It first reconstructs and checks the wires on
+the STEP face. Curved trims retain the wider brackets. If a straight
+loop is too small to resolve its orientation, OpenCascade can switch
+classifiers for the entire face. Both paths then query every station,
+even far from the loop. A tiny hole on a 10,000 mm sheet exposed a
+missed station outside the hole's box during fitting.
+
+On the 163 reopened disjoint Carrera faces, the four grids above
+required 585,749 queries instead of 908,300 on `cd5530b1`. All
+4,412,899 classifications matched pointwise OpenCascade. Median CPU
+time for these checks fell from 19.56 to 14.29 seconds in four warm
+pairs on one logical CPU, excluding STEP I/O. The STEP geometry and
+all 652 comb reports were identical. These are individual open faces
+with no graded joins between them.
+
 The dimensional fairing comparison keeps separate evaluators and trim
 classifiers for the original face and each trial. It repeats all queries
 at grids 72 and 143 and at the trial's own size when required. Across

@@ -128,10 +128,11 @@ pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
-Candidate panel grid masks are checked against pointwise classification
-on notched and perforated sheets, near a trim tip and on the disjoint
-Carrera panels. Shared comb normals are checked against
-directional frames on a rational patch and at collapsed sphere poles.
+Panel grid masks are checked against pointwise classification on
+notched and perforated sheets, at a tiny hole and a trim tip, and on
+the disjoint Carrera panels before and after STEP import.
+Shared comb normals are checked against directional frames on a
+rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
 calculation on skewed patches and every trial of six Carrera window fits.
 Trimmed combs and curvature rates are checked on a notched patch and
@@ -1881,7 +1882,9 @@ def _spline_inside(face, uv, us, vs):
             return _inside(face, uv)
         if panel is not None:
             panel.trim_boxes = len(uv), bounds
-    return _inside_runs(face, uv, us, vs, bounds[:, 0], bounds[:, 1])
+    segments, straight = bounds
+    classify = _line_runs if straight else _inside_runs
+    return classify(face, uv, us, vs, segments[:, 0], segments[:, 1])
 
 
 def _spline_boxes(face, samples):
@@ -1911,6 +1914,7 @@ def _spline_boxes(face, samples):
     segments, hulls = [], []
     for wire in wires:
         path = []
+        previous_hulls = len(hulls)
         walk = BRepTools_WireExplorer(wire)
         while walk.More():
             edge = walk.Current()
@@ -1936,23 +1940,47 @@ def _spline_boxes(face, samples):
         ends = np.asarray(path)
         if np.any(np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0)) > _UV_TOL):
             return None
+        if len(hulls) == previous_hulls and not _resolved_line_loop(ends[:, 0]):
+            return None
         segments.extend(path)
     segments.extend(hulls)
     bounds = np.asarray(segments)
     if not np.isfinite(bounds).all():
         return None
-    return bounds
+    # Only the validated pcurves of this face can establish a straight
+    # outline on readback. Keep the wider brackets for spline hulls
+    # and for coordinates outside the unit panel domain.
+    straight = not hulls and bounds.min() >= -_UV_TOL and bounds.max() <= 1 + _UV_TOL
+    return bounds, straight
+
+
+def _resolved_line_loop(loop):
+    """Can the classifier resolve the orientation of this straight wire?"""
+    from OCP.Precision import Precision
+    from .surfacing import _signed_area
+
+    # IntTools_FClass2d can switch the entire face to a different
+    # classifier if even one UV polygon falls below SquareConfusion.
+    # Allow for endpoint uncertainty around the perimeter as well.
+    # An uncertain wire needs a pointwise check, even outside its box.
+    perimeter = np.abs(loop - np.roll(loop, 1, axis=0)).sum()
+    return abs(_signed_area(loop - loop[0])) > Precision.SquareConfusion_s() + 2 * _UV_TOL * perimeter
 
 
 def _panel_inside(face, uv, us, vs, loops):
-    """Classify the straight UV segments just supplied to trim_panel.
+    """Classify the straight UV segments just supplied to trim_panel."""
+    if not all(_resolved_line_loop(loop) for loop in loops):
+        return _inside(face, uv)
+    start = np.concatenate(loops)
+    end = np.concatenate([np.roll(loop, -1, axis=0) for loop in loops])
+    return _line_runs(face, uv, us, vs, start, end)
 
-    At fixed U the state can change only if the gap from the previous
+
+def _line_runs(face, uv, us, vs, start, end):
+    """At fixed U the state can change only if the gap from the previous
     V station meets a segment box. Query all stations in each box and
     the first one after it, even when the entire box lies in one gap.
     """
-    start = np.concatenate(loops)
-    end = np.concatenate([np.roll(loop, -1, axis=0) for loop in loops])
     # In the unit panel domain allow one extra UV tolerance for rounding
     # the far endpoint of an OCCT line from its direction and length.
     # This expands only the query set, never the classifier tolerance.
