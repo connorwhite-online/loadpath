@@ -5681,6 +5681,62 @@ def test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale():
         np.testing.assert_array_equal(actual[edge], 0.)
 
 
+def test_balanced_mixed_face_and_rim_gradients_in_solve_coordinates():
+    from loadpath import highlight as h, stripefield
+
+    rng = np.random.default_rng(101)
+    poles = (6, 7)
+    transforms = [rng.normal(size=(n, n)) for n in poles]
+    for power, order in ((4, 6), (6, 9)):
+        nodes, weights = h._quadrature(poles, order, boundary=True)
+        basis = h._TensorBasis(poles, (4., 7.), nodes, transforms)
+        jet = basis @ rng.normal(0., .01, 42)
+        rim = h._rim_rule(poles, order)
+        loss = h._GraphLoss(stripefield.Field(), weights, power, rim, quadratic_weight=1.7)
+        energies, gradients = loss.face_and_rim_gradients(basis, jet, loss(jet).ravel())
+
+        def integrals(values):
+            return np.array([np.sum(values[rows]**2) for rows in (weights[:, 0] > 0, rim[0])])
+
+        np.testing.assert_allclose(energies, integrals(loss(jet)), rtol=1e-13)
+        for direction in rng.normal(size=(3, 42)):
+            trial = loss(jet + 1e-30j*(basis @ direction))
+            np.testing.assert_allclose(2*gradients @ direction, integrals(trial).imag*1e30, rtol=1e-11)
+
+
+def test_balanced_mixed_rim_recovers_a_stalled_round_and_preserves_the_incumbent():
+    from unittest.mock import patch
+    from loadpath import highlight as h, stripefield
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    start = h.fit(**opts)
+    opts.update(refine_loss="mixed_rim", balance_rim=True)
+    first = h.fit(**opts, refine=1)
+    # Every halving of the second proposal raises the rim integral.
+    with patch.object(h, "_slope_mix", return_value=0.) as mix:
+        stalled = h.fit(**opts, refine=2)
+    assert mix.called and mix.call_args.args[0][1] > 0
+    np.testing.assert_array_equal(stalled.poles, first.poles)
+    assert stalled.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+    second = h.fit(**opts, refine=2)
+    nodes, weights = h._quadrature(opts["poles"], 9, boundary=True)
+    basis = h._TensorBasis(opts["poles"], (60., 80.), nodes, None)
+    rim = h._rim_rule(opts["poles"], 9)
+    loss, _ = h._mixed_start(basis, start.poles[:, :, 1].ravel(), stripefield.Field(),
+                             weights, rim=rim, balance_rim=True)
+
+    def integrals(surface):
+        values = loss(basis @ surface.poles[:, :, 1].ravel())
+        return np.array([np.sum(values[rows]**2) for rows in (weights[:, 0] > 0, rim[0])])
+
+    assert np.all(integrals(second) < integrals(first))
+    assert second.fit["rmsDeviation"] <= start.fit["rmsDeviation"]
+    assert second.fit["trianglePeak"]["upper"] <= .5
+
+
 def test_balanced_mixed_rim_targets_both_peaks_and_keeps_the_certificate_on_rejection():
     from unittest.mock import patch
     from loadpath import highlight, panelerror, stripefield, surfacing
@@ -6640,6 +6696,8 @@ if __name__ == "__main__":
               test_mixed_rim_applies_the_power_correction_only_on_padded_rows,
               test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
               test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale,
+              test_balanced_mixed_face_and_rim_gradients_in_solve_coordinates,
+              test_balanced_mixed_rim_recovers_a_stalled_round_and_preserves_the_incumbent,
               test_balanced_mixed_rim_targets_both_peaks_and_keeps_the_certificate_on_rejection,
               test_mixed_adaptive_rim_weights_follow_arc_length_and_both_integrals_must_fall,
               test_mixed_adaptive_rim_selects_edge_peaks_and_keeps_the_triangle_bound,

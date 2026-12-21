@@ -17,6 +17,8 @@ The quadratic face and sixth-power rim fit was checked on unequal
 spans, a crowned scan and the same six windows after STEP readback.
 Adding a sixth power on the face with separate descent on the rim
 was checked against complex steps and independent lights after STEP.
+Checked a stalled face and rim retry against complex-step gradients,
+a synthetic crown and the six reopened windows under offset lights.
 Checked the rim-only power correction against a full-grid evaluation
 on oblique jets and the six windows, including both slope steps.
 Sharing the initial mixed residual was checked against fresh evaluations
@@ -668,6 +670,16 @@ class _GraphLoss:
         return all(np.sum(trial[rows]**2) < np.sum(previous[rows]**2)
                    for rows in (interior, ~interior))
 
+    def face_and_rim_gradients(self, basis, jet, r):
+        """Return the two energies and their half-gradients at a stalled fit."""
+        values = r.reshape(len(jet), -1)
+        local = np.einsum("ni,nij->nj", values, _partials(self, jet))
+        interior = self.weights[:, 0] > 0
+        energy = np.array([np.sum(values[rows]**2) for rows in (interior, ~interior)])
+        split = np.stack((interior, ~interior))[:, :, None] * local
+        gradients = basis.adjoint(split.reshape(2, *basis.grid, -1))
+        return energy, gradients.reshape(2, -1)
+
     def fixed_slope_partials(self, jet, out):
         # At fixed slopes the frame, surface area and arc length are
         # constant. Both slope columns still use the complete loss above.
@@ -821,6 +833,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     Set balance_rim=True here to add the sixth power on the face and
     require separate decreases of the combined face integral and the
     perimeter integral. rimStatus is 'accepted' or 'fallback' as above.
+    In either balanced mixed mode, if halving fails and one integral
+    initially rises, retry within the round by shifting the proposal
+    toward that integral. Both original descent checks still apply.
     'sextic' spends the first refine // 2 rounds on quartic refinement
     and the rest on the sixth power. Keep the quartic result unless the
     sampled maximum of the same local norm also falls, including the
@@ -1608,7 +1623,7 @@ class _GridLoss:
 def _slope_mix(a, b):
     """Minimize the largest relative slope on the segment from a to b.
 
-    The upper envelope of the three lines has a minimum at an endpoint
+    The upper envelope of the lines has a minimum at an endpoint
     or a pairwise crossing. Prefer the original direction on a tie.
     """
     fractions = [0., 1.]
@@ -2419,11 +2434,20 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             best = (anchor + best)/2
 
     def balance_step(best):
+        nonlocal split
         # A positive first derivative persists under small halvings.
         # Tilt the linear term toward the worst relative rate, keeping
         # the common Hessian and the total reference weight.
-        energy = residual.reference
-        gradients = residual.gradients
+        if isinstance(residual, _GridLoss):
+            energy, gradients = residual.reference, residual.gradients
+        elif isinstance(residual, _GraphLoss) and residual.rim is not None and accept_loss is not None:
+            # Only rebuild the two component derivatives on a stall.
+            # Active triangle constraints can change the step, not the jet.
+            if split is None:
+                split = residual.face_and_rim_gradients(basis, jet, r)
+            energy, gradients = split
+        else:
+            return
         if not np.all(energy > 0):
             return
         relative = gradients / energy[:, None]
@@ -2485,6 +2509,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
         if not np.any(rhs):
             break
 
+        split = None
         # A moving peak adds a point constraint, not a new linearization.
         # Reuse the Jacobian, eigensystem and original RMS budget. Limit
         # retries as in the initial projection and retain the last safe net.
@@ -2497,7 +2522,7 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             # the projection and generate that same witness indefinitely.
             # The grid solver handles its own balanced step below.
             step = backtrack(best, project_anchor=retry > 0 and not isinstance(residual, _GridLoss))
-            if step is None and isinstance(residual, _GridLoss) and isinstance(basis, _TensorBasis):
+            if step is None and isinstance(basis, _TensorBasis):
                 step = balance_step(best)
             if step is None:
                 return heights
