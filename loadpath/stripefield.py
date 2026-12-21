@@ -25,6 +25,8 @@ Compared fused peak searches and area sums with separate NumPy lights
 on oblique and masked charts and sweeps on the reopened panels.
 Checked fixed-slope stripe derivatives against NumPy and direct complex
 steps and compared the resulting fits on the six Carrera windows.
+Checked direct complex Hessian writes against separate phase arrays
+on oblique and singular lights and both slope steps of the six fits.
 """
 from functools import lru_cache
 
@@ -271,7 +273,7 @@ class Field:
             raise ValueError("expected a finite nonnegative highlight strength")
         self.across = np.cos(theta[:, None])*up - np.sin(theta[:, None])*right
 
-    def _per_light(self, t, frame, measure, *, lights=slice(None)):
+    def _light_frame(self, t, frame):
         # Share only within this frame. Each complex step changes the
         # derivatives, and different cage chunks may run concurrently.
         # Keep each derivative component contiguous across samples for
@@ -280,16 +282,16 @@ class Field:
         t = np.asfortranarray(t)
         frame = (*frame[:3], np.asfortranarray(frame[3]))
         square = _shape_square(frame[3].T)
-        view = _normal_projection(t, frame, self.view, square)
-        terms = _view_terms(view)
 
-        # Reduce one light at a time so the temporary phase arrays do
-        # not accumulate when the field has many directions.
-        def evaluate(axis):
-            across = _normal_projection(t, frame, axis, square)
-            return measure(*_phase(view, across, terms))
+        def project(axis):
+            return _normal_projection(t, frame, axis, square)
 
-        return [evaluate(axis) for axis in self.across[lights]]
+        view = project(self.view)
+        return view, _view_terms(view), project
+
+    def _per_light(self, t, frame, measure, *, lights=slice(None)):
+        view, terms, project = self._light_frame(t, frame)
+        return [measure(*_phase(view, project(axis), terms)) for axis in self.across[lights]]
 
     def _weights(self):
         # Weight the Hessian by m². Lights parallel to the reflection
@@ -298,14 +300,22 @@ class Field:
         scale = np.sqrt(self.strength / (2 * len(self.across)))
         return np.array([scale, np.sqrt(2)*scale, scale])
 
-    def _packed_frame(self, count, n, e, f, *arrays):
-        """Check common shapes, mutable lights and NumPy diagnostics before JIT indexing."""
+    def _packed_frame(self, count, n, e, f, *arrays, dtype=np.float64):
+        """Check shapes, mutable lights and NumPy diagnostics before packed evaluation."""
         errors = np.geterr()
         return (errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}
+                and all(type(a) is np.ndarray and a.dtype == dtype and a.flags.aligned
+                        for a in (n, e, f, *arrays))
                 and all(type(a) is np.ndarray and a.dtype == np.float64 and a.flags.aligned
-                        for a in (n, e, f, self.view, self.across, *arrays))
+                        for a in (self.view, self.across))
                 and n.shape == e.shape == f.shape == (count, 3)
                 and self.view.shape == (3,) and self.across.shape[1:] == (3,))
+
+    @staticmethod
+    def _packed_weights(weights):
+        # Mutating strength after construction can promote the result.
+        return (type(weights) is np.ndarray and weights.dtype == np.float64
+                and weights.flags.aligned and weights.shape == (3,))
 
     def _packed_kernel(self, t, frame, weights=None):
         n, e, f, b = frame
@@ -316,8 +326,7 @@ class Field:
         if weights is None:
             if not (t.flags.c_contiguous and b.flags.c_contiguous):
                 return None
-        elif not (type(weights) is np.ndarray and weights.dtype == np.float64 and weights.flags.aligned
-                  and weights.shape == (3,) and t.flags.f_contiguous and b.flags.f_contiguous):
+        elif not (self._packed_weights(weights) and t.flags.f_contiguous and b.flags.f_contiguous):
             return None
         return _residual_kernel()
 
@@ -338,9 +347,30 @@ class Field:
                 return None  # Replay with NumPy diagnostics.
         return out
 
+    def _complex_residual(self, t, frame, weights):
+        # The gradient enters the phase Hessian but is never returned
+        # by the fit. Keep NumPy's complex products and weight each
+        # Hessian column in place of stacking and copying each light.
+        view, terms, project = self._light_frame(t, frame)
+        for i, axis in enumerate(self.across):
+            across = project(axis)
+            if i + 1 == len(self.across):
+                del project  # Release the three square columns before the last Hessian.
+            h = _phase_components(view, across, terms)[1]
+            if i == 0:  # Avoid holding the output through the first phase calculation.
+                out = np.empty((len(t), 3*len(self.across)), dtype=t.dtype, order="F")
+            for j in range(3):
+                np.multiply(h[j], weights[j], out=out[:, 3*i+j])
+            del h, across
+        return out
+
     def residual(self, t, frame):
         weights = self._weights()
         if type(self) is Field and len(t) > 1:
+            if (type(t) is np.ndarray and t.dtype == np.complex128 and self._packed_weights(weights)
+                    and self._packed_frame(len(t), *frame, t, dtype=np.complex128)
+                    and t.shape[1:] == (4,) and frame[3].shape == (len(t), 3)):
+                return self._complex_residual(t, frame, weights)
             result = self._packed_residual(t, frame, weights)
             if result is not None:
                 return result

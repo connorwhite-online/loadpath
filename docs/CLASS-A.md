@@ -3429,6 +3429,58 @@ for guarded fairfit, 555 ms for mixed rim and 658 ms for balanced
 mixed rim. The extra 18.6% over mixed rim includes all guards and
 excludes input preparation, STEP export, grading and rendering.
 
+### Writing the complex stripe derivatives by column
+
+Repeat the balanced mixed rim command above. Each slope perturbation
+needs the three independent entries of the stripe Hessian per light.
+The phase gradient still enters the Hessian. Write the weighted
+columns directly into the result so the fit can skip stacking the
+gradient, Hessian and per-light outputs. Keep NumPy's complex products
+and the original order of the view and light projections.
+
+Against `3aa5639b`, both mixed rim fits matched bit for bit through
+the 96 complex residual calls and all 5,991,840 local derivative
+entries per method. The assembled systems, pole coordinates and
+triangle certificates matched too. Across all nine methods the
+54 STEP files matched apart from timestamps and product counters.
+All four zebra sheets matched byte for byte.
+
+Check the reopened surfaces at 448 × 448 cell centres and 1,792
+midpoints per edge under 32 lights at `0.46875 + 5.625*i` degrees
+for i from 0 to 31. The balanced mixed rim fit retained A+ on all
+six faces at grids 65, 129 and 257. The independent OpenCascade D3
+check gave face RMS 7.824, interior peak 56.91 and rim peak 57.12
+µrad/mm². All 1,204,224 first-hit rays stayed within 0.5 mm with
+RMS 0.14465 mm. The largest triangle upper bound was 0.499131 mm
+rounded up at 0.00001 mm precision.
+
+Replay the two slope steps on the six balanced fits by grid size.
+With 35° and 125° lights, repeat each sequence four times per batch.
+For the larger light counts, use the same dense input frames once
+with angles at the midpoints of equal intervals over 180°. Measure
+median CPU ms per batch on one logical CPU with one BLAS thread.
+Alternate order over 48 warm pairs, or 32 pairs for 32 lights.
+Measure peak traced allocation separately with `tracemalloc`.
+
+| Sites | Lights | Calls per batch | CPU ms before → after | 95% interval for savings | Peak MiB before → after |
+|---:|---:|---:|---:|---:|---:|
+| 441 | 2 | 288 | 87.3 → 84.3 | −0.7% to 8.4% | 0.29 → 0.29 |
+| 4,225 | 2 | 96 | 124.0 → 118.4 | −6.2% to 8.8% | 2.71 → 2.71 |
+| 4,225 | 8 | 24 | 109.4 → 100.2 | 4.0% to 12.9% | 3.88 → 4.07 |
+| 4,225 | 32 | 24 | 375.1 → 337.0 | 4.0% to 12.9% | 12.38 → 8.71 |
+
+At eight lights the full result buffer overlaps the intermediate
+arrays of later lights. At 32 lights the previous final copy cost
+more memory. Replaying the 96 two-light calls in fit order over 48
+pairs gave 51.3 → 49.1 ms (1.6% to 8.1% savings).
+The complete six-window fit took 710.5 → 683.9 ms over 40 pairs
+(0.8% to 8.7% savings). This includes all guards and excludes
+input preparation, STEP, grading and rendering. Bootstrap intervals
+resample adjacent opposite-order pairs together.
+An earlier 40-pair run before adding the extended-precision weight
+check was inconclusive on complete fits (721 → 739 ms, −6.7% to
+2.9% savings). Expect more timing variability across whole fits.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

@@ -3754,6 +3754,39 @@ def test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights():
                 field.residual(np.zeros((len(jet), 5), order="F"), frame)
 
 
+def test_complex_stripe_residual_matches_stacked_phase_columns_across_slope_steps():
+    from unittest.mock import patch
+    from loadpath import stripefield as sf
+
+    jet = np.random.default_rng(617).normal(size=(89, 9))
+    jet[0] = 0.
+    jet[1, :2] = [1., 0.]  # Singular at the first light in the top view.
+    jet[2, :2] = [-12., 8.]
+    for field in (sf.Field(.7, [0., 117., 0.]), sf.Field(1.2, [73.], [1., -2., 3.])):
+        for direction in np.eye(9)[:2]:
+            z = jet + 1e-30j * direction
+            _, (t, n, e, f, b, _) = ff._graph_terms(z, 1., frame=True)
+            frame = n, e, f, b
+            # Reference each phase separately, including the off-diagonal weight.
+            view = sf._normal_projection(t, frame, field.view)
+            expected = np.hstack([sf._phase(view, sf._normal_projection(t, frame, axis))[1]
+                                  * field._weights() for axis in field.across])
+            with np.errstate(all="ignore"), patch.object(sf, "_phase", side_effect=AssertionError):
+                actual = field.residual(t, frame)
+            assert actual.flags.f_contiguous
+            assert actual.tobytes() == expected.tobytes()
+            # Strict diagnostics and changed light precision use the ordinary path.
+            with patch.object(field, "_complex_residual", side_effect=AssertionError):
+                with np.errstate(under="raise"):
+                    np.testing.assert_array_equal(field.residual(t, frame), expected)
+                with patch.object(field, "across", field.across.astype(np.complex128)):
+                    np.testing.assert_array_equal(field.residual(t, frame), expected)
+                if np.dtype(np.longdouble) != np.float64:
+                    with patch.object(field, "strength", np.longdouble(".718281828459045235")):
+                        extended = field.residual(t, frame)
+                        assert extended.dtype == np.clongdouble
+
+
 def test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows():
     from unittest.mock import patch
     from loadpath import stripefield
@@ -6153,6 +6186,7 @@ if __name__ == "__main__":
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
+              test_complex_stripe_residual_matches_stacked_phase_columns_across_slope_steps,
               test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows,
               test_graph_loss_partials_match_nine_independent_complex_steps,
               test_mixed_graph_loss_matches_both_moments_and_complex_steps,
