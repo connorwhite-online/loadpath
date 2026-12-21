@@ -1869,8 +1869,19 @@ on the selected cuts. This alternative to `--refine` leaves the input
 triangles and UV trims fixed. It runs after any optional reselection.
 For a single-span quintic, first try five spans along the first
 principal direction (10 × 6 poles). If this fails, try five along the
-second (6 × 10), then five along both (10 × 10). Each trial starts
-from the original 6 × 6 net.
+second (6 × 10), then five along both (10 × 10). If none passes,
+try two spans in the same order. Each trial starts from the original
+6 × 6 net.
+
+If both groups fail, trisect the single span in both directions
+(8 × 8 poles). Fit the heights to vertex positions and the slopes to
+facet normals. At each triangle centre, penalize the squared dot
+products of the two graph tangents with the triangle's unit normal,
+weighted by triangle area. Balance that mean against the mean squared
+vertex error using the original fit's RMS errors in radians and mm.
+Keep the jerk weight from the position fit on this net. The normal
+term uses first derivatives only. The check on oblique curvature
+variation still measures third derivatives independently.
 
 For a multi-span fit, bisect the existing spans in the same order of
 directions. Keep the total pole count within the initial search budget
@@ -2206,6 +2217,25 @@ centre RMS stayed near 0.4426 mm and normal RMS rose from 1.60565° to
 No joins were graded. Fairing the 79 fixed single spans took 25.42 vs
 29.61 CPU seconds (medians of three alternating warm runs per version
 on one logical CPU, excluding selection, export and verification).
+
+Against `3aa5639b`, the facet normal term kept all 72 earlier
+improvements and changed one more trim, the lower rear bumper
+(353 triangles on STEP face 64). The same 8 × 8 layout fitted to
+positions alone failed the checks. After STEP import, curvature
+variation energy fell 66.7% and peak rate fell 45.1% on grid 427.
+Centre RMS fell from 0.3933 to 0.3668 mm, peak normal error from
+9.91° to 9.02° and the triangle bound from 1.99990 to 1.97608 mm.
+Of the 353 centres, 236 moved closer and 117 moved farther from
+the source, with a largest increase of 0.1574 mm.
+
+Across 180 light angles the bumper's reflected phase Hessian RMS
+fell 28.8% at centres and 28.9% at three interior sites per triangle.
+Spacing variation improved at every angle. Direction variation fell
+9.4% overall but rose at 58 angles. The 163 disjoint open faces kept
+the same coverage and individual A+ grades, with no joins graded.
+Fairing the six cuts that reached this trial took 3.83 vs 4.41 CPU
+seconds. All 163 took 48.15 vs 47.39 seconds, within run variation
+(medians of three warm pairs on one CPU, alternating order by cut).
 
 ### Curvature checks on trimmed faces
 

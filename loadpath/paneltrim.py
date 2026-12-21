@@ -7,7 +7,8 @@ sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
 Fixed-cut fairing with bisection, trisection and pole redistribution
 is checked on cosine, off-centre polynomial, perforated and double
-crowns and the disjoint Carrera trims.
+crowns and the disjoint Carrera trims. Facet-guided trisection is
+checked against the reopened Carrera reflections and normal errors.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -679,6 +680,61 @@ def _front_reflections(evaluator, uv, view):
     return np.all(np.abs(normals @ view) > np.linalg.norm(np.cross(normals, view), axis=1))
 
 
+def _normal_fit_poles(panel, target, rms, angles):
+    """Refit graph heights using facet normals as well as vertex positions.
+
+    In the principal frame the physical tangents are (1,0,hx) and
+    (0,1,hy). Their dot products with the source unit normal should
+    vanish. Compare these residuals to the original angular RMS (in
+    radians), and distances to the original vertex RMS. Keep the jerk
+    weight of the position-only fit in the same basis.
+    """
+    from . import surfacing as S
+
+    centre, axes, _, _, sx, sy, penalty = target._scattered
+    area = panel.area_faces / panel.area
+    variance = area @ np.radians(angles)**2
+    if penalty is None or not variance > 0:
+        raise ValueError("no normal refit needed")
+    p, uv = panel.vertices, target.sample_uv
+    nu, nv = target.poles.shape[:2]
+    A = penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    rhs = np.zeros(nu * nv)
+    block = S._probe_block_size(nu * nv * p.itemsize)
+
+    def rows(q, du, dv):
+        U = S.basis(nu, 5, False, q[:, 0], du)
+        V = S.basis(nv, 5, False, q[:, 1], dv)
+        return (U[:, :, None] * V[:, None, :]).reshape(len(q), -1)
+
+    for sl in S._probe_blocks(len(p), block):
+        R = rows(uv[sl], 0, 0)
+        A += R.T @ R
+        rhs += R.T @ ((p[sl] - centre) @ axes[2])
+
+    # Derive normals from the triangles, as in _normal_error. Reversing
+    # the winding flips both sides of each equation.
+    a, b, c = panel.triangles.transpose(1, 0, 2)
+    normals = np.cross(b - a, c - a) @ axes.T
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    sites = uv[panel.faces].mean(axis=1)
+    w = len(p) * rms**2 / variance * area
+    for sl in S._probe_blocks(len(sites), block):
+        for i, span in enumerate((sx, sy)):
+            G = rows(sites[sl], 1-i, i)
+            G *= normals[sl, 2:3] / span
+            A += G.T @ (w[sl, None] * G)
+            rhs -= G.T @ (w[sl] * normals[sl, i])
+    try:
+        heights = np.linalg.solve(A, rhs).reshape(nu, nv)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("singular normal refit") from exc
+    if not np.isfinite(heights).all():
+        raise ValueError("nonfinite normal refit")
+    delta = heights - (target.poles - centre) @ axes[2]
+    return target.poles + delta[:, :, None] * axes[2]
+
+
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     """Fair a square quintic in the same trim and principal frame.
 
@@ -702,7 +758,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     trisected = n + 2*(n - surface.udeg)
     refit = bisected * n > limit**2
     uv, points = surface.sample_uv, panel.vertices
-    can_trisect = not single and trisected * n <= limit**2
+    can_trisect = trisected * (trisected if single else n) <= limit**2
     centres = uv[panel.faces].mean(axis=1) if max_normal_deg is not None or refit or can_trisect else None
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
@@ -718,6 +774,10 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                                 max_deviation=peak, peak_method="project", trim=trim_faces)
         if not np.array_equal(uv, target.sample_uv):
             return None
+        goal = target.poles
+        if single and trisect:
+            reference["angles"] = _centre_angles(panel, surface, face)
+            goal = _normal_fit_poles(panel, target, rms, reference["angles"])
         if not refit:
             start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                          v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
@@ -725,7 +785,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
         fraction = 1.
         while fraction > tol:
-            poles = target.poles if refit else start.poles + fraction * (target.poles - start.poles)
+            poles = goal if refit else start.poles + fraction * (goal - start.poles)
             trial = surfacing.Surface(poles, 5, 5)
             trial.sample_uv = uv
             # Check the polynomial net directly. Only the surviving step
@@ -816,7 +876,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             layouts.extend(((extended, n), (n, extended)))
             if extended <= limit:
                 layouts.append((extended, extended))
-        if can_trisect:
+        if single and can_trisect:
+            # Allow slopes to adjust in both directions on a single
+            # span. Keep this last so earlier accepted nets are fixed.
+            layouts.append((trisected, trisected))
+        elif can_trisect:
             # Try thirds only after all bisections fail. As with halves,
             # preserve every original knot and start from the old net.
             layouts.extend(((trisected, n), (n, trisected)))

@@ -1292,6 +1292,28 @@ def test_fairing_trisects_two_spans_and_limits_local_motion():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_fairing_uses_facet_normals_to_trisect_a_tapered_crown():
+    from loadpath import classa, panelerror, paneltrim
+
+    x = np.linspace(-20., 20., 11)
+    sheet = _panel_sheet(x, .5*np.cos(1.5*np.pi*x/20), 7)
+    sheet.apply_scale([1., 20/6, 1.])
+    sheet.vertices[:, 2] *= (1 - (sheet.vertices[:, 1]/10 - 1)**2)**2
+    original = paneltrim._fit_region(sheet, .05, (6,), .2, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["poles"] == [8, 8] and 0 < trial.fit["fairFraction"] < 1
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("rmsDeviation", "maxDeviation", "meanDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    a, b = [paneltrim._centre_angles(sheet, s, f) for s, f in ((base, before), (trial, after))]
+    assert b.max() < a.max() and b**2 @ sheet.area_faces < a**2 @ sheet.area_faces
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_fairing_redistributes_poles_on_a_dense_perforated_crown():
     from loadpath import classa, panelerror, paneltrim, step
 
