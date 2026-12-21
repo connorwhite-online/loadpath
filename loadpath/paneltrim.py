@@ -7,7 +7,7 @@ sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
 Fixed-cut fairing with bisection, trisection and pole redistribution
 is checked on cosine, off-centre polynomial, perforated and double
-crowns and the disjoint Carrera trims. Facet-guided trisection is
+crowns and the disjoint Carrera trims. Facet-guided splitting is
 checked against the reopened Carrera reflections and normal errors.
 Reusing face evaluators during fairing is checked against fresh
 curvature reports on perforated sheets and the disjoint Carrera cuts.
@@ -687,14 +687,17 @@ def _front_reflections(evaluator, uv, view):
     return np.all(np.abs(normals @ view) > np.linalg.norm(np.cross(normals, view), axis=1))
 
 
-def _normal_fit_poles(panel, target, rms, angles):
+def _normal_fit_poles(panel, target, rms, angles, *, average_errors=False):
     """Refit graph heights using facet normals as well as vertex positions.
 
     In the principal frame the physical tangents are (1,0,hx) and
     (0,1,hy). Their dot products with the source unit normal should
     vanish. Compare these residuals to the original angular RMS (in
-    radians), and distances to the original vertex RMS. Keep the jerk
-    weight of the position-only fit in the same basis.
+    radians), and distances to the original vertex RMS. Use the jerk
+    weight of the position-only fit in the same basis. Trisection
+    sums the two normalized errors. For the coarser midpoint retry
+    average them, giving the data the same total weight as before
+    adding normals.
     """
     from . import surfacing as S
 
@@ -706,6 +709,9 @@ def _normal_fit_poles(panel, target, rms, angles):
     p, uv = panel.vertices, target.sample_uv
     nu, nv = target.poles.shape[:2]
     A = penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    if average_errors:
+        # Equivalent to halving both data terms, including the RHS.
+        A *= 2
     rhs = np.zeros(nu * nv)
     block = S._probe_block_size(nu * nv * p.itemsize)
 
@@ -771,9 +777,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
 
-    def attempt(layout):
-        trisect = can_trisect and trisected in layout
-        strict = refit or trisect
+    def attempt(layout, guided_midpoint):
+        limit_motion = guided_midpoint or (can_trisect and trisected in layout)
+        strict = refit or limit_motion
         # Give the visible trim extra weight on multi-span refits.
         trim_faces = panel.faces if refit and min(layout) > surface.udeg + 1 else None
         # Leave room for roundoff when evaluating world-space poles.
@@ -782,13 +788,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         if not np.array_equal(uv, target.sample_uv):
             return None
         goal = target.poles
-        if single and trisect:
-            reference["angles"] = _centre_angles(panel, surface, face)
-            goal = _normal_fit_poles(panel, target, rms, reference["angles"])
+        if single and limit_motion:
+            if "angles" not in reference:
+                reference["angles"] = _centre_angles(panel, surface, face)
+            goal = _normal_fit_poles(panel, target, rms, reference["angles"], average_errors=guided_midpoint)
         if not refit:
             start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                          v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
-        if trisect and "positions" not in reference:
+        if limit_motion and "positions" not in reference:
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
         fraction = 1.
         while fraction > tol:
@@ -801,7 +808,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             positions = ev.derivs(uv, order=0)[0, 0]
             # A finer grid can move one vertex far while lowering the
             # overall RMS. Limit that motion to the measured RMS too.
-            if trisect:
+            if limit_motion:
                 motion = np.linalg.norm(positions - reference["positions"], axis=1).max()
                 if motion > rms:
                     # In the common basis, motion scales with fraction.
@@ -885,15 +892,20 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 layouts.append((extended, extended))
         if single and can_trisect:
             # Allow slopes to adjust in both directions on a single
-            # span. Keep this last so earlier accepted nets are fixed.
+            # span only after the position-only layouts fail.
             layouts.append((trisected, trisected))
         elif can_trisect:
             # Try thirds only after all bisections fail. As with halves,
             # preserve every original knot and start from the old net.
             layouts.extend(((trisected, n), (n, trisected)))
-    for layout in layouts:
+    trials = [(layout, False) for layout in layouts]
+    if single:
+        # Retry only the midpoint layouts, smallest net first. Keep
+        # all the normal, motion and section checks used for thirds.
+        trials.extend((layout, True) for layout in layouts if bisected in layout)
+    for layout, guided_midpoint in trials:
         try:
-            result = attempt(layout)
+            result = attempt(layout, guided_midpoint)
         except ValueError:
             # A failed projection or unresolved bound loses only this trial.
             continue
@@ -1129,7 +1141,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     refits and trisections also preserve mean vertex deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every
-    full extension fails. Direct refits, trisections and single-span
+    full extension fails. If the normal-guided trisection also fails,
+    retry those midpoint layouts with equal weight for normalized
+    position and slope errors, retaining the stricter trisection checks.
+    Direct refits, trisections and single-span
     bisections must reflect the principal view forwards at every sample
     vertex. Direct refits, trisections and bisections require the
     vertex mean and peak of direction-averaged squared

@@ -1883,6 +1883,12 @@ Keep the jerk weight from the position fit on this net. The normal
 term uses first derivatives only. The check on oblique curvature
 variation still measures third derivatives independently.
 
+If trisection fails too, retry the midpoint layouts with facet normals
+(7 × 6, 6 × 7, then 7 × 7). On these coarser nets, average the two
+normalized squared errors instead of summing them. This keeps their
+combined weight relative to jerk at that of the position-only fit.
+Keep the first passing layout and leave earlier successes unchanged.
+
 For a multi-span fit, bisect the existing spans in the same order of
 directions. Keep the total pole count within the initial search budget
 of 100 per face. For a 7 × 7 net, try 9 × 7, 7 × 9 and 9 × 9. If
@@ -1898,11 +1904,12 @@ the new net until the vertex errors and any normal limit pass. The
 accepted fraction appears in `fit.fairFraction`. Quadratic fits stay
 unchanged.
 
-For trisection, also cap the displacement of each fitted vertex at
-the original face's measured RMS error. Both nets use the same basis
-after insertion, so scale the first move by the ratio of that budget
-to the largest displacement if necessary. Check the resulting motion
-again. This limits local changes even where the overall fit improves.
+For trisection and the normal-guided midpoint retry, cap each fitted
+vertex's displacement at the original face's measured RMS error.
+Both nets use the same basis after insertion, so scale the first move
+by the ratio of that budget to the largest displacement if necessary.
+Check the resulting motion again. This limits local changes even
+where the overall fit improves.
 Apply the same mean distance, normal and reflection checks as for
 direct refits.
 
@@ -1929,9 +1936,9 @@ normal sections at the source vertices. The arclength derivative of normal
 curvature is cubic in the unit tangent. Its square has only harmonics
 0, 2, 4 and 6, so four equally spaced directions over a half turn give
 the exact angular mean square. Reject a move if either the average or
-the maximum of that quantity over the vertices rises. For a direct
-refit or trisection, also require its area-weighted mean to stay level
-or fall.
+the maximum of that quantity over the vertices rises. For direct
+refits, trisection and the normal-guided midpoint retry, also require
+its area-weighted mean to stay level or fall.
 Average the three vertex values on each source triangle and weight by
 that triangle's area, so a densely sampled rim cannot dominate this
 check. Triangle centres remain available for independent curvature
@@ -2252,6 +2259,24 @@ the same coverage and individual A+ grades, with no joins graded.
 Fairing the six cuts that reached this trial took 3.83 vs 4.41 CPU
 seconds. All 163 took 48.15 vs 47.39 seconds, within run variation
 (medians of three warm pairs on one CPU, alternating order by cut).
+
+The normal-guided midpoint retry kept all 73 earlier improvements
+from `5c216d51` and changed one rear deck strip (STEP face 47). A
+7 × 6 net passed where both the position-only midpoint fit and
+trisection failed. After STEP import, curvature variation energy
+fell 24.85% and peak rate fell 14.66% on grid 427. Over 180 light
+angles, RMS reflection variation fell 8.55% at triangle centres
+and 8.55% at three interior sites per triangle. Both direction
+and spacing RMS fell at every angle in the principal view.
+
+On this strip, centre RMS fell from 0.3797 to 0.3648 mm and the
+triangle bound from 1.6534 to 1.6316 mm. Of 948 centres, 574 moved
+closer and 374 farther from the source. The count over 0.5 mm rose
+from 219 to 236. All 163 disjoint open faces kept their individual
+A+ grades, with no joins graded. Fairing the five cuts that reached
+the retry took 4.86 vs 6.49 CPU seconds. All 163 took 60.64 vs
+61.49 seconds (medians of three warm pairs on one logical CPU,
+alternating order by cut and pass).
 
 ### Curvature checks on trimmed faces
 

@@ -1335,6 +1335,37 @@ def test_fairing_uses_facet_normals_to_trisect_a_tapered_crown():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_fairing_can_balance_position_and_slope_on_a_single_midpoint():
+    from loadpath import classa, panelerror, paneltrim
+
+    # On this narrower crown the position-only midpoint and normal
+    # trisection both fail. A single extra row suffices on the retry.
+    x = np.linspace(-20., 20., 15)
+    sheet = _panel_sheet(x, .5*np.cos(1.375*np.pi*x/20), 7)
+    sheet.apply_scale([1., 10/6, 1.])
+    sheet.vertices[:, 2] *= 1 - (sheet.vertices[:, 1]/5 - 1)**2
+    original = paneltrim._fit_region(sheet, .05, (6,), .2, "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["poles"] == [7, 6] and 0 < trial.fit["fairFraction"] < 1
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.breaks("u")[::2], base.breaks("u"))
+    np.testing.assert_array_equal(trial.breaks("v"), base.breaks("v"))
+    uv = base.sample_uv
+    a, b = [classa._face_eval(f).derivs(uv, order=0)[0, 0] for f in (before, after)]
+    assert np.linalg.norm(b - a, axis=1).max() <= base.fit["rmsDeviation"]
+    for key in ("rmsDeviation", "maxDeviation", "meanDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    a, b = [paneltrim._centre_angles(sheet, s, f) for s, f in ((base, before), (trial, after))]
+    assert b.max() < a.max() and b**2 @ sheet.area_faces < a**2 @ sheet.area_faces
+    a, b = [paneltrim._section_variation(f, uv) for f in (before, after)]
+    assert (b - a)[sheet.faces].mean(axis=1) @ sheet.area_faces <= 0
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_fairing_redistributes_poles_on_a_dense_perforated_crown():
     from loadpath import classa, panelerror, paneltrim, step
 
