@@ -2837,8 +2837,17 @@ For multi-light inspection with Numba, local and perimeter searches
 keep the first maximum as they evaluate the phase Hessian. They skip
 the direction and spacing split. At the centres, weight all three
 squared norms in the same pass and share the area sum across lights.
-NumPy still sums each row independently. A masked phase or nonfinite
-product sends the batch back to NumPy.
+NumPy still sums each row independently. If a phase is masked or a
+product is nonfinite for one light, only that light needs a NumPy
+retry. All retries share one frame. Successful lights keep their
+original results, including the first peak on a tie.
+
+For example, on each reopened Carrera panel choose a view 45° from
+the centre normal in the plane of the normal and the U tangent. Align
+the 0° strips with the reflected ray there. With 65 × 65 centres and
+180 lights at 1° intervals, only the 0° light loses the centre sample.
+Across six panels this reduced the centre samples repeated in NumPy
+from 4,563,000 to 25,350. The reports matched the full NumPy sweep.
 
 | Fit probes | Three lights, ms | 180 lights, ms | Sweep CPU saved (95% interval) |
 |---|---:|---:|---:|

@@ -31,6 +31,8 @@ Checked four-direction compression against full angular normal equations
 and dense light sweeps on the six Carrera windows.
 Checked span probes on a compact cubic ridge, a folded chart and
 the six reopened Carrera panels against denser interior grids.
+Checked selective NumPy replay against separate lights on a parabolic
+mirror and oblique sweeps with a singular reflection on each Carrera panel.
 """
 from functools import lru_cache
 
@@ -468,10 +470,11 @@ class Field:
             rows *= weights[:, None, None]
 
     def _inspect(self, t, frame, *, area=None, centres=None, uv=None, lights=slice(None)):
-        def numpy_rows():
+        def numpy_rows(selected=lights):
             if uv is not None:
-                return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m), lights=lights)
-            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres))
+                return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m), lights=selected)
+            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres),
+                                   lights=selected)
 
         if (type(self) is not Field or len(self.across) == 1 or len(t) < 2
                 or (area is not None and not np.isfinite(area).all())):
@@ -496,17 +499,26 @@ class Field:
         n, e, f, b = frame
         eye = n @ self.view, e @ self.view, f @ self.view
         rows = []
+        retry = []
         for axis in self.across[lights]:
             strip = n @ axis, e @ axis, f @ axis
             i, peak = evaluate(t, b, eye, strip, None, values, area)
             if i < 0:
-                return numpy_rows()
-            if uv is not None:
+                retry.append(len(rows))
+                rows.append(None)
+            elif uv is not None:
                 rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
             else:
                 # Reduce separately to preserve per-component diagnostics.
                 rms = [np.sqrt(row.sum() / mass) for row in values]
                 rows.append(_report(rms, peak, i, centres))
+        if retry:
+            # A singular phase only masks sites for its own light. Share
+            # one NumPy frame across exceptions, in the original order.
+            # Local searches may select a nonconsecutive subset of lights.
+            selected = np.arange(len(self.across))[lights][retry]
+            for j, row in zip(retry, numpy_rows(selected)):
+                rows[j] = row
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,

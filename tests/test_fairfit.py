@@ -4285,6 +4285,40 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_replay_only_masked_lights_in_their_original_positions():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # On z = u² only the 0° light is singular at u = 1/2. Its two
+    # copies share the same mask but have different output positions.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    surface = surfacing.Surface(np.stack((x, y, x == 1.), axis=2), 2, 2)
+    angles = [31., 0., 90., 0., 67.]
+    field = stripefield.Field(angles=angles)
+    options = dict(n=5, boundary=True, peak_factor=3, span_samples=3)
+    expected = [stripefield.metrics(surface, angle=a, **options) for a in angles]
+    assert field.metrics(surface, **options) == expected
+
+    # A local window need not include every light or preserve global
+    # indices. Check both its first regular maximum and its sample count.
+    u = (np.arange(5) + .5) / 5
+    uv = stripefield._grid_uv(u, u)
+    d = np.stack([surface.derivative(u, u, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+    t, area, frame = ff._Exact.tensor(d, frame=True)
+    lights = [4, 3, 2, 1]
+    with np.errstate(all="ignore"), patch.object(field, "_per_light", wraps=field._per_light) as replay:
+        rows = field._inspect(t, frame, area=area, centres=u)
+        peaks = field._inspect(t, frame, uv=uv, lights=lights)
+        if stripefield._residual_kernel() is not None:
+            assert replay.call_count == 2
+            np.testing.assert_array_equal(replay.call_args_list[0].kwargs["lights"], [1, 3])
+            np.testing.assert_array_equal(replay.call_args_list[1].kwargs["lights"], [3, 1])
+    with patch.object(stripefield, "_residual_kernel", return_value=None):
+        assert rows == field._inspect(t, frame, area=area, centres=u)
+        assert peaks == field._inspect(t, frame, uv=uv, lights=lights)
+    assert [count for _, _, count in peaks] == [25, 20, 25, 20]
+
+
 def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
     from types import SimpleNamespace
     from loadpath import stripefield, surfacing
@@ -6526,6 +6560,7 @@ if __name__ == "__main__":
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_replay_only_masked_lights_in_their_original_positions,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
