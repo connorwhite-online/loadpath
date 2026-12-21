@@ -3754,6 +3754,89 @@ def test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights():
                 field.residual(np.zeros((len(jet), 5), order="F"), frame)
 
 
+def test_compressed_lights_preserve_local_normal_equations():
+    from loadpath import highlight as h
+    from loadpath.stripefield import Field
+
+    jet = np.random.default_rng(612).normal(scale=.3, size=(31, 9))
+    jet[0] = 0.
+    jet[1] = [1., 0., 0., 0., 0., 4., 0., 0., 0.]  # Singular at zero degrees.
+    jet[2, :2] = [-12., 8.]
+    weights = np.linspace(.5, 1.5, len(jet))[:, None]
+    for field in (Field(angles=np.arange(16)*180/16),
+                  Field(angles=[0., 0., 180., 360., 0.]),
+                  Field(.75, [-41., 0., 0., 11., 35., 211., 303.], [1., -2., 3.], [2., 1., 0.])):
+        basis = field._compressed()
+        assert len(basis.across) == 4 < len(field.across)
+        for power in (2, 4, 6):
+            def products(lights):
+                loss = h._GraphLoss(lights, weights, power, quadratic_weight=.75)
+                # Joint norm, gradient and Gram matrix for all nine jet
+                # entries. Include complex slope and analytic columns.
+                columns = np.concatenate((loss(jet)[:, :, None], h._partials(loss, jet)), axis=2)
+                return columns.transpose(0, 2, 1) @ columns
+
+            np.testing.assert_allclose(products(basis), products(field), rtol=2e-12, atol=2e-12)
+    # z = x + 2x³/3 at x=0. The only nonzero light entry before
+    # weighting is 2 sin³(theta), so the mean energy is 2 * 5/16.
+    uniform = Field(angles=17. + np.arange(9)*180/9)._compressed()
+    r = ff.graph_variation(jet[1:2], highlights=uniform)
+    np.testing.assert_allclose(np.sum(r[:, 4:]**2)/np.sqrt(2), 5/8, rtol=1e-13)
+
+
+def test_compressed_light_fit_uses_four_directions_through_refinement():
+    from unittest.mock import patch
+    from loadpath.highlight import fit
+    from loadpath.stripefield import Field
+
+    u, v = np.mgrid[0.:1.:19j, 0.:1.:21j]
+    points = np.stack((60*u, np.sin(6*u)*np.cos(4*v), 80*v), axis=-1)
+    probes = np.dstack((u, v, points)).reshape(-1, 5)
+    field = Field(angles=[13., 30., 30., 77., 91., 125.])
+    options = dict(axis=1, poles=(8, 9), energy="angular", highlights=field, peak_samples=probes, refine=2)
+    full = fit(points, **options)
+    with patch.object(field, "residual", side_effect=AssertionError):
+        compact = fit(points, **options, compress_lights=True)
+    np.testing.assert_allclose(compact.poles, full.poles, rtol=0., atol=1e-9)
+    assert compact.fit["maxProbeDeviation"] <= .5
+    assert compact.fit["lightsCompressed"] and "lightsCompressed" not in full.fit
+
+
+def test_compressed_light_fit_preserves_user_lights_and_custom_fields():
+    from unittest.mock import patch
+    from loadpath.highlight import fit
+    from loadpath.stripefield import Field
+
+    u, v = np.mgrid[-1.:1.:13j, -1.:1.:13j]
+    points = np.stack([80*u, 50*v, 2*u**2 - v**2 + .12*np.sin(6*u)*np.cos(4*v)], axis=-1)
+    options = dict(axis=2, poles=(7, 7), energy="angular")
+    field = Field(angles=[13., 30., 30., 77., 91., 125.])
+    axes = field.across.copy()
+    full = fit(points, **options, highlights=field)
+    compact = fit(points, **options, highlights=field, compress_lights=True)
+    # The weakly constrained quadratic modes require a full replay.
+    assert not compact.fit["lightsCompressed"]
+    np.testing.assert_array_equal(compact.poles, full.poles)
+    np.testing.assert_array_equal(field.across, axes)
+    assert field._mix is None
+
+    class Custom(Field):
+        def residual(self, t, frame):
+            return 2 * super().residual(t, frame)
+
+    custom = Custom(angles=range(6))
+    with patch.object(custom, "_compressed", side_effect=AssertionError):
+        fit(points, **options, highlights=custom, compress_lights=True)
+    short = Field()
+    assert short._compressed() is short
+    skew = Field(angles=range(6), view=[1., 2., 3.], right=[1. + 1e-14, 2., 3.])
+    assert skew._compressed() is skew
+    with np.testing.assert_raises_regex(ValueError, "compress_lights"):
+        fit(points, axis=2, compress_lights=True)
+    with np.testing.assert_raises_regex(ValueError, "compress_lights"):
+        fit(points, **options, compress_lights=1)
+
+
 def test_complex_stripe_residual_matches_stacked_phase_columns_across_slope_steps():
     from unittest.mock import patch
     from loadpath import stripefield as sf
@@ -6186,6 +6269,9 @@ if __name__ == "__main__":
               test_height_graph_lighting_matches_full_surface_and_control_derivatives,
               test_graph_lighting_supplies_contiguous_components_to_builtin_fields,
               test_packed_stripe_residual_matches_numpy_at_singular_and_oblique_lights,
+              test_compressed_lights_preserve_local_normal_equations,
+              test_compressed_light_fit_uses_four_directions_through_refinement,
+              test_compressed_light_fit_preserves_user_lights_and_custom_fields,
               test_complex_stripe_residual_matches_stacked_phase_columns_across_slope_steps,
               test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows,
               test_graph_loss_partials_match_nine_independent_complex_steps,

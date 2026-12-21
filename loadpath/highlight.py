@@ -5,6 +5,8 @@ units of stripe pitch. Their level curves are zebra lines. The gradient
 points across the lines and its magnitude is their local frequency.
 Its derivative therefore measures changes of direction and spacing.
 Checked on a tilted plane, a curved analytic graph and six Carrera windows.
+Checked angular compression on a nearly unconstrained graph, a guarded
+side panel and the six reopened windows under 32 strip lights.
 The mixed quadratic and quartic refinement was checked against both
 pure losses on a synthetic crown and six reopened Carrera windows.
 Adaptive mixed perimeter weighting was checked against arc length
@@ -727,7 +729,7 @@ def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
 
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
-        focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False):
+        focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, compress_lights=False):
     """Fit a quintic height patch, viewing along X, Y or Z (axis 0,1,2).
 
     Other coordinates must increase uniformly across rows and columns,
@@ -738,6 +740,12 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     term against curvature variation at the least-squares start.
     'angular' adds a stripefield.Field in local screen coordinates with Z
     along the projection axis. Only this mode accepts a custom field.
+    With compress_lights=True, evaluate a built-in Field of more than
+    four lights in four directions preserving the joint squared norm.
+    This can change rounding and decisions at ties. The input field
+    retains all directions for inspection. Use the full field for custom
+    subclasses or a poorly conditioned soft solve. When requested,
+    fit["lightsCompressed"] records whether compression was used.
     The soft distance band sets a nominal RMS via
     the same Gaussian extreme-value scale as the panel fitter. An RMS
     penalty plus squared excess beyond the band still allows isolated
@@ -875,6 +883,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         if peak_triangles is None or peak_samples is None:
             raise ValueError("expected peak_triangles indexing peak_samples")
         panelerror._check_precision(triangle_precision, band)
+    if not isinstance(compress_lights, (bool, np.bool_)) or (compress_lights and energy != "angular"):
+        raise ValueError("compress_lights must be boolean and needs angular energy when enabled")
     if energy == "angular":
         if highlights is None:
             highlights = Field()
@@ -946,6 +956,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             return _isotropic(jet, diagonal)
         return _residual(jet, diagonal, crossed=energy == "highlight4")
 
+    full_field = highlights
+    if compress_lights and type(highlights) is Field:
+        highlights = highlights._compressed()
     jet = basis @ c
     if energy in ("fairfit", "angular"):
         residual = _GraphLoss(highlights, quadrature)
@@ -958,7 +971,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
     multiplier = None
     r = residual(jet).ravel()
-    for _ in range(rounds):
+    remaining = int(rounds)
+    while remaining:
+        remaining -= 1
         # The source penalty is ||c - origin||² + ||excess(c)||².
         # Its Hessian is bounded by 4I because Q has orthonormal columns.
         # Complete the square in this tangent upper bound. Its ball is
@@ -981,6 +996,19 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
         lo = np.finfo(float).eps * w[-1]
         hi = 2 * np.linalg.norm(rhs) / radius
         multiplier = lo if secular(lo) <= 0 else brentq(secular, lo, hi, xtol=np.finfo(float).tiny)
+        # A weak distance penalty can leave near-null bending modes.
+        # If the damped system can lose half the working digits, replay
+        # from the original net in the full basis. Only one restart.
+        if (highlights is not full_field
+                and w[0] + multiplier <= np.sqrt(np.finfo(float).eps) * (w[-1] + multiplier)):
+            highlights = full_field
+            residual = _GraphLoss(highlights, quadrature)
+            c = origin.copy()
+            jet = basis @ c
+            r = residual(jet).ravel()
+            multiplier = None
+            remaining = int(rounds)
+            continue
         step = V @ (rhs / (w + multiplier)) - offset
         while np.linalg.norm(step) > np.sqrt(np.finfo(float).eps * power):
             candidate = c + step
@@ -1382,6 +1410,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             surface.fit.update(trianglePeak=check, triangleWitnessUV=witnesses)
     if highlights is not None:
         surface.fit["highlightStrength"] = highlights.strength
+    if compress_lights:
+        surface.fit["lightsCompressed"] = highlights is not full_field
     if refine_loss != "quadratic":
         surface.fit["refineLoss"] = refine_loss
     if refine_loss == "repair":

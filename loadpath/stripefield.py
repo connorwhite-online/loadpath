@@ -27,6 +27,8 @@ Checked fixed-slope stripe derivatives against NumPy and direct complex
 steps and compared the resulting fits on the six Carrera windows.
 Checked direct complex Hessian writes against separate phase arrays
 on oblique and singular lights and both slope steps of the six fits.
+Checked four-direction compression against full angular normal equations
+and dense light sweeps on the six Carrera windows.
 """
 from functools import lru_cache
 
@@ -273,6 +275,38 @@ class Field:
             raise ValueError("expected a finite nonnegative highlight strength")
         self.across = np.cos(theta[:, None])*up - np.sin(theta[:, None])*right
 
+    _mix = None
+
+    def _compressed(self):
+        """Private fit basis. Keep the actual lights for per-axis inspection.
+
+        In _phase_components, y and its derivatives are linear in the
+        across axis, m and z are at most quadratic and g is linear.
+        So each weighted Hessian entry contains only harmonics 1 and 3.
+        Their cardinal interpolant at four 45-degree steps has kernel
+        (cos(d) + cos(3d))/2 = 2 cos(d)^3 - cos(d).
+        """
+        count = len(self.across)
+        if count <= 4:
+            return self
+        # Nearly parallel camera vectors can lose orthogonality in
+        # the cross product. The cosine kernel needs unit directions
+        # in one plane, up to rounding in normalization and dot products.
+        tol = 16 * np.finfo(float).eps
+        if (self.across.dtype != np.float64 or self.view.dtype != np.float64
+                or not np.all(np.abs(self.across @ self.view) <= tol)
+                or not np.all(np.abs(np.sum(self.across**2, axis=1) - 1) <= tol)
+                or not abs(self.view @ self.view - 1) <= tol):
+            return self
+        a = self.across[0]
+        basis = Field(self.strength, [0., 45., 90., 135.], self.view, np.cross(a, self.view))
+        cos = self.across @ basis.across.T
+        # Discard the tall orthogonal factor. This preserves inner
+        # products of residuals and their derivatives even for repeated
+        # lights. Correct for _weights averaging over four directions.
+        basis._mix = np.linalg.qr(cos * (2*cos*cos - 1), mode="r") * np.sqrt(4 / count)
+        return basis
+
     def _light_frame(self, t, frame):
         # Share only within this frame. Each complex step changes the
         # derivatives, and different cage chunks may run concurrently.
@@ -365,6 +399,12 @@ class Field:
         return out
 
     def residual(self, t, frame):
+        rows = self._residual(t, frame)
+        if self._mix is None:
+            return rows
+        return (self._mix @ rows.T.reshape(4, 3*len(t))).reshape(12, len(t)).T
+
+    def _residual(self, t, frame):
         weights = self._weights()
         if type(self) is Field and len(t) > 1:
             if (type(t) is np.ndarray and t.dtype == np.complex128 and self._packed_weights(weights)
@@ -377,6 +417,11 @@ class Field:
         return np.hstack(self._per_light(t, frame, lambda g, h, m: h * weights))
 
     def _fixed_frame_partials(self, frame, B, dB, dt, out):
+        self._light_partials(frame, B, dB, dt, out)
+        if self._mix is not None:
+            out[:] = (self._mix @ out.reshape(4, -1)).reshape(out.shape)
+
+    def _light_partials(self, frame, B, dB, dt, out):
         """Differentiate the stripe Hessian through B and its gradient t.
 
         On the unit sphere of normals, _phase gives g and K scaled by m

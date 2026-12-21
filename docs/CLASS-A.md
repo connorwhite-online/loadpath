@@ -3511,6 +3511,82 @@ An earlier 40-pair run before adding the extended-precision weight
 check was inconclusive on complete fits (721 → 739 ms, −6.7% to
 2.9% savings). Expect more timing variability across whole fits.
 
+### Fitting many strip lights with four directions
+
+```sh
+export PYTHONPATH=. OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python bench/porsche_reflection.py porsche.glb out --triangle-precision .001 \
+    --refine 2 --mixed-rim --balance-rim --light-sweep --mark-deviations --repeats 1
+```
+
+Use `compress_lights=True` in `highlight.fit` with `energy="angular"`
+and a `stripefield.Field` containing more than four lights. The benchmark
+keeps the two-light comparisons and repeats the last angular method on
+32 directions at `(i + 0.5) * 180/32` degrees, with and without compression.
+The sheets show the two reopened 32-light fits at the same scale.
+
+The weighted phase Hessian used for fitting is cubic plus linear in
+the screen direction across the strip. Only the first and third angular
+harmonics occur. Four evaluations 45° apart interpolate every requested
+direction using `(cos(d) + cos(3d))/2` for angular offset `d`. Factor this
+interpolation matrix by QR once per fit and apply only the small R factor
+to each Hessian component and its derivatives. Scale by `sqrt(4/N)` to
+retain the original mean over N lights. The resulting inner products
+preserve the local norm and Gauss-Newton equations even for uneven or
+repeated angles. Higher powers act on that joint norm. For uniform
+half-turn sweeps, four equally spaced axes alone also integrate the
+weighted squared norm exactly. Inspect the actual lights separately
+for unweighted direction, spacing and peak measurements.
+
+Roundoff can change a step near a tie. If a damped soft solve risks
+losing half the working digits, restart with all the lights. Custom
+fields and camera axes that lose orthogonality use the full calculation.
+When compression is requested, `lightsCompressed` in the fit report
+records whether the solver used it. The distance band, triangle checks
+and refinement rules are unchanged.
+
+On one logical CPU with one BLAS thread, alternate the order over
+12 warm pairs of six fits. Include field construction and all guards.
+Exclude input preparation, STEP, grading and rendering. Median wall
+time fell from 11.364 s to 4.716 s. Median CPU time fell from 11.335 s
+to 4.709 s, a 58.5% saving (95% paired bootstrap interval 56.1–62.1%,
+resampling adjacent opposite-order pairs together). The windshield
+alone took 9.088 s and 4.032 s of CPU time. This lighting distribution
+requires many more refinement trials there. The ordinary two-light
+balanced fit still took only 0.734 s for all six in a separate control.
+
+On the six reopened quintic faces, the largest control point displacement
+between the two sweeps was 7.51 × 10⁻¹² mm rounded up. Both retained A+
+on a 257 × 257 check and a worst triangle upper bound of 0.499096 mm
+rounded up at 0.00001 mm precision. All 256,020,000 raw zebra pixels
+matched at 35°, 80° and 32 offset lights at `2.15625 + 5.625*i` degrees.
+
+Use the offset lights with OpenCascade D3 at 512 × 512 cell centres
+and 2,048 midpoints per edge, disjoint from the fitting sites.
+Weight lights and faces equally for RMS. Sampled peaks include the
+rim. Across 1,572,864 first hits on the GLB, the compressed sweep had
+a maximum miss of 0.498835 mm rounded up.
+
+| Guarded fit | Reflection RMS (µrad/mm²) | Peak (µrad/mm²) | Windshield peak (µrad/mm²) | Distance RMS (mm) |
+|---|---:|---:|---:|---:|
+| Fairfit | 7.767 | 69.257 | 23.527 | 0.14354 |
+| Balanced mixed rim, two lights | 7.824 | 57.148 | 20.853 | 0.14466 |
+| Same refinement, 32 lights | 7.848 | 57.007 | 23.204 | 0.14478 |
+| Same 32 lights, compressed | 7.848 | 57.007 | 23.204 | 0.14478 |
+
+Changing the lighting objective from two to 32 directions lowered
+the sampled peak on five windows but raised it on the windshield.
+Compression speeds up the chosen objective. The two-light default stays
+in place.
+
+In a separate check, combine 16 half-turn midpoints with 16 lights
+from 19° through 49° in 2° steps. The roof exceeded an extra 10⁻⁹ mm
+pole comparison, reaching 1.53 × 10⁻⁹ mm after refinement. The first
+RMS multiplier search stopped at slightly different feasible points.
+One of 15,060,000 zebra pixels at 35° and 80° changed by one grey level.
+All twelve STEP faces retained A+ and stayed inside the triangle limit.
+Use the full calculation when reproducing individual rounding decisions.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

@@ -30,6 +30,8 @@ Use --mixed-rim to compare that mixed fit with a quadratic face
 integral and a sixth-power perimeter penalty on the reopened panels.
 Add --balance-rim here to also penalize sixth powers across the face
 and require separate decreases over the face and its perimeter.
+Add --light-sweep to repeat the last angular method with 32 evenly
+spaced lights and compare full and compressed fits on the same axes.
 Use --sextic to compare quartic with staged quartic then sextic
 refinement at the same total round count (at least two).
 Use --rim to compare staged sextic with adaptive perimeter weighting.
@@ -124,11 +126,13 @@ def timed(points, band, methods, repeats, probes, triangles=None, precision=None
             focus_interior = options.pop("focus_interior", False)
             focus_edge_energy = options.pop("focus_edge_energy", False)
             balance_rim = options.pop("balance_rim", False)
+            compress_lights = options.pop("compress_lights", False)
             field = Field(**options) if energy == "angular" else None
             surfaces[key] = fit(points, axis=2, band=band, energy=energy, highlights=field, refine=refine,
                                 peak_samples=probes, peak_triangles=triangles, triangle_precision=precision,
                                 refine_loss=loss, focus_steps=focus_steps, focus_interior=focus_interior,
-                                focus_edge_energy=focus_edge_energy, balance_rim=balance_rim)
+                                focus_edge_energy=focus_edge_energy, balance_rim=balance_rim,
+                                compress_lights=compress_lights)
             if i:
                 times[key].append((perf_counter() - wall, process_time() - cpu))
     for key in methods:
@@ -237,7 +241,7 @@ def sheet(rows, path, band, angle, guard, refine=0, bounded=False):
 
 def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sextic=False, rim=False, focus=False,
            repair=None, focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False,
-           mark_deviations=False, mixed=False, mixed_rim=False):
+           mark_deviations=False, mixed=False, mixed_rim=False, light_sweep=False):
     """Sample each surface once, retaining only the downsampled tiles."""
     from PIL import Image
     from loadpath.surfacequality import zebra_scan
@@ -265,7 +269,7 @@ def sheets(rows, paths, band, guard, refine=0, bounded=False, quartic=False, sex
         for target, marked in outputs:
             _sheet(rendered, target, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair,
                    focus_steps, focus_interior, focus_edge_energy, balance_rim, marked,
-                   mixed=mixed, mixed_rim=mixed_rim)
+                   mixed=mixed, mixed_rim=mixed_rim, light_sweep=light_sweep)
 
 
 def _mark_deviations(draw, box, rotated, report, witness=None):
@@ -290,7 +294,7 @@ def _mark_deviations(draw, box, rotated, report, witness=None):
 
 def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim, focus, repair=None,
            focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, marked=False,
-           mixed=False, mixed_rim=False):
+           mixed=False, mixed_rim=False, light_sweep=False):
     """Lay out the matched tiles at the same scale within each row."""
     from matplotlib.font_manager import FontProperties, findfont
     from PIL import Image, ImageDraw, ImageFont
@@ -312,13 +316,15 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
         label(2020, 52, key, 25, ink, anchor="rt")
     label(60, 116, "Porsche 911 Carrera 4S", 56, bold=True)
     axis = "fit axis" if angle == 35 else "unseen axis"
-    if repair:
+    if repair or light_sweep:
         axis = "lighting"
     limit = "triangle limit" if bounded else "probe limit" if guard else "soft band"
     label(2020, 134, f"{angle}° {axis}     /     4° pitch     /     {band:g} mm {limit}", 31, muted, anchor="rt")
     label(60, 222, "Six open panels", 33, muted, True)
     titles = ("Guarded angular", "Refined angular") if refine else ("Fairfit curvature energy", "With angular energy")
-    if repair:
+    if light_sweep:
+        titles = ("32 lights", "Same lights, compressed")
+    elif repair:
         titles = (repair, "With comb repair")
     elif mixed_rim and balance_rim:
         titles = ("Quadratic face + sextic rim", "Mixed sextic face + sextic rim")
@@ -391,7 +397,9 @@ def _sheet(rows, path, band, angle, guard, refine, bounded, quartic, sextic, rim
 def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refine=0, meshes=None, precision=None,
               quartic=False, sextic=False, rim=False, focus=False, repair=False, focus_steps=1, focus_interior=False,
               focus_edge_energy=False, balance_rim=False, mark_deviations=False, audit_precision=None,
-              mixed=False, mixed_rim=False):
+              mixed=False, mixed_rim=False, light_sweep=False):
+    if not isinstance(light_sweep, (bool, np.bool_)) or (light_sweep and repair):
+        raise ValueError("light_sweep must be boolean and requires an angular comparison when enabled")
     if mixed_rim and mixed:
         raise ValueError("choose one mixed comparison")
     if not isinstance(balance_rim, (bool, np.bool_)) or (balance_rim and not (mixed or mixed_rim or rim or focus)):
@@ -464,6 +472,11 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
     if balance_rim:
         methods["balancedRim"] = dict(methods[render[1]], balance_rim=True)
         render = (render[1], "balancedRim")
+    if light_sweep:
+        angles = ((np.arange(32) + .5) * 180 / 32).tolist()
+        methods["sweep"] = dict(methods[render[1]], energy="angular", angles=angles)
+        methods["compressed"] = dict(methods["sweep"], compress_lights=True)
+        render = ("sweep", "compressed")
     for name, grid in grids.items():
         views, panels[name] = {}, {}
         samples = None if probes is None else probes[name]
@@ -497,6 +510,8 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
             if "focusStatus" in s.fit:
                 for field in ("focusStatus", "focusAttempts", "focusAccepted"):
                     stats[field] = s.fit[field]
+            if "lightsCompressed" in s.fit:
+                stats["lightsCompressed"] = s.fit["lightsCompressed"]
             if "rimStatus" in s.fit:
                 stats["rimStatus"] = s.fit["rimStatus"]
             panels[name][key] = stats
@@ -520,7 +535,7 @@ def benchmark(grids, out, *, band=.5, strength=1., repeats=4, probes=None, refin
         sheets(pairs, paths, band, probes is not None, refine, bounded=precision is not None,
                quartic=quartic, sextic=sextic, rim=rim, focus=focus, repair=title, focus_steps=focus_steps,
                focus_interior=focus_interior, focus_edge_energy=focus_edge_energy, balance_rim=balance_rim,
-               mark_deviations=mark_deviations, mixed=mixed, mixed_rim=mixed_rim)
+               mark_deviations=mark_deviations, mixed=mixed, mixed_rim=mixed_rim, light_sweep=light_sweep)
     return results
 
 
@@ -548,6 +563,8 @@ if __name__ == "__main__":
     parser.add_argument("--focus-edge-energy", action="store_true", help="also focus edges by local energy")
     parser.add_argument("--balance-rim", action="store_true",
                         help="balance area and edge terms for mixed, mixed-rim, rim or focus")
+    parser.add_argument("--light-sweep", action="store_true",
+                        help="compare full and compressed 32-light angular fits")
     source_check = parser.add_mutually_exclusive_group()
     source_check.add_argument("--triangle-precision", type=float, help="also bound complete triangles to this precision in mm")
     source_check.add_argument("--audit-triangles", type=float, metavar="MM",
@@ -558,6 +575,8 @@ if __name__ == "__main__":
         parser.error("--audit-triangles needs a positive finite precision in mm")
     if args.refine < 0 or (args.refine and not guard):
         parser.error("--refine needs a nonnegative count and --guard when positive")
+    if args.light_sweep and args.repair:
+        parser.error("--light-sweep requires an angular comparison")
     if args.repair and not args.refine:
         parser.error("--repair needs positive --refine")
     if args.quartic and not args.refine:
@@ -596,4 +615,4 @@ if __name__ == "__main__":
               focus_steps=args.focus_steps, focus_interior=args.focus_interior,
               focus_edge_energy=args.focus_edge_energy, balance_rim=args.balance_rim,
               mark_deviations=args.mark_deviations, audit_precision=args.audit_triangles, mixed=args.mixed,
-              mixed_rim=args.mixed_rim)
+              mixed_rim=args.mixed_rim, light_sweep=args.light_sweep)

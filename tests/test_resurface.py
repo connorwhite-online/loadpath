@@ -145,6 +145,27 @@ def test_porsche_zebra_marks_follow_the_rotated_door_and_skip_in_band_peaks():
     assert image.getbbox() is not None and image.getpixel((20, 95)) == (0, 0, 0)
 
 
+def test_porsche_light_sweep_changes_only_the_angles_and_compression():
+    import tempfile
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from bench import porsche_reflection as study
+
+    grid = np.zeros((65, 65, 3))
+    with tempfile.TemporaryDirectory() as out, patch.object(study, "sheets"), \
+            patch.object(study, "timed") as timed, patch.object(study, "measure") as measure:
+        timed.return_value = [(key, SimpleNamespace(fit={}), {}) for key in ("sweep", "compressed")]
+        measure.return_value = (None, {})
+        data = study.benchmark({"panel": grid}, out, light_sweep=True, strength=.7)
+        methods = data["methods"]
+        assert methods["sweep"] == dict(methods["angular"], energy="angular",
+                                        angles=((np.arange(32) + .5)*180/32).tolist())
+        assert methods["compressed"] == dict(methods["sweep"], compress_lights=True)
+        assert timed.call_args.args[2] == methods
+        with np.testing.assert_raises_regex(ValueError, "light_sweep"):
+            study.benchmark({}, out, light_sweep=True, repair=True)
+
+
 def test_porsche_triangle_audit_keeps_the_source_mesh_out_of_the_fit():
     import tempfile
     from types import SimpleNamespace
