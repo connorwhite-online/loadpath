@@ -480,6 +480,101 @@
     20.5,
     134.8
    ]
+  },
+  {
+   "id": "dream-recorder-front",
+   "name": "Modem Dream Recorder shell, front",
+   "url": "https://raw.githubusercontent.com/modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets/dream-recorder_front.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "designed bedside exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "9eb5106102590f1ef16668a21c2a79fb8a7c139bb6c1187d7066fa1da24e6256",
+   "bytes": 22106184,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    228.7,
+    96.4,
+    14.5
+   ],
+   "note": "442122 faces, watertight=True"
+  },
+  {
+   "id": "dream-recorder-back",
+   "name": "Modem Dream Recorder shell, back",
+   "url": "https://raw.githubusercontent.com/modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets/dream-recorder_back.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "designed bedside exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "9726475f17b65e05dfeba0f06dfafb5d9717757df9fb681f8c4462be03ba03f4",
+   "bytes": 33974484,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    229.3,
+    97.1,
+    50.6
+   ],
+   "note": "679488 faces, watertight=True"
+  },
+  {
+   "id": "terra-shell-bottom",
+   "name": "Modem Terra compass shell, bottom (resin)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SHELL_RESIN_CLEAR_BOTTOM.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "designed handheld exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "89c11b6206b73a769c95dd316728b230707282f4f63cc3f920a591b9d345a3f4",
+   "bytes": 21118784,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    85.0,
+    72.9,
+    22.8
+   ],
+   "note": "422374 faces, watertight=False"
+  },
+  {
+   "id": "terra-shell-top",
+   "name": "Modem Terra compass shell, top (resin)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SHELL_RESIN_CLEAR_TOP.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "designed handheld exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "52437e1431d6ef2f6e32a5fff78b161687d52c56d0d3ddcb7b929938c8beeb09",
+   "bytes": 21024284,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    85.0,
+    72.9,
+    21.4
+   ],
+   "note": "420484 faces, watertight=True"
+  },
+  {
+   "id": "terra-skeleton-bottom",
+   "name": "Modem Terra compass skeleton, bottom (SLS)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SKELETON_SLS_BOTTOM.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "internal chassis",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "408715e59cf3ec8c74a97954ac3902be55a5b1fa1d5180921de379d280396b47",
+   "bytes": 12333284,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    49.8,
+    49.3,
+    25.6
+   ],
+   "note": "246664 faces, watertight=False"
   }
  ],
  "cases": [

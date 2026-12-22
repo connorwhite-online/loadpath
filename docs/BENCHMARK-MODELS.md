@@ -84,3 +84,13 @@ Searched and found nothing usable: bicycle parts (only GrabCAD, CGTrader and hob
 
 Pinned later on 2026-12-22 (all import closed on main): `framework-16-hinge` (7 parts, CC-BY-4.0 per the repo README, commit 790482b), `framework-13-hinge-right` (5 parts) and `framework-13-printable-case` (6 printed parts, 63 interfaces), both from FrameworkComputer/Framework-Laptop-13 commit 9680262, LICENSE read (CC BY 4.0); `so101-sts3215-servo` (Apache-2.0 servo body mesh, used to place the wrist case's load on its pocket).
 Not done: OpenFlexure (a shallow gitlab clone did not finish in 200 s from the cloud box, and STLs are build outputs, not tracked files, so a pin needs their release archive); NASA 3D Resources (single files were not looked up). One more search for bicycle and heat-exchanger datasets found only marketplace listings and papers, so both stay open gaps.
+
+## Designed exteriors with real components inside (Connor's picks, 2026-12-22)
+
+| build | where | licence | status | components (from the repo's own parts list) |
+|---|---|---|---|---|
+| Modem Dream Recorder (bedside device, shell about 229 x 97 x 65 mm) | github.com/modem-works/dream-recorder `3DAssets/` commit e0ce0d5 | MIT (LICENSE.md read) | pinned `dream-recorder-front`, `dream-recorder-back` (STL, mesh truth, both watertight, 0.4 and 0.7 M faces); printed in transparent PLA | Raspberry Pi 5 8GB, Waveshare 7.9 in 1280x400 HDMI display, Waveshare active cooler, USB-C 27 W adapter and right-angle adapters, TTP223 touch sensor, USB microphone, 20 cm micro-HDMI and USB ribbon cables, 4 M2.5 stand-offs; assembly guide PDF in `docs/manuals` |
+| Modem Terra (pocket compass, shell 85 x 73 x 44 mm) | github.com/modem-works/terra `STL Files/` commit e2c2bcc | GPL-3.0 (LICENSE read) | pinned `terra-shell-top`, `terra-shell-bottom` (resin), `terra-skeleton-bottom` (SLS); top skeleton listed (2.5 MB) | Adafruit ESP32 Feather V2, Waveshare 1.28 in round GC9A01 display, Adafruit push-button power switch, Beitian BN-880 GPS, CMPS12 compass, vibration motor with driver, round battery; assembly guide PDF |
+
+Both are STL only (no STEP), so truth is mesh. The component models an enclosure case needs (Pi 5, the displays, GPS, compass, battery) are not in either repo; they would come from the makers' datasheet envelopes, which is a separate, sourced step before an enclosure case (original exterior kept, parts placed inside) can be written.
+Searched for more of this class (a designed shell plus real parts) and found only dev-board cases and paid listings; Flipper Zero, Flipper One, Ploopy and the Framework 13 printable case already in the set are the other members.
