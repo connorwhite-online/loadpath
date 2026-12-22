@@ -182,3 +182,40 @@ pays for Cycles finals, which need Blender and ~1-2 min at 4K.
 Caveat: the Cycles scenes here are not look-matched (smooth shading of every edge streaks flat faces, grey world
 background, framing crops the part); only the times compare. Look matching (tone, lights, background) is next.
 The iMac was not idle (load 4-10); 4,008 faces says nothing about scaling to large meshes.
+
+## A budget for 100x, from the arm-link-driven case (cloud box, 4 cores, 2026-12-22)
+
+Measured (two runs, `wrap.py`-style timers and py-spy with threads, same design each time: 46.49 g, SF 14.64):
+
+| What | Seconds | Note |
+| --- | --- | --- |
+| whole case | 356 | confirmed at t=356 (a restart-free run) |
+| 4 outcomes (vf 0.30, 0.194, 0.247, 0.221) | 62, 112, 52, 108 | each = optimize (83 iterations, 31 s in the last) + reconstruct + verify |
+| confirm (one factor, 623k dofs) | 22 | was 2710 s on the Mac before step 7 |
+| search thread's wall: reconstruct / optimizer solves / verify / other optimizer | 33% / 27% / 22% / 7% | flat: the largest single piece (member-hold distance in reconstruct) is ~6% of the case |
+| inside the optimizer's solve: factor+solve / assembly+subsystem / sparse add+slicing | 36% / 47% / 10% | Python-side assembly costs as much as the factorization |
+
+What a 4 s run (100x) could afford: at ~0.2 s per solve of a ~100k-dof live system, 4 s is about 20 solves with
+nothing else. One SIMP run is 83 iterations (31 s); one reconstruct is ~15 s and one verify ~15 s on this box. So
+**one full-resolution outcome alone (optimize + mesh + check) costs ~60 s, 15x the 4 s budget, and the confirm
+adds ~22 s.** A 100x run cannot contain even one full-resolution outcome by making the same steps faster: with every
+solve free (Amdahl) the case is 1.4x; with solves, assembly and the sparse algebra free it is ~1.9x; reconstruct
+and verify (55%) have to shrink as well and are Python/trimesh/scipy-bound, flat across ~20 functions.
+
+Approaches, each with the best factor it could give here and what it risks:
+
+| Approach | Best factor on this case | Risk to part quality |
+| --- | --- | --- |
+| Faster steps (assembly caches, eigh only where the weight is nonzero, springs slice, numba on the surface distance) | 1.15-1.25x together | none if the outputs match to rounding; each is 3-6% |
+| Candidate screen by physics: coarse-grid bisection for the volume fraction, then 1-2 full outcomes with the fine/coarse margin ratio as calibration (margin vs vf is smooth: 0.958, 1.10, 1.34, 1.62 at vf 0.194, 0.221, 0.247, 0.30, ~6.2 per unit vf) | 1.5-2x (4 fine outcomes become 1-2 plus ~4 at 1/4-1/6 the cost) | delivered mass moves inside the search's own 12% pass window; the coarse/fine ratio is a measured number per part, not a constant |
+| Parallel outcomes on idle cores (the next bisection candidates at once) | 1.3-1.8x on 4 cores, memory-bound (each outcome holds GBs) | none (same outcomes); more memory pressure |
+| GPU for the multigrid and sensitivities | bounded by the 27% solve share: 1.2x here; larger on 500k+ cell grids | none |
+| Predict the target mass from physics without a full outcome (strength/stiffness scaling from a coarse solve) | 3-5x if it worked | high: stress concentrations and thin members set the margin, and the margin jumps with layout (the arm link read 0.49 at 30% and 1.30 at 38%); would need a validated surrogate per part class |
+| Learned surrogate of the whole pipeline | 100x | no physical validation exists; fails the physics lens |
+
+Honest answer: **100x is not reachable on this case by speeding up or skipping steps of the current algorithm.**
+Stacking the safe items gives about 3-5x on the cloud box (0.8 x 1.2 x 1.7 x 1.3 as a rough product), and the
+floor of one full-resolution outcome plus the confirm is ~80 s (4-5x). What has produced large factors so far is
+removing stalls: the confirm's multigrid at 1400 iterations (68x), AMG-CG where a factorization fits on a Mac (26x),
+enclosure SDF signs (5x). 100x per case is possible only where a stall exists, and the way to find those is a sweep of
+many different parts, not more tuning of one.

@@ -23,16 +23,26 @@ check went 2710 s to 40 s (68x); enclosure-smart-button 2520 s to 469 s (5.4x); 
 **No whole case is near 100x.** Earlier chat figures of "20x" are not backed by a before/after pair in the log;
 do not quote them. Quote a ratio only with both times, the box and the design check.
 
-Open, in order of weight (all from SPEED-LOG.md):
+Open, in order of weight (the budget is in SPEED-LOG.md, "A budget for 100x"):
 
-1. Optimizer iteration cost: in the arm-link case 43% of time is PARDISO factorizations, 470 of 597 in the SIMP
-   loop (each iteration's live cells differ, so no analysis is reused). SPEED-LOG names this the 100x lever.
-2. Enclosure cases are most of the coarse tier's hours (smart-button, speaker, tool-grip, remote). Not yet at the
-   arm-link's level.
-3. Candidate screening removes whole outcomes (4 of 6 on the arm link) for about 2x at best.
-4. Verify and reconstruct: buckling, cut-cell stress, smoothing and member hold are the next shares after factoring.
+1. **Find stalls on more parts.** The large factors so far (68x confirm, 26x Mac solver, 5x SDF sign) were stalls,
+   not general speed. Sweep the shared benchmark set with solver timing events and fix any solve over 100 s or
+   300 CG iterations. The 24-case sweep (suite-79774ad on the iMac branch) found one more (wrist-link-mjf, fixed).
+2. **Candidate screen** (coarse bisection for the volume fraction, fine outcomes calibrated by the fine/coarse
+   margin ratio): about 1.5-2x on the arm link. Parallel outcomes on idle cores: 1.3-1.8x.
+3. **Enclosure cases** are most of the sweep's hours (desk-hub 2 h 9 min, tool-grip 14 h, speaker 2 h 20 min,
+   remote killed after 2 h 46 min by memory). Mesh distance queries and the cover's constrained rounds (stop rule
+   in main, b64ea63) are the two causes found.
+4. **Flat shares** (each 3-6% of the arm link): reconstruct's member-hold distance and axial-smooth eigh, the
+   optimizer's per-iteration assembly and sparse add/slicing, cut-cell grid build, thin-member submodels.
+   Together about 1.2x.
 5. A seated tet check still takes 27 min on the worst held-out case (GENERAL-DESIGN.md gap 12k).
 6. Small parts that pass take 16 to 50 minutes (gap 8).
+
+Dropped: "optimizer iteration cost is the 100x lever". Measured on 2026-12-22: the optimizer's solves are 27% of the
+search thread's wall time (the 43% was a share of CPU samples over all threads), so making them free is 1.4x.
+**On the arm link, no stacking of the safe items reaches 100x** (about 3-5x on the cloud box; one full-resolution
+outcome plus the confirm is ~80 s).
 
 ### Performance (what comes out)
 
