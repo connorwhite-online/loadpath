@@ -410,6 +410,25 @@
     82.3,
     72.0
    ]
+  },
+  {
+   "id": "so101-sts3215-servo",
+   "name": "STS3215 servo body (no horn), SO-101 simulation asset",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/Simulation/SO101/assets/sts3215_03a_no_horn_v1.stl",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "servo body",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "75ef3781b752e4065891aea855e34dc161a38a549549cd0970cedd07eae6f887",
+   "bytes": 865884,
+   "realSizeMm": [
+    45.4,
+    24.8,
+    39.6
+   ],
+   "pinned": "2026-12-22",
+   "note": "the STL is in metres (case scales by 1000); the servo body that sits in the wrist roll/pitch bracket's pocket"
   }
  ],
  "cases": [
@@ -693,21 +712,48 @@
    "tiers": [
     "full"
    ],
-   "physics": "SO-ARM101 wrist roll/pitch bracket. Held: face-1-mount (the wrist-flex servo horn, four M3 on a 9.8 mm square, normal -X = the flex axis, from the URDF's wrist_flex joint). Loaded: face-4-mount (the wrist-roll servo's two screws, normal -Z) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the roll axis = part Z (URDF wrist_roll joint axis mapped through the wrist_roll_pitch mesh pose). ASSUMPTION: face roles read from hole pattern and the URDF axes, not from an assembly STEP.",
+   "physics": "SO-ARM101 wrist roll/pitch bracket. Held: face-1-mount (the wrist-flex servo horn, four M3 on a 9.8 mm square, normal -X = the flex axis, from the URDF's wrist_flex joint). Loaded: face-4-mount (the wrist-roll servo's two screws, normal -Z) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the roll axis = part Z (URDF wrist_roll joint axis mapped through the wrist_roll_pitch mesh pose). ASSUMPTION: face roles read from hole pattern and the URDF axes, not from an assembly STEP. The torque is applied as a moment on the surface of the servo's pocket, the servo body (SO-101 simulation asset, placed with the URDF's link poses; it overlaps the bracket by 9 mm^3 of 35,600, i.e. it sits in the pocket) so the walls bear it as well as the two screws. Glued, not push-only: an upper bound on stiffness.",
    "import": {
     "material": "pla",
     "process": "fdm",
     "space": "part",
     "support": "face-1-mount",
     "loads": {},
-    "moments": {
-     "face-4-mount": [
+    "moments": {},
+    "safetyFactor": 2.0,
+    "pocketMoment": {
+     "source": "so101-sts3215-servo",
+     "scale": 1000.0,
+     "partPose": {
+      "xyz": [
+       0,
+       -0.028,
+       0.0181
+      ],
+      "rpy": [
+       -1.5708,
+       -1.5708,
+       0
+      ]
+     },
+     "bodyPose": {
+      "xyz": [
+       8.3e-17,
+       -0.0424,
+       0.0306
+      ],
+      "rpy": [
+       1.5708,
+       1.5708,
+       0
+      ]
+     },
+     "moment": [
       0,
       0,
       -2940.0
      ]
-    },
-    "safetyFactor": 2.0
+    }
    },
    "expect": {
     "minSafetyFactor": 2.0

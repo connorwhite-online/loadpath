@@ -138,6 +138,31 @@ def _tip_load(study, d, feats, imp):
     return {"name": "tip", "loads": [{"shape": box, "force": force}]}
 
 
+def _pocket_moment(study, d, manifest, pm):
+    """A servo's stall torque as a moment on the walls of the pocket it sits in: the servo body mesh is placed in
+    the part's frame from the URDF's two link poses (the part's own mesh pose and the servo's), and the load region
+    is that body's surface, so the walls it touches carry the torque with the screws."""
+    import numpy as np
+    import trimesh
+    from scipy.spatial.transform import Rotation as R
+
+    def pose(q):
+        M = np.eye(4)
+        M[:3, :3] = R.from_euler("xyz", q["rpy"]).as_matrix()
+        M[:3, 3] = q["xyz"]
+        return M
+
+    M = np.linalg.inv(pose(pm["partPose"])) @ pose(pm["bodyPose"])
+    M[:3, 3] *= pm["scale"]
+    src = next(s for s in manifest["sources"] if s["id"] == pm["source"])
+    body = trimesh.load(fetch.fetch(src)[0], force="mesh")
+    body.apply_scale(pm["scale"])
+    body.apply_transform(M)
+    name = pm["source"] + "-in-part.stl"
+    body.export(os.path.join(d, name))
+    return {"name": "stall", "loads": [{"shape": {"type": "mesh", "path": name}, "moment": pm["moment"]}]}
+
+
 def run_import_case(case, manifest, out, tier):
     """A pinned CAD part as the design space (loadpath.cadimport) with loads written down in the case
     ("physics" says how each number was derived), run like any eval case and checked against `expect`."""
@@ -160,6 +185,8 @@ def run_import_case(case, manifest, out, tier):
         # (N.mm) on the interface's hole region, which the solver spreads over the bolts
         study["loadCases"] = [{"name": "stall", "loads": [{"region": f"{k}-hole", "moment": v}
                                                           for k, v in imp["moments"].items()]}]
+    if imp.get("pocketMoment"):
+        study["loadCases"] = [_pocket_moment(study, d, manifest, imp["pocketMoment"])]
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)
