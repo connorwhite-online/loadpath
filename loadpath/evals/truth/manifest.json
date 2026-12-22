@@ -763,16 +763,15 @@
    "tiers": [
     "full"
    ],
-   "physics": "SO-ARM101 wrist roll/pitch bracket. Held: face-1-mount (the wrist-flex servo horn, four M3 on a 9.8 mm square, normal -X = the flex axis, from the URDF's wrist_flex joint). Loaded: face-4-mount (the wrist-roll servo's two screws, normal -Z) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the roll axis = part Z (URDF wrist_roll joint axis mapped through the wrist_roll_pitch mesh pose). ASSUMPTION: face roles read from hole pattern and the URDF axes, not from an assembly STEP. The torque is applied as a moment on the surface of the servo's pocket, the servo body (SO-101 simulation asset, placed with the URDF's link poses; it overlaps the bracket by 9 mm^3 of 35,600, i.e. it sits in the pocket) so the walls bear it as well as the two screws. Glued, not push-only: an upper bound on stiffness.",
+   "physics": "SO-ARM101 wrist roll/pitch bracket. Held: face-1-mount (the wrist-flex servo horn, four M3 on a 9.8 mm square, normal -X = the flex axis, from the URDF's wrist_flex joint). Loaded: face-4-mount (the wrist-roll servo's two screws, normal -Z) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the roll axis = part Z (URDF wrist_roll joint axis mapped through the wrist_roll_pitch mesh pose). ASSUMPTION: face roles read from hole pattern and the URDF axes, not from an assembly STEP. The torque is applied as a moment on the surface of the servo's pocket, the servo body (SO-101 simulation asset, placed with the URDF's link poses; it overlaps the bracket by 9 mm^3 of 35,600, i.e. it sits in the pocket) so the walls bear it as well as the two screws. Glued, not push-only: an upper bound on stiffness. GOAL 1.30, not 2.0: set before any optimizer run from the real bracket's own reading under this load model (servo body in its pocket as a push-only seat plus the servo screws held, torque applied at the horn bolts in both directions, PLA, coarse tier): SF 1.308 for the drawn part (35.4 g), so the test is 'at least as strong as the shipped part, and lighter'. Fixed at 1.30; do not move it. Other cases keep their goals. The coarse-tier reading is the reference.",
    "import": {
     "material": "pla",
     "process": "fdm",
     "space": "part",
-    "support": "face-1-mount",
+    "support": null,
     "loads": {},
-    "moments": {},
-    "safetyFactor": 2.0,
-    "pocketMoment": {
+    "safetyFactor": 1.3,
+    "pocketPush": {
      "source": "so101-sts3215-servo",
      "scale": 1000.0,
      "partPose": {
@@ -799,15 +798,17 @@
        0
       ]
      },
-     "moment": [
+     "screws": "face-4-mount",
+     "torqueOn": "face-1-mount",
+     "torque": [
       0,
       0,
-      -2940.0
+      2940.0
      ]
     }
    },
    "expect": {
-    "minSafetyFactor": 2.0
+    "minSafetyFactor": 1.3
    }
   },
   {

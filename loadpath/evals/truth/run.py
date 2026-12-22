@@ -160,7 +160,8 @@ def _pocket_moment(study, d, manifest, pm):
     body.apply_transform(M)
     name = pm["source"] + "-in-part.stl"
     body.export(os.path.join(d, name))
-    return {"name": "stall", "loads": [{"shape": {"type": "mesh", "path": name}, "moment": pm["moment"]}]}
+    shape = {"type": "mesh", "path": name}
+    return {"name": "stall", "loads": [{"shape": shape, **({"moment": pm["moment"]} if "moment" in pm else {})}]}
 
 
 def run_import_case(case, manifest, out, tier):
@@ -187,6 +188,17 @@ def run_import_case(case, manifest, out, tier):
                                                           for k, v in imp["moments"].items()]}]
     if imp.get("pocketMoment"):
         study["loadCases"] = [_pocket_moment(study, d, manifest, imp["pocketMoment"])]
+    if imp.get("pocketPush"):
+        # the same torque, equal and opposite: applied where the horn bolts, reacted by the servo body in its pocket
+        # as a push-only seat on every wall (no pull on a wall the part lifts off) plus the servo's screws held fixed
+        pp = imp["pocketPush"]
+        pocket = _pocket_moment(study, d, manifest, pp)
+        study["keepOut"] = list(study.get("keepOut", [])) + [{"id": "servo-body", "shape": pocket["loads"][0]["shape"]}]
+        study["supports"] = [{"region": f"{pp['screws']}-hole"}, {"region": "servo-body", "push": "normal"}]
+        # a stall can turn either way and the pocket pushes one way only: both directions are load cases
+        study["loadCases"] = [{"name": f"stall{'+' if k else '-'}", "loads": [{"region": f"{pp['torqueOn']}-hole",
+                                                                                 "moment": [k * x for x in pp["torque"]]}]}
+                              for k in (1, -1)]
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)
