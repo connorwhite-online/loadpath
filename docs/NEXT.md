@@ -1,0 +1,112 @@
+# What to work on next
+
+The one place to look before picking work. It points at the documents that hold the evidence and does not copy
+them. Last reviewed: 2026-12-22. Update it in the same commit that closes or opens an item (see "Keeping it
+current").
+
+Rules for choosing (from AGENTS.md): physics decides, not a heuristic; favour what most users hit; speed and accuracy
+move together; never tune on `loadpath/evals/heldout`; a fix that helps one part is judged on the whole eval table.
+
+## Target: 100x, on two tracks
+
+Each track has its own measure. A change that moves one must not cost the other (same pass/fail, safety factors,
+masses inside noise).
+
+### Speed (run time, end to end)
+
+Measure: wall seconds of a whole case on a stated box, before and after, with the design identical
+(`python -m loadpath.evals.run`, log in [SPEED-LOG.md](SPEED-LOG.md)).
+
+Measured so far, and only this: the arm-link-driven case on a Mac 3179 s to 523 s (6x), of which the confirming
+check went 2710 s to 40 s (68x); enclosure-smart-button 2520 s to 469 s (5.4x); a 4K lit render from 4.4-6.5 s to
+1.6-3.0 s. The arm-link case on the cloud box is 372 s, with the baseline run at 421 s, so there it is about 1.1x.
+**No whole case is near 100x.** Earlier chat figures of "20x" are not backed by a before/after pair in the log;
+do not quote them. Quote a ratio only with both times, the box and the design check.
+
+Open, in order of weight (all from SPEED-LOG.md):
+
+1. Optimizer iteration cost: in the arm-link case 43% of time is PARDISO factorizations, 470 of 597 in the SIMP
+   loop (each iteration's live cells differ, so no analysis is reused). SPEED-LOG names this the 100x lever.
+2. Enclosure cases are most of the coarse tier's hours (smart-button, speaker, tool-grip, remote). Not yet at the
+   arm-link's level.
+3. Candidate screening removes whole outcomes (4 of 6 on the arm link) for about 2x at best.
+4. Verify and reconstruct: buckling, cut-cell stress, smoothing and member hold are the next shares after factoring.
+5. A seated tet check still takes 27 min on the worst held-out case (GENERAL-DESIGN.md gap 12k).
+6. Small parts that pass take 16 to 50 minutes (gap 8).
+
+### Performance (what comes out)
+
+Measures: mass at the goal safety factor; first-try pass rate on the held-out set (rules in its README); truth-eval
+error against real designer CAD (`python -m loadpath.evals.truth.run`, [TRUTH-EVALS.md](TRUTH-EVALS.md)); Class-A
+extrema counts (`loadpath resurface` check).
+
+Open, in order of weight:
+
+1. **Physical proof.** Nothing is validated against a broken part. Calibration coupons exist
+   ([CALIBRATION.md](CALIBRATION.md)); they need printing and breaking. (gap 13)
+2. **One suite, run on every commit.** Real designer parts with answer keys across surfacing, strength, fit and
+   printability. The truth suite is the base; extend it, do not start another. ([TRUTH-EVALS.md](TRUTH-EVALS.md),
+   [VISION.md](VISION.md))
+3. **Class-A highlight ripple.** Every car face and most bench faces still fail the extrema count; the fair-ribbon
+   and fitting work reduces it but does not remove it. ([VISION.md](VISION.md), [CLASS-A.md](CLASS-A.md))
+4. **Enclosure from a sentence.** Placement fails with an error naming the wrong component, and is slow. (gap 11)
+5. **Function parts with no route:** a prescribed deflection as a load (the snap itself), a duct designed from its
+   ports and flow. (gap 12)
+6. **Strength set by something the study drew:** how much radius a notch needs; a bore held rigidly all round
+   ([PHYSICS.md](PHYSICS.md) open item 1); the PETG/PLA reading length is assumed. (gap 7)
+7. **Joint capacity:** an insert's or wood's own rating; clamp force on a tube. (gap 9)
+8. **Governing limit named in `check`** before a run, not after two failed tries. (gap 10)
+9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
+   ([REBUILD.md](REBUILD.md)).
+10. **Drawings and tolerances:** fits, GD&T, dimensions a shop can build from. Not built.
+
+Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
+Items marked Fixed there are not repeated here.
+
+## Toward a general kernel
+
+Question: what stands between loadpath and a geometry-and-engineering kernel that agents and other tools can build
+ordinary parts on, not only optimized ones? Checked against the repo on 2026-12-22. Built: exact booleans
+(`loadpath/booleans.py`), blends (`primitiveblend.py`, `snapblend.py`), section building (`sections.py`), SubD to
+STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks on every build. In order of weight:
+
+1. **Ground truth on real parts fails its own gate.** `so101-under-arm` (holes, lugged profile) ends 0.593 mm RMS from
+   truth against 0.423 mm for its input, 46 wiggle faces, 151 s against a 60 s target
+   (`loadpath/evals/truth/baseline.json`, [TRUTH-EVALS.md](TRUTH-EVALS.md)). A kernel that makes a real part worse
+   than its input is not yet usable on parts with holes. Fix first: surfacing of parts with holes and lugs.
+2. **A creased organic shell does not export as a clean STEP.** On the Ploopy mouse shell (8,183-quad cage, 468
+   crease pairs) the patch layout still splits along every flagged crease, so fading creases fix the limit surface
+   but not the STEP (stripe kink 2.5e5 degrees). Next step recorded in the bake-off thread: make `subd.patches` and
+   `to_brep` treat creases whose level has run out as smooth, and let `auto` layout take a refined cage without
+   holding the full sample grid (the 4x cage runs out of memory).
+3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
+4. **No physical validation.** Predicted against broken is zero rows so far.
+5. **No drawings or tolerances.** Fits exist; GD&T and dimensioned drawings do not. A shop cannot build from the
+   output alone.
+6. **Editability is partial.** Named faces survive an edit; stable IDs for assemblies do not exist. Region edits on
+   STEP are low priority on the bake-off list.
+7. **Speed.** An agent iterates in seconds; whole cases take minutes to an hour (Speed, above).
+8. **Open bake-off item:** a tube-tip star render (needs Connor's render).
+
+Short answer: the pieces for ordinary parts exist; what separates a kernel from a toolbox is that real inputs (holes,
+creases, lugs) still degrade the result, nothing is checked against a broken part, and there are no drawings. Close
+1 and 2 first; they are measurable on the truth suite.
+
+## What was checked, and what is carried over
+
+Checked on 2026-12-22 against current files: the speed ratios and the arm-link time shares (SPEED-LOG.md); the
+`so101-under-arm` numbers (`loadpath/evals/truth/baseline.json`); that the gap numbers cited exist in the
+GENERAL-DESIGN.md table (the freshness test); that the booleans, blends, sections, SubD and fits modules exist.
+Carried over from logs, not re-run: the mouse-shell crease and memory findings (bake-off thread, 2026-12-19), the
+27 min seated tet check and the 16 to 50 minute small-part times (GENERAL-DESIGN.md), the enclosure-case slowness
+(SPEED-LOG.md baseline, an early number), and every Class-A claim (VISION.md, 2026-12-14). Re-run before acting on
+them.
+
+## Keeping it current
+
+- Close an item by deleting it here and recording the result in the document that holds its evidence (the gap
+  table, SPEED-LOG.md, VISION.md). Do not leave history in this file.
+- Open an item by adding one line with a measure and a pointer, in weight order.
+- Re-check "Measured so far" against SPEED-LOG.md whenever a speed commit lands; `tests/test_doc_claims.py` fails
+  if this file is more than 60 days old or points at a gap number that is missing from GENERAL-DESIGN.md.
+- Reviews (research passes, issue scans, eval runs) that find a gap add it here rather than in a new document.
