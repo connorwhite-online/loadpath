@@ -88,16 +88,56 @@ def volume(shape, tolerance=0.02):
     return float(np.einsum("ij,ij->", V[F[:, 0]], np.cross(V[F[:, 1]], V[F[:, 2]])) / 6.0)
 
 
-def size(shape):
-    """Diagonal of the exact-enough bounding box, mm."""
+def box(shape, tolerance=False):
+    """The exact bounding box (lo, hi), mm (`tolerance`: grown by the faces' own tolerances). The box
+    OpenCascade's AddOptimal gives, asked only of faces that can set it: that search runs over every
+    spline face (14.4 s on a 310-face organic skin, 2026-12-22, for the same box in 2.7 s here), but no face passes the
+    box round its poles, so one whose poles stay inside the box found so far has nothing to add."""
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
-    b = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, b, True, False)
-    if b.IsVoid():
-        return 0.0
-    lo, hi = b.CornerMin(), b.CornerMax()
-    return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+
+    def read(b):
+        if b.IsVoid():
+            return None
+        p, q = b.CornerMin(), b.CornerMax()
+        return np.array([-p.X(), -p.Y(), -p.Z(), q.X(), q.Y(), q.Z()])
+
+    faces, reach = [], []
+    ex = TopExp_Explorer(shape, TopAbs_FACE)
+    while ex.More():
+        b = Bnd_Box()
+        BRepBndLib.Add_s(ex.Current(), b, False)
+        r = read(b)
+        if r is not None:
+            faces.append(ex.Current())
+            reach.append(r)
+        ex.Next()
+    if not faces:                             # wires, edges, points
+        b = Bnd_Box()
+        BRepBndLib.AddOptimal_s(shape, b, tolerance, tolerance)
+        best = read(b)
+        return (np.zeros(3), np.zeros(3)) if best is None else (-best[:3], best[3:])
+    reach, best, left = np.array(reach), np.full(6, -np.inf), np.ones(len(faces), bool)
+    for side in range(6):
+        for k in np.argsort(-reach[:, side]):
+            if reach[k, side] <= best[side]:
+                break
+            if left[k]:
+                b = Bnd_Box()
+                BRepBndLib.AddOptimal_s(faces[k], b, tolerance, tolerance)
+                r = read(b)
+                left[k] = False
+                if r is not None:
+                    best = np.maximum(best, r)
+    return -best[:3], best[3:]
+
+
+def size(shape):
+    """Diagonal of the exact bounding box, mm."""
+    lo, hi = box(shape, True)
+    return float(np.linalg.norm(hi - lo))
 
 
 def _heal(s):
@@ -113,9 +153,11 @@ def _run(op, a, b, fuzzy):
     algo = {"fuse": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "common": BRepAlgoAPI_Common}[op]()
     A, B = List_TopoDS_Shape(), List_TopoDS_Shape()
     A.Append(a)
-    B.Append(b)
+    for t in b if isinstance(b, (list, tuple)) else [b]:
+        B.Append(t)
     algo.SetArguments(A)
     algo.SetTools(B)
+    algo.SetRunParallel(True)
     if fuzzy:
         algo.SetFuzzyValue(float(fuzzy))
     algo.Build()
@@ -126,14 +168,9 @@ def _run(op, a, b, fuzzy):
 
 def _probe(shape, vol):
     """A later boolean still works: slice through the middle, the halves add up."""
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
-    bb = Bnd_Box()
-    BRepBndLib.AddOptimal_s(shape, bb, True, False)
-    lo = np.array([bb.CornerMin().X(), bb.CornerMin().Y(), bb.CornerMin().Z()])
-    hi = np.array([bb.CornerMax().X(), bb.CornerMax().Y(), bb.CornerMax().Z()])
+    lo, hi = box(shape, True)
     ax = int(np.argmax(hi - lo))
     mid = 0.5 * (lo[ax] + hi[ax]) + 0.0137 * (hi[ax] - lo[ax])       # off any symmetry plane
     pad = 0.1 * float(np.max(hi - lo)) + 1.0
@@ -252,6 +289,24 @@ def cut(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):
     (the dropped volumes are in each step's `dropped`) instead of skipping the
     step for "2 solids"; it works the same on fuse and common."""
     return _apply("cut", a, b, expect_solids, keep_largest, fast, budget)
+
+
+def cut_together(a, tools, expect_solids=1):
+    """`a` minus every tool in one operation, checked once (`fast` checks); one tool at a time (`cut`)
+    where that fails, so a bad tool costs only itself. Returns (shape, report); the report's `skipped`
+    names the tools left out. Tools may overlap one another."""
+    a, tools = _shape(a), [_shape(t) for t in tools]
+    if len(tools) > 1:
+        vtol = 5e-4 * size(a)
+        try:
+            res = _run("cut", _copy(a), [_copy(t) for t in tools], 0.0)
+            ok, why, v = _accept("cut", res, volume(a, vtol), sum(volume(t, vtol) for t in tools), expect_solids, True, vtol)
+        except Exception as e:                # OpenCascade raises on some bad input
+            ok, why = False, f"{type(e).__name__}: {e}"
+        if ok:
+            return res, {"ok": True, "operation": "cut", "tools": len(tools), "skipped": [], "solids": len(solids(res)),
+                         "steps": [{"ok": True, "strategy": "together", "volume": v}]}
+    return cut(a, tools, expect_solids, fast=True)
 
 
 def common(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):

@@ -442,6 +442,12 @@ def shape_limit(share=SHAPE_SHARE):
     return float(np.sqrt(4.0 / (9.0 * float(share))))
 
 
+def _normal_p99(share=SHAPE_SHARE):
+    """The deviations a normal passes, either way, on `share` of its draws: 2.58 at 1%."""
+    from statistics import NormalDist
+    return NormalDist().inv_cdf(1.0 - 0.5 * float(share))
+
+
 def source_samples(source, skin=None, probe=None, n=SHAPE_SAMPLES, seed=0):
     """Samples of the source's outer surface for `shape_gate`, and the
     share of the source's samples left out (`buried`). Not sealed
@@ -556,8 +562,18 @@ def whole_symmetries(mesh, syms, floor, n=SHAPE_SAMPLES):
     a generated pod its legs drawn to cones). The test is the shape gate on the image: the mesh's samples
     mirrored (an axis: turned by pi) and their distance to the mesh, the difference of two lump fields,
     second moment 2 sigma^2 (sigma the symmetry's own `noise`) plus the facets' `floor`, past the bound
-    on no more than its share and no feature lost (`lost_features`). Its sigma stays the lumps' reading
-    either way: the matching part measures them."""
+    on no more than its share and no feature lost. Its sigma stays the lumps' reading either way: the
+    matching part measures them.
+
+    A lost feature (`lost_features`) is looked for past a normal's p99 (2.58 deviations), not past the gate's bound:
+    the size of a place, not its height, tells form from lumps there. A smooth Gaussian field's crest h
+    past u deviations is 4 pi sigma_g^2 h / u in area and h is exponential of mean 1 / u, so one over a
+    period square (4 pi^2 sigma_g^2) has the odds exp(-pi u^2), 1e-9 at 2.58. Checked against (2026-12-22):
+    the bench's mouse, bottle and remote at three lump levels, two draws each: none of their 28 true planes
+    and axes has such a place, the mouse's false fore-aft plane at rough lumps (noise 1.03 for 0.71 mm) has
+    one of 330 mm^2; an SO-ARM101 under arm at 0.40 mm lumps, whose top and bottom end in different
+    chamfers and pads, has four of 150 to 480 mm^2 for that plane and none past the gate's bound, and
+    holding it cost 0.10 mm RMS to the truth (0.485 for 0.389)."""
     X = source_samples(mesh, n=n)[0]
     held, unheld = [], []
     normals = np.asarray(mesh.face_normals)
@@ -565,7 +581,7 @@ def whole_symmetries(mesh, syms, floor, n=SHAPE_SAMPLES):
         Y = sym.image(X)
         q, d, tri = _nearest(mesh, Y)
         g = _distance_gate(d, np.sqrt(2.0) * float(sym.noise), floor, 0.0)
-        bound = shape_limit() * float(np.hypot(np.sqrt(2.0) * float(sym.noise), floor))
+        bound = _normal_p99() * float(np.hypot(np.sqrt(2.0) * float(sym.noise), floor))
         lost, w = lost_features(Y, np.sign(np.einsum("ij,ij->i", Y - q, normals[tri])) * d, bound)
         g.update(features=lost, wavelength=w)
         g["pass"] = bool(g["pass"] and not lost)
@@ -961,7 +977,7 @@ def canonical(mesh):
 
 def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, sharpen=False, families=True,
               tolerance=None, g2=True, target="A", check=True, heatmap=None, progress=None, seal="auto", seal_pitch=None,
-              body=False, source=None, layout=True, fill_handles=False, no_harm=True):
+              body=False, source=None, layout=True, fill_handles=False, no_harm=True, holes=True):
     """A closed generated mesh (trimesh, mm) to a faired, symmetric,
     sparse B-spline solid. An STL path uses native mm and its own frame.
     `lines`: marked character lines (`marked_lines`
@@ -982,12 +998,12 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     from its measured parting planes, sections or openings. Its original
     triangles are checked against the fit in both directions. Explicit
     seal, marks, a body extraction or a symmetry override use the cage.
-    `seal`: an input that is not one closed skin of genus 0 (overlapping closed parts: a generated
+    `seal`: an input that is not one closed skin (overlapping closed parts: a generated
     figure; panels and parts with gaps, a cabin behind glass: a car's mesh) is sealed first by
     envelope.seal_mesh and the skin is what is resurfaced: the union of its closed parts, with a ball
     rolled round the outside only where sheets are open, as small as closes them, handles kept (the cage
-    follows the genus). "auto": when the mesh is not watertight, has more than one shell or an Euler
-    number other than 2; a seal that by itself loses the source's shape (`shape_gate` on the sealed skin,
+    follows the genus). "auto": when the mesh is not watertight or has more than one shell (a closed skin
+    with holes through it needs no ball: one closed 10 of an SO-ARM101 under arm's 20); a seal that by itself loses the source's shape (`shape_gate` on the sealed skin,
     read as soon as the symmetry gives the noise, before any line, cage or fit) stops the run with
     `SealLost`, which says which ball closes the mesh and how far that leaves the skin from the source.
     True: always seal, and fit that skin whatever the gate says of it (the result then fails the shape
@@ -1016,7 +1032,13 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
 
     `fill_handles`: the skin's handles narrower than the densest quad cage keeps open (handles.py) are
     filled for the cage, their source samples left out of the gates, and cut back out of the solid;
-    "handles" reports {carried (mm), pitch, cut, filled: [{width, centre}]}, None when off or none."""
+    "handles" reports {carried (mm), pitch, cut, filled: [{width, centre}]}, None when off or none.
+
+    `holes`: the holes a tool made (round, counterbored, square, slotted; through or blind) are read off a
+    closed input, filled for the cage and cut back out of the solid as exact cylinders and prisms
+    (bores.py); narrow handles that are none are filled and cut back too. "holes" reports [{axis, centre,
+    blind, rms (the wall's misfit, mm), spans, cut}], None when off or none. The shape gate reads the
+    source outside them; the Class-A check grades the skin before the cut."""
     from . import fairfit, sparsecage, subd
 
     t0 = time.time()
@@ -1066,7 +1088,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         if original is not None:
             mesh = canonical(prepared)
         del deferred, prepared, original
-    do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1 and mesh.euler_number == 2))
+    do_seal = seal is True or (seal == "auto" and not (mesh.is_watertight and mesh.body_count == 1))
 
     def intake(lim):
         """The skin (the mesh itself when it needs no seal), sealed to keep the source within `lim` mm, and
@@ -1185,6 +1207,25 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         samples["buried"] = 1.0 - (1.0 - float(samples["buried"])) * float(out_.mean())
         samples["X"] = samples["X"][out_]
         stage("handles", t)
+
+    bored = None
+    if holes and not body and mesh.is_watertight and mesh.is_winding_consistent and mesh.body_count == 1:
+        # the holes a tool made come off the skin before a cage is laid on it and are cut back exactly from
+        # the solid (bores.py): their source samples are the cut's to give back, not the cage's to reach
+        from . import bores
+        t = time.time()
+        noise_ = float(np.hypot(sigma or 0.0, floor))
+        filled, found_holes, left = bores.close(mesh, sigma or 0.0, floor, progress=progress)
+        if filled is not mesh:
+            mesh = canonical(filled)
+            bored = dict(holes=found_holes, gaps=left)
+            if not samples:
+                samples["X"], samples["buried"] = source_samples(source)
+            # a source sample in a hole, on its wall or at its rim is one the filled skin does not come near
+            out_ = ~bores.inside(found_holes, samples["X"], 2.0 * noise_)
+            samples["X"] = samples["X"][out_]
+            samples["buried"] = 1.0 - (1.0 - float(samples["buried"])) * float(out_.mean())
+        stage("holes", t)
 
     def laid_to():
         """How far the cage may miss the form, mm (the comment at the cage stage says why)."""
@@ -1445,6 +1486,16 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                                                  lines=all_lines)
             if coarse is not None:
                 q = dict(q, coarseLayout=coarse[-2])
+        if bored is not None and valid:
+            from . import bores
+            t_ = time.time()
+            bored["skin"] = shape
+            shape, bored["cut"] = bores.cut(shape, bored["holes"], float(gate["lostP99"]) + tol, progress)
+            if bored["gaps"]:
+                from . import handles as hd
+                shape, _ = hd.cut(shape, bored["gaps"], progress)
+            faces = bores.count_faces(shape)
+            stage("holesCut", t_)
         if gaps is not None and valid:
             from . import handles as hd
             # each filled gap cut back out, its tool reaching past the result's skin by what the result
@@ -1484,7 +1535,9 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
                 quality = classa.check(shape, target=target, grid=q["grid"],
                                        form=classa.MeshForm(surface.vertices, surface.faces, surface.vertex_normals))
             else:
-                quality = classa.check(shape, target=target)
+                # a cut trims faces and leaves their surfaces alone, so the skin is graded whole: the holes'
+                # rims are creases, and a sliver between a hole and a patch's border has no comb to read
+                quality = classa.check(bored["skin"] if bored is not None and "skin" in bored else shape, target=target)
         except Exception as e:
             quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
     inspection = dict(basis="brep" if turned else "limit")
@@ -1564,6 +1617,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         "fit": {k: v for k, v in frep.items() if k != "trail"}, "cage": crep,
         "stages": stages, "seconds": sec, "withinTime": bool(sec <= TIME_GATE), "seal": sealed,
         "body": bfound.get("body"), "parts": bfound.get("parts"),
+        "holes": None if bored is None else [dict(b.report(), cut=b in bored.get("cut", [])) for b in bored["holes"]],
         "handles": None if gaps is None else dict(
             carried=round(gaps["width"], 3), pitch=round(gaps["pitch"], 4), cut=gaps.get("cut", 0),
             filled=[dict(width=round(h["width"], 3), centre=np.round(h["centre"], 2).tolist()) for h in gaps["handles"]]),

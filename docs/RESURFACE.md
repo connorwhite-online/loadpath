@@ -10,6 +10,7 @@ then builds a sparse surface that follows the mesh loosely:
 | step | module | what decides |
 |---|---|---|
 | symmetry | `symmetry.py` | mirror planes / axis accepted by a test against random planes, then held to one lump level: a mesh has one lump field, so every accepted symmetry, mirror or axis, competes in one test (the worst ln scale against the mean of the others, spread from a block bootstrap, not an F test on a 1/e N_eff); a lone axis must keep its scale at every rotation angle; mesh-vs-image mismatch / sqrt 2 is the lump size |
+| holes | `bores.py` | round, stepped, square and slotted holes read by rays across them, sections and steps by BIC at the lumps' size; filled for the cage and cut back exactly from the solid (`holes=False` leaves them to the cage) |
 | lines | `featurelines.py` | crest lines above what lumps of that size produce; a found line is an edge (a crease) only where no smooth span the cage may lay carries its profile to the tolerance (`edge_kind`: none on a melted mesh, the edges of a crisp one); marked lines (`--lines`) are held sharp |
 | families | `families.py` | plane / cylinder / revolution / freeform by BIC with the lumps' correlation length setting the sample count |
 | cage | `sparsecage.py` | eight star points (the fewest on a closed form), symmetric loops, density from the symmetric part of the misfit |
@@ -320,7 +321,7 @@ that overlap. `loadpath resurface` seals such an input first (`resurface(seal="a
   49% of the samples buried as the room's walls. At 8 mm nothing is kept, and the refusal names the room skin
   (5.66 mm) rather than the 96 mm ball (66 mm).
 
-`auto` seals when the mesh is not watertight, has more than one shell or an Euler number other than 2; `--seal`
+`auto` seals when the mesh is not watertight or has more than one shell (a closed skin with holes is not sealed); `--seal`
 always; `--no-seal` never (the CLI then wraps an open mesh as before). The result's `seal` is `{probe (0: no
 ball), kept, genus, parts, closedParts, seconds, pitch, faces, buried, reach, limit, tried, gate, toSource}`;
 `gate` is the shape gate on the skin alone, `toSource` the output's distance to the input's own triangles, and

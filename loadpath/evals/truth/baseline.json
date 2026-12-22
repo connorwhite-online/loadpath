@@ -68,8 +68,8 @@
  {
   "case": "so101-under-arm",
   "kind": "surfacing",
-  "seconds": 150.7,
-  "pass": false,
+  "seconds": 163.1,
+  "pass": true,
   "checks": [
    {
     "check": "valid",
@@ -80,10 +80,10 @@
    },
    {
     "check": "closerThanInput",
-    "value": 0.5928,
+    "value": 0.4132,
     "op": "<=",
     "limit": 0.4231,
-    "pass": false
+    "pass": true
    },
    {
     "check": "classA",
@@ -95,7 +95,7 @@
    },
    {
     "check": "seconds",
-    "value": 150.7,
+    "value": 163.1,
     "op": "<=",
     "limit": 60.0,
     "pass": false,
@@ -103,23 +103,26 @@
    }
   ],
   "metrics": {
-   "toTruthRms": 0.5928,
-   "toTruthP99": 2.3307,
+   "toTruthRms": 0.4132,
+   "toTruthP99": 1.1966,
    "inputToTruthRms": 0.4231,
    "inputToTruthP99": 1.151,
-   "toInputRms": 0.5357,
-   "toInputP99": 2.032,
-   "faces": 236,
-   "wiggleFaces": 46,
+   "toInputRms": 0.3022,
+   "toInputP99": 0.8336,
+   "faces": 1269,
+   "wiggleFaces": 20,
    "failFaces": {
     "G0": 0,
     "G1": 0,
     "kink": 0,
-    "wiggle": 46,
+    "wiggle": 20,
     "shape": 0
    },
-   "quads": 440,
-   "improvement": 0.71
+   "quads": 2120,
+   "toTruthRmsOpen": 0.4132,
+   "inputToTruthRmsOpen": 0.4231,
+   "truthSealProbe": null,
+   "improvement": 1.02
   },
   "noise": {
    "level": "typical",
@@ -129,6 +132,75 @@
    "melt": 0.8043065518351681,
    "warp": 0.50269159489698,
    "jitter": 0.0301614956938188
+  }
+ },
+ {
+  "case": "so101-upper-arm",
+  "kind": "surfacing",
+  "seconds": 167.0,
+  "pass": true,
+  "checks": [
+   {
+    "check": "valid",
+    "value": true,
+    "op": "==",
+    "limit": true,
+    "pass": true
+   },
+   {
+    "check": "closerThanInput",
+    "value": 0.4338,
+    "op": "<=",
+    "limit": 0.4688,
+    "pass": true
+   },
+   {
+    "check": "classA",
+    "value": false,
+    "op": "==",
+    "limit": true,
+    "pass": false,
+    "target": true
+   },
+   {
+    "check": "seconds",
+    "value": 167.0,
+    "op": "<=",
+    "limit": 60.0,
+    "pass": false,
+    "target": true
+   }
+  ],
+  "metrics": {
+   "toTruthRms": 0.4338,
+   "toTruthP99": 1.4345,
+   "inputToTruthRms": 0.4688,
+   "inputToTruthP99": 1.3394,
+   "toInputRms": 0.4387,
+   "toInputP99": 1.2996,
+   "faces": 1244,
+   "wiggleFaces": 10,
+   "failFaces": {
+    "G0": 0,
+    "G1": 0,
+    "kink": 0,
+    "wiggle": 10,
+    "shape": 0
+   },
+   "quads": 1996,
+   "toTruthRmsOpen": 0.4338,
+   "inputToTruthRmsOpen": 0.4688,
+   "truthSealProbe": null,
+   "improvement": 1.08
+  },
+  "noise": {
+   "level": "typical",
+   "seed": 0,
+   "lumps": 0.4374460868792689,
+   "wavelength": 13.123382606378065,
+   "melt": 0.8748921737585378,
+   "warp": 0.5468076085990861,
+   "jitter": 0.03280845651594516
   }
  },
  {

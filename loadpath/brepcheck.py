@@ -46,12 +46,8 @@ def _shape(x):
 
 def bbox(shape):
     """Exact bounding box (lo, hi) as two 3-vectors, mm."""
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRepBndLib import BRepBndLib
-    b = Bnd_Box()
-    BRepBndLib.AddOptimal_s(_shape(shape), b, False, False)
-    lo, hi = b.CornerMin(), b.CornerMax()
-    return np.array([lo.X(), lo.Y(), lo.Z()]), np.array([hi.X(), hi.Y(), hi.Z()])
+    from .booleans import box
+    return box(_shape(shape))
 
 
 def _count(shape, kind):

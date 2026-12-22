@@ -52,38 +52,18 @@ def _full(br, d=3):
 def basis(br, t, d=3, der=False):
     """Clamped B-spline basis over breakpoints `br` at t: (len(t), len(br)
     + d - 1), and its derivative when `der`."""
+    from scipy.interpolate import BSpline
+
     kn = _full(br, d)
     t = np.clip(np.asarray(t, float), br[0], br[-1])
-    nb = len(kn) - 1
-    N = np.zeros((len(t), nb))
-    for i in range(nb):
-        N[:, i] = (kn[i] <= t) & (t < kn[i + 1])
-    last = t >= br[-1]
-    if last.any():
-        N[last] = 0.0
-        N[last, len(kn) - d - 2] = 1.0
-    prev = None
-    for k in range(1, d + 1):
-        M = np.zeros((len(t), nb - k))
-        for i in range(nb - k):
-            a = kn[i + k] - kn[i]
-            b = kn[i + k + 1] - kn[i + 1]
-            if a > 0:
-                M[:, i] += (t - kn[i]) / a * N[:, i]
-            if b > 0:
-                M[:, i] += (kn[i + k + 1] - t) / b * N[:, i + 1]
-        prev, N = N, M
+    N = BSpline.design_matrix(t, kn, d).toarray()
     if not der:
         return N
-    D = np.zeros_like(N)
-    for i in range(N.shape[1]):
-        a = kn[i + d] - kn[i]
-        b = kn[i + d + 1] - kn[i + 1]
-        if a > 0:
-            D[:, i] += d / a * prev[:, i]
-        if b > 0:
-            D[:, i] -= d / b * prev[:, i + 1]
-    return N, D
+    # degree d - 1 on the knots less the outer two, whose functions have no span
+    low = BSpline.design_matrix(t, kn[1:-1], d - 1).toarray()
+    span = kn[d + 1:-1] - kn[1:-d - 1]
+    low = np.divide(d * low, span, out=np.zeros_like(low), where=span > 0)
+    return N, np.pad(low, ((0, 0), (1, 0))) - np.pad(low, ((0, 0), (0, 1)))
 
 
 def _halves(n, start, end):

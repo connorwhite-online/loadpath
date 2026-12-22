@@ -72,17 +72,30 @@ geometry, closed bores) and printability (members, creases, overhang, process wa
 truth (broken calibration coupons, published break tests) joins the same table as cases with measured
 `expect` values; none is in yet.
 
-## Baseline (2026-12-14, main ae9b7db + this suite)
+## Baseline (mouse and Flipper 2026-12-14, main ae9b7db + this suite; the arms 2026-12-22)
 
 | case | s | to truth rms (input) | p99 | faces | Class-A |
 |---|---|---|---|---|---|
 | synthetic-mouse | 26 | 0.128 (0.376) | 0.40 | 38 | no, 1 wiggle |
-| so101-under-arm | 151 | 0.593 (0.423) | 2.33 | 236 | no, 46 wiggle |
+| so101-under-arm | 163 | 0.413 (0.423) | 1.20 | 1269 | no, 20 wiggle |
+| so101-upper-arm | 167 | 0.434 (0.469) | 1.43 | 1244 | no, 10 wiggle |
 | flipper-one | 527 | 1.502 (0.925) | 4.97 | 738 | no, 202 wiggle |
 
-The first real part fails the gate: on the SO-ARM101 under arm, which has holes and a lugged profile, the
-surfacing ends farther from the STEP than the lumpy mesh it was given (0.59 against 0.42 mm RMS, p99 2.3 mm).
-The mouse, a smooth freeform skin, improves threefold. This is the gap the suite exists to show. The Flipper One
+Parts with holes pass since 2026-12-22. Until then the under arm ended farther from the STEP than the lumpy mesh it
+was given (0.59 against 0.42 mm RMS, p99 2.3 mm; the upper arm 0.488 against 0.468), for three reasons, none of them
+the smooth skin itself, which away from edges was already closer than the input (0.26 against 0.37 mm):
+
+- a ball sealed any closed mesh with a hole through it, shutting 10 of the arm's 20 openings. Only open or
+  many-shelled meshes are sealed now;
+- a quad cage has no quads to spare for a 3 mm hole. `bores.py` reads the holes (18 of 18 on the STEP's own mesh and
+  on the lumpy one), fills them for the fit and cuts them back out as exact cylinders and prisms;
+- a mirror was held across ends that differ by a 2-7 mm chamfer and pad, under the shape gate's bound, and averaged
+  each with the other (0.10 mm RMS of the loss). `whole_symmetries` now refuses a mirror by the size of the places
+  that miss it.
+
+What is left: the margin is thin (3% and 8%; p99 still 4-7% over the input's), and it moves with the quad layout drawn
+(0.384 mm at 1409 quads, 0.413 at 2120, same day). At these lumps a 3.4 mm square hole reads as a round one. The
+smooth mouse is unchanged at 0.128 mm and improves threefold. The Flipper One
 (tracked failure, main 2026-12-14) fails it worse: 1.50 against 0.93 mm RMS, 34 kink and 26 G1 edges, 8.8 min. Its
 skin is 85% planes by area but fragmented (453 STEP faces hold 90% of it, a median face smaller than one lump
 wavelength), so a smooth cage melts real edges. Snapping the degraded skin onto each true STEP plane (the faces

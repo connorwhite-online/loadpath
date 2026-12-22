@@ -238,6 +238,28 @@ def test_lump_spectrum_adds_up_and_peaks_near_the_wavelength():
     assert lo / 1.5 < info["wavelength"] < hi * 1.5, (lo, hi)
 
 
+def test_a_low_pad_on_one_side_is_not_mirrored():
+    """A pad 2 mm high on the top only, at 0.4 mm lumps: under the shape gate's bound (3.8 mm) and far
+    wider than a lump, so the plane is found but does not carry the whole part (resurface.whole_symmetries)."""
+    import manifold3d as mf
+    import trimesh
+
+    from loadpath.resurface import whole_symmetries
+    from loadpath.symmetry import Symmetry
+
+    def part(pad):
+        m = mf.Manifold.cube((60, 40, 30), True)
+        if pad:
+            m = m + mf.Manifold.cube((24, 24, 4), True).translate((14, 0, 15))
+        o = m.refine_to_length(2.0).to_mesh()
+        return trimesh.Trimesh(o.vert_properties[:, :3], o.tri_verts, process=False)
+
+    top = Symmetry("mirror", np.zeros(3), np.array([0.0, 0.0, 1.0]), rms=0.57, noise=0.4, coverage=0.95, significance=10.0)
+    assert whole_symmetries(part(False), [top], 0.05)[0] == [top]
+    held, unheld = whole_symmetries(part(True), [top], 0.05)
+    assert not held and unheld[0][1]["features"]
+
+
 if __name__ == "__main__":
     import time
     for name, fn in sorted(globals().items()):

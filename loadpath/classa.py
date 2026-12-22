@@ -973,19 +973,16 @@ def _panel_size(shape):
 
 
 def part_size(shape):
-    from OCP.Bnd import Bnd_Box
-    from OCP.BRepBndLib import BRepBndLib
+    from .booleans import box
     from .surfacequality import _as_face
     shape = _as_face(shape)
     size = _panel_size(shape)
     if size is not None:
         return size
-    b = Bnd_Box()
-    # Add uses the whole pole hull on trimmed splines, or the cached
-    # triangulation after rendering. Neither should set stripe visibility.
-    BRepBndLib.AddOptimal_s(shape, b, False, False)
-    lo, hi = b.CornerMin(), b.CornerMax()
-    return float(np.linalg.norm([hi.X() - lo.X(), hi.Y() - lo.Y(), hi.Z() - lo.Z()]))
+    # The pole hull of trimmed splines, or a triangulation cached by
+    # rendering, should not set stripe visibility: the exact box.
+    lo, hi = box(shape)
+    return float(np.linalg.norm(hi - lo))
 
 
 def edge_metrics(shape, samples=12, size=None, *, seams=False):

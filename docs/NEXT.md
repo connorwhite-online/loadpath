@@ -80,10 +80,11 @@ ordinary parts on, not only optimized ones? Checked against the repo on 2026-12-
 (`loadpath/booleans.py`), blends (`primitiveblend.py`, `snapblend.py`), section building (`sections.py`), SubD to
 STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks on every build. In order of weight:
 
-1. **Ground truth on real parts fails its own gate.** `so101-under-arm` (holes, lugged profile) ends 0.593 mm RMS from
-   truth against 0.423 mm for its input, 46 wiggle faces, 151 s against a 60 s target
-   (`loadpath/evals/truth/baseline.json`, [TRUTH-EVALS.md](TRUTH-EVALS.md)). A kernel that makes a real part worse
-   than its input is not yet usable on parts with holes. Fix first: surfacing of parts with holes and lugs.
+1. **Real parts are rebuilt only slightly closer than their input.** The SO-ARM101 arms pass by 3% and 8% RMS
+   (`loadpath/evals/truth/baseline.json`, [TRUTH-EVALS.md](TRUTH-EVALS.md)) with p99 above the input's, in 163-167 s
+   against a 60 s target; the mouse improves threefold. What is lost is at crisp edges and steps the smooth cage rounds,
+   and the result moves with the quad layout drawn. Next: edges carried as creases on lumpy parts, then the cage and
+   fit time (about 90 s of the 163). Flipper One still fails.
 2. **A creased organic shell does not export as a clean STEP.** On the Ploopy mouse shell (8,183-quad cage, 468
    crease pairs) the patch layout still splits along every flagged crease, so fading creases fix the limit surface
    but not the STEP (stripe kink 2.5e5 degrees). Next step recorded in the bake-off thread: make `subd.patches` and
@@ -98,8 +99,8 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
 7. **Speed.** An agent iterates in seconds; whole cases take minutes to an hour (Speed, above).
 8. **Open bake-off item:** a tube-tip star render (needs Connor's render).
 
-Short answer: the pieces for ordinary parts exist; what separates a kernel from a toolbox is that real inputs (holes,
-creases, lugs) still degrade the result, nothing is checked against a broken part, and there are no drawings. Close
+Short answer: the pieces for ordinary parts exist; what separates a kernel from a toolbox is that real inputs (crisp
+edges, creases, lugs) are still rounded, nothing is checked against a broken part, and there are no drawings. Close
 1 and 2 first; they are measurable on the truth suite.
 
 ## What was checked, and what is carried over
