@@ -325,3 +325,22 @@ def test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length():
     assert len(big) == 2
     assert max(abs(s["p1"][2] - s["p0"][2]) for s in big) < 6.0
 
+
+
+def test_washers_on_tangent_bolts_leave_a_closed_keep():
+    """Two bolts a washer-diameter apart made rings exactly tangent and a non-manifold edge in the kept mesh
+    (Voron Trident umbilical mount, 2026-12-22): the keep must stay a closed mesh."""
+    from loadpath.cadimport import washer_r
+
+    r = 2.3
+    pitch = 2 * washer_r(r)
+    body = Box([0, 0, 0], [40, 20, 6]).to_manifold()
+    for x in (20 - pitch / 2, 20 + pitch / 2):
+        body = body - Cylinder([x, 10, -1], [x, 10, 7], r).to_manifold()
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "p.stl")
+        trimesh_from_manifold(body).export(path)
+        out = import_part(path, os.path.join(d, "s"))
+        for p in out["study"]["preserve"]:
+            m = trimesh.load(os.path.join(d, "s", p["shape"]["path"]), force="mesh")
+            assert m.is_watertight, p["id"]
