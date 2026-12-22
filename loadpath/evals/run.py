@@ -904,7 +904,8 @@ def _spread(raw: dict, base: str, row: dict, tier: str) -> dict:
 
     vf0 = float((raw.get("goal") or {}).get("volumeFraction") or 0.3)
     runs = [{"start": vf0, "massAtTarget": (row.get("pareto") or {}).get("massAtTarget"),
-             "mass": (row.get("best") or {}).get("mass")}]
+             "mass": (row.get("best") or {}).get("mass"), "seconds": row.get("seconds"),
+             "method": (row.get("methodChoice") or {}).get("method"), "outcomes": row.get("outcomes")}]
     for f in SPREAD_STARTS:
         r2 = copy.deepcopy(raw)
         r2.setdefault("goal", {})["volumeFraction"] = round(vf0 * f, 4)
@@ -913,7 +914,8 @@ def _spread(raw: dict, base: str, row: dict, tier: str) -> dict:
         res = run_study(st)
         sc = score_case(r2, res, time.time() - t0, st, tier)
         runs.append({"start": r2["goal"]["volumeFraction"], "massAtTarget": (sc.get("pareto") or {}).get("massAtTarget"),
-                     "mass": (sc.get("best") or {}).get("mass"), "pass": sc.get("pass")})
+                     "mass": (sc.get("best") or {}).get("mass"), "pass": sc.get("pass"), "seconds": sc.get("seconds"),
+                     "method": (sc.get("methodChoice") or {}).get("method"), "outcomes": sc.get("outcomes")})
     def rng(key):
         v = [x[key] for x in runs if x.get(key) is not None]
         return (max(v) - min(v)) / min(v) if len(v) > 1 and min(v) > 0 else None
