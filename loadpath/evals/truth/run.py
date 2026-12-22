@@ -137,8 +137,11 @@ def _isolated(case_id, out, tier):
     """One case in a fresh process (a surfacing run can hold several GB)."""
     p = os.path.join(out, case_id + ".row.json")
     t0 = time.time()
-    r = subprocess.run([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
-                        "--tier", tier], capture_output=True, text=True)
+    log = os.path.join(out, case_id + ".log")      # stage lines as they happen: a killed run still says where it was
+    with open(log, "w") as lf:
+        subprocess.run([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
+                        "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True)
+    r = type("R", (), {"stdout": open(log).read(), "stderr": ""})
     if os.path.exists(p):
         return json.load(open(p))
     return {"case": case_id, "kind": "died", "pass": False, "seconds": round(time.time() - t0, 1),
