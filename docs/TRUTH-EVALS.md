@@ -168,6 +168,6 @@ Cases with an `import` block; logs and rows in `/mnt/project-files/truth-runs/`.
 | so101-rotation-pitch-stall | 75.2 N = STS3215 stall 2.94 N.m over the 39.09 mm lever | FAIL: SF 1.42 at full solid (75.9 g), goal 2.0; the part as drawn cannot carry stall in PLA through its two 1 mm bolts | 68 |
 | voron-uhp-mount-psu-weight | 2.30 N = half of 0.468 kg x g (UHP-200R-24 listing) at the far end | stopped at the 1700 s limit in its `method` stage; on the way SF 6.34 at 1.70 g (27% fill); SF read 0.0 at 30-65% fill before that, a connectivity failure worth a look | 1700+ |
 | so-arm-base-mount-stall | 109.5 N = stall torque over the 26.86 mm lever | no clean result: killed by out-of-memory at 2346 s; the search had settled near 7.9 g (20% fill) at SF 2.0 | 2346 |
-| so101-wrist-roll-pitch-stall | stall torque as a tip load over the part's own length | running | |
+| so101-wrist-roll-pitch-stall | 37.7 N = stall torque over the lever to the farthest vertex, as a tip load | crashed twice in the eval row builder after 418-471 s (`KeyError: massReduction`, then `max() of an empty list`): the best outcome has no solved load case, probably because the 6 mm tip box at the farthest corner holds too little material. Now reported as an error, not a crash. Needs a load patch placed on material (e.g. the nearest cells of the design space) | 418 |
 
 `tip` loads (voron-uhp, wrist roll/pitch) are placed by the runner: the load lands on the design-space vertex farthest from the support face and acts along the part's thinnest axis, F = T / lever.

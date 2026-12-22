@@ -274,9 +274,13 @@ def score_case(raw: dict, result, seconds: float, study=None, tier: str = "full"
         from ..verify import surface_thickness
 
         flat["p1Thickness"], flat["p5Thickness"] = surface_thickness(o.mesh, study=study)
+    if not flat.get("cases"):
+        out["pass"] = False
+        out["error"] = "the best outcome has no analysis (no load case was solved: a load or support touching no material?)"
+        return out
     out["best"] = {"volumeFraction": o.volume_fraction, "mass": flat["mass"],
-                   "massReduction": flat["massReduction"], "safetyFactor": flat["safetyFactor"],
-                   "p5Member": flat["p5Member"], "minMember": flat["minMember"],
+                   "massReduction": flat.get("massReduction"), "safetyFactor": flat["safetyFactor"],
+                   "p5Member": flat.get("p5Member"), "minMember": flat.get("minMember"),
                    "creaseLength": flat.get("creaseLength"),
                    "p5Thickness": flat.get("p5Thickness"), "p1Thickness": flat.get("p1Thickness"),
                    "deflection": max(c["deflection"] for c in flat["cases"]),
