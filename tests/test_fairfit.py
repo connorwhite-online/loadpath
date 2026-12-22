@@ -6517,7 +6517,8 @@ def test_highlight_layout_adjoint_and_preserved_jets():
 
 def test_a_folded_spot_is_relaxed_alone():
     """One control point of a sphere's cage pulled across its neighbour folds the skin: the spot is laid
-    flat, held planes or not, and points three rings away stay."""
+    flat, held planes or not, points three rings away stay, and the skin follows its data through the spot:
+    a plate alone cuts the dome's cap off."""
     import scipy.sparse as sp
 
     from loadpath import subd
@@ -6543,11 +6544,12 @@ def test_a_folded_spot_is_relaxed_alone():
     bad = V.copy()
     bad[top] += 2.5 * (V[near[1]] - V[top])
     assert len(subd._folds(H, bad))
-    n = 3 * len(V)
-    for Z, c0 in ((None, None), (sp.identity(n, format="csr"), np.zeros(n))):
-        C, count = _unfold(H, bad, Z, c0)
+    K = (H.M.T @ H.M).tocsr()
+    for Z in (None, sp.identity(3 * len(V), format="csr")):
+        C, count = _unfold(H, bad, K, K @ V, Z)
         assert count and not len(subd._folds(H, C))
         assert np.abs(C - V)[near[60:]].max() < 1e-3 and np.linalg.norm(C[top] - V[top]) < 1.5
+        assert np.abs(H.M @ (C - V)).max() < 0.1
 
 
 if __name__ == "__main__":

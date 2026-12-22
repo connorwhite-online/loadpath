@@ -1049,8 +1049,13 @@ def _summary(area, total, direction, centres, excluded=0., ok=None):
 
 
 def _report(rms, peak, i, centres, excluded=0.):
+    # Each component is a difference of products as large as the whole. Below eight roundings of the whole
+    # (the gradient made unit, two products, their difference, twice) it is zero, not a number that
+    # follows the order the processor summed in: a strip seen end on read 1.2e-17 or 1.5e-17 for no turn.
+    floor = 4.*np.finfo(float).eps*rms[0] if np.isfinite(rms[0]) else 0.
+    spacing, turn = (0. if v < floor else float(v) for v in rms[1:])
     row = dict(fieldRms=float(rms[0]), fieldPeak=float(np.sqrt(peak)),
-               spacingRms=float(rms[1]), directionRms=float(rms[2]),
+               spacingRms=spacing, directionRms=turn,
                excludedArea=excluded)
     if centres is not None:
         if centres.ndim == 2:  # A folded grid retains only its regular sites.

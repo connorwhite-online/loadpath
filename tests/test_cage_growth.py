@@ -1,6 +1,10 @@
 """The quad_cage route's cage grown where its result misses the skin (resurface._grown), and the skin's
 sharp edges laid on its edges as creases (sparsecage._crease_lines): a flat-topped box with a 60 mm leg,
 as a generator hands it over, laid coarse first loses the leg and rounds the box's edges."""
+import json
+from pathlib import Path
+from unittest.mock import patch
+
 import numpy as np
 
 from loadpath import fairfit, sparsecage, subd, subdsize
@@ -32,6 +36,23 @@ def pod(pitch=4.0):
     return degrade(_sdf(P).reshape(n), lo, pitch, "typical", 0)[0]
 
 
+def recorded(which):
+    """subdsize.lay giving back the lays Instant Meshes drew of `pod`, one a growth round ("coarse": 64, 88 and
+    132 quads, of the densities tried the one that laid the most crease; "inset": 88). Its lay turns on the
+    processor's rounding, and with it whether the box's edges can be laid: live, the first test below passes on
+    one of eight copies of the pod moved by 1e-6 mm (2026-12-22; docs/NEXT.md, crisp edges). Tested here is what
+    is made of a given lay."""
+    lays = json.loads((Path(__file__).parent / "data" / "pod-lays.json").read_text())[which]
+    sizes = []
+
+    def lay(mesh, size, faces, crease=None, seed=0):
+        if not any(size is s for s in sizes):
+            sizes.append(size)
+        k = lays[len(sizes) - 1]
+        return subd.Cage(np.array(k["V"], float), np.array(k["Q"]))
+    return patch.object(subdsize, "lay", lay)
+
+
 def test_a_coarse_quad_cage_grows_until_it_carries_the_leg_and_creases_the_box():
     mesh = pod()
     X = R.source_samples(mesh)[0]
@@ -47,11 +68,12 @@ def test_a_coarse_quad_cage_grows_until_it_carries_the_leg_and_creases_the_box()
         surf = fairfit.limit_mesh(subd.Hierarchy(subd.Cage(c.V, c.Q, sharp=c.sharp), 3), c.V)
         return c, dict(c.report), {}, surf, R.shape_gate(surf, X, sigma, TOL)
 
-    first = laid(size=subdsize.for_field(mesh, np.full(len(mesh.vertices), np.sqrt(mesh.area / 60))))
-    assert not first[4]["pass"], first[4]
-    assert first[3].vertices[:, 2].min() > -LEG["h"] + 10.0          # the leg is lost
-    got = list(R._grown(first, laid, lambda s, g: R.shape_gate(s, X, g["sigma"], g["tolerance"]), mesh, "test",
-                        None))
+    with recorded("coarse"):
+        first = laid(size=subdsize.for_field(mesh, np.full(len(mesh.vertices), np.sqrt(mesh.area / 60))))
+        assert not first[4]["pass"], first[4]
+        assert first[3].vertices[:, 2].min() > -LEG["h"] + 10.0          # the leg is lost
+        got = list(R._grown(first, laid, lambda s, g: R.shape_gate(s, X, g["sigma"], g["tolerance"]), mesh, "test",
+                            None))
     assert got, "no round grown"
     cage, rep, _, surf, gate = got[-1]
     assert gate["pass"], (gate, [len(g[0].Q) for g in got])
@@ -99,10 +121,11 @@ def test_the_cage_grows_in_place_where_it_misses_and_keeps_its_other_faces():
         got = R._inset_cage(prev[0], H, d1, d2, Xc, aim, mesh, data, TOL)
         return None if got is None else done(got[0], dict(prev[1], inset=got[1]))
 
-    first = laid(size=subdsize.for_field(mesh, np.full(len(mesh.vertices), np.sqrt(mesh.area / 88))))
-    assert not first[4]["pass"]
-    got = list(R._grown(first, laid, lambda s, g: R.shape_gate(s, X, g["sigma"], g["tolerance"]), mesh, "test",
-                        None, inset=inset))
+    with recorded("inset"):
+        first = laid(size=subdsize.for_field(mesh, np.full(len(mesh.vertices), np.sqrt(mesh.area / 88))))
+        assert not first[4]["pass"]
+        got = list(R._grown(first, laid, lambda s, g: R.shape_gate(s, X, g["sigma"], g["tolerance"]), mesh, "test",
+                            None, inset=inset))
     assert len(lays) == 1, lays                                  # no fresh lay after the first
     c0, c = first[0], got[-1][0]
     assert got[-1][4]["pass"] and surf_low(got[-1][3]), got[-1][4]

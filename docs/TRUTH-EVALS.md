@@ -94,11 +94,11 @@ the smooth skin itself, which away from edges was already closer than the input 
   that miss it.
 
 What is left: the margin is thin (3% and 8%; p99 still 4-7% over the input's), and it moves with the quad layout drawn,
-which moves with the processor or with 1e-6 mm of jitter on the input. Ten layouts of the under arm: median 0.40 mm,
-eight closer than the input, one level with it (0.425), one far off (0.514: it lost the flank beside a lug, 2 mm deep,
-and its shape gate passed at 3.1 x the noise). Two of the ten left 1 and 3 of 2000 faces folded, for which the
-do-no-harm rule used to swap in a copy of the lumpy input (0.433, red on some CI machines); `fairfit._unfold` now
-relaxes the spot. Leaving faces that lean away from their region's surface out of the fit's targets was tried: 2%
+which moves with the processor or with 1e-6 mm of jitter on the input. Ten layouts of the under arm: 0.39 to 0.43 mm,
+median 0.40, nine closer than the input and one level with it (0.425). Two of the ten leave 1 and 3 of 2000 faces
+folded, for which the do-no-harm rule used to swap in a copy of the lumpy input (0.433, red on some CI machines).
+`fairfit._unfold` solves such a spot again alone, with the least smoothing over the mesh's own data that opens it; its
+first version smoothed without the data and flattened 285 mm^2 beside a lug (0.514 mm, now 0.415). Leaving faces that lean away from their region's surface out of the fit's targets was tried: 2%
 better on the arm, 3% worse on the mouse, not kept. At these lumps a 3.4 mm square hole reads as a round one. The
 smooth mouse is unchanged at 0.128 mm and improves threefold. The Flipper One
 (tracked failure, main 2026-12-14) fails it worse: 1.50 against 0.93 mm RMS, 34 kink and 26 G1 edges, 8.8 min. Its
