@@ -611,7 +611,7 @@
     "material": "pla",
     "process": "fdm",
     "space": "part",
-    "support": "face-0-mount",
+    "support": "face-1-mount",
     "loads": {},
     "tip": {
      "torqueNm": 2.94

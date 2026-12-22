@@ -130,8 +130,11 @@ def _tip_load(study, d, feats, imp):
     force = [0.0, 0.0, 0.0]
     force[thin] = -F
     mn, mx = np.maximum(p - h, lo), np.minimum(p + h, hi)
-    return {"name": "tip", "loads": [{"shape": {"type": "box", "min": mn.round(3).tolist(), "max": mx.round(3).tolist()},
-                                      "force": force}]}
+    box = {"type": "box", "min": mn.round(3).tolist(), "max": mx.round(3).tolist()}
+    # the load patch is where the weight or the horn bears: material the optimizer may not remove (a load on
+    # cells that can vanish is ill-posed: the PSU mount read safety factor 0.0 whenever the corner was dropped)
+    study["preserve"] = list(study.get("preserve", [])) + [{"id": "tip-patch", "shape": box}]
+    return {"name": "tip", "loads": [{"shape": box, "force": force}]}
 
 
 def run_import_case(case, manifest, out, tier):
