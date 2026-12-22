@@ -250,6 +250,13 @@ Marks on a concept image (`--image concept.png --marks marks.json`, viewlines.py
 silhouette (remote, orthographic: 3.5 degrees, 1.7 px) and a marked top edge lands 0.9 mm RMS from the true
 loop, which is the melted mesh's own floor.
 
+## Parts of flats and cylinders (2026-12-22)
+
+A part made of flats and cylinders is no longer laid with a cage: `primitiveread.py` reads its surfaces off the mesh and
+`primitivesolid.py` builds the solid from them, with exact lines and circles where they meet and one spline face per
+blend. A shape that is not made of them (the mouse, a creased freeform shell) is declined and goes on as below. Numbers:
+[TRUTH-EVALS.md](TRUTH-EVALS.md).
+
 ## Closed product meshes
 
 Before sealing, the automatic route can fit closed, consistently oriented CAD exports

@@ -80,20 +80,20 @@ ordinary parts on, not only optimized ones? Checked against the repo on 2026-12-
 (`loadpath/booleans.py`), blends (`primitiveblend.py`, `snapblend.py`), section building (`sections.py`), SubD to
 STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks on every build. In order of weight:
 
-1. **Real parts are rebuilt only slightly closer than their input.** The SO-ARM101 arms pass by 3% and 8% RMS
-   (`loadpath/evals/truth/baseline.json`, [TRUTH-EVALS.md](TRUTH-EVALS.md)) with p99 above the input's, in 163-167 s
-   against a 60 s target; the mouse improves threefold. Ten quad layouts of the under arm span 0.39 to 0.43 mm (input
-   0.423), nine of them closer than the input. What is lost is at crisp edges and steps the smooth cage rounds: the
-   error within 4 mm of an edge is about twice that elsewhere. **Next: keep crisp edges sharp**, edges carried as creases on
-   lumpy parts. Start from the lines: moving a plain box with a leg by 1e-6 mm changes the lines found on it (10 to 16) and the
-   length of them a lay carries (41 to 100%, 95% wanted), so the growth reaches the 95% on one copy in eight, though
-   its shape gate passes on most (`tests/test_cage_growth.py` replays recorded lays for that reason). Then the cage and
-   fit time (about 90 s of the 163). Flipper One still fails.
+1. **Rounded corners and very lumpy parts.** Parts of flats and cylinders keep their edges since 2026-12-22
+   (`primitiveread.py`, `primitivesolid.py`; [TRUTH-EVALS.md](TRUTH-EVALS.md)): at the lumps read off a real generated mesh the
+   SO-ARM101 arms land 0.037-0.040 and 0.044 mm from the STEP (input 0.042, 0.047; the cage 0.092, 0.106) in 80-140 s, on every
+   jittered copy tried. Left, in order: (a) the blend faces ripple where a round turns a corner. These are
+   tori, 5% of the arms' area: read them as a third kind of surface; (b) at "typical" lumps, nine times larger, the arms are
+   declined and still go through the cage (0.413 and 0.434 mm for 0.423 and 0.469), because their small faces hold too few
+   lumps to be told apart; (c) time: 60 s was the target, and reading and repair rounds take most of it. Flipper One still
+   fails; base, wrist and rotation are ungraded.
 2. **A creased organic shell does not export as a clean STEP.** On the Ploopy mouse shell (8,183-quad cage, 468
    crease pairs) the patch layout still splits along every flagged crease, so fading creases fix the limit surface
    but not the STEP (stripe kink 2.5e5 degrees). Next step recorded in the bake-off thread: make `subd.patches` and
    `to_brep` treat creases whose level has run out as smooth, and let `auto` layout take a refined cage without
-   holding the full sample grid (the 4x cage runs out of memory).
+   holding the full sample grid (the 4x cage runs out of memory). The flats-and-cylinders route does not help: it
+   declines a creased freeform shape, and a SubD cage never passes through it.
 3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
 4. **No physical validation.** Predicted against broken is zero rows so far.
 5. **No drawings or tolerances.** Fits exist; GD&T and dimensioned drawings do not. A shop cannot build from the
