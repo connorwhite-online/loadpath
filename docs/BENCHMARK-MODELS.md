@@ -37,7 +37,7 @@ NC licence are fine for private evals but never in the repo, releases or public 
 |---|---|---|---|---|
 | Flipper One B.1 enclosure | github.com/flipperdevices/flipperone-mechanics `CURRENT/B.1` | CERN-OHL-P-2.0 | pinned | exterior in, interior out |
 | Flipper Zero body + PCB | github.com/flipperdevices/flipperzero-3d-models `flipper-zero/body-3d`, `external-module/pcb-3d` | GPL-3.0 (LICENSE read) | pinned `flipper-zero-body`; PCB listed | second handheld exterior, board with headers |
-| Ploopy mouse | github.com/ploopyco/mouse `hardware/mechanicals/Mouse.STEP` (34 MB) | CERN-OHL-S-2.0 (LICENSE.md read) | listed, not pinned (34 MB) | SubD/Class-A case |
+| Ploopy mouse | github.com/ploopyco/mouse `hardware/mechanicals/Mouse.STEP` (34 MB) | CERN-OHL-S-2.0 (LICENSE.md read) | pinned `ploopy-mouse` (10 solids) | SubD/Class-A case |
 | Framework Laptop 16 | github.com/FrameworkComputer/Framework-Laptop-16 (two zips) | CC-BY-4.0 | candidate | zips not in git tree as STEP; open the zips |
 | Mars-90 2-inch FPV frame | github.com/saturn-fpv/mars-90 | CC-BY-SA-4.0 (search snippet) | candidate | drone frame: thrust and crash loads from physics; confirm STEP in repo |
 | Ploopy trackballs, headphones, Keychron M7, Steam Controller / Valve Index | see `/channel_private` designer-evals note | mixed, some NC | candidate | eval-only; Valve/Steam/Keychron never shipped |
@@ -45,7 +45,7 @@ NC licence are fine for private evals but never in the repo, releases or public 
 ## Structural, brackets, fixtures
 | Model | Link | Licence | Status | Use |
 |---|---|---|---|---|
-| NIST MBE PMI CTC 01-05, FTC 06-11 | nist.gov/el/systems-integration-division-73400/mbe-pmi-validation-and-conformance-testing | NIST open licence (page not opened) | candidate | machined brackets and blocks with real tolerances; loads must be inferred per part |
+| NIST MBE PMI CTC 01-05, FTC 06-11 (AP203 geometry + AP242 PMI, one 14 MB zip) | nist.gov/document/nist-pmi-step-files | "used without any restrictions", acknowledgement requested (download page read) | pinned `nist-ctc-01`, `nist-ctc-04`, `nist-ftc-08` (zip members; the rest of the zip is free to add) | machined brackets and blocks with real tolerances; loads must be inferred per part |
 | Cargo bike frame (FreeCAD) | github.com/pwnage101/cargo_bike | CERN-OHL v1.2 | candidate | frame tubes, dropouts; FreeCAD source, export needed |
 
 ## Bike, pumps, impellers (marketplace candidates, files need a browser download)

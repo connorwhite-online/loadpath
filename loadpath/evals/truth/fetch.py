@@ -33,7 +33,7 @@ def cache_dir():
 
 
 def _ext(src):
-    u = src["url"].lower()
+    u = (src.get("member") or src["url"]).lower()
     for e in (".stp", ".stl", ".glb", ".obj", ".3mf"):
         if u.endswith(e):
             return e
@@ -52,9 +52,30 @@ def sha256(path):
     return h.hexdigest()
 
 
+def _from_archive(src, p):
+    """`member` is a path inside the zip at `url`; the manifest sha256 is the member's, not the zip's."""
+    import zipfile
+    z = os.path.join(cache_dir(), src["id"] + ".zip.part")
+    req = urllib.request.Request(src["url"], headers={"User-Agent": "loadpath-truth-fetch"})
+    with urllib.request.urlopen(req, timeout=300) as r, open(z, "wb") as f:
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            f.write(b)
+    try:
+        with zipfile.ZipFile(z) as a, a.open(src["member"]) as m, open(p + ".part", "wb") as f:
+            f.write(m.read())
+        os.replace(p + ".part", p)
+    finally:
+        os.remove(z)
+
+
 def fetch(src, pin=False):
     """Path of the verified file, downloading it if it is not cached."""
     p = path_of(src)
+    if not os.path.exists(p) and src.get("member"):
+        _from_archive(src, p)
     if not os.path.exists(p):
         req = urllib.request.Request(src["url"], headers={"User-Agent": "loadpath-truth-fetch"})
         with urllib.request.urlopen(req, timeout=300) as r, open(p + ".part", "wb") as f:
