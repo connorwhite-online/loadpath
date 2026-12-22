@@ -578,17 +578,18 @@
    "tiers": [
     "full"
    ],
-   "physics": "SO-ARM101 shoulder rotation/pitch bracket: bore-0 held, bore-1 loaded. Load = STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) over the 39.09 mm lever cadimport measures = 75.2 N along the suggested direction (-X).",
+   "physics": "SO-ARM101 shoulder rotation/pitch bracket. Held: face-3-mount (the shoulder-pan servo's horn bolts, y=28.3). Loaded: face-0-mount (the shoulder-lift servo's four side screws, x=-56.8) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the lift joint axis, +-Z of the part (derived from the repo's Simulation/SO101/so101_new_calib.urdf: shoulder_lift joint axis z mapped through the rotation_pitch mesh pose). ASSUMPTION: which face carries the pan horn vs the lift servo is read from the hole sizes and pattern (M3 on a 9.8 mm square = horn; 0.75 mm pilot holes on 25.4 mm = servo body), not from an assembly STEP.",
    "import": {
     "material": "pla",
     "process": "fdm",
     "space": "part",
-    "support": "bore-0",
-    "loads": {
-     "bore-1": [
-      -75.2,
-      0.0,
-      0.0
+    "support": "face-3-mount",
+    "loads": {},
+    "moments": {
+     "face-0-mount": [
+      0,
+      0,
+      -2940.0
      ]
     },
     "safetyFactor": 2.0

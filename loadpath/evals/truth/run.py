@@ -154,6 +154,11 @@ def run_import_case(case, manifest, out, tier):
     study = dict(r["study"], name=case["id"], description=case.get("physics", ""), expect=case["expect"])
     if imp.get("tip"):
         study["loadCases"] = [_tip_load(study, d, r["features"], imp)]
+    if imp.get("moments"):
+        # a servo's stall torque is a couple on its mounting bolts, not a push: a moment about the joint axis
+        # (N.mm) on the interface's hole region, which the solver spreads over the bolts
+        study["loadCases"] = [{"name": "stall", "loads": [{"region": f"{k}-hole", "moment": v}
+                                                          for k, v in imp["moments"].items()]}]
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)
