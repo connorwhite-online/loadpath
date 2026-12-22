@@ -324,6 +324,58 @@
    "publicOk": true,
    "note": "10 solids, 34 MB; strongly reciprocal licence: eval and renders ok, do not fold into repo files",
    "pinned": "2026-12-22"
+  },
+  {
+   "id": "tbs-source-v-frame",
+   "name": "TBS Source V racing drone frame",
+   "url": "https://raw.githubusercontent.com/ps915/source_v/ce54d3bae424068fa7f870cb010af86248fa489b/source_v_V1.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "drone frame",
+   "publicOk": true,
+   "sha256": "f46da1b400c1a6e46197f96215fc9be226aa0aa3c6022ff8a61e7cdae4aba25c",
+   "bytes": 3684432,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    185.6,
+    185.6,
+    34.0
+   ]
+  },
+  {
+   "id": "tbs-source-podracer-pod",
+   "name": "TBS Source PodRacer pod",
+   "url": "https://raw.githubusercontent.com/ps915/source_podracer/9b2d56d92c26a42d8d5cbb88507788389db0317c/Source_PodRacer_v1.0_Pod.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "drone pod",
+   "publicOk": true,
+   "sha256": "62ef6e4b5a40ba1151fb55105db2bc3d193262b534534dd915314c9f1b151bba",
+   "bytes": 6594311,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    54.0,
+    78.6,
+    36.9
+   ]
+  },
+  {
+   "id": "flylab-pi3-case-bottom",
+   "name": "Fly-Lab-Gear Raspberry Pi 3 case, bottom",
+   "url": "https://raw.githubusercontent.com/reiserlab/Fly-Lab-Gear/44d4012afb3a577bd454f72308bbb602e4493668/Miscellaneous/Case_RaspberryPi3/production/Case_RaspberryPi3_Bottom.stl",
+   "licence": "CERN-OHL-W-2.0",
+   "units": "mm",
+   "kind": "electronics enclosure",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "d8796b8a3e7bee3c9d425cbf618d8f01189db592c9cdd300cf8454f95628b8b9",
+   "bytes": 6044084,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    60.0,
+    87.5,
+    21.4
+   ]
   }
  ],
  "cases": [
@@ -567,7 +619,7 @@
    "expect": {
     "minSafetyFactor": 2.0
    },
-   "blocked": "cadimport writes non-watertight keep meshes for face-7/8 (4 bolts r 1.5 mm, bore ends on the z=-206 plane): sliver faces, STL and OBJ both fail to close"
+   "blocked": "imports closed since 97375a8 (ten solids joined). Interface ids changed: base bolts are face-7/8/9-mount at z about -200, upper candidates face-2-mount (38,0,-50), face-5-mount (-87,0,-47), bore-0 (-19,0,-46); the old face-0-mount is gone. Which of them is the robot's torso mount needs the repo's assembly photos/docs, not guessed; repoint support/load and clear tiers when that is read"
   },
   {
    "id": "so101-rotation-pitch-stall",

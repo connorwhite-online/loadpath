@@ -67,3 +67,14 @@ Space hardware: NASA's 3D Resources are GLB/STL, not STEP, and carry NASA media 
 Verified pinned bike parts, wearables, pumps and impellers, and true heat exchangers have no verified free STEP yet.
 Next step for each is a licence-checked search of Printables (CC-BY filter) and OSHWA-certified projects, or a
 commission. Agents asked to "find a benchmark for X" should add a row here, not keep a private list.
+
+## Added 2026-12-22 (second pass: drones, enclosures)
+
+| model | where | licence | status | why |
+|---|---|---|---|---|
+| TBS Source V 5-inch racing frame (22 parts) | github.com/ps915/source_v `source_v_V1.step` (commit ce54d3b) | GPL-3.0 (LICENSE read) | pinned `tbs-source-v-frame` (exact CAD, imports closed: 22 of 22 parts) | carbon plates and arms; crash and thrust loads from physics |
+| TBS Source PodRacer pod | github.com/ps915/source_podracer `Source_PodRacer_v1.0_Pod.step` (commit 9b2d56d) | GPL-3.0 (LICENSE read) | pinned `tbs-source-podracer-pod` (imports closed) | 3D-printed camera/VTX pod, FDM |
+| Fly-Lab-Gear Raspberry Pi 3 case | github.com/reiserlab/Fly-Lab-Gear `Miscellaneous/Case_RaspberryPi3` (commit 44d4012) | CERN-OHL-W-2.0 (LICENSE read) | pinned `flylab-pi3-case-bottom` (STL, mesh truth, closed) | electronics enclosure; repo also has Jetson, camera cases, rotary-pump adapters, FreeCAD heatsink and fan (FCStd, not exported) |
+
+Checked and rejected: saturn-fpv/mars-90 (images only, no CAD), fictiv/FOSMC (no STEP or STL in the tree), bvhoof/msre (`step_files` are 133-byte pointers).
+Still without a verified free source: bicycle parts, pumps and impellers, heat exchangers (BikeCAD and marketplace models need a browser and licence reading).
