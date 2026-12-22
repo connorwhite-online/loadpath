@@ -34,7 +34,10 @@ def cache_dir():
 
 def _ext(src):
     u = src["url"].lower()
-    return ".stp" if u.endswith(".stp") else ".step"
+    for e in (".stp", ".stl", ".glb", ".obj", ".3mf"):
+        if u.endswith(e):
+            return e
+    return ".step"
 
 
 def path_of(src):

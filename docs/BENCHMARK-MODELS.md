@@ -5,6 +5,8 @@ fetchable entries live in `loadpath/evals/truth/manifest.json` (`python -m loadp
 this page is the wider catalogue they are drawn from, by application. It is not the held-out set
 (`loadpath/evals/heldout`, never tuned on) and holds no files: nothing here is committed, only linked.
 
+Truth: **exact CAD** (STEP, a B-rep answer key) or **mesh** (STL/GLB; the mesh is the key, no exact faces). `manifest.json` carries a `truth` field per pinned source.
+
 Status: **pinned** = in the manifest with a sha256; **listed** = path and size read from the repo's git tree on
 2026-12-22, not yet downloaded or pinned; **candidate** = found by search, files and licence not yet opened.
 Pin a listed entry before using it in a case (`fetch --pin`, say so in the commit). Rules: real designer CAD only,
@@ -14,9 +16,9 @@ NC licence are fine for private evals but never in the repo, releases or public 
 ## Robotics and mechanisms
 | Model | Link | Licence | Status | Use |
 |---|---|---|---|---|
-| SO-ARM101 links, base, wrist (5 parts) | github.com/TheRobotStudio/SO-ARM100 `STEP/SO101/` | Apache-2.0 | pinned | servo-stall loaded links; 36 STEP files in repo (also SO100, wrist-cam mounts under `Optional/`) |
-| Open Duck Mini | github.com/apirrone/Open_Duck_Mini `print/` | see repo LICENSE | listed (4 STEP, 129 STL) | small biped legs/feet, printed on FDM |
-| OpenBionics prosthetic hands | github.com/OpenBionics/Prosthetic-Hands | see repo LICENSE.txt | listed (280 STL, no STEP) | tendon-driven fingers; STL only, so import as mesh |
+| SO-ARM101 links, base, wrist (5 parts) + 4040 base mount | github.com/TheRobotStudio/SO-ARM100 `STEP/SO101/`, `Optional/` | Apache-2.0 | pinned (`so-arm-4040-base-mount` added) | servo-stall loaded links; 36 STEP files in repo (also SO100, wrist-cam mounts under `Optional/`) |
+| Open Duck Mini stand (pinned); legs/feet STL | github.com/apirrone/Open_Duck_Mini `print/` | Apache-2.0 (LICENSE read) | pinned `duck-stand` (exact CAD); 129 STL listed | small biped legs/feet, printed on FDM |
+| OpenBionics prosthetic hands | github.com/OpenBionics/Prosthetic-Hands `CAD/3dPrintedParts` | CC-BY-SA-4.0 (LICENSE.txt read) | listed (280 STL, mesh truth only) | tendon-driven fingers; STL only, so import as mesh |
 | OpenArm 7-DoF arm | github.com/enactic/openarm_hardware (STEP on Google Drive) | CERN-OHL-S-2.0 | candidate | metal-ish arm links, strongly reciprocal licence |
 | Yeah Hand | github.com/opsobot/yeah-hand | CERN-OHL-S-2.0 hw, CC-BY-SA docs | candidate | robot hand |
 | RR1 robot with planetary gearboxes | github.com/surynek/RR1 | GPL | candidate | gear housings (author calls files messy) |
@@ -24,9 +26,9 @@ NC licence are fine for private evals but never in the repo, releases or public 
 ## Machines and tooling
 | Model | Link | Licence | Status | Use |
 |---|---|---|---|---|
-| Voron Stealthburner printheads (12 STEP, 53 STL) | github.com/VoronDesign/Voron-Stealthburner `CAD/Printheads/` | GPL-3.0 | pinned (assembly), printheads listed | fan duct and carriage; per-solid cases |
-| Voron 2.4 r2 assembly (STEP zip 41 MB) + STL parts | github.com/VoronDesign/Voron-2 `CAD/` | GPL-3.0 | listed | gantry plates, mounts, electronics brackets (`STLs/Electronics_Bay`) |
-| Voron Trident | github.com/VoronDesign/Voron-Trident | GPL-3.0 | listed (6 STEP, 145 STL) | umbilical mounts, PTFE plates |
+| Voron Stealthburner printheads (12 STEP, 53 STL) | github.com/VoronDesign/Voron-Stealthburner `CAD/Printheads/` | GPL-3.0 | pinned: assembly + `voron-sb-rapido` (3 solids) | fan duct and carriage; per-solid cases |
+| Voron 2.4 r2 assembly (STEP zip 41 MB) + STL parts | github.com/VoronDesign/Voron-2 `CAD/`, `STLs/` | GPL-3.0 | pinned `voron-uhp-mount` (mesh); rest listed | gantry plates, mounts, electronics brackets (`STLs/Electronics_Bay`) |
+| Voron Trident | github.com/VoronDesign/Voron-Trident | GPL-3.0 | pinned `voron-trident-umbilical-front`; rest listed | umbilical mounts, PTFE plates |
 | Mekanika Evo CNC | github.com/mekanika-dev/evo `cad/` | CERN-OHL-S-2.0 | listed (5 STEP, Git LFS, 93 MB each) | whole-machine frame; LFS means raw URLs return pointers, clone instead |
 | OpenFlexure microscope | gitlab.com/openflexure/openflexure-microscope | CERN-OHL | candidate | flexure stage; OpenSCAD source and STL only, no STEP |
 
@@ -34,8 +36,8 @@ NC licence are fine for private evals but never in the repo, releases or public 
 | Model | Link | Licence | Status | Use |
 |---|---|---|---|---|
 | Flipper One B.1 enclosure | github.com/flipperdevices/flipperone-mechanics `CURRENT/B.1` | CERN-OHL-P-2.0 | pinned | exterior in, interior out |
-| Flipper Zero body + PCB | github.com/flipperdevices/flipperzero-3d-models `flipper-zero/body-3d`, `external-module/pcb-3d` | see repo LICENSE | listed (STEP 5.7 MB + STL) | second handheld exterior, board with headers |
-| Ploopy mouse | github.com/ploopyco/mouse `hardware/mechanicals/Mouse.STEP` (34 MB) | see repo LICENSE.md | listed | SubD/Class-A case; licence to confirm |
+| Flipper Zero body + PCB | github.com/flipperdevices/flipperzero-3d-models `flipper-zero/body-3d`, `external-module/pcb-3d` | GPL-3.0 (LICENSE read) | pinned `flipper-zero-body`; PCB listed | second handheld exterior, board with headers |
+| Ploopy mouse | github.com/ploopyco/mouse `hardware/mechanicals/Mouse.STEP` (34 MB) | CERN-OHL-S-2.0 (LICENSE.md read) | listed, not pinned (34 MB) | SubD/Class-A case |
 | Framework Laptop 16 | github.com/FrameworkComputer/Framework-Laptop-16 (two zips) | CC-BY-4.0 | candidate | zips not in git tree as STEP; open the zips |
 | Mars-90 2-inch FPV frame | github.com/saturn-fpv/mars-90 | CC-BY-SA-4.0 (search snippet) | candidate | drone frame: thrust and crash loads from physics; confirm STEP in repo |
 | Ploopy trackballs, headphones, Keychron M7, Steam Controller / Valve Index | see `/channel_private` designer-evals note | mixed, some NC | candidate | eval-only; Valve/Steam/Keychron never shipped |
@@ -46,6 +48,15 @@ NC licence are fine for private evals but never in the repo, releases or public 
 | NIST MBE PMI CTC 01-05, FTC 06-11 | nist.gov/el/systems-integration-division-73400/mbe-pmi-validation-and-conformance-testing | NIST open licence (page not opened) | candidate | machined brackets and blocks with real tolerances; loads must be inferred per part |
 | Cargo bike frame (FreeCAD) | github.com/pwnage101/cargo_bike | CERN-OHL v1.2 | candidate | frame tubes, dropouts; FreeCAD source, export needed |
 
+## Bike, pumps, impellers (marketplace candidates, files need a browser download)
+These host pages need a login or a click-through, so they cannot be pinned by raw URL; download once, check the
+licence on the page, then host nowhere and pin by sha256 in a note.
+- Bicycle handlebar STEP, CC-BY: cadcrowd.com/3d-models/bicycle-handlebar-design
+- Bike parts (cranks, pedals, handlebars) GLB/OBJ/STL, CC BY 4.0: vinish.dev/free-3d-models/bicycles
+- Closed-impeller centrifugal pump, CC BY, STL: cults3d.com/en/3d-model/tool/centrifugal-water-pump-closed-impeller
+- Base-mounted centrifugal pump assembly STEP, CC-BY (concept model): cadcrowd.com/3d-models/base-mounted-centrifugal-process-pump-full-assembl
+- Bikespin spinning seatpost drawings and 3D: bikespin.co/open-source-en (licence unread)
+
 ## Heat and flow (thin: nothing free and verified yet)
 Heat sink designs from Mendeley dataset `data.mendeley.com/datasets/87gbx4vc9v` (STL + nTop, licence unread) and
 the molten-salt-reactor heat exchanger in `github.com/bvhoof/msre` (STEP, GPL-3.0 on the repo, CAD terms unread)
@@ -53,6 +64,6 @@ are candidates. Noctua fan CAD is free but forbids performance simulation and is
 Space hardware: NASA's 3D Resources are GLB/STL, not STEP, and carry NASA media guidelines, not a licence file.
 
 ## Known gaps
-Bike and outdoor parts, wearables, pumps and impellers, and true heat exchangers have no verified free STEP yet.
+Verified pinned bike parts, wearables, pumps and impellers, and true heat exchangers have no verified free STEP yet.
 Next step for each is a licence-checked search of Printables (CC-BY filter) and OSHWA-certified projects, or a
 commission. Agents asked to "find a benchmark for X" should add a row here, not keep a private list.
