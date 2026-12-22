@@ -92,6 +92,16 @@ Short answer: the pieces for ordinary parts exist; what separates a kernel from 
 creases, lugs) still degrade the result, nothing is checked against a broken part, and there are no drawings. Close
 1 and 2 first; they are measurable on the truth suite.
 
+## What was checked, and what is carried over
+
+Checked on 2026-12-22 against current files: the speed ratios and the arm-link time shares (SPEED-LOG.md); the
+`so101-under-arm` numbers (`loadpath/evals/truth/baseline.json`); that the gap numbers cited exist in the
+GENERAL-DESIGN.md table (the freshness test); that the booleans, blends, sections, SubD and fits modules exist.
+Carried over from logs, not re-run: the mouse-shell crease and memory findings (bake-off thread, 2026-12-19), the
+27 min seated tet check and the 16 to 50 minute small-part times (GENERAL-DESIGN.md), the enclosure-case slowness
+(SPEED-LOG.md baseline, an early number), and every Class-A claim (VISION.md, 2026-12-14). Re-run before acting on
+them.
+
 ## Keeping it current
 
 - Close an item by deleting it here and recording the result in the document that holds its evidence (the gap
