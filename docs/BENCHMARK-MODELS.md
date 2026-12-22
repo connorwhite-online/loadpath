@@ -78,3 +78,6 @@ commission. Agents asked to "find a benchmark for X" should add a row here, not 
 
 Checked and rejected: saturn-fpv/mars-90 (images only, no CAD), fictiv/FOSMC (no STEP or STL in the tree), bvhoof/msre (`step_files` are 133-byte pointers).
 Still without a verified free source: bicycle parts, pumps and impellers, heat exchangers (BikeCAD and marketplace models need a browser and licence reading).
+
+Pinned in the same pass: Pachter Lab Poseidon syringe pump (`poseidon-pump-base`, `poseidon-pump-carriage`; github.com/pachterlab/poseidon commit 5a139fe, `HARDWARE/pump/step`, BSD-2-Clause LICENSE covers the repo, printed on FDM). Its microscope parts and STL are listed there too.
+Searched and found nothing usable: bicycle parts (only GrabCAD, CGTrader and hobby listings with no open licence; BikeCAD dropouts by request), additively manufactured heat exchangers (papers and patents, no CAD files; the Swansea gyroid paper is CC BY but ships no geometry file), Open Duck Mini stand mount (its assembly guide has no stand or torso bolt table, CAD lives on Onshape), NASA 3D Resources (GLB/STL, repo too large to survey from the cloud box). OpenFlexure has no STEP (OpenSCAD only).

@@ -376,6 +376,40 @@
     87.5,
     21.4
    ]
+  },
+  {
+   "id": "poseidon-pump-carriage",
+   "name": "Poseidon syringe pump carriage",
+   "url": "https://raw.githubusercontent.com/pachterlab/poseidon/5a139fed350bbf5d775ffa9650f465e557b6ccb0/HARDWARE/pump/step/Pump%20Carriage.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "pump carriage",
+   "publicOk": true,
+   "sha256": "fbfbf8e976e1dafe7db874f0c76309d4a402453450dafebe7eb478a7a44e2563",
+   "bytes": 147190,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    29.0,
+    43.0,
+    71.0
+   ]
+  },
+  {
+   "id": "poseidon-pump-base",
+   "name": "Poseidon syringe pump base",
+   "url": "https://raw.githubusercontent.com/pachterlab/poseidon/5a139fed350bbf5d775ffa9650f465e557b6ccb0/HARDWARE/pump/step/Pump%20Base.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "pump frame",
+   "publicOk": true,
+   "sha256": "8c93638242aee174187e1569061a0ca0076d2072f913b4650c0397de8b94c674",
+   "bytes": 2006686,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    247.0,
+    82.3,
+    72.0
+   ]
   }
  ],
  "cases": [
@@ -659,15 +693,19 @@
    "tiers": [
     "full"
    ],
-   "physics": "SO-ARM101 wrist roll/pitch bracket, held on its bolted face. Load = STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) reacted as a transverse tip force at the far end: F = T / lever, lever measured from the support face to the end slab (runner.tip_load). Direction: the axis in which the part is thinnest.",
+   "physics": "SO-ARM101 wrist roll/pitch bracket. Held: face-1-mount (the wrist-flex servo horn, four M3 on a 9.8 mm square, normal -X = the flex axis, from the URDF's wrist_flex joint). Loaded: face-4-mount (the wrist-roll servo's two screws, normal -Z) with the STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) as a moment about the roll axis = part Z (URDF wrist_roll joint axis mapped through the wrist_roll_pitch mesh pose). ASSUMPTION: face roles read from hole pattern and the URDF axes, not from an assembly STEP.",
    "import": {
     "material": "pla",
     "process": "fdm",
     "space": "part",
     "support": "face-1-mount",
     "loads": {},
-    "tip": {
-     "torqueNm": 2.94
+    "moments": {
+     "face-4-mount": [
+      0,
+      0,
+      -2940.0
+     ]
     },
     "safetyFactor": 2.0
    },

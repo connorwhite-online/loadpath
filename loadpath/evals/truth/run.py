@@ -97,7 +97,8 @@ def run_eval_case(case, out, tier):
     checks = [dict(c, kind=KIND_OF_CHECK.get(c["check"], "other")) for c in row.get("checks", [])]
     return {"case": case["id"], "kind": "+".join(sorted({c["kind"] for c in checks})) or "eval",
             "pass": bool(row.get("pass")), "seconds": round(row.get("seconds", 0.0), 1), "checks": checks,
-            "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {})}
+            "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {}),
+            **({"choice": row["methodChoice"]} if row.get("methodChoice") else {})}
 
 
 def _tip_load(study, d, feats, imp):
@@ -204,6 +205,10 @@ def table(rows):
                          f"{'yes' if ca and ca['pass'] else 'no, ' + str(m.get('wiggleFaces')) + ' wiggle'} | |")
         else:
             bad = [f"{c['check']} {c['value']}{c['op']}{c['limit']}" for c in r["checks"] if not c["pass"]]
+            if m.get("mass") is not None and m.get("massReduction") is not None:
+                # a pass that is nearly the whole solid block is not a design: show the mass against it
+                bad.append(f"{m['mass']:.1f} g, {100 * m['massReduction']:.0f}% under the solid block"
+                           + (f"; method {r['choice'].get('method')}: {r['choice'].get('reason', '')}" if r.get("choice") else ""))
             lines.append(f"| {r['case']} ({r['kind']}) | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | | | | | "
                          f"{'; '.join(bad) or r.get('error', '')} |")
     return "\n".join(lines) + "\n"
