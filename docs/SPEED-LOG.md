@@ -236,3 +236,27 @@ same code, switch off/on:
 1.22x on the case that bracketed; 2.4% lighter and inside the goal. One case moved; the eval table on the iMac is
 the judge for the rest. Assumed: the exponent is stable between two nearby readings (0.5-3), the bracket's ends are
 never trusted (the margin jumps with layout), aim 1.05.
+
+## Step 8, checked: the coarse table, the spread runs, and how far to trust GitHub times
+
+Coarse tier on GitHub runners, model off (run 51130473433) against on (51130468550), same commit. Every case passes
+both ways. Mass is the same or lighter in all but motor-mount (+0.5%): hook 36.7 to 30.0 g, upper arm 215.8 to 204.3 g,
+arm link 53.3 to 52.7 g, bell crank 20.6 to 20.2 g. Only the wrist yoke changed method.
+
+Runner noise: the turret (search mass identical to seven digits, so the same trajectory) read 915 s then 1033 s, the
+wall bracket (same) 294 then 361 s, arm-link-driven (same mass and outcomes) 932 then 1237 s. A single GitHub time moves
+13-30% with nothing changed, so a single time there is no speedup or slowdown: judge by outcome counts and stage times.
+
+The wrist yoke with the model on went to the constrained stage (1668 s against 579 s). The search's pick was 18.6 g at
+margin 1.61 where the model-off run found 15.0 g at 0.0447 (margin jumps 0.95 to 1.61 across 0.0045 of fraction);
+the pick's looser fit put stress utilization under the 0.20 cut, and the constrained stage then found 15.17 g. Spread
+runs (starts 0.8x and 1.25x, model off then on): yoke 15.0 / 17.7 / 15.5 g against 15.2 / 17.7 / 15.7 g; upper arm
+216 / 226 / 206 g against 204 / 226 / 207 g. Mass spread within noise (yoke massRange 0.18 against 0.17, upper arm
+0.097 against 0.106). The yoke's base start again went to the constrained stage with the model on (1590 s against 356 s),
+so that one repeats; the other starts do not. Not fixed: it is the method rule reacting to a looser pick, and the
+constrained part it ran was no heavier.
+
+Ladder start (a prior exponent 1.2 and a quarter-step floor for a first reading with margin of 4 or more, branch
+claude/project-thread-g59taq, run 51158817524): it only acts when the first reading is far above target, so 11 of 14
+coarse cases are unchanged. It cut the Voron umbilical ladder to 3 outcomes (0.3, 0.075, 0.02) where it took 5, but
+the printed hook came out heavier (30.0 to 34.9 g, 10 outcomes) and the bell crank 20.2 to 20.8 g. Not merged.

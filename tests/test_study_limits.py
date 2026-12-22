@@ -152,3 +152,15 @@ def test_search_step_follows_the_measured_margin_exponent(monkeypatch):
     monkeypatch.setenv("LOADPATH_SEARCH_MODEL", "0")
     assert _model_step(0.194, 0.958, 0.30, 1.62) == 0.5 * (0.194 + 0.30)
     assert _margin_exponent([(0.3, 1.62), (0.194, 0.958)]) is None
+
+
+def test_pieces_note_names_the_check_that_kept_a_lighter_part_out():
+    from loadpath import study as S
+
+    class O:
+        def __init__(s, vf, m, margin, bodies):
+            s.volume_fraction, s.report = vf, {"mass": m, "margin": margin, "bodies": bodies}
+
+    note = S._pieces_note([O(0.3, 26.0, 2.8, 3), O(1.0, 77.0, 22.0, 1)], 1)
+    assert note and "full block" in note[0] and "3 bodies" in note[0]
+    assert S._pieces_note([O(0.3, 26.0, 0.8, 3), O(1.0, 77.0, 22.0, 1)], 1) == []   # too weak: no note

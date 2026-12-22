@@ -2534,6 +2534,25 @@ _RELAX_SLOPE = -0.25
 _NEAR_MISS = 1.0 / _CONSTRAINED_DONE
 
 
+def _pieces_note(outcomes: list, best: int) -> list:
+    """Why a lighter part was not delivered when it was strong enough and failed only on its bodies: the
+    part comes back in pieces (a block that touches the rest along an edge or a corner is its own body in
+    the delivered mesh). A run that falls back to a near-solid block says so, naming that check."""
+    b = outcomes[best]
+    lighter = [o for o in outcomes if o is not b and (o.report.get("margin") or 0.0) >= 1.0
+               and (o.report.get("bodies") or 1) > 1 and o.report.get("mass") is not None
+               and o.report.get("mass") < b.report.get("mass", float("inf"))]
+    if not lighter:
+        return []
+    o = min(lighter, key=lambda q: q.report["mass"])
+    solid = b.volume_fraction >= 0.95
+    return [f"{'The delivered part is the full block: ' if solid else 'A lighter part was not delivered: '}"
+            f"{o.report['mass']:.1f} g at {o.volume_fraction:.2f} fill was strong enough (margin "
+            f"{o.report['margin']:.2f}) but came out in {o.report['bodies']} bodies (a piece touching the rest "
+            f"only along an edge or corner), and a part must be one body; the delivered {b.report['mass']:.1f} g "
+            f"is the lightest in one piece."]
+
+
 def _near_miss(ratio: float, report: dict) -> bool:
     """Whether a failing constrained part (`ratio` its verified margin over
     the target) is one the next run warm-starts from (_NEAR_MISS)."""
@@ -4549,6 +4568,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 outcomes.append(run_one(vf))
         best = 0 if outcomes else None
 
+    if best is not None and 0 <= best < len(outcomes):
+        run_notes.extend(_pieces_note(outcomes, best))
     if memory is not None:
         memory.save()
         info["recall"] = dict(memory.used)
