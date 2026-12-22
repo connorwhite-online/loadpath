@@ -140,7 +140,8 @@ def _isolated(case_id, out, tier):
     log = os.path.join(out, case_id + ".log")      # stage lines as they happen: a killed run still says where it was
     with open(log, "w") as lf:
         subprocess.run([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
-                        "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True)
+                        "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True,
+                       env=dict(os.environ, PYTHONUNBUFFERED="1"))
     r = type("R", (), {"stdout": open(log).read(), "stderr": ""})
     if os.path.exists(p):
         return json.load(open(p))
