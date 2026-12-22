@@ -541,6 +541,33 @@
    "expect": {
     "minSafetyFactor": 2.0
    }
+  },
+  {
+   "id": "duck-stand-robot-weight",
+   "source": "duck-stand",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [],
+   "physics": "Open Duck Mini stand, bolted at the base (face-7-mount, 4 bolts); the robot's weight loads the top mount (face-0-mount). Load = 0.8 kg x 9.81 m/s^2 = 7.85 N along -Z of the part frame. ASSUMED mass, built from the v2 parts: about 14 hobby servos at 18-23 g (Dynamixel XL330/XC330 class), printed shell and legs, 2S 18650 pack, Pi Zero 2W; the repo and its docs give no total mass. The base is taken as bolted at face-7 only.",
+   "import": {
+    "material": "petg",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-7-mount",
+    "loads": {
+     "face-0-mount": [
+      0.0,
+      0.0,
+      -7.85
+     ]
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   },
+   "blocked": "cadimport writes non-watertight keep meshes for face-7/8 (4 bolts r 1.5 mm, bore ends on the z=-206 plane): sliver faces, STL and OBJ both fail to close"
   }
  ]
 }
