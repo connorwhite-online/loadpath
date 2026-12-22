@@ -1576,6 +1576,66 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
 
 # ------------------------------------------------------------------ the fit
 
+def _unfold(H, C, K, b, Z=None, rings=3):
+    """(C with its folded spots relaxed, how many cage faces were): each connected spot of the faces
+    `subd._folds` names is solved again alone, the control points of its faces and of up to `rings` rings
+    round them free (in the fit's own planes, C = Z y + c0) and all others held, for the data's quadratic
+    x' K x - 2 b' x (the round's rows, `K` n x n and `b` n x 3) plus a thin plate (the least squared umbrella
+    second difference) at the least weight, in half decades about equal traces, that lays the spot flat; of
+    the ring counts the one that leaves the data's quadratic least. A spot nothing here lays flat stays. A
+    layout can leave a face or two of a few thousand pinched where no weight of the energy undoes it: each
+    side of the fold is the closest surface to its own data.
+    Checked against (2026-12-22) two layouts of an SO-ARM101 under arm (about 2000 quads, 0.44 mm lumps)
+    left with 1 and 3 folded faces: both unfolded, the RMS to the mesh 0.292 -> 0.292 and 0.299 -> 0.301 mm,
+    nothing past 1.3 mm. The plate without the data flattened 285 mm^2 round the three, 5.2 mm off."""
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import splu
+    sp = _sp()
+    folded = subd._folds(H, C)
+    if not len(folded):
+        return C, 0
+    Q, n = np.asarray(H.cage.Q), len(C)
+    e = np.concatenate([Q[:, [k, (k + 1) % 4]] for k in range(4)])
+    G = sp.csr_matrix((np.ones(2 * len(e)), (e.ravel(), e[:, ::-1].ravel())), shape=(n, n))
+    G.data[:] = 1.0
+    L = (sp.identity(n) - sp.diags(1.0 / np.maximum(np.asarray(G.sum(1)).ravel(), 1.0)) @ G).tocsr()
+    Z = (sp.identity(3 * n) if Z is None else Z).tocsr()
+    at = sp.csr_matrix((np.ones(4 * len(folded)), (np.repeat(np.arange(len(folded)), 4), Q[folded].ravel())),
+                       shape=(len(folded), n))
+    count, spot = connected_components(at @ at.T, directed=False)
+    laid = 0
+    for k in range(count):
+        free = np.zeros(n, bool)
+        free[Q[folded[spot == k]]] = True
+        best = None
+        for ring in range(rings + 1):
+            if ring:
+                free = free | (G @ free > 0)
+            near = free | (G @ free > 0)
+            faces = near[Q].any(axis=1)
+            T = (L[near].T @ L[near]).tocsr()
+            level = K.diagonal()[free].sum() / T.diagonal()[free].sum()
+            # the unknowns that move free points and no other
+            mine = np.tile(free, 3)
+            cols = np.flatnonzero((abs(Z[mine]).sum(axis=0) > 0).A1 & ~(abs(Z[~mine]).sum(axis=0) > 0).A1)
+            if not len(cols):
+                continue
+            Zf = Z[:, cols].tocsc()
+            for s in np.arange(-3.0, 3.01, 0.5):
+                B = K + 10.0 ** s * level * T
+                step = splu((Zf.T @ sp.kron(sp.identity(3), B, format="csr") @ Zf).tocsc()).solve(Zf.T @ _v(b - B @ C))
+                new = C + _m(Zf @ step)
+                if not faces[subd._folds(H, new)].any():
+                    left = float((new * (K @ new - 2.0 * b)).sum())
+                    if best is None or left < best[0]:
+                        best = (left, new)
+                    break
+        if best is not None:
+            C = best[1]
+            laid += int((spot == k).sum())
+    return C, laid
+
+
 def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *, wavelength=None,
              energy="variation", rule=None, robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
              planes=True, seed=0, progress=None, highlights=None):
@@ -1886,6 +1946,10 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
+    unfolded = 0
+    if weight is None and len(subd._folds(H, C)):
+        rd_c = _Round(H, C, data, _fine_operators(H, M @ C)[2])         # the data's pairs at the surface as it ended
+        C, unfolded = _unfold(H, C, rd_c.Kd, rd_c.Kd @ C + rd_c.load(rd_c.G1, rd_c.G2), Z)
     if rule == "cv" or step < 1.0:
         # CV skipped the probes even when the weight was supplied. A shortened
         # step passes only that fraction of each probe's fitted displacement.
@@ -1908,7 +1972,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         risk=float(np.sqrt(max(ev["rho2"] + sigma ** 2 * (ev["psi"] - ev["phi"]), 0.0))),
         images=len(images), symmetric="exact" if exact else ("images" if len(images) > 1 else "none"),
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
-        repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
+        repaired=repaired, unfolded=unfolded, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
     if highlights is not None:
         report["highlightStrength"] = highlights.strength

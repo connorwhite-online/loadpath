@@ -6515,6 +6515,43 @@ def test_highlight_layout_adjoint_and_preserved_jets():
     assert L.measure(after, reference=s, rotation=.35)['mean'] < field.evaluate(p)['mean']
 
 
+def test_a_folded_spot_is_relaxed_alone():
+    """One control point of a sphere's cage pulled across its neighbour folds the skin: the spot is laid
+    flat, held planes or not, points three rings away stay, and the skin follows its data through the spot:
+    a plate alone cuts the dome's cap off."""
+    import scipy.sparse as sp
+
+    from loadpath import subd
+    from loadpath.fairfit import _unfold
+
+    k = np.linspace(-1, 1, 9)
+    P, Q = [], []
+    for a in range(3):
+        for sgn in (-1, 1):
+            u, v = np.meshgrid(k, k, indexing="ij")
+            X = np.empty((81, 3))
+            X[:, a], X[:, (a + 1) % 3], X[:, (a + 2) % 3] = sgn, u.ravel() * sgn, v.ravel()
+            i = (np.arange(8)[:, None] * 9 + np.arange(8)).ravel() + 81 * len(P)
+            P.append(X)
+            Q.append(np.stack([i, i + 9, i + 10, i + 1], 1))
+    P, inv = np.unique(np.concatenate(P).round(9), axis=0, return_inverse=True)
+    V = 20 * P / np.linalg.norm(P, axis=1, keepdims=True)
+    cage = subd.Cage(V, inv.ravel()[np.concatenate(Q)])
+    H = subd.Hierarchy(cage, 2)
+    assert not len(subd._folds(H, V))
+    top = int(np.argmax(V[:, 2]))
+    near = np.argsort(np.linalg.norm(V - V[top], axis=1))
+    bad = V.copy()
+    bad[top] += 2.5 * (V[near[1]] - V[top])
+    assert len(subd._folds(H, bad))
+    K = (H.M.T @ H.M).tocsr()
+    for Z in (None, sp.identity(3 * len(V), format="csr")):
+        C, count = _unfold(H, bad, K, K @ V, Z)
+        assert count and not len(subd._folds(H, C))
+        assert np.abs(C - V)[near[60:]].max() < 1e-3 and np.linalg.norm(C[top] - V[top]) < 1.5
+        assert np.abs(H.M @ (C - V)).max() < 0.1
+
+
 if __name__ == "__main__":
     import time
     for f in (test_isotropic_light_integral_and_derivative,

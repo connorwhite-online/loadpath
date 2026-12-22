@@ -82,8 +82,12 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
 
 1. **Real parts are rebuilt only slightly closer than their input.** The SO-ARM101 arms pass by 3% and 8% RMS
    (`loadpath/evals/truth/baseline.json`, [TRUTH-EVALS.md](TRUTH-EVALS.md)) with p99 above the input's, in 163-167 s
-   against a 60 s target; the mouse improves threefold. What is lost is at crisp edges and steps the smooth cage rounds,
-   and the result moves with the quad layout drawn. Next: edges carried as creases on lumpy parts, then the cage and
+   against a 60 s target; the mouse improves threefold. Ten quad layouts of the under arm span 0.39 to 0.43 mm (input
+   0.423), nine of them closer than the input. What is lost is at crisp edges and steps the smooth cage rounds: the
+   error within 4 mm of an edge is about twice that elsewhere. **Next: keep crisp edges sharp**, edges carried as creases on
+   lumpy parts. Start from the lines: moving a plain box with a leg by 1e-6 mm changes the lines found on it (10 to 16) and the
+   length of them a lay carries (41 to 100%, 95% wanted), so the growth reaches the 95% on one copy in eight, though
+   its shape gate passes on most (`tests/test_cage_growth.py` replays recorded lays for that reason). Then the cage and
    fit time (about 90 s of the 163). Flipper One still fails.
 2. **A creased organic shell does not export as a clean STEP.** On the Ploopy mouse shell (8,183-quad cage, 468
    crease pairs) the patch layout still splits along every flagged crease, so fading creases fix the limit surface
