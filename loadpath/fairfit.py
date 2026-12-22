@@ -1576,6 +1576,43 @@ def _estimate_noise(rd, rng, solve=None, residual=None, sigma=None, wavelength=N
 
 # ------------------------------------------------------------------ the fit
 
+def _unfold(H, C, Z=None, c0=None, rings=3):
+    """(C with its folded spots relaxed, how many cage faces were): the control points of each face
+    `subd._folds` names, and of 1 to `rings` rings round it, moved to the thin plate the points beyond them
+    hold (least squared umbrella second difference), within the fit's own planes (C = Z y + c0). Returned as
+    given when no ring count lays them all flat. A layout can leave a face or two of a few thousand pinched
+    where no weight of the energy undoes it: each side of the fold is the closest surface to its own data.
+    Checked against (2026-12-22) six layouts of an SO-ARM101 under arm (about 2000 quads, 0.40 mm lumps),
+    two of them left with 1 and 3 folded faces at every weight tried within three decades."""
+    from scipy.sparse.linalg import splu
+    sp = _sp()
+    hold = 1e3                      # the points beyond the rings stay: a constraint, by penalty
+    folded = subd._folds(H, C)
+    if not len(folded):
+        return C, 0
+    Q, n = np.asarray(H.cage.Q), len(C)
+    e = np.concatenate([Q[:, [k, (k + 1) % 4]] for k in range(4)])
+    G = sp.csr_matrix((np.ones(2 * len(e)), (e.ravel(), e[:, ::-1].ravel())), shape=(n, n))
+    G.data[:] = 1.0
+    L = sp.identity(n) - sp.diags(1.0 / np.maximum(np.asarray(G.sum(1)).ravel(), 1.0)) @ G
+    free = np.zeros(n, bool)
+    free[Q[folded]] = True
+    for _ in range(rings):
+        free = free | (G @ free > 0)
+        near = free | (G @ free > 0)
+        rows = sp.vstack([L.tocsr()[near], hold * sp.identity(n, format="csr")[~free]]).tocsr()
+        rhs = np.concatenate([np.zeros((int(near.sum()), 3)), hold * C[~free]])
+        if Z is None:
+            new = splu((rows.T @ rows).tocsc()).solve(rows.T @ rhs)
+        else:
+            T = sp.block_diag([rows] * 3, format="csr")
+            B = (T @ Z).tocsc()
+            new = _m(Z @ splu((B.T @ B).tocsc()).solve(B.T @ (_v(rhs) - T @ c0)) + c0)
+        if not len(subd._folds(H, new)):
+            return new, len(folded)
+    return C, 0
+
+
 def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *, wavelength=None,
              energy="variation", rule=None, robust=True, level=2, rounds=ROUNDS, weight=None, turns=None,
              planes=True, seed=0, progress=None, highlights=None):
@@ -1886,6 +1923,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
                 qw = 1.0 / np.maximum(x / max(float(np.median(x)), 1e-300), 1e-3)
                 qw /= qw.mean()
             R, coupled, f = fairness_matrix(H, C, energy, qw, X)
+    C, unfolded = _unfold(H, C, Z, c0) if weight is None else (C, 0)
     if rule == "cv" or step < 1.0:
         # CV skipped the probes even when the weight was supplied. A shortened
         # step passes only that fraction of each probe's fitted displacement.
@@ -1908,7 +1946,7 @@ def fair_fit(cage, mesh, sigma=None, symmetry=None, lines=None, families=None, *
         risk=float(np.sqrt(max(ev["rho2"] + sigma ** 2 * (ev["psi"] - ev["phi"]), 0.0))),
         images=len(images), symmetric="exact" if exact else ("images" if len(images) > 1 else "none"),
         creases=int(cage.crease.sum()), folds=H.folds, rounds=len(trail), factorizations=int(factors),
-        repaired=repaired, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
+        repaired=repaired, unfolded=unfolded, trail=trail, curvatureVariation=dict(before=before, after=after), level=level,
         seconds=round(time.time() - t0, 2))
     if highlights is not None:
         report["highlightStrength"] = highlights.strength
