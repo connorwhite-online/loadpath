@@ -152,3 +152,17 @@ Reading: single-solid parts with clean tessellation import cleanly (SO-ARM101 li
 - **Touching bodies (Duck stand, mouse):** the keeps carry zero-thickness folds (two coplanar faces back to back, e.g. at z = -199.99 around each 2.25 mm washer ring on the duck stand). Fusing the solids in OpenCascade first (BRepAlgoAPI_Fuse + UnifySameDomain) closed the duck's design space but not its keeps; not shipped.
 
 Tried and reverted, none closed the duck keeps: capping washer rings clear of part planes, unioning bodies for the ring cut only, collapsing short edges with manifold's `simplify`, OBJ instead of STL, OCC fuse before tessellation. Next: find the specific coplanar pair behind the fold (it sits where a ring cap meets a nut-trap ceiling the feature finder does not model), and fix `_tessellate`'s unshared edges by meshing the sewn shell with one edge discretisation.
+
+## Loaded-case first results (coarse tier, 4-core 16 GB cloud box, 2026-12-22)
+
+Cases with an `import` block; logs and rows in `/mnt/project-files/truth-runs/`. One case at a time: two at once ran the box out of memory and killed a worker.
+
+| case | load and source | result | s |
+|---|---|---|---|
+| voron-umbilical-mount-chain | 3.0 N, assumed 0.15 kg bundle at 10 m/s^2 + g | pass, SF 7.33, 1.26 g (-93.6%) | 1424 |
+| so101-rotation-pitch-stall | 75.2 N = STS3215 stall 2.94 N.m over the 39.09 mm lever | FAIL: SF 1.42 at full solid (75.9 g), goal 2.0; the part as drawn cannot carry stall in PLA through its two 1 mm bolts | 68 |
+| voron-uhp-mount-psu-weight | 2.30 N = half of 0.468 kg x g (UHP-200R-24 listing) at the far end | stopped at the 1700 s limit in its `method` stage; on the way SF 6.34 at 1.70 g (27% fill); SF read 0.0 at 30-65% fill before that, a connectivity failure worth a look | 1700+ |
+| so-arm-base-mount-stall | 109.5 N = stall torque over the 26.86 mm lever | no clean result: killed by out-of-memory at 2346 s; the search had settled near 7.9 g (20% fill) at SF 2.0 | 2346 |
+| so101-wrist-roll-pitch-stall | stall torque as a tip load over the part's own length | running | |
+
+`tip` loads (voron-uhp, wrist roll/pitch) are placed by the runner: the load lands on the design-space vertex farthest from the support face and acts along the part's thinnest axis, F = T / lever.

@@ -568,6 +568,84 @@
     "minSafetyFactor": 2.0
    },
    "blocked": "cadimport writes non-watertight keep meshes for face-7/8 (4 bolts r 1.5 mm, bore ends on the z=-206 plane): sliver faces, STL and OBJ both fail to close"
+  },
+  {
+   "id": "so101-rotation-pitch-stall",
+   "source": "so101-rotation-pitch",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "SO-ARM101 shoulder rotation/pitch bracket: bore-0 held, bore-1 loaded. Load = STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) over the 39.09 mm lever cadimport measures = 75.2 N along the suggested direction (-X).",
+   "import": {
+    "material": "pla",
+    "process": "fdm",
+    "space": "part",
+    "support": "bore-0",
+    "loads": {
+     "bore-1": [
+      -75.2,
+      0.0,
+      0.0
+     ]
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
+  },
+  {
+   "id": "so101-wrist-roll-pitch-stall",
+   "source": "so101-wrist-roll-pitch",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "SO-ARM101 wrist roll/pitch bracket, held on its bolted face. Load = STS3215 stall torque 2.94 N.m (30 kg.cm, manufacturer) reacted as a transverse tip force at the far end: F = T / lever, lever measured from the support face to the end slab (runner.tip_load). Direction: the axis in which the part is thinnest.",
+   "import": {
+    "material": "pla",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-0-mount",
+    "loads": {},
+    "tip": {
+     "torqueNm": 2.94
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
+  },
+  {
+   "id": "voron-uhp-mount-psu-weight",
+   "source": "voron-uhp-mount",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "Voron 2.4 UHP PSU mount (two per supply). Load = half the supply's weight at the far end of the mount: Mean Well UHP-200R-24 weighs 468 g (RS listing; the UHP-200-24 itself was not found), 0.468 kg x 9.81 / 2 = 2.30 N. ASSUMED: the two mounts share the weight equally and the plain model weighs the same.",
+   "import": {
+    "material": "petg",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-2-mount",
+    "loads": {},
+    "tip": {
+     "forceN": 2.3
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
   }
  ]
 }

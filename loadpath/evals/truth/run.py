@@ -100,6 +100,40 @@ def run_eval_case(case, out, tier):
             "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {})}
 
 
+def _tip_load(study, d, feats, imp):
+    """A transverse load on the far end of the part from its support face: `tip` is {"torqueNm": T} (a servo's
+    stall torque reacted over the part's length, F = T / lever) or {"forceN": F} (a weight carried at the end).
+    The far end is the design-space vertex farthest from the support face's centre; the load lands on a box of
+    `patchMm` round it, and the lever is the distance to it. The force acts perpendicular to the lever, along the
+    axis in which the part is thinnest (its weakest bending direction). Everything is read from the part, so no
+    number here is a guess about its shape."""
+    import numpy as np
+    import trimesh
+
+    tip = imp["tip"]
+    sid = imp.get("support") or feats["interfaces"][0]["id"]
+    face = next(f for f in feats["faces"] if f["id"] == next(i for i in feats["interfaces"] if i["id"] == sid)["face"])
+    c = np.asarray(face["center"], float)
+    ds = trimesh.load(os.path.join(d, study["designSpace"][0]["path"]), force="mesh")
+    v = np.asarray(ds.vertices, float)
+    k = int(np.argmax(np.linalg.norm(v - c, axis=1)))
+    p = v[k]
+    lever_v = p - c
+    lever = float(np.linalg.norm(lever_v))
+    u = lever_v / lever
+    h = tip.get("patchMm", 6.0) / 2
+    lo, hi = np.asarray(ds.bounds[0]), np.asarray(ds.bounds[1])
+    F = tip["forceN"] if "forceN" in tip else tip["torqueNm"] * 1000.0 / lever
+    ext = hi - lo
+    cand = [i for i in range(3) if abs(u[i]) < 0.6] or [0, 1, 2]
+    thin = min(cand, key=lambda i: ext[i])
+    force = [0.0, 0.0, 0.0]
+    force[thin] = -F
+    mn, mx = np.maximum(p - h, lo), np.minimum(p + h, hi)
+    return {"name": "tip", "loads": [{"shape": {"type": "box", "min": mn.round(3).tolist(), "max": mx.round(3).tolist()},
+                                      "force": force}]}
+
+
 def run_import_case(case, manifest, out, tier):
     """A pinned CAD part as the design space (loadpath.cadimport) with loads written down in the case
     ("physics" says how each number was derived), run like any eval case and checked against `expect`."""
@@ -115,6 +149,8 @@ def run_import_case(case, manifest, out, tier):
                               support=imp.get("support"), loads=[(k, v) for k, v in imp["loads"].items()],
                               safety_factor=imp.get("safetyFactor", 2.0))
     study = dict(r["study"], name=case["id"], description=case.get("physics", ""), expect=case["expect"])
+    if imp.get("tip"):
+        study["loadCases"] = [_tip_load(study, d, r["features"], imp)]
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)
