@@ -101,7 +101,7 @@ verify took 70 s at 5.9k cells and the whole `--tier fast` run had not finished 
 performance target, not a pass/fail result, until a run is logged here.
 
 `voron-umbilical-mount-chain` (Voron Trident cable mount, 3.0 N from an assumed 0.15 kg bundle at 10 m/s^2 plus
-gravity): first run 2026-12-22 on the 4-core cloud box was stopped by a 15 minute limit with no result. The part is
+gravity): first recorded run 2026-12-22 (coarse tier, 4-core cloud box, log and row in `/mnt/project-files/truth-runs/`): PASS in 1424 s, safety factor 7.33 (goal 2.0), buckling 53, mass 1.26 g (-93.6% of the part), 2.4% volume fraction, min member 1.09 mm. The optimizer itself took 1.0 s of those 1424 s: about 215 s before the first optimize line, an `outcome` stage from 582 s to 1398 s, and a tet confirm 990-1329 s. A first attempt stopped at 15 min had no result because the stage log did not exist yet. The part is
 22 x 37 x 77 mm. The first attempt failed at once because `cadimport` wrote a non-watertight keep for bolts a
 washer-diameter apart; fixed in the same commit (`test_washers_on_tangent_bolts_leave_a_closed_keep`). The Voron PSU mount
 (STL) and the Duck stand have no case: their loads (PSU mass, duck mass) are not stated in the repos, so a number
