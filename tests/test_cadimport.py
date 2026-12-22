@@ -289,25 +289,6 @@ def test_step_countersink_is_an_exact_cone_in_the_hole_keep_out():
         assert '"type": "cone"' in text
 
 
-TESTS = [test_l_bracket_given_setup_seats_not_slabs, test_heal_closes_a_cracked_mesh, test_mesh_features_and_draft_study, test_grown_space_clears_mating_faces,
-         test_step_features_are_exact, test_step_as_mesh_shape_and_cli,
-         test_step_countersink_is_an_exact_cone_in_the_hole_keep_out]
-
-if __name__ == "__main__":
-    failed = 0
-    for t in TESTS:
-        t0 = time.time()
-        try:
-            t()
-            print(f"PASS {t.__name__} ({time.time() - t0:.1f}s)")
-        except Exception:  # noqa: BLE001
-            failed += 1
-            print(f"FAIL {t.__name__}")
-            traceback.print_exc()
-    print(f"\n{'all %d passed' % len(TESTS) if not failed else '%d failed' % failed}")
-    sys.exit(1 if failed else 0)
-
-
 def test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length():
     """Equal-radius head pockets at the two ends of a through hole were merged
     into one cylinder along the whole hole, cutting the part's own rings loose
@@ -344,3 +325,167 @@ def test_washers_on_tangent_bolts_leave_a_closed_keep():
         for p in out["study"]["preserve"]:
             m = trimesh.load(os.path.join(d, "s", p["shape"]["path"]), force="mesh")
             assert m.is_watertight, p["id"]
+
+
+def _assembly_step(path, parts):
+    """A STEP assembly of [(name, shape)], one product each."""
+    from OCP.STEPCAFControl import STEPCAFControl_Writer
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+    doc = TDocStd_Document(TCollection_ExtendedString("t"))
+    tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
+    root = tool.NewShape()
+    TDataStd_Name.Set_s(root, TCollection_ExtendedString("machine"))
+    for name, shape in parts:
+        leaf = tool.AddShape(shape, False)
+        TDataStd_Name.Set_s(leaf, TCollection_ExtendedString(name))
+        tool.AddComponent(root, leaf, TopLoc_Location())
+    tool.UpdateAssemblies()
+    w = STEPCAFControl_Writer()
+    w.SetNameMode(True)
+    w.Transfer(doc)
+    w.Write(path)
+
+
+def _box(lo, hi):
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Pnt
+    return BRepPrimAPI_MakeBox(gp_Pnt(*lo), gp_Pnt(*hi)).Shape()
+
+
+def _rod(x, y, z, r, h, cut=None, turn=0.0):
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+    seam = gp_Dir(float(np.cos(turn)), float(np.sin(turn)), 0)
+    c = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(x, y, z), gp_Dir(0, 0, 1), seam), r, h).Shape()
+    return c if cut is None else BRepAlgoAPI_Cut(cut, c).Shape()
+
+
+def test_every_face_kind_filled_here_closes_to_the_exact_volume():
+    """OpenCascade's mesher gives up on some valid faces (chamfer cones and slits on Flipper One and the
+    Stealthburner). Every face is refused here in turn, then all at once, so each kind goes through `_fill`."""
+    if not available():
+        print("  (skipped: no OpenCascade)")
+        return
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from loadpath import breptess
+
+    def edges(s):
+        ex, out = TopExp_Explorer(s, TopAbs_EDGE), []
+        while ex.More():
+            e = TopoDS.Edge(ex.Current())
+            ex.Next()
+            if not any(e.IsSame(q) for q in out):
+                out.append(e)
+        return out
+
+    s = _rod(10, 10, -1, 4, 12, _box((0, 0, 0), (30, 20, 10)))
+    f = BRepFilletAPI_MakeFillet(s)
+    for e in edges(s)[:4]:
+        f.Add(2.0, e)
+    s = f.Shape()
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.GeomAbs import GeomAbs_Circle
+    c = BRepFilletAPI_MakeChamfer(s)
+    ring = [e for e in edges(s) if BRepAdaptor_Curve(e).GetType() == GeomAbs_Circle
+            and abs(BRepAdaptor_Curve(e).Circle().Radius() - 4) < 1e-6]
+    c.Add(0.4, ring[0])
+    s = c.Shape()
+    g = GProp_GProps()
+    BRepGProp.VolumeProperties_s(s, g, 1e-6)
+    real = breptess._bounded_by
+    n = len(breptess.tessellate(s, 0.05)[2])
+    try:
+        for refuse in [*range(n), None]:
+            seen = iter(range(n))
+            breptess._bounded_by = lambda T, segs: refuse is not None and next(seen) != refuse
+            m, owner, faces = breptess.tessellate(s, 0.05)
+            assert m.is_watertight, refuse
+            assert len(set(owner.tolist())) == n, refuse
+            assert abs(m.volume - g.Mass()) < 0.05 * m.area / 4, (refuse, m.volume, g.Mass())
+    finally:
+        breptess._bounded_by = real
+
+
+def test_an_assembly_is_read_by_part():
+    if not available():
+        print("  (skipped: no OpenCascade)")
+        return
+    from loadpath.stepparts import AssemblyError
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "a.step")
+        _assembly_step(path, [("plate", _rod(10, 10, -1, 2, 7, _box((0, 0, 0), (40, 20, 5)))),
+                              ("screw", _rod(10, 10, -1, 2, 7))])
+        try:
+            import_part(path)
+            raise SystemError("an assembly was read as one part")
+        except AssemblyError as e:
+            assert {p["name"] for p in e.parts} == {"plate", "screw"} and "--part" in str(e)
+        r = import_part(path, os.path.join(d, "o"), part="plate")
+        assert [round(b["r"], 3) for b in r["features"]["bores"]] == [2.0]
+        whole = load_part(path)                      # a mesh shape reads the whole file
+        assert whole.bodies == 2 and whole.pieces == 1 and whole.mesh.is_watertight
+        assert not detect_features(whole)["bores"]   # the screw fills the hole
+
+
+def test_bodies_that_touch_on_curved_faces_join_without_folds():
+    """A peg in its hole shares a cylinder with it: joined as meshes the two walls' facets leave slivers of no
+    thickness (Open Duck Mini stand, 2026-12-22). A plug that fills its hole flush leaves nothing: the box again."""
+    if not available():
+        print("  (skipped: no OpenCascade)")
+        return
+    from loadpath.cadimport import _fuse_exact
+    plugged = _rod(20, 10, 0, 3, 6, _box((0, 0, 0), (40, 20, 6)))
+    m = _fuse_exact([plugged, _rod(20, 10, 0, 3, 6, turn=0.05)], 0.05)[0]
+    assert len(m.faces) == 12 and abs(m.volume - 4800) < 1e-6
+
+
+def test_a_mesh_is_written_so_it_reads_back_closed():
+    """A step lower than a float32 rounding (a ring that ends on the plane of a nut trap) left flattened triangles
+    in the STL that read as open edges (Duck stand, Flipper One's rail). Two solids meeting along one edge cannot
+    be an STL at all."""
+    from loadpath.cadimport import _write_mesh
+    from loadpath.shapes import shape_from_spec
+    step = Box([0, 0, 200], [10, 10, 206]).to_manifold() + Box([2, 2, 201], [8, 8, 206 + 1e-6]).to_manifold()
+    touch = Box([0, 0, 0], [5, 5, 5]).to_manifold() + Box([5, 5, 0], [10, 10, 5]).to_manifold()
+    with tempfile.TemporaryDirectory() as d:
+        for man, ext in ((step, ".stl"), (touch, ".obj")):
+            m = trimesh_from_manifold(man)
+            name = _write_mesh(m, os.path.join(d, "m.stl"))
+            assert name == "m" + ext, name
+            back = shape_from_spec({"type": "mesh", "path": name}, d)
+            assert abs(back.to_manifold().volume() - m.volume) < 1e-3
+
+
+TESTS = [test_l_bracket_given_setup_seats_not_slabs, test_heal_closes_a_cracked_mesh, test_mesh_features_and_draft_study, test_grown_space_clears_mating_faces,
+         test_step_features_are_exact, test_step_as_mesh_shape_and_cli,
+         test_step_countersink_is_an_exact_cone_in_the_hole_keep_out,
+         test_bolt_counterbored_from_both_ends_has_distinct_head_and_far_ends, test_hole_keep_out_shares_no_wall_with_its_ring,
+         test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length, test_washers_on_tangent_bolts_leave_a_closed_keep,
+         test_every_face_kind_filled_here_closes_to_the_exact_volume, test_an_assembly_is_read_by_part,
+         test_bodies_that_touch_on_curved_faces_join_without_folds, test_a_mesh_is_written_so_it_reads_back_closed]
+
+if __name__ == "__main__":
+    failed = 0
+    for t in TESTS:
+        t0 = time.time()
+        try:
+            t()
+            print(f"PASS {t.__name__} ({time.time() - t0:.1f}s)")
+        except Exception:  # noqa: BLE001
+            failed += 1
+            print(f"FAIL {t.__name__}")
+            traceback.print_exc()
+    print(f"\n{'all %d passed' % len(TESTS) if not failed else '%d failed' % failed}")
+    sys.exit(1 if failed else 0)

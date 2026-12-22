@@ -220,10 +220,12 @@ def _from_source(src, *, bounds=None, pitch=None, name=None):
         return _from_source(shape_from_spec(src), bounds=bounds, pitch=pitch)
     occ = _occ_shape(src)
     if occ is not None:
-        from .cadimport import _tessellate, heal_mesh
-        m, _, _ = _tessellate(occ, 0.02)
-        m, rep = heal_mesh(m)
-        return m, "brep", {**info, "healedLoops": rep.get("loops", 0)}, None
+        from .cadimport import _bodies
+        read = _bodies(occ, 0.02)
+        if not read:
+            raise ValueError("exterior: the CAD shape has no surfaces to mesh")
+        m = read[0][0] if len(read) == 1 else trimesh.util.concatenate([b[0] for b in read])
+        return m, "brep", {**info, "healedLoops": sum(b[3].get("loops", 0) for b in read)}, None
     if callable(src):
         f = _as_points_fn(src)
         b = bounds if bounds is not None else _estimate_bounds(f)

@@ -125,38 +125,52 @@ washer-diameter apart; fixed in the same commit (`test_washers_on_tangent_bolts_
 (STL) and the Duck stand have no case: their loads (PSU mass, duck mass) are not stated in the repos, so a number
 would be a guess. Add them when a mass is sourced.
 
-`duck-stand-robot-weight` (Open Duck Mini stand, 7.85 N = an ASSUMED 0.8 kg robot built up from its servos, printed shell, 2S pack and Pi Zero 2W, since no repo states a mass) is blocked, not run: `cadimport` writes non-watertight keep meshes for the base bolt faces (149 bad edges, sliver faces where bore ends meet the z=-206 plane; both STL and OBJ fail to close them), so the study cannot load. It is registered with no tier so it is skipped until that is fixed; the next step is a watertight repair of the kept ring (or a slab built without coincident planes). The Voron PSU mount has one interface only, so no load can be placed on it; the Mean Well UHP-200R-24 weighs 468 g (RS listing; the plain UHP-200-24 was not found), so a PSU case needs a second preserved region first. The NIST parts are GD&T test pieces with no service load, so a load there would be invented.
+`duck-stand-robot-weight` (Open Duck Mini stand, 7.85 N = an ASSUMED 0.8 kg robot built up from its servos, printed shell, 2S pack and Pi Zero 2W, since no repo states a mass) was blocked by the keeps `cadimport` wrote; the stand imports closed since 2026-12-22 (table below), with its ten solids joined into one, so the interface ids in the case need reading again before it runs. It keeps no tier until then. The Voron PSU mount has one interface only, so no load can be placed on it; the Mean Well UHP-200R-24 weighs 468 g (RS listing; the plain UHP-200-24 was not found), so a PSU case needs a second preserved region first. The NIST parts are GD&T test pieces with no service load, so a load there would be invented.
 
 ## Import table (does `loadpath import` draft a sound study?)
 
-`python -m loadpath.evals.truth.importcheck` runs `cadimport.import_part` on every pinned source with its suggested setup and checks that every mesh the draft writes is closed once welded (as the solver reads it). 2026-12-22, cloud box, main 40f4832:
+`python -m loadpath.evals.truth.importcheck` imports every pinned source, and every part of a source that is an
+assembly, and checks that each mesh the draft writes reads back as a closed solid (the study's own reader, then the
+boolean kernel). "Volume off" is how far the design space's volume is from the one OpenCascade integrates on the exact
+surfaces, as a mean offset of the surface (single solids only; the chord error is 0.05 mm). An assembly's row sums its
+parts; a part gets its own line only when there is something to say. 2026-12-22, 4-core cloud box, other jobs running:
 
-| source | interfaces | keeps closed | s | notes |
-|---|---|---|---|---|
-| so101-under-arm | 0 | yes | 2.0 |  |
-| so101-upper-arm | 0 | yes | 1.0 |  |
-| so101-base | 0 | yes | 1.6 |  |
-| so101-wrist-roll-pitch | 1 | yes | 3.6 |  |
-| so101-rotation-pitch | 2 | yes | 1.0 |  |
-| flipper-one | 10 | NO | 22.7 | flipper-one-bore-16-keep.stl, flipper-one-bore-5-keep.stl, flipper-one-bore-8-pattern-keep.stl, flipper-one-design-space.stl, flipper-one-face-0-mount-keep.stl |
-| voron-stealthburner | None | ERROR | 518.9 | ValueError: mesh is not a valid manifold (Error.NotManifold) |
-| flipper-zero-body | 0 | yes | 4.0 |  |
-| voron-trident-umbilical-front | 2 | yes | 0.3 |  |
-| voron-uhp-mount | 1 | yes | 0.2 |  |
-| voron-sb-rapido | 5 | NO | 4.9 | voron-sb-rapido-bore-0-pattern-keep.stl, voron-sb-rapido-bore-6-pattern-keep.stl, voron-sb-rapido-bore-8-keep.stl, voron-sb-rapido-design-space.stl |
-| duck-stand | 8 | NO | 1.6 | duck-stand-bore-16-pattern-keep.stl, duck-stand-face-7-mount-keep.stl, duck-stand-face-8-mount-keep.stl |
-| so-arm-4040-base-mount | 2 | yes | 0.8 |  |
-| nist-ctc-01 | 10 | yes | 1.8 |  |
-| nist-ctc-04 | 43 | NO | 4.1 | nist-ctc-04-design-space.stl |
-| nist-ftc-08 | 3 | yes | 2.3 |  |
-| ploopy-mouse | 10 | NO | 332.9 | ploopy-mouse-bore-0-pattern-keep.stl, ploopy-mouse-bore-15-pattern-keep.stl, ploopy-mouse-bore-19-pattern-keep.stl, ploopy-mouse-design-space.stl |
+| source | interfaces | all closed | volume off, mm | s | notes |
+|---|---|---|---|---|---|
+| so101-under-arm | 0 | yes | 0.001 | 2.8 |  |
+| so101-upper-arm | 0 | yes | 0.0007 | 0.9 |  |
+| so101-base | 0 | yes | 0.0 | 1.7 |  |
+| so101-wrist-roll-pitch | 1 | yes | 0.0013 | 1.4 |  |
+| so101-rotation-pitch | 2 | yes | 0.0008 | 0.6 |  |
+| flipper-one | 13 | 7 of 7 parts | 0.0013 | 16.0 to read and list | each part then up to 4.4 s (flipper-one-body) |
+| voron-stealthburner | 114 | 135 of 135 parts | 0.0029 | 31.3 to read and list | each part then up to 12.5 s (stealthburner_body) |
+| flipper-zero-body | 0 | yes | 0.0005 | 4.4 |  |
+| voron-trident-umbilical-front | 2 | yes | 0.0001 | 0.2 |  |
+| voron-uhp-mount | 1 | yes | None | 0.1 |  |
+| voron-sb-rapido | 7 | 2 of 2 parts | 0.0012 | 2.8 to read and list | each part then up to 1.8 s (SBRapido TH Front) |
+| duck-stand | 9 | yes | None | 2.2 | 10 bodies, 1 piece(s). |
+| so-arm-4040-base-mount | 2 | yes | 0.0002 | 0.7 |  |
+| nist-ctc-01 | 10 | yes | 0.0003 | 0.4 |  |
+| nist-ctc-04 | 43 | yes | 0.0005 | 1.8 |  |
+| nist-ftc-08 | 3 | yes | 0.0 | 1.2 |  |
+| ploopy-mouse | 13 | 4 of 4 parts | 0.0012 | 16.7 to read and list | each part then up to 5.1 s (MousePlasticParts) |
+| ploopy-mouse: MousePlasticParts | 9 | yes | None | 5.1 | 7 bodies, 1 piece(s). 1 face(s) have a boundary that crosses itself in the file: closed, but check the part's shape there |
 
-Reading: single-solid parts with clean tessellation import cleanly (SO-ARM101 links, Voron Trident mount, Flipper Zero body, SO-ARM base mount, NIST CTC-01 and FTC-08). The failures are Flipper One, Voron Stealthburner printhead (3 solids), the Open Duck Mini stand (10), the Ploopy mouse (10), NIST CTC-04, and the full Stealthburner assembly (1.4M triangles, not a valid manifold, 519 s to fail). Two different causes so far, both in the source mesh rather than the rings:
+Before (main 40f4832) 6 of 17 sources failed, and the Stealthburner assembly took 519 s to do so. Read whole
+(`--part all`, 455 solids) it now comes out closed in 60 s. None of the causes was a gap in the files:
 
-- **Gaps in the tessellation (NIST CTC-04, a single solid):** `_tessellate` leaves 264 boundary edges and `heal_mesh` closes only part of them (88 loops left, widest gap 2.9 mm), so even the design space is open. Zero-area triangles (264) are dropped already; the gaps are faces whose meshes do not share nodes along a common edge.
-- **Touching bodies (Duck stand, mouse):** the keeps carry zero-thickness folds (two coplanar faces back to back, e.g. at z = -199.99 around each 2.25 mm washer ring on the duck stand). Fusing the solids in OpenCascade first (BRepAlgoAPI_Fuse + UnifySameDomain) closed the duck's design space but not its keeps; not shipped.
+- faces were joined by position to 1e-6 mm, while real files hold edges to 0.004 mm and worse; they are now joined
+  through the edges they share (`loadpath/breptess.py`);
+- the triangles of no area across such edges were dropped, which opened the mesh (NIST CTC-04: 264 dropped, 264 open
+  edges);
+- OpenCascade's mesher returns nothing, without an error, for some valid faces (0.4 mm chamfer cones and slits of no
+  area on Flipper One and the Stealthburner), or stops short of the face's edges; those are triangulated here;
+- bodies touching on curved faces were joined as meshes (Duck stand, 10 solids); joined exactly now where that is quick;
+- an STL kept triangles flattened by its own float32 rounding, which read back as open edges (the Duck stand's and
+  the Flipper rail's keeps).
 
-Tried and reverted, none closed the duck keeps: capping washer rings clear of part planes, unioning bodies for the ring cut only, collapsing short edges with manifold's `simplify`, OBJ instead of STL, OCC fuse before tessellation. Next: find the specific coplanar pair behind the fold (it sits where a ring cap meets a nut-trap ceiling the feature finder does not model), and fix `_tessellate`'s unshared edges by meshing the sewn shell with one edge discretisation.
+What is left: one face of the Ploopy mouse (MousePlasticParts, body 5) has a boundary that crosses itself in the file.
+It closes and warns; that body is 0.4% under the volume OpenCascade reports for it, itself unsure there.
 
 ## Loaded-case first results (coarse tier, 4-core 16 GB cloud box, 2026-12-22)
 

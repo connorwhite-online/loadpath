@@ -755,7 +755,7 @@ def _load_mesh(path: str, base_dir: str | None = None):
 
 def import_cad(path: str, out_dir: str | None = None, base_dir: str | None = None, space: str = "part",
                material: str = "petg", force: float = 100.0, grow: float = 0.0, process: str | None = None,
-               support: str | None = None, loads=None, ring: float | None = None) -> dict:
+               support: str | None = None, loads=None, ring: float | None = None, part=None) -> dict:
     """A STEP/STL part's bores, bolt patterns, mounting faces and
     interfaces, and with out_dir a draft study written there (cadimport.py)."""
     from .cadimport import import_part
@@ -765,10 +765,10 @@ def import_cad(path: str, out_dir: str | None = None, base_dir: str | None = Non
         return {"ok": False, "error": f"no part at {full}"}
     try:
         if out_dir is None:
-            return {"ok": True, **import_part(full)}
+            return {"ok": True, **import_part(full, part=part)}
         out = os.path.abspath(out_dir if os.path.isabs(out_dir) else os.path.join(base_dir or os.getcwd(), out_dir))
         r = import_part(full, out, space=space, material=material, force=force, grow=grow, process=process,
-                        support=support, loads=loads, ring=ring)
+                        support=support, loads=loads, ring=ring, part=part)
     except (ValueError, RuntimeError) as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": True, "baseDir": out, **r}
@@ -2049,7 +2049,8 @@ def build_server():
     def loadpath_import_cad(path: str, out_dir: str | None = None, base_dir: str | None = None,
                             space: str = "part", material: str = "petg", force: float = 100.0,
                             grow: float = 0.0, process: str | None = None, support: str | None = None,
-                            loads: list | None = None, ring: float | None = None) -> dict:
+                            loads: list | None = None, ring: float | None = None,
+                            product: str | list[str] | None = None) -> dict:
         """Bring a CAD part in: a STEP (.step/.stp) or STL/3MF/OBJ file in mm. Finds its bores (axis,
         radius, counterbore steps, through or blind; 'bolt' up to M6 clearance, else 'bore'), the flat
         exposed faces it mounts by with the bolts opening onto each, and its interfaces (a bolted face,
@@ -2063,9 +2064,12 @@ def build_server():
         loads ([{interface, force: [fx, fy, fz] N}], one load case each) so the draft carries the real
         setup instead of the placeholder; bolts get washer seats, not bosses. ring (mm) keeps an exact
         tube of that wall round every bore. space 'part' only removes material from the part as drawn:
-        to lighten within its envelope use 'box' or 'hull'. Then loadpath_check and loadpath_start with
+        to lighten within its envelope use 'box' or 'hull'. A STEP assembly needs product, the name of
+        the part to design (without it the error lists them, largest first), a list of names made as
+        one piece, 'NAME/2' for a part's second body, or 'all'. Then loadpath_check and loadpath_start with
         base_dir = the returned baseDir. Seconds."""
-        return import_cad(path, out_dir, base_dir, space, material, force, grow, process, support, loads, ring)
+        return import_cad(path, out_dir, base_dir, space, material, force, grow, process, support, loads, ring,
+                          product)
 
     @tool
     def loadpath_verify(study: dict | str, path: str, base_dir: str | None = None, max_cells: int = 60000) -> dict:

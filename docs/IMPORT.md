@@ -23,7 +23,7 @@ Without `--support` / `--load` the draft carries the suggested setup and a
 placeholder force, and the command's `todo` says so; without `--material` it
 says the material is the default (PETG, FDM).
 
-MCP: `loadpath_import_cad(path, out_dir, material, process, support, loads)`. Python: `loadpath.cadimport`
+MCP: `loadpath_import_cad(path, out_dir, material, process, support, loads, product)`. Python: `loadpath.cadimport`
 (`load_part`, `detect_features`, `suggest_setup`, `draft_study`,
 `import_part`).
 
@@ -48,12 +48,42 @@ they are fitted: smooth patches whose normals lie square to one axis and whose
 points sit on a circle (fillets peeled off and trimmed), and coplanar facets
 no cylinder claimed. On the robot arm's wrist yoke the two agree bore for bore.
 
-## Healing
+## Which bodies are one part
+
+A STEP file says it: every solid sits in a product, and an assembly places
+products. Solids of one product are one part and are joined (the Open Duck
+Mini stand is ten); different products are different parts, and a study is
+about one of them, so an assembly with none named stops with the list,
+largest first:
+
+```bash
+loadpath import flipper-one.stp --features-only                  # "an assembly of 7 parts ... name it"
+loadpath import flipper-one.stp --part back-plate --out draft/
+```
+
+Repeat `--part` for parts made as one piece, `--part NAME/2` takes a product's
+second solid (some files put a mouse's shells and buttons in one product: when
+the solids do not join, `todo` says so), and `--part all` reads everything as
+one solid. A STEP used as a mesh shape in a study is always read whole.
+
+Joining is exact (OpenCascade) where the touching faces are planes, cylinders,
+cones, spheres or tori; where many freeform faces meet, which it can take
+minutes over, the closed meshes are joined instead. A solid that touches
+itself along an edge is written as OBJ, since an STL cannot hold one closed.
+
+## Closing
+
+A solid in the file comes out as a closed mesh by construction: the faces'
+triangles are joined through the edges they share in the file, not by how
+close their points are, and a face OpenCascade's mesher gives up on (slits
+fillets leave, some chamfer cones) is triangulated on its own surface from its
+edges' points (`breptess.py`). A face whose boundary crosses itself in the
+file closes too, with a `healed.warning`.
 
 Real exports are often not solids. Six of the robot arm's 31 exported STEPs
 (forearm, upper arm, turret, wrist link, wrist yoke, gripper palm) are
-open shells: unsewn edges, or a face the exporter dropped. Sewing at 1e-3 mm
-runs first; whatever is still open is closed by fanning each boundary loop
+open shells: unsewn edges, or a face the exporter dropped. Such surfaces, with no
+solid round them, are sewn at 1e-3 mm; whatever is still open is closed by fanning each boundary loop
 from its centroid. Cracks close with no change worth measuring (the yoke:
 -76 mm³ of 166,000). A gap wider than 5 mm means a face was missing, and the
 report says so (`healed.warning`), because a flat fan is not what the

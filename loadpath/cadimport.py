@@ -28,7 +28,9 @@ interface so the real loads go on the right ones.
 
 From a STEP file the bores and faces are exact (OpenCascade surface types);
 from a mesh they are fitted (circles to smooth patches, coplanar facets).
-STEP needs `pip install "loadpath[step]"` (cadquery-ocp, shared with
+A STEP part is meshed solid by solid through the file's own topology
+(breptess.py), so what is closed in the file is closed here; an assembly is
+read by part (stepparts.py). STEP needs `pip install "loadpath[step]"` (cadquery-ocp, shared with
 step.py's export).
 """
 from __future__ import annotations
@@ -67,6 +69,10 @@ class Part:
     brep: object = None              # OpenCascade shape (STEP only)
     face_of: np.ndarray | None = None   # B-rep face index of each triangle (STEP only)
     healed: dict = field(default_factory=dict)
+    faces: list = field(default_factory=list)   # the B-rep faces (STEP only)
+    names: list = field(default_factory=list)   # the products read (STEP only)
+    bodies: int = 1                  # how many solids were read as this part
+    pieces: int = 1                  # and how many separate ones they join into
 
 
 # ---- reading and healing -------------------------------------------------------------
@@ -133,71 +139,216 @@ def heal_mesh(mesh):
 
 
 def _tessellate(shape, tolerance):
-    """Triangulate an OpenCascade shape, remembering each triangle's face."""
-    import trimesh
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopLoc import TopLoc_Location
-    from OCP.TopoDS import TopoDS
-
-    BRepMesh_IncrementalMesh(shape, tolerance, False, 0.2, True)
-    V, F, owner, faces = [], [], [], []
-    off = 0
-    ex = TopExp_Explorer(shape, TopAbs_FACE)
-    while ex.More():
-        f = TopoDS.Face(ex.Current())
-        fi = len(faces)
-        faces.append(f)
-        loc = TopLoc_Location()
-        tri = BRep_Tool.Triangulation_s(f, loc)
-        if tri is not None:
-            tr = loc.Transformation()
-            for i in range(1, tri.NbNodes() + 1):
-                p = tri.Node(i).Transformed(tr)
-                V.append((p.X(), p.Y(), p.Z()))
-            rev = f.Orientation() == TopAbs_REVERSED
-            for i in range(1, tri.NbTriangles() + 1):
-                a, b, c = tri.Triangle(i).Get()
-                F.append((off + a - 1, off + c - 1, off + b - 1) if rev else (off + a - 1, off + b - 1, off + c - 1))
-                owner.append(fi)
-            off += tri.NbNodes()
-        ex.Next()
-    m = trimesh.Trimesh(np.asarray(V, float), np.asarray(F, np.int64), process=False)
-    m.merge_vertices(digits_vertex=6)
-    keep = m.nondegenerate_faces()
-    owner = np.asarray(owner, np.int64)[keep]
-    m.update_faces(keep)
-    m.remove_unreferenced_vertices()
-    return m, owner, faces
+    """(mesh, owner, faces): see breptess.tessellate."""
+    from .breptess import tessellate
+    return tessellate(shape, tolerance)
 
 
-def load_part(path, tolerance: float = DEFAULT_TOLERANCE) -> Part:
-    """A part from a STEP, STL, 3MF or OBJ file, closed if it was not."""
+def _bodies(shape, tolerance):
+    """[(mesh, owner, faces, heal report)] of a part's solids, one closed
+    mesh each; surfaces with no solid (an export that lost it) are sewn into
+    one shell and what stays open is healed."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+
+    from .stepparts import solids_of
+    shapes = solids_of(shape)
+    if not shapes:
+        sew = BRepBuilderAPI_Sewing(1e-3)
+        sew.Add(shape)
+        sew.Perform()
+        shapes = [sew.SewedShape()]
+    out = []
+    for s in shapes:
+        mesh, owner, faces = _tessellate(s, tolerance)
+        if len(mesh.faces) == 0:
+            continue
+        crossed, rep = mesh.metadata.get("crossed"), {}
+        if not _closed(mesh):
+            n0 = len(mesh.faces)
+            mesh, rep = heal_mesh(mesh)
+            # healing only appends fans: the original triangles keep their order
+            owner = np.concatenate([owner, np.full(len(mesh.faces) - n0, -1)])
+        if crossed:
+            rep["crossedFaces"] = len(crossed)
+        if mesh.volume < 0:
+            mesh.invert()
+        out.append((mesh, owner, faces, rep))
+    return out
+
+
+def _closed(mesh):
+    """Whether every edge is run as often one way as the other: a closed
+    mesh, one that touches itself along an edge included."""
+    n = len(mesh.vertices)
+    e = mesh.edges.astype(np.int64)
+    return np.array_equal(np.sort(e[:, 0] * n + e[:, 1]), np.sort(e[:, 1] * n + e[:, 0]))
+
+
+def _fuse(bodies, path):
+    """One solid from closed bodies, every triangle still knowing its B-rep
+    face: (mesh, face_of, faces)."""
+    import manifold3d as m3d
+
+    from .shapes import trimesh_from_manifold
+    solids, owners, faces, off = [], [], [], 0
+    for i, (mesh, owner, own, _) in enumerate(bodies):
+        n = len(mesh.faces)
+        man = m3d.Manifold(m3d.Mesh64(vert_properties=np.array(mesh.vertices, np.float64, order="C"),
+                                      tri_verts=np.array(mesh.faces, np.uint64, order="C"),
+                                      face_id=np.arange(off, off + n, dtype=np.uint64)))
+        if man.status() != m3d.Error.NoError:
+            raise ValueError(f"{path}: body {i + 1} of {len(bodies)} does not close ({man.status()}): "
+                             "the file is missing surfaces there; export it again as a solid")
+        solids.append(man)
+        owners.append(np.where(owner >= 0, owner + len(faces), -1))
+        faces += own
+        off += n
+    man = solids[0] if len(solids) == 1 else m3d.Manifold.batch_boolean(solids, m3d.OpType.Add)
+    return trimesh_from_manifold(man), np.concatenate(owners)[np.asarray(man.to_mesh64().face_id, np.int64)], faces
+
+
+# face pairs an exact fuse may have to intersect, a pair with a freeform
+# face counted as FREEFORM_PAIR plain ones (they meet in closed form; a
+# spline is marched along): measured on the Duck stand (168 plain, 0.2 s) and
+# a mouse's shells (8593, 6666 of them freeform, over 100 s)
+FUSE_PAIRS, FREEFORM_PAIR = 5000, 20
+
+
+def _fuse_cost(bodies):
+    """How many face pairs of different bodies come near each other."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
+
+    plain = (GeomAbs_Plane, GeomAbs_Cylinder, GeomAbs_Cone, GeomAbs_Sphere, GeomAbs_Torus)
+    boxes = []
+    for mesh, owner, faces, _ in bodies:
+        lo, hi = np.full((len(faces), 3), np.inf), np.full((len(faces), 3), -np.inf)
+        tri = mesh.triangles
+        np.minimum.at(lo, owner, tri.min(1))
+        np.maximum.at(hi, owner, tri.max(1))
+        boxes.append((lo, hi, np.array([BRepAdaptor_Surface(f).GetType() not in plain for f in faces])))
+    cost = 0
+    for i, (lo, hi, free) in enumerate(boxes):
+        for lo2, hi2, free2 in boxes[i + 1:]:
+            near = ((lo[:, None] <= hi2[None] + 1e-3) & (lo2[None] <= hi[:, None] + 1e-3)).all(2)
+            cost += int(np.where(free[:, None] | free2[None], FREEFORM_PAIR, 1)[near].sum())
+            if cost > FUSE_PAIRS:
+                return cost
+    return cost
+
+
+def _fuse_exact(shapes, tolerance):
+    """The union of solids by OpenCascade, coplanar and coaxial faces of
+    neighbours merged into one, tessellated: (mesh, face_of, faces, shape),
+    or None when it does not give a closed solid. Bodies that touch on faces
+    share them exactly here; in a union of their meshes two coaxial walls cut
+    into different facets leave slivers of no thickness."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    try:
+        from OCP.TopTools import TopTools_ListOfShape as Shapes
+    except ImportError:                  # cadquery-ocp 8 moved the collections
+        from OCP.OCP.collections import List_TopoDS_Shape as Shapes
+
+    first, rest = Shapes(), Shapes()
+    first.Append(shapes[0])
+    for s in shapes[1:]:
+        rest.Append(s)
+    try:
+        op = BRepAlgoAPI_Fuse()
+        op.SetArguments(first)
+        op.SetTools(rest)
+        op.SetRunParallel(True)
+        op.SetNonDestructive(True)
+        op.Build()
+        if not op.IsDone():
+            return None
+        one = ShapeUpgrade_UnifySameDomain(op.Shape(), True, True, False)
+        one.Build()
+        mesh, owner, faces = _tessellate(one.Shape(), tolerance)
+    except Exception:  # noqa: BLE001  (OpenCascade raises its own error types)
+        return None
+    if not len(mesh.faces) or not mesh.is_watertight:
+        return None
+    return mesh, owner, faces, one.Shape()
+
+
+def _merge_reports(reports):
+    """One heal report from each body's."""
+    out = {}
+    for r in reports:
+        for k, v in r.items():
+            if k not in out:
+                out[k] = v
+            elif k == "widestGap":
+                out[k] = max(out[k], v)
+            elif k == "watertight":
+                out[k] = out[k] and v
+            elif k != "warning":
+                out[k] = out[k] + v
+    return out
+
+
+def _pieces(mesh, tolerance):
+    """How many separate solids a closed mesh holds, not counting a sealed
+    cavity (negative volume) or a shaving thinner than the tessellation."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    F, n = mesh.faces, len(mesh.vertices)
+    ones = np.ones(2 * len(F))
+    g = coo_matrix((ones, (F[:, [0, 1]].T.ravel(), F[:, [1, 2]].T.ravel())), shape=(n, n))
+    of = connected_components(g, directed=False)[1][F[:, 0]]
+    tri = mesh.triangles - mesh.bounds.mean(0)
+    vol = np.bincount(of, np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])) / 6)
+    return int((vol > tolerance * np.bincount(of, mesh.area_faces)).sum())
+
+
+def load_part(path, tolerance: float = DEFAULT_TOLERANCE, part="all") -> Part:
+    """A part from a STEP, STL, 3MF or OBJ file, closed if it was not.
+    `part` picks from a STEP assembly by product name (stepparts.py): a
+    name, a list of names read as one piece, a StepPart already read, None to
+    insist on a file with one part, or "all" (default), every body in the
+    file as one solid."""
     import trimesh
 
     ext = os.path.splitext(str(path))[1].lower()
     if ext in STEP_EXT:
-        from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+        from OCP.BRep import BRep_Builder
+        from OCP.TopoDS import TopoDS_Compound
 
-        from .step import read_step
-        shape = read_step(path)
-        sew = BRepBuilderAPI_Sewing(1e-3)
-        sew.Add(shape)
-        sew.Perform()
-        shape = sew.SewedShape()
-        mesh, owner, faces = _tessellate(shape, tolerance)
-        if len(mesh.faces) == 0:
+        from .stepparts import StepPart, choose, parts_in, solids_of
+        chosen = [part] if isinstance(part, StepPart) else choose(parts_in(path), part, os.path.basename(str(path)))
+        shapes = [s for p in chosen for s in ((p.shape, *p.others) if part == "all" else (p.shape,))]
+        bodies = [b for s in shapes for b in _bodies(s, tolerance)]
+        if not bodies:
             raise ValueError(f"{path}: the STEP file has no surfaces to mesh")
-        n0 = len(mesh.faces)
-        healed, rep = heal_mesh(mesh)
-        # healing only appends fans: the original triangles keep their order
-        # (merge_vertices does not reorder faces)
-        owner = np.concatenate([owner, np.full(len(healed.faces) - n0, -1)]) if len(healed.faces) >= n0 else None
-        part = Part(healed, str(path), shape, owner, rep)
-        part.faces = faces
-        return part
+        mesh, face_of, faces = _fuse(bodies, path)
+        whole = None
+        if len(bodies) > 1 and not any(b[3] for b in bodies) and _fuse_cost(bodies) <= FUSE_PAIRS:
+            exact = _fuse_exact([q for s in shapes for q in solids_of(s)], tolerance)
+            # the meshes' union never fails, so it judges the exact one
+            if exact is not None and abs(exact[0].volume - mesh.volume) <= tolerance * mesh.area:
+                mesh, face_of, faces, whole = exact
+        if whole is None:
+            whole = TopoDS_Compound()
+            build = BRep_Builder()
+            build.MakeCompound(whole)
+            for s in shapes:
+                build.Add(whole, s)
+        rep = _merge_reports([b[3] for b in bodies])
+        if rep.get("crossedFaces"):
+            rep.setdefault("warning", f"{rep['crossedFaces']} face(s) have a boundary that crosses itself in the file: "
+                           "closed, but check the part's shape there")
+        out = Part(mesh, str(path), whole, face_of, rep)
+        out.faces = faces
+        out.names = [p.name for p in chosen]
+        out.bodies = len(bodies)
+        if len(bodies) > 1:
+            out.pieces = _pieces(mesh, tolerance)
+        return out
+    if part not in (None, "all"):
+        raise ValueError(f"{path}: only a STEP file names its parts")
     mesh = trimesh.load(path, force="mesh")
     if mesh.volume < 0:
         mesh.invert()
@@ -585,7 +736,11 @@ def detect_features(part: Part) -> dict:
                                        "p0": (b["p"] + b["t0"] * b["d"]).round(4).tolist(),
                                        "p1": (b["p"] + b["t1"] * b["d"]).round(4).tolist()} for b in bosses],
            "faces": faces, "interfaces": interfaces}
-    if part.healed.get("loops"):
+    if part.names:
+        out["parts"] = part.names
+    if part.bodies > 1:
+        out["bodies"], out["pieces"] = part.bodies, part.pieces
+    if part.healed.get("loops") or part.healed.get("crossedFaces"):
         out["healed"] = part.healed
     return out
 
@@ -736,8 +891,25 @@ def ring_wall(r):
     return float(np.clip(2.0 + 0.1 * r, 2.0, 5.0))
 
 
-def _write_stl(mesh, path):
-    mesh.export(path)
+def _write_mesh(mesh, path):
+    """Write a closed mesh so it reads back closed, and return its file name:
+    an STL, or an OBJ when the solid touches itself along an edge (an STL
+    holds no shared corners, and joining them by position opens it there)."""
+    import trimesh
+
+    V, at = np.unique(np.asarray(mesh.vertices, np.float32), axis=0, return_inverse=True)
+    F = at.ravel()[mesh.faces]
+    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+    welded = trimesh.Trimesh(V, F, process=False)
+    if not welded.is_watertight:
+        if not mesh.is_watertight:
+            raise ValueError(f"{os.path.basename(path)} does not come out as a closed solid")
+        path = os.path.splitext(path)[0] + ".obj"
+        mesh.export(path, digits=17, include_normals=False)
+    else:
+        # as an STL holds it: a sliver thinner than a float32 step collapses
+        # there, and its flattened triangle in the file would read as an open edge
+        welded.export(path)
     return os.path.basename(path)
 
 
@@ -746,7 +918,7 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
                 safety_factor: float = 2.0, process: str | None = None, support: str | None = None,
                 loads=None, ring: float | None = None) -> dict:
     """Write a study for the part into `out_dir` (design space, preserved
-    interfaces and clearance slabs as STL beside it) and return it.
+    interfaces and clearance slabs as STL beside it, OBJ for one that touches itself) and return it.
     `support` (an interface id) and `loads` ([(interface id, [fx, fy, fz] N)],
     or a dict of them; each its own load case) replace the suggested setup;
     the suggestion stands for whichever is not given. `ring` (mm): every bore
@@ -775,7 +947,7 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
         from .shapes import MeshShape, grow as grow_shape
         ds_spec_shape = grow_shape(MeshShape(ds_mesh), grow)
         ds_mesh = trimesh_from_manifold(ds_spec_shape.to_manifold())
-    design = [{"type": "mesh", "path": _write_stl(ds_mesh, os.path.join(out_dir, f"{stem}-design-space.stl"))}]
+    design = [{"type": "mesh", "path": _write_mesh(ds_mesh, os.path.join(out_dir, f"{stem}-design-space.stl"))}]
     part_m = manifold_from_trimesh(mesh)
 
     preserve, keep_out = [], []
@@ -910,7 +1082,7 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
             # don't grow over the mating face: clear a slab in front of it
             slab = _extrude(mesh, f["_tris"], face_n, max(grow, 0.0) + reach)
             keep_out.append({"id": f"{it['id']}-clear", "bore": False,
-                             "shape": {"type": "mesh", "path": _write_stl(
+                             "shape": {"type": "mesh", "path": _write_mesh(
                                  slab, os.path.join(out_dir, f"{stem}-{it['id']}-clear.stl"))}})
         if not keep:
             continue
@@ -920,7 +1092,7 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
         kept = trimesh_from_manifold(acc ^ part_m)
         if len(kept.faces) == 0:
             continue
-        keep_path = _write_stl(kept, os.path.join(out_dir, f"{stem}-{it['id']}-keep.stl"))
+        keep_path = _write_mesh(kept, os.path.join(out_dir, f"{stem}-{it['id']}-keep.stl"))
         preserve.append({"id": f"{it['id']}-keep", "shape": {"type": "mesh", "path": keep_path}})
         # the washer ring and the hole's counterbore share a cylinder wall
         # wherever their radii agree (a countersunk head sits flush in the
@@ -997,10 +1169,12 @@ def summarize(feats: dict) -> dict:
             "mountingFaces": len(feats["faces"]), "interfaces": rows}
 
 
-def import_part(path, out_dir: str | None = None, *, tolerance: float = DEFAULT_TOLERANCE, **kw) -> dict:
+def import_part(path, out_dir: str | None = None, *, tolerance: float = DEFAULT_TOLERANCE, part=None, **kw) -> dict:
     """Read a part, find its features and (with `out_dir`) draft its study.
-    Returns {"features", "study"?}."""
-    part = load_part(path, tolerance)
+    Returns {"features", "study"?}. `part` names the part of a STEP assembly
+    to read (load_part); an assembly with none named is an error that lists
+    them, since a study is about one part."""
+    part = load_part(path, tolerance, part)
     feats = detect_features(part)
     out = {"features": {k: v for k, v in feats.items() if k != "faces"}}
     out["features"]["faces"] = [{k: v for k, v in f.items() if not k.startswith("_")} for f in feats["faces"]]

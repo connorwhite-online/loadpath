@@ -79,12 +79,13 @@ def _facing(n) -> str:
 def name_faces(shape, study) -> dict:
     """{"tolerance", "faces": {name: row}, "aliases": {alias: [names]}, "byFace": [(face, name)]}. A row:
     kind (preserve | keepOut | near), region, type, area, center, normal, axis, radius, faces (count)."""
-    from .brepio import Brep, _tessellate_fine
+    from .brepio import Brep
+    from .breptess import tessellate
     from .select import face_table
 
     # not load_brep: the exported shape may be an unclosed or invalid solid (a faceted organic body), and
     # its faces are still what is written to the file
-    mesh, owner, faces_occ = _tessellate_fine(shape, 0.005)
+    mesh, owner, faces_occ = tessellate(shape, 0.005, 0.1)
     brep = Brep(mesh, shape=shape, owner=owner, occ_faces=faces_occ, tolerance=0.005)
     rows = face_table(brep)
     tol = 2.0 * float(brep.tolerance)

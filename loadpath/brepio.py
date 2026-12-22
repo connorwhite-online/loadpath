@@ -319,61 +319,21 @@ def load_brep(src, base_dir=None, tolerance: float = DEFAULT_TOLERANCE) -> Brep:
     if occ is None:
         raise ValueError(f"interface source {source or type(src).__name__!r} is not a solid loadpath can read "
                          "(a build123d or CadQuery object, a STEP file, a mesh, or a loadpath shape)")
-    from .cadimport import _tessellate
+    from .breptess import tessellate
 
     # angular deflection 0.1 rad keeps a small fillet's facets a few degrees
     # apart, so its mesh reads as a round, not as a row of edges
-    mesh, owner, faces = _tessellate_fine(occ, tolerance)
+    mesh, owner, faces = tessellate(occ, tolerance, 0.1)
     if len(mesh.faces) == 0:
         raise ValueError(f"interface source {source!r} has no surfaces")
+    if not mesh.is_watertight:
+        mesh.merge_vertices(digits_vertex=6)     # faces that never shared an edge (an unsewn shell)
     if not mesh.is_watertight:
         raise ValueError(f"interface source {source!r} is not a closed solid (its tessellation has open edges): "
                          "an interface is a solid, not a face or a sheet")
     if mesh.volume < 0:
         mesh.invert()
     return Brep(mesh, shape=occ, owner=owner, occ_faces=faces, source=source, tolerance=tolerance)
-
-
-def _tessellate_fine(shape, tolerance):
-    """cadimport._tessellate with a finer angular deflection, kept in step
-    with it (the owner of each triangle, the faces in explorer order)."""
-    import trimesh
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepMesh import BRepMesh_IncrementalMesh
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
-    from OCP.TopExp import TopExp_Explorer
-    from OCP.TopLoc import TopLoc_Location
-    from OCP.TopoDS import TopoDS
-
-    BRepMesh_IncrementalMesh(shape, tolerance, False, 0.1, True)
-    V, F, owner, faces = [], [], [], []
-    off = 0
-    ex = TopExp_Explorer(shape, TopAbs_FACE)
-    while ex.More():
-        f = TopoDS.Face_s(ex.Current()) if hasattr(TopoDS, "Face_s") else TopoDS.Face(ex.Current())
-        fi = len(faces)
-        faces.append(f)
-        loc = TopLoc_Location()
-        tri = BRep_Tool.Triangulation_s(f, loc)
-        if tri is not None:
-            tr = loc.Transformation()
-            for i in range(1, tri.NbNodes() + 1):
-                p = tri.Node(i).Transformed(tr)
-                V.append((p.X(), p.Y(), p.Z()))
-            rev = f.Orientation() == TopAbs_REVERSED
-            for i in range(1, tri.NbTriangles() + 1):
-                a, b, c = tri.Triangle(i).Get()
-                F.append((off + a - 1, off + c - 1, off + b - 1) if rev else (off + a - 1, off + b - 1, off + c - 1))
-                owner.append(fi)
-            off += tri.NbNodes()
-        ex.Next()
-    m = trimesh.Trimesh(np.asarray(V, float).reshape(-1, 3), np.asarray(F, np.int64).reshape(-1, 3), process=False)
-    m.merge_vertices(digits_vertex=6)
-    keep = m.nondegenerate_faces()
-    owner = np.asarray(owner, np.int64)[keep]
-    m.update_faces(keep)
-    m.remove_unreferenced_vertices()
-    return m, owner, faces
 
 
 def _closed(mesh, what):
@@ -428,7 +388,8 @@ def outside_of(mesh, toward, center, size, spacing: float = 0.5, depth: float = 
     face = Face.make_surface_from_array_of_points(rows, tol=tolerance)
     solid = extrude(face, amount=depth, dir=tuple(out))
     # how far the smooth face sits off the mesh it stands for
-    fm, _, _ = _tessellate_fine(face.wrapped, 0.005)
+    from .breptess import tessellate
+    fm, _, _ = tessellate(face.wrapped, 0.005, 0.1)
     from trimesh.proximity import closest_point
     off = float(closest_point(mesh, np.asarray(fm.vertices))[1].max()) if len(fm.vertices) else 0.0
     return solid, off

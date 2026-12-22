@@ -356,9 +356,10 @@ def _scan(args):
 def _import(args):
     from .cadimport import import_part
 
+    pick = "all" if args.pick == ["all"] else args.pick or None
     try:
         if args.features_only:
-            r = import_part(args.part, tolerance=args.tolerance)
+            r = import_part(args.part, tolerance=args.tolerance, part=pick)
             print(json.dumps({**r["summary"], "suggested": r["features"]["suggested"]}, indent=1))
             return 0
         loads = []
@@ -368,7 +369,7 @@ def _import(args):
             if len(f) != 3:
                 raise ValueError(f"--load {item!r}: write ID=FX,FY,FZ in N")
             loads.append((k, f))
-        out = import_part(args.part, args.out, tolerance=args.tolerance, space=args.space, grow=args.grow,
+        out = import_part(args.part, args.out, tolerance=args.tolerance, part=pick, space=args.space, grow=args.grow,
                           material=args.material or "petg", force=args.force, pad=args.pad,
                           safety_factor=args.safety_factor, process=args.process, support=args.support,
                           loads=loads or None, ring=args.ring)
@@ -385,6 +386,9 @@ def _import(args):
     if args.space == "part" and not args.grow:
         todo.append("the design space is the part as drawn, so the optimizer can only remove material from it: "
                     "to lighten within the same envelope, or let it find a new shape, use --space box (or hull)")
+    if f.get("pieces", 1) > 1:
+        todo.append(f"the {f['bodies']} bodies read do not join: they are {f['pieces']} separate pieces. Name the one "
+                    "to design with --part NAME/1, NAME/2, ...")
     setup = {"setup": {"support": args.support or f["suggested"].get("support"),
                        "loads": [{"interface": k, "force": v} for k, v in loads]}} if given else \
         {"suggested": f["suggested"]}
@@ -1368,6 +1372,9 @@ def main(argv=None):
                                        "faces found, interfaces preserved, a support and load suggested")
     im.add_argument("part", help="STEP (.step/.stp, needs loadpath[step]), STL, 3MF or OBJ, in mm")
     im.add_argument("--out", default="loadpath-import", help="folder for the study, its STLs and features.json")
+    im.add_argument("--part", dest="pick", action="append", default=[], metavar="NAME",
+                    help="which part of a STEP assembly (an assembly with none named lists its parts); repeat it "
+                    "for parts made as one piece, NAME/2 for a part's second body, or 'all'")
     im.add_argument("--space", choices=["part", "hull", "box"], default="part",
                     help="design space: the part as drawn, its convex hull, or its bounding box")
     im.add_argument("--grow", type=float, default=0.0, help="mm to grow the design space by")

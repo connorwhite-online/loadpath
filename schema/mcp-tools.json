@@ -344,6 +344,7 @@
    "material",
    "out_dir",
    "process",
+   "product",
    "ring",
    "space",
    "support"
