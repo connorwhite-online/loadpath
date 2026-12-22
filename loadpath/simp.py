@@ -1387,7 +1387,7 @@ def _one_piece_state(domain, nu, opts):
         return None
     fe = _Analysis(hp.domain, nu, opts.solve_rtol)
     fe.prefer_direct = True
-    return {"case": hp, "fe": fe, "us": [None] * 3, "w": 0.0}
+    return {"case": hp, "fe": fe, "us": [None] * len(hp.domain.loads), "w": 0.0}
 
 
 def _one_piece_step(piece, e, xe, rtol, cref):
@@ -1420,20 +1420,30 @@ def _one_piece_step(piece, e, xe, rtol, cref):
         # keeps rising so the next reading that solves is pulled hard.
         if "did not converge" not in str(err) and "residual" not in str(err):
             raise
-        piece["us"] = [None] * 3
+        piece["us"] = [None] * len(hp.domain.loads)
         piece["r"] = float("inf")
         piece["w"] = min(max(piece["w"] * op.RAISE, op.START), op.CAP)
         return {"onePiece": None, "onePieceWeight": round(piece["w"], 3), "onePieceUnsolved": True}, None
-    c_h = float(sum(f @ u for f, u in zip(hp.domain.loads, piece["us"])))
-    r = c_h / hp.bound
+    # each other group against its own bar (three axes, summed): the worst group decides, and only the
+    # groups over their bar pull
+    cs = [float(f @ u) for f, u in zip(hp.domain.loads, piece["us"])]
+    n_g = len(cs) // 3
+    c_g = [sum(cs[3 * k:3 * k + 3]) for k in range(n_g)]
+    rs = [c / b for c, b in zip(c_g, hp.bounds)] if len(hp.bounds) == n_g else [sum(c_g) / hp.bound]
+    r = max(rs) if rs and all(np.isfinite(v) for v in rs) else float("inf")
     piece["r"] = r
     if r > 1.0:
         piece["w"] = min(max(piece["w"] * op.RAISE, op.START), op.CAP)
     rec = {"onePiece": round(r, 4), "onePieceWeight": round(piece["w"], 3)}
-    if r <= 1.0 or piece["w"] <= 0.0 or not np.isfinite(c_h) or c_h <= 0.0:
+    if r <= 1.0 or piece["w"] <= 0.0 or not np.isfinite(r) or min(c_g) <= 0.0:
         return rec, None
-    ce = sum(fe_h.strain_energy(u) for u in piece["us"])
-    return rec, -(cref * piece["w"] / c_h) * PENALTY * xe ** (PENALTY - 1) * (1 - E_MIN) * ce
+    grad = 0.0
+    for k, rk in enumerate(rs):
+        if rk <= 1.0 or c_g[k] <= 0.0:
+            continue
+        ce = sum(fe_h.strain_energy(u) for u in piece["us"][3 * k:3 * k + 3])
+        grad = grad - (cref * piece["w"] / c_g[k]) * PENALTY * xe ** (PENALTY - 1) * (1 - E_MIN) * ce
+    return rec, grad
 
 
 def _seated_reference(fe, state):

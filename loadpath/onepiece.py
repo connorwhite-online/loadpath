@@ -162,6 +162,7 @@ class OnePiece:
     bound: float
     groups: list
     held: np.ndarray
+    bounds: list = dataclasses.field(default_factory=list)   # per other group: its bar's compliance
 
 
 def edge_only_nodes(domain) -> np.ndarray:
@@ -210,12 +211,15 @@ def handled(domain, min_member: float) -> OnePiece | None:
     fixed = np.zeros(mesh.n_dof, bool)
     fixed[(3 * held[:, None] + np.arange(3)).ravel()] = True
     fixed[(3 * np.flatnonzero(orphan)[:, None] + np.arange(3)).ravel()] = True
+    # one load case per other group and axis: each group is held to its own bar. The sum over every group
+    # let a well-joined majority excuse a group joined by nothing (a 3.8 mm bore ring 14 mm from the part:
+    # 14 groups' bar budget against one floating ring read as satisfied).
     loads = []
-    for a in range(3):
-        f = np.zeros(mesh.n_dof)
-        for nodes in others:
+    for nodes in others:
+        for a in range(3):
+            f = np.zeros(mesh.n_dof)
             f[3 * nodes + a] += 1.0 / len(nodes)
-        loads.append(f)
+            loads.append(f)
     on_held = np.zeros(mesh.n_nodes, bool)
     on_held[held] = True
     on_others = np.zeros(mesh.n_nodes, bool)
@@ -231,18 +235,21 @@ def handled(domain, min_member: float) -> OnePiece | None:
         if springs.nnz == 0:
             springs = None
     hd = dataclasses.replace(
-        domain, fixed=fixed, loads=loads, case_names=["handled-x", "handled-y", "handled-z"],
-        case_weights=[1.0, 1.0, 1.0], support_nodes=on_held, load_nodes=on_others, springs=springs,
+        domain, fixed=fixed, loads=loads, case_names=[f"handled-{k}-{a}" for k in range(len(others)) for a in "xyz"],
+        case_weights=[1.0] * (3 * len(others)), support_nodes=on_held, load_nodes=on_others, springs=springs,
         pin_springs=None, seats=[], gravity=None, spreads=[], thermal=None, warp=None, raw_loads=None,
         carried=None, bodies=[], inertial_cases=[], impacts=[], modal=None, blockage=None, feeding=None,
         center_of_mass=None)
     # a round bar of the minimum member from the held group to each other one
-    d = float(min_member)
+    # a bar is at least a cell across on this grid: a thinner one cannot be built from its cells, and a
+    # bound set by it reads as met by gray cells that the meshing then drops
+    d = max(float(min_member), float(domain.pitch))
     area = np.pi * d * d / 4.0
     inertia = np.pi * d ** 4 / 64.0
     c_held = mesh.node_xyz[held].mean(axis=0)
-    bound = 0.0
+    bounds = []
     for nodes in others:
         length = max(float(np.linalg.norm(mesh.node_xyz[nodes].mean(axis=0) - c_held)), d)
-        bound += length / area + 2.0 * length ** 3 / (3.0 * inertia)
-    return OnePiece(hd, bound, groups, held)
+        bounds.append(length / area + 2.0 * length ** 3 / (3.0 * inertia))
+    bound = float(sum(bounds))
+    return OnePiece(hd, bound, groups, held, bounds)
