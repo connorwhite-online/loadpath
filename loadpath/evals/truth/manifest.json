@@ -429,6 +429,57 @@
    ],
    "pinned": "2026-12-22",
    "note": "the STL is in metres (case scales by 1000); the servo body that sits in the wrist roll/pitch bracket's pocket"
+  },
+  {
+   "id": "framework-16-hinge",
+   "name": "Framework Laptop 16 hinge assembly",
+   "url": "https://raw.githubusercontent.com/FrameworkComputer/Framework-Laptop-16/790482ba30cae5cabca4506f91c361cb836eac53/Hinges/framework_laptop_16_hinge_assy_asm.stp",
+   "licence": "CC-BY-4.0",
+   "units": "mm",
+   "kind": "laptop hinge",
+   "publicOk": true,
+   "sha256": "00778db1a92b623c2d692d9d6930b84f4f184a5c1deb9ca0ae6174c462bfd6b8",
+   "bytes": 1149203,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    350.4,
+    13.3,
+    26.2
+   ]
+  },
+  {
+   "id": "framework-13-hinge-right",
+   "name": "Framework Laptop 13 right hinge assembly",
+   "url": "https://raw.githubusercontent.com/FrameworkComputer/Framework-Laptop-13/9680262347b80efe2314673bf1f26eb955165fca/Hinges/13_5_hinge_R_assy.stp",
+   "licence": "CC-BY-4.0",
+   "units": "mm",
+   "kind": "laptop hinge",
+   "publicOk": true,
+   "sha256": "be1fbe624389687ff992bed8693baedf2a7b29c0bcde167a7c2642678ae426fe",
+   "bytes": 503221,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    45.8,
+    28.1,
+    21.1
+   ]
+  },
+  {
+   "id": "framework-13-printable-case",
+   "name": "Framework Laptop 13 mainboard printable case",
+   "url": "https://raw.githubusercontent.com/FrameworkComputer/Framework-Laptop-13/9680262347b80efe2314673bf1f26eb955165fca/Mainboard/Printable%20Case/printable_case_full.stp",
+   "licence": "CC-BY-4.0",
+   "units": "mm",
+   "kind": "printed enclosure",
+   "publicOk": true,
+   "sha256": "5b2a62f7a61d026548a2581c44e2f52adf5792c2d7d00796d73b4ee5aadbb1c8",
+   "bytes": 2506868,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    299.6,
+    20.5,
+    134.8
+   ]
   }
  ],
  "cases": [
