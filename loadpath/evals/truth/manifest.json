@@ -263,7 +263,8 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "machined plate with pockets and holes; zip is 14 MB, member extracted",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "bytes": 235171
   },
   {
    "id": "nist-ctc-04",
@@ -282,7 +283,8 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "machined block; zip is 14 MB, member extracted",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "bytes": 793048
   },
   {
    "id": "nist-ftc-08",
@@ -301,7 +303,8 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "machined bracket-scale part; zip is 14 MB, member extracted",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "bytes": 450741
   },
   {
    "id": "ploopy-mouse",
