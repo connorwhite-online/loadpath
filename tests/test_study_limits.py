@@ -135,3 +135,20 @@ def test_mass_floor_stops_a_relaxation_that_repeats_the_part():
     assert not _mass_floor([40.0, 36.0], [1.0, 2.0])             # still lightening
     assert _mass_floor([34.212, 34.212], [2.0, 4.0])             # the tool-grip cover's rounds
     assert not _mass_floor([34.212, 34.212], [2.0, 2.0])         # no looser limit: not a floor
+
+
+def test_search_step_follows_the_measured_margin_exponent(monkeypatch):
+    from loadpath.study import _margin_exponent, _model_step
+
+    # the arm link's readings (margin at fraction): an exponent of about 1.2
+    p = _margin_exponent([(0.3, 1.62), (0.194, 0.958), (0.247, 1.34)])
+    assert p is not None and 1.1 < p < 1.5
+    step = _model_step(0.194, 0.958, 0.30, 1.62)
+    assert 0.205 < step < 0.22                       # the model's 0.211, not the midpoint 0.247
+    # never outside the bracket, and a jump (margin falling with fraction) falls back to the midpoint
+    assert 0.194 < _model_step(0.194, 0.958, 0.30, 5.0) < 0.30
+    assert _model_step(0.2, 1.5, 0.3, 1.2) == 0.25
+    assert _margin_exponent([(0.3, 1.62)]) is None
+    monkeypatch.setenv("LOADPATH_SEARCH_MODEL", "0")
+    assert _model_step(0.194, 0.958, 0.30, 1.62) == 0.5 * (0.194 + 0.30)
+    assert _margin_exponent([(0.3, 1.62), (0.194, 0.958)]) is None

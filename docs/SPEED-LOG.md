@@ -219,3 +219,20 @@ floor of one full-resolution outcome plus the confirm is ~80 s (4-5x). What has 
 removing stalls: the confirm's multigrid at 1400 iterations (68x), AMG-CG where a factorization fits on a Mac (26x),
 enclosure SDF signs (5x). 100x per case is possible only where a stall exists, and the way to find those is a sweep of
 many different parts, not more tuning of one.
+
+## Step 8: the search steps by the measured margin exponent (LOADPATH_SEARCH_MODEL=0 restores bisection)
+
+Margin goes as the volume fraction to a power (arm link: 1.2). `_margin_exponent` reads it from the two outcomes
+nearest margin 1, the unbracketed step uses it in place of the linear 1.05/m aim, and a bracketed step goes to where
+it puts margin 1.05, held to the middle 15-85% of the bracket (`_model_step`). Cloud box, nothing else running,
+same code, switch off/on:
+
+| case | outcomes | wall s | mass g | SF | pass |
+| --- | --- | --- | --- | --- | --- |
+| arm-link-driven, off | 4 (0.30, 0.194, 0.247, 0.221) | 444 | 46.49 | 14.64 | yes |
+| arm-link-driven, on | 3 (0.30, 0.194, 0.210) | 364 | 45.38 | 13.94 | yes (confirmed margin 1.02) |
+| arm-link, off / on | 1 / 1 | 103 / 106 | 54.25 | 19.01 | identical |
+
+1.22x on the case that bracketed; 2.4% lighter and inside the goal. One case moved; the eval table on the iMac is
+the judge for the rest. Assumed: the exponent is stable between two nearby readings (0.5-3), the bracket's ends are
+never trusted (the margin jumps with layout), aim 1.05.
