@@ -71,6 +71,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     m = fetch.load_manifest()
     out = a.out or tempfile.mkdtemp(prefix="importcheck-")
+    os.makedirs(out, exist_ok=True)
     rows = []
     for s in m["sources"]:
         if (a.ids and s["id"] not in a.ids) or s.get("status") == "pending" or not s.get("url"):
