@@ -64,7 +64,22 @@ def test_always_read_files_stay_in_budget():
     assert not over, f"over their byte budget (move detail into code, a test or a docs/ page): {over}"
 
 
-TESTS = [test_no_stale_claims, test_every_module_has_a_docstring, test_readme_field_table_is_generated_and_complete,
+def test_next_doc_is_fresh_and_its_gap_numbers_exist():
+    """docs/NEXT.md is where agents pick work: it must be reviewed within 60 days and cite real gaps."""
+    import datetime
+    text = (ROOT / "docs" / "NEXT.md").read_text()
+    m = re.search(r"Last reviewed: (\d{4}-\d{2}-\d{2})", text)
+    assert m, "docs/NEXT.md needs a 'Last reviewed: YYYY-MM-DD' line"
+    age = (datetime.date.today() - datetime.date.fromisoformat(m.group(1))).days
+    assert age <= 60, f"docs/NEXT.md was last reviewed {age} days ago: re-check it against SPEED-LOG.md and the gap table"
+    table = (ROOT / "docs" / "GENERAL-DESIGN.md").read_text()
+    rows = set(re.findall(r"^\| (\w+) \|", table, re.M))
+    cited = set(re.findall(r"\(gaps? (\d+\w?)\)|gap (\d+\w?)\b", text))
+    ids = {a or b for a, b in cited}
+    assert ids <= rows, f"docs/NEXT.md cites gaps missing from GENERAL-DESIGN.md: {sorted(ids - rows)}"
+
+
+TESTS = [test_next_doc_is_fresh_and_its_gap_numbers_exist, test_no_stale_claims, test_every_module_has_a_docstring, test_readme_field_table_is_generated_and_complete,
          test_report_keys_named_in_the_readme_exist, test_always_read_files_stay_in_budget]
 
 
