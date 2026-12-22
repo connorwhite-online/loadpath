@@ -1556,6 +1556,25 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         bores = [r.shape for r in study.keep_out if getattr(r, "cuts", True) and getattr(r, "bore", True)]
         bore_f = _fraction(bores, centers, pitch) if bores else np.zeros(len(centers))
         preserve |= (_fraction(skin, centers, pitch) >= 0.5) & (bore_f < 0.5)
+    # A drawn feature smaller than a cell (a 3.8 mm bore ring on a 2.3 mm grid: no cell is half inside it)
+    # has no preserved cell, the optimizer never sees an interface there, drops the material round it, and
+    # the exact ring is added at the end as a body of its own: the part comes back in pieces and the search
+    # climbs to the solid block (so101-rotation-pitch-stall: 77.5 g delivered, 26 g strong enough).
+    # Its best-covered cells stand for it, so the grid joins it like any other interface.
+    lost, warnings_lost = [], None
+    if len(study.preserve) <= 64:
+        for r in study.preserve:
+            if r.id in thin_ids or r.id == "skin":
+                continue
+            fr = _fraction([r.shape], centers, pitch)
+            if fr.max() > 0 and not (preserve & (fr >= 0.5)).any() and not (preserve & (fr > 0)).any():
+                top = (fr >= fr.max() - 1e-9) & (cut_f < 0.5)
+                if top.any():
+                    preserve = preserve | top
+                    lost.append(r.id)
+    if lost:
+        warnings_lost = (f"preserved {', '.join(lost)}: smaller than a cell of this {pitch:.2f} mm grid, so its "
+                         "best-covered cell stands for it (a finer resolution.pitch draws it as it is)")
     preserve = _face_bridge(preserve, pres_f, dims, (design_f >= 0.5) & (keep_f == 0))
     design = (design_f >= 0.5) & ~preserve & (keep_f == 0)
     wall_cells, wall, wall_open = None, None, None
@@ -1613,7 +1632,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     if not active.any():
         raise ValueError("the design space is empty after removing keep-outs")
 
-    warnings = []
+    warnings = [warnings_lost] if lost else []
     # A keep-out drawn round a preserved part (a board's clear zone round the
     # rails that hold it) takes the part out of the analysis without a word:
     # the touch microphone's rails were read as missing except at the wall
