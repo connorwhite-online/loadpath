@@ -19,6 +19,10 @@ on:
         description: "Tier: full or coarse"
         required: false
         default: "full"
+      spread:
+        description: "true: also search from 0.8x and 1.25x the start (--spread; about 3x the time)"
+        required: false
+        default: ""
       search_model:
         description: "LOADPATH_SEARCH_MODEL: 0 = bisection, blank = the default"
         required: false
@@ -79,7 +83,7 @@ jobs:
       # run); this job fails only when the case could not run at all
       - env:
           LOADPATH_SEARCH_MODEL: ${{ github.event.inputs.search_model }}
-        run: python -m loadpath.evals.run ${{ matrix.case }} --tier ${{ github.event.inputs.tier || 'full' }} --out evals-out || true
+        run: python -m loadpath.evals.run ${{ matrix.case }} --tier ${{ github.event.inputs.tier || 'full' }} ${{ github.event.inputs.spread == 'true' && '--spread' || '' }} --out evals-out || true
       - run: test -f evals-out/scorecard.json
       - if: always()
         run: cat evals-out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true
