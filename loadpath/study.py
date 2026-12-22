@@ -2553,6 +2553,48 @@ def _mass_floor(masses: list, ts: list) -> bool:
         and abs(masses[-1] - masses[-2]) <= _MASS_FLOOR_TOL * max(masses[-2], 1e-12)
 
 
+# The search's next volume fraction from the margins it has read. A part's margin goes as the
+# fraction to a power (stress as 1/area gives 1, bending 2 and more): the arm link read 0.958,
+# 1.10, 1.34, 1.62 at 0.194, 0.221, 0.247, 0.30, an exponent of 1.2. The step uses the measured
+# exponent where the readings agree on one (positive, 0.5-3), the old linear aim (exponent 1)
+# where they do not, and inside a bracket stays in its middle (the margin jumps with layout, so
+# the ends are never trusted). LOADPATH_SEARCH_MODEL=0 restores bisection and the linear aim.
+_MODEL_AIM = 1.05
+_MODEL_MIDDLE = (0.15, 0.85)
+
+
+def _model_on() -> bool:
+    return os.environ.get("LOADPATH_SEARCH_MODEL", "1") != "0"
+
+
+def _margin_exponent(reads: list) -> float | None:
+    """d ln margin / d ln fraction from the two readings nearest the target margin of 1, or None."""
+    if not _model_on():
+        return None
+    pts = sorted({(float(v), float(m)) for v, m in reads if v > 0 and m > 0 and np.isfinite(m)},
+                 key=lambda t: abs(np.log(t[1])))[:2]
+    if len(pts) < 2 or abs(pts[0][0] - pts[1][0]) < 1e-6:
+        return None
+    (v1, m1), (v2, m2) = pts
+    p = np.log(m2 / m1) / np.log(v2 / v1)
+    return float(p) if np.isfinite(p) and 0.5 <= p <= 3.0 else None
+
+
+def _model_step(v1: float, m1: float, v2: float, m2: float) -> float:
+    """The next fraction inside the bracket (v1 failing at margin m1, v2 passing at m2): where the
+    measured exponent puts margin _MODEL_AIM, held to the bracket's middle; the midpoint without
+    the model."""
+    mid = 0.5 * (v1 + v2)
+    if not _model_on() or not (v2 > v1 > 0 and m2 > m1 > 0):
+        return mid
+    p = np.log(m2 / m1) / np.log(v2 / v1)
+    if not (np.isfinite(p) and 0.5 <= p <= 3.0):
+        return mid
+    at = v1 * (_MODEL_AIM / m1) ** (1.0 / p)
+    lo, hi = _MODEL_MIDDLE
+    return float(np.clip(at, v1 + lo * (v2 - v1), v1 + hi * (v2 - v1)))
+
+
 def _relax_step(reads: list) -> float:
     """The factor the constrained method's limit scale t is relaxed by next,
     from the runs so far that all passed: reads = [(t, ratio)], ratio the
@@ -4148,8 +4190,10 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # different layout: the arm link read 0.49 at 30% and 1.30 at
                 # 38%), so interpolating between brackets kept landing on the
                 # wrong side of a jump; halving the bracket always closes it.
-                (v1, _), (v2, _) = lo_fail, hi_pass
-                nxt = 0.5 * (v1 + v2)
+                # The measured exponent places the step inside the middle of
+                # the bracket (_model_step), never outside it.
+                (v1, m1), (v2, m2) = lo_fail, hi_pass
+                nxt = _model_step(v1, m1, v2, m2)
                 if memory is not None:
                     # any fraction inside the bracket closes it; a stored one is free
                     nxt = memory.snap(nxt, v1, v2, skip=[q.volume_fraction for q in outcomes])
@@ -4157,9 +4201,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # Aim a little past the target; never more than halve or
                 # double in one step, where the linear model stops holding.
                 nxt = vf * 1.05 / max(m, 1e-9)
-                if seed is not None and seed.ok and seed.used:
-                    # by the slope measured under this study, once two parts are read
-                    nxt = seed.next_fraction(vf, m)
+                p = _margin_exponent([(q.volume_fraction, q.report["margin"]) for q in outcomes])
+                if p is not None:
+                    nxt = vf * (1.05 / max(m, 1e-9)) ** (1.0 / p)
                 nxt = _toward_block(nxt, m, lo_fail, solid["margin"])
                 nxt = float(np.clip(nxt, vf * 0.5, vf * 2.0))
                 if memory is not None:
