@@ -121,3 +121,29 @@ washer-diameter apart; fixed in the same commit (`test_washers_on_tangent_bolts_
 would be a guess. Add them when a mass is sourced.
 
 `duck-stand-robot-weight` (Open Duck Mini stand, 7.85 N = an ASSUMED 0.8 kg robot built up from its servos, printed shell, 2S pack and Pi Zero 2W, since no repo states a mass) is blocked, not run: `cadimport` writes non-watertight keep meshes for the base bolt faces (149 bad edges, sliver faces where bore ends meet the z=-206 plane; both STL and OBJ fail to close them), so the study cannot load. It is registered with no tier so it is skipped until that is fixed; the next step is a watertight repair of the kept ring (or a slab built without coincident planes). The Voron PSU mount has one interface only, so no load can be placed on it; the Mean Well UHP-200R-24 weighs 468 g (RS listing; the plain UHP-200-24 was not found), so a PSU case needs a second preserved region first. The NIST parts are GD&T test pieces with no service load, so a load there would be invented.
+
+## Import table (does `loadpath import` draft a sound study?)
+
+`python -m loadpath.evals.truth.importcheck` runs `cadimport.import_part` on every pinned source with its suggested setup and checks that every mesh the draft writes is closed once welded (as the solver reads it). 2026-12-22, cloud box, main 40f4832:
+
+| source | interfaces | keeps closed | s | notes |
+|---|---|---|---|---|
+| so101-under-arm | 0 | yes | 2.0 |  |
+| so101-upper-arm | 0 | yes | 1.0 |  |
+| so101-base | 0 | yes | 1.6 |  |
+| so101-wrist-roll-pitch | 1 | yes | 3.6 |  |
+| so101-rotation-pitch | 2 | yes | 1.0 |  |
+| flipper-one | 10 | NO | 22.7 | flipper-one-bore-16-keep.stl, flipper-one-bore-5-keep.stl, flipper-one-bore-8-pattern-keep.stl, flipper-one-design-space.stl, flipper-one-face-0-mount-keep.stl |
+| voron-stealthburner | None | ERROR | 518.9 | ValueError: mesh is not a valid manifold (Error.NotManifold) |
+| flipper-zero-body | 0 | yes | 4.0 |  |
+| voron-trident-umbilical-front | 2 | yes | 0.3 |  |
+| voron-uhp-mount | 1 | yes | 0.2 |  |
+| voron-sb-rapido | 5 | NO | 4.9 | voron-sb-rapido-bore-0-pattern-keep.stl, voron-sb-rapido-bore-6-pattern-keep.stl, voron-sb-rapido-bore-8-keep.stl, voron-sb-rapido-design-space.stl |
+| duck-stand | 8 | NO | 1.6 | duck-stand-bore-16-pattern-keep.stl, duck-stand-face-7-mount-keep.stl, duck-stand-face-8-mount-keep.stl |
+| so-arm-4040-base-mount | 2 | yes | 0.8 |  |
+| nist-ctc-01 | 10 | yes | 1.8 |  |
+| nist-ctc-04 | 43 | NO | 4.1 | nist-ctc-04-design-space.stl |
+| nist-ftc-08 | 3 | yes | 2.3 |  |
+| ploopy-mouse | 10 | NO | 332.9 | ploopy-mouse-bore-0-pattern-keep.stl, ploopy-mouse-bore-15-pattern-keep.stl, ploopy-mouse-bore-19-pattern-keep.stl, ploopy-mouse-design-space.stl |
+
+Reading: every single-solid part imports cleanly (SO-ARM101 links, Voron Trident mount, Flipper Zero body, SO-ARM base mount, NIST CTC-01 and FTC-08). Every failure is a multi-body source: Flipper One (body + back plate, 2 solids), Voron Stealthburner printhead (3), Open Duck Mini stand (10), Ploopy mouse (10), and the full Stealthburner assembly (1.4M triangles, not a valid manifold at all, 519 s to fail); NIST CTC-04 fails on its own design-space mesh. The cause is in the source mesh, not the rings: bodies that touch face to face are tessellated separately and concatenated, so the design space and every ring cut from it carry zero-thickness folds (on the duck stand, two coplanar faces back to back at z = -199.99 around each 2.25 mm washer ring). Tried and reverted, because none closed it: capping washer rings clear of part planes, unioning the bodies for the ring cut only, collapsing short edges with manifold's simplify, and writing OBJ instead of STL. Next: union the bodies once in `load_part` (so the design space is the fused solid too) and build the owner map from the fused result.
