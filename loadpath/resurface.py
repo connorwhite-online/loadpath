@@ -1217,8 +1217,8 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         noise_ = float(np.hypot(sigma or 0.0, floor))
         filled, found_holes, left = bores.close(mesh, sigma or 0.0, floor, progress=progress)
         if filled is not mesh:
+            bored = dict(holes=found_holes, gaps=left, input=mesh)
             mesh = canonical(filled)
-            bored = dict(holes=found_holes, gaps=left)
             if not samples:
                 samples["X"], samples["buried"] = source_samples(source)
             # a source sample in a hole, on its wall or at its rim is one the filled skin does not come near
@@ -1541,6 +1541,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
         except Exception as e:
             quality = {"pass": None, "error": f"{type(e).__name__}: {e}"}
     inspection = dict(basis="brep" if turned else "limit")
+    whole = mesh if bored is None else bored["input"]      # what the result is held to: the skin with its holes
     noharm = None
     if step:
         # Budget a tenth of the fit tolerance for chord error. Reuse
@@ -1566,7 +1567,7 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             # than the source itself, so the source fitted within that noise (`_no_harm`) is kept instead
             # the source itself when it is closed: a sealed skin has already filled the vents and gaps
             # the fit should keep (Flipper One measured: 1.74 mm RMS to the input fitting the sealed skin)
-            fit_on = source if getattr(source, "is_watertight", False) else mesh
+            fit_on = source if getattr(source, "is_watertight", False) else whole
             harm = _no_harm(fit_on, str(out), gate, lambda S, rep_: _with_folds(shape_gate(
                 S, samples["X"], sigma if sigma else frep.get("sigma"), tol, samples["buried"], features=True), rep_),
                 chord, progress)
@@ -1583,10 +1584,10 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
             noharm = {k: v for k, v in harm.items() if k in ("kept", "tolerance", "seconds", "lostP99", "folds", "why")}
     if quality is not None:
         _with_shape(quality, gate)
-    dev = deviation(surface, mesh)
+    dev = deviation(surface, whole)
     if heatmap:
         from .benchmarks.resurface_bench import heatmap as draw
-        draw(surface, mesh, str(heatmap))
+        draw(surface, whole, str(heatmap))
 
     to_source = None
     if sealed is not None or source is not mesh:
