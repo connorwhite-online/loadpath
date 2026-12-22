@@ -865,6 +865,16 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
         if it["kind"] == "bolted-face":
             f = faces[it["face"]]
             face_n, face_c = np.asarray(f["normal"]), np.asarray(f["center"])
+        # washers on neighbouring bolts must not touch: rings exactly tangent (a pattern whose pitch is 2x the
+        # washer radius) leave a non-manifold edge that the STL cannot hold (found on the Voron umbilical mount)
+        gap = {}
+        for b in bores:
+            if b["kind"] == "bolt":
+                a = _unit(np.asarray(b["p1"], float) - np.asarray(b["p0"], float))
+                near = [np.linalg.norm(np.cross(a, np.asarray(o["p0"], float) - np.asarray(b["p0"], float)))
+                        for o in bores if o is not b and o["kind"] == "bolt"]
+                near = [d for d in near if d > 1e-6]
+                gap[b["id"]] = (min(near) / 2 - 0.05) if near else None
         for b in bores:
             if b["kind"] == "bolt":
                 # a bolt needs a flat seat under its head and where it clamps,
@@ -873,6 +883,8 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
                 head, far, r_head = _bolt_ends(b, face_n, face_c)
                 a = _unit(far - head)
                 rw = washer_r(b["r"])
+                if gap.get(b["id"]):
+                    rw = min(rw, gap[b["id"]])
                 keep.append(Cylinder(head - 0.5 * a, head + pad * a, rw, 0.0).to_manifold())
                 keep.append(Cylinder(far - pad * a, far + 0.5 * a, rw, 0.0).to_manifold())
                 if grown:

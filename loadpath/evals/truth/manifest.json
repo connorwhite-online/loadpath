@@ -513,6 +513,34 @@
    "expect": {
     "minSafetyFactor": 2.0
    }
+  },
+  {
+   "id": "voron-umbilical-mount-chain",
+   "source": "voron-trident-umbilical-front",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "Voron Trident umbilical mount, bolted by face-2-mount; the cable bundle hangs from face-0-mount. Load = bundle mass x (gravity + peak toolhead acceleration) = 0.15 kg x (9.81 + 10 m/s^2) = 2.97 N, written along -Z of the part frame. ASSUMED: 0.15 kg bundle and 10 m/s^2 (1000 mm/s^2 would be the print accel; 10000 mm/s^2 is a high travel accel); neither is in the Voron repo.",
+   "import": {
+    "material": "petg",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-2-mount",
+    "loads": {
+     "face-0-mount": [
+      0.0,
+      0.0,
+      -2.97
+     ]
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
   }
  ]
 }

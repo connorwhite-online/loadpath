@@ -99,3 +99,10 @@ where every load came from; no load is a round placeholder. First case: `so-arm-
 stall torque over the measured lever). **Its first run is not recorded yet**: on the 4-core cloud box the solid-part
 verify took 70 s at 5.9k cells and the whole `--tier fast` run had not finished after 35 minutes, so treat it as a
 performance target, not a pass/fail result, until a run is logged here.
+
+`voron-umbilical-mount-chain` (Voron Trident cable mount, 3.0 N from an assumed 0.15 kg bundle at 10 m/s^2 plus
+gravity): first run 2026-12-22 on the 4-core cloud box was stopped by a 15 minute limit with no result. The part is
+22 x 37 x 77 mm. The first attempt failed at once because `cadimport` wrote a non-watertight keep for bolts a
+washer-diameter apart; fixed in the same commit (`test_washers_on_tangent_bolts_leave_a_closed_keep`). The Voron PSU mount
+(STL) and the Duck stand have no case: their loads (PSU mass, duck mass) are not stated in the repos, so a number
+would be a guess. Add them when a mass is sourced.
