@@ -330,3 +330,42 @@ def _full(dims, ijk, v):
     g = np.zeros(dims)
     g[ijk[:, 0], ijk[:, 1], ijk[:, 2]] = v
     return g
+
+
+def test_walls_a_rounding_step_apart_close_in_the_saved_part():
+    """A kept ring cut from a tilted part and saved lies within a float32
+    step of the bore it was cut from. Joined to the part and drilled, it left
+    films that opened the delivered STL (the SO-ARM101 wrist: 1,022 edges on
+    other than two faces, and the solid block failed its own check)."""
+    import io
+
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath.reconstruct import _join_slivers, _stl_bad_edges
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+
+    def saved(m):
+        stl = trimesh.exchange.stl.export_stl(trimesh_from_manifold(m))
+        return manifold_from_trimesh(trimesh.load(io.BytesIO(stl), file_type="stl"))
+
+    def placed(m):
+        return m.translate((20.6, 20.6, 20.6)).rotate((20, 30, 0))
+
+    def rod(r, z0, z1, n):
+        return placed(m3d.Manifold.cylinder(z1 - z0, r, r, n).translate((10, 10, z0)))
+
+    def bad(m):
+        t = trimesh_from_manifold(m)
+        return len(_stl_bad_edges(t.vertices, t.faces)[0])
+
+    part = placed(m3d.Manifold.cube((20, 20, 10))) - rod(1.6, -1, 11, 96)
+    ring = saved(rod(2.75, -1, 2, 96) ^ part)
+    whole = saved(part) + ring - (rod(1.6, -1, 11, 180) - ring)
+    assert bad(whole) > 100
+    joined = _join_slivers(whole)
+    assert bad(joined) == 0
+    assert abs(joined.volume() - whole.volume()) < 1e-3 and joined.genus() == 1
+    # bodies that truly touch along an edge are not slivers: left to the pinch balls
+    kiss = m3d.Manifold.cube((5, 5, 5)) + m3d.Manifold.cube((5, 5, 5)).translate((5, 5, 0))
+    assert abs(_join_slivers(kiss).volume() - 250) < 1e-9

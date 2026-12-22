@@ -137,24 +137,24 @@ parts; a part gets its own line only when there is something to say. 2026-12-22,
 
 | source | interfaces | all closed | volume off, mm | s | notes |
 |---|---|---|---|---|---|
-| so101-under-arm | 0 | yes | 0.001 | 2.8 |  |
-| so101-upper-arm | 0 | yes | 0.0007 | 0.9 |  |
-| so101-base | 0 | yes | 0.0 | 1.7 |  |
-| so101-wrist-roll-pitch | 1 | yes | 0.0013 | 1.4 |  |
-| so101-rotation-pitch | 2 | yes | 0.0008 | 0.6 |  |
-| flipper-one | 13 | 7 of 7 parts | 0.0013 | 16.0 to read and list | each part then up to 4.4 s (flipper-one-body) |
-| voron-stealthburner | 114 | 135 of 135 parts | 0.0029 | 31.3 to read and list | each part then up to 12.5 s (stealthburner_body) |
-| flipper-zero-body | 0 | yes | 0.0005 | 4.4 |  |
-| voron-trident-umbilical-front | 2 | yes | 0.0001 | 0.2 |  |
+| so101-under-arm | 3 | yes | 0.001 | 2.1 |  |
+| so101-upper-arm | 3 | yes | 0.0007 | 0.9 |  |
+| so101-base | 5 | yes | 0.0 | 1.2 |  |
+| so101-wrist-roll-pitch | 2 | yes | 0.0013 | 1.3 |  |
+| so101-rotation-pitch | 5 | yes | 0.0008 | 0.9 |  |
+| flipper-one | 15 | 7 of 7 parts | 0.0013 | 10.0 to read and list | each part then up to 5.6 s (flipper-one-body) |
+| voron-stealthburner | 118 | 135 of 135 parts | 0.0029 | 22.8 to read and list | each part then up to 11.9 s (stealthburner_body) |
+| flipper-zero-body | 0 | yes | 0.0005 | 3.7 |  |
+| voron-trident-umbilical-front | 2 | yes | 0.0001 | 0.3 |  |
 | voron-uhp-mount | 1 | yes | None | 0.1 |  |
-| voron-sb-rapido | 7 | 2 of 2 parts | 0.0012 | 2.8 to read and list | each part then up to 1.8 s (SBRapido TH Front) |
-| duck-stand | 9 | yes | None | 2.2 | 10 bodies, 1 piece(s). |
-| so-arm-4040-base-mount | 2 | yes | 0.0002 | 0.7 |  |
+| voron-sb-rapido | 7 | 2 of 2 parts | 0.0012 | 2.7 to read and list | each part then up to 1.9 s (SBRapido TH Front) |
+| duck-stand | 9 | yes | None | 2.5 | 10 bodies, 1 piece(s). |
+| so-arm-4040-base-mount | 2 | yes | 0.0002 | 0.8 |  |
 | nist-ctc-01 | 10 | yes | 0.0003 | 0.4 |  |
-| nist-ctc-04 | 43 | yes | 0.0005 | 1.8 |  |
-| nist-ftc-08 | 3 | yes | 0.0 | 1.2 |  |
-| ploopy-mouse | 13 | 4 of 4 parts | 0.0012 | 16.7 to read and list | each part then up to 5.1 s (MousePlasticParts) |
-| ploopy-mouse: MousePlasticParts | 9 | yes | None | 5.1 | 7 bodies, 1 piece(s). 1 face(s) have a boundary that crosses itself in the file: closed, but check the part's shape there |
+| nist-ctc-04 | 43 | yes | 0.0005 | 2.2 |  |
+| nist-ftc-08 | 3 | yes | 0.0 | 1.0 |  |
+| ploopy-mouse | 13 | 4 of 4 parts | 0.0012 | 12.7 to read and list | each part then up to 6.5 s (MousePlasticParts) |
+| ploopy-mouse: MousePlasticParts | 9 | yes | None | 6.5 | 7 bodies, 1 piece(s). 1 face(s) have a boundary that crosses itself in the file: closed, but check the part's shape there |
 
 Before (main 40f4832) 6 of 17 sources failed, and the Stealthburner assembly took 519 s to do so. Read whole
 (`--part all`, 455 solids) it now comes out closed in 60 s. None of the causes was a gap in the files:
@@ -179,9 +179,9 @@ Cases with an `import` block; logs and rows in `/mnt/project-files/truth-runs/`.
 | case | load and source | result | s |
 |---|---|---|---|
 | voron-umbilical-mount-chain | 3.0 N, assumed 0.15 kg bundle at 10 m/s^2 + g | pass, SF 7.33, 1.26 g (-93.6%) | 1424 |
-| so101-rotation-pitch-stall | 75.2 N = STS3215 stall 2.94 N.m over the 39.09 mm lever | NOT A VALID SETUP: cadimport reads only 2 of the part's 12+ holes (the other bores are cut with a flat, so each cylinder face spans 268 degrees, under `FULL_SPAN` = 1.8 pi). The whole stall torque is applied through one M2 bolt hole, so SF 1.42 says nothing about the real bracket. Not infeasible; blocked until the hole finder reads flat-cut holes | 68 |
+| so101-rotation-pitch-stall | 75.2 N = STS3215 stall 2.94 N.m over the 39.09 mm lever | NOT A VALID SETUP, to be redone: at that run cadimport read only 2 of the part's holes (the rest are teardrops, 270 degrees of arc), so the whole stall torque went through one M2 hole and SF 1.42 says nothing about the real bracket. The hole finder now reads all 11 as two 4-bolt faces (`face-0-mount`, `face-3-mount`) and three single bolts; the case still names the old ids and stops until it is pointed at them | 68 |
 | voron-uhp-mount-psu-weight | 2.30 N = half of 0.468 kg x g (UHP-200R-24 listing) at the far end | SF 0.0 was the runner's fault: the load patch (a 6 mm box at the far corner) holds ~1/3 of its volume as material, and the optimizer removed it at some fills. The patch is now a preserved region. Rerun: every outcome SF 6.1 to 10.6 (1.23 g at 18% fill, SF 6.11), no 0.0; the run still hits the 1800 s box limit before the method stage ends (speed thread's job) | 1800 |
 | so-arm-base-mount-stall | 109.5 N = stall torque over the 26.86 mm lever | no clean result: killed by out-of-memory at 2346 s; the search had settled near 7.9 g (20% fill) at SF 2.0 | 2346 |
-| so101-wrist-roll-pitch-stall | 37.7 N = stall torque over the lever to the farthest vertex, as a tip load | still no solved load case with the patch preserved, so the tip box was not the cause. The delivered full block fails verification: `mesh is not a valid manifold (NotManifold)`, 129 edges on other than two faces and 1322 crossing faces, first near [-21.25, -7.55, 22.33] (counterbore steps of the mount's bolt rings). Inputs (design space, keep) are closed and union cleanly, so the break is in how the part is assembled for delivery. Repro: `/mnt/project-files/truth-runs/wrist-repro/` | 392 |
+| so101-wrist-roll-pitch-stall | 37.7 N = stall torque over the lever to the farthest vertex, as a tip load | to be redone: the full block failed verification (`NotManifold`, 129 edges on other than two faces). Cause: the kept ring and the hole share walls with the part a rounding step apart, and the films a boolean leaves between them open once saved as an STL. Delivery now welds as the STL does and cancels them (`_join_slivers`); the full block closes and reads a safety factor. Repro: `/mnt/project-files/truth-runs/wrist-repro/` | 392 |
 
 `tip` loads (voron-uhp, wrist roll/pitch) are placed by the runner: the load lands on the design-space vertex farthest from the support face and acts along the part's thinnest axis, F = T / lever.

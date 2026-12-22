@@ -366,6 +366,52 @@ def _rod(x, y, z, r, h, cut=None, turn=0.0):
     return c if cut is None else BRepAlgoAPI_Cut(cut, c).Shape()
 
 
+def _holed_plate():
+    """A 160 x 40 x 10 plate with holes of radius 4 finished by other walls
+    (at x = 20, 45, 70) and four cut-outs whose arcs are not holes."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+
+    def rod(x, y=20):
+        return _rod(x, y, -1, 4, 12)
+
+    def fuse(a, b):
+        return BRepAlgoAPI_Fuse(a, b).Shape()
+
+    cuts = [fuse(rod(20), _box((20, 20, -1), (24, 24, 11))),                   # teardrop: walls tangent to the arc
+            BRepAlgoAPI_Common(rod(45), _box((40, 10, -1), (47.5, 30, 11))).Shape(),   # D: a flat 2.5 from the axis
+            fuse(rod(70), _box((68, 20, -1), (72, 25.5, 11))),                 # keyway
+            rod(95, 37),                                                       # notch open on the edge
+            fuse(fuse(rod(110, 15), rod(110, 25)), _box((106, 15, -1), (114, 25, 11))),   # slot
+            fuse(rod(130), _box((130, 20, -1), (145, 35, 11)))]                # arc on a pocket's corner
+    plate = _box((0, 0, 0), (160, 40, 10))
+    for c in cuts:
+        plate = BRepAlgoAPI_Cut(plate, c).Shape()
+    return plate
+
+
+def test_a_hole_is_read_from_its_closed_wall_not_its_arc():
+    """Printed holes cut as teardrops (the SO-ARM101's) cover 270 degrees and
+    were all missed; notches, slots and pocket corners must stay out."""
+    if not available():
+        return
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "plate.step")
+        _assembly_step(path, [("plate", _holed_plate())])
+        out = import_part(path, os.path.join(d, "s"))
+        feats, study = out["features"], out["study"]
+        assert sorted(round(b["center"][0]) for b in feats["bores"]) == [20, 45, 70], feats["bores"]
+        flats = {round(b["center"][0]): b["segments"][0].get("flats") for b in feats["bores"]}
+        assert not flats[20] and not flats[70]
+        (flat,) = flats[45]
+        assert abs(flat["offset"] - 2.5) < 1e-3 and np.allclose(flat["n"], [1, 0, 0], atol=1e-4)
+        # the hole kept clear stops at the flat, and the study is sound
+        from loadpath.shapes import shape_from_spec
+        clear = [shape_from_spec(k["shape"], os.path.join(d, "s")) for k in study["keepOut"]]
+        inside, behind = (min(float(k.sdf(np.array([[45 + x, 20, 5.0]]))[0]) for k in clear) for x in (2.3, 2.7))
+        assert inside < 0 < behind, (inside, behind)
+        assert check_study(study, os.path.join(d, "s"))["ok"]
+
+
 def test_every_face_kind_filled_here_closes_to_the_exact_volume():
     """OpenCascade's mesher gives up on some valid faces (chamfer cones and slits on Flipper One and the
     Stealthburner). Every face is refused here in turn, then all at once, so each kind goes through `_fill`."""
@@ -474,7 +520,8 @@ TESTS = [test_l_bracket_given_setup_seats_not_slabs, test_heal_closes_a_cracked_
          test_bolt_counterbored_from_both_ends_has_distinct_head_and_far_ends, test_hole_keep_out_shares_no_wall_with_its_ring,
          test_pockets_at_both_ends_of_a_hole_are_two_segments_not_one_full_length, test_washers_on_tangent_bolts_leave_a_closed_keep,
          test_every_face_kind_filled_here_closes_to_the_exact_volume, test_an_assembly_is_read_by_part,
-         test_bodies_that_touch_on_curved_faces_join_without_folds, test_a_mesh_is_written_so_it_reads_back_closed]
+         test_bodies_that_touch_on_curved_faces_join_without_folds, test_a_mesh_is_written_so_it_reads_back_closed,
+         test_a_hole_is_read_from_its_closed_wall_not_its_arc]
 
 if __name__ == "__main__":
     failed = 0

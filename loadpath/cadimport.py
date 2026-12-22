@@ -9,7 +9,8 @@ that is in the geometry already. `import_part` reads the part, heals it
 finds:
 
 - bores: concave cylinders, merged across split faces and stacked with
-  their coaxial steps (a counterbore is one bore with two segments), with
+  their coaxial steps (a counterbore is one bore with two segments), whole
+  or finished by other walls (a teardrop roof, a D's flat, a keyway), with
   their axis, extent, through or blind, and "bolt" (through radius up to
   M6 clearance) or "bore" (a bearing seat, a shaft, a socket);
 - flat faces the part can sit on: planar, exposed (nothing of the part in
@@ -55,8 +56,8 @@ BOLT_MAX_R = 3.6
 # open but not ringed with preserved material unless it is loaded or holds:
 # a ring there forces a strut out to it (the robot arm's yoke grew one to a 4 mm pass)
 SEAT_MIN_R = 5.0
-# rad: a cylinder whose faces together cover less than this is a fillet or a
-# slot end, not a hole
+# rad: cylinder faces that together cover this much are a hole (or a boss);
+# covering less, the wall between them decides (_gap_walls)
 FULL_SPAN = 1.8 * math.pi
 # a gap wider than this (mm) was a missing face, not a crack: say so
 HEAL_WARN = 5.0
@@ -384,6 +385,71 @@ def _concave(mesh, pts, axis_p, axis_d, r):
     return ~mesh.contains(probe)
 
 
+def _gaps(mesh, g):
+    """What a cylinder's faces leave open round its axis: [(angle where the
+    gap starts, width)] in the frame (e1, e2) also returned, and the widest
+    angle one triangle spans."""
+    d = g["d"]
+    e1 = _unit(np.cross(d, [1, 0, 0] if abs(d[0]) < 0.9 else [0, 1, 0]))
+    e2 = np.cross(d, e1)
+    tri = mesh.vertices[mesh.faces[g["tris"]]] - g["p"]
+    a = np.arctan2(tri @ e2, tri @ e1)
+    a = a[:, :1] + (a - a[:, :1] + math.pi) % (2 * math.pi) - math.pi     # one triangle spans under half a turn
+    lo, hi = a.min(1), a.max(1)
+    facet = float((hi - lo).max())
+    hi, lo = hi - 2 * math.pi * np.floor(lo / (2 * math.pi)), lo % (2 * math.pi)
+    order = np.argsort(lo)
+    lo, hi = lo[order], np.maximum.accumulate(hi[order])
+    hi = np.maximum(hi, hi[-1] - 2 * math.pi)                             # what runs past the full turn
+    width = np.append(lo[1:], lo[0] + 2 * math.pi) - hi
+    return [(float(h), float(w)) for h, w in zip(hi, width) if w > 1e-6], e1, e2, facet
+
+
+def _gap_walls(mesh, g):
+    """Whether a concave cylinder that is not whole is still a hole, and its
+    flats: (closed, [{"n", "offset"}]).
+
+    It is one when its arcs hold a pin (no gap of half a turn or more: a
+    fillet, a slot's end and an open notch let it out sideways), and when,
+    over most of its length, the arcs are the wall seen from the axis, other
+    walls close every gap, and the circle is the larger part of the void
+    inside (the round corners of a bigger pocket are not a hole). That covers
+    a printed hole's teardrop roof, a D's flat and a keyway. A gap whose wall
+    lies inside the circle is a flat: the plane n . x = offset from the
+    axis, material beyond."""
+    gaps, e1, e2, facet = _gaps(mesh, g)
+    if not gaps:
+        return True, []
+    if max(w for _, w in gaps) >= math.pi:
+        return False, []
+    n = 9                                 # directions across each gap, and each arc between two
+    ends = [a + w for a, w in gaps]
+    arcs = [(e, (gaps[(i + 1) % len(gaps)][0] - e) % (2 * math.pi)) for i, e in enumerate(ends)]
+    width = np.array([w for _, w in gaps + arcs])
+    ang = np.array([a for a, _ in gaps + arcs])[:, None] + width[:, None] * (np.arange(n) + 0.5) / n
+    rays = np.cos(ang)[..., None] * e1 + np.sin(ang)[..., None] * e2
+    at = g["t0"] + (np.arange(5) + 0.5) / 5 * (g["t1"] - g["t0"])
+    o = np.repeat((g["p"] + at[:, None] * g["d"])[:, None], ang.size, 1).reshape(-1, 3)
+    hit, ray, _ = mesh.ray.intersects_location(o, np.tile(rays.reshape(-1, 3), (len(at), 1)), multiple_hits=False)
+    far = np.full(len(o), np.inf)
+    np.minimum.at(far, ray, np.linalg.norm(hit - o[ray], axis=1))
+    far = far.reshape(len(at), len(width), n)
+    r, k = g["r"], len(gaps)
+    # a flat facet dips inside the circle by its sagitta, r (1 - cos(facet / 2)); what dips further is another wall
+    seen = (far[:, k:] >= r * math.cos(0.75 * facet)).all((1, 2))
+    void = (0.5 * far ** 2 * (width / n)[:, None]).sum((1, 2))
+    closed = seen & (void <= 2 * math.pi * r ** 2)
+    flats = []
+    if closed.any():
+        wall = np.median(far[closed], axis=0)
+        for (a, w), q, dirs in zip(gaps, wall, ang):
+            if (q < r).all():
+                mid = a + 0.5 * w
+                flats.append({"n": math.cos(mid) * e1 + math.sin(mid) * e2,
+                              "offset": float((q * np.cos(dirs - mid)).min())})
+    return bool(closed.mean() > 0.5), flats
+
+
 def _brep_surfaces(part: Part):
     """Exact cylinders and planes of a STEP part, one record per face."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface
@@ -556,17 +622,22 @@ def _group_cylinders(mesh, cyl, scale):
     groups = split
     holes, bosses = [], []
     for g in groups:
-        span = sum(f["span"] for f in g["faces"])
-        if span < FULL_SPAN:
-            continue                          # a fillet, a slot end, a partial arc
+        whole = sum(f["span"] for f in g["faces"]) >= FULL_SPAN
         ts = np.concatenate([[(e - g["p"]) @ g["d"] for e in f["ends"]] for f in g["faces"]])
         g["t0"], g["t1"] = float(ts.min()), float(ts.max())
         if g["t1"] - g["t0"] < 1e-3:
             continue
-        samples = np.array([f["sample"] for f in g["faces"]])
-        hole = _concave(mesh, samples, g["p"], g["d"], g["r"])
         g["tris"] = np.concatenate([f["tris"] for f in g["faces"]])
-        (holes if hole.mean() > 0.5 else bosses).append(g)
+        if not whole and (not len(g["tris"]) or max((w for _, w in _gaps(mesh, g)[0]), default=0.0) >= math.pi):
+            continue                          # a fillet, a slot end, an open notch
+        samples = np.array([f["sample"] for f in g["faces"]])
+        if _concave(mesh, samples, g["p"], g["d"], g["r"]).mean() <= 0.5:
+            if whole:
+                bosses.append(g)
+            continue
+        closed, g["flats"] = _gap_walls(mesh, g) if len(g["tris"]) else (True, [])
+        if whole or closed:
+            holes.append(g)
     # coaxial holes: one bore with steps
     bores = []
     for h in sorted(holes, key=lambda h: h["r"]):
@@ -626,7 +697,9 @@ def _bore_record(mesh, b, i, scale):
             "p0": (p + t0 * d).round(4).tolist(), "p1": (p + t1 * d).round(4).tolist(),
             "r": round(r_min, 4), "length": round(t1 - t0, 4), "through": through,
             "segments": [{"r": round(s["r"], 4), "p0": (p + s["t0"] * d).round(4).tolist(),
-                          "p1": (p + s["t1"] * d).round(4).tolist()} for s in segs]}
+                          "p1": (p + s["t1"] * d).round(4).tolist(),
+                          **({"flats": [{"n": f["n"].round(6).tolist(), "offset": round(f["offset"], 4)}
+                                        for f in s["flats"]]} if s.get("flats") else {})} for s in segs]}
 
 
 def _exposed(mesh, plane, samples=12):
@@ -824,6 +897,20 @@ def _tube(seg, wall, extend=0.0):
     return Cylinder(p0 - extend * a, p1 + extend * a, seg["r"] + wall, 0.0)
 
 
+def _drilled(p0, p1, r, flats=()):
+    """The solid a hole's segment takes out: its cylinder, cut back to the
+    flats of a D-shaped one (a manifold)."""
+    from .shapes import Cylinder
+    from .sharp import exact_manifold
+
+    p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+    man = exact_manifold(Cylinder(p0, p1, r, 0.0))
+    for f in flats:
+        n = _unit(f["n"])
+        man = man.trim_by_plane(tuple(-n), -float(p0 @ n) - f["offset"])
+    return man
+
+
 def _load_pairs(loads):
     """[(interface id, force)] from a list of pairs or {id, force} dicts, or
     a dict {id: force}."""
@@ -897,10 +984,9 @@ def _write_mesh(mesh, path):
     holds no shared corners, and joining them by position opens it there)."""
     import trimesh
 
-    V, at = np.unique(np.asarray(mesh.vertices, np.float32), axis=0, return_inverse=True)
-    F = at.ravel()[mesh.faces]
-    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
-    welded = trimesh.Trimesh(V, F, process=False)
+    from .shapes import stl_weld
+
+    welded = trimesh.Trimesh(*stl_weld(mesh.vertices, mesh.faces), process=False)
     if not welded.is_watertight:
         if not mesh.is_watertight:
             raise ValueError(f"{os.path.basename(path)} does not come out as a closed solid")
@@ -954,19 +1040,26 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
     lo, hi = np.asarray(ds_mesh.bounds[0]), np.asarray(ds_mesh.bounds[1])
     reach = float(np.linalg.norm(hi - lo))
 
+    def hole_shape(p0, p1, r, flats, tag):
+        """A stretch of a hole as a study shape: a cylinder, or for one with
+        a flat the drilled solid saved beside the study."""
+        if not flats:
+            return {"type": "cylinder", "p0": p0.round(4).tolist(), "p1": p1.round(4).tolist(), "r": r}
+        m = trimesh_from_manifold(_drilled(p0, p1, r, flats))
+        return {"type": "mesh", "path": _write_mesh(m, os.path.join(out_dir, f"{stem}-{tag}.stl"))}
+
     def bore_cyls(b, extend):
         segs = [dict(s) for s in b["segments"]]
         ends = [np.asarray(b["p0"], float), np.asarray(b["p1"], float)]
         out = []
-        for s in segs:
+        for k, s in enumerate(segs):
             p0, p1 = np.asarray(s["p0"]), np.asarray(s["p1"])
             a = _unit(p1 - p0)
             ext = (reach if extend else 0.5) if b["through"] else 0.0
             # only past the bore's own ends: a counterbore stretched past its
             # step would cut away the material its screw clamps
             e0, e1 = (ext if min(np.linalg.norm(q - e) for e in ends) < 1e-6 else 0.0 for q in (p0, p1))
-            out.append({"type": "cylinder", "p0": (p0 - e0 * a).round(4).tolist(),
-                        "p1": (p1 + e1 * a).round(4).tolist(), "r": s["r"]})
+            out.append(hole_shape(p0 - e0 * a, p1 + e1 * a, s["r"], s.get("flats"), f"{b['id']}-hole-{k + 1}"))
         for c in b.get("countersinks", []):
             # the countersink's cone, run on past the surface along its own
             # slope so no cap lies on the part's face
@@ -998,8 +1091,8 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
                 if min(np.linalg.norm(q - e) for e in ends) < 1e-6:
                     # overlapping the hole's last 0.25 mm, 0.01 mm thinner:
                     # no shared face, coincident or end to end
-                    out.append({"type": "cylinder", "p0": (q + 0.25 * d).round(4).tolist(),
-                                "p1": (q + reach * d).round(4).tolist(), "r": round(s["r"] - 0.01, 4)})
+                    out.append(hole_shape(q + 0.25 * d, q + reach * d, round(s["r"] - 0.01, 4), s.get("flats"),
+                                          f"{b['id']}-path-{len(out) + 1}"))
         return out
 
     grown = space != "part" or grow > 0
@@ -1077,6 +1170,13 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
             for s in b["segments"]:
                 # past the bore's ends, so no cap lies on the part's own face
                 # (coplanar caps leave slivers that do not survive an STL)
+                if s.get("flats"):
+                    # the flat is part of the seat: the ring is solid down to it
+                    p0, p1 = np.asarray(s["p0"], float), np.asarray(s["p1"], float)
+                    a = _unit(p1 - p0)
+                    keep.append(_drilled(p0 - 0.5 * a, p1 + 0.5 * a, s["r"] + w)
+                                - _drilled(p0 - a, p1 + a, s["r"], s["flats"]))
+                    continue
                 keep.append(_tube(s, w, extend=0.5).to_manifold())
         if it["kind"] == "bolted-face" and grown:
             # don't grow over the mating face: clear a slab in front of it
@@ -1133,7 +1233,8 @@ def draft_study(part: Part, feats: dict, out_dir: str, *, name: str | None = Non
     for k, (iid, fv) in enumerate(pairs):
         it = next(i for i in feats["interfaces"] if i["id"] == iid)
         ld = {"region": ko_of[iid], "force": [float(x) for x in fv]}
-        if it["kind"] == "bore" and len(by_id[it["bores"][0]]["segments"]) == 1:
+        segs = by_id[it["bores"][0]]["segments"]
+        if it["kind"] == "bore" and len(segs) == 1 and not segs[0].get("flats"):
             ld["distribution"] = "bearing"
         cases.append({"name": f"load-{k + 1}" if given else "suggested", "loads": [ld]})
     if cases:

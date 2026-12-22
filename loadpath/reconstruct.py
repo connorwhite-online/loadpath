@@ -23,7 +23,7 @@ from scipy import ndimage
 
 from .domain import Domain
 from .edtops import edt
-from .shapes import manifold_from_trimesh, trimesh_from_manifold
+from .shapes import _SLIVER, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
 __all__ = ["reconstruct", "ReconstructOptions"]
@@ -1736,6 +1736,42 @@ def _stl_watertight(mesh) -> bool:
     return not len(_stl_bad_edges(mesh.vertices, np.asarray(mesh.faces, np.int64))[0])
 
 
+def _join_slivers(part):
+    """`part` without the slivers an STL would open. Solids whose walls lie a
+    rounding step apart (a preserved ring cut from the part and saved, over
+    the part it was cut from) leave gaps and films a micron thin and less
+    between them in a boolean: closed in double precision, 1,022 edges on
+    other than two faces once an imported servo bracket was saved. Welded as
+    the STL stores it (stl_weld) the films cancel, and manifold3d takes the
+    solid back and collapses what edges are left under _SLIVER. A part with
+    no such edge comes back as it is; so does one the weld does not help (two
+    bodies that truly touch along an edge: _fill_pinches joins those)."""
+    import trimesh
+
+    if not hasattr(part, "to_mesh64"):
+        return part
+
+    def read(m):
+        g = m.to_mesh64()
+        v, f = np.asarray(g.vert_properties, float)[:, :3], np.asarray(g.tri_verts, np.int64)
+        return v, f, len(_stl_bad_edges(v, f)[0]) if len(f) else 0
+
+    v, f, best = read(part)
+    cur, volume = part, part.volume()
+    for tol in (0.1 * _SLIVER, _SLIVER):
+        if not best:
+            break
+        try:
+            cur = manifold_from_trimesh(trimesh.Trimesh(*stl_weld(v, f), process=False)).simplify(tol)
+        except ValueError:
+            break
+        v, f, bad = read(cur)
+        # no point of the surface moves farther than tol
+        if bad < best and abs(cur.volume() - volume) <= tol * cur.surface_area():
+            part, best = cur, bad
+    return part
+
+
 def _unfold_float32(mesh, info=None):
     """The part as an STL stores it (float32, welded by position) can fold
     where a boolean left sub-micron slivers: faces cross faces they share
@@ -1747,13 +1783,9 @@ def _unfold_float32(mesh, info=None):
     import trimesh
 
     from .crease import crossing_faces
-    from .shapes import manifold_from_trimesh
 
     def f32(m):
-        w = trimesh.Trimesh(np.asarray(m.vertices, np.float32).astype(float), np.asarray(m.faces).copy(),
-                            process=False)
-        w.merge_vertices()
-        return w
+        return trimesh.Trimesh(*stl_weld(m.vertices, m.faces), process=False)
 
     def folds(m):
         return len(crossing_faces(np.asarray(m.vertices, float), np.asarray(m.faces), np.arange(len(m.faces))))
@@ -2673,6 +2705,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             info["unformedDropFailed"] = f"{type(exc).__name__}: {exc}"
         if unformed:
             info["unformedDropped"] = unformed
+    part = _join_slivers(part)
     part, pinches = _fill_pinches(part, clip=clip, keep_out=ko_all, hold=hold)
     if pinches and not _stl_watertight(_drop_slivers(trimesh_from_manifold(part))):
         # contacts the clipped balls could not close (where three drawn
@@ -2704,9 +2737,9 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         # tier wrist yoke's search part, the sensor puck's 15% outcome
         # unwelded): weld by position first, as an STL reader would, and
         # keep the mesh as it is if it still refuses.
-        w = mesh.copy()
-        w.vertices = w.vertices.astype(np.float32).astype(float)
-        w.merge_vertices()
+        import trimesh
+
+        w = trimesh.Trimesh(*stl_weld(mesh.vertices, mesh.faces), process=False)
         try:
             again = _drop_slivers(trimesh_from_manifold(manifold_from_trimesh(w)))
         except ValueError:

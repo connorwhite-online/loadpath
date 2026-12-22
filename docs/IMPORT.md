@@ -33,8 +33,13 @@ MCP: `loadpath_import_cad(path, out_dir, material, process, support, loads, prod
   with their coaxial steps stacked into one bore (a counterbored M3 is one bore
   with a 1.7 and a 3.0 mm segment). Each has its axis, ends, radius, whether it
   goes through, and a kind: `bolt` up to M6 clearance (3.6 mm radius), else
-  `bore` (a bearing seat, a shaft, a socket). Partial arcs (fillets, slot ends)
-  and convex cylinders (bosses, listed apart) are not bores.
+  `bore` (a bearing seat, a shaft, a socket). A hole finished by other walls
+  counts too (a printed hole's teardrop roof, a D's flat, a keyway): its arcs
+  must hold a pin, and seen from its axis the walls must close with the circle
+  the larger part of the void. A flat is listed on its segment
+  (`flats`: direction and distance from the axis) and the hole kept clear stops
+  at it. Fillets, slot ends, open notches, the round corners of a pocket and
+  convex cylinders (bosses, listed apart) are not bores.
 - **Mounting faces.** Planar faces of at least 1% of the surface that nothing of the
   part covers (rays from the face escape), with the bolt holes that open onto
   each.

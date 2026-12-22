@@ -1479,6 +1479,35 @@ def _shape(spec, base_dir):
                      "subtract)")
 
 
+def stl_weld(verts, faces):
+    """The solid an STL of (verts, faces) holds: vertices rounded to float32
+    and welded by position, triangles that collapse to a line dropped, and
+    triangles that come to lie back to back cancelled. Two walls a rounding
+    step apart (a preserved ring's bore over the part's own bore) are such
+    pairs; left in, they read as edges on four faces and no kernel takes the
+    mesh back. A closed solid stays closed: every edge keeps as many faces
+    one way as the other. Returns (vertices, faces)."""
+    v, at = np.unique(np.asarray(verts, np.float32) + np.float32(0.0), axis=0, return_inverse=True)   # -0 is +0
+    f = at.ravel()[np.asarray(faces, np.int64)]
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    if not len(f):
+        return v.astype(float), f
+    corners, copy_of = np.unique(np.sort(f, axis=1), axis=0, return_inverse=True)
+    copy_of = copy_of.ravel()
+    even = ((f[:, 0] < f[:, 1]).astype(int) + (f[:, 1] < f[:, 2]) + (f[:, 2] < f[:, 0])) == 2
+    way = np.where(even, 1, -1)
+    net = np.bincount(copy_of, weights=way, minlength=len(corners)).astype(int)
+    if len(corners) < len(f):
+        # of each set of copies, as many as one way outnumbers the other
+        order = np.lexsort((-way * np.sign(net[copy_of]), copy_of))
+        first = np.r_[True, copy_of[order][1:] != copy_of[order][:-1]]
+        rank = np.arange(len(f)) - np.maximum.accumulate(np.where(first, np.arange(len(f)), 0))
+        keep = np.zeros(len(f), bool)
+        keep[order] = rank < np.abs(net[copy_of[order]])
+        f = f[keep]
+    return v.astype(float), f
+
+
 def manifold_from_trimesh(mesh):
     """A manifold3d Manifold from a trimesh, in double precision where the
     library has it (Mesh64): rounding a lattice to float32 moves a vertex
