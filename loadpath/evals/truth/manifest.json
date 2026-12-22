@@ -458,6 +458,30 @@
     "full"
    ],
    "note": "existing loadpath/evals/cases/arm-link.json"
+  },
+  {
+   "id": "flipper-zero-body",
+   "source": "flipper-zero-body",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
+  },
+  {
+   "id": "ploopy-mouse",
+   "source": "ploopy-mouse",
+   "kinds": [
+    "surfacing"
+   ],
+   "level": "typical",
+   "seed": 0,
+   "tiers": [
+    "full"
+   ]
   }
  ]
 }
