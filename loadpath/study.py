@@ -2560,6 +2560,11 @@ def _mass_floor(masses: list, ts: list) -> bool:
 # where they do not, and inside a bracket stays in its middle (the margin jumps with layout, so
 # the ends are never trusted). LOADPATH_SEARCH_MODEL=0 restores bisection and the linear aim.
 _MODEL_AIM = 1.05
+# One reading far above the target (margin over _MODEL_FAR) has no exponent yet: margin goes as the volume
+# fraction to a power measured at 1.1-1.5 on the arm link (stress and deflection of members: 1 axial, 2 bending).
+# ASSUMED 1.2; the next reading replaces it.
+_MODEL_PRIOR = 1.2
+_MODEL_FAR = 4.0
 _MODEL_MIDDLE = (0.15, 0.85)
 
 
@@ -4202,10 +4207,15 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # double in one step, where the linear model stops holding.
                 nxt = vf * 1.05 / max(m, 1e-9)
                 p = _margin_exponent([(q.volume_fraction, q.report["margin"]) for q in outcomes])
+                if p is None and m >= _MODEL_FAR and _model_on():
+                    p = _MODEL_PRIOR   # one reading far above the target: the prior exponent, not the linear aim
                 if p is not None:
                     nxt = vf * (1.05 / max(m, 1e-9)) ** (1.0 / p)
                 nxt = _toward_block(nxt, m, lo_fail, solid["margin"])
-                nxt = float(np.clip(nxt, vf * 0.5, vf * 2.0))
+                # a part far above its target may drop to a quarter in one step (a halving ladder spent
+                # 5 outcomes on 0.3 -> 0.02 where the margin said 0.024); it can only fail, which brackets
+                floor = 0.25 if (m >= _MODEL_FAR and _model_on()) else 0.5
+                nxt = float(np.clip(nxt, vf * floor, vf * 2.0))
                 if memory is not None:
                     nxt = memory.snap(nxt, skip=[q.volume_fraction for q in outcomes])
             nxt = float(np.clip(nxt, _VF_MIN, _VF_MAX))
