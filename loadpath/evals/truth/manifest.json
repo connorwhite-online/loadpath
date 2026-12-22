@@ -485,6 +485,34 @@
    "tiers": [
     "full"
    ]
+  },
+  {
+   "id": "so-arm-base-mount-stall",
+   "source": "so-arm-4040-base-mount",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "SO-ARM100 base mount on a 4040 profile. Load = the shoulder servo's stall torque reacted at the mount: STS3215 12 V stall 30 kg.cm = 2.94 N.m (manufacturer) over the 26.86 mm lever cadimport measures from the support pattern to bore-2 = 109.5 N, in the direction cadimport suggests (perpendicular to the lever).",
+   "import": {
+    "material": "pla",
+    "process": "fdm",
+    "space": "part",
+    "support": "bore-0-pattern",
+    "loads": {
+     "bore-2": [
+      0.0,
+      57.9,
+      -92.9
+     ]
+    },
+    "safetyFactor": 2.0
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
   }
  ]
 }

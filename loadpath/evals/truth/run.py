@@ -100,7 +100,34 @@ def run_eval_case(case, out, tier):
             "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {})}
 
 
+def run_import_case(case, manifest, out, tier):
+    """A pinned CAD part as the design space (loadpath.cadimport) with loads written down in the case
+    ("physics" says how each number was derived), run like any eval case and checked against `expect`."""
+    from .. import run as evalrun
+    from ... import cadimport
+
+    src = next(s for s in manifest["sources"] if s["id"] == case["source"])
+    path, _ = fetch.fetch(src)
+    d = os.path.join(out, case["id"])
+    imp = case["import"]
+    r = cadimport.import_part(path, d, name=case["id"], material=imp.get("material", "petg"),
+                              process=imp.get("process"), space=imp.get("space", "part"),
+                              support=imp.get("support"), loads=[(k, v) for k, v in imp["loads"].items()],
+                              safety_factor=imp.get("safetyFactor", 2.0))
+    study = dict(r["study"], name=case["id"], description=case.get("physics", ""), expect=case["expect"])
+    cpath = os.path.join(d, case["id"] + ".json")
+    with open(cpath, "w") as fh:
+        json.dump(study, fh)
+    row = evalrun.run_case(cpath, out, tier="coarse" if tier == "fast" else "full")
+    checks = [dict(c, kind=KIND_OF_CHECK.get(c["check"], "other")) for c in row.get("checks", [])]
+    return {"case": case["id"], "kind": "+".join(sorted({c["kind"] for c in checks})) or "strength",
+            "pass": bool(row.get("pass")), "seconds": round(row.get("seconds", 0.0), 1), "checks": checks,
+            "metrics": row.get("best", {}), **({"error": row["error"]} if row.get("error") else {})}
+
+
 def run_case(case, manifest, out, tier):
+    if case.get("import"):
+        return run_import_case(case, manifest, out, tier)
     if case.get("eval"):
         return run_eval_case(case, out, tier)
     return run_surfacing(case, manifest, out)

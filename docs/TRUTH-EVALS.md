@@ -90,3 +90,12 @@ known from the key, an upper bound on any segmentation) would take it from 0.50 
 1.09 mm; planes found from the mesh alone (normal turn at the melt scale, plane region growing) reach 0.48, because
 regions grown at the lump amplitude follow the lumps and regions grown across them leak. Other full-tier
 cases have no baseline yet (`baseline.json` holds what has been run).
+
+## Strength cases on imported CAD (`"import"` in a case)
+
+A case with an `import` block runs `loadpath.cadimport` on the pinned part (design space = the part as drawn), takes
+the supports and loads written in the case, runs the study and checks `expect`. The case's `physics` text says
+where every load came from; no load is a round placeholder. First case: `so-arm-base-mount-stall` (shoulder servo
+stall torque over the measured lever). **Its first run is not recorded yet**: on the 4-core cloud box the solid-part
+verify took 70 s at 5.9k cells and the whole `--tier fast` run had not finished after 35 minutes, so treat it as a
+performance target, not a pass/fail result, until a run is logged here.
