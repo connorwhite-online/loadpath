@@ -131,6 +131,120 @@
    "url": "https://github.com/enactic/openarm_hardware",
    "status": "pending",
    "note": "STEP is on Google Drive (not fetchable here); strongly reciprocal licence: check before any public use"
+  },
+  {
+   "id": "flipper-zero-body",
+   "name": "Flipper Zero body",
+   "url": "https://raw.githubusercontent.com/flipperdevices/flipperzero-3d-models/master/flipper-zero/body-3d/flipper-zero-body-3d.stp",
+   "licence": "GPL-3.0",
+   "sha256": "c5df10b1d443742e47e833a9c8a6e360e28a0472c70ca909c2ea47bcb68716f2",
+   "bytes": 5724132,
+   "units": "mm",
+   "realSizeMm": [
+    40.1,
+    100.3,
+    25.6
+   ],
+   "kind": "consumer product exterior",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "one solid",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "voron-trident-umbilical-front",
+   "name": "Voron Trident umbilical mount (front)",
+   "url": "https://raw.githubusercontent.com/VoronDesign/Voron-Trident/main/experimental/horiz_chain_umb/umbilical_mount_front.step",
+   "licence": "GPL-3.0",
+   "sha256": "996ee7dc2d6dde132549608cd921562e5dbdcad4b6083b83958881a97b0e6718",
+   "bytes": 118681,
+   "units": "mm",
+   "realSizeMm": [
+    22.0,
+    37.0,
+    77.0
+   ],
+   "kind": "machine bracket",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "one solid; cable-chain load from chain mass + drag",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "voron-uhp-mount",
+   "name": "Voron 2.4 UHP PSU mount",
+   "url": "https://raw.githubusercontent.com/VoronDesign/Voron-2/Voron2.4/STLs/Electronics_Bay/Other_PS_Mounts/UHP_200_Mount_x2.stl",
+   "licence": "GPL-3.0",
+   "sha256": "166b50a9df357f4d5b7bbf45f139231a8d4e03c9a8ca11221a9e563327bb03d2",
+   "bytes": 139684,
+   "units": "mm",
+   "realSizeMm": [
+    55.0,
+    20.6,
+    8.0
+   ],
+   "kind": "machine bracket",
+   "truth": "mesh",
+   "publicOk": true,
+   "note": "watertight STL, 2792 faces; PSU weight load",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "voron-sb-rapido",
+   "name": "Voron Stealthburner printhead (Rapido)",
+   "url": "https://raw.githubusercontent.com/VoronDesign/Voron-Stealthburner/main/CAD/Printheads/Stealthburner_Printhead_Rapido.step",
+   "licence": "GPL-3.0",
+   "sha256": "2308d30775478dbf769bb4947d28ed2b337f6a50b63f0c861e475e91bf0d82dc",
+   "bytes": 5057060,
+   "units": "mm",
+   "realSizeMm": [
+    71.1,
+    42.0,
+    63.1
+   ],
+   "kind": "machine toolhead, fan duct",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "3 solids; grade per solid",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "duck-stand",
+   "name": "Open Duck Mini stand",
+   "url": "https://raw.githubusercontent.com/apirrone/Open_Duck_Mini/v2/print/mods/v2_Jaimes_Mods/Stand.step",
+   "licence": "Apache-2.0",
+   "sha256": "9f71c4afec27210406461a13b699e0926fd8ea5071cf06f72e89b97781a78bd5",
+   "bytes": 577317,
+   "units": "mm",
+   "realSizeMm": [
+    158.5,
+    234.0,
+    172.2
+   ],
+   "kind": "robot stand, fixture",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "10 solids; robot weight on the stand",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "so-arm-4040-base-mount",
+   "name": "SO-ARM100 4040 base mount",
+   "url": "https://raw.githubusercontent.com/TheRobotStudio/SO-ARM100/main/Optional/4040_Base_Mount/step/4040_base_mount.step",
+   "licence": "Apache-2.0",
+   "sha256": "f38348121edb18d6015db111f41dff0368376d362872de66ae797614571ee603",
+   "bytes": 307606,
+   "units": "mm",
+   "realSizeMm": [
+    80.0,
+    87.0,
+    42.0
+   ],
+   "kind": "robot base mount",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "one solid; arm tip load x lever",
+   "pinned": "2026-12-22"
   }
  ],
  "cases": [
