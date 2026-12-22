@@ -20,6 +20,8 @@ touch the resurface code and either tier on demand.
 
 ## Where the data comes from
 
+The wider catalogue of real open models by application, with links, licences and what is pinned versus only listed, is `docs/BENCHMARK-MODELS.md`.
+
 `loadpath/evals/truth/manifest.json` lists every source: URL, licence, sha256, units, real size. Nothing is
 committed: `fetch.py` downloads into `~/.cache/loadpath/truth` (`LOADPATH_TRUTH_CACHE`) and refuses a file whose
 sha256 differs (a moved upstream file is a new answer key; re-pin on purpose with `fetch --pin`). Only sources whose
