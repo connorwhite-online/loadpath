@@ -1073,8 +1073,9 @@ def resurface(mesh, out=None, lines=None, symmetry="auto", find_lines=True, shar
     # A measured section can carry openings or separate shells that a
     # union or a sparse cage would lose. Keep edits on their usual route.
     if automatic:
-        from . import productfit
-        direct = productfit.recover(source, out, tolerance, target, check, progress)
+        from . import primitivesolid, productfit
+        direct = (productfit.recover(source, out, tolerance, target, check, progress)
+                  or primitivesolid.recover(source, out, tolerance, target, check, progress))
         if direct is not None:
             if heatmap:
                 from .benchmarks.resurface_bench import heatmap as draw

@@ -263,9 +263,32 @@ if nb is not None:
                                 out[b] = 1
 
 
-def crossing_faces(V, F, faces):
+def crossing_deeper(V, F, gap):
+    """The faces of (V, F) that cross another by more than `gap`: of each of the two, the corner furthest through the
+    other's plane on its shorter side, and of those two depths the smaller. Faces drawn up to a border edge stated to
+    lie within `gap` of its surface cross that much beside it without any wall meeting another."""
+    # a mesher may crowd facets a thousand times finer than their neighbours into a corner: cells their size are too many
+    x = crossing_faces(V, F, np.arange(len(F)), cell=5 * gap) if gap > 0 else crossing_faces(V, F, np.arange(len(F)))
+    if gap <= 0 or not len(x):
+        return x
+    T = np.asarray(V, float)[np.asarray(F)[x]]
+    lo, hi = T.min(1), T.max(1)
+    n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
+    deep = np.zeros(len(x), bool)
+    for i in range(len(x)):
+        j = np.flatnonzero((lo <= hi[i]).all(1) & (hi >= lo[i]).all(1))
+        j = j[~(np.asarray(F)[x[j]][:, :, None] == np.asarray(F)[x[i]]).any((1, 2))]
+        a, b = (T[j] - T[i, 0]) @ n[i], np.einsum("jkc,jc->jk", T[i] - T[j, :1], n[j])
+        through = [np.minimum(d.max(1, initial=0), -d.min(1, initial=0)) for d in (a, b)]
+        deep[i] = (np.minimum(*through) > gap).any()
+    return x[deep]
+
+
+def crossing_faces(V, F, faces, cell=0.0):
     """Faces among `faces` that cross another face of (V, F) (sharing no
-    vertex with it), and the faces they cross: crease.crossing_faces."""
+    vertex with it), and the faces they cross: crease.crossing_faces.
+    `cell`: the least size of the grid's cells, which changes the time, not the answer."""
     faces = np.ascontiguousarray(faces, np.int64)
     if not len(faces):
         return faces
@@ -278,7 +301,7 @@ def crossing_faces(V, F, faces):
     # sit in 1-8 cells
     s = faces if len(faces) <= 100_000 else faces[:: len(faces) // 100_000]
     ext = (hi[s] - lo[s]).max(axis=1)
-    h = float(max(np.percentile(ext, 90), 1e-9 * max(float(np.abs(qhi - qlo).max()), 1e-30)))
+    h = float(max(np.percentile(ext, 90), 1e-9 * max(float(np.abs(qhi - qlo).max()), 1e-30), cell))
     origin = qlo - 0.5 * h
     n = len(faces)
     mask = np.int64((1 << max(10, int(np.ceil(np.log2(max(4 * n, 1)))))) - 1)
