@@ -245,6 +245,82 @@
    "publicOk": true,
    "note": "one solid; arm tip load x lever",
    "pinned": "2026-12-22"
+  },
+  {
+   "id": "nist-ctc-01",
+   "name": "NIST CTC-01 plate (AP203 geometry)",
+   "url": "https://www.nist.gov/document/nist-pmi-step-files",
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_01_asme1_rd.stp",
+   "licence": "NIST (use without restriction, acknowledgement requested)",
+   "sha256": "e081d518484d5c708c6729353237f94a7d97da2b74a10d60d4c0d146d67a5855",
+   "units": "mm",
+   "realSizeMm": [
+    1170.0,
+    650.0,
+    150.0
+   ],
+   "kind": "machined part (GD&T test case)",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "machined plate with pockets and holes; zip is 14 MB, member extracted",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "nist-ctc-04",
+   "name": "NIST CTC-04 block (AP203 geometry)",
+   "url": "https://www.nist.gov/document/nist-pmi-step-files",
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ctc_04_asme1_rd.stp",
+   "licence": "NIST (use without restriction, acknowledgement requested)",
+   "sha256": "cdb59a085a3364941b881f96b511265a7cb5f6e94180c4426bdc3025481f405a",
+   "units": "mm",
+   "realSizeMm": [
+    500.0,
+    780.0,
+    130.6
+   ],
+   "kind": "machined part (GD&T test case)",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "machined block; zip is 14 MB, member extracted",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "nist-ftc-08",
+   "name": "NIST FTC-08 part (AP203 geometry)",
+   "url": "https://www.nist.gov/document/nist-pmi-step-files",
+   "member": "NIST-PMI-STEP-Files/AP203 geometry only/nist_ftc_08_asme1_rc.stp",
+   "licence": "NIST (use without restriction, acknowledgement requested)",
+   "sha256": "4b7011b0b86cf6301058aa954b76a9587d23478b6dee2660f4a80caf0dfe8b73",
+   "units": "mm",
+   "realSizeMm": [
+    311.6,
+    222.7,
+    48.3
+   ],
+   "kind": "machined part (GD&T test case)",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "machined bracket-scale part; zip is 14 MB, member extracted",
+   "pinned": "2026-12-22"
+  },
+  {
+   "id": "ploopy-mouse",
+   "name": "Ploopy mouse case + parts",
+   "url": "https://raw.githubusercontent.com/ploopyco/mouse/master/hardware/mechanicals/Mouse.STEP",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "fcd48ca5636fab4cb3f0ed3c69e3f7dbe00cca3c27cbb77c41fdd25bed5238cb",
+   "bytes": 33812095,
+   "units": "mm",
+   "realSizeMm": [
+    86.9,
+    137.1,
+    41.1
+   ],
+   "kind": "consumer product exterior (SubD)",
+   "truth": "exact-cad",
+   "publicOk": true,
+   "note": "10 solids, 34 MB; strongly reciprocal licence: eval and renders ok, do not fold into repo files",
+   "pinned": "2026-12-22"
   }
  ],
  "cases": [
