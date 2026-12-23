@@ -739,6 +739,42 @@
     5.6
    ],
    "note": "1 solids"
+  },
+  {
+   "id": "esphome-multisensor-front",
+   "name": "ESPHome indoor multi-sensor corner mount, front body",
+   "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/enclosure/3d-printing/Corner-Mount/ESPHome-Indoor-Multi-Sensor-Corner-Front-Body.step",
+   "licence": "CERN-OHL-P-2.0",
+   "units": "mm",
+   "kind": "designed wall sensor enclosure",
+   "publicOk": true,
+   "sha256": "bd72be83c6a82df0085b7c23aa9447e273e94589c0386c7ec78a1c8566ba1f1e",
+   "bytes": 825507,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    50.9,
+    50.9,
+    62.2
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "esphome-multisensor-back",
+   "name": "ESPHome indoor multi-sensor corner mount, back body",
+   "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/enclosure/3d-printing/Corner-Mount/ESPHome-Indoor-Multi-Sensor-Corner-Back-Body.step",
+   "licence": "CERN-OHL-P-2.0",
+   "units": "mm",
+   "kind": "designed wall sensor enclosure",
+   "publicOk": true,
+   "sha256": "44fc8e0cd503336b2d97ff792b9635d5466c31b7855b0a322cea55d778a1d385",
+   "bytes": 226596,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    51.5,
+    51.5,
+    62.2
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [
