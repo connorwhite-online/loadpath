@@ -13,7 +13,7 @@ on:
     paths: ["loadpath/evals/truth/**", "loadpath/benchmarks/generated.py", "loadpath/resurface.py", "loadpath/bores.py",
             "loadpath/fairfit.py", "loadpath/families.py", "loadpath/featurelines.py", "loadpath/sparsecage.py",
             "loadpath/subd*.py", "loadpath/symmetry.py", "loadpath/booleans.py", "loadpath/primitive*.py",
-            "loadpath/productfit.py", ".github/workflows/truth.yml"]
+            "loadpath/creasedread.py", "loadpath/productfit.py", ".github/workflows/truth.yml"]
 permissions:
   contents: read
 jobs:

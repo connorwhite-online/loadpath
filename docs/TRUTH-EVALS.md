@@ -128,6 +128,24 @@ declined, so the table above stands for them.
 What decides whether lumps this large may be read as flats is `PROVEN`, set between the box's 0.94 and the mouse's
 0.63-0.73 (five lots of lumps): a smooth product with a larger flat base than the mouse's is the case to watch.
 
+### Clean shells with creases (2026-12-23)
+
+Three plastic bodies of the pinned `ploopy-mouse` STEP, tessellated and rebuilt by `resurface` (`creasedread.py`). Distances to
+that tessellation, mm, both ways; 4 shared cores. "Nudged" is the same mesh with 1e-6 mm of jitter.
+
+| body | faces | RMS | p99 | max | s |
+|---|---|---|---|---|---|
+| top shell, genus 3, 3.4 m of sharp edge | 241 | 0.023 | 0.089 | 0.38 | 190-280 |
+| the same, nudged | 267 | 0.018 | 0.070 | 0.34 | 400 with three other jobs |
+| part 4, 14,030 facets | 154 | 0.013 | 0.063 | 0.33 | 85-160 |
+| the same, nudged (`primitivesolid.recover` alone) | 156, 1 of 2 copies | 0.013 | 0.062 | 0.30 | 207 |
+| button cover, long slots with rounded edges | declined | | | | 330, then the cage |
+
+The copy that is declined ends in a wedge under 1 mm wide where repairs undo each other.
+
+The cage gave the top shell 1,840 faces, or 1,862 with its creases, and no clean STEP: the creases caught 1.0 m of the
+sharp edge, in pieces with 340 loose ends, and 935 of the 1,109 broken joins ran into one of those ends.
+
 ## Strength cases on imported CAD (`"import"` in a case)
 
 A case with an `import` block runs `loadpath.cadimport` on the pinned part (design space = the part as drawn), takes
