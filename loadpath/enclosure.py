@@ -2261,7 +2261,6 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, ok}."""
     from .__main__ import _jsonable
-    from .__main__ import main as cli
 
     halves = dict(r.get("split") or {}) or {"whole": r["studyPath"]}
     parts = {}
@@ -2281,17 +2280,14 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
             else:
                 argv = ["run", sp, "--out", design, "--viewer", "none"] + \
                     (["--time-limit", str(time_limit)] if time_limit else []) + (["--quick"] if quick else [])
-                if len(halves) > 1:
-                    # each half in a process of its own: what the base's run
-                    # leaves allocated (solver caches, factor pools) stayed in
-                    # the process, and the cover's check went over 15 GB on
-                    # the tool grip
-                    import subprocess
-                    import sys
-                    code = subprocess.run([sys.executable, "-m", "loadpath"] + argv,
-                                          stdout=sys.stderr, check=False).returncode
-                else:
-                    code = cli(argv)
+                # each design in a process of its own, a single part as well as each half: what a run leaves
+                # allocated (solver caches, factor pools, the placement's grids) stayed in this process, the
+                # cover's check went over 15 GB on the tool grip, and the Dream Recorder's check was killed
+                # beside the whole part's design on a 16 GB box
+                import subprocess
+                import sys
+                code = subprocess.run([sys.executable, "-m", "loadpath"] + argv,
+                                      stdout=sys.stderr, check=False).returncode
         except ValueError as exc:
             parts[half] = {"ok": False, "error": str(exc), "designSeconds": round(time.time() - t0, 1)}
             continue
