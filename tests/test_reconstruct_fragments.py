@@ -430,3 +430,19 @@ def test_a_single_pinch_trial_is_judged_in_a_box_round_its_ball():
     nowhere = m3d.Manifold.cube((1, 1, 1)).translate((500, 500, 500))    # a clip no neck fits in
     out, n = _fill_pinches(part, clip=nowhere)
     assert _stl_pinches(out)[2] < _stl_pinches(part)[2] and n >= 2     # the whole-mesh judgement gave the same 50 / 2.565 mm
+
+
+def test_putting_the_cut_skin_back_does_not_union_a_second_copy_of_it():
+    """Where a way in cuts the skin out of the part, only the skin it cut goes back (`sk ^ ko`): the same material as
+    a union with the whole skin, without breaking the part's own copy of the skin (a rounding step off the second one)
+    into slivers: 845k triangles became 1.96M on the Dream Recorder's 429k-triangle skin."""
+    import manifold3d as m3d
+
+    skin = m3d.Manifold.sphere(20.0, 400) - m3d.Manifold.sphere(18.0, 400)
+    ko = m3d.Manifold.cube((10, 10, 10), True).translate((18.0, 0.0, 0.0))
+    own = skin.translate((3e-5, 2e-5, 1e-5))
+    part = (own + m3d.Manifold.cube((6, 6, 6), True)) - ko
+    whole = part + skin
+    cut = part + (skin ^ ko)
+    assert abs(whole.volume() - cut.volume()) < 1e-4 * whole.volume()
+    assert cut.num_tri() < whole.num_tri()

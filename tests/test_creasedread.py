@@ -1,9 +1,10 @@
 """Clean shells with sharp lines cut along them (creasedread) and rebuilt a face a region (primitivesolid)."""
 import numpy as np
+import shapely
 import trimesh
 
 from loadpath import creasedread as D
-from loadpath import primitivesolid
+from loadpath import primitivesolid, unfacet
 from loadpath.resurface import canonical
 
 
@@ -144,6 +145,55 @@ def test_a_borders_hook_is_straightened_and_the_rest_kept():
     Y = primitivesolid._unhooked(X, h)
     turned = np.linalg.norm(np.diff(Y, axis=0), axis=1).sum() / np.linalg.norm(Y[-1] - Y[0])
     assert np.allclose(Y[[0, -1]], X[[0, -1]]) and turned < 1.02
+
+
+def test_a_flat_is_told_from_the_bend_that_leads_off_it():
+    k = np.r_[[0.0, 5, 10], 10 + 4 * np.sin(np.radians(np.arange(10, 91, 10)))]       # 10 mm flat, a quarter turn of 4 mm radius, a wall
+    z = np.r_[[0.0, 0, 0], 4 * np.cos(np.radians(np.arange(10, 91, 10))) - 4]
+    out = np.r_[np.c_[k, z], [[14, -9], [14, -14], [0, -14]]]
+    part = trimesh.creation.extrude_polygon(shapely.Polygon(out), 12)
+    m = D._Mesh(np.array(part.vertices), np.array(part.faces, np.int64), np.array(part.face_normals))
+    got = D._grounds(m, m.angle > np.radians(26), 0.02) > 0
+    top, wall = np.abs(m.N[:, 1] - 1) < 1e-9, np.abs(m.N[:, 0] - 1) < 1e-9
+    assert got[top].all() and got[wall].all() and not got[(m.N[:, 0] > 0.01) & (m.N[:, 1] > 0.01)].any()
+
+
+def test_a_slots_chords_bow_out_to_its_arcs_and_its_straight_sides_stay():
+    from types import SimpleNamespace
+
+    t = np.linspace(-np.pi / 2, np.pi / 2, 13)
+    arc = np.c_[25 + 3 * np.cos(t), 3 * np.sin(t), 0 * t]
+    kinked = np.array([[0, 20, 0], [10, 20, 0], [20, 22.0, 0], [30, 22, 0]])          # 11 degrees and back: two corners
+    V = np.vstack([arc, -arc, kinked])
+    n = 2 * len(arc)
+    e = np.vstack([np.c_[np.arange(n), (np.arange(n) + 1) % n], np.c_[[n, n + 1, n + 2], [n + 1, n + 2, n + 3]]])
+    line = SimpleNamespace(V=V, u=e, length=np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1))
+    X = V[e].mean(1)
+    Y = unfacet.bowed(line, np.ones(len(e), bool), np.radians(26), 0.03, X)
+    off = lambda X: np.abs(np.hypot(np.maximum(np.abs(X[:n, 0]) - 25, 0), X[:n, 1]) - 3).max()     # noqa: E731
+    assert off(X) > 0.025 and off(Y) < 0.002 and np.allclose(Y[n:], X[n:])
+
+
+def test_a_facetted_balls_points_go_back_onto_the_ball():
+    ball = trimesh.creation.uv_sphere(radius=20, count=[24, 36])
+    cad = D._Mesh(ball.vertices, ball.faces.astype(np.int64), ball.face_normals)
+    fine = ball.subdivide().subdivide()                  # its flat facets cut in 16: what is left of the ball in between is a guess
+    V, F = np.array(fine.vertices), np.array(fine.faces)
+
+    def miss(V):
+        n, r = unfacet.normals(V, F), np.linalg.norm(V, axis=1)
+        return np.sqrt(((r - 20) ** 2).mean()), np.median(np.degrees(np.arccos(np.clip((n * V).sum(1) / r, -1, 1))))
+
+    was = miss(V)
+    now = miss(unfacet.unfacet(cad, np.zeros(len(cad.u), bool), V, F, np.zeros(len(V), bool), np.zeros(len(F), bool)))
+    assert now[0] < was[0] / 5 and now[1] < was[1] / 4   # 0.040 to 0.007 mm, 1.31 to 0.25 degrees
+    ball = trimesh.creation.icosphere(subdivisions=3, radius=20)
+    middle = ball.triangles.mean(1)
+    lifted = unfacet.surface(ball.vertices, ball.faces, np.radians(28))(middle)
+    assert np.abs(np.linalg.norm(lifted, axis=1) - 20).max() < np.abs(np.linalg.norm(middle, axis=1) - 20).max() / 10
+    needle = np.array([[0, 0, 0], [1, 0.3, 0.1], [2, 0.6, 0.2 + 1e-16], [0, 2, 0]])       # and a triangle with no area does no harm
+    lifted = unfacet.surface(needle, np.array([[0, 1, 2], [0, 2, 3]]), np.radians(28))(needle[:3] * 0.9)
+    assert np.abs(lifted).max() < 3
 
 
 if __name__ == "__main__":

@@ -53,7 +53,22 @@ def test_a_shell_keeps_its_answer_for_a_read_only_grid_only():
     assert len(calls) == 2
 
 
+def test_an_inside_out_mesh_is_still_the_solid_it_encloses():
+    """A closed mesh with its faces flipped (volume < 0) is read as its solid: its exact manifold has the positive
+    volume, so a cut with it removes the solid (the Dream Recorder's grille cutters were inside-out)."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape
+
+    box = trimesh.creation.box((4.0, 3.0, 2.0))
+    flipped = box.copy()
+    flipped.invert()
+    assert flipped.volume < 0
+    assert abs(MeshShape(flipped).to_manifold().volume() - 24.0) < 1e-9
+
+
 if __name__ == "__main__":
     test_pseudo_normal_sign_matches_the_winding_number()
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()
-    print("all 2 passed")
+    test_an_inside_out_mesh_is_still_the_solid_it_encloses()
+    print("all 3 passed")

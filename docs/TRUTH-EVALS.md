@@ -131,18 +131,31 @@ What decides whether lumps this large may be read as flats is `PROVEN`, set betw
 ### Clean shells with creases (2026-12-23)
 
 Three plastic bodies of the pinned `ploopy-mouse` STEP, tessellated and rebuilt by `resurface` (`creasedread.py`). Distances to
-that tessellation, mm, both ways; 4 shared cores. "Nudged" is the same mesh with 1e-6 mm of jitter.
+that tessellation, mm, both ways; three jobs at a time on 4 shared cores. "Off the designer's" is against the STEP's own
+surfaces, where the skin bends gently and over 1 mm from any edge: the angle between the two normals, and the distance.
 
-| body | faces | RMS | p99 | max | s |
-|---|---|---|---|---|---|
-| top shell, genus 3, 3.4 m of sharp edge | 243 | 0.019 | 0.076 | 0.28 | 532 |
-| the same, nudged | 216 | 0.020 | 0.078 | 0.30 | 386 |
-| part 4, 14,030 facets | 133 | 0.014 | 0.062 | 0.29 | 232 |
-| the same, nudged, 3 of 3 copies | 120-140 | 0.013 | 0.061 | 0.23 | 119-145 |
-| button cover, long slots with rounded edges | 154 | 0.016 | 0.063 | 0.23 | 389 |
+| body | faces | RMS | p99 | max | s | off the designer's: median, p90 | mm RMS |
+|---|---|---|---|---|---|---|---|
+| top shell, genus 3, 3.4 m of sharp edge | 249 | 0.020 | 0.075 | 0.31 | 674 | 0.18, 1.08 deg | 0.0172 |
+| part 4, 14,030 facets, mostly flat | 174 | 0.011 | 0.049 | 0.30 | 242 | 0.00, 0.00 deg | 0.0023 |
+| button cover, long slots with rounded edges | 174 | 0.016 | 0.058 | 0.35 | 866 | 0.21, 0.85 deg | 0.0146 |
 
-`primitivesolid.recover` alone, two jobs at a time. The first version (same day, no strips) gave 241 faces at 0.023 mm and 154 at 0.013, and declined the
-cover. The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
+The same day's first version had 243, 133 and 154 faces with the same distances to the mesh, and passed on those. In zebra
+stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21, 0.00 and 0.24 degrees at the median, 1.33,
+0.35 and 1.16 at p90. **Distance does not see waves; look at the stripes.** What made them, each found in the stripes:
+
+- The fit copied the mesh's flat facets. The smooth surface under them is recovered first (`unfacet.unfacet`).
+- One stiffness for a whole skin: a tight spot made all of it soft. Now it lets go round the spot only (`_calm`, `_graded`).
+  Without the second, 8 of the cover's 24 biggest fits still fell back to the old way.
+- Sharp edges were kept as chords, and the skin rippled in from them (`unfacet.bowed`).
+- Flats that lead smoothly into a shallow bend were one face with it, and dented (`creasedread._grounds`).
+- Where two faces join smoothly both leaned to the mean normal; now the one that bends more does (`settle`).
+
+`loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 63, 8 (top shell), 35, 38, 0 (part 4), 49,
+53, 15 (cover); joins that miss in place 162, 129, 40; 29, 74, 13; 116, 112, 53. None has a class, the designer's included.
+Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`.
+
+The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
 
 The cage gave the top shell 1,840 faces, or 1,862 with its creases, and no clean STEP: the creases caught 1.0 m of the
 sharp edge, in pieces with 340 loose ends, and 935 of the 1,109 broken joins ran into one of those ends.
