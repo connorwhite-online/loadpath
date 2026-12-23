@@ -2787,6 +2787,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             # a way in does not cut the exterior; only a bore does
             sk = exact_manifold(skin[0].shape)
             bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
+            # put back only the skin the keep-outs took out (the skin elsewhere is in the part already, and a union
+            # of the part with a second copy of the whole skin broke its coincident faces into slivers: 845k
+            # triangles became 1.96M on the Dream Recorder, 1.2M of the pinch read's 1.6M under 0.005 mm2, 15 GB)
+            sk = sk ^ ko
             part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
             _diag('part + skin', part)
 
