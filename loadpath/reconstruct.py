@@ -1683,14 +1683,29 @@ def _fill_pinches(part, rounds: int = 6, clip=None, keep_out=None, hold=None):
             part, (m, bad, length) = cand, got
             total += len(keep)
             continue
+        # A single trial changes the part only inside its ball (a block's
+        # corners reach r*sqrt(3)), and the STL weld is by position, so the
+        # pinch length a trial adds or removes is the same inside a box round
+        # the ball as in the whole mesh. Measuring the box (`part ^ box`: a
+        # closed manifold the size of the ball, not the 2M-triangle skin)
+        # gives the same verdict at a fraction of the time and memory: the
+        # Dream Recorder's 2M-triangle skin took 36 s a trial for 4 trials of
+        # each of 12 contacts a round. The whole mesh is read again once the
+        # round's trials are done.
+        changed = False
         for q in keep[:PINCH_SINGLY]:
+            h = 3.0 * r
+            box = m3d.Manifold.cube((2 * h, 2 * h, 2 * h), True).translate(tuple(map(float, q)))
+            before = _stl_pinches(part ^ box)[2]
             for op, block in ((neck, False), (cut, False), (neck, True), (cut, True)):
                 cand = op(part, [ball(q, r, block)])
-                got = _stl_pinches(cand)
-                if got[2] < length - 1e-9:
-                    part, (m, bad, length) = cand, got
+                if _stl_pinches(cand ^ box)[2] < before - 1e-9:
+                    part = cand
+                    changed = True
                     total += 1
                     break
+        if changed:
+            m, bad, length = _stl_pinches(part)
     return part, total
 
 

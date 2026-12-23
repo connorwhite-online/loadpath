@@ -411,3 +411,22 @@ def test_a_body_standing_apart_is_joined_by_a_bar_of_the_minimum_member():
     wall = m3d.Manifold.cube((2, 30, 30)).translate((11, -10, -10))
     joined, bodies, vol = _bridge_loose(part, kept, 2.0, clip - wall)
     assert len(bodies) == 2 and vol == 0.0
+
+
+def test_a_single_pinch_trial_is_judged_in_a_box_round_its_ball():
+    """Where the necks together do not help (here a clip that leaves no room for one), each contact is tried
+    alone and judged on the pinch length in a box round the ball, not on the whole mesh (a 2M-triangle skin
+    took 36 s a trial): the pinch length must still fall, as with the whole-mesh judgement (50 trials kept, 2.565 mm of 20 left)."""
+    import manifold3d as m3d
+
+    from loadpath.reconstruct import _fill_pinches, _stl_pinches
+
+    a = m3d.Manifold.cube((10, 10, 10))
+    b = m3d.Manifold.cube((10, 10, 10)).translate((10, 10, 0))           # edge contact along z at (10, 10)
+    c = m3d.Manifold.cube((10, 10, 10)).translate((100, 0, 0))
+    d = m3d.Manifold.cube((10, 10, 10)).translate((110, 10, 0))          # a second contact, 100 mm away
+    part = a + b + c + d
+    assert _stl_pinches(part)[2] > 0
+    nowhere = m3d.Manifold.cube((1, 1, 1)).translate((500, 500, 500))    # a clip no neck fits in
+    out, n = _fill_pinches(part, clip=nowhere)
+    assert _stl_pinches(out)[2] < _stl_pinches(part)[2] and n >= 2     # the whole-mesh judgement gave the same 50 / 2.565 mm
