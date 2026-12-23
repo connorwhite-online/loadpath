@@ -2269,6 +2269,14 @@ def _drop_specks(man, cell: float, held, min_tris: int = 200000):
     return out, float(np.abs(vol[drop]).sum())
 
 
+def _diag(label, man) -> None:
+    """LOADPATH_DIAG: the triangle count of a manifold at a step of the reconstruction."""
+    if os.environ.get("LOADPATH_DIAG"):
+        import sys
+
+        print(f"reconstruct {label}: {man.num_tri()} triangles", file=sys.stderr, flush=True)
+
+
 def _bodies(man):
     if os.environ.get("LOADPATH_DIAG"):
         import sys
@@ -2744,7 +2752,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         [exact_manifold(sh) for sh in study.design_space] + [exact_manifold(r.shape) for r in study.preserve],
         m3d.OpType.Add)
     organic_raw = organic
+    _diag('organic', organic)
+    _diag('envelope', envelope)
     organic = organic ^ envelope
+    _diag('organic ^ envelope', organic)
     # A clearance keep-out (bore false) keeps the designed material out and
     # leaves what is drawn (preserved shapes, the skin): the whole zone comes
     # out of the designed material, then the drawn shapes go in. (Cutting
@@ -2758,7 +2769,9 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     part = organic
     if study.preserve:
         pres = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+        _diag('pres', pres)
         part = part + pres
+        _diag('organic + pres', part)
     if acc is not None and acc.kind == "milling":
         part, filled = _fill_unmachinable(part, study, domain, envelope)
         if filled:
@@ -2766,13 +2779,16 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
     if cut_ko:
         ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
+        _diag('keep-outs', ko)
         part = part - ko
+        _diag('part - keep-outs', part)
         skin = [r for r in study.preserve if r.id == "skin"]
         if skin and any(not r.bore for r in cut_ko):
             # a way in does not cut the exterior; only a bore does
             sk = exact_manifold(skin[0].shape)
             bores = [exact_manifold(r.shape) for r in cut_ko if r.bore]
             part = part + (sk - m3d.Manifold.batch_boolean(bores, m3d.OpType.Add) if bores else sk)
+            _diag('part + skin', part)
 
     # decompose() lists an enclosed cavity as a body of negative volume: it
     # is the part's (a sealed plenum's), not a fragment
