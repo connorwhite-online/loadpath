@@ -84,20 +84,20 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    (`primitiveread.py`, `primitivesolid.py`; [TRUTH-EVALS.md](TRUTH-EVALS.md)): at the lumps read off a real generated mesh the
    SO-ARM101 arms land 0.037-0.040 and 0.044 mm from the STEP (input 0.042, 0.047; the cage 0.092, 0.106) in 80-140 s, on every
    jittered copy tried. Left, in order: (a) the blend faces ripple where a round turns a corner. These are
-   tori, 5% of the arms' area: read them as a third kind of surface; (b) at "typical" lumps, nine times larger, the arms are
+   tori, 5% of the arms' area: read them as a third kind of surface (cutting roundings out as strips, as item 2 does, needs a
+   clean mesh); (b) at "typical" lumps, nine times larger, the arms are
    declined and still go through the cage (0.413 and 0.434 mm for 0.423 and 0.469), because their small faces hold too few
    lumps to be told apart; (c) time: 60 s was the target, and reading and repair rounds take most of it. Flipper One still
    fails; base, wrist and rotation are ungraded.
 2. **Creased organic shells, what is left.** Clean ones export as a valid STEP since 2026-12-23 (`creasedread.py`; numbers in
-   [TRUTH-EVALS.md](TRUTH-EVALS.md)): two of three Ploopy mouse shells are cut along their own sharp lines, a trimmed face a
-   region, no cage. Open, in order: (a) the third, the button cover with long slots whose edges are all rounded, stops at 12 of
-   300 faces that will not build and goes on to the cage, five minutes late: long narrow fillets want a surface of their own, as
-   the tori in item 1 do; one of two nudged copies of the smaller shell stops likewise, in a wedge under 1 mm wide; (b) time,
-   85-280 s on 4 cores, most of it fitting; (c) a rounded edge on an inner post ripples by up
-   to 0.14 mm, and the outer skin leans 1.2 degrees (median) off the original; (d) joins that should be smooth meet within 0.5
-   degrees over 60% of their length, not all, and the thinnest faces cannot be graded, so there is no Class-A grade; (e) a creased
-   shell with lumps (a generated mesh) has no whole sharp lines to cut along and still goes through the cage, whose
-   creases stop in the middle of a surface.
+   [TRUTH-EVALS.md](TRUTH-EVALS.md)): all three Ploopy mouse shells are cut along their own sharp lines and along the edges of
+   their roundings, a trimmed face a region, no cage. Long roundings went into ordinary spline faces once cut out as strips; no
+   rolling-ball surface was needed. Open, in order: (a) time, 120-530 s on 4 cores, most of it fitting and repair rounds; (b) the
+   roundings of the button cover's small island, by the wheel, are cut raggedly and it shows in a close-up, and the end of
+   a slot is dented; (c) repairs still split faces that a designer would draw as one, and which ones depends on the meshing; (d) joins
+   that should be smooth meet within 0.5 degrees over most of their length, not all, and the thinnest faces cannot be graded, so
+   there is no Class-A grade; (e) a creased shell with lumps (a generated mesh) has no whole sharp lines to cut along and still
+   goes through the cage, whose creases stop in the middle of a surface.
 3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
 4. **No physical validation.** Predicted against broken is zero rows so far.
 5. **No drawings or tolerances.** Fits exist; GD&T and dimensioned drawings do not. A shop cannot build from the

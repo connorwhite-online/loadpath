@@ -32,6 +32,29 @@ def _layout(mesh, tol):
         return housingfit.recover(mesh, tol)
 
 
+def _undoubled(V, F, ids):
+    """The drawn faces, a diagonal that two of them both drew between the same two border points halved in one: welded, that
+    edge would have four triangles, and a closed skin read as an open one."""
+    import trimesh
+
+    e = np.sort(np.stack([F, np.roll(F, -1, axis=1)], 2).reshape(-1, 2), axis=1)
+    u, at, n = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    at = at.reshape(-1, 3)
+    for k in np.flatnonzero(n == 4):
+        f, s = np.nonzero(at == k)
+        own, uses = np.unique(ids[f], return_counts=True)
+        if len(own) != 2 or (uses != 2).any():
+            continue
+        V = np.vstack([V, V[u[k]].mean(axis=0)])
+        for i, a in zip(f[ids[f] == own[0]], s[ids[f] == own[0]]):
+            b = (a + 1) % 3
+            new = F[i].copy()
+            F[i, b], new[a] = len(V) - 1, len(V) - 1
+            F, ids, at = np.vstack([F, new]), np.r_[ids, ids[i]], np.vstack([at, at[i]])
+            at[i, b] = at[i, a] = at[-1, a] = at[-1, 3 - a - b] = -1
+    return trimesh.Trimesh(V, F, process=False)
+
+
 def _skin(model, chord):
     """Weld per-face copies of shared vertices. Each face must survive,
     even after excluding collapsed triangles at poles."""
@@ -41,7 +64,7 @@ def _skin(model, chord):
     keep = (f != np.roll(f, 1, axis=1)).all(axis=1)
     if len(np.unique(ids[keep])) != len(model.faces):
         raise ValueError("not every STEP face tessellated")
-    surface.update_faces(keep)
+    surface = _undoubled(surface.vertices, f[keep], ids[keep])
     if not surface.is_watertight or not surface.is_winding_consistent:
         raise ValueError("STEP did not tessellate to closed, oriented shells")
     return surface

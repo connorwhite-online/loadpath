@@ -135,13 +135,14 @@ that tessellation, mm, both ways; 4 shared cores. "Nudged" is the same mesh with
 
 | body | faces | RMS | p99 | max | s |
 |---|---|---|---|---|---|
-| top shell, genus 3, 3.4 m of sharp edge | 241 | 0.023 | 0.089 | 0.38 | 190-280 |
-| the same, nudged | 267 | 0.018 | 0.070 | 0.34 | 400 with three other jobs |
-| part 4, 14,030 facets | 154 | 0.013 | 0.063 | 0.33 | 85-160 |
-| the same, nudged (`primitivesolid.recover` alone) | 156, 1 of 2 copies | 0.013 | 0.062 | 0.30 | 207 |
-| button cover, long slots with rounded edges | declined | | | | 330, then the cage |
+| top shell, genus 3, 3.4 m of sharp edge | 243 | 0.019 | 0.076 | 0.28 | 532 |
+| the same, nudged | 216 | 0.020 | 0.078 | 0.30 | 386 |
+| part 4, 14,030 facets | 133 | 0.014 | 0.062 | 0.29 | 232 |
+| the same, nudged, 3 of 3 copies | 120-140 | 0.013 | 0.061 | 0.23 | 119-145 |
+| button cover, long slots with rounded edges | 154 | 0.016 | 0.063 | 0.23 | 389 |
 
-The copy that is declined ends in a wedge under 1 mm wide where repairs undo each other.
+`primitivesolid.recover` alone, two jobs at a time. The first version (same day, no strips) gave 241 faces at 0.023 mm and 154 at 0.013, and declined the
+cover. The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
 
 The cage gave the top shell 1,840 faces, or 1,862 with its creases, and no clean STEP: the creases caught 1.0 m of the
 sharp edge, in pieces with 340 loose ends, and 935 of the 1,109 broken joins ran into one of those ends.

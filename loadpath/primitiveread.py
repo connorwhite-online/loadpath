@@ -807,6 +807,8 @@ def _split(M, Lv, P, T, turn, e):
     kinds = 1 + (f[:, 1] != f[:, 0]) + ((f[:, 2] != f[:, 0]) & (f[:, 2] != f[:, 1]))
 
     def mid(a, b):
+        if not len(a):                                   # scipy gives no array back for no entries
+            return np.zeros(0, np.int64)
         return n - 1 + np.asarray(at[np.minimum(a, b), np.maximum(a, b)]).ravel()
 
     F, L = [M.F[kinds == 1]], [f[kinds == 1, 0]]

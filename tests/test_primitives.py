@@ -70,6 +70,52 @@ def test_a_crossing_no_deeper_than_the_edges_tolerance_is_let_pass():
     assert len(selfx.crossing_deeper(V, F, 0.02)) == 2
 
 
+def test_a_split_ring_that_waves_is_laid_flat_with_its_slot_open():
+    n, a = 5, np.linspace(0.06, 2 * np.pi - 0.06, 72)    # a waving ring has more length round it than a flat one has room for
+    A, R = np.meshgrid(a, np.linspace(4, 8, n), indexing="ij")
+    x, y = R * np.cos(A), R * np.sin(A)
+    i = (np.arange(len(a) - 1)[:, None] * n + np.arange(n - 1)).ravel()
+    F = np.r_[np.c_[i, i + 1, i + n + 1], np.c_[i, i + n + 1, i + n]]
+    X = np.c_[x.ravel(), y.ravel(), 0.05 * (x ** 2 - y ** 2).ravel()]
+    uv = primitivesolid._flatten(X, F)
+    assert not primitivesolid._overlaps(uv, F).any()
+    e = F[:, [0, 1]]
+    stretch = np.linalg.norm(uv[e[:, 1]] - uv[e[:, 0]], axis=1) / np.linalg.norm(X[e[:, 1]] - X[e[:, 0]], axis=1)
+    assert 0.9 < stretch.min() and stretch.max() < 1.1
+    # the same ring laid with one end over the other
+    turn = np.repeat(np.linspace(0, 2.2 * np.pi, len(a)), n)
+    assert primitivesolid._overlaps(np.c_[R.ravel() * np.cos(turn), R.ravel() * np.sin(turn)][:, ::-1] * [1, -1], F).any()
+
+
+def test_a_patch_that_meets_itself_behind_an_opening_is_told_from_one_with_holes():
+    import trimesh
+
+    F = np.asarray(trimesh.creation.torus(10.0, 3.0, major_sections=24, minor_sections=12).faces)
+    assert primitivesolid._handles(F) == 1 and primitivesolid._handles(F[1:]) == 1
+    m = trimesh.creation.icosphere(3)
+    F = np.asarray(m.faces)
+    assert primitivesolid._handles(F[1:]) == 0 and primitivesolid._handles(F[np.abs(m.triangles_center[:, 2]) < 0.5]) == 0
+
+
+def test_faces_read_back_in_another_order_are_still_known():
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from loadpath.stepedit import Model
+
+    f = Model(BRepPrimAPI_MakeBox(3.0, 4.0, 5.0).Shape()).faces
+    order = [3, 0, 5, 1, 4, 2]
+    assert primitivesolid._same_faces(f, [f[i] for i in order]).tolist() == order
+
+
+def test_a_diagonal_drawn_by_two_faces_is_halved_in_one():
+    from loadpath.productfit import _undoubled
+
+    V = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    F = np.array([[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]])
+    m = _undoubled(V, F, np.array([0, 0, 1, 1]))
+    assert m.is_watertight and m.is_winding_consistent and len(m.faces) == 6 and m.euler_number == 2 and abs(m.area - 2) < 1e-12
+
+
 if __name__ == "__main__":
     import sys
 

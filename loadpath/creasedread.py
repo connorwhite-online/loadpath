@@ -4,9 +4,11 @@ A quad cage cannot follow the creases of a designed shell: on the Ploopy mouse's
 the cage's edges caught 1.0 m of it in pieces with 340 loose ends, and 935 of the STEP's 1,109 broken joins ran into one
 of those ends. The mesh's own edges are whole lines, so here they are the borders: every line sharper than the angle that
 leaves the fewest loose ends, and where one fades out inside a surface, on along what is left of it to the next line.
-A band that bends tighter than one spline net over its whole region could follow (a fillet) is cut out too, along the calm
-ground beside it. Flat regions become planes; the rest is meshed evenly, finer where it is narrow or tightly curved. Checked against two of that mouse's shells and two domes
-that meet in a rim; its button cover, all long rounded slots, is not solved (docs/TRUTH-EVALS.md).
+A band that bends tighter than one spline net over its whole region could follow (a rounding) is cut out too, along the
+shortest line that parts it from the calm ground, and that line evened out along the surface. Flat regions become planes;
+the rest is meshed evenly, finer where it is narrow or tightly curved. A mesh whose walls run through each other is cut
+down to the solid it encloses first. Checked against that mouse's three shells, among them the button cover, all long
+rounded slots, and two domes that meet in a rim (docs/TRUTH-EVALS.md).
 """
 from __future__ import annotations
 
@@ -101,15 +103,15 @@ def _regions(m, cut):
     return m
 
 
-def _bend(m, sharp):
+def _bend(m, sharp, turn=np.pi / ACROSS):
     """The facet size a point's curvature allows, as a function of the point: the radius it bends with, read off the angles
-    between the CAD's own facets (a cubic follows a circle over that length to 0.3% of it), growing no faster than GRADE
-    away from there."""
+    between the CAD's own facets, times the turn a facet may take, growing no faster than GRADE away from there. ACROSS of
+    them go round half a circle, the most that a face goes round once a ring is halved."""
     from scipy.spatial import cKDTree
 
     tall = m.area[m.f].sum(1) / np.maximum(m.length, 1e-12)                  # the two facets' mean height
     on = ~sharp & (tall * m.angle / 8 > FLAT)                                # a turn that shows: rounding tilts the slimmest facets
-    size = np.clip(tall[on] / m.angle[on], FINEST, COARSEST)
+    size = np.clip(turn * tall[on] / m.angle[on], FINEST, COARSEST)
     tight = size < COARSEST
     if not tight.any():
         return lambda X: np.full(len(X), COARSEST)
@@ -120,6 +122,14 @@ def _bend(m, sharp):
     X, step = X[i, 0] * (1 - t[:, None]) + X[i, 1] * t[:, None], np.floor(np.log2(size[i] / FINEST) * 2)
     trees = [(FINEST * 2 ** (b / 2), cKDTree(X[step == b])) for b in np.unique(step)]
     return lambda Q: np.minimum(COARSEST, np.min([h + GRADE * t.query(Q, distance_upper_bound=COARSEST / GRADE)[0] for h, t in trees], axis=0))
+
+
+def _radius(m, sharp):
+    """The radius each CAD facet bends with: its area over the turn at its sides, half of each its own. A fillet's facets
+    read its radius and the ground beside it, turning at one side only, a far larger one."""
+    tall = m.area[m.f].sum(1) / np.maximum(m.length, 1e-12)
+    turn = np.where(~sharp & (tall * m.angle / 8 > FLAT), m.angle * m.length, 0)
+    return 2 * m.area / np.maximum(turn[m.inv].sum(1), 1e-12)
 
 
 def _split(m, limit, bend):
@@ -174,8 +184,11 @@ def _whole(m):
     return m
 
 
-def _bands(m, cut):
-    """The cut edges and those round what bends too tightly for its region's net: SPANS over the region's length."""
+def _bands(m, cut, radius):
+    """The cut edges and those round what bends (radius: of each CAD facet) too tightly for its region's net: SPANS over the
+    region's length, two to each radius. A CAD facet reads its own radius loosely, so the line between the two is the
+    shortest that still parts them: a tooth narrower than two of the facets a strip one radius wide
+    gets costs more to go round than it holds."""
     from .primitivesolid import SPANS
 
     _regions(m, cut)
@@ -183,12 +196,27 @@ def _bands(m, cut):
     lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
     np.minimum.at(lo, m.c, C)
     np.maximum.at(hi, m.c, C)
-    tight = m.want[m.F].mean(1) < np.minimum((hi - lo).max(1) / SPANS, 0.99 * COARSEST)[m.c]
-    for keep in (True, False):                           # a crumb of either, too small for four facets a side, goes with what is round it
-        k, part = R._parts(m.f, ~cut & (tight[m.f[:, 0]] == tight[m.f[:, 1]]), len(m.F))
-        area = np.bincount(part, m.area, k)
-        side = np.bincount(part, m.want[m.F].mean(1) * m.area, k) / np.maximum(area, 1e-30)
-        tight ^= (tight == keep) & (area < 4 * side ** 2)[part]
+    tight = radius[m.facet] < (2 * (hi - lo).max(1) / SPANS)[m.c]
+
+    def crumbs(tight):                                   # of either, too small for four facets a side: they go with what is round them
+        for keep in (False, True):
+            k, part = R._parts(m.f, ~cut & (tight[m.f[:, 0]] == tight[m.f[:, 1]]), len(m.F))
+            area = np.bincount(part, m.area, k)
+            side = np.bincount(part, m.want[m.F].mean(1) * m.area, k) / np.maximum(area, 1e-30)
+            tight = tight ^ ((tight == keep) & (area < 4 * side ** 2)[part])
+        return tight
+
+    was = crumbs(tight)
+    tight = _divided(m, ~cut, np.where(was, -1, 1) * m.area * ACROSS / (2 * m.want[m.F].mean(1)))
+    given = was & ~tight                                 # where a strip tapers, what it gives up may be all that holds two surfaces apart
+    part = R._parts(m.f, ~cut & (was[m.f[:, 0]] == was[m.f[:, 1]]), len(m.F))[1]
+    k, lost = R._parts(m.f, ~cut & given[m.f].all(1), len(m.F))
+    e = m.f[~cut & (given[m.f[:, 0]] != given[m.f[:, 1]])]
+    e = np.where(given[e[:, :1]], e, e[:, ::-1])
+    e = e[~was[e[:, 1]]]
+    sides = np.unique(np.stack([lost[e[:, 0]], part[e[:, 1]]], 1), axis=0)
+    tight |= given & (np.bincount(sides[:, 0], minlength=k) > 1)[lost]
+    tight = crumbs(tight)
     return cut | (tight[m.f[:, 0]] != tight[m.f[:, 1]])
 
 
@@ -244,6 +272,21 @@ def _run_on(m, sharp, theta):
     return cut
 
 
+def _divided(m, on, lean):
+    """The faces on the negative side of the division that costs least: |lean| for each face on the side it does not lean to, and
+    the length of the edges (of those `on`) between the two sides."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import breadth_first_order, maximum_flow
+
+    n, unit = len(m.F), 1e4                              # whole numbers: a tenth of a micron
+    (i, j), w = m.f[on].T, np.maximum(unit * m.length[on], 1).astype(np.int32)
+    s, t, x = np.flatnonzero(lean < 0), np.flatnonzero(lean > 0), np.rint(unit * np.abs(lean)).astype(np.int32)
+    G = sp.coo_matrix((np.r_[w, w, x[s], x[t]], (np.r_[i, j, np.full(len(s), n), t], np.r_[j, i, s, np.full(len(t), n + 1)])), shape=(n + 2,) * 2).tocsr()
+    out = np.zeros(n + 2, bool)
+    out[breadth_first_order((G - maximum_flow(G, n, n + 1).flow > 0).astype(np.int8), n, return_predecessors=False)] = True
+    return out[:n]
+
+
 def _parted(m, cut, theta):
     """The cut lines, with the cheapest further line wherever one has the same region on both sides, as a single loop round
     a handle does: the least cut between its two banks, an edge as long as it is flat."""
@@ -283,6 +326,42 @@ def _parted(m, cut, theta):
     return cut
 
 
+def untangled(mesh):
+    """A closed clean mesh whose walls run through each other by more than an edge's tolerance, as its solid part alone: what
+    its surface goes round the right way, cut out exactly. A wall that has passed through the next one leaves a pocket
+    inside out between them, and no material. (mesh, whether it was)"""
+    from .primitivesolid import GAP
+    from .selfx import crossing_deeper
+
+    V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces).astype(np.int64)
+    if not len(crossing_deeper(V, F, GAP)):
+        return mesh, False
+    import igl.copyleft.cgal as exact
+    import manifold3d
+
+    V, F = exact.mesh_boolean(V, F, np.zeros((0, 3)), np.zeros((0, 3), np.int64), "union")[:2]
+    got = manifold3d.Manifold(manifold3d.Mesh64(np.asarray(V, float), np.asarray(F).astype(np.uint64))).simplify(FLAT / 10)      # the cuts leave needles
+    if got.status() != manifold3d.Error.NoError or got.is_empty():
+        return mesh, False
+    got = got.to_mesh64()
+    return _pointless(np.asarray(got.vert_properties)[:, :3], np.asarray(got.tri_verts).astype(np.int64), FLAT / 10), True
+
+
+def _pointless(V, F, near):
+    """The closed mesh with points joined by edges shorter than `near` made one, and the sheets that then only touch there
+    parted: an opening no wider than that is where a cut pinched the surface, and not one of the part's."""
+    import trimesh
+
+    from .subdcrease import _unpinched
+
+    e = np.sort(F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1)
+    _, c = R._parts(e, np.linalg.norm(V[e[:, 0]] - V[e[:, 1]], axis=1) < near, len(V))
+    _, first, c = np.unique(c, return_index=True, return_inverse=True)
+    F = c[F]
+    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+    return _unpinched(trimesh.Trimesh(V[first], F, process=False))
+
+
 def read(mesh, progress=None):
     """What `primitivesolid.faces` takes, from a clean closed mesh: points, faces, a label a face (a plane's number, or
     below -1 for a surface to be fitted), planes, facet size a face, the mesh's own scatter and the way back onto it. None
@@ -307,7 +386,8 @@ def read(mesh, progress=None):
     sharp = m.sharp(theta)
     small = ~sharp & (m.area[m.f].min(1) > 1e-4)                             # facets of a smooth surface sag an eighth of length times turn
     sigma = max(float(np.sqrt(np.average((m.length[small] * m.angle[small] / 8) ** 2, weights=m.length[small]))), 1e-3)
-    bend = _bend(m, sharp)
+    bend, radius = _bend(m, sharp, 1.0), _radius(m, sharp)
+    fine = _bend(m, sharp)
     m.want = bend(m.V)
     size = lambda m: np.clip(2 * m.width()[0] / ACROSS, FINEST, COARSEST)    # noqa: E731
 
@@ -319,15 +399,16 @@ def read(mesh, progress=None):
     m = _split(_regions(m, sharp), limit, bend)
     sharp = m.sharp(theta)
     cut = _parted(m, _run_on(m, sharp, theta), theta)
-    m = _split(_whole(_regions(m, _bands(m, cut))), limit, bend)
-    m = _split(_lengths(m), limit, bend)
+    m = _whole(_regions(m, _bands(m, cut, radius)))
+    m.want = fine(m.V)
+    m = _split(_lengths(_split(m, limit, fine)), limit, fine)
     h = size(m)
     if progress:
         progress(f"creases: {len(h)} regions cut at {np.degrees(theta):.0f} deg, {int(cut.sum() - sharp.sum())} edges run on")
     def skin(X):
         return igl.point_mesh_squared_distance(np.asarray(X, float), V0, F0)[2]
 
-    return dict(_meshed(m, h, theta, bend, skin), tangent={}, sigma=sigma, turn=theta, skin=skin)
+    return dict(_meshed(m, h, theta, fine, skin), tangent={}, sigma=sigma, turn=theta, skin=skin)
 
 
 def _meshed(m, h, theta, bend, skin):
@@ -337,6 +418,7 @@ def _meshed(m, h, theta, bend, skin):
     from scipy.spatial import cKDTree
 
     P, FF, LL, HH, VV, top = [], [], [], [], [m.V], len(m.V)
+    held = np.unique(m.u[m.sharp(theta)])
     inside = m.sharp(theta)
     inside &= m.c[m.f[:, 0]] == m.c[m.f[:, 1]]
     for k in range(len(h)):
@@ -383,8 +465,57 @@ def _meshed(m, h, theta, bend, skin):
     m = _split(_Mesh(V, F, N / np.maximum(np.linalg.norm(N, axis=1), 1e-30)[:, None], c, bend(V)), limit, bend)
     V = m.V
     V[len(used):] = skin(V[len(used):])
-    m.V = V
-    return dict(points=V, faces=m.F, labels=kind[_blunt(m)], surfaces=P, h=np.minimum(h[m.c], m.want[m.F].mean(1)))
+    m = _even(_Mesh(V, m.F, m.N, m.c, m.want), np.isin(np.arange(len(V)), np.searchsorted(used, held)), kind, skin)
+    V = m.V
+    given = np.zeros(len(m.F), bool)
+    while True:                                          # a tip is given face by face, and what is left may be a tooth; none is given back
+        c = np.where(given, m.c, _blunt(m))
+        if (c == m.c).all():
+            break
+        given, m.c = given | (c != m.c), c
+    return dict(points=V, faces=m.F, labels=kind[_swept(m, m.c, kind)], surfaces=P, h=np.minimum(h[m.c], m.want[m.F].mean(1)))
+
+
+def _even(m, held, kind, skin):
+    """The mesh with the borders that cross smooth ground slid along it until they wave no shorter than twice a strip is wide:
+    they were cut facet by facet, and nothing there says where between two facets. Points of sharp lines (held) and of
+    flats, and where three regions meet, stay. Taubin's low-pass (1995), which does not shrink a loop."""
+    import scipy.sparse as sp
+
+    n, x = len(m.V), m.c[m.f[:, 0]] != m.c[m.f[:, 1]]
+    line = np.bincount(m.u[x].ravel(), minlength=n)
+    fixed = held.copy()
+    fixed[m.F[kind[m.c] >= 0]] = True
+    slid = (line == 2) & ~fixed
+    near = slid.copy()
+    for _ in range(ACROSS // 2):                         # what lies beside goes along
+        near[m.u[near[m.u].any(1)]] = True
+    free = slid | (near & (line == 0) & ~fixed)
+    if not slid.any():
+        return m
+    i, j = np.r_[m.u, m.u[:, ::-1]].T
+    on = np.where(slid[i], np.r_[x, x], free[i])         # a border's point follows its line, any other what is round it
+    A = sp.csr_matrix((np.ones(on.sum()), (i[on], j[on])), shape=(n, n))
+    at, k = np.flatnonzero(free), np.asarray(A.sum(1)).ravel()
+    A = sp.diags(1 / k[at]) @ A[at]
+    stop = 1 - np.cos(np.pi / ACROSS)                    # a wave of twice ACROSS edges
+    V = m.V.copy()
+    for q in range(4 * ACROSS ** 2):                     # what passes along a line of n edges in n^2 steps, for that wave
+        w = 0.5 if q % 2 == 0 else -1 / (1 / 0.5 - stop)
+        V[at] += w * (A @ V - V[at])
+        if q % ACROSS == ACROSS - 1:
+            V[at] = skin(V[at])
+    V[at] = skin(V[at])
+    for _ in range(n):                                   # none is turned over for it
+        T, O = V[m.F], m.V[m.F]
+        a, b = (np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) for t in (T, O))
+        bad = (a * b).sum(1) < 0.25 * (b * b).sum(1)
+        back = np.unique(m.F[bad])
+        back = back[(V[back] != m.V[back]).any(1)]
+        if not len(back):
+            break
+        V[back] = m.V[back]
+    return _Mesh(V, m.F, m.N, m.c, m.want)
 
 
 def _same(a, b):
@@ -394,21 +525,68 @@ def _same(a, b):
 
 
 def _blunt(m):
-    """The regions with the points of their wedges, thinner than the tolerance of the two edges they lie between, given to the side they lie along:
-    no face can be trimmed between two lines that close."""
-    from .primitivesolid import GAP
+    """The regions with the points of their wedges and their waists given to the side they bend to least, where the lines on
+    their two sides are nearer than they may miss and be drawn off by: no face can be trimmed between two lines that close."""
+    from scipy.spatial import cKDTree
 
-    T, c = m.V[m.F], m.c.copy()
-    long = np.linalg.norm(np.roll(T, -1, 1) - T, axis=2)
-    side, thin = m.inv[np.arange(len(T)), long.argmax(1)], 2 * m.area / np.maximum(long.max(1), 1e-30) < 2 * GAP
-    far = np.where(m.f[side, 0] == np.arange(len(T)), m.f[side, 1], m.f[side, 0])
-    for _ in range(100):
-        k = c[m.f]
-        rim = np.zeros(len(m.V), bool)
-        rim[m.u[k[:, 0] != k[:, 1]].ravel()] = True
-        go = thin & rim[m.F].all(1) & (c[far] != c) & (np.bincount(c, minlength=c.max() + 1)[c] > 1)
-        go &= ~(go[far] & (far < np.arange(len(T))))                         # not two at once into each other
-        if not go.any():
-            break
-        c[go] = c[far[go]]
+    from .primitivesolid import DRAWN, GAP
+
+    c, out, C, wide = m.c, m.c.copy(), m.V[m.F].mean(1), 2 * (GAP + DRAWN)
+    on = np.flatnonzero(c[m.f[:, 0]] != c[m.f[:, 1]])
+    k = np.ceil(m.length[on] / (wide / 4)).astype(int)
+    i = np.repeat(np.arange(len(on)), k)
+    t = ((np.arange(len(i)) - np.repeat(np.cumsum(k) - k, k) + 0.5) / k[i])[:, None]
+    X, e = m.V[m.u[on[i], 0]] * (1 - t) + m.V[m.u[on[i], 1]] * t, on[i]
+    if not len(X):
+        return out
+    tree = cKDTree(X)
+    for j in np.flatnonzero((tree.query(C)[0] < wide / 2) & (np.bincount(c)[c] > 1)):
+        q = np.unique(e[tree.query_ball_point(C[j], wide)])                  # the lines near it, and where each comes nearest
+        q = q[(c[m.f[q]] == c[j]).any(1)]
+        f = m.f[q]
+        f = np.where(c[f[:, 0]] == c[j], f[:, 1], f[:, 0])                   # the face across the line there
+        way = m.V[m.u[q, 1]] - m.V[m.u[q, 0]]
+        d = m.V[m.u[q, 0]] - C[j]
+        d = d + np.clip(-(d * way).sum(1) / (way * way).sum(1), 0, 1)[:, None] * way
+        r = np.linalg.norm(d, axis=1)
+        square = np.abs((d * way).sum(1)) < 0.5 * r * np.linalg.norm(way, axis=1)               # straight across to it, not along it
+        across = square[:, None] & square & (r[:, None] + r < wide) & (d @ d.T < -0.5 * r[:, None] * r)     # and one either side
+        if across.any():
+            f = f[across.any(1)]
+            out[j] = c[f[(m.N[f] @ m.N[j]).argmax()]]
+    # thin for less than a facet's length, the tip of a blunt corner, it is left to the corner to cover
+    go = out != c
+    n, part = R._parts(m.f, go[m.f].all(1) & (c[m.f[:, 0]] == c[m.f[:, 1]]), len(c))
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+    for q in range(3):
+        np.minimum.at(lo, part, m.V[m.F[:, q]])
+        np.maximum.at(hi, part, m.V[m.F[:, q]])
+    return np.where(go & (np.linalg.norm(hi - lo, axis=1) > 2 * FINEST)[part], out, c)
+
+
+def _swept(m, c, kind):
+    """The regions c with their crumbs, pieces with no room for four of the finest facets, given to the surface they bend to
+    least of those beside them, a flat only where there is no other, and never so that it closes round an opening."""
+    from .primitivesolid import _handles
+
+    c, moved = c.copy(), True
+    while moved:                                         # one at a time, as what lies beside the others changes with it
+        n, part = R._parts(m.f, c[m.f[:, 0]] == c[m.f[:, 1]], len(c))
+        area, moved = np.bincount(part, m.area, n), False
+        k = part[m.f]
+        x = k[:, 0] != k[:, 1]
+        k, f, w = np.r_[k[x], k[x][:, ::-1]], np.r_[m.f[x], m.f[x][:, ::-1]], np.tile(m.length[x], 2)
+        turn = w * (m.N[f[:, 0]] * m.N[f[:, 1]]).sum(1)
+        for q in np.flatnonzero(area < 4 * FINEST ** 2)[np.argsort(area[area < 4 * FINEST ** 2])]:
+            i = np.flatnonzero((k[:, 0] == q) & (area[k[:, 1]] > area[q]))
+            curved = kind[c[f[i, 1]]] < 0
+            i = i[curved] if curved.any() else i
+            J = part == q
+            to, at = np.unique(k[i, 1], return_inverse=True)
+            for b in to[np.argsort(-np.bincount(at, turn[i], len(to)) / np.maximum(np.bincount(at, w[i], len(to)), 1e-30))] if len(to) else ():
+                if not _handles(m.F[J | (part == b)]):
+                    c[J], moved = c[np.flatnonzero(part == b)[0]], True
+                    break
+            if moved:
+                break
     return c

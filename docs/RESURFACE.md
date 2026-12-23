@@ -262,7 +262,9 @@ blend. A shape that is not made of them (the mouse, a creased freeform shell) is
 A clean mesh (a CAD export, not a generated one) whose sharp edges run in whole lines is cut along them by `creasedread.py`, and
 `primitivesolid.py` gives each region one trimmed face: planes where it is flat, one cubic spline net where it is not. Sharp
 lines stay exact; a crease that fades out is run on to the next line, and joins that are smooth in the mesh are fitted
-smooth. Lines that stop short, or lie all over the mesh, mean noise: those meshes go on as below. The result carries
+smooth. A rounding too tight for its region's net to follow is cut out as a strip, along the shortest line that parts it from
+the calm ground. A mesh whose walls run through each other is first cut down to the solid it encloses, exactly
+(`patches.crossedItself`): the button cover's do along 20 mm of one slot, 38 mm³ of it. Lines that stop short, or lie all over the mesh, mean noise: those meshes go on as below. The result carries
 its Class-A grade, or why it has none (`quality.error`: a face too thin to grade), and is kept either way.
 
 ## Closed product meshes

@@ -14,7 +14,7 @@ usual route runs.
 
 Assumes the blends of a noisy mesh are few: a shape that is mostly freeform is a cage's job (`SHARE`). A clean one cut
 along its creases (`creasedread`) may be all blends; there, joins that the mesh runs smoothly across are fitted smooth
-(`Shell.settle`). Checked against the SO-ARM101 arms and a boxy pod, on jittered copies, and two shells of the Ploopy
+(`Shell.settle`). Checked against the SO-ARM101 arms and a boxy pod, on jittered copies, and three shells of the Ploopy
 mouse (docs/TRUTH-EVALS.md).
 """
 from collections import Counter, defaultdict
@@ -32,6 +32,7 @@ from .selfx import crossing_deeper
 
 SHARE = 0.5               # of the area read as flats and cylinders: under half, the part is a blend with flats on it
 ON = 0.004                # mm: an exact border's curve lies this near its surfaces (STEP's own reading tolerance is 0.01)
+DRAWN = 0.01               # mm: how near its edges and faces a solid is drawn to be checked
 GAP = 0.02                # mm: a blend's border may miss its curve by this, the edge's stated tolerance
 ROUNDS = 25
 SMOOTH = 0.1              # degrees: two faces that meet within this are smooth (Class-A practice, see classa)
@@ -121,7 +122,7 @@ def _drawn(face, area, blend=False, slack=0.0, stands=None):
     from OCP.TopLoc import TopLoc_Location
     from OCP.TopoDS import TopoDS
 
-    BRepMesh_IncrementalMesh(face, 0.01, False, 0.1, False)
+    BRepMesh_IncrementalMesh(face, DRAWN, False, 0.1, False)
     t = BRep_Tool.Triangulation_s(face, TopLoc_Location())
     if t is None:
         return False
@@ -223,6 +224,33 @@ def _onward(on, opp, comp):
             k = opp[k]
         out[q] = k
     return out
+
+
+class _Lapped(ValueError):
+    """A region that laid flat comes down on itself, shapes of their own joined by a neck, or that goes round an opening and
+    meets itself, which a face made of its outline would close."""
+
+    def __init__(self, why, whole=False):
+        super().__init__(why)
+        self.whole = whole                               # cut however small it is
+
+
+def _handles(F):
+    """How many openings the patch goes round and meets itself behind: none where its points, sides and faces count as a disc's
+    with holes. A point its border passes twice counts as two."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(F)
+    h = np.stack([F, np.roll(F, -1, axis=1)], 2).reshape(-1, 2)
+    _, at, uses = np.unique(np.sort(h, axis=1), axis=0, return_inverse=True, return_counts=True)
+    by, two = np.argsort(at.ravel(), kind="stable"), uses[at.ravel()] == 2
+    i, j = by[two[by]].reshape(-1, 2).T                  # the two half-edges of each inner side, run opposite ways
+    nxt = lambda e: e - e % 3 + (e + 1) % 3              # noqa: E731
+    fans, fan = connected_components(coo_matrix((np.ones(2 * len(i)), (np.r_[i, nxt(i)], np.r_[nxt(j), j])), shape=(3 * n,) * 2), False)
+    rim = np.flatnonzero(~two)
+    loops = connected_components(coo_matrix((np.ones(len(rim)), (fan[rim], fan[nxt(rim)])), shape=(fans,) * 2), False)[0] - fans + len(np.unique(fan[rim])) if len(rim) else 0
+    return (2 - loops - (fans - len(uses) + n)) // 2
 
 
 class _Creased(ValueError):
@@ -678,6 +706,8 @@ class Shell:
         self.fitted = {c: (jobs[c], got) for c, got in zip(jobs, helpers(_solve, [j[0] for j in jobs.values()], _threads()))}
 
     def _make_blend(self, c):
+        if self.skin is not None and _handles(self.F[self.comp == c]):
+            raise _Lapped("a blend round an opening", True)
         if c in self.fitted:
             job, got = self.fitted[c]
         else:
@@ -872,7 +902,11 @@ class Shell:
                     if np.median(np.abs((self.N[f] * self.P[k].normal(self.C[f])).sum(1))) > R.LEAN:
                         n = self.P[k].normal(p)
                 rows.append((key, t, p, n))
-        clean = None if self.skin is None else (self.skin(X0[F].mean(1)), self.fa[J], self.N[J])
+        clean = None
+        if self.skin is not None:                        # facing as the mesh does round each face: a CAD mesh has stray slivers back to front
+            round_ = np.zeros(X0.shape)
+            np.add.at(round_, F, (self.fa[J, None] * self.N[J])[:, None])
+            clean = self.skin(X0[F].mean(1)), self.fa[J], round_[F].sum(1)
         return (X, X0, F, [(*chains[key][1:], t, p, n) for key, t, p, n in rows], self.h[c], 1.5 * self.sigma, clean), (rows, chains)
 
 
@@ -909,6 +943,8 @@ def _solve(X, X0, F, borders, h, aim, clean):
     for _ in range(0 if clean else 8):
         X[~rim] = 0.5 * X[~rim] + 0.5 * (near @ X)[~rim]
     uv = _flatten(X, F)
+    if clean and clean[1][_overlaps(uv, F)].sum() > h * h:
+        raise _Lapped("a blend that does not lie flat")
     area = 0.5 * np.linalg.norm(np.cross(X[F[:, 1]] - X[F[:, 0]], X[F[:, 2]] - X[F[:, 0]]), axis=1).sum()
     Ub = np.concatenate([np.stack([np.interp(t, t0, uv[idx, k]) for k in (0, 1)], 1) for t0, idx, t, _, _ in borders])
     Yb, Nb = (np.concatenate([q[k] for q in borders]) for k in (3, 4))
@@ -938,12 +974,48 @@ def _solve(X, X0, F, borders, h, aim, clean):
     return poles, knots, np.split(Ub, np.cumsum([len(q[2]) for q in borders])[:-1]), (V, Y, share, soft, clean and clean[2])
 
 
+def _border(F):
+    """A patch's directed border edges."""
+    e = F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    n = F.max() + 1
+    return e[~np.isin(e[:, 0] * n + e[:, 1], e[:, 1] * n + e[:, 0])]
+
+
+def _overlaps(uv, F):
+    """The faces of a flat patch that lie over another part of it: its border winds round them twice."""
+    e, c, out = _border(F), uv[F].mean(1), np.zeros(len(F), bool)
+    for k in range(0, len(F), 2000):
+        a, b = uv[e[:, 0]] - c[k:k + 2000, None], uv[e[:, 1]] - c[k:k + 2000, None]
+        out[k:k + 2000] = np.arctan2(a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0], (a * b).sum(-1)).sum(1) > 3 * np.pi
+    return out
+
+
+def _spans(X, F):
+    """Triangles from each border edge of a patch across the gap beside it, to the nearest border point that faces it: a sheet
+    over its slots."""
+    e = _border(F)
+    n = F.max() + 1
+    f = F[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    own = np.flatnonzero(np.isin(f[:, 0] * n + f[:, 1], e[:, 0] * n + e[:, 1])) // 3
+    T = X[F[own]]
+    out = np.cross(X[e[:, 1]] - X[e[:, 0]], np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]))
+    out /= np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+    mid, made = X[e].mean(1), []
+    for k in range(len(e)):
+        d = X[e[:, 0]] - mid[k]
+        r = np.linalg.norm(d, axis=1)
+        far = np.where((d @ out[k] > 0.5 * r) & (out @ out[k] < 0) & ~np.isin(e[:, 0], e[k]), r, np.inf)     # within 60 degrees of straight across
+        j = far.argmin()
+        if np.isfinite(far[j]):
+            made.append([e[k, 1], e[k, 0], e[j, 0]])
+    return np.array(made, np.int64).reshape(-1, 3)
+
+
 def _flatten(X, F, rounds=30):
     """The patch laid flat with its lengths kept as near as its shape allows: as rigid as possible (Liu et al. 2008)
-    from the conformal map; long side along u, normals up."""
+    from the conformal map; long side along u, normals up. Where two arms of a curved patch, either side of a slot, would come
+    down on each other, the slot is laid as part of it, so that it stays open."""
     import igl
-    import scipy.sparse as sp
-    import scipy.sparse.linalg as sl
 
     rim = np.asarray(igl.boundary_loop(F))
     d = np.linalg.norm(X[rim] - X[rim[0]], axis=1)
@@ -954,7 +1026,26 @@ def _flatten(X, F, rounds=30):
         a, b = uv[F[:, 1]] - uv[F[:, 0]], uv[F[:, 2]] - uv[F[:, 0]]
         return uv if (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() > 0 else uv * [1, -1]
 
-    uv = up(uv)
+    uv = _rigid(X, F, up(uv), rounds)
+    over = int(_overlaps(up(uv), F).sum())
+    if over:                                             # they come apart slowly: as long as they do
+        G = np.r_[F, _spans(X, F)]
+        for _ in range(8):
+            held = _rigid(X, G, up(uv), rounds)
+            left = int(_overlaps(up(held), F).sum())
+            if left >= over:
+                break
+            uv, over = held, left
+            if not over:
+                break
+    return up(uv @ np.linalg.eigh(np.cov(uv.T))[1][:, ::-1])
+
+
+def _rigid(X, F, uv, rounds):
+    """The flat patch uv moved until each triangle keeps its shape in X as near as its neighbours let it."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as sl
+
     T = X[F]
     e, g = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]
     n = np.linalg.norm(e, axis=1)
@@ -985,7 +1076,7 @@ def _flatten(X, F, rounds=30):
                 b[:, c] += np.bincount(F[:, i], g[:, c], len(X)) - np.bincount(F[:, j], g[:, c], len(X))
         uv = lu.solve(b)
         uv = np.nan_to_num(uv - uv.mean(0))
-    return up(uv @ np.linalg.eigh(np.cov(uv.T))[1][:, ::-1])
+    return uv
 
 
 def _basis(t, x, slope=False):
@@ -1160,8 +1251,8 @@ def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
         if smooth.any():
             N = sp.csr_matrix(Nb[smooth])
             tilt = sum(K.T @ K for K in (_rows(at(Ub[smooth], du=True), N), _rows(at(Ub[smooth], dv=True), N))) * hold * h ** 2
-        soft, V, Vb = 30 * dens, U.copy(), Ub
-        for i in range(7):
+        soft, V, Vb, missed = 30 * dens, U.copy(), Ub, []
+        for i in range(20):
             A = at(V)
             At = A.T if share is None else A.T.multiply(part).tocsr()
             K, r = dens * (At @ A) + H + soft * E, dens * (At @ Y) + b
@@ -1191,7 +1282,10 @@ def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
                 over[-len(face):] = (w[-len(face):] * face).sum(1) < 0
             if i and miss < 1 and part[over].sum() * dens < h * h:
                 return C.reshape(*n, 3), t, Vb, (V, soft)
-            if i:
+            missed.append(miss)
+            if i > 5 and miss > 0.95 * missed[-4]:       # three more rounds have not brought it nearer
+                break
+            if 0 < i < 6:
                 soft /= 6
     raise _Creased((np.abs(off) > 3 * aim) | over, slide and max(hi - lo) > SPANS * h / 2)
 
@@ -1221,6 +1315,35 @@ def _half(s, c, turn=True):
         even = _even(s, J, _beside(s, J), side)
         side = even if 0 < even.sum() < len(J) else side
     return J[side]
+
+
+def _neck(s, c):
+    """The faces of region c on one side of its narrowest neck: of the lines across its slowest wave (Cheeger's bound), the one
+    shortest for the area it cuts off."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as sl
+
+    J = np.flatnonzero(s.comp == c)
+    A = (_beside(s, J) - sp.identity(len(J))).tocoo()
+    f, T = J[A.row], s.W[s.F]
+    ends = np.linalg.norm(np.roll(T, -1, 1) - T, axis=2)
+    at = np.full(len(s.comp), -1)
+    at[J] = np.arange(len(J))
+    k = at[(s.kept.opp.reshape(-1, 3)[f] // 3)] == A.col[:, None]
+    w = (ends[f] * k).sum(1)
+    G = sp.csr_matrix((w, (A.row, A.col)), shape=A.shape)
+    G = (G + G.T) / 2
+    M, L = s.fa[J], sp.diags(np.asarray(G.sum(1)).ravel()) - G
+    y = sl.eigsh(L.tocsc(), 2, M=sp.diags(M).tocsc(), sigma=-1e-6 * L.diagonal().max() / M.max(), v0=np.ones(len(J)))[1][:, 1]
+    o = np.argsort(y)
+    r = np.empty(len(o), int)
+    r[o] = np.arange(len(o))
+    G = G.tocoo()
+    lo, hi = np.minimum(r[G.row], r[G.col]), np.maximum(r[G.row], r[G.col])
+    across = np.cumsum(np.bincount(lo, G.data, len(o)) - np.bincount(hi, G.data, len(o)))[:-1] / 2     # each side is there twice
+    a = np.cumsum(M[o])
+    k = (across / np.minimum(a, a[-1] - a)[:-1]).argmin()
+    return J[o[:k + 1]]
 
 
 def _beside(s, J):
@@ -1253,6 +1376,21 @@ def _let_go(L, s, J):
         L[J[near]] = L[b[i[near]]]
 
 
+def _joined(L, s, c, failed):
+    """Region c given to the blend it shares most border with, if there is one: across a sharp line only where there is no other way,
+    and not to one that it makes a region with that has failed already."""
+    beside = L[s.other_side(c)]
+    if s.skin is not None:
+        calm = s.calm(c)
+        beside = beside[calm] if (beside[calm] < 0).any() else beside
+    k, n = np.unique(beside[beside < 0], return_counts=True)
+    for to in k[np.argsort(-n, kind="stable")]:
+        if np.flatnonzero((L == to) | (s.comp == c)).tobytes() not in failed:
+            L[s.comp == c] = to
+            return True
+    return False
+
+
 def faces(got, progress=None):
     """Every region of `primitiveread.read`'s result as a face, letting go round what does not build: (Shell, the
     closed OpenCascade shell), or a ValueError."""
@@ -1270,7 +1408,7 @@ def faces(got, progress=None):
             for c in ringed:
                 L[_half(s, c, False)] = L.min() - 1
             s = Shell(W, F, L, P, T, sigma, h, kept, rd < ROUNDS // 5, got.get("skin"), got.get("turn"))
-        out, fail, order, spots, coarse = [], [], [], {}, {}
+        out, fail, order, spots, coarse, lapped = [], [], [], {}, {}, {}
         for exact in (True, False):
             if not exact and fail:
                 break
@@ -1285,6 +1423,8 @@ def faces(got, progress=None):
                         if not declines(exc):
                             raise
                         fail.append(c)
+                        if isinstance(exc, _Lapped):
+                            lapped[c] = exc.whole
                         spots[c], coarse[c] = getattr(exc, "off", []), getattr(exc, "coarse", False)
         if progress:
             progress(f"solid: {len(out)} faces, {len(fail)} to repair")
@@ -1300,7 +1440,7 @@ def faces(got, progress=None):
                 J = J[L[J] >= 0]
                 if len(J):
                     _let_go(L, s, J)
-                else:
+                elif s.area[c] >= 4 * s.h[c] ** 2 or not _joined(L, s, c, failed):
                     L[_half(s, c)] = L.min() - 1
             continue
         for c in fail:
@@ -1308,6 +1448,9 @@ def faces(got, progress=None):
             if s.label[c] < 0:
                 again = J.tobytes() in failed            # split and joined back: only new ground helps
                 failed.add(J.tobytes())
+                if c in lapped and (lapped[c] or s.area[c] >= 4 * s.h[c] ** 2):
+                    L[_neck(s, c)] = L.min() - 1
+                    continue
                 if coarse[c] and not again:
                     L[_half(s, c, False)] = L.min() - 1
                     continue
@@ -1319,13 +1462,7 @@ def faces(got, progress=None):
                 if not again and s.area[c] >= 4 * s.h[c] ** 2:
                     L[_half(s, c)] = L.min() - 1
                     continue
-                beside = L[s.other_side(c)]
-                if s.skin is not None:                   # across a sharp line only where there is no other way
-                    calm = s.calm(c)
-                    beside = beside[calm] if (beside[calm] < 0).any() else beside
-                if not again and (beside < 0).any():                 # too small to split: part of the blend it shares most border with
-                    k, n = np.unique(beside[beside < 0], return_counts=True)
-                    L[J] = k[n.argmax()]
+                if not again and _joined(L, s, c, failed):       # too small to split
                     continue
                 ball = np.asarray(tree.query_ball_point(s.C[J].mean(0), 2 * s.h[c] + np.sqrt(s.area[c] / np.pi)))
                 if s.skin is not None:                   # on this side of the sharp lines, one region of its own
@@ -1397,15 +1534,39 @@ def _flaws(shell, regions):
     fs = Model(back).faces
     if len(fs) != len(regions):
         raise ValueError("a STEP that reads back with other faces")
+    regions = np.asarray(regions)[_same_faces(Model(shell).faces, fs)]
     bad = [i for i, f in enumerate(fs) if not _valid(f)]
-    m, ids = tessellate(back, deflection=0.01)
+    m, ids = tessellate(back, deflection=DRAWN)
     m.merge_vertices()
     F = np.asarray(m.faces)
     keep = (F != np.roll(F, 1, axis=1)).all(1)
     F, ids = F[keep], ids[keep]
     x = crossing_deeper(m.vertices, F, GAP)
     empty = np.union1d(np.setdiff1d(np.arange(len(regions)), ids), bad).astype(int)
+    if not len(empty) and not len(x):                    # one drawn short of its own border leaves the skin open: the face that is most round the gap
+        e = np.sort(np.stack([F, np.roll(F, -1, axis=1)], 2).reshape(-1, 2), axis=1)
+        _, at, n = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+        gap = np.where(n[at.ravel()] % 2 == 1, np.linalg.norm(m.vertices[e[:, 0]] - m.vertices[e[:, 1]], axis=1), 0)           # four at a diagonal two faces share is `_undoubled`'s
+        empty = np.bincount(np.repeat(ids, 3), gap).argmax()[None] if gap.any() else empty
     return [(regions[i], None) for i in empty] + [(regions[ids[i]], m.vertices[F[i]].mean(0)) for i in x]
+
+
+def _same_faces(a, b):
+    """Which of the faces a each of b is, by where its middle is and how large it is: a STEP is not always read in the order
+    it was written."""
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    from scipy.optimize import linear_sum_assignment
+    from scipy.spatial.distance import cdist
+
+    def key(f):
+        g = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(f, g)
+        p = g.CentreOfMass()
+        return [p.X(), p.Y(), p.Z(), np.sqrt(abs(g.Mass()))]
+
+    d = np.nan_to_num(cdist([key(f) for f in b], [key(f) for f in a]), nan=1e6, posinf=1e6)     # an empty face has no middle: it is what is left over
+    return linear_sum_assignment(d)[1]
 
 
 def solid(got, progress=None):
@@ -1450,6 +1611,11 @@ def recover(source, out, tolerance, target, check, progress):
     for layout, read in (("primitives", R.read), ("creases", creasedread.read)):
         start = time.perf_counter()
         try:
+            crossed = False
+            if layout == "creases":
+                source, crossed = creasedread.untangled(source)
+                if crossed and progress:
+                    progress("the input runs through itself: only its solid part is taken")
             got = read(source, progress)
             if got is None or got.get("share", 1.0) < SHARE:
                 continue
@@ -1457,6 +1623,8 @@ def recover(source, out, tolerance, target, check, progress):
             shape, kinds = solid(got, progress)
             stages["fit"] = round(time.perf_counter() - start - stages["read"], 3)
             patch = dict(layout=layout, faces=kinds, surfaces=len(got["surfaces"]), tangent=len(got["tangent"]) // 2, specks=specks)
+            if crossed:
+                patch["crossedItself"] = True
             if "share" in got:
                 patch["share"] = round(got["share"], 3)
             with TemporaryDirectory(dir=Path(out).parent if out else None) as tmp:
