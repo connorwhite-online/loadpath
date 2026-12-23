@@ -13,7 +13,7 @@ on:
         default: "180"
       limit_gb:
         description: "Kill the run above this resident size (GB), after dumping its stack"
-        default: "13"
+        default: "9"
 permissions:
   contents: read
 jobs:
@@ -52,7 +52,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           EVERY: ${{ inputs.every }}
         run: |
-          free -g | head -2
+          free -g | head -2 | tee mem.txt
           python -m loadpath enclosure "out/$BRIEF" --quick --run > enc.log 2>&1 &
           P=$!
           limit=$((LIMIT_GB * 1048576)); t0=$SECONDS; last=0
@@ -64,9 +64,14 @@ jobs:
               echo "=== t=$((SECONDS - t0)) s rss=$R ===" >> dumps.txt
               for q in $(pgrep -f "loadpath"); do sudo env "PATH=$PATH" py-spy dump -p $q >> dumps.txt 2>&1 || true; done
             fi
+            for g in 4 6 8; do
+              if [ "$R" -gt $((g * 1048576)) ] && [ ! -e "dump_${g}gb.txt" ]; then
+                sudo env "PATH=$PATH" py-spy dump -p $P > "dump_${g}gb.txt" 2>&1 || true
+              fi
+            done
             if [ "$R" -gt "$limit" ]; then sudo env "PATH=$PATH" py-spy dump -p $P > dump_limit.txt 2>&1 || true; kill -9 $P; echo killed >> rss.log; break; fi
             if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> rss.log; pkill -f loadpath; break; fi
-            sleep 5
+            sleep 2
           done
           wait $P || true
           sort -k2 -n rss.log | tail -1
@@ -80,3 +85,4 @@ jobs:
             rss.log
             dump_*.txt
             dumps.txt
+            mem.txt
