@@ -7,6 +7,9 @@ on:
       tier:
         description: fast or full
         default: fast
+      cases:
+        description: "Case ids, space separated (blank: the tier's cases)"
+        default: ""
   push:
     branches: [main]
     # resurface and the modules that decide its shape: a bad fold repair in fairfit.py once went by unrun
@@ -25,6 +28,7 @@ jobs:
       OMP_NUM_THREADS: "1"
       LOADPATH_TRUTH_CACHE: ${{ github.workspace }}/.truth-cache
       TIER: ${{ inputs.tier || 'fast' }}
+      CASES: ${{ inputs.cases }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,7 +44,7 @@ jobs:
           key: truth-${{ hashFiles('loadpath/evals/truth/manifest.json') }}
       - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
       - name: Run the tier
-        run: python -m loadpath.evals.truth.run --tier "$TIER" --out truth-out --baseline loadpath/evals/truth/baseline.json --gate regressions
+        run: python -m loadpath.evals.truth.run $CASES --tier "$TIER" --out truth-out --baseline loadpath/evals/truth/baseline.json --gate regressions
       - name: Table
         if: always()
         run: cat truth-out/results.md >> "$GITHUB_STEP_SUMMARY"

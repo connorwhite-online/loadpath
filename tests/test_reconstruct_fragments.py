@@ -392,3 +392,22 @@ def test_zero_thickness_specks_are_dropped_in_one_pass():
 if __name__ == "__main__":
     test_zero_thickness_specks_are_dropped_in_one_pass()
     print("ok")
+
+def test_a_body_standing_apart_is_joined_by_a_bar_of_the_minimum_member():
+    # a preserved ring the optimizer left 6 mm from the part (so101-rotation-pitch-stall): one bar of the
+    # minimum member across, inside the envelope, and never through a keep-out
+    import manifold3d as m3d
+
+    from loadpath.reconstruct import _bridge_loose
+
+    a = m3d.Manifold.cube((10, 10, 10))
+    b = m3d.Manifold.cube((4, 4, 4)).translate((16, 3, 3))
+    part = a + b
+    kept = [a, b]
+    clip = m3d.Manifold.cube((30, 10, 10))
+    joined, bodies, vol = _bridge_loose(part, kept, 2.0, clip)
+    assert len(bodies) == 1 and 0 < vol < 30
+    # a keep-out across the whole way: no bar, the body stays loose and is counted
+    wall = m3d.Manifold.cube((2, 30, 30)).translate((11, -10, -10))
+    joined, bodies, vol = _bridge_loose(part, kept, 2.0, clip - wall)
+    assert len(bodies) == 2 and vol == 0.0
