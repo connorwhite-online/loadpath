@@ -55,22 +55,28 @@ jobs:
           free -g | head -2 | tee mem.txt
           python -m loadpath enclosure "out/$BRIEF" --quick --run > enc.log 2>&1 &
           P=$!
-          limit=$((LIMIT_GB * 1048576)); t0=$SECONDS; last=0
+          t0=$SECONDS; last=0; floor=1200000
           while kill -0 $P 2>/dev/null; do
-            R=$(ps -o rss= -p $P | tr -d ' '); [ -z "$R" ] && break
-            echo "$(date +%T) $R" >> rss.log
+            R=$(ps -eo rss=,args= | awk '/[l]oadpath/ {s += $1} END {print s + 0}')
+            A=$(awk '/MemAvailable/ {print $2}' /proc/meminfo)
+            echo "$(date +%T) $R avail=$A" >> rss.log
             if [ $((SECONDS - last)) -ge "$EVERY" ]; then
               last=$SECONDS
-              echo "=== t=$((SECONDS - t0)) s rss=$R ===" >> dumps.txt
+              echo "=== t=$((SECONDS - t0)) s rss=$R avail=$A ===" >> dumps.txt
               for q in $(pgrep -f "loadpath"); do sudo env "PATH=$PATH" py-spy dump -p $q >> dumps.txt 2>&1 || true; done
             fi
-            for g in 4 6 8; do
+            for g in 3 5 7; do
               if [ "$R" -gt $((g * 1048576)) ] && [ ! -e "dump_${g}gb.txt" ]; then
-                sudo env "PATH=$PATH" py-spy dump -p $P > "dump_${g}gb.txt" 2>&1 || true
+                for q in $(pgrep -f "loadpath"); do sudo env "PATH=$PATH" py-spy dump -p $q >> "dump_${g}gb.txt" 2>&1 || true; done
               fi
             done
-            if [ "$R" -gt "$limit" ]; then sudo env "PATH=$PATH" py-spy dump -p $P > dump_limit.txt 2>&1 || true; kill -9 $P; echo killed >> rss.log; break; fi
-            if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> rss.log; pkill -f loadpath; break; fi
+            if [ "$A" -lt "$floor" ]; then
+              for q in $(pgrep -f "loadpath"); do sudo env "PATH=$PATH" py-spy dump -p $q >> dump_limit.txt 2>&1 || true; done
+              echo "killed at avail=$A rss=$R" >> rss.log
+              kill -9 $(pgrep -f "m loadpath enclosure") 2>/dev/null || true
+              break
+            fi
+            if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> rss.log; kill -9 $(pgrep -f "m loadpath enclosure") 2>/dev/null || true; break; fi
             sleep 2
           done
           wait $P || true
