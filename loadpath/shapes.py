@@ -385,6 +385,12 @@ class MeshShape(Shape):
             raise ValueError("MeshShape needs a trimesh.Trimesh")
         if not mesh.is_watertight:
             raise ValueError("mesh shape must be watertight (closed) to have an inside")
+        if mesh.volume < 0:
+            # an inside-out file (marching cubes of a void, an exporter's flipped normals) is still the solid it
+            # encloses: its distance field never knew the difference, but a boolean with its exact manifold read it as
+            # the complement (the Dream Recorder's five grille cutters, volume -457 mm3 ... -90 mm3, cut nothing clean)
+            mesh = mesh.copy()
+            mesh.invert()
         self.mesh = mesh
         self.path = path
         self._grid = None

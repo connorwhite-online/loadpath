@@ -64,6 +64,8 @@ def bridged_openings(union, sealed, pitch=0.6, ball=3.0, min_mm3=20.0, max_span=
         pad = np.pad(m, 1)
         v, f, _, _ = measure.marching_cubes(pad.astype(float), 0.5, spacing=(pitch,) * 3)
         h = trimesh.Trimesh(v + lo - pitch, f)
+        if h.volume < 0:
+            h.invert()                                   # marching cubes of the void came out inside-out (volume < 0)
         if h.bounds[0][2] > -1.0:                       # the front is the given door, cut away whole; only the back's openings matter
             out.append(h)
     return out
