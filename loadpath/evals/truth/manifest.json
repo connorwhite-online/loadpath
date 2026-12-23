@@ -683,6 +683,62 @@
     47.1
    ],
    "note": "1 solids"
+  },
+  {
+   "id": "saturnix-main-body",
+   "name": "Saturnix film-style camera, main body",
+   "url": "https://github.com/Yutani140x/saturnix-camera/releases/download/v2.0/saturnix-camera-print-files-plain.zip",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "designed camera body",
+   "publicOk": true,
+   "sha256": "3cfb5cbf1f5b6622a23ed08cf1dd03a54eea1f0e8d30c4a5617b57460b823975",
+   "bytes": 3056865,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    120.0,
+    67.5,
+    46.5
+   ],
+   "member": "main_body.step",
+   "note": "1 solids"
+  },
+  {
+   "id": "saturnix-rear-cover",
+   "name": "Saturnix film-style camera, rear cover",
+   "url": "https://github.com/Yutani140x/saturnix-camera/releases/download/v2.0/saturnix-camera-print-files-plain.zip",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "designed camera body",
+   "publicOk": true,
+   "sha256": "472098b7bb8cab630d74949e213d41821a951dd2b3b8947cd0b65de580474b2b",
+   "bytes": 4837546,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    81.0,
+    66.0,
+    23.5
+   ],
+   "member": "rear_cover.step",
+   "note": "1 solids"
+  },
+  {
+   "id": "imagegencam-folding-case",
+   "name": "ImageGenCam Pi Zero 2 W folding case",
+   "url": "https://raw.githubusercontent.com/openai/imagegencam/3475b97a2b631d7735d97f34d58dea47deb17942/3d%20model/step/Folding%20Case.step",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "designed camera case",
+   "publicOk": true,
+   "sha256": "02167ee986a47f1be70238205df860d5c795913b1db7b1c4370f855783ec3dc9",
+   "bytes": 1334186,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    163.2,
+    153.1,
+    5.6
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [
