@@ -341,6 +341,27 @@ def test_conductors_are_labelled():
     assert a and a == b
 
 
+def test_small_antenna_reads_power_not_impedance():
+    """A 20 mm dipole at 800 MHz (Q about 4000, reactance 2300 ohm against
+    0.56 ohm): the radiation resistance from the flux box is within 3 % of
+    the short-dipole value 20 pi^2 (l / lambda)^2 (Balanis, Antenna Theory,
+    eq. 4-37 for a triangular current), and the matched efficiency a
+    series inductor of Q 40 allows comes out near 1 %."""
+    import math
+    c, l = 50.0, 20.0
+    brief = {"band": [700, 900], "sweep": [600, 1000],
+             "radiator": [{"name": "a", "wire": [[c, c, c - l / 2], [c, c, c - 0.5]]},
+                          {"name": "b", "wire": [[c, c, c + 0.5], [c, c, c + l / 2]]}],
+             "feed": {"from": [c, c, c - 0.5], "to": [c, c, c + 0.5], "width": 1.0}}
+    rep, _, _ = A.simulate_brief(brief, installed=False)
+    s = rep["smallAntenna"]
+    for f, r, q, eta in zip(s["at"], s["radiationResistance"], s["q"], s["matchedEfficiency"]):
+        lam = 299.792458 / f * 1e3
+        want = 20 * math.pi ** 2 * (l / lam) ** 2
+        assert abs(r - want) < 0.03 * want, (f, r, want)
+        assert q > 1000 and eta < 0.03
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):

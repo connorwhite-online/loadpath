@@ -468,6 +468,38 @@ def _crossings(f, y, level):
     return out
 
 
+def small_antenna(scene, out, q_inductor=40.0):
+    """What a high-Q antenna (a small one on a short chassis: its reactance
+    many times its resistance) is worth, read from powers instead of from
+    the port's impedance. The port's resistance is the small difference
+    of two large numbers when |X| >> R, so it and the efficiencies built on
+    it go wrong (a 0.7 ohm radiator reads 43 ohm); the radiated power
+    through the flux box and the heat in the materials do not. Per monitor
+    frequency:
+    `radiationResistance` 2 P_rad / |I|^2 and `lossResistance` 2 P_heat /
+    |I|^2 (ohm), `reactance` (X of the port, ohm), `q` = |X| / (R_rad + R_loss),
+    `radiationEfficiency` R_rad / (R_rad + R_loss), and `matchedEfficiency`:
+    the efficiency once a single series inductor (or capacitor) of quality
+    factor `q_inductor` cancels X, R_rad / (R_rad + R_loss + |X| / Q_part).
+    `portResistanceAgrees` is False where the port's own R is more than 25 %
+    off R_rad + R_loss: there the port numbers above are not to be used."""
+    mon = out["monitor"]
+    cur = np.abs(out["current"]) ** 2
+    rr = 2 * out["radiated"] / cur
+    rl = 2 * out.get("dissipated", np.zeros(len(mon))) / cur
+    x = np.interp(mon, out["freqs"], out["z"].imag)
+    rp = np.interp(mon, out["freqs"], out["z"].real)
+    tot = rr + rl
+    return {"at": [round(float(v) / 1e6, 1) for v in mon],
+            "radiationResistance": [round(float(v), 3) for v in rr],
+            "lossResistance": [round(float(v), 3) for v in rl],
+            "reactance": [round(float(v), 1) for v in x],
+            "q": [round(float(v), 1) for v in np.abs(x) / np.maximum(tot, 1e-9)],
+            "radiationEfficiency": [round(float(v), 4) for v in rr / np.maximum(tot, 1e-12)],
+            "matchedEfficiency": [round(float(v), 4) for v in rr / (tot + np.abs(x) / q_inductor)],
+            "portResistanceAgrees": [bool(abs(p - t) <= 0.25 * max(t, 1e-9)) for p, t in zip(rp, tot)]}
+
+
 def summarize(scene, out, n_sweep=None):
     """The numbers a designer reads, from a finished run."""
     f, s11 = out["freqs"], out["s11"]
@@ -529,6 +561,7 @@ def summarize(scene, out, n_sweep=None):
     else:
         eff["unaccounted"] = [round(float(1 - r / a), 4) for r, a in zip(out["radiated"], out["accepted"])]
     res["efficiency"] = eff
+    res["smallAntenna"] = small_antenna(scene, out)
     res["run"] = {"cells": int(np.prod(sim.n)), "smallestCell": round(float(min(d.min() for d in sim.d)) * 1e3, 3),
                   "steps": int(out["steps"]), "rungDown": bool(out["rungDown"]),
                   "seconds": round(out.get("seconds", 0.0), 1)}
