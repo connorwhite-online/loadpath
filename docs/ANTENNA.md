@@ -41,6 +41,7 @@ sweep in `out/s11.csv`):
 | `efficiency.radiation`, `.total` | radiated / accepted and radiated / available power |
 | `efficiency.heat` | the share of accepted power each material turns to heat (the laminate, the shell, a pad) |
 | `efficiency.unaccounted` | accepted minus radiated minus heat: the solve's own energy balance, under 1% |
+| `smallAntenna` | for high-Q antennas (a small radiator on a short chassis, reactance many times its resistance): radiation and loss resistance from the radiated and dissipated power, Q, and the efficiency a lossy series inductor can reach. Read this, not `impedance` or `efficiency.radiation`, when `portResistanceAgrees` is false: the port's resistance is a small difference of large numbers there (a 0.7 ohm radiator read 43 ohm). Checked against the short-dipole formula to 3 % |
 | `change` | installed against bare: resonance shift in MHz and as a share of the bandwidth, efficiency change |
 | `sensitivity` | how far from the copper the port's sensitivity to metal reaches; the field itself is `out/sensitivity.npz` |
 
