@@ -76,7 +76,7 @@ commission. Agents asked to "find a benchmark for X" should add a row here, not 
 | TBS Source PodRacer pod | github.com/ps915/source_podracer `Source_PodRacer_v1.0_Pod.step` (commit 9b2d56d) | GPL-3.0 (LICENSE read) | pinned `tbs-source-podracer-pod` (imports closed) | 3D-printed camera/VTX pod, FDM |
 | Fly-Lab-Gear Raspberry Pi 3 case | github.com/reiserlab/Fly-Lab-Gear `Miscellaneous/Case_RaspberryPi3` (commit 44d4012) | CERN-OHL-W-2.0 (LICENSE read) | pinned `flylab-pi3-case-bottom` (STL, mesh truth, closed) | electronics enclosure; repo also has Jetson, camera cases, rotary-pump adapters, FreeCAD heatsink and fan (FCStd, not exported) |
 
-Checked and rejected: saturn-fpv/mars-90 (images only, no CAD), fictiv/FOSMC (no STEP or STL in the tree), bvhoof/msre (`step_files` are 133-byte pointers).
+Checked and rejected: saturn-fpv/mars-90 (images only, no CAD), fictiv/FOSMC (no STEP or STL in the tree), bvhoof/msre (`step_files` are 133-byte pointers). Also checked 2026-12-23: google-deepmind/barkour_robot (software Apache-2.0, hardware CC BY-NC, so eval-only and not pinned), naubiomech/OpenExo (no STEP/STL in the tree), openIE-dev/openloco (CC0, but its meshes are generated catalogue stubs of 17 KB or less beside other makers' robot URDFs, so not a design benchmark).
 Still without a verified free source: bicycle parts, pumps and impellers, heat exchangers (BikeCAD and marketplace models need a browser and licence reading).
 
 Pinned in the same pass: Pachter Lab Poseidon syringe pump (`poseidon-pump-base`, `poseidon-pump-carriage`; github.com/pachterlab/poseidon commit 5a139fe, `HARDWARE/pump/step`, BSD-2-Clause LICENSE covers the repo, printed on FDM). Its microscope parts and STL are listed there too.
