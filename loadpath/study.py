@@ -3012,6 +3012,8 @@ class _TetPrefetch:
         if j[2] is None:
             self._remove(j)
             return None
+        import sys
+
         j[2].wait()
         out = os.path.join(j[1], "out.pkl")
         try:
@@ -3019,6 +3021,14 @@ class _TetPrefetch:
                 kind, val = pickle.load(fh)
         except (OSError, EOFError, pickle.UnpicklingError):
             kind, val = None, None   # the child died (memory): check inline
+        try:
+            # what the child said about how it solved (crosscheck._seated_factor), where the run's log has it
+            with open(os.path.join(j[1], "log.txt"), errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("seated tet check"):
+                        print(line.rstrip(), file=sys.stderr, flush=True)
+        except OSError:
+            pass
         self._remove(j)
         self._start()
         if kind == "error":
