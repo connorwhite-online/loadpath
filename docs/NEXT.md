@@ -92,9 +92,10 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
 2. **Creased organic shells, what is left.** Clean ones export as a valid STEP since 2026-12-23 (`creasedread.py`; numbers in
    [TRUTH-EVALS.md](TRUTH-EVALS.md)): all three Ploopy mouse shells are cut along their own sharp lines and along the edges of
    their roundings, a trimmed face a region, no cage. Long roundings went into ordinary spline faces once cut out as strips; no
-   rolling-ball surface was needed. Open, in order: (a) time, 120-530 s on 4 cores, most of it fitting and repair rounds; (b) the
-   roundings of the button cover's small island, by the wheel, are cut raggedly and it shows in a close-up, and the end of
-   a slot is dented; (c) repairs still split faces that a designer would draw as one, and which ones depends on the meshing; (d) joins
+   rolling-ball surface was needed. Their waves, seen only in zebra stripes, are mostly gone (causes in
+   TRUTH-EVALS). Open, in order: (a) time, 240-870 s on 4 shared cores, most of it fitting and repair rounds; (b) ripples still
+   show within some 5 mm of the button cover's two long slots and at one spot of the top shell's flank, where borders cut through
+   a rounding run ragged; (c) repairs still split faces that a designer would draw as one, and which ones depends on the meshing; (d) joins
    that should be smooth meet within 0.5 degrees over most of their length, not all, and the thinnest faces cannot be graded, so
    there is no Class-A grade; (e) a creased shell with lumps (a generated mesh) has no whole sharp lines to cut along and still
    goes through the cage, whose creases stop in the middle of a surface.

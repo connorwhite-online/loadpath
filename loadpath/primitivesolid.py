@@ -33,6 +33,7 @@ from .selfx import crossing_deeper
 SHARE = 0.5               # of the area read as flats and cylinders: under half, the part is a blend with flats on it
 ON = 0.004                # mm: an exact border's curve lies this near its surfaces (STEP's own reading tolerance is 0.01)
 DRAWN = 0.01               # mm: how near its edges and faces a solid is drawn to be checked
+CALM = 30 ** 1.5         # a skin's stiffness against changes in bending, of the points' own density: what is shorter than 2 pi 30^(1/4) = 15 mm is evened out
 GAP = 0.02                # mm: a blend's border may miss its curve by this, the edge's stated tolerance
 ROUNDS = 25
 SMOOTH = 0.1              # degrees: two faces that meet within this are smooth (Class-A practice, see classa)
@@ -787,8 +788,10 @@ class Shell:
 
     def settle(self, faces, order):
         """The faces fitted again to one normal along every border where they already meet nearly smooth: first the mean of
-        the two their own fits came to, which knows the surface better than the facets beside the cut do; then, where one
-        side could not lean so far, the other follows it, no two neighbours at once. Where the mesh will not let either
+        the two their own fits came to, which knows the surface better than the facets beside the cut do, each weighed by how
+        little it bends there (a point off by as much turns the normal by that much: a rounding's own would shake the skin
+        beside it); then, where one
+        side could not lean so far, the one that bends more follows the other, no two neighbours at once. Where the mesh will not let either
         (a crease that fades) that stretch is let go."""
         from .fairfit import _threads
         from .pools import helpers
@@ -801,10 +804,10 @@ class Shell:
                 now = [(key, *was[id(self.edge(key))]) for lp in self.loops[c] for key, _ in lp]
                 fits[c] = ((poles, knots, [q for _, _, q, _ in now], state),
                            ([(key, *row[1:]) for key, row, _, _ in now], {key: ch for key, _, _, ch in now}))
-        met, long, at = defaultdict(dict), {}, {}
+        met, bent, long, at = defaultdict(dict), {}, {}, {}
         for c, (fit, (keys, _)) in fits.items():
             for (key, _, p, _), q in zip(keys, fit[2]):
-                met[key][c] = _normals(*fit[:2], q)
+                met[key][c], bent[key, c] = _normals(*fit[:2], q), max(_bends(*fit[:2], q), 1 / np.linalg.norm(np.ptp(self.W, 0)))
                 at[key], long[key] = p, np.linalg.norm(np.gradient(p, axis=0), axis=1)
                 other = key[1] if key[0] == c else key[0]
                 if self.label[other] >= 0:
@@ -842,11 +845,13 @@ class Shell:
                     other, near = key[1] if key[0] == c else key[0], turn(key)
                     n, s = met[key][other], _arclen(p)
                     if not lead:                         # at a corner the borders' own directions fix the normal already
-                        n = n if self.label[other] >= 0 else n + met[key][c]
+                        n = n if self.label[other] >= 0 else n * (bent[key, c] / bent[key, other]) ** 2 + met[key][c]
                         d = np.gradient(p, axis=0)
                         n = n - (n * d).sum(1)[:, None] * d / np.maximum((d * d).sum(1), 1e-30)[:, None]
                         if self.root(self.chain[key][0]) != self.root(self.chain[key][-1]):
                             near = np.where(np.minimum(s, s[-1] - s) < self.h[c] / 2, 180.0, near)
+                    elif bent.get((key, other), 0) > bent[key, c]:
+                        near = np.full(len(near), 180.0)
                     Ns.append(n / np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None])
                     off.append(near)
                 jobs.append((knots, state, uvs, np.concatenate([p for _, _, p, _ in keys]), np.concatenate(Ns), np.concatenate(off),
@@ -960,7 +965,7 @@ def _solve(X, X0, F, borders, h, aim, clean):
             use &= cKDTree(X[rim]).query(X0)[0] > 1.5 * h
         U, Y = (uv[use], X0[use]) if use.sum() > 20 else (np.r_[uv, uv[F].mean(1)], np.r_[X, X[F].mean(1)])
     try:
-        poles, knots, Ub, (V, soft) = _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share, clean and clean[2])
+        poles, knots, Ub, (V, soft) = _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=share, face=clean and clean[2])
     except _Creased as exc:
         off = np.zeros(len(X), bool)
         if clean:
@@ -1153,15 +1158,37 @@ def _slid(V, Y, C, at, h, lo, hi):
     return V
 
 
-def _stiff(t):
-    """The thin plate's energy on a net of evenly spaced knots t."""
+def _stiff(t, by=None):
+    """The thin plate's energy, its bending, on a net of evenly spaced knots t; or with a weight `by` for each pole, that of the
+    change in bending: a plate pulls every curved skin flat between the points that hold it, and wavy where they do."""
     import scipy.sparse as sp
+    from math import comb
 
-    n = [len(k) - 4 for k in t]
-    D = [[sp.csr_matrix(np.diff(np.eye(k), o, axis=0)) for o in (0, 1, 2)] for k in n]
-    g = [k[4] - k[3] for k in t]
-    return sum(w * (K.T @ K) for w, K in ((g[1] / g[0] ** 3, sp.kron(D[0][2], D[1][0])), (g[0] / g[1] ** 3, sp.kron(D[0][0], D[1][2])),
-                                          (2 / (g[0] * g[1]), sp.kron(D[0][1], D[1][1]))))
+    n, o = [len(k) - 4 for k in t], 2 if by is None else 3
+    D = [[sp.csr_matrix(np.diff(np.eye(k), i, axis=0)) for i in range(o + 1)] for k in n]
+    g, E = [k[4] - k[3] for k in t], 0
+    for a in range(o + 1):
+        K = sp.kron(D[0][a], D[1][o - a])
+        w = comb(o, a) * g[0] ** (1 - 2 * a) * g[1] ** (1 - 2 * (o - a))
+        if by is not None:                               # the mean of the poles each difference is taken over
+            w = sp.diags(w * 2.0 ** -o * (sp.kron(abs(D[0][a]), abs(D[1][o - a])) @ by.ravel()))
+        E = E + (w * (K.T @ K) if by is None else K.T @ w @ K)
+    return E
+
+
+def _calm(t, soft, dens, h):
+    """The energy of a skin as stiff as `soft` says at each pole against changes in bending; and as a plate against waves
+    shorter than two facets, h, which the points cannot tell of: let go of the first it would fold there."""
+    return _stiff(t, soft) + dens * (h / np.pi) ** 4 * _stiff(t)
+
+
+def _graded(soft, n):
+    """Nowhere more than one step stiffer than at the next pole: a tight spot beside stiff ones cannot bend to what it needs."""
+    from scipy.ndimage import minimum_filter
+
+    while ((new := np.minimum(soft, 6 ** 1.5 * minimum_filter(soft.reshape(n), 3).ravel())) < soft).any():
+        soft = new
+    return soft
 
 
 def _normals(poles, t, q):
@@ -1171,13 +1198,31 @@ def _normals(poles, t, q):
     return n / np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
 
 
+def _bends(poles, t, q):
+    """How sharply a spline surface bends at the points q, 1/mm: RMS of the normal's turn over the way, in u and in v."""
+    C, n = poles.reshape(-1, 3), _normals(poles, t, q)
+
+    def at(q):
+        return _rows(_basis(t[0], q[:, 0]), _basis(t[1], q[:, 1])) @ C
+
+    p, turn = at(q), []
+    for i, k in enumerate(t):
+        step = np.zeros(2)
+        step[i] = (k[4] - k[3]) / 10
+        near = np.where(q + step > [k[-1] for k in t], q - step, q + step)
+        turn.append(np.linalg.norm(_normals(poles, t, near) - n, axis=1) / np.maximum(np.linalg.norm(at(near) - p, axis=1), 1e-12))
+    return float(np.sqrt((np.max(turn, axis=0) ** 2).mean()))
+
+
 def _refit(t, state, uvs, Yb, N, turn, h, aim):
     """`_fit`'s surface once more, square to the normals N at the border points where the faces met within LEANS: (poles,
     knots, each border's samples), to the same `aim` and GAP and within SMOOTH; on the same net, then one twice as fine."""
     import scipy.sparse as sp
+    from scipy.interpolate import RectBivariateSpline
     from scipy.spatial import cKDTree
 
     V0, Y, share, soft, face = state
+    knots, by = t, np.ndim(soft) and RectBivariateSpline(*(np.arange(len(k) - 4) for k in t), soft.reshape(len(t[0]) - 4, -1), kx=1, ky=1)
     part, area, three = share / share.mean(), share.sum(), sp.identity(3)
     dens, hold = area / len(Y), 400 * area / len(Yb)
     square = hold * (GAP / 3 / np.tan(np.radians(SMOOTH / 2))) ** 2            # half of SMOOTH weighs as much as a third of GAP
@@ -1193,11 +1238,11 @@ def _refit(t, state, uvs, Yb, N, turn, h, aim):
         def at(q, du=False, dv=False, t=t):
             return _rows(_basis(t[0], q[:, 0], du), _basis(t[1], q[:, 1], dv))
 
-        E = _stiff(t)
+        E = _calm(t, by(*(np.linspace(0, len(k) - 5, len(q) - 4) for k, q in zip(knots, t))).ravel(), dens, h) if by else soft * _stiff(t)
         V, Vb = V0, np.concatenate(uvs)
         for i in range(6):
             A, B = at(V), at(Vb)
-            K = dens * (A.T.multiply(part).tocsr() @ A) + hold * (B.T @ B) + soft * E + 1e-9 * dens * sp.identity(B.shape[1])
+            K = dens * (A.T.multiply(part).tocsr() @ A) + hold * (B.T @ B) + E + 1e-9 * dens * sp.identity(B.shape[1])
             r = dens * (A.T.multiply(part).tocsr() @ Y) + hold * (B.T @ Yb)
             S = [_rows(at(Vb[on], du=q == 0, dv=q == 1), Nb) for q in (0, 1)]
             C = _banded(sp.kron(K, three) + square * sum(q.T @ q for q in S), r.ravel()).reshape(-1, 3)
@@ -1214,12 +1259,26 @@ def _refit(t, state, uvs, Yb, N, turn, h, aim):
     raise _Creased(np.zeros(0, bool))
 
 
-def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
+def _fit(*job, share=None, face=None):
+    """`_laid`, on a clean mesh by the change in bending first: it leaves a skin's reflections smooth. A narrow blend that runs
+    round corners too short for it takes the plate; so does one whose equations it leaves too near singular."""
+    if share is not None:
+        try:
+            return _laid(*job, share, face, calm=True)
+        except (ValueError, np.linalg.LinAlgError):
+            pass
+    return _laid(*job, share, face)
+
+
+def _laid(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None, calm=False):
     """The stiffest bicubic spline surface over the flat patch that comes within `aim` (RMS, off the surface: a point
     may slide along it) of the mesh's points and GAP of its borders: (poles, (knots u, knots v)). Knot spans from four
     facets down to one; a region that still will not go has a crease in it and is refused. The patch's own points X, where it
     was laid flat from, count for LAID of the mesh's: beside the border, where the mesh says nothing, they stop the
-    surface folding."""
+    surface folding. `calm`: stiff against changes in bending, and let go only round a miss (`_calm`, `_graded`): one
+    stiffness for all had left waves the whole length of the Ploopy mouse's flanks. Tried and worse: pulling harder each round
+    at the border points that miss (Hestenes 1969); one crooked corner then shook the whole skin off, or back onto the plate,
+    on 8 of the 24 biggest fits of its button cover, where this leaves 1."""
     import scipy.sparse as sp
     import scipy.sparse.linalg as sl
 
@@ -1239,12 +1298,12 @@ def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
         def at(q, du=False, dv=False):
             return _rows(_basis(t[0], q[:, 0], du), _basis(t[1], q[:, 1], dv))
 
-        E = _stiff(t)
+        plate = _stiff(t)
         Z, w0 = at(uv), LAID * area / len(uv)
         if slide:                                        # the mesh alone first: the samples start on its zigzag, and pinned there would crumple the surface
             A = at(U)
             At = A.T.multiply(part).tocsr()
-            C = _banded(dens * (At @ A + 30 * E) + w0 * (Z.T @ Z) + 1e-9 * dens * sp.identity(n[0] * n[1]), dens * (At @ Y) + w0 * (Z.T @ X))
+            C = _banded(dens * (At @ A + 30 * plate) + w0 * (Z.T @ Z) + 1e-9 * dens * sp.identity(n[0] * n[1]), dens * (At @ Y) + w0 * (Z.T @ X))
             Ub = _slid(_slid(Ub, Yb, C, at, h, lo, hi), Yb, C, at, h, lo, hi)
         B = at(Ub)
         H, b, tilt = hold * (B.T @ B) + w0 * (Z.T @ Z) + 1e-9 * dens * sp.identity(n[0] * n[1]), hold * (B.T @ Yb) + w0 * (Z.T @ X), None
@@ -1252,10 +1311,14 @@ def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
             N = sp.csr_matrix(Nb[smooth])
             tilt = sum(K.T @ K for K in (_rows(at(Ub[smooth], du=True), N), _rows(at(Ub[smooth], dv=True), N))) * hold * h ** 2
         soft, V, Vb, missed = 30 * dens, U.copy(), Ub, []
+        E = soft * plate
+        if calm:                                         # as stiff over the same length, 2 pi 30^(1/4) = 15 mm
+            soft = np.full(n[0] * n[1], CALM * dens)
+            E = _calm(t, soft, dens, h)
         for i in range(20):
             A = at(V)
             At = A.T if share is None else A.T.multiply(part).tocsr()
-            K, r = dens * (At @ A) + H + soft * E, dens * (At @ Y) + b
+            K, r = dens * (At @ A) + H + E, dens * (At @ Y) + b
             if tilt is not None:                         # the three coordinates together: too wide a band
                 C = sl.spsolve((sp.kron(K, three) + tilt).tocsc(), r.ravel()).reshape(-1, 3)
             else:
@@ -1285,8 +1348,16 @@ def _fit(U, Y, Ub, Yb, Nb, uv, X, area, h, aim, share=None, face=None):
             missed.append(miss)
             if i > 5 and miss > 0.95 * missed[-4]:       # three more rounds have not brought it nearer
                 break
-            if 0 < i < 6:
+            if calm and i:                               # let go only where it misses: one tight spot does not ripple the whole skin
+                touch = A.T.multiply(part).tocsr()
+                bad = touch @ off ** 2 > aim ** 2 * (touch @ np.ones(len(off)))
+                bad |= touch @ over.astype(float) > 0
+                bad |= B.T @ (gap > GAP).astype(float) > 0
+                soft = _graded(np.where(bad & (soft > CALM * dens / 6 ** 9), soft / 6 ** 1.5, soft), n)
+                E = _calm(t, soft, dens, h)
+            elif 0 < i < 6:
                 soft /= 6
+                E = soft * plate
     raise _Creased((np.abs(off) > 3 * aim) | over, slide and max(hi - lo) > SPANS * h / 2)
 
 

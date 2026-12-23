@@ -116,6 +116,50 @@ def test_a_diagonal_drawn_by_two_faces_is_halved_in_one():
     assert m.is_watertight and m.is_winding_consistent and len(m.faces) == 6 and m.euler_number == 2 and abs(m.area - 2) < 1e-12
 
 
+def test_a_surfaces_bend_is_read_off_its_normals():
+    k = np.r_[[0.0] * 3, np.linspace(0, 4, 9), [4.0] * 3]
+    g = (k[1:-3] + k[2:-2] + k[3:-1]) / 3                # Greville points: poles there give a plane back exactly
+    x, y = np.meshgrid(g, g, indexing="ij")
+    q = np.random.default_rng(0).uniform(0.6, 3.4, (50, 2))
+    q[:, 0] = 2                                          # along the valley of a parabola of 5 mm radius
+    bent = primitivesolid._bends(np.stack([x, y, (x - 2) ** 2 / 10], 2), (k, k), q)
+    assert abs(bent * 5 - 1) < 0.02
+    assert primitivesolid._bends(np.stack([x, y, 0 * x], 2), (k, k), q) < 1e-9
+
+
+def test_one_tight_spot_does_not_ripple_the_skin_round_it():
+    def skin(x, y):                                      # 50 and 80 mm radii, and a bump of 0.9 mm radius on them
+        b = 0.8 * np.exp(-((x - 8) ** 2 + (y - 8) ** 2) / 0.8)
+        n = np.c_[2.5 * b * (x - 8) - x / 50, 2.5 * b * (y - 8) - y / 80, np.ones(len(x))]
+        return np.c_[x, y, x * x / 100 + y * y / 160 + b], n / np.linalg.norm(n, axis=1)[:, None]
+
+    k, s = np.linspace(-12, 12, 49), np.linspace(-12, 12, 200)
+    uv = np.stack(np.meshgrid(k, k, indexing="ij"), 2).reshape(-1, 2)
+    X, N = skin(*uv.T)
+    X[:, 2] += np.random.default_rng(0).normal(0, 0.004, len(X))
+    rim = np.concatenate([np.c_[s, 0 * s - 12], np.c_[s, 0 * s + 12], np.c_[0 * s - 12, s], np.c_[0 * s + 12, s]])
+    B = skin(*rim.T)[0]
+    poles, knots, _, _ = primitivesolid._fit(uv, X, rim, B, np.full(B.shape, np.nan), uv, X, 24.0 ** 2, 0.5, 0.01, share=np.ones(len(uv)), face=N)
+    calm = (np.linalg.norm(uv - 8, axis=1) > 4) & (np.abs(uv).max(1) < 11.9)
+    off = np.degrees(np.arccos(np.clip((primitivesolid._normals(poles, knots, uv[calm]) * N[calm]).sum(1), -1, 1)))
+    assert np.median(off) < 0.05 and np.percentile(off, 99) < 0.15               # 0.03 and 0.10; one stiffness for all: 0.11 and 0.29
+
+
+def test_one_crooked_border_point_does_not_loosen_the_whole_skin():
+    k, s = np.linspace(-12, 12, 49), np.linspace(-12, 12, 81)
+    uv = np.stack(np.meshgrid(k, k, indexing="ij"), 2).reshape(-1, 2)
+
+    def skin(q):
+        return np.c_[q, (q ** 2).sum(1) / 100]
+
+    X, N = skin(uv), np.c_[-uv / 50, np.ones(len(uv))]
+    rim = np.concatenate([np.c_[s, 0 * s - 12], np.c_[s, 0 * s + 12], np.c_[0 * s - 12, s], np.c_[0 * s + 12, s]])
+    B = skin(rim)
+    B[40, 2] += 0.08
+    soft = primitivesolid._fit(uv, X, rim, B, np.full(B.shape, np.nan), uv, X, 24.0 ** 2, 0.5, 0.01, share=np.ones(len(uv)), face=N)[3][1]
+    assert np.ndim(soft) and np.mean(soft < soft.max() / 2) < 0.5
+
+
 if __name__ == "__main__":
     import sys
 

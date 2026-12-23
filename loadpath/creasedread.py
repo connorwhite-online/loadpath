@@ -15,6 +15,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import primitiveread as R
+from .unfacet import bowed, surface, unfacet
 
 FINEST, COARSEST = 0.15, 1.0      # mm: the facets' size range. Below it a printer resolves nothing; above, 1 mm of a 50 mm radius sags 2.5 um
 ACROSS = 6                        # facets across a region: two spans of a cubic and room to bend
@@ -182,6 +183,26 @@ def _whole(m):
             return m
         m.c = np.unique(to[m.c], return_inverse=True)[1]
     return m
+
+
+def _grounds(m, sharp, sigma):
+    """A number for each CAD facet that lies in a flat of the part's own, 0 for the rest: facets in one plane, so wide for the
+    turn at their edge that a surface bending on through them would bow out over three times as far as the facets it leads
+    on to do, or all on the whole (sigma, RMS). No exporter leaves such a chord (`unfacet.bowed`'s rule for lines), so the
+    flat ends there, however smoothly the next surface leads off it."""
+    n, c = R._parts(m.f, (m.angle < FLAT) & ~sharp, len(m.F))
+    k = c[m.f]
+    x = k[:, 0] != k[:, 1]
+    wide = 2 * np.bincount(c, m.area, n) / np.maximum(np.bincount(k[x].ravel(), np.repeat(m.length[x], 2), n), 1e-9)
+    on = x & ~sharp
+    a, b, turn, bow, next_ = *k[on].T, m.angle[on], np.zeros(n), np.zeros(n)
+    np.maximum.at(bow, np.r_[a, b], np.r_[wide[a] * turn, wide[b] * turn] / 8)
+    np.maximum.at(next_, np.r_[a, b], np.r_[bow[b], bow[a]])
+    flat = (bow > 3 * np.minimum(next_, sigma)) & (bow > FLAT) & (wide > ACROSS * FINEST)
+    flat &= np.isin(np.arange(n), k[x & sharp]) | (np.bincount(c) > 3)       # in the midst of a skin three may lie in a plane by chance
+    for q in np.flatnonzero(flat):
+        flat[q] = _flat(m, np.flatnonzero(c == q)) is not None
+    return np.where(flat, np.arange(1, n + 1), 0)[c]
 
 
 def _bands(m, cut, radius):
@@ -384,6 +405,7 @@ def read(mesh, progress=None):
         return None
     m.shallow = _shallow(m, sharp)
     sharp = m.sharp(theta)
+    cad, line = m, sharp
     small = ~sharp & (m.area[m.f].min(1) > 1e-4)                             # facets of a smooth surface sag an eighth of length times turn
     sigma = max(float(np.sqrt(np.average((m.length[small] * m.angle[small] / 8) ** 2, weights=m.length[small]))), 1e-3)
     bend, radius = _bend(m, sharp, 1.0), _radius(m, sharp)
@@ -398,7 +420,8 @@ def read(mesh, progress=None):
 
     m = _split(_regions(m, sharp), limit, bend)
     sharp = m.sharp(theta)
-    cut = _parted(m, _run_on(m, sharp, theta), theta)
+    ground = _grounds(cad, line, sigma)[m.facet][m.f]
+    cut = _parted(m, _run_on(m, sharp, theta) | (ground[:, 0] != ground[:, 1]), theta)
     m = _whole(_regions(m, _bands(m, cut, radius)))
     m.want = fine(m.V)
     m = _split(_lengths(_split(m, limit, fine)), limit, fine)
@@ -408,7 +431,11 @@ def read(mesh, progress=None):
     def skin(X):
         return igl.point_mesh_squared_distance(np.asarray(X, float), V0, F0)[2]
 
-    return dict(_meshed(m, h, theta, fine, skin), tangent={}, sigma=sigma, turn=theta, skin=skin)
+    got = _meshed(m, h, theta, fine, skin)
+    V, held = got["points"], got.pop("held")
+    V[held] = bowed(cad, line, theta, sigma, V[held])
+    V = got["points"] = unfacet(cad, line, V, got["faces"], held, got["labels"] >= 0)
+    return dict(got, tangent={}, sigma=sigma, turn=theta, skin=surface(V, got["faces"], theta))
 
 
 def _meshed(m, h, theta, bend, skin):
@@ -465,7 +492,8 @@ def _meshed(m, h, theta, bend, skin):
     m = _split(_Mesh(V, F, N / np.maximum(np.linalg.norm(N, axis=1), 1e-30)[:, None], c, bend(V)), limit, bend)
     V = m.V
     V[len(used):] = skin(V[len(used):])
-    m = _even(_Mesh(V, m.F, m.N, m.c, m.want), np.isin(np.arange(len(V)), np.searchsorted(used, held)), kind, skin)
+    held = np.isin(np.arange(len(V)), np.searchsorted(used, held))
+    m = _even(_Mesh(V, m.F, m.N, m.c, m.want), held, kind, skin)
     V = m.V
     given = np.zeros(len(m.F), bool)
     while True:                                          # a tip is given face by face, and what is left may be a tooth; none is given back
@@ -473,7 +501,8 @@ def _meshed(m, h, theta, bend, skin):
         if (c == m.c).all():
             break
         given, m.c = given | (c != m.c), c
-    return dict(points=V, faces=m.F, labels=kind[_swept(m, m.c, kind)], surfaces=P, h=np.minimum(h[m.c], m.want[m.F].mean(1)))
+    return dict(points=V, faces=m.F, labels=kind[_swept(m, m.c, kind)], surfaces=P, h=np.minimum(h[m.c], m.want[m.F].mean(1)),
+                held=held)
 
 
 def _even(m, held, kind, skin):
