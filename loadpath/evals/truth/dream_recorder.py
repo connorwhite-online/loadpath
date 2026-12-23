@@ -123,7 +123,7 @@ def build(out):
     box([cx - 104, cy - 34.9, -12.7], [cx + 104, cy + 34.9, -2.9]).export(os.path.join(out, "display.stl"))
     z0 = -2.9 + 15.0
     box([cx - 42.5, cy - 28, z0], [cx + 42.5, cy + 28, z0 + 17.7]).export(os.path.join(out, "pi5-with-cooler.stl"))
-    brief = {"name": "dream-recorder", "description": __doc__.split("\n\n")[0], "exterior": "exterior-with-mouth.stl", "skin": 2.0,
+    brief = {"name": "dream-recorder", "description": "Dream Recorder, brief to build: LOOK = the published exterior cleaned of its subD construction (sealed, openings declared, decimated); FUNCTION = hold a 7.9 in display, a Pi 5 with cooler and the front door, and survive a 200 g bedside drop; build the interior and compare with the original shells (about 443 g back, 105 g front).", "exterior": "exterior-with-mouth.stl", "skin": 2.0,
              "openings": [{"id": "front", "shape": "mouth.stl", "inward": "+z"}] +
                          [{"id": f"opening-{j}", "shape": f"opening-{j}.stl"} for j in range(len(holes))],
              "components": [
