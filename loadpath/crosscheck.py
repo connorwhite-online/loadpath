@@ -1370,7 +1370,16 @@ def _seated_factor(k, exact, n_tets):
     from .nonlinear import _have_pardiso, _Pardiso
     from .study import _available_bytes
 
+    def declined(why):
+        # said once, where the next reader looks: a seated check that goes to CG runs a solve per seat patch
+        # (1,050 s on the syringe carriage's guide-rod seats)
+        import sys
+
+        print(f"seated tet check: no factor ({why}); CG, one solve per seat patch ({exact[1].shape[0]} patch rows, "
+              f"{k.shape[0]} dofs)", file=sys.stderr, flush=True)
+
     if not (_have_pardiso() or macfactor.usable()) or os.environ.get("LOADPATH_TET_SEATED", "") == "cg":
+        declined("no PARDISO" if not (_have_pardiso() or macfactor.usable()) else "LOADPATH_TET_SEATED=cg")
         return None
     lumped, rows, lr_k = exact
     room = memory_budget() - _BYTES_PER_TET * n_tets
@@ -1378,11 +1387,13 @@ def _seated_factor(k, exact, n_tets):
     if free:
         room = min(room, 0.85 * free)
     if room <= 0:
+        declined(f"room {room / 1e9:.1f} GB: budget {memory_budget() / 1e9:.1f} GB less the mesh, free {(free or 0) / 1e9:.1f} GB")
         return None
     a = (k - lumped + rows.T @ sp.diags(lr_k) @ rows).tocsr()
     try:
         return _Pardiso(a, budget=room) if _have_pardiso() else macfactor.factor(a, budget=room)
-    except (MemoryError, RuntimeError):
+    except (MemoryError, RuntimeError) as exc:
+        declined(f"the factor does not fit {room / 1e9:.1f} GB: {type(exc).__name__}")
         return None
 
 
