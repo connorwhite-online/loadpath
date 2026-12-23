@@ -629,6 +629,60 @@
     13.0
    ],
    "note": "9750 faces, watertight=True"
+  },
+  {
+   "id": "syringepump-base",
+   "name": "Open syringe pump base (v4)",
+   "url": "https://raw.githubusercontent.com/BiomarkersAnalysisLab/SyringePumps/6c02502fcf597f7b46683fc283d9bc1a1192de15/3D%20models/STEP/Pump_Base%20v4.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "lab instrument frame",
+   "publicOk": true,
+   "sha256": "6f818b18f87276381382032be4ce00a61f666e044027657ca80843a86eccbdba",
+   "bytes": 2858225,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    247.0,
+    72.0,
+    82.3
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "syringepump-carriage",
+   "name": "Open syringe pump plunger carriage (v6)",
+   "url": "https://raw.githubusercontent.com/BiomarkersAnalysisLab/SyringePumps/6c02502fcf597f7b46683fc283d9bc1a1192de15/3D%20models/STEP/Carriage%20v1%20v6.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "lab instrument carriage",
+   "publicOk": true,
+   "sha256": "7e6aad742480a2c5f7b036f38a5b97a24f5e0bf19427d4683b65c73a48b0423d",
+   "bytes": 173726,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    29.0,
+    71.0,
+    43.0
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "fpm-objective-lens-holder",
+   "name": "Fourier ptychographic microscope objective lens holder",
+   "url": "https://raw.githubusercontent.com/YoItsLewis/Open-Fourier-Ptychographic-Microscopy/ac393f14808b7dd5f019f500bc121c41333e78ce/3D%20Printing%20Files/STEP%20Files/Objective%20Lens%20Holder.step",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "lab optics holder",
+   "publicOk": true,
+   "sha256": "4fee1b89eff3cb4774bae71b696d75df3c14d592782e05f5d8b5ef873693a77d",
+   "bytes": 1426946,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    30.5,
+    36.0,
+    47.1
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [
