@@ -1,4 +1,5 @@
-"""MeshShape._side: the pseudo-normal sign agrees with ray parity (speed push)."""
+"""MeshShape._side: the pseudo-normal sign agrees with the exact winding number (speed push). Not with trimesh's
+`contains`: Embree casts in single precision and misjudged points up to 3e-6 mm from the surface, in 1 run in 50."""
 import numpy as np
 import trimesh
 from trimesh.proximity import closest_point
@@ -6,7 +7,16 @@ from trimesh.proximity import closest_point
 from loadpath.shapes import MeshShape
 
 
-def test_pseudo_normal_sign_matches_ray_parity():
+def _inside(m, pts):
+    """The solid angles the faces subtend add up to 4 pi inside and 0 outside (van Oosterom and Strackee 1983)."""
+    a, b, c = (np.asarray(m.triangles, float)[:, k] - pts[:, None] for k in range(3))
+    la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
+    turn = np.arctan2(np.einsum("ijk,ijk->ij", a, np.cross(b, c)),
+                      la * lb * lc + (a * b).sum(2) * lc + (b * c).sum(2) * la + (c * a).sum(2) * lb)
+    return turn.sum(1) > np.pi
+
+
+def test_pseudo_normal_sign_matches_the_winding_number():
     rng = np.random.default_rng(0)
     for m in (trimesh.creation.box((30, 20, 10)), trimesh.creation.icosphere(2, radius=20),
               trimesh.creation.torus(20, 6)):
@@ -15,7 +25,7 @@ def test_pseudo_normal_sign_matches_ray_parity():
         pts = np.vstack([rng.uniform(b[0] - 3, b[1] + 3, (1500, 3)),
                          m.sample(1500) + rng.normal(0, 0.05, (1500, 3))])
         c, _, tid = closest_point(m, pts)
-        assert np.array_equal(s._side(pts, c, tid), np.where(m.contains(pts), -1.0, 1.0))
+        assert np.array_equal(s._side(pts, c, tid), np.where(_inside(m, pts), -1.0, 1.0))
 
 
 def test_a_shell_keeps_its_answer_for_a_read_only_grid_only():
@@ -44,6 +54,6 @@ def test_a_shell_keeps_its_answer_for_a_read_only_grid_only():
 
 
 if __name__ == "__main__":
-    test_pseudo_normal_sign_matches_ray_parity()
+    test_pseudo_normal_sign_matches_the_winding_number()
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()
     print("all 2 passed")
