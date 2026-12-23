@@ -5,6 +5,12 @@ sealed with `envelope.seal_mesh` at 0.6 mm), the mouth where the front shell mat
 the briefs (`brief-pi-cradle.json` is the one that designs). Then: `loadpath enclosure OUT_DIR/brief-pi-cradle.json
 --quick --run`. Run it from a normal working directory, not a network mount (numba caches next to the cwd).
 
+Brief to build (Connor 2026-12-23: the original is a subD Blender model with the components cut out of one dense
+mesh, never optimized): the LOOK is the published exterior, cleaned of that construction (sealed, openings declared,
+decimated: `clean_exterior`); the FUNCTION is the parts list (Pi 5 + cooler, 7.9 in display, USB-C, touch sensor) and its
+use (a bedside device that is handled and dropped); loadpath builds the interior, and the result is compared with the
+original's printed shells on mass, six views and exterior deviation. Only the surface is taken from the original.
+
 Sources of every number: display 208 x 69.8 mm from Waveshare's 3D drawing STEP, 9.8 mm with PCB from its wiki FAQ;
 Pi 5 85 x 56 mm, holes 58 x 49 mm at 3.5 mm from the edges (Raspberry Pi's mechanical drawing), 17.7 mm tall measured off
 that drawing's side view at 1:1; stand-offs 15 mm and the Pi on the display's back from the assembly guide (steps 13-15).
@@ -63,6 +69,23 @@ def bridged_openings(union, sealed, pitch=0.6, ball=3.0, min_mm3=20.0, max_span=
     return out
 
 
+def clean_exterior(mesh, reduction=0.9):
+    """The intended outer surface without the original's construction: the 0.4 M triangles a subD cage and its cut-outs
+    left (voxel facets at 0.6 mm pitch) decimated by `reduction`; returns (mesh, report) with the two-way distance to
+    the dense surface. Measured on this exterior: 0.9 leaves 28k triangles, source-to-clean p99 0.013 mm, worst 0.35 mm
+    at a few edges; 0.95 loses 0.44 mm, 0.97 half a millimetre and the grille edges. Assumption: a printed shell does
+    not carry detail under the 0.4 mm nozzle, so a worst 0.35 mm is below what the part can hold."""
+    import fast_simplification as fs
+    import igl
+    import trimesh
+
+    V, F = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int32)
+    v, f = fs.simplify(V.astype(np.float32), F, target_reduction=reduction, agg=5)
+    pick = np.random.default_rng(0).choice(len(F), min(20000, len(F)), replace=False)
+    d = np.sqrt(igl.point_mesh_squared_distance(V[F[pick]].mean(1), v.astype(float), f)[0])
+    return trimesh.Trimesh(v, f), {"faces": int(len(f)), "from": int(len(F)), "p99": float(np.percentile(d, 99)), "max": float(d.max())}
+
+
 def build(out):
     import manifold3d as mf
     import trimesh
@@ -89,6 +112,7 @@ def build(out):
     ext = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts)
     # the cut leaves specks (a few triangles, hundreds of them) that decomposed into 800+ bodies and 12 GB downstream
     ext = trimesh.util.concatenate([p for p in ext.split(only_watertight=False) if len(p.faces) >= 100])
+    ext, rep["clean"] = clean_exterior(ext)
     os.makedirs(out, exist_ok=True)
     ext.export(os.path.join(out, "exterior-with-mouth.stl"))
     mouth.export(os.path.join(out, "mouth.stl"))
