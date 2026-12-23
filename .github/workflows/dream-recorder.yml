@@ -49,6 +49,7 @@ jobs:
         env:
           BRIEF: ${{ inputs.brief }}
           LIMIT_GB: ${{ inputs.limit_gb }}
+          LOADPATH_DIAG: "1"
           MINUTES: ${{ inputs.minutes }}
           EVERY: ${{ inputs.every }}
         run: |

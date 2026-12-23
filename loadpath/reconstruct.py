@@ -1586,6 +1586,13 @@ def _stl_pinches(part):
     faces = np.asarray(mg.tri_verts, np.int64)
     if not len(faces):
         return np.zeros((0, 3)), np.zeros((0, 2), np.int64), 0.0
+    if os.environ.get("LOADPATH_DIAG"):
+        import sys
+
+        vp = np.asarray(mg.vert_properties, float)[:, :3]
+        area = 0.5 * np.linalg.norm(np.cross(vp[faces[:, 1]] - vp[faces[:, 0]], vp[faces[:, 2]] - vp[faces[:, 0]]), axis=1)
+        print(f"pinch read: {len(faces)} triangles, {int((area < 0.005).sum())} under 0.005 mm2, "
+              f"{int((area < 1e-4).sum())} under 1e-4 mm2", file=sys.stderr, flush=True)
     bad, wv = _stl_bad_edges(np.asarray(mg.vert_properties, float)[:, :3], faces)
     return wv, bad, float(np.linalg.norm(wv[bad[:, 0]] - wv[bad[:, 1]], axis=1).sum())
 
@@ -2263,6 +2270,10 @@ def _drop_specks(man, cell: float, held, min_tris: int = 200000):
 
 
 def _bodies(man):
+    if os.environ.get("LOADPATH_DIAG"):
+        import sys
+
+        print(f"bodies: decompose {man.num_tri()} triangles", file=sys.stderr, flush=True)
     return sorted(man.decompose(), key=lambda b: -b.volume())
 
 
