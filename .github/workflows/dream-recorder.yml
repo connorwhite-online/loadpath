@@ -5,6 +5,12 @@ on:
       brief:
         description: "Brief to design"
         default: brief-pi-cradle.json
+      minutes:
+        description: "Stop the run after this many minutes"
+        default: "40"
+      every:
+        description: "Seconds between py-spy stack dumps"
+        default: "180"
       limit_gb:
         description: "Kill the run above this resident size (GB), after dumping its stack"
         default: "13"
@@ -30,16 +36,23 @@ jobs:
         env:
           BRIEF: ${{ inputs.brief }}
           LIMIT_GB: ${{ inputs.limit_gb }}
+          MINUTES: ${{ inputs.minutes }}
+          EVERY: ${{ inputs.every }}
         run: |
           free -g | head -2
           python -m loadpath enclosure "out/$BRIEF" --quick --run > enc.log 2>&1 &
           P=$!
-          limit=$((LIMIT_GB * 1048576)); next=4194304
+          limit=$((LIMIT_GB * 1048576)); t0=$SECONDS; last=0
           while kill -0 $P 2>/dev/null; do
             R=$(ps -o rss= -p $P | tr -d ' '); [ -z "$R" ] && break
             echo "$(date +%T) $R" >> rss.log
-            if [ "$R" -gt "$next" ]; then py-spy dump -p $P > "dump_$((R/1048576))gb.txt" 2>&1 || true; next=$((next + 2097152)); fi
+            if [ $((SECONDS - last)) -ge "$EVERY" ]; then
+              last=$SECONDS
+              echo "=== t=$((SECONDS - t0)) s rss=$R ===" >> dumps.txt
+              for q in $(pgrep -f "loadpath"); do py-spy dump -p $q >> dumps.txt 2>&1 || true; done
+            fi
             if [ "$R" -gt "$limit" ]; then py-spy dump -p $P > dump_limit.txt 2>&1 || true; kill -9 $P; echo killed >> rss.log; break; fi
+            if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> rss.log; pkill -f loadpath; break; fi
             sleep 5
           done
           wait $P || true
@@ -53,3 +66,4 @@ jobs:
             enc.log
             rss.log
             dump_*.txt
+            dumps.txt
