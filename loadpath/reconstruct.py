@@ -1695,12 +1695,15 @@ def _fill_pinches(part, rounds: int = 6, clip=None, keep_out=None, hold=None):
         changed = False
         for q in keep[:PINCH_SINGLY]:
             h = 3.0 * r
-            box = m3d.Manifold.cube((2 * h, 2 * h, 2 * h), True).translate(tuple(map(float, q)))
-            before = _stl_pinches(part ^ box)[2]
+            at = tuple(map(float, q))
+            box = m3d.Manifold.cube((2 * h, 2 * h, 2 * h), True).translate(at)
+            # the trials run on the part's piece in a larger box (cut once: every boolean with the whole
+            # skin builds its tree again), the winner on the whole part
+            local = part ^ m3d.Manifold.cube((4 * h, 4 * h, 4 * h), True).translate(at)
+            before = _stl_pinches(local ^ box)[2]
             for op, block in ((neck, False), (cut, False), (neck, True), (cut, True)):
-                cand = op(part, [ball(q, r, block)])
-                if _stl_pinches(cand ^ box)[2] < before - 1e-9:
-                    part = cand
+                if _stl_pinches(op(local, [ball(q, r, block)]) ^ box)[2] < before - 1e-9:
+                    part = op(part, [ball(q, r, block)])
                     changed = True
                     total += 1
                     break
