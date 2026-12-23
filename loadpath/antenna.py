@@ -614,6 +614,8 @@ def conductor_loss(scene, conductivity, default=None):
     H = sim.H_cells                                   # [3] x (nmon, ni, nj, nk), A/m
     d = [sim.d[0][i0:i1], sim.d[1][j0:j1], sim.d[2][k0:k1]]
     mon = np.asarray(sim.monitor, float)
+    if isinstance(default, str):
+        default = METAL_CONDUCTIVITY[default][0]
     rs_of = {}
     for idx, name in enumerate(scene.names):
         s_ = sig.get(name, default)
