@@ -2308,6 +2308,55 @@ def _gap_weld(a, b, tol: float, step: float):
     return m3d.Manifold.batch_boolean(hulls, m3d.OpType.Add)
 
 
+def _bridge_loose(part, kept, min_member: float, clip=None):
+    """The part with each body that stands apart from the main one joined to it by a round bar of the
+    minimum member along the shortest way between them, kept inside `clip` (the envelope less the
+    keep-outs). The one-piece requirement asks the same of the optimizer (a bar of the minimum member
+    from the held group to each other one, onepiece.py) and the optimizer can meet it in gray cells
+    the meshing then drops: a 3.8 mm bore ring 14 mm off the part (so101-rotation-pitch-stall) left the
+    part in 3 bodies, and a part in bodies is a failed outcome. A bar that would stand in a keep-out
+    is not built (the body stays loose and is counted). Returns (part, bodies, total bar volume)."""
+    import manifold3d as m3d
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    if len(kept) < 2 or not min_member or min_member <= 0:
+        return part, kept, 0.0
+    r = 0.5 * float(min_member)
+    vol = 0.0
+    for _ in range(len(kept) - 1):
+        bodies = [b for b in _bodies(part) if b.volume() > 0]
+        if len(bodies) < 2:
+            break
+        main = trimesh_from_manifold(bodies[0])
+        mv = np.asarray(main.vertices)
+        tree = cKDTree(mv)
+        cands = []
+        for b in bodies[1:]:
+            v = np.asarray(trimesh_from_manifold(b).vertices)
+            d, i = tree.query(v)
+            for k in np.argsort(d)[:: max(1, len(d) // 40)][:40]:
+                cands.append((float(d[k]), mv[i[k]], v[k]))
+        cands.sort(key=lambda c: c[0])
+        bar, joined = None, None
+        for _, q, p in cands[:60]:
+            c = m3d.Manifold.batch_hull([m3d.Manifold.sphere(r, 12).translate(tuple(map(float, x))) for x in (p, q)])
+            if clip is not None:
+                # only what stands in the envelope, outside every keep-out, is built (the bar's ends are in the
+                # bodies it joins, which may stand outside it: a preserved ring)
+                c = c ^ (clip + part)
+            j = part + c
+            if len([b for b in _bodies(j) if b.volume() > 0]) < len(bodies):
+                bar, joined = c, j
+                break
+        if bar is None:
+            break
+        vol += float((joined - part).volume())
+        part = joined
+    left = [b for b in _bodies(part) if b.volume() > 0]
+    return part, left, vol
+
+
 def _weld_field_joints(part, kept, field: "_FieldBodies", pitch: float, clip=None):
     """The part with each drawn body the optimized field joins to the main
     one welded to it across the gap the exact shapes leave, and the welds'
@@ -2739,6 +2788,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         part, kept, welded = _weld_field_joints(part, kept, field, float(domain.pitch), wclip)
         if welded:
             info["weldedGapVolume"] = welded
+        if len(kept) > 1 and getattr(study, "min_member", None):
+            part, kept, bridged = _bridge_loose(part, kept, float(study.min_member), wclip)
+            if bridged:
+                info["bridgedLooseVolume"] = round(bridged, 4)
     info["bodies"] = len(kept)
     # (the organic specks dropped before the trim count too: a rib severed
     # in the field's meshing is one of those)
