@@ -575,6 +575,60 @@
     25.6
    ],
    "note": "246664 faces, watertight=False"
+  },
+  {
+   "id": "amazinghand-proximal",
+   "name": "Pollen Amazing Hand finger, proximal link",
+   "url": "https://raw.githubusercontent.com/pollen-robotics/AmazingHand/3e8241074df3436a3044ced4881e3bb2133aa725/cad/step/Amazing%20Hand%20Parts%20-%20Proximal.step",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "robot hand finger link",
+   "publicOk": true,
+   "sha256": "979b42106da4a165b5731f92c9277bac7a038cc42d3dcb67721214c976078a1e",
+   "bytes": 80879,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    16.2,
+    58.4,
+    14.6
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "amazinghand-r-wrist-interface",
+   "name": "Pollen Amazing Hand right wrist interface",
+   "url": "https://raw.githubusercontent.com/pollen-robotics/AmazingHand/3e8241074df3436a3044ced4881e3bb2133aa725/cad/step/Amazing%20Hand%20Parts%20-%20R-Wrist_Interface.step",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "robot hand mount",
+   "publicOk": true,
+   "sha256": "6eb6f932d877948ef7fe3d23608fd02aaa9b2dfb8cefb5d3e2550b44c12f8b8f",
+   "bytes": 223822,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    67.0,
+    17.2,
+    55.8
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "jubilee-carriage-back-plate",
+   "name": "Jubilee toolchanger carriage back plate",
+   "url": "https://raw.githubusercontent.com/machineagency/jubilee/c877bd2e889560c83da2a68479641a4f7f0d9b83/frame/fabrication_exports/3d_printed_parts/toolchanger/toolchange_carriage/carriage_back_plate.STL",
+   "licence": "CC-BY-4.0",
+   "units": "mm",
+   "kind": "machine carriage plate",
+   "publicOk": true,
+   "sha256": "a180bd93f15c8c31f46e5564e48bcf1c3cee0dac243ccaba861ed4989c2de108",
+   "bytes": 487584,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    74.3,
+    84.7,
+    13.0
+   ],
+   "note": "9750 faces, watertight=True"
   }
  ],
  "cases": [
