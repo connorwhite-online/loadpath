@@ -40,6 +40,11 @@ def test_one_thread_means_serial(monkeypatch):
         assert isinstance(ex, want)
 
 
+def test_helpers_keep_the_order_and_hand_back_what_fails():
+    got = pools.helpers(divmod, [(7, 2), (1, 0), (9, 4)], 2)
+    assert got[0] == (3, 1) and got[2] == (2, 1) and isinstance(got[1], ZeroDivisionError)
+
+
 _WORKQUEUE = textwrap.dedent("""
     import numpy as np, numba as nb
     from loadpath import pools, narrowband

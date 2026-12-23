@@ -98,14 +98,14 @@ def _measure(shape, patch, source, trial, tol, target, check, stages, sigma=0., 
         try:
             quality = classa.check(shape, target=target)
         except ValueError as e:                          # a band too thin for the grid says nothing of the rest
-            if patch["layout"] != "primitives":
+            if patch["layout"] not in ("primitives", "creases"):
                 raise
             quality = {"pass": None, "error": str(e)}
         R._with_shape(quality, gate)
         # Sealing a perforated part can erase its openings. Keep the
         # topology-preserving fit to this class of input with an explicit
         # failed grade, as the ordinary cage does for unfaired surfaces.
-        if not quality["pass"] and patch["layout"] not in ("housing", "primitives"):
+        if not quality["pass"] and patch["layout"] not in ("housing", "primitives", "creases"):
             raise ValueError("direct fit missed the requested surface grade")
     stages["gates"] = round(time.perf_counter()-start, 3)
     converged = quality is None or bool(quality["pass"])

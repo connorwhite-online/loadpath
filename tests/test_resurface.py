@@ -2078,7 +2078,7 @@ def test_unscaled_stl_tries_original_before_decimation():
     from pathlib import Path
     from unittest.mock import patch
     import trimesh
-    from loadpath import exterior, productfit, symmetry
+    from loadpath import exterior, primitivesolid, productfit, symmetry
 
     box = trimesh.creation.box([10., 8., 6.]).apply_translation([15., 7., 4.])
     with tempfile.TemporaryDirectory() as tmp:
@@ -2104,6 +2104,7 @@ def test_unscaled_stl_tries_original_before_decimation():
         other = trimesh.creation.box([9., 7., 5.])
         with patch.object(R, "_input_meshes", return_value=(other, box)) as intake, \
              patch.object(productfit, "recover", return_value=None) as direct, \
+             patch.object(primitivesolid, "recover", return_value=None), \
              patch.object(symmetry, "find_symmetries", side_effect=RuntimeError("end of intake")) as read:
             with np.testing.assert_raises_regex(RuntimeError, "end of intake"):
                 R.resurface_file(source, dest)

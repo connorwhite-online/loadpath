@@ -1,7 +1,7 @@
 # What to work on next
 
 The one place to look before picking work. It points at the documents that hold the evidence and does not copy
-them. Last reviewed: 2026-12-22. Update it in the same commit that closes or opens an item (see "Keeping it
+them. Last reviewed: 2026-12-23. Update it in the same commit that closes or opens an item (see "Keeping it
 current").
 
 Rules for choosing (from AGENTS.md): physics decides, not a heuristic; favour what most users hit; speed and accuracy
@@ -88,12 +88,16 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    declined and still go through the cage (0.413 and 0.434 mm for 0.423 and 0.469), because their small faces hold too few
    lumps to be told apart; (c) time: 60 s was the target, and reading and repair rounds take most of it. Flipper One still
    fails; base, wrist and rotation are ungraded.
-2. **A creased organic shell does not export as a clean STEP.** On the Ploopy mouse shell (8,183-quad cage, 468
-   crease pairs) the patch layout still splits along every flagged crease, so fading creases fix the limit surface
-   but not the STEP (stripe kink 2.5e5 degrees). Next step recorded in the bake-off thread: make `subd.patches` and
-   `to_brep` treat creases whose level has run out as smooth, and let `auto` layout take a refined cage without
-   holding the full sample grid (the 4x cage runs out of memory). The flats-and-cylinders route does not help: it
-   declines a creased freeform shape, and a SubD cage never passes through it.
+2. **Creased organic shells, what is left.** Clean ones export as a valid STEP since 2026-12-23 (`creasedread.py`; numbers in
+   [TRUTH-EVALS.md](TRUTH-EVALS.md)): two of three Ploopy mouse shells are cut along their own sharp lines, a trimmed face a
+   region, no cage. Open, in order: (a) the third, the button cover with long slots whose edges are all rounded, stops at 12 of
+   300 faces that will not build and goes on to the cage, five minutes late: long narrow fillets want a surface of their own, as
+   the tori in item 1 do; one of two nudged copies of the smaller shell stops likewise, in a wedge under 1 mm wide; (b) time,
+   85-280 s on 4 cores, most of it fitting; (c) a rounded edge on an inner post ripples by up
+   to 0.14 mm, and the outer skin leans 1.2 degrees (median) off the original; (d) joins that should be smooth meet within 0.5
+   degrees over 60% of their length, not all, and the thinnest faces cannot be graded, so there is no Class-A grade; (e) a creased
+   shell with lumps (a generated mesh) has no whole sharp lines to cut along and still goes through the cage, whose
+   creases stop in the middle of a surface.
 3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
 4. **No physical validation.** Predicted against broken is zero rows so far.
 5. **No drawings or tolerances.** Fits exist; GD&T and dimensioned drawings do not. A shop cannot build from the
