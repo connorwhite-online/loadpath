@@ -199,6 +199,13 @@ def run_import_case(case, manifest, out, tier):
         study["loadCases"] = [{"name": f"stall{'+' if k else '-'}", "loads": [{"region": f"{pp['torqueOn']}-hole",
                                                                                  "moment": [k * x for x in pp["torque"]]}]}
                               for k in (1, -1)]
+    if imp.get("study"):
+        # written-out regions (a seat box, a pin) and load cases: keepOut is added to, supports and loadCases replace
+        st = imp["study"]
+        study["keepOut"] = list(study.get("keepOut", [])) + st.get("keepOut", [])
+        for k in ("supports", "loadCases"):
+            if k in st:
+                study[k] = st[k]
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)

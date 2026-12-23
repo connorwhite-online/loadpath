@@ -1038,6 +1038,204 @@
    "expect": {
     "minSafetyFactor": 2.0
    }
+  },
+  {
+   "id": "syringepump-carriage-stall",
+   "source": "syringepump-carriage",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "Open syringe pump plunger carriage (BiomarkersAnalysisLab/SyringePumps, Poseidon BOM). A blocked syringe sees the stepper's stall thrust, not the flow pressure. BOM (Poseidon_BOM.xlsx): NEMA 17 bipolar stepper, TR8x2 lead screw and nut (8 mm, 2 mm lead), A4988 driver. Thrust F = 2 pi eta T / L, L = 2 mm; eta = tan(lambda)/tan(lambda+phi) with lambda = atan(L/(pi d_m)) = 5.20 deg (d_m = 8 - 1 = 7 mm), phi = atan(mu/cos 15 deg) = 8.83 deg (mu = 0.15, steel screw in a polymer or brass nut), so eta = 0.364. T = 0.40 N.m: ASSUMPTION, the BOM names no motor model; 0.40 N.m is the holding torque of the common 1.7 A 17HS4401 class that the A4988's 2 A limit allows. F = 458 N. Cross-check, pressure times bore area: 458 N on a 60 mL syringe (26.7 mm bore, 560 mm2) is 0.82 MPa, on a 10 mL (14.5 mm, 165 mm2) 2.8 MPa; both are what a plugged line can reach, so the stall thrust is the bound. Load path (read from the STEP): the nut's flange bears on the carriage's face-8 (x = 48.5, the nut seat with its four M3 bolt holes) and pushes it +x, so the force is applied on that seat face, not through the bolt holes; the plunger flange sits in the 2 mm slot x 66.3 to 68.3 and bears on the body's slot face at x = 66.3 (y 14.4 to 63.3, z -10.3 to 16.2), held as a push-only seat there. Goal fixed before any run: safety factor 2.0, PLA. The nut's thrust acts on the screw axis, 19 mm below the flange seat's centre, so a 458 N x 19 mm couple (about 8.7 N.m) turns the carriage: the verifier refused the first set-up (seat alone). The two guide rods (6 mm steel rods through the linear bearings in bore-1 and bore-2, 53 mm apart) carry it as push-only radial seats; they carry no thrust.",
+   "import": {
+    "material": "pla",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-8-mount",
+    "loads": {},
+    "safetyFactor": 2.0,
+    "study": {
+     "keepOut": [
+      {
+       "id": "plunger-flange",
+       "shape": {
+        "type": "box",
+        "min": [
+         66.2789,
+         14.4,
+         -10.3
+        ],
+        "max": [
+         68.2789,
+         63.3,
+         16.2
+        ]
+       }
+      },
+      {
+       "id": "rod-1",
+       "shape": {
+        "type": "cylinder",
+        "p0": [
+         42.2789,
+         10.7784,
+         -17.3229
+        ],
+        "p1": [
+         71.2789,
+         10.7784,
+         -17.3229
+        ],
+        "r": 4.0
+       }
+      },
+      {
+       "id": "rod-2",
+       "shape": {
+        "type": "cylinder",
+        "p0": [
+         42.2789,
+         63.7784,
+         -17.3229
+        ],
+        "p1": [
+         71.2789,
+         63.7784,
+         -17.3229
+        ],
+        "r": 4.0
+       }
+      }
+     ],
+     "supports": [
+      {
+       "region": "plunger-flange",
+       "push": "normal"
+      },
+      {
+       "region": "rod-1",
+       "push": "radial"
+      },
+      {
+       "region": "rod-2",
+       "push": "radial"
+      }
+     ],
+     "loadCases": [
+      {
+       "name": "stall",
+       "loads": [
+        {
+         "region": "face-8-mount-keep",
+         "force": [
+          458,
+          0,
+          0
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
+  },
+  {
+   "id": "amazinghand-proximal-stall",
+   "source": "amazinghand-proximal",
+   "kinds": [
+    "strength"
+   ],
+   "tiers": [
+    "full"
+   ],
+   "physics": "Pollen Amazing Hand finger proximal link. Servo: Feetech SCS0009, peak stall torque 2.3 kg.cm at 6 V (vendor spec tables, the servo the hand's README and BOM name; no manufacturer PDF read) = 22.56 N.cm = 225.6 N.mm. The link is 52 mm between its two M2 pin axes (bore-3 at y = 0, bore-4 at y = 52, measured from the STEP), the real lever arm. ASSUMPTION, simplified from the hand's parallel linkage: the servo's torque acts on the link at the proximal pin and the blocked fingertip reacts at the distal pin, so the distal pin sees 225.6 / 52 = 4.3 N. Both torque directions run (a stall can turn either way and the pin is held both ways). Goal fixed before any run: safety factor 2.0, PLA.",
+   "import": {
+    "material": "pla",
+    "process": "fdm",
+    "space": "part",
+    "support": "face-0-mount",
+    "loads": {},
+    "safetyFactor": 2.0,
+    "study": {
+     "keepOut": [
+      {
+       "id": "bore-3-pin",
+       "shape": {
+        "type": "cylinder",
+        "p0": [
+         -8.1,
+         0,
+         0
+        ],
+        "p1": [
+         8.1,
+         0,
+         0
+        ],
+        "r": 1.0
+       }
+      },
+      {
+       "id": "bore-4-pin",
+       "shape": {
+        "type": "cylinder",
+        "p0": [
+         -8.1,
+         52,
+         0
+        ],
+        "p1": [
+         8.1,
+         52,
+         0
+        ],
+        "r": 1.0
+       }
+      }
+     ],
+     "supports": [
+      {
+       "region": "bore-4-pin"
+      }
+     ],
+     "loadCases": [
+      {
+       "name": "stall+",
+       "loads": [
+        {
+         "region": "bore-3-pin",
+         "moment": [
+          225.6,
+          0,
+          0
+         ]
+        }
+       ]
+      },
+      {
+       "name": "stall-",
+       "loads": [
+        {
+         "region": "bore-3-pin",
+         "moment": [
+          -225.6,
+          0,
+          0
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   },
+   "expect": {
+    "minSafetyFactor": 2.0
+   }
   }
  ]
 }
