@@ -2334,7 +2334,13 @@ def _gap_weld(a, b, tol: float, step: float):
             hulls.append(h)
     if not hulls:
         return None
-    return m3d.Manifold.batch_boolean(hulls, m3d.OpType.Add)
+    out = m3d.Manifold.batch_boolean(hulls, m3d.OpType.Add)
+    if os.environ.get("LOADPATH_DIAG"):
+        import sys
+
+        print(f"gap weld: {len(hulls)} hulls from {int(on.sum())} facing points, {out.num_tri()} triangles, "
+              f"volume {out.volume():.2f} mm3", file=sys.stderr, flush=True)
+    return out
 
 
 def _bridge_loose(part, kept, min_member: float, clip=None):
@@ -2427,7 +2433,14 @@ def _weld_field_joints(part, kept, field: "_FieldBodies", pitch: float, clip=Non
         return part, kept, 0.0
     weld = m3d.Manifold.batch_boolean(welds, m3d.OpType.Add)
     vol = float((weld - part).volume())
+    if os.environ.get("LOADPATH_DIAG"):
+        import sys
+
+        print(f"weld joints: part {part.num_tri()} triangles, weld {weld.num_tri()}, new material {vol:.2f} mm3",
+              file=sys.stderr, flush=True)
     part = part + weld
+    if os.environ.get("LOADPATH_DIAG"):
+        print(f"weld joints: part after {part.num_tri()} triangles", file=sys.stderr, flush=True)
     bodies = [b for b in _bodies(part) if b.volume() > 0]
     return part, bodies[:1] + [b for b in bodies[1:] if any((b ^ r).volume() > 1e-6 for r in rest)], vol
 
