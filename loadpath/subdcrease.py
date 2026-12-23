@@ -701,7 +701,7 @@ def feature_remesh(mesh, step, theta, lines=None):
     if skey not in cache:
         v, f = trimesh.remesh.subdivide_to_size(np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64),
                                                 max_edge=PRESPLIT * float(step))
-        cache[skey] = trimesh.Trimesh(v, f, process=True)
+        cache[skey] = _unpinched(trimesh.Trimesh(v, f, process=True))
     sub = cache[skey]
     fe = _edges_on(sub, lines, theta)
     # the same lines at a nearby density are the same remesh
@@ -716,10 +716,27 @@ def feature_remesh(mesh, step, theta, lines=None):
     U, G = gpytoolbox.remesh_botsch(np.asarray(sub.vertices, float).copy(), np.asarray(sub.faces, np.int32),
                                     i=10, h=float(step), feature_edges=fe.astype(np.int64))
     out = trimesh.Trimesh(U, G, process=False)
-    if not (out.is_watertight and out.euler_number == mesh.euler_number):
+    if not (out.is_watertight and out.euler_number == sub.euler_number):
         out = sub                # a remesh that changed the shape's topology is not the shape
     cache[key] = out
     return out
+
+
+def _unpinched(mesh):
+    """The mesh with a point where two sheets only touch (an exact CAD corner on another face) given to each sheet as
+    its own: the remesher takes no such point."""
+    import scipy.sparse as sp
+    import trimesh
+    from scipy.sparse.csgraph import connected_components
+
+    F, n = np.asarray(mesh.faces), 3 * len(mesh.faces)
+    f, e = np.asarray(mesh.face_adjacency), np.asarray(mesh.face_adjacency_edges)
+    i, j = (np.concatenate([3 * f[:, s] + np.argmax(F[f[:, s]] == e[:, [k]], axis=1) for k in (0, 1)]) for s in (0, 1))
+    _, fan = connected_components(sp.coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n)), directed=False)
+    _, first = np.unique(fan, return_index=True)         # one corner of each fan round a point
+    if len(first) == len(np.unique(F)):
+        return mesh
+    return trimesh.Trimesh(np.asarray(mesh.vertices)[F.ravel()[first]], fan.reshape(-1, 3), process=False)
 
 
 def _edges_on(mesh, lines, theta):

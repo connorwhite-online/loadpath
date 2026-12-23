@@ -250,6 +250,21 @@ Marks on a concept image (`--image concept.png --marks marks.json`, viewlines.py
 silhouette (remote, orthographic: 3.5 degrees, 1.7 px) and a marked top edge lands 0.9 mm RMS from the true
 loop, which is the melted mesh's own floor.
 
+## Parts of flats and cylinders (2026-12-22)
+
+A part made of flats and cylinders is no longer laid with a cage: `primitiveread.py` reads its surfaces off the mesh and
+`primitivesolid.py` builds the solid from them, with exact lines and circles where they meet and one spline face per
+blend. A shape that is not made of them (the mouse, a creased freeform shell) is declined. Numbers:
+[TRUTH-EVALS.md](TRUTH-EVALS.md).
+
+## Clean shells with creases (2026-12-23)
+
+A clean mesh (a CAD export, not a generated one) whose sharp edges run in whole lines is cut along them by `creasedread.py`, and
+`primitivesolid.py` gives each region one trimmed face: planes where it is flat, one cubic spline net where it is not. Sharp
+lines stay exact; a crease that fades out is run on to the next line, and joins that are smooth in the mesh are fitted
+smooth. Lines that stop short, or lie all over the mesh, mean noise: those meshes go on as below. The result carries
+its Class-A grade, or why it has none (`quality.error`: a face too thin to grade), and is kept either way.
+
 ## Closed product meshes
 
 Before sealing, the automatic route can fit closed, consistently oriented CAD exports

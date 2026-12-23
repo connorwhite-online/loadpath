@@ -27,7 +27,7 @@ import os
 import threading
 from concurrent.futures import Executor, Future, ThreadPoolExecutor
 
-__all__ = ["SerialExecutor", "pool", "threading_layer", "threadsafe"]
+__all__ = ["SerialExecutor", "helpers", "pool", "threading_layer", "threadsafe"]
 
 _LAYER: str | None = None
 _LOCK = threading.Lock()
@@ -107,3 +107,66 @@ def pool(n: int, thread_name_prefix: str = "") -> Executor:
     if n <= 1 or _one_thread() or not threadsafe():
         return SerialExecutor()
     return ThreadPoolExecutor(n, thread_name_prefix=thread_name_prefix)
+
+
+def helpers(fn, jobs, n: int) -> list:
+    """fn(*job) for every job, on n Python processes of their own: for number work that holds the interpreter's lock.
+    Results in order, an exception in its job's place. Neither forked (OpenMP aborts in a fork once it has threads) nor
+    multiprocessing's spawn (that runs the caller's script again); a few jobs stay here."""
+    import pickle
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    def here(job):
+        try:
+            return fn(*job)
+        except Exception as e:  # noqa: BLE001 - handed to the caller
+            return e
+
+    n = min(n, len(jobs))
+    if n <= 1 or _one_thread():
+        return [here(job) for job in jobs]
+    env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1",
+               PYTHONPATH=os.pathsep.join([str(Path(__file__).parents[1]), *filter(None, [os.environ.get("PYTHONPATH")])]))
+    code = f"from loadpath.pools import _help; _help({fn.__module__!r}, {fn.__qualname__!r})"
+    got, left, lock = [None] * len(jobs), iter(range(len(jobs))), threading.Lock()
+
+    def drive():
+        with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as p:
+            while True:
+                with lock:
+                    i = next(left, None)
+                if i is None:
+                    p.stdin.close()
+                    return
+                pickle.dump(jobs[i], p.stdin, protocol=5)
+                p.stdin.flush()
+                got[i] = pickle.load(p.stdout)
+
+    with ThreadPoolExecutor(n) as ex:
+        for f in [ex.submit(drive) for _ in range(n)]:
+            f.result()
+    return got
+
+
+def _help(module: str, name: str) -> None:
+    """A helper's loop: jobs in, results out, until the caller closes. Prints go to stderr."""
+    import importlib
+    import pickle
+    import sys
+
+    out = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    fn = getattr(importlib.import_module(module), name)
+    while True:
+        try:
+            job = pickle.load(sys.stdin.buffer)
+        except EOFError:
+            return
+        try:
+            got = fn(*job)
+        except Exception as e:  # noqa: BLE001 - the caller's to judge
+            got = e
+        pickle.dump(got, out, protocol=5)
+        out.flush()

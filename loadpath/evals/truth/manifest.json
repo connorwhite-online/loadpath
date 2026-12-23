@@ -480,6 +480,209 @@
     20.5,
     134.8
    ]
+  },
+  {
+   "id": "dream-recorder-front",
+   "name": "Modem Dream Recorder shell, front",
+   "url": "https://raw.githubusercontent.com/modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets/dream-recorder_front.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "designed bedside exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "9eb5106102590f1ef16668a21c2a79fb8a7c139bb6c1187d7066fa1da24e6256",
+   "bytes": 22106184,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    228.7,
+    96.4,
+    14.5
+   ],
+   "note": "442122 faces, watertight=True"
+  },
+  {
+   "id": "dream-recorder-back",
+   "name": "Modem Dream Recorder shell, back",
+   "url": "https://raw.githubusercontent.com/modem-works/dream-recorder/e0ce0d54c547a645547635bdbf6fb9822ad157c4/3DAssets/dream-recorder_back.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "designed bedside exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "9726475f17b65e05dfeba0f06dfafb5d9717757df9fb681f8c4462be03ba03f4",
+   "bytes": 33974484,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    229.3,
+    97.1,
+    50.6
+   ],
+   "note": "679488 faces, watertight=True"
+  },
+  {
+   "id": "terra-shell-bottom",
+   "name": "Modem Terra compass shell, bottom (resin)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SHELL_RESIN_CLEAR_BOTTOM.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "designed handheld exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "89c11b6206b73a769c95dd316728b230707282f4f63cc3f920a591b9d345a3f4",
+   "bytes": 21118784,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    85.0,
+    72.9,
+    22.8
+   ],
+   "note": "422374 faces, watertight=False"
+  },
+  {
+   "id": "terra-shell-top",
+   "name": "Modem Terra compass shell, top (resin)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SHELL_RESIN_CLEAR_TOP.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "designed handheld exterior",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "52437e1431d6ef2f6e32a5fff78b161687d52c56d0d3ddcb7b929938c8beeb09",
+   "bytes": 21024284,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    85.0,
+    72.9,
+    21.4
+   ],
+   "note": "420484 faces, watertight=True"
+  },
+  {
+   "id": "terra-skeleton-bottom",
+   "name": "Modem Terra compass skeleton, bottom (SLS)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra/e2c2bc4cccb6465f8471d9693626066214052916/STL%20Files/TERRA_SKELETON_SLS_BOTTOM.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "internal chassis",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "408715e59cf3ec8c74a97954ac3902be55a5b1fa1d5180921de379d280396b47",
+   "bytes": 12333284,
+   "pinned": "2026-12-22",
+   "realSizeMm": [
+    49.8,
+    49.3,
+    25.6
+   ],
+   "note": "246664 faces, watertight=False"
+  },
+  {
+   "id": "amazinghand-proximal",
+   "name": "Pollen Amazing Hand finger, proximal link",
+   "url": "https://raw.githubusercontent.com/pollen-robotics/AmazingHand/3e8241074df3436a3044ced4881e3bb2133aa725/cad/step/Amazing%20Hand%20Parts%20-%20Proximal.step",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "robot hand finger link",
+   "publicOk": true,
+   "sha256": "979b42106da4a165b5731f92c9277bac7a038cc42d3dcb67721214c976078a1e",
+   "bytes": 80879,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    16.2,
+    58.4,
+    14.6
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "amazinghand-r-wrist-interface",
+   "name": "Pollen Amazing Hand right wrist interface",
+   "url": "https://raw.githubusercontent.com/pollen-robotics/AmazingHand/3e8241074df3436a3044ced4881e3bb2133aa725/cad/step/Amazing%20Hand%20Parts%20-%20R-Wrist_Interface.step",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "robot hand mount",
+   "publicOk": true,
+   "sha256": "6eb6f932d877948ef7fe3d23608fd02aaa9b2dfb8cefb5d3e2550b44c12f8b8f",
+   "bytes": 223822,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    67.0,
+    17.2,
+    55.8
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "jubilee-carriage-back-plate",
+   "name": "Jubilee toolchanger carriage back plate",
+   "url": "https://raw.githubusercontent.com/machineagency/jubilee/c877bd2e889560c83da2a68479641a4f7f0d9b83/frame/fabrication_exports/3d_printed_parts/toolchanger/toolchange_carriage/carriage_back_plate.STL",
+   "licence": "CC-BY-4.0",
+   "units": "mm",
+   "kind": "machine carriage plate",
+   "publicOk": true,
+   "sha256": "a180bd93f15c8c31f46e5564e48bcf1c3cee0dac243ccaba861ed4989c2de108",
+   "bytes": 487584,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    74.3,
+    84.7,
+    13.0
+   ],
+   "note": "9750 faces, watertight=True"
+  },
+  {
+   "id": "syringepump-base",
+   "name": "Open syringe pump base (v4)",
+   "url": "https://raw.githubusercontent.com/BiomarkersAnalysisLab/SyringePumps/6c02502fcf597f7b46683fc283d9bc1a1192de15/3D%20models/STEP/Pump_Base%20v4.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "lab instrument frame",
+   "publicOk": true,
+   "sha256": "6f818b18f87276381382032be4ce00a61f666e044027657ca80843a86eccbdba",
+   "bytes": 2858225,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    247.0,
+    72.0,
+    82.3
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "syringepump-carriage",
+   "name": "Open syringe pump plunger carriage (v6)",
+   "url": "https://raw.githubusercontent.com/BiomarkersAnalysisLab/SyringePumps/6c02502fcf597f7b46683fc283d9bc1a1192de15/3D%20models/STEP/Carriage%20v1%20v6.step",
+   "licence": "BSD-2-Clause",
+   "units": "mm",
+   "kind": "lab instrument carriage",
+   "publicOk": true,
+   "sha256": "7e6aad742480a2c5f7b036f38a5b97a24f5e0bf19427d4683b65c73a48b0423d",
+   "bytes": 173726,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    29.0,
+    71.0,
+    43.0
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "fpm-objective-lens-holder",
+   "name": "Fourier ptychographic microscope objective lens holder",
+   "url": "https://raw.githubusercontent.com/YoItsLewis/Open-Fourier-Ptychographic-Microscopy/ac393f14808b7dd5f019f500bc121c41333e78ce/3D%20Printing%20Files/STEP%20Files/Objective%20Lens%20Holder.step",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "lab optics holder",
+   "publicOk": true,
+   "sha256": "4fee1b89eff3cb4774bae71b696d75df3c14d592782e05f5d8b5ef873693a77d",
+   "bytes": 1426946,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    30.5,
+    36.0,
+    47.1
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [

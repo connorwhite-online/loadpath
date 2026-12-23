@@ -225,7 +225,9 @@ def statics(study, reactions):
                     found = True
         if not found:
             continue
-        scale = float(np.linalg.norm(applied))
+        # relative to the force actually carried: a load set that balances itself (a drop's floor patch against the
+        # parts' inertia) nets to ~0 N, and a residual of a percent of the load is not 100000% of that net
+        scale = sum(float(np.linalg.norm(ld.force)) for ld in loads)
         if scale <= 0:
             continue
         gap = float(np.linalg.norm(got - applied) / scale)

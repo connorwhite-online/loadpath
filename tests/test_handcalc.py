@@ -77,6 +77,18 @@ def test_statics_closure_flags_a_load_that_did_not_act():
     assert handcalc.statics(study_from_dict({**CANTILEVER, "supports": [], "inertiaRelief": True}), ok) == []
 
 
+def test_statics_closure_of_a_self_balanced_load_set_reads_against_the_load_carried():
+    two = {**CANTILEVER, "loadCases": [{"name": "drop", "loads": [
+        {"shape": {"type": "box", "min": [99, -1, -1], "max": [101, 11, 11]}, "force": [0, 0, -100.0]},
+        {"shape": {"type": "box", "min": [49, -1, -1], "max": [51, 11, 11]}, "force": [0, 0, 100.001]}]}]}
+    s = study_from_dict(two)
+    near = [{"support": "supports[0]", "cases": [{"name": "drop", "force": [0, 0, 0.5]}]}]    # 0.25% of the load carried
+    r = handcalc.statics(s, near)[0]
+    assert r["ok"] and r["gap"] < 0.01, r
+    far = [{"support": "supports[0]", "cases": [{"name": "drop", "force": [0, 0, 20.0]}]}]    # 10% of it
+    assert not handcalc.statics(s, far)[0]["ok"]
+
+
 def test_beam_anchor_on_a_solved_cantilever():
     rep = verify_part(study_from_dict(CANTILEVER), _bar(), max_cells=20_000, refine=0)
     hc = rep["handCalc"]

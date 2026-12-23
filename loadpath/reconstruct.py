@@ -2208,6 +2208,42 @@ def _bridge_pieces(domain: Domain, xphys: np.ndarray, level: float = 0.5):
     return out, {"pieces": joined, "cells": int((added & ~solid).sum())}
 
 
+def _drop_specks(man, cell: float, held, min_tris: int = 200000):
+    """`man` without its closed components under a cell of volume (zero-thickness slivers read 0 or a hair under) and 200 triangles that `held(points)` says the
+    field has no material at, and the volume dropped. The same pieces the fragment loop drops one by one, found
+    in one pass over the mesh: a shell cut by openings thinner than twice its skin left 3,500 of them in 2.2M
+    triangles, and decomposing that into bodies took 12 GB."""
+    import manifold3d as m3d
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
+    mesh = man.to_mesh()
+    F, P = np.asarray(mesh.tri_verts, np.int64), np.asarray(mesh.vert_properties[:, :3], float)
+    n = len(P)
+    if len(F) < min_tris:
+        return man, 0.0
+    _, lab = connected_components(sparse.coo_matrix((np.ones(F.size), (np.repeat(F[:, 0], 3), F.ravel())), shape=(n, n)), directed=False)
+    fl = lab[F[:, 0]]
+    k = int(lab.max()) + 1
+    tris = np.bincount(fl, minlength=k)
+    vol = np.bincount(fl, weights=np.einsum("ij,ij->i", P[F[:, 0]], np.cross(P[F[:, 1]], P[F[:, 2]])) / 6.0, minlength=k)
+    cand = np.where((tris < 200) & (np.abs(vol) < cell))[0]
+    if not len(cand):
+        return man, 0.0
+    cen = np.zeros((k, 3))
+    cnt = np.bincount(lab, minlength=k)
+    for a in range(3):
+        cen[:, a] = np.bincount(lab, weights=P[:, a], minlength=k) / np.maximum(cnt, 1)
+    # a zero-thickness sliver (under a thousandth of a cell) is no material wherever it stands; a larger speck goes
+    # when the field has none there
+    drop = np.array([c for c in cand if abs(vol[c]) < 1e-3 * cell or not held(cen[c])])
+    if not len(drop):
+        return man, 0.0
+    keep = ~np.isin(fl, drop)
+    out = m3d.Manifold(m3d.Mesh(vert_properties=np.array(mesh.vert_properties, np.float32), tri_verts=np.array(mesh.tri_verts[keep], np.uint32)))
+    return out, float(np.abs(vol[drop]).sum())
+
+
 def _bodies(man):
     return sorted(man.decompose(), key=lambda b: -b.volume())
 
@@ -2272,6 +2308,55 @@ def _gap_weld(a, b, tol: float, step: float):
     return m3d.Manifold.batch_boolean(hulls, m3d.OpType.Add)
 
 
+def _bridge_loose(part, kept, min_member: float, clip=None):
+    """The part with each body that stands apart from the main one joined to it by a round bar of the
+    minimum member along the shortest way between them, kept inside `clip` (the envelope less the
+    keep-outs). The one-piece requirement asks the same of the optimizer (a bar of the minimum member
+    from the held group to each other one, onepiece.py) and the optimizer can meet it in gray cells
+    the meshing then drops: a 3.8 mm bore ring 14 mm off the part (so101-rotation-pitch-stall) left the
+    part in 3 bodies, and a part in bodies is a failed outcome. A bar that would stand in a keep-out
+    is not built (the body stays loose and is counted). Returns (part, bodies, total bar volume)."""
+    import manifold3d as m3d
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    if len(kept) < 2 or not min_member or min_member <= 0:
+        return part, kept, 0.0
+    r = 0.5 * float(min_member)
+    vol = 0.0
+    for _ in range(len(kept) - 1):
+        bodies = [b for b in _bodies(part) if b.volume() > 0]
+        if len(bodies) < 2:
+            break
+        main = trimesh_from_manifold(bodies[0])
+        mv = np.asarray(main.vertices)
+        tree = cKDTree(mv)
+        cands = []
+        for b in bodies[1:]:
+            v = np.asarray(trimesh_from_manifold(b).vertices)
+            d, i = tree.query(v)
+            for k in np.argsort(d)[:: max(1, len(d) // 40)][:40]:
+                cands.append((float(d[k]), mv[i[k]], v[k]))
+        cands.sort(key=lambda c: c[0])
+        bar, joined = None, None
+        for _, q, p in cands[:60]:
+            c = m3d.Manifold.batch_hull([m3d.Manifold.sphere(r, 12).translate(tuple(map(float, x))) for x in (p, q)])
+            if clip is not None:
+                # only what stands in the envelope, outside every keep-out, is built (the bar's ends are in the
+                # bodies it joins, which may stand outside it: a preserved ring)
+                c = c ^ (clip + part)
+            j = part + c
+            if len([b for b in _bodies(j) if b.volume() > 0]) < len(bodies):
+                bar, joined = c, j
+                break
+        if bar is None:
+            break
+        vol += float((joined - part).volume())
+        part = joined
+    left = [b for b in _bodies(part) if b.volume() > 0]
+    return part, left, vol
+
+
 def _weld_field_joints(part, kept, field: "_FieldBodies", pitch: float, clip=None):
     """The part with each drawn body the optimized field joins to the main
     one welded to it across the gap the exact shapes leave, and the welds'
@@ -2292,17 +2377,21 @@ def _weld_field_joints(part, kept, field: "_FieldBodies", pitch: float, clip=Non
     main = field.of(kept[0])
     tol = WELD_GAP * pitch
     joined = [kept[0]]
+    joined_mesh = None      # the joined bodies as a mesh, rebuilt only when a weld adds one (meshing a 500k-triangle
+                            # skin for each of hundreds of fragments filled 12 GB)
     welds, rest = [], []
     for b in kept[1:]:
         w = None
         if field.of(b) & main:
-            w = _gap_weld(trimesh_from_manifold(m3d.Manifold.batch_boolean(joined, m3d.OpType.Add)),
-                          trimesh_from_manifold(b), tol, pitch)
+            if joined_mesh is None:
+                joined_mesh = trimesh_from_manifold(m3d.Manifold.batch_boolean(joined, m3d.OpType.Add))
+            w = _gap_weld(joined_mesh, trimesh_from_manifold(b), tol, pitch)
             if w is not None and clip is not None:
                 w = w ^ clip
         if w is not None and w.volume() > 1e-9:
             welds.append(w)
             joined.append(b)
+            joined_mesh = None
         else:
             rest.append(b)
     if not welds:
@@ -2321,10 +2410,10 @@ class _FieldBodies:
     by reconstruction (the fan plate's ribs, cut at its duct rim's top
     face), and dropping it silently loses optimized material."""
 
-    def __init__(self, domain: Domain, xphys, level: float):
+    def __init__(self, domain: Domain, xphys, level: float, with_skin: bool = True):
         x = np.asarray(xphys, float)
         sk = getattr(domain, "skin", None)
-        if sk is not None and len(sk.elem):
+        if with_skin and sk is not None and len(sk.elem):
             # a thin skin's cells carry the skin's own stiffness whatever
             # their density (switch._SkinCells): the design analysed a body
             # resting on them as joined to the shell through them (the smart
@@ -2365,6 +2454,19 @@ def _fragment(man, stage: str, field: "_FieldBodies | None", main: set) -> dict:
     return f
 
 
+def _release_memory():
+    """Hand freed memory back before the meshing booleans, the largest allocation of a run: what the optimizer
+    freed stayed in the allocator (4.4 GB resident at the start of the Dream Recorder's mesh stage, 12 GB at its peak)."""
+    import ctypes
+    import gc
+
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):  # not glibc
+        pass
+
+
 def reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: ReconstructOptions | None = None):
     """Returns (trimesh.Trimesh, info dict)."""
     free = getattr(domain, "stock_free", None)
@@ -2372,6 +2474,7 @@ def reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstru
         # a bought member's cells away from its joints (stock.py) are not printed material: left at 1
         # they would mesh as a crust round the member's clearance
         xphys = np.where(free, 0.0, xphys)
+    _release_memory()
     mesh, info = _reconstruct(study, domain, xphys, opts)
     o = opts or ReconstructOptions()
     if info.get("watertight", True) or not o.taubin_iterations:
@@ -2631,6 +2734,14 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
 
     # decompose() lists an enclosed cavity as a body of negative volume: it
     # is the part's (a sealed plenum's), not a fragment
+    field = None
+    specks = 0.0
+    if study.preserve:
+        # (without the skin's forced cells: a sliver of the exact skin is no member the field carried)
+        def _held(c, f=_FieldBodies(domain, xphys, o.level, with_skin=False)):
+            i = np.floor((c - f.origin) / f.pitch).astype(int)
+            return bool(np.all(i >= 0) and np.all(i < np.array(f.labels.shape)) and f.labels[tuple(i)] > 0)
+        part, specks = _drop_specks(part, float(domain.pitch) ** 3, _held)
     bodies = [b for b in _bodies(part) if b.volume() > 0]
     if not bodies:
         raise ValueError("reconstruction produced an empty part")
@@ -2638,7 +2749,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     # preserved geometry; anything else is a fragment the subtract cut loose.
     kept = [bodies[0]]
     loose = []
-    dropped = 0.0
+    dropped = specks
     if study.preserve:
         pres_man = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
     cell = float(domain.pitch) ** 3
@@ -2677,6 +2788,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         part, kept, welded = _weld_field_joints(part, kept, field, float(domain.pitch), wclip)
         if welded:
             info["weldedGapVolume"] = welded
+        if len(kept) > 1 and getattr(study, "min_member", None):
+            part, kept, bridged = _bridge_loose(part, kept, float(study.min_member), wclip)
+            if bridged:
+                info["bridgedLooseVolume"] = round(bridged, 4)
     info["bodies"] = len(kept)
     # (the organic specks dropped before the trim count too: a rib severed
     # in the field's meshing is one of those)

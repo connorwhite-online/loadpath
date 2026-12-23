@@ -47,13 +47,13 @@ def _skin(model, chord):
     return surface
 
 
-def _measure(shape, patch, source, trial, tol, target, check, stages):
+def _measure(shape, patch, source, trial, tol, target, check, stages, sigma=0., gap=0., pcurves=False):
     from . import classa, resurface as R, step
     from .stepedit import Model
 
     start = time.perf_counter()
     if trial is not None:
-        wrote = step.write_step(shape, str(trial), verify=True, decimals=None, keep_readback=True)
+        wrote = step.write_step(shape, str(trial), pcurves=pcurves, verify=True, decimals=None, keep_readback=True)
         if not wrote.get("readBackValid"):
             raise ValueError("invalid STEP on readback")
         shape = wrote["readBackShape"]
@@ -73,43 +73,60 @@ def _measure(shape, patch, source, trial, tol, target, check, stages):
             raise ValueError("fitted layout changed a component's openings")
     # Very close webs can intersect between a patch's control rows,
     # or after a pair of independently fitted profiles move together.
-    from .selfx import crossing_faces
-    crossed = crossing_faces(surface.vertices, surface.faces, np.arange(len(surface.faces)))
+    from .selfx import crossing_deeper
+    crossed = crossing_deeper(surface.vertices, surface.faces, gap)
     if len(crossed):
         raise _Crossing(surface.vertices[surface.faces[crossed]].mean(axis=1))
     stages["patches"] = round(time.perf_counter()-start, 3)
     start = time.perf_counter()
     x, _ = R.source_samples(source)
-    # No estimated noise allowance for analytic fits. Check both directions
+    # No noise allowance unless the fit measured one (sigma). Check both directions
     # so a good overlay can never justify filling an empty region of space.
+    noise = float(np.hypot(sigma, tol))
+    # Of a clean input the fit may miss tol RMS. A measured noise is its RMS, which half of all good
+    # fits exceed: there the 99th percentile decides alone, as for a cage (resurface.shape_gate).
+    most = np.inf if sigma else noise
     distances = R._nearest(surface, x)[1]
-    gate = R._distance_gate(distances, 0., tol, 0.)
-    if not gate["pass"] or np.mean(distances**2) > tol**2:
+    gate = R._distance_gate(distances, sigma, tol, 0.)
+    if not gate["pass"] or np.mean(distances**2) > most**2:
         raise ValueError(f"source outside fit (rms {gate['lostRms']} mm, p99 {gate['lostP99']} mm)")
     dev = R.deviation(surface, source)
-    if dev["p99"] > R.shape_limit() * tol or dev["rms"] > tol:
+    if dev["p99"] > R.shape_limit() * noise or dev["rms"] > most:
         raise ValueError(f"fit outside source (rms {dev['rms']:.4f} mm, p99 {dev['p99']:.4f} mm)")
     quality = None
     if check:
-        quality = classa.check(shape, target=target)
+        try:
+            quality = classa.check(shape, target=target)
+        except ValueError as e:                          # a band too thin for the grid says nothing of the rest
+            if patch["layout"] not in ("primitives", "creases"):
+                raise
+            quality = {"pass": None, "error": str(e)}
         R._with_shape(quality, gate)
         # Sealing a perforated part can erase its openings. Keep the
         # topology-preserving fit to this class of input with an explicit
         # failed grade, as the ordinary cage does for unfaired surfaces.
-        if not quality["pass"] and patch["layout"] != "housing":
+        if not quality["pass"] and patch["layout"] not in ("housing", "primitives", "creases"):
             raise ValueError("direct fit missed the requested surface grade")
     stages["gates"] = round(time.perf_counter()-start, 3)
-    converged = quality is None or quality["pass"]
+    converged = quality is None or bool(quality["pass"])
     inspection = dict(basis="step" if trial else "brep", deflection=chord, triangles=len(surface.faces))
     return dict(surface=surface, shape=shape, faces=len(model.faces), valid=True, freeEdges=0,
-                quads=0, stars=0, patches=patch, symmetry=[], sigma=0., tolerance=tol,
+                quads=0, stars=0, patches=patch, symmetry=[], sigma=round(sigma, 4), tolerance=tol,
                 lines=[], regions=[], deviation={k: round(v, 4) for k, v in dev.items()},
                 shapeGate=gate, quality=quality, inspection=inspection,
                 toSource={k: round(dev[k], 4) for k in ("rms", "p99", "max")},
-                fit=dict(sigma=0., components=surface.body_count,
+                fit=dict(sigma=round(sigma, 4), components=surface.body_count,
                          genus=(2*surface.body_count-surface.euler_number)//2),
                 cage=dict(route=patch["layout"], converged=converged), stages=stages,
                 seal=None, body=None, parts=None)
+
+
+def declines(exc):
+    """OCCT 8 maps Standard_ConstructionError and other kernel failures to
+    separate Exception subclasses. File I/O and unexpected programming
+    errors must still reach the caller."""
+    return (isinstance(exc, (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError))
+            or type(exc).__module__.startswith("OCP."))
 
 
 def recover(source, out, tolerance, target, check, progress):
@@ -152,11 +169,7 @@ def recover(source, out, tolerance, target, check, progress):
             r["step"] = str(out) if out else None
             return r
     except Exception as exc:
-        # OCCT 8 maps Standard_ConstructionError and other kernel
-        # failures to separate Exception subclasses. File I/O and
-        # unexpected programming errors must still reach the caller.
-        if not (isinstance(exc, (ValueError, RuntimeError, ArithmeticError, np.linalg.LinAlgError))
-                or type(exc).__module__.startswith("OCP.")):
+        if not declines(exc):
             raise
         if progress:
             progress(f"direct layout declined ({exc})")

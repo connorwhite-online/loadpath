@@ -369,3 +369,45 @@ def test_walls_a_rounding_step_apart_close_in_the_saved_part():
     # bodies that truly touch along an edge are not slivers: left to the pinch balls
     kiss = m3d.Manifold.cube((5, 5, 5)) + m3d.Manifold.cube((5, 5, 5)).translate((5, 5, 0))
     assert abs(_join_slivers(kiss).volume() - 250) < 1e-9
+
+
+def test_zero_thickness_specks_are_dropped_in_one_pass():
+    """A shell cut by openings thinner than twice its skin left thousands of zero-volume slivers; decomposing
+    them into bodies took 12 GB. They go in one pass over the mesh, a real body (and an enclosed cavity) stays."""
+    import manifold3d as m3d
+
+    from loadpath.reconstruct import _drop_specks
+
+    body = m3d.Manifold.cube((10, 10, 10)) - m3d.Manifold.cube((4, 4, 4)).translate((3, 3, 3))   # with a sealed cavity
+    m = body.to_mesh()
+    V, F = np.array(m.vert_properties[:, :3], np.float32), np.array(m.tri_verts, np.uint32)
+    sliver = np.array([[20, 0, 0], [21, 0, 0], [20, 1, 0], [20, 0, 1e-9]], np.float32)   # a tetrahedron 1e-9 mm thick
+    T = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]], np.uint32) + len(V)
+    both = m3d.Manifold(m3d.Mesh(vert_properties=np.vstack([V, sliver]), tri_verts=np.vstack([F, T])))
+    out, dropped = _drop_specks(both, cell=25.0, held=lambda c: True, min_tris=0)
+    assert out.num_tri() == len(F) and abs(out.volume() - body.volume()) < 1e-6
+    assert dropped < 1e-6
+
+
+if __name__ == "__main__":
+    test_zero_thickness_specks_are_dropped_in_one_pass()
+    print("ok")
+
+def test_a_body_standing_apart_is_joined_by_a_bar_of_the_minimum_member():
+    # a preserved ring the optimizer left 6 mm from the part (so101-rotation-pitch-stall): one bar of the
+    # minimum member across, inside the envelope, and never through a keep-out
+    import manifold3d as m3d
+
+    from loadpath.reconstruct import _bridge_loose
+
+    a = m3d.Manifold.cube((10, 10, 10))
+    b = m3d.Manifold.cube((4, 4, 4)).translate((16, 3, 3))
+    part = a + b
+    kept = [a, b]
+    clip = m3d.Manifold.cube((30, 10, 10))
+    joined, bodies, vol = _bridge_loose(part, kept, 2.0, clip)
+    assert len(bodies) == 1 and 0 < vol < 30
+    # a keep-out across the whole way: no bar, the body stays loose and is counted
+    wall = m3d.Manifold.cube((2, 30, 30)).translate((11, -10, -10))
+    joined, bodies, vol = _bridge_loose(part, kept, 2.0, clip - wall)
+    assert len(bodies) == 2 and vol == 0.0
