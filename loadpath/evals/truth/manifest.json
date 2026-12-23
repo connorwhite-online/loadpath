@@ -775,6 +775,24 @@
     62.2
    ],
    "note": "1 solids"
+  },
+  {
+   "id": "recamera-gimbal-middleframe",
+   "name": "Seeed reCamera gimbal middle frame",
+   "url": "https://raw.githubusercontent.com/Seeed-Studio/OSHW-reCamera-Series/f5fcf0abce794806ffbd7a274686f022bb0acd4b/hardware/recamera-2002/products/gimbal/mechanical/recamera-middleframe-4040-1_27.stp",
+   "licence": "Apache-2.0",
+   "units": "mm",
+   "kind": "designed AI camera case",
+   "publicOk": true,
+   "sha256": "78c257dbb6c57fb0f9b33d8de43e2f1d723adcda0340bf67a40d27d84e1063f5",
+   "bytes": 671125,
+   "pinned": "2026-12-23",
+   "realSizeMm": [
+    40.0,
+    16.6,
+    40.0
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [
