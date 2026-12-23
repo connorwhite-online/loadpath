@@ -49,9 +49,9 @@ jobs:
             if [ $((SECONDS - last)) -ge "$EVERY" ]; then
               last=$SECONDS
               echo "=== t=$((SECONDS - t0)) s rss=$R ===" >> dumps.txt
-              for q in $(pgrep -f "loadpath"); do py-spy dump -p $q >> dumps.txt 2>&1 || true; done
+              for q in $(pgrep -f "loadpath"); do sudo env "PATH=$PATH" py-spy dump -p $q >> dumps.txt 2>&1 || true; done
             fi
-            if [ "$R" -gt "$limit" ]; then py-spy dump -p $P > dump_limit.txt 2>&1 || true; kill -9 $P; echo killed >> rss.log; break; fi
+            if [ "$R" -gt "$limit" ]; then sudo env "PATH=$PATH" py-spy dump -p $P > dump_limit.txt 2>&1 || true; kill -9 $P; echo killed >> rss.log; break; fi
             if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> rss.log; pkill -f loadpath; break; fi
             sleep 5
           done

@@ -42,7 +42,7 @@ jobs:
             kill -0 $P 2>/dev/null || break
             echo "=== t=$((SECONDS - t0)) s ===" >> dumps.txt
             for q in $(pgrep -f "loadpath" ); do
-              py-spy dump -p $q >> dumps.txt 2>&1 || true
+              sudo env "PATH=$PATH" py-spy dump -p $q >> dumps.txt 2>&1 || true
             done
             ps -eo pid,rss,pcpu,etime,args | grep "[l]oadpath" | cut -c1-140 >> dumps.txt
             if [ $((SECONDS - t0)) -gt $((MINUTES * 60)) ]; then echo timeout >> dumps.txt; pkill -f loadpath; break; fi
