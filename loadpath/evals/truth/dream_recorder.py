@@ -105,6 +105,10 @@ def build(out):
     box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
     mouth = box([33.1, 75.8, -1.0], [198.9, 148.8, 2.6])   # the back's own cavity mouth at z = 0 (section of the back shell)
     holes = bridged_openings(union, sealed)
+    # Decimated first, cut after: a decimator run on the cut skin collapsed edges across the thin grille walls and left
+    # 288 open edges round the openings (the design then failed "not a valid manifold" at the first slot, and its pinch
+    # fill spent over an hour on the dense skin); the booleans of manifold3d leave every cut closed.
+    sealed, rep["clean"] = clean_exterior(sealed)
     r = M(sealed) - M(box([-20, 40, -20], [240, 180, 0.0])) - M(mouth)
     for h in holes:
         r = r - M(h)
@@ -112,7 +116,6 @@ def build(out):
     ext = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts)
     # the cut leaves specks (a few triangles, hundreds of them) that decomposed into 800+ bodies and 12 GB downstream
     ext = trimesh.util.concatenate([p for p in ext.split(only_watertight=False) if len(p.faces) >= 100])
-    ext, rep["clean"] = clean_exterior(ext)
     os.makedirs(out, exist_ok=True)
     ext.export(os.path.join(out, "exterior-with-mouth.stl"))
     mouth.export(os.path.join(out, "mouth.stl"))

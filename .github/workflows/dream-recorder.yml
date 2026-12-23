@@ -32,6 +32,19 @@ jobs:
       - run: pip install -e '.[render,mcp,crosscheck]' libigl py-spy
       - name: Build the inputs
         run: python -m loadpath.evals.truth.dream_recorder out
+      - name: The exterior is one closed manifold
+        run: |
+          python - <<'PY'
+          import numpy as np, trimesh
+          m = trimesh.load("out/exterior-with-mouth.stl")
+          e = np.sort(m.edges, axis=1)
+          _, c = np.unique(e, axis=0, return_counts=True)
+          print("faces", len(m.faces), "watertight", m.is_watertight, "volume", round(float(m.volume), 1),
+                "bodies", len(m.split(only_watertight=False)), "edges not on two faces", int((c != 2).sum()))
+          for j in range(5):
+              o = trimesh.load(f"out/opening-{j}.stl")
+              print("opening", j, "watertight", o.is_watertight, "volume", round(float(o.volume), 1))
+          PY
       - name: Design with a memory watcher
         env:
           BRIEF: ${{ inputs.brief }}
