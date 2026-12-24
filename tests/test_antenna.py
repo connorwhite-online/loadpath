@@ -362,6 +362,28 @@ def test_small_antenna_reads_power_not_impedance():
         assert q > 1000 and eta < 0.03
 
 
+def test_two_ports_couple_reciprocally():
+    """Two quarter-wave monopoles on one ground plate: the S-matrix from
+    driving each in turn is reciprocal (S21 = S12), passive (no column sums
+    to more than the power put in) and has a coupling well under the
+    reflection of an unmatched stub."""
+    G, h = 70.0, 27.0
+    wire = lambda x: {"name": "rod", "wire": [[x, 35.0, 1.8], [x, 35.0, 0.8 + h]]}
+    brief = {"band": [2300, 2600], "sweep": [2000, 2900],
+             "board": {"size": [G, 70.0], "thickness": 0.8, "material": "fr4",
+                       "ground": [[[0, 0], [G, 0], [G, 70.0], [0, 70.0]]]},
+             "radiator": [wire(15.0), wire(55.0)],
+             "feed": {"from": [15.0, 35.0, 0.8], "to": [15.0, 35.0, 1.8], "width": 1.0},
+             "ports": [{"name": "second", "from": [55.0, 35.0, 0.8], "to": [55.0, 35.0, 1.8], "width": 1.0}]}
+    r = A.s_matrix(brief, n_freq=61)
+    s0, s1 = r["s"][0], r["s"][1]
+    assert r["names"] == ["feed", "second"]
+    rel = np.abs(s0[1] - s1[0]) / np.maximum(np.abs(s0[1]), 1e-3)
+    assert np.median(rel) < 0.05, np.median(rel)
+    assert (np.abs(s0) ** 2).sum(axis=0).max() < 1.03
+    assert 0.001 < np.abs(s0[1]).max() < 0.9
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):

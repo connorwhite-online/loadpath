@@ -232,6 +232,7 @@ class Scene:
         self.sweep = ((float(sweep[0]) * 1e6, float(sweep[1]) * 1e6) if sweep
                       else (0.75 * fc, 1.25 * fc))
         self.sheets, self.solids, self.wires, self.port = [], [], [], None
+        self.extra_ports = []
         self.lines = [[], [], []]          # extra grid lines asked for (coordinate, spacing)
 
     # copper in a plane
@@ -298,6 +299,17 @@ class Scene:
         self.port = {"p0": p0, "p1": p1, "axis": axis, "width": float(width),
                      "across": across, "resistance": float(resistance)}
 
+    def add_port(self, p0, p1, width=0.0, across=None, resistance=50.0, name=None):
+        """Another port (a second radio, or a probe to read coupling at):
+        terminated in `resistance` when it is not the one driven. Port 0 is
+        the one `set_port` made."""
+        p0, p1 = np.asarray(p0, float), np.asarray(p1, float)
+        d = np.abs(p1 - p0)
+        if np.count_nonzero(d > 1e-9) != 1:
+            raise ValueError("a port runs along one axis: its two ends differ in one coordinate")
+        self.extra_ports.append({"p0": p0, "p1": p1, "axis": int(np.argmax(d)), "width": float(width),
+                                 "across": across, "resistance": float(resistance), "name": name})
+
     # -- the grid -----------------------------------------------------------
     def bounds(self):
         lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
@@ -347,8 +359,7 @@ class Scene:
         for w in self.wires:
             for a in range(3):
                 fixed[a] += [(v, body, 1) for v in w["points"][:, a]]
-        if self.port:
-            p = self.port
+        for p in ([self.port] if self.port else []) + self.extra_ports:
             for a in range(3):
                 fixed[a] += [(p["p0"][a], fine, 3), (p["p1"][a], fine, 3)]
             if p["width"] and p["across"] is not None:
@@ -406,33 +417,33 @@ class Scene:
             self._wire(sim, w["points"], (x, y, z))
         if self.port is None:
             raise ValueError("the scene has no port: set_port, or a feed in the brief")
-        p = self.port
-        ax = p["axis"]
-        g = (x, y, z)
-        near = lambda a, v: int(np.argmin(np.abs(g[a] - v)))
-        i0, i1 = sorted((near(ax, p["p0"][ax]), near(ax, p["p1"][ax])))
-        if i1 == i0:
-            raise ValueError("the port's two ends fall on the same grid line")
-        base = [near(a, p["p0"][a]) for a in range(3)]
-        lines = []
-        if p["width"] and p["across"] is not None:
-            a = p["across"]
-            c = p["p0"][a]
-            js = [j for j in range(len(g[a])) if c - p["width"] / 2 - 1e-6 <= g[a][j] <= c + p["width"] / 2 + 1e-6]
-        else:
-            a, js = None, [None]
-        for j in js:
-            ln = []
-            for i in range(i0, i1):
-                e = list(base)
-                e[ax] = i
-                if a is not None:
-                    e[a] = j
-                ln.append(tuple(e))
-            lines.append(ln)
-        port = sim.add_port(ax, lines, p["resistance"])
-        # the sign that makes "p1 above p0" positive
-        port.sign = 1.0 if p["p1"][ax] > p["p0"][ax] else -1.0
+        for p in [self.port] + self.extra_ports:
+            ax = p["axis"]
+            g = (x, y, z)
+            near = lambda a, v: int(np.argmin(np.abs(g[a] - v)))
+            i0, i1 = sorted((near(ax, p["p0"][ax]), near(ax, p["p1"][ax])))
+            if i1 == i0:
+                raise ValueError("the port's two ends fall on the same grid line")
+            base = [near(a, p["p0"][a]) for a in range(3)]
+            lines = []
+            if p["width"] and p["across"] is not None:
+                a = p["across"]
+                c = p["p0"][a]
+                js = [j for j in range(len(g[a])) if c - p["width"] / 2 - 1e-6 <= g[a][j] <= c + p["width"] / 2 + 1e-6]
+            else:
+                a, js = None, [None]
+            for j in js:
+                ln = []
+                for i in range(i0, i1):
+                    e = list(base)
+                    e[ax] = i
+                    if a is not None:
+                        e[a] = j
+                    ln.append(tuple(e))
+                lines.append(ln)
+            port = sim.add_port(ax, lines, p["resistance"])
+            # the sign that makes "p1 above p0" positive
+            port.sign = 1.0 if p["p1"][ax] > p["p0"][ax] else -1.0
         self.sim, self.label, self.grid_mm, self.metal = sim, label, (x, y, z), metal
         return sim
 
@@ -995,7 +1006,43 @@ def scene_from_brief(brief, base_dir=None, surroundings=True):
     sc.set_port(f["from"], f["to"], width=float(f.get("width", 0.0)),
                 across={"x": 0, "y": 1, "z": 2}[across] if across else None,
                 resistance=float(f.get("impedance", 50.0)))
+    sc.port_names = [f.get("name", "feed")]
+    for q in brief.get("ports") or []:
+        ac = q.get("across")
+        sc.add_port(q["from"], q["to"], width=float(q.get("width", 0.0)),
+                    across={"x": 0, "y": 1, "z": 2}[ac] if ac else None,
+                    resistance=float(q.get("impedance", 50.0)))
+        sc.port_names.append(q.get("name", f"port{len(sc.port_names)}"))
     return sc
+
+
+def s_matrix(brief, base_dir=None, drive=None, installed=True, fine=None, body=None, n_freq=201, log=None):
+    """Coupling between the radios of one product: the S-matrix of the
+    brief's ports (`feed` is port 0, `ports` the rest, each terminated in
+    its own impedance when it is not driven), one solve per driven port.
+    `drive` (a list of port numbers; default all) picks the columns; by
+    reciprocity a column per port but one is enough for isolation. The
+    sweep is `brief["sweep"]` (n_freq points); the pulse covers all of it, so
+    radios in different bands (LTE 700 MHz, GNSS 1575, Bluetooth 2.4 GHz)
+    come from the same run. Returns {"freqs" (Hz), "names", "s": {j:
+    array (ports, n_freq) = S[:, j]}, "radiated": {j: ...}} where S[i, j]
+    is the wave out of port i for a unit wave into port j. Isolation in dB
+    is -20 log10 |S[i, j]|."""
+    res = brief.get("resolution") or {}
+    fine = float(fine if fine is not None else res.get("copper", 0.5))
+    body = float(body if body is not None else res.get("body", 1.0))
+    n = 1 + len(brief.get("ports") or [])
+    cols, names, freqs = {}, None, None
+    for j in (range(n) if drive is None else drive):
+        sc = scene_from_brief(brief, base_dir, surroundings=installed)
+        sim = sc.build(fine=fine, body=body)
+        f = np.linspace(sc.sweep[0], sc.sweep[1], n_freq)
+        lo, hi = sc.band
+        out = sim.run(f, monitor=[lo, 0.5 * (lo + hi), hi], drive=j, log=log,
+                      bandwidth=max(0.6 * sim.f0, 2.4 * max(abs(f - sim.f0).max(), 1.0)))
+        cols[j] = out["s"]
+        names, freqs = sc.port_names, f
+    return {"freqs": freqs, "names": names, "s": cols}
 
 
 def sensitivity(scene, out, at=1):
