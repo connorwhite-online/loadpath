@@ -169,7 +169,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
     L, H, W = owner.shape
     n = L * H * W
     HW = H * W
-    heap = [(0.0, np.int64(-1))]
+    heap = [(0.0, 0.0, np.int64(-1))]
     heap.pop()
     # target bbox centre for the heuristic: use nearest of a few target samples
     tx = 0
@@ -188,14 +188,16 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
         stamp[s] = gen
         gcost[s] = 0.0
         parent[s] = -1
-        heapq.heappush(heap, (0.0, np.int64(s)))
+        heapq.heappush(heap, (0.0, 0.0, np.int64(s)))
     exp = 0
     dxs = np.array([1, -1, 0, 0, 1, 1, -1, -1])
     dys = np.array([0, 0, 1, -1, 1, -1, 1, -1])
     while len(heap) > 0:
-        f, cur = heapq.heappop(heap)
+        f, gp, cur = heapq.heappop(heap)
         cur = np.int64(cur)
         g = gcost[cur]
+        if gp > g + 0.001:
+            continue          # a cheaper path to this cell was found after this entry was pushed
         if tgt[cur]:
             return cur
         exp += 1
@@ -231,7 +233,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
             hx = abs(nx - tx)
             hy = abs(ny - ty)
             h = max(hx, hy) + 0.4142 * min(hx, hy)
-            heapq.heappush(heap, (ng + h, np.int64(ni)))
+            heapq.heappush(heap, (ng + h, ng, np.int64(ni)))
         if via_ok:
             for l2 in range(L):
                 if l2 == l or not layer_ok[l2]:
@@ -248,7 +250,9 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
                 stamp[ni] = gen
                 gcost[ni] = ng
                 parent[ni] = cur
-                heapq.heappush(heap, (ng + 0.0, np.int64(ni)))
+                vx = abs(x - tx)
+                vy = abs(y - ty)
+                heapq.heappush(heap, (ng + max(vx, vy) + 0.4142 * min(vx, vy), ng, np.int64(ni)))
     stat[0] = exp
     return -1
 
