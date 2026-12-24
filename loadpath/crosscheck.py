@@ -1934,7 +1934,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                for a, b in zip(out["native"]["cases"], out["ccx"]["cases"])]
     return result | {"timings": timings, "backend": backend, "nodes": int(len(pts)), "elements": int(len(tets)),
                      "elementSize": size, "contactBand": band, "stressRadius": radius, "stressReading": reading,
-                     "adaptive": bool(adaptive),
+                     "adaptive": bool(adaptive), "seated": bool(seats),
                      **({"coarsenedFrom": asked} if size > asked else {}),
                      "mesher": mesher or ("gmsh" if adaptive else os.environ.get("LOADPATH_TET_MESHER") or "stuff"),
                      "seconds": time.time() - t0}
