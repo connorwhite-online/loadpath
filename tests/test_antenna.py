@@ -384,6 +384,18 @@ def test_two_ports_couple_reciprocally():
     assert 0.001 < np.abs(s0[1]).max() < 0.9
 
 
+def test_launcher_length_ranks():
+    """For a small body driven against a split-off end strip, the longer
+    the metal beyond the board's end, the better the 700 MHz efficiency
+    (the metal is more chassis): rank_launchers puts the 18 mm bump above
+    the 6 mm one and both above no bump, by amounts the solves give."""
+    c = [{"name": f"{n} mm", "brief": A.end_launcher_brief(bump={"length": n, "width": 30.0, "height": 0.8} if n else None,
+                                                          band=(698, 746), sweep=(650, 800))} for n in (0, 6, 18)]
+    rows = A.rank_launchers(c)
+    assert [r["name"] for r in rows] == ["18 mm", "6 mm", "0 mm"], [r["name"] for r in rows]
+    assert rows[0]["worst"] > 1.5 * rows[-1]["worst"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):
