@@ -408,7 +408,7 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
 
 
 def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, routing_layers=None,
-               rounds: int = 6, budget_s: int = 3000, skip=(), keepaway=(), log=print) -> dict:
+               rounds: int = 6, budget_s: int = 3000, skip=(), keepaway=(), prefer=(), log=print) -> dict:
     """Route with loadpath.gridroute: classes from the rules, ground by fan-out vias to the planes,
     everything else by the grid router. `skip` nets are left as drawn (a printed antenna arm);
     `keepaway` is [(net, mm)]: no other copper that close to that net's drawn copper on the outer layer and
@@ -568,7 +568,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         layers = [lcore[x] for x in c.layers if x in lcore] if c and c.layers else None
         isp = bool(c) and kinds.get(c.name) == "power"
         todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, rules.via_dia, rules.via_drill, layers,
-                           prio.get(kinds.get(c.name if c else "", "signal"), 5), w if isp and w > neck else 0.0,
+                           (3 if nm in prefer else prio.get(kinds.get(c.name if c else "", "signal"), 5)), w if isp and w > neck else 0.0,
                            extra.get(nm, 0.0)))
     if os.environ.get('ONLY_NETS'):   # diagnostic: route just these nets
         todo = [n for n in todo if n.name in os.environ['ONLY_NETS'].split(',')]
