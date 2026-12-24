@@ -512,6 +512,7 @@ class Router:
         at a cost, ripping what they cross and queueing it again. Returns {net id: name} of nets left open."""
         t0 = time.time()
         complete = set()
+        best = None            # (count, owner, ripable, routes, conn, neck): rip-up may make a round worse; keep the best
         for rnd in range(rounds):
             queue = [n for n in order if n.id not in complete]
             if not queue or time.time() - t0 > budget_s:
@@ -533,6 +534,13 @@ class Router:
                 for h in crossed:
                     complete.discard(h)
             self.log(f"round {rnd}: {len(complete)} of {len(order)} nets complete ({time.time() - t0:.0f} s)")
+            if best is None or len(complete) > best[0]:
+                import copy
+                best = (len(complete), set(complete), self.g.owner.copy(), self.g.ripable.copy(), copy.deepcopy(self.routes),
+                        copy.deepcopy(self.conn), copy.deepcopy(self._neck))
+        if best is not None and best[0] > len(complete):
+            _, complete, self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = best
+            self.log(f"kept the best round: {len(complete)} nets")
         self.failed = {n.id: n.name for n in order if n.id not in complete}
         for nid in self.failed:
             if self.conn[nid]:

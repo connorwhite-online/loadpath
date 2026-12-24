@@ -191,6 +191,7 @@ class Rules:
     rise: float = 10.0
     ground: str = "GND"
     planes: tuple = ()
+    fab_clearance: float | None = None     # the fab's published limit; the DRC runs at this, the router aims for `clearance`
 
     @classmethod
     def load(cls, path) -> "Rules":
@@ -198,7 +199,7 @@ class Rules:
         return cls(Stackup.from_dict(d["stackup"]) if d.get("stackup") else None, d["classes"],
                    d.get("clearance", 0.1), d.get("minWidth", 0.1), d.get("viaDia", 0.4),
                    d.get("viaDrill", 0.2), d.get("rise", 10.0), d.get("ground", "GND"),
-                   tuple(d.get("planes", ())))
+                   tuple(d.get("planes", ())), d.get("fabClearance"))
 
 
 def net_classes(rules: Rules, board_nets) -> list[NetClass]:
@@ -542,6 +543,11 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         # tie each route's ends to the pad it starts or ends in
         for r_ in routes:
             pass
+    if rules.fab_clearance:
+        import dataclasses
+        apply_classes(board, [dataclasses.replace(c, clearance=min(c.clearance, rules.fab_clearance)) if c.clearance <= rules.clearance
+                              else c for c in classes])
+        board.GetDesignSettings().m_NetSettings.GetDefaultNetclass().SetClearance(MM(rules.fab_clearance))
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     board.Save(str(pcb_out))
     work = Path(tempfile.mkdtemp(prefix="gridroute-"))
