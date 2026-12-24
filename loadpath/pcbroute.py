@@ -283,6 +283,15 @@ def apply_classes(board, classes: list[NetClass]):
     board.SynchronizeNetsAndNetClasses(False)
 
 
+def _pad_box(pad):
+    """The copper's own bounding box in mm (left, top, right, bottom). Pad.GetBoundingBox() adds the
+    pad's clearance and mask margins, which on a 0.35 mm QFN seals every lead in."""
+    pcbnew = _pcbnew()
+    bb = pad.GetEffectiveShape(pad.GetLayer()).BBox()
+    mm = pcbnew.ToMM
+    return mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom())
+
+
 def _obstacles(board, skip_net: str | None = None, extra: dict | None = None):
     """Shapely shapes (mm, board coordinates) of copper per side: pads (bounding box), tracks, vias; and the
     board's outline polygon. Items of `skip_net` are left out (they may touch the thing being placed)."""
@@ -295,9 +304,9 @@ def _obstacles(board, skip_net: str | None = None, extra: dict | None = None):
         for pad in fp.Pads():
             if skip_net and pad.GetNetname() == skip_net:
                 continue
-            bb = pad.GetBoundingBox()
+            l_, t_, r_, b_ = _pad_box(pad)
             e = (extra or {}).get(pad.GetNetname(), 0.0)
-            r = box(mm(bb.GetLeft()) - e, mm(bb.GetTop()) - e, mm(bb.GetRight()) + e, mm(bb.GetBottom()) + e)
+            r = box(l_ - e, t_ - e, r_ + e, b_ + e)
             through = pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH)
             if pad.IsOnLayer(pcbnew.F_Cu) or through:
                 out["F"].append(r)
@@ -355,8 +364,8 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
             side = "F" if pad.IsOnLayer(pcbnew.F_Cu) else "B"
             layer = pcbnew.F_Cu if side == "F" else pcbnew.B_Cu
             cx, cy = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
-            bb = pad.GetBoundingBox()
-            half = max(mm(bb.GetWidth()), mm(bb.GetHeight())) / 2
+            l_, t_, r_, b_ = _pad_box(pad)
+            half = max(r_ - l_, b_ - t_) / 2
             done = False
             import math
             for reach in (0.0, 0.2, 0.4, 0.6, 0.8):
@@ -455,8 +464,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     pins = {}
     for fp in board.GetFootprints():
         for pad in fp.Pads():
-            bb = pad.GetBoundingBox()
-            r = (mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+            r = _pad_box(pad)
             through = pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH)
             nm = pad.GetNetname()
             val = nid.get(nm, gr.HARD) if pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH else gr.HARD
@@ -468,7 +476,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                     if pad.IsOnLayer(lyr):
                         layers.append(i)
             for l in layers:
-                grid.fill_rect(l, *r, val, 0, grow=0.5 * pitch + extra.get(nm, 0.0))
+                grid.fill_rect(l, *r, val, 0, grow=extra.get(nm, 0.0))
             if nm and val > 0 and pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH and layers:
                 c = pad.GetPosition()
                 pins.setdefault(nm, []).append((mm(c.x), mm(c.y), layers[0], r))
@@ -482,6 +490,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                               (mm(t.GetEnd().x), mm(t.GetEnd().y)), mm(t.GetWidth()), val)
     # nets to route
     todo = []
+    neck = 0.15      # power nets are routed at this width, then widened to the class width where the room allows
     prio = {"rf": 0, "pair": 1, "power": 2}
     kinds = {c["name"]: c.get("kind", "signal") for c in rules.classes}
     for nm, pl in pins.items():
@@ -491,8 +500,10 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         w = c.width if c else rules.min_width
         clr = c.clearance if c else rules.clearance
         layers = [lcore[x] for x in c.layers if x in lcore] if c and c.layers else None
-        todo.append(gr.Net(nid[nm], nm, pl, w, clr, rules.via_dia, rules.via_drill, layers,
-                           prio.get(kinds.get(c.name if c else "", "signal"), 5), extra.get(nm, 0.0)))
+        isp = bool(c) and kinds.get(c.name) == "power"
+        todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, rules.via_dia, rules.via_drill, layers,
+                           prio.get(kinds.get(c.name if c else "", "signal"), 5), w if isp and w > neck else 0.0,
+                           extra.get(nm, 0.0)))
     for n in todo:
         xs_ = [p[0] for p in n.pins]; ys_ = [p[1] for p in n.pins]
         n.hpwl = (max(xs_) - min(xs_)) + (max(ys_) - min(ys_))
@@ -505,6 +516,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     router = gr.Router(grid, todo, layer_dirs=dirs, log=log)
     failed = router.run(todo, rounds=rounds, budget_s=budget_s)
     gr.neck_down(router)
+    widened = gr.widen(router)
     # write back
     layer_of = {i: board.GetLayerID(n) for i, n in enumerate(lnames)}
     byid = {n.id: n for n in todo}
@@ -538,6 +550,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     rep["groundFanout"] = fan
     rep["gridFailedNets"] = sorted(failed.values())
     rep["gridRoutedNets"] = len(todo) - len(failed)
+    rep["powerWidened"] = {k: v for k, v in widened.items()}
     rep["work"] = str(work)
     return rep
 

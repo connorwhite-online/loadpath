@@ -47,6 +47,7 @@ class Net:
     via_drill: float
     layers: list | None = None     # allowed routable layer indices
     priority: int = 5
+    final_width: float = 0.0       # widen the routed copper to this where the clearance allows (0 = keep `width`)
     extra: float = 0.0             # extra clearance other nets must keep from this net's copper (its class asks for more)
 
 
@@ -115,11 +116,23 @@ def disc_offsets(r_cells: float) -> np.ndarray:
 
 
 @njit(cache=True)
-def _free(owner, ripable, l, x, y, nid, offs, soft):
-    """0 blocked, 1 free, 2 passable at a cost (other nets' routed copper, soft mode)."""
+def _free(owner, ripable, l, x, y, nid, offs, soft, ioffs):
+    """0 blocked, 1 free, 2 passable at a cost (other nets' routed copper, soft mode). A cell whose trace
+    (the disc `ioffs`, half the width) lies wholly in the net's own copper is free: a track inside its own
+    pad overhangs nothing, however close the next pad is."""
     L, H, W = owner.shape
     if x < 0 or y < 0 or x >= W or y >= H:
         return 0
+    if ioffs.shape[0] > 0 and owner[l, y, x] == nid:
+        inside = True
+        for k in range(ioffs.shape[0]):
+            xx = x + ioffs[k, 0]
+            yy = y + ioffs[k, 1]
+            if xx < 0 or yy < 0 or xx >= W or yy >= H or owner[l, yy, xx] != nid:
+                inside = False
+                break
+        if inside:
+            return 1
     res = 1
     for k in range(offs.shape[0]):
         xx = x + offs[k, 0]
@@ -141,7 +154,7 @@ def _via_free(owner, ripable, x, y, nid, voffs, layer_ok, soft):
     for l in range(L):
         if not layer_ok[l]:
             continue
-        r = _free(owner, ripable, l, x, y, nid, voffs, soft)
+        r = _free(owner, ripable, l, x, y, nid, voffs, soft, voffs[:0])
         if r == 0:
             return 0
         if r == 2:
@@ -150,8 +163,8 @@ def _via_free(owner, ripable, x, y, nid, voffs, layer_ok, soft):
 
 
 @njit(cache=True)
-def _astar(owner, ripable, nid, srcs, tgt, offs, voffs, layer_ok, via_ok, via_cost, soft, soft_cost,
-           pref, wrong_cost, stamp, gen, gcost, parent, max_exp):
+def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok, via_cost, soft, soft_cost,
+           pref, wrong_cost, stamp, gen, gcost, parent, max_exp, stat):
     L, H, W = owner.shape
     n = L * H * W
     HW = H * W
@@ -186,6 +199,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, voffs, layer_ok, via_ok, via_co
             return cur
         exp += 1
         if exp > max_exp:
+            stat[0] = exp
             return -1
         l = cur // HW
         rem = cur - l * HW
@@ -205,7 +219,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, voffs, layer_ok, via_ok, via_co
             ng = g + step
             if stamp[ni] == gen and gcost[ni] <= ng:
                 continue
-            fr = _free(owner, ripable, l, nx, ny, nid, offs, soft)
+            fr = _free(owner, ripable, l, nx, ny, nid, offs, soft, ioffs)
             if fr == 0:
                 continue
             if fr == 2:
@@ -234,18 +248,19 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, voffs, layer_ok, via_ok, via_co
                 gcost[ni] = ng
                 parent[ni] = cur
                 heapq.heappush(heap, (ng + 0.0, np.int64(ni)))
+    stat[0] = exp
     return -1
 
 
 @njit(cache=True)
-def _line_free(owner, ripable, l, x0, y0, x1, y1, nid, offs, soft):
+def _line_free(owner, ripable, l, x0, y0, x1, y1, nid, offs, soft, ioffs):
     n = max(abs(x1 - x0), abs(y1 - y0))
     if n == 0:
         return True
     for k in range(n + 1):
         x = x0 + (x1 - x0) * k // n
         y = y0 + (y1 - y0) * k // n
-        if _free(owner, ripable, l, x, y, nid, offs, soft) == 0:
+        if _free(owner, ripable, l, x, y, nid, offs, soft, ioffs) == 0:
             return False
     return True
 
@@ -268,6 +283,8 @@ class Router:
         self.failed = {}
         self._off = {}
         self._neck = {}
+        self.stat = np.zeros(1, np.int64)
+        self.why = 0
 
     # -- geometry helpers
     def _offs(self, r_mm):
@@ -278,9 +295,12 @@ class Router:
 
     def _net_offs(self, net: Net):
         g = self.g.pitch
-        t = self._offs((net.width / 2 + net.clearance) + 1.2 * g)
-        v = self._offs((net.via_dia / 2 + net.clearance) + 1.2 * g)
+        t = self._offs((net.width / 2 + net.clearance) + 0.5 * g)
+        v = self._offs((net.via_dia / 2 + net.clearance) + 0.5 * g)
         return t, v
+
+    def _inner(self, net: Net):
+        return self._offs(min(net.width / 2, 0.05) + 0.5 * self.g.pitch)
 
     def _pad_cells(self, net: Net, pin):
         cx, cy, layer, (x0, y0, x1, y1) = pin
@@ -304,7 +324,7 @@ class Router:
         return m
 
     # -- one connection
-    def _connect(self, net: Net, src_cells, soft: bool, max_exp=3_000_000):
+    def _connect(self, net: Net, src_cells, soft: bool, max_exp=800_000):
         g = self.g
         layer_ok = np.zeros(g.L, np.bool_)
         for l in (net.layers if net.layers is not None else range(g.L)):
@@ -313,10 +333,11 @@ class Router:
         offs, voffs = self._net_offs(net)
         tgt = self._mask(self.conn[net.id])
         self.gen += 1
-        end = _astar(g.owner, g.ripable, net.id, src_cells.astype(np.int64), tgt, offs, voffs, layer_ok, via_ok,
+        end = _astar(g.owner, g.ripable, net.id, src_cells.astype(np.int64), tgt, offs, self._inner(net), voffs, layer_ok, via_ok,
                      self.via_cost, soft, 40.0, self.pref, self.wrong_cost, self.stamp, self.gen, self.gcost,
-                     self.parent, max_exp)
+                     self.parent, max_exp, self.stat)
         if end < 0:
+            self.why = int(self.stat[0])
             return None
         path = []
         cur = int(end)
@@ -347,7 +368,7 @@ class Router:
             while a < j:
                 b = j
                 while b > a + 1:
-                    if _line_free(g.owner, g.ripable, l, path[a][1], path[a][2], path[b][1], path[b][2], net.id, offs, soft):
+                    if _line_free(g.owner, g.ripable, l, path[a][1], path[a][2], path[b][1], path[b][2], net.id, offs, soft, self._inner(net)):
                         break
                     b -= 1
                 pts.append(path[b])
@@ -506,6 +527,8 @@ class Router:
                 if ok:
                     complete.add(net.id)
                 else:
+                    if rnd == 0:
+                        self.log(f"  open {net.name} ({len(net.pins)} pins, w {net.width:.2f}, layers {net.layers}): search ended after {self.why} cells")
                     self.rip(net.id)
                 for h in crossed:
                     complete.discard(h)
@@ -529,3 +552,39 @@ def neck_down(router: "Router"):
 
 def _close(a, b, eps=1e-6):
     return abs(a[0] - b[0]) < eps and abs(a[1] - b[1]) < eps
+
+
+def widen(router: "Router", log=print) -> dict:
+    """Give each segment of a net with `final_width` that width where a disc of the wider trace plus the
+    clearance holds no other copper (a neck-down stays where it does not). Returns per net
+    {"length": mm, "wide": mm of it widened}."""
+    g = router.g
+    out = {}
+    for nid, net in router.nets.items():
+        if net.final_width <= net.width:
+            continue
+        w = net.final_width
+        offs = router._offs(w / 2 + net.clearance + 0.5 * g.pitch)
+        tot = wide = 0.0
+        segs = router.routes.get(nid, [])
+        for i, r in enumerate(segs):
+            if r[0] != "seg":
+                continue
+            _, l, a, b, w0 = r
+            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / g.pitch))
+            ln = math.hypot(b[0] - a[0], b[1] - a[1])
+            tot += ln
+            ok = True
+            for k in range(n + 1):
+                x = a[0] + (b[0] - a[0]) * k / n
+                y = a[1] + (b[1] - a[1]) * k / n
+                if _free(g.owner, g.ripable, l, g.cx(x), g.cy(y), nid, offs, False, offs[:0]) == 0:
+                    ok = False
+                    break
+            if ok and w0 < w:
+                segs[i] = ("seg", l, a, b, w)
+                g.fill_segment(l, a, b, w + 2 * net.extra, nid, 1)
+                wide += ln
+        if tot:
+            out[net.name] = {"length": round(tot, 2), "wide": round(wide, 2)}
+    return out
