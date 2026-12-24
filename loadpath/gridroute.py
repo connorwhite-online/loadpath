@@ -164,7 +164,7 @@ def _via_free(owner, ripable, x, y, nid, voffs, layer_ok, soft):
 
 @njit(cache=True)
 def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok, via_cost, soft, soft_cost,
-           pref, wrong_cost, stamp, gen, gcost, parent, max_exp, stat):
+           pref, wrong_cost, stamp, gen, gcost, parent, max_exp, stat, hist):
     L, H, W = owner.shape
     n = L * H * W
     HW = H * W
@@ -216,7 +216,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
                 step += wrong_cost
             elif pref[l] == 1 and dxs[d] != 0 and dys[d] == 0:
                 step += wrong_cost
-            ng = g + step
+            ng = g + step + hist[l, ny, nx]
             if stamp[ni] == gen and gcost[ni] <= ng:
                 continue
             fr = _free(owner, ripable, l, nx, ny, nid, offs, soft, ioffs)
@@ -283,6 +283,9 @@ class Router:
         self.failed = {}
         self._off = {}
         self._neck = {}
+        self.hist = np.zeros((grid.L, grid.H, grid.W), np.float32)
+        self.soft_cost = 40.0
+        self.hist_inc = 4.0
         self.stat = np.zeros(1, np.int64)
         self.why = 0
 
@@ -334,8 +337,8 @@ class Router:
         tgt = self._mask(self.conn[net.id])
         self.gen += 1
         end = _astar(g.owner, g.ripable, net.id, src_cells.astype(np.int64), tgt, offs, self._inner(net), voffs, layer_ok, via_ok,
-                     self.via_cost, soft, 40.0, self.pref, self.wrong_cost, self.stamp, self.gen, self.gcost,
-                     self.parent, max_exp, self.stat)
+                     self.via_cost, soft, self.soft_cost, self.pref, self.wrong_cost, self.stamp, self.gen, self.gcost,
+                     self.parent, max_exp, self.stat, self.hist)
         if end < 0:
             self.why = int(self.stat[0])
             return None
@@ -497,6 +500,10 @@ class Router:
             runs = self._pull_tight(net, path, soft)
             hit = self._crossed(net, runs) if soft else set()
             if hit:
+                # negotiated congestion: the cells this path fought for cost more next time, for every net
+                for (l_, pts_) in runs:
+                    for (_, px, py) in pts_:
+                        self.hist[l_, max(0, py - 2):py + 3, max(0, px - 2):px + 3] += self.hist_inc
                 for h in hit:
                     self.rip(h)
                     crossed.add(h)
@@ -522,17 +529,33 @@ class Router:
                     break
                 if net.id in complete:
                     continue
-                if self.conn[net.id]:
-                    self.rip(net.id)
-                ok, crossed = self.route_net(net, soft=rnd > 0)
+                if rnd == 0:
+                    ok, _ = self.route_net(net, soft=False)
+                    if ok:
+                        complete.add(net.id)
+                    else:
+                        if self.why:
+                            self.log(f"  open {net.name} ({len(net.pins)} pins, w {net.width:.2f}, layers {net.layers}): search ended after {self.why} cells")
+                        self.rip(net.id)
+                    continue
+                # later rounds: a net may push others aside only if every one it pushes can be routed again at
+                # once; otherwise the board goes back to how it was (the count of complete nets never falls)
+                import copy
+                snap = (self.g.owner.copy(), self.g.ripable.copy(), copy.deepcopy(self.routes), copy.deepcopy(self.conn),
+                        copy.deepcopy(self._neck))
+                self.soft_cost = 20.0 * (1 + rnd)
+                ok, crossed = self.route_net(net, soft=True)
+                good = ok
                 if ok:
+                    for h in sorted(crossed):
+                        ok2, _ = self.route_net(self.nets[h], soft=False)
+                        if not ok2:
+                            good = False
+                            break
+                if good:
                     complete.add(net.id)
                 else:
-                    if rnd == 0:
-                        self.log(f"  open {net.name} ({len(net.pins)} pins, w {net.width:.2f}, layers {net.layers}): search ended after {self.why} cells")
-                    self.rip(net.id)
-                for h in crossed:
-                    complete.discard(h)
+                    self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = snap
             self.log(f"round {rnd}: {len(complete)} of {len(order)} nets complete ({time.time() - t0:.0f} s)")
             if best is None or len(complete) > best[0]:
                 import copy

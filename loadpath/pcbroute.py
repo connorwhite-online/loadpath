@@ -489,6 +489,56 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         elif t.GetLayer() in lid:
             grid.fill_segment(lid[t.GetLayer()], (mm(t.GetStart().x), mm(t.GetStart().y)),
                               (mm(t.GetEnd().x), mm(t.GetEnd().y)), mm(t.GetWidth()), val)
+    # fine-pitch fan-out: a lead of a many-lead part gets a stub and a via straight out of its end before routing
+    # (neighbours' clearance discs would otherwise wall the inner leads in); the via stands in for the pad.
+    fixed = []           # (net name, [(x,y)...] stub, via xy)
+    import math as _m
+    for fp in board.GetFootprints():
+        pads_ = list(fp.Pads())
+        if len(pads_) < 40:
+            continue
+        cxp, cyp = mm(fp.GetPosition().x), mm(fp.GetPosition().y)
+        for pad in pads_:
+            nm = pad.GetNetname()
+            sz = (mm(pad.GetSize().x), mm(pad.GetSize().y))
+            if (not nm or nm == rules.ground or nm in skip or min(sz) >= 0.3 or pad.GetAttribute() != pcbnew.PAD_ATTRIB_SMD
+                    or not pad.IsOnLayer(pcbnew.F_Cu) or nm not in pins):
+                continue
+            px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
+            horiz = sz[0] > sz[1]
+            ux, uy = (1 if px > cxp else -1, 0) if horiz else (0, 1 if py > cyp else -1)
+            half = (sz[0] if horiz else sz[1]) / 2
+            c = cls_of.get(nm)
+            clr = c.clearance if c else rules.clearance
+            vr = rules.via_dia / 2
+            voffs_mm = vr + clr + 0.9 * pitch
+            done_ = False
+            for d in (half + 0.30, half + 0.65, half + 1.0, half + 1.35):
+                vx, vy = px + ux * d, py + uy * d
+                ix, iy = grid.cx(vx), grid.cy(vy)
+                ok_ = True
+                rc = int(_m.ceil(voffs_mm / pitch))
+                for dy in range(-rc, rc + 1):
+                    for dx in range(-rc, rc + 1):
+                        if dx * dx + dy * dy <= (voffs_mm / pitch) ** 2:
+                            xx, yy = ix + dx, iy + dy
+                            if not (0 <= xx < grid.W and 0 <= yy < grid.H) or any(
+                                    grid.owner[l, yy, xx] not in (0, nid[nm]) for l in range(grid.L)):
+                                ok_ = False
+                                break
+                    if not ok_:
+                        break
+                if ok_:
+                    grid.fill_disc(-1, vx, vy, vr + 0.5 * pitch, nid[nm])
+                    grid.fill_segment(0, (px, py), (vx, vy), 0.1, nid[nm])
+                    fixed.append((nm, (px, py), (vx, vy)))
+                    # the via stands for the pad: every layer, a small box
+                    old = [q for q in pins[nm] if abs(q[0] - px) < 1e-6 and abs(q[1] - py) < 1e-6]
+                    for q in old:
+                        pins[nm].remove(q)
+                    pins[nm].append((vx, vy, -1, (vx - 0.1, vy - 0.1, vx + 0.1, vy + 0.1)))
+                    done_ = True
+                    break
     # nets to route
     todo = []
     neck = 0.15      # power nets are routed at this width, then widened to the class width where the room allows
@@ -517,6 +567,8 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     router = gr.Router(grid, todo, layer_dirs=dirs, log=log)
     failed = router.run(todo, rounds=rounds, budget_s=budget_s)
     gr.neck_down(router)
+    if os.environ.get('GRID_DUMP'):
+        np.save(os.environ['GRID_DUMP'] + '.final', grid.owner)
     widened = gr.widen(router)
     # write back
     layer_of = {i: board.GetLayerID(n) for i, n in enumerate(lnames)}
@@ -548,6 +600,16 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         apply_classes(board, [dataclasses.replace(c, clearance=min(c.clearance, rules.fab_clearance)) if c.clearance <= rules.clearance
                               else c for c in classes])
         board.GetDesignSettings().m_NetSettings.GetDefaultNetclass().SetClearance(MM(rules.fab_clearance))
+    for nm, a, b in fixed:
+        ni = nets_pc[nm]
+        t = pcbnew.PCB_TRACK(board)
+        t.SetStart(pcbnew.VECTOR2I(MM(a[0]), MM(a[1]))); t.SetEnd(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
+        t.SetWidth(MM(0.1)); t.SetLayer(pcbnew.F_Cu); t.SetNet(ni)
+        board.Add(t)
+        v = pcbnew.PCB_VIA(board)
+        v.SetPosition(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
+        v.SetWidth(MM(rules.via_dia)); v.SetDrill(MM(rules.via_drill)); v.SetNet(ni); v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        board.Add(v)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     board.Save(str(pcb_out))
     work = Path(tempfile.mkdtemp(prefix="gridroute-"))
@@ -556,6 +618,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     rep["groundFanout"] = fan
     rep["gridFailedNets"] = sorted(failed.values())
     rep["gridRoutedNets"] = len(todo) - len(failed)
+    rep["fineFanoutVias"] = len(fixed)
     rep["powerWidened"] = {k: v for k, v in widened.items()}
     rep["work"] = str(work)
     return rep
