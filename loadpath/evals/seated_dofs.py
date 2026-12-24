@@ -14,8 +14,13 @@ import sys
 
 
 def _one(study_path, part, band, size=None):
+    import resource
+
     import trimesh
 
+    # the solve may not take the machine with it: a finer size than the runner holds is reported as a MemoryError
+    cap = float(os.environ.get("SEATED_LIMIT_GB", 11)) * 1e9
+    resource.setrlimit(resource.RLIMIT_AS, (int(cap), int(cap)))
     from ..crosscheck import crosscheck
     from ..spec import study_from_dict
 
