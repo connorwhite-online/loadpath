@@ -1045,6 +1045,62 @@ def s_matrix(brief, base_dir=None, drive=None, installed=True, fine=None, body=N
     return {"freqs": freqs, "names": names, "s": cols}
 
 
+def end_launcher_brief(board=(70.0, 40.0), strip=10.0, gap=1.5, bump=None, band=(698, 960), sweep=None,
+                       thickness=0.8):
+    """A small body whose antenna is its own ground: the last `strip` mm of
+    the board's ground split off by a `gap`, the radio fed across the gap
+    (so the whole chassis is driven against the strip), and metal in a
+    bump beyond the board's end, `bump` = {"length", "width", "height"}
+    (mm; centred across the board; height above the board plane, 0.8 and
+    under meaning flat in its plane, more raised on a wall at the board's
+    end). What the metal should be is not set here: `rank_launchers` solves
+    candidates and ranks them."""
+    Lb, W = (float(v) for v in board)
+    xs = Lb - strip - gap
+    ring = lambda x0, x1, y0, y1: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    rad = []
+    if bump and bump.get("length", 0) > 0:
+        n, w, h = float(bump["length"]), float(bump["width"]), float(bump.get("height", 0.0))
+        y0 = (W - w) / 2
+        if h <= thickness + 1e-9:
+            rad.append({"name": "bump", "metal": True,
+                        "prism": {"outline": ring(Lb, Lb + n, y0, y0 + w), "from": 0.0, "to": thickness}})
+        else:
+            rad.append({"name": "bump", "metal": True, "box": [[Lb, y0, h], [Lb + n, y0 + w, h + 0.3]]})
+            rad.append({"name": "wall", "metal": True, "box": [[Lb - 0.3, y0, thickness], [Lb + 0.3, y0 + w, h + 0.3]]})
+    flat = bool(rad) and "prism" in rad[0]
+    out = {"band": list(band), "sweep": list(sweep or (band[0] - 100, band[1] + 40)),
+           "board": {"size": [Lb + (float(bump["length"]) if flat else 0.0), W], "thickness": thickness,
+                     "material": "fr4", "ground": [ring(0, xs, 0, W), ring(xs + gap, Lb, 0, W)]},
+           "feed": {"from": [xs, W / 2, thickness], "to": [xs + gap, W / 2, thickness], "width": 1.0,
+                    "across": "y"}}
+    if rad:
+        out["radiator"] = rad
+    return out
+
+
+def rank_launchers(candidates, q_inductor=40.0, base_dir=None, log=None):
+    """Solve each candidate brief `{"name", "brief"}` (bare, one solve each)
+    and rank them by the efficiency the worst of the band's monitor
+    frequencies keeps once a series reactance of quality factor
+    `q_inductor` cancels the antenna's X (`small_antenna`'s
+    matchedEfficiency). Returns rows best first: name, frequencies,
+    efficiency, radiation resistance, reactance. The shapes are whatever
+    the caller lists: the physics is in the ranking, so the list can be a
+    grid of lengths, widths and heights or the output of a search."""
+    rows = []
+    for c in candidates:
+        summary, out, sc = simulate_brief(c["brief"], base_dir, installed=False)
+        sa = small_antenna(sc, out, q_inductor)
+        rows.append({"name": c["name"], "at": sa["at"], "efficiency": sa["matchedEfficiency"],
+                     "radiationResistance": sa["radiationResistance"], "reactance": sa["reactance"],
+                     "worst": min(sa["matchedEfficiency"])})
+        if log:
+            log(f"{c['name']}: worst {rows[-1]['worst']:.3f}")
+    rows.sort(key=lambda r: -r["worst"])
+    return rows
+
+
 def sensitivity(scene, out, at=1):
     """How much the port's impedance changes per cubic millimetre of
     material put at each point near the antenna, from the fields of the run
