@@ -555,6 +555,8 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, rules.via_dia, rules.via_drill, layers,
                            prio.get(kinds.get(c.name if c else "", "signal"), 5), w if isp and w > neck else 0.0,
                            extra.get(nm, 0.0)))
+    if os.environ.get('ONLY_NETS'):   # diagnostic: route just these nets
+        todo = [n for n in todo if n.name in os.environ['ONLY_NETS'].split(',')]
     for n in todo:
         xs_ = [p[0] for p in n.pins]; ys_ = [p[1] for p in n.pins]
         n.hpwl = (max(xs_) - min(xs_)) + (max(ys_) - min(ys_))

@@ -30,6 +30,7 @@ import math
 import time
 from dataclasses import dataclass, field
 
+import os
 import numpy as np
 from numba import njit
 
@@ -217,7 +218,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
             elif pref[l] == 1 and dxs[d] != 0 and dys[d] == 0:
                 step += wrong_cost
             ng = g + step + hist[l, ny, nx]
-            if stamp[ni] == gen and gcost[ni] <= ng:
+            if stamp[ni] == gen and gcost[ni] <= ng + 0.001:
                 continue
             fr = _free(owner, ripable, l, nx, ny, nid, offs, soft, ioffs)
             if fr == 0:
@@ -237,7 +238,7 @@ def _astar(owner, ripable, nid, srcs, tgt, offs, ioffs, voffs, layer_ok, via_ok,
                     continue
                 ni = l2 * HW + y * W + x
                 ng = g + via_cost
-                if stamp[ni] == gen and gcost[ni] <= ng:
+                if stamp[ni] == gen and gcost[ni] <= ng + 0.001:
                     continue
                 fr = _via_free(owner, ripable, x, y, nid, voffs, layer_ok, soft)
                 if fr == 0:
@@ -327,7 +328,7 @@ class Router:
         return m
 
     # -- one connection
-    def _connect(self, net: Net, src_cells, soft: bool, max_exp=800_000):
+    def _connect(self, net: Net, src_cells, soft: bool, max_exp=int(os.environ.get('MAX_EXP', 800_000))):
         g = self.g
         layer_ok = np.zeros(g.L, np.bool_)
         for l in (net.layers if net.layers is not None else range(g.L)):
