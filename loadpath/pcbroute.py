@@ -448,6 +448,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     # net ids
     nid = {n: i + 1 for i, n in enumerate(sorted(names)) if n}
     # keep-aways round drawn copper (set before pads so a pad inside it keeps its net)
+    pre_keep = grid.owner.copy()
     for net, dist in keepaway:
         for t in board.GetTracks():
             if t.GetNetname() == net and t.Type() != pcbnew.PCB_VIA_T and t.GetLayer() in lid:
@@ -455,6 +456,20 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                 for l in range(len(lnames)):
                     if lnames[l] != "B.Cu":
                         grid.fill_segment(l, a, b, mm(t.GetWidth()) + 2 * dist, gr.HARD)
+    # the RF chain that feeds the arm (matching parts, feed pads) has to sit beside it: no keep-away around those pads
+    rf_nets = {n for c in rules.classes if c.get("kind") == "rf" for n in c.get("nets", [])}
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetNetname() in rf_nets and keepaway:
+                px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
+                r = max(d for _, d in keepaway) + 0.3
+                ix0, ix1 = grid.cx(px - r), grid.cx(px + r)
+                iy0, iy1 = grid.cy(py - r), grid.cy(py + r)
+                sl = (slice(None), slice(max(iy0, 0), iy1 + 1), slice(max(ix0, 0), ix1 + 1))
+                sub_x, sub_y = np.meshgrid(xs[max(ix0, 0):ix1 + 1], ys[max(iy0, 0):iy1 + 1])
+                disc = (sub_x - px) ** 2 + (sub_y - py) ** 2 <= r * r
+                blk = grid.owner[sl]
+                blk[:, disc] = pre_keep[sl][:, disc]
     for z in list(board.Zones()) + [z for fp in board.GetFootprints() for z in fp.Zones()]:
         if z.GetIsRuleArea() and z.GetDoNotAllowTracks():
             for i in range(z.Outline().OutlineCount()):
