@@ -1849,6 +1849,10 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 # interlayer x strength, beside von Mises against strength
                 # (verify.py's check, the same allowance)
                 inter, inter_at = peak_of(np.maximum(sn, 0.0))
+                # the bond's hot spots refine too: on the carriage it peaks 6 mm from where von Mises does, and
+                # the coarse pass looked only at von Mises
+                o2 = np.argsort(-np.where(far, sn, -1))[:200]
+                hot = np.concatenate([hot, pts[o2[sn[o2] > 0.5 * inter]]])
                 raw_i = interlayer * mat.strength / inter if inter > 0 else float("inf")
                 row = {"interlayerStress": inter, "interlayerAt": np.asarray(inter_at).tolist(),
                        "interlayerSafetyFactor": raw_i / STRESS_ALLOWANCE}
