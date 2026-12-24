@@ -396,6 +396,25 @@ def test_launcher_length_ranks():
     assert rows[0]["worst"] > 1.5 * rows[-1]["worst"]
 
 
+def test_radiated_in_band_and_isolation():
+    """A lossless series-RLC radiator: the switch takes exactly its datasheet loss, radiated never
+    exceeds delivered, and isolation read on accepted power adds the driven port's mismatch."""
+    import numpy as np
+    from loadpath import antenna as A
+    f = np.linspace(600e6, 1000e6, 81)
+    w = 2 * np.pi * f
+    z = 12.0 + 1j * (w * 30e-9 - 1.0 / (w * 1.2e-12))          # resonates near 840 MHz
+    a = A.radiated_in_band(f, z, [700, 900], [0.8, 0.8], [[780, 900]])
+    b = A.radiated_in_band(f, z, [700, 900], [0.8, 0.8], [[780, 900]], switch_loss_db=0.2)
+    assert a["radiatedWorst"][0] <= a["delivered"][0] * 0.8 + 1e-6
+    assert abs(b["radiatedWorst"][0] / a["radiatedWorst"][0] - 10 ** -0.02) < 1e-3
+    s = np.array([[0.5 * np.ones(3)], [1e-3 * np.ones(3)]]).reshape(2, 3)
+    iso = A.coupling_isolation(np.array([1.0, 2.0, 3.0]) * 1e9, s, 1, [0, 5000])
+    assert abs(iso["raw"]["min"] - 60.0) < 1e-6
+    assert abs(iso["accepted"]["min"] - (60.0 + 10 * np.log10(0.75))) < 1e-6
+
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn) and (len(sys.argv) < 2 or sys.argv[1] in name):
