@@ -566,13 +566,16 @@ class Sim:
 
     def run(self, freqs, source=None, bandwidth=None, max_time=None, decay=1e-4,
             margin=3, every=None, loss=True, min_time=None, log=None, monitor=None,
-            field_box=None):
+            field_box=None, drive=0):
         """Drive port 0 with a pulse and run until the port has rung down.
 
         freqs: frequencies (Hz) of the port's reflection and impedance (any
         number: they come from the port's record after the run).
         monitor: frequencies of the powers (radiated, lost) and the far
         field, accumulated during the run; default five across `freqs`.
+
+        drive: the port the pulse drives (the others stay terminated in their
+        resistances); with it `out["s"]` holds one column of the S-matrix.
 
         field_box: cell index ranges ((i0, i1), (j0, j1), (k0, k1)) to keep
         the fields in: afterwards `self.E_cells` and `self.H_cells` hold the
@@ -617,10 +620,10 @@ class Sim:
             shape = (len(mon),) + tuple(b[1] - b[0] for b in lb)
             eacc = [np.zeros(shape, np.complex64) for _ in range(3)]
             hacc = [np.zeros(shape, np.complex64) for _ in range(3)] if field_box is not None else None
-        port = self.ports[0]
+        port = self.ports[drive]
         peak, quiet_since = 0.0, None
         while True:
-            self.step(every, source)
+            self.step(every, [source if i == drive else None for i in range(len(self.ports))])
             tE = self.steps * dt
             pe = (np.exp(-1j * w * tE) * (every * dt)).astype(np.complex64)
             ph = (np.exp(-1j * w * (tE - 0.5 * dt)) * (every * dt)).astype(np.complex64)
@@ -663,8 +666,9 @@ class Sim:
             if tE >= max_time:
                 rung = False
                 break
-        out = self.port_spectra(freqs)
-        pm = self.port_spectra(mon)
+        out = self.port_spectra(freqs, drive)
+        out["s"] = self.s_column(freqs, drive)
+        pm = self.port_spectra(mon, drive)
         out.update(rungDown=rung, time=self.steps * dt, steps=self.steps,
                    residual=float(v / max(peak, 1e-30)), monitor=mon,
                    accepted=pm["accepted"], available=pm["available"])
@@ -768,6 +772,23 @@ class Sim:
         touched[a] = touched[b] = True
         lab = np.where(touched, lab + 1, 0)
         return lab.reshape(nx, ny, nz)
+
+    def s_column(self, freqs, drive=0):
+        """S[k, drive] at `freqs` for every port k, all referenced to their
+        own resistances: the driven port's reflection, and for the others
+        b_k / a_drive = 2 V_k / Vs_drive (a port with no source of its own
+        sees V = -R I, so its outgoing wave is V / sqrt(R) and the driven
+        port's incident wave is Vs / (2 sqrt(R)); equal resistances here)."""
+        freqs = np.atleast_1d(np.asarray(freqs, float))
+        d = self.ports[drive]
+        t = (np.arange(len(d.v)) + 0.5) * self.dt
+        ker = np.exp(-2j * math.pi * freqs[:, None] * t[None, :]) * self.dt
+        Vs = ker @ np.asarray(d.vs)
+        out = []
+        for k, p in enumerate(self.ports):
+            V = ker @ np.asarray(p.v)
+            out.append(2 * V / Vs - (1.0 if k == drive else 0.0))
+        return np.array(out)
 
     def port_spectra(self, freqs, port=0):
         """Reflection, impedance and powers of a port at `freqs` from its

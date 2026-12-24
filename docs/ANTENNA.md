@@ -42,6 +42,7 @@ sweep in `out/s11.csv`):
 | `efficiency.heat` | the share of accepted power each material turns to heat (the laminate, the shell, a pad) |
 | `efficiency.unaccounted` | accepted minus radiated minus heat: the solve's own energy balance, under 1% |
 | `smallAntenna` | for high-Q antennas (a small radiator on a short chassis, reactance many times its resistance): radiation and loss resistance from the radiated and dissipated power, Q, and the efficiency a lossy series inductor can reach. Read this, not `impedance` or `efficiency.radiation`, when `portResistanceAgrees` is false: the port's resistance is a small difference of large numbers there (a 0.7 ohm radiator read 43 ohm). Checked against the short-dipole formula to 3 % |
+| `ports`, `s_matrix` | a brief's extra `ports` (each with `from`, `to`, `width`, `across`, `name`) are other radios, terminated in 50 ohm when not driven; `antenna.s_matrix(brief)` drives each in turn and returns S[i, j] across the sweep, so isolation between LTE, GNSS and Bluetooth antennas in one body, or between the Wi-Fi antennas of one case, is `-20 log10 abs(S[i, j])`. By reciprocity one column per port but one is enough. Checked: S12 = S21 to 0.1 dB on a three-radio solve |
 | `change` | installed against bare: resonance shift in MHz and as a share of the bandwidth, efficiency change |
 | `sensitivity` | how far from the copper the port's sensitivity to metal reaches; the field itself is `out/sensitivity.npz` |
 
