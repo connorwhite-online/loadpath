@@ -260,3 +260,20 @@ Ladder start (a prior exponent 1.2 and a quarter-step floor for a first reading 
 claude/project-thread-g59taq, run 51158817524): it only acts when the first reading is far above target, so 11 of 14
 coarse cases are unchanged. It cut the Voron umbilical ladder to 3 outcomes (0.3, 0.075, 0.02) where it took 5, but
 the printed hook came out heavier (30.0 to 34.9 g, 10 outcomes) and the bell crank 20.2 to 20.8 g. Not merged.
+
+## Step 9: the Dream Recorder enclosure (real designer exterior, 2.4M-triangle back shell), GitHub runner 4 cores 15 GB, 2026-12-23
+
+Four causes, each found by stack dumps and triangle counts (`LOADPATH_DIAG=1`), not guessed:
+1. `_fill_pinches` judged every single-contact trial on the whole part (read 4,170 s per fill); a trial now reads a box
+   3 ball radii round the contact (identical output on a single-contact case). Mesh to verify per fill 4,170 s to ~600 s.
+2. Putting the cut skin back unioned a second copy of it onto the part (near-coincident surfaces a rounding step apart
+   make sliver triangles): 845k triangles became 1.96M and memory 15 GB, killed. Now `skin ^ keep-outs` first: 843,708.
+3. The builder decimated the cut skin, which left 288 open edges round the grille openings; it now decimates the sealed
+   skin first, then cuts.
+4. The five grille cutters (marching cubes of the void) were inside-out (volume -457 ... -90 mm3), and a boolean read
+   the complement: "mesh is not a valid manifold" at their rims. `MeshShape` now orients any closed mesh outward.
+
+Result (run 51456981560, 60 min cap): every outcome one body and valid, ladder 0.3 / 0.15 / 0.075 = 419 / 364 / 332 g,
+SF 17.2 / 15.5 / 8.0; constrained 309 g SF 3.37 (t 1,880 s), 301 g SF 3.53 (t 2,618 s), 291 g SF 0.91 fails (t 3,287 s).
+Before: three fills, none verified, SF 0.0. Part after skin step 159k triangles in the delivered path; peak RSS 10.4 GB.
+Open: the all-balls neck candidate in the first pinch round still reads a whole 2M-triangle mesh.

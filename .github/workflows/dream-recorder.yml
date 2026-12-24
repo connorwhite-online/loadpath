@@ -54,7 +54,7 @@ jobs:
           EVERY: ${{ inputs.every }}
         run: |
           free -g | head -2 | tee mem.txt
-          python -m loadpath enclosure "out/$BRIEF" --quick --run > enc.log 2>&1 &
+          python -m loadpath enclosure "out/$BRIEF" --quick --run --time-limit $((MINUTES - 15)) > enc.log 2>&1 &
           P=$!
           t0=$SECONDS; last=0; floor=1200000
           while kill -0 $P 2>/dev/null; do
@@ -83,6 +83,9 @@ jobs:
           wait $P || true
           sort -k2 -n rss.log | tail -1
           grep '"stage"' enc.log | tail -3 | cut -c1-200 || true
+      - name: Delivered part against the designer's exterior
+        if: always()
+        run: python -m loadpath.evals.truth.dream_compare out loadpath-enclosure pictures 2>&1 | tee compare.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,3 +96,7 @@ jobs:
             dump_*.txt
             dumps.txt
             mem.txt
+            compare.log
+            pictures/
+            loadpath-enclosure/**/report.json
+            loadpath-enclosure/**/*.stl
