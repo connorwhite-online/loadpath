@@ -27,7 +27,7 @@ def _one(study_path, part, band, size=None):
     raw = json.load(open(study_path))
     study = study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path)))
     mesh = trimesh.load(part, force="mesh")
-    r = crosscheck(study, mesh, size=size, contact_band=band)
+    r = crosscheck(study, mesh, size=size, contact_band=band, adaptive=os.environ.get("SEATED_ADAPTIVE") == "1")
     print("RESULT " + json.dumps({
         "elements": r["elements"], "nodes": r["nodes"], "dofs": 3 * r["nodes"], "elementSize": r["elementSize"],
         "safetyFactor": r["safetyFactor"], "seconds": round(r["seconds"], 1),
@@ -47,6 +47,9 @@ def main(study_path, part, *budgets):
     study = study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(study_path)))
     band = 2.0 * element_size(study)
     sizes = None
+    if budgets and budgets[0] == "--asizes":     # the same, fine only round the coarse pass's hot spots (crosscheck adaptive)
+        os.environ["SEATED_ADAPTIVE"] = "1"
+        budgets = ("--sizes", *budgets[1:])
     if budgets and budgets[0] == "--sizes":      # element sizes in mm, memory left open: how far does the answer move?
         sizes, budgets = budgets[1:], ["14"] * len(budgets[1:])
     for k, gb in enumerate(budgets):
