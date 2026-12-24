@@ -42,7 +42,7 @@ def main(study_path, part, *budgets):
     for gb in budgets:
         env = dict(os.environ, LOADPATH_TET_MEMORY=str(gb), LOADPATH_TET_PREFETCH="0")
         p = subprocess.run([sys.executable, "-m", "loadpath.evals.seated_dofs", study_path, part, "--one", str(band)],
-                           env=env, capture_output=True, text=True)
+                           env=env, capture_output=True, text=True, timeout=float(os.environ.get("SEATED_TIMEOUT", 5400)))
         seated = [ln for ln in p.stderr.splitlines() if "seated tet check" in ln]
         line = next((ln for ln in p.stdout.splitlines() if ln.startswith("RESULT ")), None)
         out = {"budgetGB": float(gb), "seated": seated[:3], "error": None if line else p.stderr[-400:]}

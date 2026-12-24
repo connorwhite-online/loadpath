@@ -2,6 +2,9 @@ name: Seated tet check at several mesh sizes
 on:
   workflow_dispatch:
     inputs:
+      run_id:
+        description: "profile-case run whose artifact holds a delivered part and its study (default: 11.6 g carriage, SF 2.22)"
+        default: "51345285607"
       case:
         default: syringepump-carriage-stall
       budgets:
@@ -9,6 +12,7 @@ on:
         default: "1.5 2.5 4.8 7"
 permissions:
   contents: read
+  actions: read
 jobs:
   seated:
     runs-on: ubuntu-latest
@@ -23,11 +27,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
-      - name: Design the part (the case's own full tier run)
+      - name: Fetch the delivered part
         env:
-          CASE: ${{ inputs.case }}
-          LOADPATH_WORKERS: "1"
-        run: python -m loadpath.evals.truth.run "$CASE" --tier full --out art/truth-out > design.log 2>&1
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ inputs.run_id }} -R ${{ github.repository }} -n profile -D art
       - name: Solve at each budget
         env:
           CASE: ${{ inputs.case }}
@@ -40,6 +43,5 @@ jobs:
           name: seated
           path: |
             seated.jsonl
-            design.log
             art/truth-out/*.stl
             art/truth-out/*/*.json
