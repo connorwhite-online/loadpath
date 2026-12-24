@@ -31,7 +31,8 @@ def _one(study_path, part, band, size=None):
     print("RESULT " + json.dumps({
         "elements": r["elements"], "nodes": r["nodes"], "dofs": 3 * r["nodes"], "elementSize": r["elementSize"],
         "safetyFactor": r["safetyFactor"], "seconds": round(r["seconds"], 1),
-        "cases": [{"name": c["name"], "peakStress": c["peakStress"], "deflection": c.get("deflection"), "peakAt": c.get("peakAt")} for c in r["cases"]],
+        "cases": [{"name": c["name"], "peakStress": c["peakStress"], "deflection": c.get("deflection"), "peakAt": c.get("peakAt"),
+                   **{k: c.get(k) for k in ("safetyFactor", "interlayerStress", "interlayerAt", "interlayerSafetyFactor")}} for c in r["cases"]],
         "stressRadius": r.get("stressRadius"), "stressReading": r.get("stressReading"), "contactBand": r.get("contactBand"),
         "timings": r.get("timings")}))
 
