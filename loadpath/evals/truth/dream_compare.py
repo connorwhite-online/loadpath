@@ -55,6 +55,13 @@ def main(inputs, out_dir, pictures):
              "meanMm": round(float(d.mean()), 3), "p99Mm": round(float(np.percentile(d, 99)), 3),
              "p999Mm": round(float(np.percentile(d, 99.9)), 3), "maxMm": round(float(d.max()), 3),
              "over0.5mm": round(float((d > 0.5).mean()), 4), "over1mm": round(float((d > 1.0).mean()), 4)}
+    mp = os.path.join(inputs, "mouth.stl")
+    if os.path.exists(mp):         # the declared front opening is open on purpose: report the rest of the skin apart from it
+        lo, hi = trimesh.load(mp, force="mesh").bounds
+        inside = np.all((pr > lo) & (pr < hi), axis=1)
+        o = d[~inside]
+        stats["outsideMouth"] = {"meanMm": round(float(o.mean()), 3), "p99Mm": round(float(np.percentile(o, 99)), 3),
+                                 "maxMm": round(float(o.max()), 3), "over0.5mm": round(float((o > 0.5).mean()), 4)}
     worst = pr[np.argsort(d)[-5:]].round(1).tolist()
     stats["worstPoints"] = worst
     print(json.dumps(stats))
