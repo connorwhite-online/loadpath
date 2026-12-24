@@ -1387,6 +1387,46 @@ def match(freqs, z, bands, z0=50.0, parts=2, q_inductor=40.0, q_capacitor=150.0,
     return out
 
 
+def radiated_in_band(freqs, z, eff_at, eff, bands, parts=3, switch_loss_db=0.0, **kw):
+    """What a product radiates across a band once a real network (`match`:
+    lossy 0402 parts, one fixed network over all `bands`) joins its radio to
+    the solved impedance `z` at `freqs` (Hz), and a switch in the path (its
+    datasheet insertion loss `switch_loss_db`) takes its share. `eff_at`
+    (MHz) and `eff` are the radiation efficiency at the frequencies it was
+    read at (`small_antenna`'s `at` and `radiationEfficiency`); it is held
+    at the ends and interpolated between. Returns the `match` result with
+    per-band "radiatedWorst" and "radiatedMean" (fractions of the radio's power)."""
+    f = np.asarray(freqs, float)
+    e = np.interp(f / 1e6, np.asarray(eff_at, float), np.asarray(eff, float))
+    m = match(f, z, bands, parts=parts, efficiency=e, **kw)
+    t = 10.0 ** (-float(switch_loss_db) / 10.0)
+    rad = np.asarray(m["radiated"]) * t
+    m["radiatedWorst"], m["radiatedMean"] = [], []
+    for lo, hi in bands:
+        sel = (f >= lo * 1e6) & (f <= hi * 1e6)
+        m["radiatedWorst"].append(round(float(rad[sel].min()), 4))
+        m["radiatedMean"].append(round(float(rad[sel].mean()), 4))
+    m["radiated"] = rad
+    return m
+
+
+def coupling_isolation(freqs, s, victim, band, driven=0):
+    """Isolation (dB, positive) from the driven port to `victim` over `band`
+    (MHz) from one column of an `s_matrix` (`s[port, freq]`), read two ways:
+    "raw" (-20 log |S|) and "accepted" (raw plus 10 log of the power the
+    driven port accepts, 1 - |S11|^2), which takes out how well each
+    layout happens to be matched where it is being compared. Small probes
+    stand in for antennas whose insides are not published, so only a
+    difference between layouts read with the same probe means anything."""
+    f = np.asarray(freqs, float) / 1e6
+    sel = (f >= band[0]) & (f <= band[1])
+    s = np.asarray(s)
+    raw = -20.0 * np.log10(np.maximum(np.abs(s[victim][sel]), 1e-12))
+    acc = raw + 10.0 * np.log10(np.maximum(1.0 - np.abs(s[driven][sel]) ** 2, 1e-12))
+    return {"raw": {"min": float(raw.min()), "mean": float(raw.mean())},
+            "accepted": {"min": float(acc.min()), "mean": float(acc.mean())}}
+
+
 def run_brief(brief, out_dir, base_dir=None, log=None):
     """`loadpath antenna`: the bare board, the board as installed, the
     difference, and the sensitivity field. Writes antenna.json, s11.csv and
