@@ -35,6 +35,7 @@ jobs:
         env:
           CASE: ${{ inputs.case }}
           BUDGETS: ${{ inputs.budgets }}
+          SEATED_LIMIT_GB: "13"
         run: |
           python -m loadpath.evals.seated_dofs "art/truth-out/$CASE/$CASE.json" "art/truth-out/$CASE.stl" $BUDGETS 2>&1 | tee seated.jsonl
       - uses: actions/upload-artifact@v4
