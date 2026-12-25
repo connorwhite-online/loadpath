@@ -504,13 +504,13 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         elif t.GetLayer() in lid:
             grid.fill_segment(lid[t.GetLayer()], (mm(t.GetStart().x), mm(t.GetStart().y)),
                               (mm(t.GetEnd().x), mm(t.GetEnd().y)), mm(t.GetWidth()), val)
-    # fine-pitch fan-out: a lead of a many-lead part gets a stub and a via straight out of its end before routing
+    # fine-pitch fan-out: a narrow lead (under 0.3 mm) of a part with six or more leads gets a stub and a via straight out of its end before routing
     # (neighbours' clearance discs would otherwise wall the inner leads in); the via stands in for the pad.
     fixed = []           # (net name, [(x,y)...] stub, via xy)
     import math as _m
     for fp in board.GetFootprints():
         pads_ = list(fp.Pads())
-        if len(pads_) < 40:
+        if len(pads_) < 6:
             continue
         cxp, cyp = mm(fp.GetPosition().x), mm(fp.GetPosition().y)
         for pad in pads_:
