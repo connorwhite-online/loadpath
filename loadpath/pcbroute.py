@@ -593,9 +593,15 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         clr = c.clearance if c else rules.clearance
         layers = [lcore[x] for x in c.layers if x in lcore] if c and c.layers else None
         isp = bool(c) and kinds.get(c.name) == "power"
+        pref_l = -1
+        if c and kinds.get(c.name) == "pair" and layers and len(layers) == 1:
+            # a pair runs on its inner layer between the grounds; its pads are on the outer layer, so a short outer-layer
+            # escape to the via is allowed (priced per cell) rather than a via in every pad
+            pref_l = layers[0]
+            layers = [layers[0]] + [lcore[x] for x in (lnames[0],) if x in lcore and lcore[x] != layers[0]]
         todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, rules.via_dia, rules.via_drill, layers,
                            (3 if nm in prefer else prio.get(kinds.get(c.name if c else "", "signal"), 5)), w if isp and w > neck else 0.0,
-                           extra.get(nm, 0.0)))
+                           extra.get(nm, 0.0), pref_l))
     if os.environ.get('ONLY_NETS'):   # diagnostic: route just these nets
         todo = [n for n in todo if n.name in os.environ['ONLY_NETS'].split(',')]
     for n in todo:

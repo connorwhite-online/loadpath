@@ -50,6 +50,8 @@ class Net:
     priority: int = 5
     final_width: float = 0.0       # widen the routed copper to this where the clearance allows (0 = keep `width`)
     extra: float = 0.0             # extra clearance other nets must keep from this net's copper (its class asks for more)
+    prefer: int = -1               # layer the net should run on; the others it may use only to reach it (cost `prefer_pen` per cell)
+    prefer_pen: float = 0.6
 
 
 @dataclass
@@ -486,6 +488,17 @@ class Router:
         return {int(order[0])}
 
     def route_net(self, net: Net, soft=False, negotiate=False):
+        if net.prefer >= 0:
+            pen = np.full(self.g.L, net.prefer_pen, np.float32)
+            pen[net.prefer] = 0.0
+            self.hist += pen[:, None, None]
+            try:
+                return self._route_net(net, soft, negotiate)
+            finally:
+                self.hist -= pen[:, None, None]
+        return self._route_net(net, soft, negotiate)
+
+    def _route_net(self, net: Net, soft=False, negotiate=False):
         """Connect every pin of `net`; returns (all connected, set of nets crossed)."""
         self.conn[net.id] = []
         done = self._init_net(net)
