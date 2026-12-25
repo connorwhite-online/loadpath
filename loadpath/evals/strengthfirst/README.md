@@ -127,3 +127,23 @@ seeds where an arm differs by >5%):
 
 R is judged right if at least three of four land on the predicted side of 5%. Defaults stay as they are until then.
 Round 2 runs on the iMac, detached, one at a time, 90 min cap per run (hook and yoke are the heavy ones).
+
+## Second solver on the bracket (2026-12-25, `fecheck.py`, not loadpath's FE)
+
+Independent linear-elastic solve of the delivered STLs (seed 1): TetWild tets (edge fraction 0.05 and 0.03),
+quadratic tets in scikit-fem, PLA E 2300 MPa, nu 0.36, wall face fixed in x, the two screw bores fixed, 150 N down
+over the top face. Masses agree (30.0 / 38.8 g against 30.1 / 38.9 g).
+
+| part | 4.6 mm-ball peak von Mises | max element vM | max uz |
+|---|---|---|---|
+| strength first (30.1 g) | 5.3 MPa (both meshes) | 9.2-9.8 | 0.51 mm |
+| stiffness first (38.9 g) | 4.2-4.5 MPa | 11-14 (mesh-noisy) | 0.47-0.55 mm |
+
+Read: the second solver agrees the lighter part is more stressed by about 1.2x on the averaged peak
+(loadpath's own safety factors say 1.17x: 3.09 against 2.63), so the strength-first part is not hiding a failure in
+loadpath's reading. With the conservative interlayer strength (17 MPa) the strength-first part sits at
+17 / 5.3 = 3.2 against a target of 2.5. Limits of this check: simplified boundary conditions (rigid bores, wall
+fixed in x without the push-only contact), so absolute stresses differ from loadpath's (it reads 3.6-4.3 MPa at
+its peak, this reads more), and the peak element value does not converge at sharp corners. It confirms ordering and
+order of magnitude, not the safety factors. The other three parts' loads include pins, torques and
+contact that this script does not model.
