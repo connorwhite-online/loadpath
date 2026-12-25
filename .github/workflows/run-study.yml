@@ -10,6 +10,9 @@ on:
       minutes:
         description: "--time-limit"
         default: "40"
+      drawn_bears:
+        description: "LOADPATH_DRAWN_BEARS (1 default, 0 = a body's seat is its whole wall)"
+        default: "1"
 permissions:
   contents: read
   actions: read
@@ -35,6 +38,7 @@ jobs:
         env:
           CASE: ${{ inputs.case }}
           LOADPATH_WORKERS: "1"
+          LOADPATH_DRAWN_BEARS: ${{ inputs.drawn_bears }}
         run: |
           cd "art/truth-out/$CASE"
           python -m loadpath run "$CASE.json" --out "$GITHUB_WORKSPACE/out" --time-limit ${{ inputs.minutes }} > "$GITHUB_WORKSPACE/run.log" 2>&1 || true
