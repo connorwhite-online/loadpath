@@ -468,9 +468,15 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     rf_nets = {n for c in rules.classes if c.get("kind") == "rf" for n in c.get("nets", [])}
     for fp in board.GetFootprints():
         for pad in fp.Pads():
-            if pad.GetNetname() in rf_nets and keepaway:
-                px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
-                r = max(d for _, d in keepaway) + 0.3
+            if not (pad.GetNetname() and keepaway):
+                continue
+            px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
+            # a pad that sits inside the keep-away (placed there before the router ran) must still be reachable: lift the zone
+            # around it (RF pads: all of it; others: a via and a track beside the pad)
+            inside = grid.owner[:, min(max(grid.cy(py), 0), grid.H - 1), min(max(grid.cx(px), 0), grid.W - 1)].tolist() != \
+                pre_keep[:, min(max(grid.cy(py), 0), grid.H - 1), min(max(grid.cx(px), 0), grid.W - 1)].tolist()
+            if pad.GetNetname() in rf_nets or inside:
+                r = max(d for _, d in keepaway) + 0.3 if pad.GetNetname() in rf_nets else rules.via_dia / 2 + 1.0
                 ix0, ix1 = grid.cx(px - r), grid.cx(px + r)
                 iy0, iy1 = grid.cy(py - r), grid.cy(py + r)
                 sl = (slice(None), slice(max(iy0, 0), iy1 + 1), slice(max(ix0, 0), ix1 + 1))
