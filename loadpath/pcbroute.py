@@ -617,7 +617,13 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     for n in todo:
         xs_ = [p[0] for p in n.pins]; ys_ = [p[1] for p in n.pins]
         n.hpwl = (max(xs_) - min(xs_)) + (max(ys_) - min(ys_))
-    todo.sort(key=lambda n: (n.priority, n.hpwl))
+    mode = os.environ.get("NET_ORDER", "short")      # short (default): short nets first; long: long first; seedN: shuffled within a priority class (noise test)
+    if mode.startswith("seed"):
+        import random
+        rnd_ = random.Random(int(mode[4:] or 0))
+        todo.sort(key=lambda n: (n.priority, rnd_.random()))
+    else:
+        todo.sort(key=lambda n: (n.priority, n.hpwl if mode == "short" else -n.hpwl))
     dirs = [0 if k % 2 else 1 for k in range(len(lnames))]
     dirs[0] = 2
     dirs[-1] = 2
