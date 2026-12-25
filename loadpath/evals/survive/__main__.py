@@ -152,6 +152,37 @@ def run_part(arm, part, only, out, model, timeout, threads):
     return rows
 
 
+def prep(arm, part, change, out):
+    """Make the work folder for one run and write its prompt (for agents driven by hand, e.g. subagents)."""
+    brief = B.load(part)
+    root = os.path.join(out, arm, part)
+    if change == "baseline":
+        work, text = os.path.join(root, "baseline"), baseline_prompt(arm, brief)
+        os.makedirs(work, exist_ok=True)
+        for a in brief.get("attachments", []):
+            shutil.copy(os.path.join(B.BRIEFS, a), work)
+    else:
+        ch = next(c for c in ALL[part] if c.id == change)
+        work, text = os.path.join(root, change), change_prompt(arm, brief, ch)
+        if os.path.exists(work):
+            shutil.rmtree(work)
+        shutil.copytree(os.path.join(root, "baseline"), work,
+                        ignore=shutil.ignore_patterns(".transcript.jsonl", ".agent.err", ".jobs", "score.json", "PROMPT.md"))
+    open(os.path.join(work, "PROMPT.md"), "w").write(text)
+    return work
+
+
+def score_run(arm, part, change, out, **stats):
+    brief = B.load(part)
+    work = os.path.join(out, arm, part, change)
+    if change != "baseline":
+        brief = changed_brief(brief, next(c for c in ALL[part] if c.id == change))
+    row = _score(brief, work)
+    row.update(stats, arm=arm, part=part, change=change)
+    json.dump(row, open(os.path.join(work, "score.json"), "w"), indent=1)
+    return row
+
+
 def table(out):
     rows = []
     for dp, _, fs in os.walk(out):
@@ -180,6 +211,9 @@ def main(argv=None):
     r = sub.add_parser("run"); r.add_argument("--out", required=True); r.add_argument("--arm", required=True, choices=ARMS)
     r.add_argument("--parts"); r.add_argument("--changes"); r.add_argument("--model"); r.add_argument("--timeout", type=float, default=5400)
     r.add_argument("--threads", type=int, default=2)
+    q = sub.add_parser("prep"); q.add_argument("--out", required=True); q.add_argument("arm"); q.add_argument("part"); q.add_argument("change")
+    c = sub.add_parser("score"); c.add_argument("--out", required=True); c.add_argument("arm"); c.add_argument("part"); c.add_argument("change")
+    c.add_argument("--stats", default="{}", help="JSON of agent stats (seconds, tokens, toolCalls...)")
     t = sub.add_parser("table"); t.add_argument("out")
     a = ap.parse_args(argv)
     if a.cmd == "list":
@@ -198,6 +232,11 @@ def main(argv=None):
         brief = B.load(a.part)
         print(baseline_prompt(a.arm, brief) if not a.change else
               change_prompt(a.arm, brief, next(c for c in ALL[a.part] if c.id == a.change)))
+    elif a.cmd == "prep":
+        print(prep(a.arm, a.part, a.change, a.out))
+    elif a.cmd == "score":
+        r = score_run(a.arm, a.part, a.change, a.out, **json.loads(a.stats))
+        print(json.dumps({k: r.get(k) for k in ("pass", "mass", "safetyFactor", "failures")}))
     elif a.cmd == "run":
         parts = a.parts.split(",") if a.parts else list(PARTS)
         only = set(a.changes.split(",")) if a.changes else None
