@@ -434,8 +434,8 @@ def read(mesh, progress=None):
     got = _meshed(m, h, theta, fine, skin)
     V, held = got["points"], got.pop("held")
     V[held] = bowed(cad, line, theta, sigma, V[held])
-    V = got["points"] = unfacet(cad, line, V, got["faces"], held, got["labels"] >= 0)
-    return dict(got, tangent={}, sigma=sigma, turn=theta, skin=surface(V, got["faces"], theta))
+    got["points"], most = unfacet(cad, line, V, got["faces"], held, got["labels"] >= 0)
+    return dict(got, reach=(V, most), tangent={}, sigma=sigma, turn=theta, skin=surface(got["points"], got["faces"], theta))
 
 
 def _meshed(m, h, theta, bend, skin):

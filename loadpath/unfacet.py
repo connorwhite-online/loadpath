@@ -101,7 +101,8 @@ def bowed(cad, sharp, corner, sigma, X):
 
 def unfacet(cad, sharp, V, F, held, flat, rounds=3):
     """Points V of the remeshed skin (faces F) moved off the facets of the CAD mesh `cad` (its edges `sharp`) onto the
-    surface they were cut from. `held`: points on its sharp lines; `flat`: faces read as planes; both stay."""
+    surface they were cut from, and how far off its facet each may lie. `held`: points on its sharp lines; `flat`: faces read as
+    planes; both stay."""
     import igl
     import scipy.sparse as sp
 
@@ -111,6 +112,7 @@ def unfacet(cad, sharp, V, F, held, flat, rounds=3):
     deep, bent = sag(cad, sharp)
     d2, on, _ = igl.point_mesh_squared_distance(V, cad.V, cad.F.astype(np.int64))
     s = np.hypot(deep[on], np.sqrt(d2))
+    most = 3 * s                                         # a curvature misread asks for more than a facet can sag: `bowed`'s limit
     A = igl.adjacency_matrix(F).astype(float)
     A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
     curve = np.maximum(bent[on], 1 / np.linalg.norm(np.ptp(V, 0)))
@@ -157,11 +159,11 @@ def unfacet(cad, sharp, V, F, held, flat, rounds=3):
             x = spsolve(K.tocsc(), b)
         W = W.copy()
         W[free] += x[:, None] * N[free]
-        z = ((W - V) * N).sum(1)                         # a curvature misread asks for more than a facet can sag: `bowed`'s limit
-        far = free & (np.abs(z) > 3 * s)
-        W[far] -= (z - 3 * s * np.sign(z))[far, None] * N[far]
+        z = ((W - V) * N).sum(1)
+        far = free & (np.abs(z) > most)
+        W[far] -= (z - most * np.sign(z))[far, None] * N[far]
         free &= ~far
-    return W
+    return W, most
 
 
 def surface(V, F, sharp_at):

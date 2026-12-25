@@ -160,6 +160,36 @@ def test_one_crooked_border_point_does_not_loosen_the_whole_skin():
     assert np.ndim(soft) and np.mean(soft < soft.max() / 2) < 0.5
 
 
+def test_a_ruffled_cut_does_not_shake_the_skin_beside_it():
+    k, s = np.linspace(-12, 12, 49), np.linspace(-12, 12, 97)
+    uv = np.stack(np.meshgrid(k, k, indexing="ij"), 2).reshape(-1, 2)
+
+    def skin(q):
+        return np.c_[q, (q ** 2).sum(1) / 100]
+
+    X, N = skin(uv), np.c_[-uv / 50, np.ones(len(uv))]
+    N /= np.linalg.norm(N, axis=1)[:, None]
+    sides = [np.c_[s, 0 * s - 12], np.c_[s, 0 * s + 12], np.c_[0 * s - 12, s], np.c_[0 * s + 12, s]]
+    B = [skin(q) for q in sides]
+    B[0][:, 2] += np.interp(s, k, np.random.default_rng(0).normal(0, 0.006, len(k)))
+    ones = np.ones(len(uv)) * 24.0 ** 2 / len(uv)
+    poles, t, uvs, (V, soft) = primitivesolid._fit(uv, X, np.concatenate(sides), np.concatenate(B), np.full((4 * len(s), 3), np.nan), uv, X,
+                                                   24.0 ** 2, 0.5, 0.01, share=ones, face=N)
+    uvs, cut = np.split(uvs, 4), [True, False, False, False]
+    C, U, part = primitivesolid._ease(t, (V, X, ones, soft, N), uvs, B, cut, 0.5, 0.01, np.zeros(len(X)))
+    near = (uv[:, 1] < -9) & (np.abs(uv[:, 0]) < 11)
+
+    def lean(C):
+        return np.degrees(np.arccos(np.clip(np.abs((primitivesolid._normals(C, t, uv[near]) * N[near]).sum(1)), 0, 1))).max()
+
+    assert lean(C) < 0.6 * lean(poles.reshape(-1, 3))    # 1.22 to 0.61 degrees
+    assert part[near].min() > 0.5 and not part[uv[:, 1] > -4].any()
+    held = primitivesolid._rows(primitivesolid._basis(t[0], uvs[1][:, 0]), primitivesolid._basis(t[1], uvs[1][:, 1])) @ C
+    assert np.linalg.norm(held - B[1], axis=1).max() < primitivesolid.GAP
+    strip = uv[:, 1] < -6                                # no calm part to run on from
+    assert primitivesolid._ease(t, (V[strip], X[strip], ones[strip], soft, N), uvs, B, cut, 0.5, 0.01, 0 * V[strip, 0]) is None
+
+
 if __name__ == "__main__":
     import sys
 

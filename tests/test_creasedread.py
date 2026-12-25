@@ -53,6 +53,29 @@ def test_two_domes_meet_in_one_exact_rim(tmp_path):
         assert np.abs(np.linalg.norm(X + [0, 0, s * np.sqrt(R * R - 24.0 ** 2)], axis=1) - R).max() < 0.03
 
 
+def test_a_cut_across_a_dome_is_eased_and_its_rim_stays():
+    got = D.read(canonical(_lens()))
+    W, F, L = got["points"], got["faces"], got["labels"].copy()
+    C, kept = W[F].mean(1), primitivesolid.Kept()
+    up = got["skin"](C)[:, 2] > 0
+    L[up & (C[:, 0] + 0.5 * np.sin(3 * C[:, 1]) > 0)] = L.min() - 1
+    first = None
+    for split in (False, True):                          # a later round numbers the regions anew, and keeps the fits
+        L[~up & (C[:, 0] > 0) & split] = L.min() - 1
+        s = primitivesolid.Shell(W, F, L, *(got[k] for k in ("surfaces", "tangent", "sigma", "h")), kept, True, got["skin"], got["turn"])
+        s.fit(range(s.n))
+        for c in range(s.n):
+            s.blend(c)
+        first = first or set(s.chain)
+    assert first - set(s.chain)
+    to, moved = s.eased(range(s.n), got["reach"][1] / 3)
+    cut = [vs for key, vs in s.chain.items() if s.soft(key).all()]
+    rim = np.concatenate([vs for key, vs in s.chain.items() if not s.soft(key).any()])
+    assert cut and moved[np.concatenate(cut)].any() and not moved[rim].any()
+    r = np.linalg.norm(to + [0, 0, 32.0], axis=1)[moved & (W[:, 2] > 0)]
+    assert len(r) and np.abs(r - 40).max() < 0.02
+
+
 def test_a_smooth_mesh_and_a_noisy_one_have_no_whole_lines():
     assert D.read(trimesh.creation.icosphere(4, 20.0)) is None
     for noise in (0.02, 0.05, 0.15):                     # from lines in pieces to a net of them with few ends
@@ -185,8 +208,10 @@ def test_a_facetted_balls_points_go_back_onto_the_ball():
         return np.sqrt(((r - 20) ** 2).mean()), np.median(np.degrees(np.arccos(np.clip((n * V).sum(1) / r, -1, 1))))
 
     was = miss(V)
-    now = miss(unfacet.unfacet(cad, np.zeros(len(cad.u), bool), V, F, np.zeros(len(V), bool), np.zeros(len(F), bool)))
+    W, most = unfacet.unfacet(cad, np.zeros(len(cad.u), bool), V, F, np.zeros(len(V), bool), np.zeros(len(F), bool))
+    now = miss(W)
     assert now[0] < was[0] / 5 and now[1] < was[1] / 4   # 0.040 to 0.007 mm, 1.31 to 0.25 degrees
+    assert (np.linalg.norm(W - V, axis=1) <= most * (1 + 1e-9)).all()
     ball = trimesh.creation.icosphere(subdivisions=3, radius=20)
     middle = ball.triangles.mean(1)
     lifted = unfacet.surface(ball.vertices, ball.faces, np.radians(28))(middle)

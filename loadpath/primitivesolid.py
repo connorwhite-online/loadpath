@@ -14,8 +14,8 @@ usual route runs.
 
 Assumes the blends of a noisy mesh are few: a shape that is mostly freeform is a cage's job (`SHARE`). A clean one cut
 along its creases (`creasedread`) may be all blends; there, joins that the mesh runs smoothly across are fitted smooth
-(`Shell.settle`). Checked against the SO-ARM101 arms and a boxy pod, on jittered copies, and three shells of the Ploopy
-mouse (docs/TRUTH-EVALS.md).
+(`Shell.settle`). Checked against the SO-ARM101 arms and a boxy pod, on jittered copies, three shells of the Ploopy
+mouse and, for `_eased`, an Amazing Hand wrist (docs/TRUTH-EVALS.md).
 """
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -34,6 +34,7 @@ SHARE = 0.5               # of the area read as flats and cylinders: under half,
 ON = 0.004                # mm: an exact border's curve lies this near its surfaces (STEP's own reading tolerance is 0.01)
 DRAWN = 0.01               # mm: how near its edges and faces a solid is drawn to be checked
 CALM = 30 ** 1.5         # a skin's stiffness against changes in bending, of the points' own density: what is shorter than 2 pi 30^(1/4) = 15 mm is evened out
+ACROSS = np.pi * CALM ** (1 / 6)  # mm: half the shortest wave CALM lets through, as far as a ruffled border can shake a skin
 GAP = 0.02                # mm: a blend's border may miss its curve by this, the edge's stated tolerance
 ROUNDS = 25
 SMOOTH = 0.1              # degrees: two faces that meet within this are smooth (Class-A practice, see classa)
@@ -263,6 +264,14 @@ class _Creased(ValueError):
         self.off, self.coarse = off, coarse
 
 
+class _Unbuilt(ValueError):
+    """Faces of Shell s, regions cs of it, that will not build in one go."""
+
+    def __init__(self, s, cs):
+        super().__init__("faces that will not build")
+        self.shell, self.points = s, np.unique(s.F[np.isin(s.comp, cs)])
+
+
 class _Edge:
     def __init__(self, shape):
         from OCP.BRep import BRep_Tool
@@ -292,6 +301,21 @@ class Kept:
             if not np.array_equal(key[self.opp], back):
                 raise ValueError("an open mesh")
         return self.opp
+
+    def of(self, s, moved):
+        """What Shell s was made of, save what holds one of the points that have `moved` since."""
+        new, F = Kept(), moved[s.F].any(1)
+        new.opp = self.opp
+        new.vertex = {k: v for k, v in self.vertex.items() if not moved[k[0]]}
+        same = np.setdiff1d(np.arange(s.n), s.comp[F])
+        ids = {id(s.edge(k)) for c in same for lp in s.loops[c] for k, _ in lp}
+        new.edge = {k: e for k, e in self.edge.items() if id(e) in ids}
+        for c in same:
+            name = s._name(c)
+            for had, has in ((self.blend, new.blend), (self.fit, new.fit)):
+                if name in had:
+                    has[name] = had[name]
+        return new
 
 
 class Shell:
@@ -786,6 +810,18 @@ class Shell:
         far = X[np.sqrt(d) > self.h[c] / 2]              # off its own facets, which cut corners: the mesh itself has the say
         return bool(len(far)) and np.linalg.norm(far - self.skin(far), axis=1).max() > self.h[c] / 2
 
+    def _fits(self, order):
+        """The fits the faces came from, by region: one kept from an earlier round names its borders by that round's regions."""
+        fits = {}
+        for c in order:
+            if self.label[c] < 0:
+                (poles, knots, uvs, state), (keys, chains) = self.kept.fit[self._name(c)]
+                was = {id(chains[row[0]][0]): (row, q, chains[row[0]]) for row, q in zip(keys, uvs)}
+                now = [(key, *was[id(self.edge(key))]) for lp in self.loops[c] for key, _ in lp]
+                fits[c] = ((poles, knots, [q for _, _, q, _ in now], state),
+                           ([(key, *row[1:]) for key, row, _, _ in now], {key: ch for key, _, _, ch in now}))
+        return fits
+
     def settle(self, faces, order):
         """The faces fitted again to one normal along every border where they already meet nearly smooth: first the mean of
         the two their own fits came to, which knows the surface better than the facets beside the cut do, each weighed by how
@@ -796,14 +832,7 @@ class Shell:
         from .fairfit import _threads
         from .pools import helpers
 
-        fits = {}
-        for c in order:                                  # a fit kept from an earlier round names its borders by that round's regions
-            if self.label[c] < 0:
-                (poles, knots, uvs, state), (keys, chains) = self.kept.fit[self._name(c)]
-                was = {id(chains[row[0]][0]): (row, q, chains[row[0]]) for row, q in zip(keys, uvs)}
-                now = [(key, *was[id(self.edge(key))]) for lp in self.loops[c] for key, _ in lp]
-                fits[c] = ((poles, knots, [q for _, _, q, _ in now], state),
-                           ([(key, *row[1:]) for key, row, _, _ in now], {key: ch for key, _, _, ch in now}))
+        fits = self._fits(order)
         met, bent, long, at = defaultdict(dict), {}, {}, {}
         for c, (fit, (keys, _)) in fits.items():
             for (key, _, p, _), q in zip(keys, fit[2]):
@@ -875,6 +904,57 @@ class Shell:
                 if not declines(exc):
                     raise
         return faces
+
+    def eased(self, order, sag):
+        """Where each point of the mesh goes, and which do move, for the skins to run on past the cuts along smooth ground:
+        onto the fit that holds such a cut no harder than it needs to (`_ease`). What lies beyond follows, less with the
+        distance. `sag`: how far off the facets the surface may be at each."""
+        import scipy.sparse as sp
+        from scipy.sparse.linalg import spsolve
+
+        move, times, beyond, eased = np.zeros(self.W.shape), np.zeros(len(self.W)), [], set()
+        stay, smooth = np.zeros(len(self.W), bool), {}
+        for key, vs in self.chain.items():
+            smooth[key] = bool((self.label[list(key[:2])] < 0).all() and self.soft(key).mean() > 0.5)       # one line, one kind
+            if not smooth[key]:
+                stay[vs] = True
+        for c, ((_, t, uvs, state), (keys, chains)) in self._fits(order).items():
+            cut = [smooth[row[0]] for row in keys]
+            if not any(cut):
+                continue
+            vi, F = np.unique(self.F[self.comp == c], return_inverse=True)
+            rim = np.zeros(len(vi), bool)
+            for row in keys:
+                rim[np.searchsorted(vi, self.chain[row[0]])] = True
+            F = F.reshape(-1, 3)
+            fair = _ease(t, state, uvs, [row[2] for row in keys], cut, self.h[c], 1.5 * self.sigma,
+                         np.r_[sag[vi][~rim], sag[vi][F].mean(1)])
+            if fair is None:
+                continue
+            C, U, part = fair
+            eased.add(c)
+            on = [(vi[~rim], U[:(~rim).sum()], part[:(~rim).sum(), None])]
+            for (key, s, _, _), q, free in zip(keys, uvs, cut):
+                if free:
+                    on.append((np.array(self.chain[key]), np.stack([np.interp(chains[key][1], s, q[:, k]) for k in (0, 1)], 1), 1))
+                    beyond.append(sum(key[:2]) - c)
+            for vs, q, much in on[len(on[0][0]) == 0:]:
+                n = _normals(C, t, q)                    # along the surface a point may lie anywhere
+                np.add.at(move, vs, much * n * ((_rows(_basis(t[0], q[:, 0]), _basis(t[1], q[:, 1])) @ C - self.W[vs]) * n).sum(1)[:, None])
+                np.add.at(times, vs, 1)
+        move /= np.maximum(times, 1)[:, None]
+        move[stay] = 0
+        for d in set(beyond) - eased:
+            vi, F = np.unique(self.F[self.comp == d], return_inverse=True)
+            rim = np.zeros(len(vi), bool)
+            for lp in self.loops[d]:
+                for key, _ in lp:
+                    rim[np.searchsorted(vi, self.chain[key])] = True
+            if rim.all():
+                continue
+            A = sp.identity(len(vi), format="csr") - _neighbour_mean(F.reshape(-1, 3), len(vi))
+            move[vi[~rim]] = spsolve(A[~rim][:, ~rim].tocsc(), -(A[~rim][:, rim] @ move[vi[rim]])).reshape(-1, 3)
+        return self.W + move, (move != 0).any(1)
 
     def _job(self, c):
         """What `_solve` needs to fit region c, all numbers, and its borders' samples and chains."""
@@ -1259,6 +1339,43 @@ def _refit(t, state, uvs, Yb, N, turn, h, aim):
     raise _Creased(np.zeros(0, bool))
 
 
+def _ease(t, state, uvs, P, cut, h, aim, sag):
+    """`_fit`'s skin once more on the same net, its borders' samples P held only where that is no `cut`: (poles, its points'
+    parameters, how much of each's move to take: less and less to ACROSS from the cuts), or None where it has nothing to run on
+    from, all of it that near to them. Stiff again beside them, it lets go where it misses by more than `aim` and what the
+    facets there `sag`: ten of them that all lean the wrong way are not a form."""
+    import scipy.sparse as sp
+    from scipy.spatial import cKDTree
+
+    V, Y, share, soft, _ = state
+    n, lo, hi = [len(k) - 4 for k in t], *(np.array([k[i] for k in t]) for i in (0, -1))
+    part, area, U, Yb = share / share.mean(), share.sum(), np.concatenate(uvs), np.concatenate(P)
+    dens, cut = area / len(Y), np.repeat(cut, [len(q) for q in uvs])
+    hold = np.where(cut, 1, 20) * 20 * area / len(Yb)    # an edge as in `_fit`; a cut a twentieth: any less gains nothing (checked down to one mesh point's)
+    reach = aim ** 2 + sag ** 2
+    mid = np.stack(np.meshgrid(*[np.convolve(k[1:-1], np.ones(3) / 3, "valid") for k in t], indexing="ij"), 2).reshape(-1, 2)
+    if (away := cKDTree(U[cut]).query(V)[0] / ACROSS).max() < 1:
+        return None
+    soft = np.where(cKDTree(U[cut]).query(mid)[0] < ACROSS, CALM * dens, np.broadcast_to(soft, n[0] * n[1]))
+
+    def at(q, du=False, dv=False):
+        return _rows(_basis(t[0], q[:, 0], du), _basis(t[1], q[:, 1], dv))
+
+    for i in range(20):
+        A, B = at(V), at(U)
+        Aw, Bw = A.T.multiply(part).tocsr(), B.T.multiply(hold).tocsr()
+        C = _banded(dens * (Aw @ A) + Bw @ B + _calm(t, soft, dens, h) + 1e-9 * dens * sp.identity(n[0] * n[1]), dens * (Aw @ Y) + Bw @ Yb)
+        V, U = _slid(V, Y, C, at, h, lo, hi), _slid(U, Yb, C, at, h, lo, hi)
+        if i:
+            T = at(V).T.multiply(part).tocsr()
+            bad = T @ (((Y - at(V) @ C) ** 2).sum(1) - reach) > 0
+            bad |= at(U).T @ (~cut & (np.linalg.norm(at(U) @ C - Yb, axis=1) > GAP)).astype(float) > 0
+            if not bad.any():
+                break
+            soft = _graded(np.where(bad & (soft > CALM * dens / 6 ** 9), soft / 6 ** 1.5, soft), n)
+    return C, V, (1 + np.cos(np.pi * np.minimum(away, 1))) / 2
+
+
 def _fit(*job, share=None, face=None):
     """`_laid`, on a clean mesh by the change in bending first: it leaves a skin's reflections smooth. A narrow blend that runs
     round corners too short for it takes the plate; so does one whose equations it leaves too near singular."""
@@ -1462,13 +1579,15 @@ def _joined(L, s, c, failed):
     return False
 
 
-def faces(got, progress=None):
+def faces(got, progress=None, kept=None):
     """Every region of `primitiveread.read`'s result as a face, letting go round what does not build: (Shell, the
-    closed OpenCascade shell), or a ValueError."""
+    closed OpenCascade shell), or a ValueError. `kept`: what the last build left to use again; then no repairs, the
+    error says which faces are to blame."""
     from scipy.spatial import cKDTree
 
     W, F, L, P, T, sigma, h = (got[k] for k in ("points", "faces", "labels", "surfaces", "tangent", "sigma", "h"))
-    L, kept, tree = L.copy() if got.get("skin") else np.where(L < 0, -1, L), Kept(), cKDTree(W[F].mean(1))
+    once = kept is not None
+    L, kept, tree = L.copy() if got.get("skin") else np.where(L < 0, -1, L), kept or Kept(), cKDTree(W[F].mean(1))
     failed = set()
     for rd in range(ROUNDS):
         s = Shell(W, F, L, P, T, sigma, h, kept, rd < ROUNDS // 5, got.get("skin"), got.get("turn"))      # a spur never splits clean: its 2-D curve goes in the file
@@ -1503,9 +1622,13 @@ def faces(got, progress=None):
             shell = _shell(out)
             flaws = _flaws(shell, order)
             if not flaws:
-                return s, shell if s.skin is None else _settled(s, out, order, shell, progress)
+                if s.skin is None:
+                    return s, shell
+                return (not once and _eased(s, order, dict(got, labels=L), progress)) or (s, _settled(s, out, order, shell, progress))
             if progress:
                 progress(f"solid: {len(flaws)} spots to repair")
+            if once:
+                raise _Unbuilt(s, [c for c, _ in flaws])
             for c, at in flaws:                          # a face that comes out empty, or two that run through each other
                 J = np.flatnonzero(s.comp == c) if at is None else np.asarray(tree.query_ball_point(at, 2 * s.h[c]), int)
                 J = J[L[J] >= 0]
@@ -1514,6 +1637,8 @@ def faces(got, progress=None):
                 elif s.area[c] >= 4 * s.h[c] ** 2 or not _joined(L, s, c, failed):
                     L[_half(s, c)] = L.min() - 1
             continue
+        if once:
+            raise _Unbuilt(s, fail)
         for c in fail:
             J = np.flatnonzero(s.comp == c)
             if s.label[c] < 0:
@@ -1550,6 +1675,36 @@ def faces(got, progress=None):
                 J = near[s.comp[near] == c]
             _let_go(L, s, J)
     raise ValueError(f"{len(fail)} faces that will not build")
+
+
+def _eased(s, order, got, progress):
+    """`faces` again, from skins that no cut of ours ruffles: where a skin was parted from a tighter bend along smooth ground the
+    cut is no edge, only a row of the mesh's own points, and those lie off the surface by up to what their facets sag. Pinned to
+    them like to an edge, the skins beside the Ploopy mouse's long slots rippled. So each skin is fitted once more, holding only
+    its true edges, and the points of the mesh, the cut's too, go onto it: one face still, so nothing new is joined. None goes
+    further off its facet than `unfacet` lets it, or than GAP. None where that will not build."""
+    from .unfacet import surface
+
+    V, most = got["reach"]
+    W, (to, fair) = got["points"], s.eased(order, most / 3)
+    fair &= np.linalg.norm(to - V, axis=1) <= np.maximum(np.maximum(most, GAP), np.linalg.norm(W - V, axis=1))
+    last = W
+    for _ in range(4):
+        X = np.where(fair[:, None], to, W)
+        if not fair.any():
+            return None
+        if progress:
+            progress(f"skins eased off their cuts: {int(fair.sum())} points moved, {np.linalg.norm(X - W, axis=1).max():.3f} mm at most")
+        try:
+            return faces(dict(got, points=X, skin=surface(X, got["faces"], got["turn"])), progress, s.kept.of(s, (X != last).any(1)))
+        except _Unbuilt as exc:
+            s, last = exc.shell, X
+            fair[exc.points] = False
+        except Exception as exc:
+            if not declines(exc):
+                raise
+            return None
+    return None
 
 
 def _settled(s, out, order, shell, progress):

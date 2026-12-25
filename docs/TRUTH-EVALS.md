@@ -128,7 +128,7 @@ declined, so the table above stands for them.
 What decides whether lumps this large may be read as flats is `PROVEN`, set between the box's 0.94 and the mouse's
 0.63-0.73 (five lots of lumps): a smooth product with a larger flat base than the mouse's is the case to watch.
 
-### Clean shells with creases (2026-12-23)
+### Clean shells with creases (2026-12-23, refit 2026-12-25)
 
 Three plastic bodies of the pinned `ploopy-mouse` STEP, tessellated and rebuilt by `resurface` (`creasedread.py`). Distances to
 that tessellation, mm, both ways; three jobs at a time on 4 shared cores. "Off the designer's" is against the STEP's own
@@ -136,9 +136,9 @@ surfaces, where the skin bends gently and over 1 mm from any edge: the angle bet
 
 | body | faces | RMS | p99 | max | s | off the designer's: median, p90 | mm RMS |
 |---|---|---|---|---|---|---|---|
-| top shell, genus 3, 3.4 m of sharp edge | 249 | 0.020 | 0.075 | 0.31 | 674 | 0.18, 1.08 deg | 0.0172 |
-| part 4, 14,030 facets, mostly flat | 174 | 0.011 | 0.049 | 0.30 | 242 | 0.00, 0.00 deg | 0.0023 |
-| button cover, long slots with rounded edges | 174 | 0.016 | 0.058 | 0.35 | 866 | 0.21, 0.85 deg | 0.0146 |
+| top shell, genus 3, 3.4 m of sharp edge | 249 | 0.020 | 0.077 | 0.37 | 678 | 0.18, 1.17 deg | 0.0186 |
+| part 4, 14,030 facets, mostly flat | 174 | 0.011 | 0.048 | 0.26 | 208 | 0.00, 0.00 deg | 0.0024 |
+| button cover, long slots with rounded edges | 174 | 0.016 | 0.058 | 0.26 | 753 | 0.20, 0.75 deg | 0.0156 |
 
 The same day's first version had 243, 133 and 154 faces with the same distances to the mesh, and passed on those. In zebra
 stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21, 0.00 and 0.24 degrees at the median, 1.33,
@@ -150,10 +150,27 @@ stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21
 - Sharp edges were kept as chords, and the skin rippled in from them (`unfacet.bowed`).
 - Flats that lead smoothly into a shallow bend were one face with it, and dented (`creasedread._grounds`).
 - Where two faces join smoothly both leaned to the mean normal; now the one that bends more does (`settle`).
+- A cut between a skin and a rounding was held like an edge, though it is only a row of mesh points that lie off the surface by
+  what their facets sag. Each skin is now fitted again past such cuts and the points go onto it, no further off their facets than
+  `unfacet` allows (`_eased`, 2026-12-25). It stays one face, so nothing new is joined.
 
-`loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 63, 8 (top shell), 35, 38, 0 (part 4), 49,
-53, 15 (cover); joins that miss in place 162, 129, 40; 29, 74, 13; 116, 112, 53. None has a class, the designer's included.
-Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`.
+What the last one changed, before and after, angle to the designer's normal, median and p90:
+
+| where | before | after |
+|---|---|---|
+| band beside the cover's left slot | 0.61, 2.70 deg | 0.33, 1.89 deg |
+| end of the cover's right slot | 0.63, 2.62 deg | 0.48, 2.33 deg |
+| top shell's flank | 0.48, 1.67 deg | 0.25, 1.29 deg |
+| top shell, whole | 0.18, 1.08 deg | 0.18, 1.17 deg |
+| unrelated: Amazing Hand wrist (`amazinghand-r-wrist-interface`), curved ground | 0.34, 4.78 deg | 0.37, 4.88 deg |
+
+In the stripes the slot's ripples and the flank's jog are gone; a dent is left at the right slot's tip. The top shell's p90 rose
+inside the shell, mostly in one face over a designer's crease too shallow to be read, which both versions smear. The wrist has few such cuts: it shows
+no harm, not a gain. Two bodies of the Voron Stealthburner and the reCamera frame were tried too: declined before this change.
+
+`loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 61, 8 (top shell), 35, 39, 0 (part 4), 49,
+50, 15 (cover); joins that miss in place 162, 129, 40; 29, 75, 13; 116, 99, 53. None has a class, the designer's included.
+Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`, the refit in `refit/` beside it.
 
 The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
 
