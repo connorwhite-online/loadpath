@@ -1,0 +1,32 @@
+# Run one study to its delivered part and keep the saved optimized field (out/<name>-NN.field.npz) and
+# STLs, so a defect in a delivered mesh can be followed back through the density field, the surface
+# extraction, the cut with drawn shapes and the smoothing (`loadpath remesh`, a stage-dump script).
+name: trace a case
+on:
+  workflow_dispatch:
+    inputs:
+      study:
+        description: "study JSON path in the repo"
+        default: loadpath/evals/cases/robot-wrist-link-mjf.json
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
+      - name: run
+        env:
+          STUDY: ${{ inputs.study }}
+        run: python -m loadpath run "$STUDY" --out trace-out --no-render --viewer none > run.log 2>&1 || (tail -40 run.log; exit 1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trace
+          path: |
+            run.log
+            trace-out
