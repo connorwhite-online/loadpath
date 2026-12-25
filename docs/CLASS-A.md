@@ -1896,7 +1896,18 @@ all three fail, trisect the original spans along one axis, first
 11 × 7 then 7 × 11. An 8 × 8 net can grow to 11 × 8 or 8 × 11.
 Trisection there would require 112 poles. Only insert the missing
 knots so the original interior knots stay simple.
-Stop at the first passing layout.
+
+If the position fits all fail, retry those bisections with facet
+normals. Count one height observation per vertex and one normal per
+facet. Distribute the normal weight by triangle area so tiny facets
+do not dominate the fit. As for single-span midpoints, normalize by
+the original RMS errors and halve both data terms relative to jerk.
+Shorten the step until mean vertex error and both peak and RMS normal
+error also stay level or fall. A smaller vertex peak in curvature
+rate can hide a sharper ripple between rows. Check mean and maximum
+squared section rates separately at edge midpoints on this retry.
+Leave the triangle centres out of the section checks for independent
+inspection. Stop at the first passing layout.
 
 Project the new fit under the original face's measured vertex peak and
 RMS. Insert the same knots in the old net and halve the move towards
@@ -2294,6 +2305,27 @@ A+ grades, with no joins graded. Fairing the five cuts that reached
 the retry took 4.86 vs 6.49 CPU seconds. All 163 took 60.64 vs
 61.49 seconds (medians of three warm pairs on one logical CPU,
 alternating order by cut and pass).
+
+On the same disjoint run against `26184443`, the multi-span retry
+kept all 74 previous improvements and changed only the rear glass
+(STEP face 33). A quarter step from 7 × 7 to 9 × 7 poles reduced
+curvature variation energy by 15.14% and peak rate by 26.11% on
+grid 427 after STEP import. At three interior sites per triangle,
+RMS reflection variation fell 8.03% and the sampled peak fell
+25.43% over 180 light angles. Direction and spacing RMS both fell
+at every angle in the principal view.
+
+On this face, centre RMS fell from 0.4058 to 0.4035 mm and the
+triangle bound from 1.9999 to 1.9721 mm. Of 640 centres, 376 moved
+closer and 264 farther from the mesh, with a largest increase of
+0.0594 mm. The same 162 remained over 0.5 mm. The 163 open faces
+still cover 88.68% of the selected paint and glass by area. Each
+passed A+ separately, with no joins graded.
+
+Fairing the two cuts eligible for the retry took 0.591 vs 0.915
+CPU seconds (medians of six warm pairs on one logical CPU). All
+163 fixed cuts took 84.81 vs 83.89 seconds across two warm pairs.
+The difference on the full set is within run-to-run variation.
 
 ### Curvature checks on trimmed faces
 

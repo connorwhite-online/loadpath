@@ -1354,6 +1354,64 @@ def test_fairing_trisects_two_spans_and_limits_local_motion():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def _two_span_crown():
+    x = np.linspace(-500., 500., 29)
+    sheet = _panel_sheet(x, np.zeros_like(x), 9)
+    sheet.vertices[:, 1] = 75*(sheet.vertices[:, 1] - 4)
+    u, v = sheet.vertices[:, 0]/500, sheet.vertices[:, 1]/300
+    return sheet, u, v
+
+
+def test_fairing_retries_two_spans_with_facet_normals():
+    from loadpath import classa, panelerror, paneltrim
+
+    # A shallow crown with a steepening rim. Position-only splits
+    # fail, and the slope fit needs a partial step.
+    sheet, u, v = _two_span_crown()
+    sheet.vertices[:, 2] = -50*u*u - 15*v*v - 6*u*u*v + 16*u**8
+    original = paneltrim._fit_region(sheet, .5, (7,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, None, .0001)
+    assert trial.fit["poles"] == [9, 7] and 0 < trial.fit["fairFraction"] < 1
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.breaks("u")[::2], base.breaks("u"))
+    np.testing.assert_array_equal(trial.breaks("v"), base.breaks("v"))
+    for key in ("rmsDeviation", "maxDeviation", "meanDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    a, b = [paneltrim._centre_angles(sheet, s, f) for s, f in ((base, before), (trial, after))]
+    assert b.max() < a.max() and b**2 @ sheet.area_faces < a**2 @ sheet.area_faces
+    uv = base.sample_uv
+    a, b = [classa._face_eval(f).derivs(uv, order=0)[0, 0] for f in (before, after)]
+    assert np.linalg.norm(b - a, axis=1).max() <= base.fit["rmsDeviation"]
+    a, b = [paneltrim._section_variation(f, uv) for f in (before, after)]
+    assert b.mean() < a.mean() and b.max() < a.max()
+    assert (b - a)[sheet.faces].mean(axis=1) @ sheet.area_faces <= 0
+    for sites in (uv[sheet.edges_unique].mean(axis=1), uv[sheet.faces].mean(axis=1)):
+        a, b = [paneltrim._section_variation(f, sites) for f in (before, after)]
+        assert b.mean() < a.mean() and b.max() < a.max()
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] <= panelerror.triangle_peak(before, *args)["upper"]
+    a, b = [classa.face_metrics(f, grid=216, size=classa.part_size(before))[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_rejects_a_sharper_ripple_between_rows():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # Both vertex and comb peaks fall, but the peak oblique curvature
+    # rate rises between the rows of this tapered cosine.
+    sheet, u, v = _two_span_crown()
+    sheet.vertices[:, 2] = -50*u*u - 15*v*v + 3*u*u*v - 6*u**4 + 4*np.cos(1.5*np.pi*u)*(1 - v*v)
+    original = paneltrim._fit_region(sheet, .5, (7,), 2., "backoff", .0001, True)
+    mid = original[1].sample_uv[sheet.edges_unique].mean(axis=1)
+    with patch.object(paneltrim, "_section_variation", wraps=paneltrim._section_variation) as measure:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    peaks = [paneltrim._section_variation(f, sites).max() for (f, sites), _ in measure.call_args_list
+             if np.array_equal(sites, mid)]
+    assert len(peaks) >= 2 and peaks[1] > peaks[0]
+
+
 def test_fairing_uses_facet_normals_to_trisect_a_tapered_crown():
     from loadpath import classa, panelerror, paneltrim
 
