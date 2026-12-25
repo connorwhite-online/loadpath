@@ -52,6 +52,7 @@ class Net:
     extra: float = 0.0             # extra clearance other nets must keep from this net's copper (its class asks for more)
     prefer: int = -1               # layer the net should run on; the others it may use only to reach it (cost `prefer_pen` per cell)
     prefer_pen: float = 0.6
+    via_hole_clr: float = 0.0      # fab limit from a via's drilled hole to other copper; the via keeps (limit - ring) from copper
 
 
 @dataclass
@@ -304,10 +305,15 @@ class Router:
             self._off[k] = disc_offsets(k)
         return self._off[k]
 
+    @staticmethod
+    def _vclr(net: Net) -> float:
+        """Pad-edge clearance a via keeps: the fab's hole-to-copper limit less the copper ring around the hole."""
+        return max(net.clearance, net.via_hole_clr - (net.via_dia - net.via_drill) / 2)
+
     def _net_offs(self, net: Net):
         g = self.g.pitch
         t = self._offs((net.width / 2 + net.clearance) + 0.5 * g)
-        v = self._offs((net.via_dia / 2 + net.clearance) + 0.5 * g)
+        v = self._offs((net.via_dia / 2 + self._vclr(net)) + 0.5 * g)
         return t, v
 
     def _inner(self, net: Net):
@@ -426,7 +432,7 @@ class Router:
             p = runs[k][1][-1]
             x, y = g.xy(p[1], p[2])
             self.routes[net.id].append(("via", (x, y), net.via_dia, net.via_drill))
-            g.fill_disc(-1, x, y, net.via_dia / 2 + 0.5 * g.pitch, net.id, 1)
+            g.fill_disc(-1, x, y, net.via_dia / 2 + max(0.0, self._vclr(net) - net.clearance) + 0.5 * g.pitch, net.id, 1)
         # connected cells: the cells of the new copper (re-derived from the owner map around the path)
         for (l, pts) in runs:
             for k in range(len(pts) - 1):

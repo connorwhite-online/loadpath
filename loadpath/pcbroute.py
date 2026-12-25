@@ -191,6 +191,7 @@ class Rules:
     rise: float = 10.0
     ground: str = "GND"
     planes: tuple = ()
+    via_hole_clr: float = 0.0              # fab limit, via hole to copper (JLCPCB 6-layer page: 0.2 mm)
     fab_clearance: float | None = None     # the fab's published limit; the DRC runs at this, the router aims for `clearance`
 
     @classmethod
@@ -199,7 +200,7 @@ class Rules:
         return cls(Stackup.from_dict(d["stackup"]) if d.get("stackup") else None, d["classes"],
                    d.get("clearance", 0.1), d.get("minWidth", 0.1), d.get("viaDia", 0.4),
                    d.get("viaDrill", 0.2), d.get("rise", 10.0), d.get("ground", "GND"),
-                   tuple(d.get("planes", ())), d.get("fabClearance"))
+                   tuple(d.get("planes", ())), d.get("fabHoleToCopper", 0.0), d.get("fabClearance"))
 
 
 def net_classes(rules: Rules, board_nets) -> list[NetClass]:
@@ -246,7 +247,7 @@ def net_classes(rules: Rules, board_nets) -> list[NetClass]:
                 rise = ipc2221_rise(amps, c["maxWidth"], t, internal)
                 why += f"; capped at {c['maxWidth']} mm (pads/room): {rise:.0f} C rise at {amps} A on a long run, a pour must carry it"
                 w = c["maxWidth"]
-            out.append(NetClass(c["name"], nets, w, clr, rules.via_dia, rules.via_drill, layers, why))
+            out.append(NetClass(c["name"], nets, w, clr, c.get("viaDia", rules.via_dia), c.get("viaDrill", rules.via_drill), layers, why))
         else:
             out.append(NetClass(c["name"], nets, c.get("width", rules.min_width), clr, rules.via_dia,
                                 rules.via_drill, layers, c.get("why", "fab minimum")))
@@ -355,7 +356,7 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
         for k in obs:
             obs[k].append(ko)
     gnd = board.GetNetInfo().GetNetItem(rules.ground)
-    clr, vr, w = rules.clearance, rules.via_dia / 2, rules.min_width
+    clr, vr, w = max(rules.clearance, rules.via_hole_clr - (rules.via_dia - rules.via_drill) / 2), rules.via_dia / 2, rules.min_width
     placed, skipped = 0, []
     trees = {k: unary_union(v) for k, v in obs.items()}
     for fp in list(board.GetFootprints()):
@@ -604,9 +605,10 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
             # escape to the via is allowed (priced per cell) rather than a via in every pad
             pref_l = layers[0]
             layers = [layers[0]] + [lcore[x] for x in (lnames[0],) if x in lcore and lcore[x] != layers[0]]
-        todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, rules.via_dia, rules.via_drill, layers,
+        todo.append(gr.Net(nid[nm], nm, pl, min(w, neck) if isp else w, clr, c.via_dia if c else rules.via_dia,
+                           c.via_drill if c else rules.via_drill, layers,
                            (3 if nm in prefer else prio.get(kinds.get(c.name if c else "", "signal"), 5)), w if isp and w > neck else 0.0,
-                           extra.get(nm, 0.0), pref_l))
+                           extra.get(nm, 0.0), pref_l, via_hole_clr=rules.via_hole_clr))
     if os.environ.get('ONLY_NETS'):   # diagnostic: route just these nets
         todo = [n for n in todo if n.name in os.environ['ONLY_NETS'].split(',')]
     for n in todo:
