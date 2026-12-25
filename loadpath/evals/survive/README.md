@@ -1,0 +1,31 @@
+# Survive-change eval (preregistered 2026-12-25)
+
+Question: when a requirement changes, does a part whose source is a loadpath study get back to a passing
+part with no human help more often than a part whose source is plain CAD code? If plain CAD does as well,
+loadpath's "the reasoning is the source" claim is not what makes it useful.
+
+**Fixed before any run** (changes.py): 3 real briefs (shelf-bracket-pla, camera-mount-pla, belt-tensioner-fdm),
+5 changes each (load x2, moved bolt, material/process, bigger fasteners, bigger envelope and so on).
+Three parts is a small sample; read the result as a probe, not a measurement.
+
+**Arms.** Same agent (`claude -p`), model, 90 min timeout and 150-turn limit, same brief and change text.
+- `loadpath`: loadpath MCP and CLI; source of record is study.json.
+- `cad`: build123d, numpy, scipy, trimesh, any open pip package (not loadpath), hand calculations; source is cad.py.
+
+**Protocol.** Per arm and part: a baseline run from the original brief, then each change on a copy of that
+baseline folder, the agent starting from its own source. A change is scored on its own, whether or not the
+baseline passed (baseline pass rate is reported beside it).
+
+**Scoring.** `loadpath.evals.briefs.score` against the change's moved gold study: one body, inside the envelope,
+every gold keep-out clear, every gold interface present (so unchanged interfaces must stay put and moved ones
+must move), SF >= 0.9 x target in every case, mass limit. This uses loadpath's own verifier for both arms, so
+it can favour loadpath; a second, independent solver check of the delivered parts is run afterwards and reported
+separately (survive-independent.md).
+
+**Recorded.** pass, mass, SF, wall time, cost, turns, tool calls, whether the agent used loadpath in the cad arm
+(a violation is reported).
+
+**Rules.** No tuning loadpath on these cases. A mistake in a change definition is corrected by a dated note here
+and a re-score, never by editing a case to get a pass.
+
+Run: `python -m loadpath.evals.survive run --out DIR --arm loadpath|cad` (cad needs SURVIVE_CAD_VENV).
