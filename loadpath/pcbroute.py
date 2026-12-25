@@ -191,6 +191,8 @@ class Rules:
     rise: float = 10.0
     ground: str = "GND"
     planes: tuple = ()
+    fine_via_dia: float = 0.0              # escape vias of fine-pitch leads (0 = the class via)
+    fine_via_drill: float = 0.0
     via_hole_clr: float = 0.0              # fab limit, via hole to copper (JLCPCB 6-layer page: 0.2 mm)
     fab_clearance: float | None = None     # the fab's published limit; the DRC runs at this, the router aims for `clearance`
 
@@ -200,7 +202,7 @@ class Rules:
         return cls(Stackup.from_dict(d["stackup"]) if d.get("stackup") else None, d["classes"],
                    d.get("clearance", 0.1), d.get("minWidth", 0.1), d.get("viaDia", 0.4),
                    d.get("viaDrill", 0.2), d.get("rise", 10.0), d.get("ground", "GND"),
-                   tuple(d.get("planes", ())), d.get("fabHoleToCopper", 0.0), d.get("fabClearance"))
+                   tuple(d.get("planes", ())), d.get("fineViaDia", 0.0), d.get("fineViaDrill", 0.0), d.get("fabHoleToCopper", 0.0), d.get("fabClearance"))
 
 
 def net_classes(rules: Rules, board_nets) -> list[NetClass]:
@@ -557,8 +559,9 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
             half = (sz[0] if horiz else sz[1]) / 2
             c = cls_of.get(nm)
             clr = c.clearance if c else rules.clearance
-            vr = rules.via_dia / 2
-            voffs_mm = vr + clr + 0.9 * pitch
+            fvd = rules.fine_via_dia or rules.via_dia
+            vr = fvd / 2
+            voffs_mm = vr + max(clr, rules.via_hole_clr - (fvd - (rules.fine_via_drill or rules.via_drill)) / 2) + 0.9 * pitch
             done_ = False
             for d in (half + 0.30, half + 0.65, half + 1.0, half + 1.35):
                 vx, vy = px + ux * d, py + uy * d
@@ -664,7 +667,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         board.Add(t)
         v = pcbnew.PCB_VIA(board)
         v.SetPosition(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
-        v.SetWidth(MM(rules.via_dia)); v.SetDrill(MM(rules.via_drill)); v.SetNet(ni); v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetWidth(MM(rules.fine_via_dia or rules.via_dia)); v.SetDrill(MM(rules.fine_via_drill or rules.via_drill)); v.SetNet(ni); v.SetViaType(pcbnew.VIATYPE_THROUGH)
         board.Add(v)
     if pours:
         # one plane layer shared by several rails: the layer is divided by proximity (Voronoi cells of every rail's
