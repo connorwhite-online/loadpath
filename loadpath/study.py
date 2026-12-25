@@ -497,6 +497,8 @@ def _refined_if_marginal(study: Study, o, cc: dict, band: float) -> dict:
     from .crosscheck import crosscheck, fit_size
 
     g = study.goal.safety_factor
+    if os.environ.get("LOADPATH_SEATED_REFINE", "") == "0":     # the single default-mesh reading, to compare
+        return cc
     if not cc.get("seated") or not g or not (g <= cc["safetyFactor"] < _SEATED_REFINE_BELOW * g):
         return cc
     h = _SEATED_REFINE * cc["elementSize"]
