@@ -424,13 +424,6 @@ ROUND_TRIES = 3
 # reach (eased out by 3 r either side: 6 r each), up to three members' edges
 # meeting at the hotspot: 3 * 6 * (1 - pi/4) = 3.9.
 _ROUND_MOST = 3 * 6 * (1 - np.pi / 4)
-# A part with this much margin over its goal is not rounded: a fillet lowers the stress at a junction by at
-# most its concentration factor, about 3 for a shoulder or crotch at the radius of a member (Peterson's
-# charts, r/d from 0.05 up), so a part three times over its goal passes with or without it, and a kept
-# round only adds mass to a part that is already stronger than asked. On the Dream Recorder shell
-# (SF 17 for 2) the second reconstruct and cut-cell verify were 158 s of each 380 s outcome.
-# LOADPATH_ROUND_SPARE=0 rounds at any margin.
-_ROUND_SPARE = float(os.environ.get("LOADPATH_ROUND_SPARE", "3.0"))
 
 
 def _round_hotspots(study: Study, domain, field, mesh, rinfo, report, verify):
@@ -454,8 +447,6 @@ def _round_hotspots(study: Study, domain, field, mesh, rinfo, report, verify):
         return mesh, rinfo, report
     m0 = _margin(study, report)
     if m0 is None or report["safetyFactor"] / g.safety_factor > 1.02 * m0:
-        return mesh, rinfo, report
-    if _ROUND_SPARE > 0 and m0 >= _ROUND_SPARE:
         return mesh, rinfo, report
     rounds = []
     for _ in range(ROUND_TRIES):
