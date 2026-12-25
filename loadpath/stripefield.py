@@ -13,6 +13,8 @@ Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
 Compared both with dense scans on reopened Carrera panels. Checked
+local perimeter refinement against full subdivisions on a cubic,
+singular light directions and six reopened Carrera panels. Checked
 shared refinement grids against separate evaluations on these panels,
 rational splines, periodic seams and collapsed edges. Checked batched
 curvature frames against separate lights on a folded chart and against
@@ -522,7 +524,7 @@ class Field:
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
-                span_samples=None):
+                span_samples=None, boundary_peak_factor=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -546,6 +548,12 @@ class Field:
         the original sites and gives 4 * (n + 1) * boundary_factor samples
         before filtering, without changing the interior grid or RMS values.
 
+        With boundary=True, boundary_peak_factor further subdivides only
+        the two gaps adjacent to each light's strongest perimeter sample.
+        At a corner this checks both incident sides. boundarySamples includes
+        the additional valid sites for that light. A stronger peak outside
+        these gaps can still be missed. Use boundary_factor for wider coverage.
+
         With peak_factor > 1, refine fieldPeak and fieldPeakUV around
         each light's strongest centre. Subdivide the gaps to both adjacent
         centres along each axis, stopping short of the UV boundary. Recheck
@@ -562,11 +570,14 @@ class Field:
 
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
-        for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor)):
+        for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
+                             ("boundary_peak_factor", boundary_peak_factor)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
                 raise ValueError(f"{name} must be a positive integer")
         if boundary_factor != 1 and not boundary:
             raise ValueError("boundary_factor requires boundary=True")
+        if boundary_peak_factor != 1 and not boundary:
+            raise ValueError("boundary_peak_factor requires boundary=True")
         u = (np.arange(n) + .5) / n
         native = (isinstance(surface, Surface)
                   and getattr(surface.derivative, "__func__", None) is Surface.derivative)
@@ -666,7 +677,43 @@ class Field:
                     poles = surface.poles.astype(poles.dtype, copy=False) - apex
             for row, (peak, uv, count) in zip(rows, self._boundary(grid_jets, grid, sides, corners, check)):
                 row.update(boundaryPeak=peak, boundaryPeakUV=uv, boundarySamples=count)
+            if boundary_peak_factor > 1:
+                self._refine_boundary(jets, grid, rows, int(boundary_peak_factor), sides, corners, check)
         return rows
+
+    def _refine_boundary(self, jets, grid, rows, factor, sides, corners, check):
+        from .surfaceedit import _span_grid
+
+        # Record both incident edges of a winning corner before updating
+        # either one. A light with no defined boundary phase has no winner.
+        edges = {}
+        for i, row in enumerate(rows):
+            point = row["boundaryPeakUV"]
+            if point is not None:
+                for axis, end in enumerate(point):
+                    if end in (0., 1.):
+                        groups = edges.setdefault((axis, end), {})
+                        groups.setdefault(point[1-axis], []).append(i)
+
+        # Keep the same U-side then V-side tie order as the full perimeter,
+        # regardless of which light encountered a side first.
+        for (axis, end), groups in sorted(edges.items()):
+            # Adjacent winners share a gap. Build its tangent frames once,
+            # then slice by UV after filtering to keep each search independent.
+            windows = [grid[max(0, i-1):i+2] for i in grid.searchsorted(list(groups))]
+            sites = np.setdiff1d(np.concatenate([_span_grid(w, factor) for w in windows]), grid)
+            if not len(sites):
+                continue
+            fixed = np.array([end])
+            x, y = (fixed, sites) if axis == 0 else (sites, fixed)
+            t, frame, uv, _ = self._probe_frames(jets(x, y), _grid_uv(x, y), check, sides, corners)
+            for w, lights in zip(windows, groups.values()):
+                part = slice(*uv[:, 1-axis].searchsorted(w[[0, -1]]))
+                peaks = self._inspect(t[part], tuple(a[part] for a in frame), uv=uv[part], lights=lights)
+                for i, (peak, point, count) in zip(lights, peaks):
+                    rows[i]["boundarySamples"] += count
+                    if peak is not None and peak > rows[i]["boundaryPeak"]:
+                        rows[i].update(boundaryPeak=peak, boundaryPeakUV=point)
 
     def _span_peaks(self, surface, jets, rows, count, budget, check):
         # Cluster probes near each span end, where the strongest rates
@@ -984,7 +1031,7 @@ def _singular_boundary(surface):
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
-            span_samples=None):
+            span_samples=None, boundary_peak_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
@@ -992,7 +1039,8 @@ def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak
     See Field.metrics for boundary, local and knot span peak inspection.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
-                                        peak_factor=peak_factor, span_samples=span_samples)[0]
+                                        peak_factor=peak_factor, span_samples=span_samples,
+                                        boundary_peak_factor=boundary_peak_factor)[0]
 
 
 def _hessian_and_norm2(h, m):

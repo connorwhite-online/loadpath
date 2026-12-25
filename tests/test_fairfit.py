@@ -4411,6 +4411,64 @@ def test_stripe_metrics_refine_only_the_perimeter():
         stripefield.metrics(surface, boundary_factor=2)
 
 
+def test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak():
+    from types import SimpleNamespace
+    from loadpath import stripefield, surfacing
+
+    # On z = (x-a)^3 the phase Hessian has magnitude 12 at x=a.
+    # Start at a winning corner, then at an ordinary edge sample.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:2j]
+    for a in (.0625, .5):
+        z = np.array([-a**3, a*a*(1-a), -a*(1-a)**2, (1-a)**3])
+        p = np.stack((x, y, np.broadcast_to(z[:, None], x.shape)), axis=2)
+        for axis, degrees in enumerate(((3, 1), (1, 3))):
+            surface = surfacing.Surface(p.swapaxes(0, axis), *degrees)
+            for s in (surface, SimpleNamespace(derivative=surface.derivative)):
+                opts = dict(n=2, angle=90., boundary=True)
+                coarse = stripefield.metrics(s, **opts)
+                full = stripefield.metrics(s, boundary_factor=4, **opts)
+                local = stripefield.metrics(s, boundary_peak_factor=np.int64(4), **opts)
+                both = stripefield.metrics(s, boundary_factor=2, boundary_peak_factor=2, **opts)
+                assert local["boundarySamples"] == 18 and full["boundarySamples"] == 48
+                assert both["boundarySamples"] == 26
+                assert both["boundaryPeakUV"] == local["boundaryPeakUV"] == full["boundaryPeakUV"]
+                assert local["boundaryPeakUV"] == ([a, 0.] if axis == 0 else [0., a])
+                assert coarse["boundaryPeak"] < local["boundaryPeak"]
+                np.testing.assert_allclose(local["boundaryPeak"], 12.)
+                assert all(local[k] == v for k, v in coarse.items() if not k.startswith("boundary"))
+
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "boundary_peak_factor"):
+            stripefield.metrics(surface, boundary=True, boundary_peak_factor=bad)
+    with np.testing.assert_raises_regex(ValueError, "boundary=True"):
+        stripefield.metrics(surface, boundary_peak_factor=2)
+
+
+def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # On z=4u² the 0° lights win at the corner, the others at (.25, 0).
+    # They share (.125, 0), where unit slope masks just the 0° phase.
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    s = surfacing.Surface(np.stack((u, v, 4*(u == 1.)), axis=2), 2, 2)
+    angles = [90., 0., 10., 0.]
+    opts = dict(n=2, boundary=True, boundary_peak_factor=2)
+    with patch.object(ff._Exact, "tensor", wraps=ff._Exact.tensor) as frames:
+        rows = stripefield.Field(angles=angles).metrics(s, **opts)
+    assert sum(len(call.args[0]) for call in frames.call_args_list) == 4 + 12 + 3
+    assert [r["boundarySamples"] for r in rows] == [14, 13, 14, 13]
+    assert rows == [stripefield.metrics(s, angle=a, **opts) for a in angles]
+
+    # A fold removes that same site for every light. The remaining
+    # samples all tie, including the original corner.
+    x = (u == 1.) - .25*u + .125**2
+    folded = surfacing.Surface(np.stack((x, v, 0*u), axis=2), 2, 2)
+    with np.errstate(divide="raise", invalid="raise"):
+        row = stripefield.metrics(folded, **opts)
+    assert row["boundarySamples"] == 13 and row["boundaryPeakUV"] == [0., 0.]
+
+
 def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -4703,6 +4761,7 @@ def test_stripe_metrics_filter_singular_boundary_sites_per_light():
     assert along["boundarySamples"] == 0 and along["fieldPeak"] > 0.
     assert along["boundaryPeak"] is None and along["boundaryPeakUV"] is None
     assert across["boundarySamples"] == 20
+    assert stripefield.metrics(bump, 4, 0., boundary=True, boundary_peak_factor=3) == along
 
 
 def test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame():
@@ -6760,6 +6819,8 @@ if __name__ == "__main__":
               test_stripe_metrics_replay_only_masked_lights_in_their_original_positions,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
+              test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak,
+              test_stripe_metrics_share_local_edge_sites_with_per_light_masks,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
