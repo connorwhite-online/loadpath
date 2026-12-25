@@ -196,7 +196,7 @@ def run_import_case(case, manifest, out, tier):
         study["keepOut"] = list(study.get("keepOut", [])) + [{"id": "servo-body", "shape": pocket["loads"][0]["shape"]}]
         study["supports"] = [{"region": f"{pp['screws']}-hole"}, {"region": "servo-body", "push": "normal"}]
         # a stall can turn either way and the pocket pushes one way only: both directions are load cases
-        study["loadCases"] = [{"name": f"stall{'+' if k else '-'}", "loads": [{"region": f"{pp['torqueOn']}-hole",
+        study["loadCases"] = [{"name": f"stall{'+' if k > 0 else '-'}", "loads": [{"region": f"{pp['torqueOn']}-hole",
                                                                                  "moment": [k * x for x in pp["torque"]]}]}
                               for k in (1, -1)]
     if imp.get("study"):
