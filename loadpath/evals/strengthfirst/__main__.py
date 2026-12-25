@@ -49,7 +49,7 @@ def run(out: str, parts, seeds, timeout_min=90, jobs=2, arms=None):
                 env.pop("LOADPATH_JITTER")
             t0 = time.time()
             cmd = [sys.executable, "-m", "loadpath", "run", sp, "--out", d, "--no-render", "--viewer", "none",
-                   "--no-bundle", "--time-limit", str(timeout_min)]
+                   "--no-bundle", "--time-limit", str(timeout_min), "--base-dir", CASES]
             pr = subprocess.Popen(cmd, env=env, stdout=open(os.path.join(out, tag + ".log"), "w"),
                                   stderr=subprocess.STDOUT)
             running.append(((tag, t0), pr))
