@@ -2113,7 +2113,12 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
     r = search(st) if search is not None else _run_single(st, on_progress, should_stop)
     choice = {"method": "search"}
     pick = r.outcomes[r.best] if r.best is not None else None
+    if pick is None and r.outcomes and _CONSTRAINED_ON_FAIL:
+        # no outcome passed (best is None): the one nearest to passing is the reference
+        pick = max(r.outcomes, key=lambda q: _margin(study, q.report) or 0.0)
     u = pick.report.get("stressUtilization") if pick is not None else None
+    if u is None and pick is not None and not pick.passes and _CONSTRAINED_ON_FAIL:
+        u = 1.0           # it fails on what the load reads: stress is at its limit
     if u is not None:
         choice["stressUtilization"] = u
     # A search that finds no passing part is the case the constrained method is for: the search
