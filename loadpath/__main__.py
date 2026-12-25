@@ -523,13 +523,16 @@ def _fair(args):
     import trimesh
 
     from .fields import load_study
-    from .meshfair import fair_mesh
+    from .meshfair import fair_axial, fair_mesh
 
     raw = _load(args.study)
     study = load_study(args.study, args.base_dir or os.path.dirname(os.path.abspath(args.study)), raw.get("material"))
     shapes = [r.shape for r in list(study.preserve) + list(study.keep_out)]
     out = args.out or os.path.splitext(args.part)[0] + ".faired.stl"
-    faired, rep = fair_mesh(trimesh.load(args.part), shapes, max_move=args.max_move)
+    mesh = trimesh.load(args.part)
+    faired, rep = fair_mesh(mesh, shapes, max_move=args.max_move)
+    if args.axial:
+        faired, rep["axial"] = fair_axial(faired, shapes, max_move=args.max_move)
     faired.export(out)
     print(json.dumps({"ok": True, "out": out, **rep}, indent=1))
     return 0
@@ -869,6 +872,8 @@ def main(argv=None):
     fr.add_argument("part", help="the part's STL")
     fr.add_argument("--out", help="the faired STL (default <part>.faired.stl)")
     fr.add_argument("--max-move", type=float, default=0.15, help="mm any vertex may move (default 0.15)")
+    fr.add_argument("--axial", action="store_true", help="also fair 4-5 mm beading along struts (fair_axial); "
+                                                         "use with --max-move 0.3")
     fr.add_argument("--base-dir", help="folder relative mesh paths resolve against (default: the study's)")
     c = sub.add_parser("check", help="validate a study and report the voxel problem (or a heat exchanger "
                                      "spec: its design grid and memory; a lattice or field graph: lint)")
