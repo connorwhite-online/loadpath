@@ -1,0 +1,46 @@
+"""meshfair.fair_mesh (2026-12-25, after zebra stripes showed ripples on free struts of
+delivered parts): ripple comes off, no vertex moves past the cap, and vertices near drawn
+shapes stay exactly where they were."""
+import numpy as np
+import trimesh
+
+from loadpath.meshfair import fair_mesh
+from loadpath.shapes import Box
+
+
+def _rod(seed=0, amp=0.05):
+    m = trimesh.creation.cylinder(radius=1.5, height=20.0, sections=24, segments=1)
+    m = m.subdivide_to_size(1.0)
+    rng = np.random.default_rng(seed)
+    ripple = amp * np.sin(2 * np.pi * m.vertices[:, 2] / 4.0)           # wavelength a few edges long
+    r = np.linalg.norm(m.vertices[:, :2], axis=1, keepdims=True)
+    side = (np.abs(m.vertices[:, 2:3]) < 9.99)
+    m.vertices = m.vertices + np.where(side, m.vertices * np.r_[1, 1, 0] / np.maximum(r, 1e-9) * (ripple + 0.01 * rng.standard_normal(len(r)))[:, None], 0)
+    return m
+
+
+def _radius_spread(m):
+    z = m.vertices[:, 2]
+    keep = (z > -7) & (z < 7)
+    r = np.linalg.norm(m.vertices[keep, :2], axis=1)
+    return float(r.std())
+
+
+def test_ripple_comes_off_within_the_cap_and_drawn_ends_stay():
+    m = _rod()
+    cap = 0.1
+    end = Box([-5, -5, 7], [5, 5, 12])                                   # a drawn seat on the +z end
+    f, rep = fair_mesh(m, [end], max_move=cap, hold=0.4, blend=3.0)
+    assert rep["maxMove"] <= cap * (1 + 1e-6)
+    assert _radius_spread(f) < 0.4 * _radius_spread(m)
+    d = np.abs(end.sdf(m.vertices))
+    pinned = d < 0.4
+    assert pinned.any()
+    assert np.allclose(f.vertices[pinned], m.vertices[pinned], atol=1e-9)
+    assert abs(f.volume - m.volume) / m.volume < 0.01
+
+
+def test_no_shapes_still_bounded():
+    m = _rod(1)
+    f, rep = fair_mesh(m, [], max_move=0.05)
+    assert rep["maxMove"] <= 0.05 * (1 + 1e-6)

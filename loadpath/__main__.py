@@ -517,6 +517,24 @@ def _remesh(args):
     return 0
 
 
+def _fair(args):
+    """meshfair.fair_mesh on a finished part against its study's drawn shapes and keep-outs;
+    the report is printed, the result is for `verify` to re-check (mass, SF, intrusion)."""
+    import trimesh
+
+    from .fields import load_study
+    from .meshfair import fair_mesh
+
+    raw = _load(args.study)
+    study = load_study(args.study, args.base_dir or os.path.dirname(os.path.abspath(args.study)), raw.get("material"))
+    shapes = [r.shape for r in list(study.preserve) + list(study.keep_out)]
+    out = args.out or os.path.splitext(args.part)[0] + ".faired.stl"
+    faired, rep = fair_mesh(trimesh.load(args.part), shapes, max_move=args.max_move)
+    faired.export(out)
+    print(json.dumps({"ok": True, "out": out, **rep}, indent=1))
+    return 0
+
+
 def _verify(args):
     """A finished part (an STL, or a run's folder: its best outcome) checked
     against a study: the same check `run` gives its outcomes."""
@@ -845,6 +863,13 @@ def main(argv=None):
                    help="analysis grid cells (default: 60000, no finer than half the study's design cell, as "
                         "`run` checks; given, the grid is about this many cells whatever the design cell)")
     v.add_argument("--base-dir", help="folder relative mesh paths resolve against (default: the study's)")
+    fr = sub.add_parser("fair", help="fair a finished part's free surfaces (ripples, lumps) within a move cap; "
+                                     "drawn faces, bores and keep-outs stay exact")
+    fr.add_argument("study")
+    fr.add_argument("part", help="the part's STL")
+    fr.add_argument("--out", help="the faired STL (default <part>.faired.stl)")
+    fr.add_argument("--max-move", type=float, default=0.15, help="mm any vertex may move (default 0.15)")
+    fr.add_argument("--base-dir", help="folder relative mesh paths resolve against (default: the study's)")
     c = sub.add_parser("check", help="validate a study and report the voxel problem (or a heat exchanger "
                                      "spec: its design grid and memory; a lattice or field graph: lint)")
     c.add_argument("study")
@@ -1689,6 +1714,8 @@ def main(argv=None):
         return 0 if st.get("state") == "done" else 3 if st.get("state") in ("running", "none") else 1
     if args.cmd == "verify":
         return _verify(args)
+    if args.cmd == "fair":
+        return _fair(args)
     if args.cmd == "remesh":
         return _remesh(args)
     if args.cmd == "import":
