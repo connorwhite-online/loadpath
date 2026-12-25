@@ -432,7 +432,7 @@ def read(mesh, progress=None):
         return igl.point_mesh_squared_distance(np.asarray(X, float), V0, F0)[2]
 
     got = _meshed(m, h, theta, fine, skin)
-    V, held = got["points"], got.pop("held")
+    V, held = got["points"], got["held"]
     V[held] = bowed(cad, line, theta, sigma, V[held])
     got["points"], most = unfacet(cad, line, V, got["faces"], held, got["labels"] >= 0)
     return dict(got, reach=(V, most), tangent={}, sigma=sigma, turn=theta, skin=surface(got["points"], got["faces"], theta))

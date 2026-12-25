@@ -62,18 +62,25 @@ def test_a_cut_across_a_dome_is_eased_and_its_rim_stays():
     first = None
     for split in (False, True):                          # a later round numbers the regions anew, and keeps the fits
         L[~up & (C[:, 0] > 0) & split] = L.min() - 1
-        s = primitivesolid.Shell(W, F, L, *(got[k] for k in ("surfaces", "tangent", "sigma", "h")), kept, True, got["skin"], got["turn"])
+        s = primitivesolid.Shell(W, F, L, *(got[k] for k in ("surfaces", "tangent", "sigma", "h")), kept, True, got["skin"], got["turn"], got["held"])
         s.fit(range(s.n))
         for c in range(s.n):
             s.blend(c)
         first = first or set(s.chain)
     assert first - set(s.chain)
-    to, moved = s.eased(range(s.n), got["reach"][1] / 3)
+    move, begun = s.eased(range(s.n), got["reach"][1] / 3)
+    moved = move.any(1)
     cut = [vs for key, vs in s.chain.items() if s.soft(key).all()]
     rim = np.concatenate([vs for key, vs in s.chain.items() if not s.soft(key).any()])
     assert cut and moved[np.concatenate(cut)].any() and not moved[rim].any()
-    r = np.linalg.norm(to + [0, 0, 32.0], axis=1)[moved & (W[:, 2] > 0)]
+    r = np.linalg.norm(W + move + [0, 0, 32.0], axis=1)[moved & (W[:, 2] > 0)]
     assert len(r) and np.abs(r - 40).max() < 0.02
+    X, again = W + move, primitivesolid.Kept()           # and the fits to the moved points go on from those, on the same nets
+    again.begun = W, begun, s.gone, s.turns
+    s2 = primitivesolid.Shell(X, F, L, *(got[k] for k in ("surfaces", "tangent", "sigma", "h")), again, True, got["skin"], got["turn"], got["held"])
+    assert set(s2.chain) == set(s.chain) and begun
+    for c in begun:
+        assert primitivesolid._solve(*s2._job(c)[0])[1] is begun[c][1]
 
 
 def test_a_smooth_mesh_and_a_noisy_one_have_no_whole_lines():

@@ -176,7 +176,7 @@ def test_a_ruffled_cut_does_not_shake_the_skin_beside_it():
     poles, t, uvs, (V, soft) = primitivesolid._fit(uv, X, np.concatenate(sides), np.concatenate(B), np.full((4 * len(s), 3), np.nan), uv, X,
                                                    24.0 ** 2, 0.5, 0.01, share=ones, face=N)
     uvs, cut = np.split(uvs, 4), [True, False, False, False]
-    C, U, part = primitivesolid._ease(t, (V, X, ones, soft, N), uvs, B, cut, 0.5, 0.01, np.zeros(len(X)))
+    C, state, moved, part = primitivesolid._ease(t, (V, X, ones, soft, N), uvs, B, cut, 0.5, 0.01, np.zeros(len(X)))
     near = (uv[:, 1] < -9) & (np.abs(uv[:, 0]) < 11)
 
     def lean(C):
@@ -184,10 +184,27 @@ def test_a_ruffled_cut_does_not_shake_the_skin_beside_it():
 
     assert lean(C) < 0.6 * lean(poles.reshape(-1, 3))    # 1.22 to 0.61 degrees
     assert part[near].min() > 0.5 and not part[uv[:, 1] > -4].any()
-    held = primitivesolid._rows(primitivesolid._basis(t[0], uvs[1][:, 0]), primitivesolid._basis(t[1], uvs[1][:, 1])) @ C
+    held = primitivesolid._rows(primitivesolid._basis(t[0], moved[1][:, 0]), primitivesolid._basis(t[1], moved[1][:, 1])) @ C
     assert np.linalg.norm(held - B[1], axis=1).max() < primitivesolid.GAP
+    B[0] = skin(sides[0])                                # and once its border has gone there it is fitted from here on
+    again = primitivesolid._again(t, moved, state, B, 0.5, 0.01)
+    assert again[1] is t and lean(again[0].reshape(-1, 3)) < 0.6 * lean(poles.reshape(-1, 3))
+    assert primitivesolid._again(t, moved, state, [b + [0, 0, 0.1 * (b is B[0])] for b in B], 0.5, 0.001) is None
     strip = uv[:, 1] < -6                                # no calm part to run on from
     assert primitivesolid._ease(t, (V[strip], X[strip], ones[strip], soft, N), uvs, B, cut, 0.5, 0.01, 0 * V[strip, 0]) is None
+
+
+def test_an_edge_is_a_line_of_the_mesh_and_no_facet_of_a_rounding():
+    V = np.array([[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0], [0, 5, 0.5], [10, 5, 0.5]], float)       # a roof, 11 degrees each side
+    F = np.array([[0, 2, 1], [0, 3, 2], [0, 1, 5], [0, 5, 4], [4, 5, 2], [4, 2, 3], [0, 4, 3], [1, 2, 5]])
+    L, key = -1 - np.array([0, 0, 1, 1, 2, 2, 3, 4]), None
+    for held in (False, True):
+        s = primitivesolid.Shell(V, F, L, [], None, 0.01, np.ones(len(F)), primitivesolid.Kept(), True, lambda X: X, np.radians(30), np.full(len(V), held))
+        key, = (k for k, vs in s.chain.items() if set(vs) == {4, 5})
+        assert s.soft(key).all() != held
+    kept = s.kept                                        # its curve is used again as long as the facets beside it are no finer than it was drawn for
+    same, finer = (primitivesolid.Shell(V, F, L, [], None, 0.01, h, kept, True, s.skin, s.turn, s.held) for h in (np.ones(len(F)), np.where(L == -2, 0.5, 1.0)))
+    assert s.edge(key) is same.edge(key) and finer.edge(key) is not s.edge(key)
 
 
 if __name__ == "__main__":

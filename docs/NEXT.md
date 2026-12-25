@@ -94,8 +94,8 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    their roundings, a trimmed face a region, no cage. Long roundings went into ordinary spline faces once cut out as strips; no
    rolling-ball surface was needed. Their waves, seen only in zebra stripes, are mostly gone (causes in
    TRUTH-EVALS). Open, in order: (a) time, 210-750 s on 4 shared cores, most of it fitting and repair rounds; (b) skins
-   are fitted past the ragged cuts since 2026-12-25 (`_eased`), which cleared the button cover's left slot and the top shell's
-   flank; a dent is left at the tip of the cover's right slot, cause not found yet; (c) repairs still split faces that a designer would draw as one, and which ones depends on the meshing; (d) joins
+   are fitted past the ragged cuts since 2026-12-25 (`_eased`), which cleared the button cover's slots, tips too, and the top shell's
+   flank; what is left is roughness in the tight roundings and a small patch at the top shell's hinge; (c) repairs still split faces that a designer would draw as one, and which ones depends on the meshing; (d) joins
    that should be smooth meet within 0.5 degrees over most of their length, not all, and the thinnest faces cannot be graded, so
    there is no Class-A grade; (e) a creased shell with lumps (a generated mesh) has no whole sharp lines to cut along and still
    goes through the cage, whose creases stop in the middle of a surface.

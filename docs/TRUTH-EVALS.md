@@ -136,9 +136,9 @@ surfaces, where the skin bends gently and over 1 mm from any edge: the angle bet
 
 | body | faces | RMS | p99 | max | s | off the designer's: median, p90 | mm RMS |
 |---|---|---|---|---|---|---|---|
-| top shell, genus 3, 3.4 m of sharp edge | 249 | 0.020 | 0.077 | 0.37 | 678 | 0.18, 1.17 deg | 0.0186 |
-| part 4, 14,030 facets, mostly flat | 174 | 0.011 | 0.048 | 0.26 | 208 | 0.00, 0.00 deg | 0.0024 |
-| button cover, long slots with rounded edges | 174 | 0.016 | 0.058 | 0.26 | 753 | 0.20, 0.75 deg | 0.0156 |
+| top shell, genus 3, 3.4 m of sharp edge | 250 | 0.018 | 0.064 | 0.33 | 669 | 0.17, 1.02 deg | 0.0156 |
+| part 4, 14,030 facets, mostly flat | 174 | 0.012 | 0.050 | 0.25 | 238 | 0.00, 0.00 deg | 0.0024 |
+| button cover, long slots with rounded edges | 154 | 0.015 | 0.049 | 0.22 | 700 | 0.20, 0.69 deg | 0.0124 |
 
 The same day's first version had 243, 133 and 154 faces with the same distances to the mesh, and passed on those. In zebra
 stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21, 0.00 and 0.24 degrees at the median, 1.33,
@@ -153,24 +153,30 @@ stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21
 - A cut between a skin and a rounding was held like an edge, though it is only a row of mesh points that lie off the surface by
   what their facets sag. Each skin is now fitted again past such cuts and the points go onto it, no further off their facets than
   `unfacet` allows (`_eased`, 2026-12-25). It stays one face, so nothing new is joined.
+- That second fit first began anew, and calm skins came out worse for it (the top shell's p90 rose from 1.08 to 1.17 degrees): one
+  landed on a net half as fine though next to nothing had moved. It now goes on from the first, on its net (`_again`).
+- Which borders are edges was guessed from how far the facets turn, and a coarse rounding turns them as far as an edge. The reader's own
+  record of the CAD mesh's sharp lines says it now (`held`): borders on such lines turn by over 10 degrees on the designer's surfaces along 97 to 100% of their length, others along 1% at most.
+- A border's curve was kept from an earlier repair round though the region beside it had since been cut finer: up to 0.08 mm off
+  at the tip of the cover's right slot, which dented the skin (`Shell.edge`).
 
-What the last one changed, before and after, angle to the designer's normal, median and p90:
+What the last four changed together, before and after, angle to the designer's normal, median and p90:
 
 | where | before | after |
 |---|---|---|
-| band beside the cover's left slot | 0.61, 2.70 deg | 0.33, 1.89 deg |
-| end of the cover's right slot | 0.63, 2.62 deg | 0.48, 2.33 deg |
-| top shell's flank | 0.48, 1.67 deg | 0.25, 1.29 deg |
-| top shell, whole | 0.18, 1.08 deg | 0.18, 1.17 deg |
-| unrelated: Amazing Hand wrist (`amazinghand-r-wrist-interface`), curved ground | 0.34, 4.78 deg | 0.37, 4.88 deg |
+| band beside the cover's left slot | 0.61, 2.70 deg | 0.37, 1.51 deg |
+| end of the cover's right slot | 0.63, 2.62 deg | 0.39, 1.15 deg |
+| top shell's flank | 0.48, 1.67 deg | 0.26, 0.96 deg |
+| top shell, whole | 0.18, 1.08 deg | 0.17, 1.02 deg |
+| unrelated: Amazing Hand wrist (`amazinghand-r-wrist-interface`), curved ground | 0.34, 4.78 deg | 0.34, 4.77 deg |
 
-In the stripes the slot's ripples and the flank's jog are gone; a dent is left at the right slot's tip. The top shell's p90 rose
-inside the shell, mostly in one face over a designer's crease too shallow to be read, which both versions smear. The wrist has few such cuts: it shows
-no harm, not a gain. Two bodies of the Voron Stealthburner and the reCamera frame were tried too: declined before this change.
+In the stripes the slots' ripples and the flank's jog are gone. Left: a patch of a few mm on the top shell where a skin meets the hinge, and
+roughness in the tight roundings themselves. The wrist has few such cuts: it shows no harm, not a gain. Tried and dropped, on the whole
+table: weighing neighbours that lean to one normal by their width (top shell worse), and letting the skins that ran on lead (wrist worse, 5.12 degrees). Two bodies of the Voron Stealthburner and the reCamera frame were tried too: declined before this change.
 
-`loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 61, 8 (top shell), 35, 39, 0 (part 4), 49,
-50, 15 (cover); joins that miss in place 162, 129, 40; 29, 75, 13; 116, 99, 53. None has a class, the designer's included.
-Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`, the refit in `refit/` beside it.
+`loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 57, 8 (top shell), 35, 37, 0 (part 4), 49,
+39, 15 (cover); joins that miss in place 162, 134, 40; 29, 73, 13; 116, 98, 53. None has a class, the designer's included.
+Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`, the refit in `refit2/` beside it.
 
 The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
 
