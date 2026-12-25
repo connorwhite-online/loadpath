@@ -19,6 +19,9 @@ Adding a sixth power on the face with separate descent on the rim
 was checked against complex steps and independent lights after STEP.
 Checked a stalled face and rim retry against complex-step gradients,
 a synthetic crown and the six reopened windows under offset lights.
+Screening shortened mixed steps on the rim assumes pointwise lighting.
+Compared with full evaluations on unequal grids, a stalled crown and
+six Carrera windows with crossed, dense and compressed strip lights.
 Checked the rim-only power correction against a full-grid evaluation
 on oblique jets and the six windows, including both slope steps.
 Sharing the initial mixed residual was checked against fresh evaluations
@@ -669,6 +672,32 @@ class _GraphLoss:
         interior = self.weights[:, 0] > 0
         return all(np.sum(trial[rows]**2) < np.sum(previous[rows]**2)
                    for rows in (interior, ~interior))
+
+    def _rim_screen(self, previous, trial):
+        """Check the rim first while halving a step that raised its energy."""
+        if self.rim is None or (self.field is not None and type(self.field) is not Field):
+            return None
+        errors = np.geterr()
+        if errors["under"] != "ignore" or not set(errors.values()) <= {"ignore", "warn"}:
+            return None  # Preserve full evaluations for strict diagnostics.
+        # Match the full reduction order, including the four zero-mass
+        # corners. The quadrature rule itself walks one side at a time.
+        rows = np.flatnonzero(self.weights[:, 0] == 0)
+        reference = np.sum(previous.reshape(trial.shape)[rows]**2)
+        if not reference < np.sum(trial[rows]**2) < np.inf:
+            return None
+        sites, tangent, w = self.rim
+        rule = np.searchsorted(rows, sites), tangent, w
+        edge = _GraphLoss(self.field, self.weights[rows], self.power, rule,
+                          quadratic_weight=self.quadratic_weight)
+
+        def rises(jet):
+            value = np.sum(edge(jet[rows])**2)
+            # Shorter BLAS products can round differently. Replay the
+            # whole trial when the comparison loses half its digits.
+            return np.isfinite(value) and value - reference > np.sqrt(np.finfo(float).eps) * value
+
+        return rises
 
     def face_and_rim_gradients(self, basis, jet, r):
         """Return the two energies and their half-gradients at a stalled fit."""
@@ -2412,7 +2441,10 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
 
     def backtrack(best, *, project_anchor=False):
         anchor = heights
+        rim_rises = None
         for attempt in range(32):
+            if attempt:
+                best = (anchor + best)/2
             trial = coordinates(best)
             if np.linalg.norm(trial - c) <= np.sqrt(np.finfo(float).eps) * budget:
                 break
@@ -2420,6 +2452,10 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
             # intersection of the segment with that ball is an interval.
             if project_anchor and attempt and np.linalg.norm(trial - origin) > budget:
                 break
+            if rim_rises is not None:
+                if rim_rises(basis @ trial):
+                    continue
+                rim_rises = None  # Resume full checks for the rest of this line.
             next_jet, values = evaluate(trial)
             if (np.sum(values**2) < r @ r
                     and (accept_loss is None or accept_loss(values, r.reshape(values.shape)))
@@ -2431,7 +2467,9 @@ def _refine(heights, project, basis, residual, origin, Ts, transform, count, mul
                 anchor = project(heights, modes, np.ones_like(w))
                 if anchor is None:
                     return
-            best = (anchor + best)/2
+            if (not attempt and type(residual) is _GraphLoss
+                    and accept_loss == residual.decreases_on_face_and_rim):
+                rim_rises = residual._rim_screen(r, values)
 
     def balance_step(best):
         nonlocal split

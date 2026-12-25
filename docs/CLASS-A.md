@@ -3765,6 +3765,56 @@ and the worst triangle upper bound was 0.499096 mm rounded up at
 0.00001 mm precision. The 256,020,000 raw zebra pixels at the offset
 lights, 35° and 80° matched across revisions.
 
+### Checking the rim first on shortened steps
+
+Balanced mixed fitting requires the reflection loss to decrease on
+both the face and its rim. If the full step raises the rim integral,
+check it first on subsequent halvings. Keep the full tensor grid for
+the spline derivatives and evaluate the loss on the boundary rows in
+their original order, including the zero-weight corners. At the first
+potential improvement, resume full checks for the rest of the line
+search. Every accepted step still passes the original energy, RMS,
+curvature and distance checks.
+
+Shorter matrix products can round differently. Use the full comparison
+if the increase is within the square root of machine epsilon relative
+to the trial energy. This margin guards against roundoff without
+certifying a bound on it. Custom lighting and strict NumPy diagnostics
+use the original evaluation throughout.
+
+Repeat the `--light-sweep` command above against `453d0c13`. On the
+−X door, 20 successive halvings still raised the rim energy. Each used
+256 of the 4,225 sites for the loss. Across all six windows, replaying
+the 26 rim checks for 32 lights confirmed 23 rejections and three
+returns to full evaluation. On a line that recovers immediately, the
+extra rim check costs time.
+
+| Lights | Full mixed loss evaluations on −X door | Across all six windows |
+|---|---:|---:|
+| Two | 26 → 6 | 56 → 32 |
+| 32 | 27 → 7 | 68 → 45 |
+| 32 compressed | 26 → 6 | 62 → 39 |
+
+Alternate 16 warm pairs on one CPU with one BLAS thread. Include all
+fit guards and exclude input preparation, STEP, grading and rendering.
+With other checks running on separate CPUs, median CPU time for 32
+lights fell by 18.0% on the −X door. The six-window result was
+inconclusive, as were the six-window two-light and compressed timings.
+Repeating the 32-light run alone gave 504 → 392 ms on the −X door
+and 2,115 → 1,963 ms across all six. The 95% bootstrap intervals for
+CPU savings were 18.4–28.1% and 3.2–8.6% respectively, resampling
+adjacent pairs with opposite run orders together.
+
+The 66 STEP exports matched apart from timestamps and translator
+counters. At 0.00001 mm precision, the 32-light triangle upper bound
+was 0.499096 mm rounded up. All six windows retained A+ at 257 × 257.
+Check the reopened surfaces with OpenCascade D3 at 768 × 768 cell
+centres and 3,072 midpoints per edge under 32 independent lights at
+`4.78125 + 5.625*i` degrees. Reflection RMS stayed at 7.841 µrad/mm²,
+with a sampled peak of 56.991 on the +X door rim. All 3,538,944 GLB
+first hits stayed within 0.5 mm, with RMS error 0.14476 mm. All
+256,020,000 raw zebra pixels at those angles, 35° and 80° matched.
+
 ### A second pass for concentrated reflection peaks
 
 ```sh

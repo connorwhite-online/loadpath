@@ -5681,6 +5681,71 @@ def test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale():
         np.testing.assert_array_equal(actual[edge], 0.)
 
 
+def test_mixed_rim_screen_keeps_arc_weights_and_replays_close_calls():
+    from unittest.mock import patch
+    from loadpath import highlight as h, stripefield
+
+    class CustomField(stripefield.Field):
+        pass
+
+    rng = np.random.default_rng(327)
+    poles = (6, 8)
+    lights = stripefield.Field(angles=[0., 17., 17., 54., 129., 154.], view=[1., -2., 3.])
+    for power, order in ((4, 6), (6, 9)):
+        _, weights = h._quadrature(poles, order, boundary=True)
+        rim = h._rim_rule(poles, order)
+        rows = weights[:, 0] == 0
+        jet = np.asfortranarray(rng.normal(size=(len(rows), 9)))
+        jet[rows, 0] *= 8.
+        for field in (None, lights, lights._compressed()):
+            loss = h._GraphLoss(field, weights, power, rim, quadratic_weight=1.7)
+            trial = loss(jet)
+            # Bracket the replay threshold with the same full-grid integral.
+            previous = trial.ravel() * (1 - np.sqrt(np.finfo(float).eps))
+            assert loss._rim_screen(previous, trial * .25) is None
+            for invalid in (np.nan, np.inf):
+                assert loss._rim_screen(previous, np.full_like(trial, invalid)) is None
+            with np.errstate(under="raise"):
+                assert loss._rim_screen(previous, trial) is None
+            screen = loss._rim_screen(previous, trial)
+            with patch.object(ff, "graph_variation", wraps=ff.graph_variation) as graph:
+                assert screen(jet)
+                np.testing.assert_array_equal(graph.call_args.args[0], jet[rows])
+            assert not screen(np.zeros_like(jet))
+            # Even a small positive change must go to the full comparison.
+            close = trial.ravel() * (1 - 1.e-10)
+            assert not loss._rim_screen(close, trial)(jet)
+            assert not loss.decreases_on_face_and_rim(trial, close.reshape(trial.shape))
+
+        custom = h._GraphLoss(CustomField(), weights, power, rim, quadratic_weight=1.7)
+        assert custom._rim_screen(previous, trial) is None
+
+
+def test_mixed_rim_screen_skips_full_trials_on_a_stalled_crown():
+    from unittest.mock import patch
+    from loadpath import highlight as h
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    crown = .5*(1-((x-30)/30)**2)*(1-((y-40)/40)**2)
+    opts = _focus_window(x, y, crown + 3*np.exp(-((x-30)/18)**2-y/27))
+    opts.update(refine_loss="mixed_rim", balance_rim=True, refine=2)
+    _, weights = h._quadrature(opts["poles"], 9, boundary=True)
+
+    def run():
+        with patch.object(ff, "graph_variation", wraps=ff.graph_variation) as graph:
+            surface = h.fit(**opts)
+        calls = [len(c.args[0]) for c in graph.call_args_list if np.isrealobj(c.args[0])]
+        return surface, calls
+
+    with patch.object(h._GraphLoss, "_rim_screen", return_value=None):
+        full, baseline = run()
+    screened, calls = run()
+    assert calls.count(np.count_nonzero(weights == 0)) > 0
+    assert calls.count(len(weights)) < baseline.count(len(weights))
+    np.testing.assert_array_equal(screened.poles, full.poles)
+    assert screened.fit == full.fit
+
+
 def test_balanced_mixed_face_and_rim_gradients_in_solve_coordinates():
     from loadpath import highlight as h, stripefield
 
@@ -6733,6 +6798,8 @@ if __name__ == "__main__":
               test_mixed_rim_applies_the_power_correction_only_on_padded_rows,
               test_mixed_rim_freezes_the_projected_peak_and_preserves_the_band,
               test_balanced_mixed_rim_adds_the_face_sixth_power_with_fixed_scale,
+              test_mixed_rim_screen_keeps_arc_weights_and_replays_close_calls,
+              test_mixed_rim_screen_skips_full_trials_on_a_stalled_crown,
               test_balanced_mixed_face_and_rim_gradients_in_solve_coordinates,
               test_balanced_mixed_rim_recovers_a_stalled_round_and_preserves_the_incumbent,
               test_balanced_mixed_rim_targets_both_peaks_and_keeps_the_certificate_on_rejection,
