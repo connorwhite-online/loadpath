@@ -408,7 +408,7 @@ def gnd_fanout(board, rules: "Rules", max_reach: float = 0.9, extra: dict | None
 
 
 def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, routing_layers=None,
-               rounds: int = 6, budget_s: int = 3000, skip=(), keepaway=(), prefer=(), log=print) -> dict:
+               rounds: int = 6, budget_s: int = 3000, skip=(), keepaway=(), prefer=(), pours=(), log=print) -> dict:
     """Route with loadpath.gridroute: classes from the rules, ground by fan-out vias to the planes,
     everything else by the grid router. `skip` nets are left as drawn (a printed antenna arm);
     `keepaway` is [(net, mm)]: no other copper that close to that net's drawn copper on the outer layer and
@@ -426,6 +426,11 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     apply_classes(board, classes)
     extra = {n: max(0.0, c.clearance - rules.clearance) for c in classes for n in c.nets}
     fan = gnd_fanout(board, rules, extra=extra)
+    import dataclasses
+    pour_fan = {}
+    for pnet, _pl in pours:       # a power net on a pour: each pad gets its own via, the pour joins them
+        pour_fan[pnet] = gnd_fanout(board, dataclasses.replace(rules, ground=pnet), extra=extra)
+    skip = tuple(skip) + tuple(p for p, _ in pours)
     cls_of = {n: c for c in classes for n in c.nets}
     lnames = routing_layers or [n for n in (rules.stackup.names() if rules.stackup else ["F.Cu", "B.Cu"])
                                 if n not in rules.planes]
@@ -659,6 +664,22 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         v.SetPosition(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
         v.SetWidth(MM(rules.via_dia)); v.SetDrill(MM(rules.via_drill)); v.SetNet(ni); v.SetViaType(pcbnew.VIATYPE_THROUGH)
         board.Add(v)
+    for pnet, play in pours:
+        from shapely.geometry import MultiPoint
+        pts_ = [(mm(p.GetPosition().x), mm(p.GetPosition().y)) for fp in board.GetFootprints() for p in fp.Pads() if p.GetNetname() == pnet]
+        pts_ += [(mm(t.GetPosition().x), mm(t.GetPosition().y)) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == pnet]
+        if len(pts_) < 2:
+            continue
+        shape = MultiPoint(pts_).convex_hull.buffer(1.2).intersection(avail.buffer(-0.40))
+        polys_ = [shape] if shape.geom_type == "Polygon" else [g for g in getattr(shape, "geoms", []) if g.geom_type == "Polygon"]
+        for poly in polys_:
+            z = pcbnew.ZONE(board)
+            z.SetLayer(getattr(pcbnew, play.replace(".", "_"))); z.SetNet(board.GetNetInfo().GetNetItem(pnet))
+            z.SetZoneName(f"{pnet} pour"); z.SetLocalClearance(MM(rules.clearance)); z.SetMinThickness(MM(rules.min_width))
+            ol = z.Outline(); ol.NewOutline()
+            for x_, y_ in list(poly.exterior.coords)[:-1]:
+                ol.Append(MM(x_), MM(y_))
+            board.Add(z)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     board.Save(str(pcb_out))
     work = Path(tempfile.mkdtemp(prefix="gridroute-"))
@@ -668,6 +689,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     rep["gridFailedNets"] = sorted(failed.values())
     rep["gridRoutedNets"] = len(todo) - len(failed)
     rep["fineFanoutVias"] = len(fixed)
+    rep["pourFanout"] = pour_fan
     rep["powerWidened"] = {k: v for k, v in widened.items()}
     rep["work"] = str(work)
     return rep
