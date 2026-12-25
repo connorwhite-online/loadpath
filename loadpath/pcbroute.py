@@ -666,22 +666,42 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         v.SetPosition(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
         v.SetWidth(MM(rules.via_dia)); v.SetDrill(MM(rules.via_drill)); v.SetNet(ni); v.SetViaType(pcbnew.VIATYPE_THROUGH)
         board.Add(v)
-    for pnet, play in pours:
-        from shapely.geometry import MultiPoint
-        pts_ = [(mm(p.GetPosition().x), mm(p.GetPosition().y)) for fp in board.GetFootprints() for p in fp.Pads() if p.GetNetname() == pnet]
-        pts_ += [(mm(t.GetPosition().x), mm(t.GetPosition().y)) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == pnet]
-        if len(pts_) < 2:
-            continue
-        shape = MultiPoint(pts_).convex_hull.buffer(1.2).intersection(avail.buffer(-0.40))
-        polys_ = [shape] if shape.geom_type == "Polygon" else [g for g in getattr(shape, "geoms", []) if g.geom_type == "Polygon"]
-        for poly in polys_:
-            z = pcbnew.ZONE(board)
-            z.SetLayer(getattr(pcbnew, play.replace(".", "_"))); z.SetNet(board.GetNetInfo().GetNetItem(pnet))
-            z.SetZoneName(f"{pnet} pour"); z.SetLocalClearance(MM(rules.clearance)); z.SetMinThickness(MM(rules.min_width))
-            ol = z.Outline(); ol.NewOutline()
-            for x_, y_ in list(poly.exterior.coords)[:-1]:
-                ol.Append(MM(x_), MM(y_))
-            board.Add(z)
+    if pours:
+        # one plane layer shared by several rails: the layer is divided by proximity (Voronoi cells of every rail's
+        # pad and via points, merged per rail) so no rail's region wraps around another's pads
+        from shapely.geometry import MultiPoint, Point
+        from shapely.ops import voronoi_diagram
+        for play in sorted({pl for _, pl in pours}):
+            rails = [pn for pn, pl in pours if pl == play]
+            pts_by = {}
+            for pnet in rails:
+                pp = [(mm(p.GetPosition().x), mm(p.GetPosition().y)) for fp in board.GetFootprints() for p in fp.Pads() if p.GetNetname() == pnet]
+                pp += [(mm(t.GetPosition().x), mm(t.GetPosition().y)) for t in board.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == pnet]
+                pts_by[pnet] = pp
+            allp = [(xy, pn) for pn, pp in pts_by.items() for xy in pp]
+            if len(allp) < 3:
+                continue
+            region = avail.buffer(-0.40)
+            cells = voronoi_diagram(MultiPoint([xy for xy, _ in allp]), envelope=region.buffer(5))
+            owner = {}
+            for cell in cells.geoms:
+                for xy, pn in allp:
+                    if cell.contains(Point(xy)):
+                        owner.setdefault(pn, []).append(cell)
+                        break
+            for pnet in rails:
+                if pnet not in owner:
+                    continue
+                shape = unary_union(owner[pnet]).intersection(region)
+                polys_ = [shape] if shape.geom_type == "Polygon" else [g for g in getattr(shape, "geoms", []) if g.geom_type == "Polygon"]
+                for poly in polys_:
+                    z = pcbnew.ZONE(board)
+                    z.SetLayer(getattr(pcbnew, play.replace(".", "_"))); z.SetNet(board.GetNetInfo().GetNetItem(pnet))
+                    z.SetZoneName(f"{pnet} pour"); z.SetLocalClearance(MM(rules.clearance)); z.SetMinThickness(MM(rules.min_width))
+                    ol = z.Outline(); ol.NewOutline()
+                    for x_, y_ in list(poly.exterior.coords)[:-1]:
+                        ol.Append(MM(x_), MM(y_))
+                    board.Add(z)
     pcbnew.ZONE_FILLER(board).Fill(board.Zones())
     board.Save(str(pcb_out))
     work = Path(tempfile.mkdtemp(prefix="gridroute-"))
