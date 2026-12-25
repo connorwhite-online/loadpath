@@ -1,0 +1,48 @@
+name: Run a study from an earlier artifact
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "profile-case run whose artifact holds the study"
+        default: "51713209955"
+      case:
+        default: so101-wrist-roll-pitch-stall
+      minutes:
+        description: "--time-limit"
+        default: "40"
+permissions:
+  contents: read
+  actions: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
+      - name: Fetch the study
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ inputs.run_id }} -R ${{ github.repository }} -n profile -D art
+      - name: Run it, keeping every outcome
+        env:
+          CASE: ${{ inputs.case }}
+          LOADPATH_WORKERS: "1"
+        run: |
+          cd "art/truth-out/$CASE"
+          python -m loadpath run "$CASE.json" --out "$GITHUB_WORKSPACE/out" --time-limit ${{ inputs.minutes }} > "$GITHUB_WORKSPACE/run.log" 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: study-run
+          path: |
+            run.log
+            out/partial
+            out/report.json
