@@ -2067,6 +2067,9 @@ def _material_named(name, study):
     return study.material
 
 
+_CONSTRAINED_ON_FAIL = os.environ.get("LOADPATH_CONSTRAINED_ON_FAIL", "1") != "0"
+
+
 def _constrained_applies(study: Study) -> bool:
     goal = study.goal
     return (goal.safety_factor is not None or goal.max_deflection is not None) \
@@ -2113,7 +2116,13 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
     u = pick.report.get("stressUtilization") if pick is not None else None
     if u is not None:
         choice["stressUtilization"] = u
-    if pick is None or not pick.passes or u is None or not _constrained_applies(study):
+    # A search that finds no passing part is the case the constrained method is for: the search
+    # designs on compliance and reads stress afterwards, so a spot that sets the stress (a wall
+    # thinned beside a seat) fails every outcome at any mass, and the solid block went out as the
+    # answer without the stress-constrained design being tried. Any passing constrained part
+    # lighter than the failed part wins.
+    failed = pick is not None and not pick.passes
+    if pick is None or u is None or not _constrained_applies(study) or (failed and not _CONSTRAINED_ON_FAIL):
         choice["reason"] = "the constrained method does not apply" if pick is not None and pick.passes \
             else "no passing search part to compare"
         r.choice = choice
@@ -2131,7 +2140,7 @@ def _run_auto_rest(study, st, cst, spec, on_progress, should_stop, search) -> St
     probe = u >= limit
     outer = u >= _AUTO_PROBE_UTILIZATION
     spare = _margin(study, rep)
-    if u >= _AUTO_PROBE_OUTER and not _strength_to_spare(spare):
+    if not failed and u >= _AUTO_PROBE_OUTER and not _strength_to_spare(spare):
         choice["reason"] = (f"stress utilization {u:.2f} >= {_AUTO_PROBE_OUTER}: "
                             "the search part is worked evenly")
         r.choice = choice
