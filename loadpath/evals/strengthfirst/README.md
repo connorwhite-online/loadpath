@@ -147,3 +147,25 @@ fixed in x without the push-only contact), so absolute stresses differ from load
 its peak, this reads more), and the peak element value does not converge at sharp corners. It confirms ordering and
 order of magnitude, not the safety factors. The other three parts' loads include pins, torques and
 contact that this script does not model.
+
+## Round 2 results so far (iMac, seed 0, 90 min cap) and the hook diagnosis
+
+| part | predicted | search | constrained | verdict |
+|---|---|---|---|---|
+| printed-hook | strength-first 8-30% lighter | 32.3 g (SF 2.86, 728 s) | 53.1 g (SF 2.72, 4019 s) | WRONG, 64% heavier |
+| robot-wrist-yoke | strength-first 10-25% lighter | 12.1 g (SF 2.33, 692 s) | 11.75 g (SF 2.06, 3451 s) | WRONG, a 3% tie |
+| robot-upper-arm | tie | 188.8 g (SF 9.9) | running | |
+| motor-mount | tie | not run: runner bug (mesh path), fixed in 412560e | | |
+
+Hook diagnosis (from the logs): the constrained run was one optimization of 120 iterations (the study's
+maxIterations default). Volume rose from 0.20 to a peak of 0.42 at iteration 30, then fell to 0.30 and rose again
+to 0.33; at iteration 120 the stress constraint was still violated (+1.03) with the move limit pinned, so it was cut
+off unconverged, and the tet check then passed that part at margin 1.09. The search arm reached 32 g by repeated warm
+starts plus a strength polish. So the 64% gap is at least partly the iteration cap, not a verdict on strength first.
+
+Pre-registered follow-up (committed before the run): rerun the hook with `constrained-it300` (maxIterations 300,
+everything else equal). Prediction: if the cap is the cause, the delivered part lands within 10% of the search's
+32.3 g (<= 36 g) and passes at the same check. If it still delivers >= 45 g, strength first is genuinely worse on
+this part (a landscape effect: the thin, tall hook has stress concentrations the p-norm constraint chases by adding
+volume) and the cap is not the explanation. Between 36 and 45 g: inconclusive, say so.
+Round 2 is judged on R (3 of 4 right) once the arm and mount are in; R is already 0 of 2.

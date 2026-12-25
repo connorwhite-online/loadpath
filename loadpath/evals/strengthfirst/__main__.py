@@ -24,7 +24,10 @@ ARMS = ["search", "constrained"]
 def study_for(part: str, arm: str) -> dict:
     d = json.load(open(os.path.join(CASES, part + ".json")))
     d.pop("expect", None)
-    d.setdefault("goal", {})["method"] = arm
+    base, _, extra = arm.partition("-it")     # "constrained-it300": the same arm with maxIterations 300
+    d.setdefault("goal", {})["method"] = base
+    if extra:
+        d["maxIterations"] = int(extra)
     return d
 
 
