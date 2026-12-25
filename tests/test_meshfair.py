@@ -19,9 +19,9 @@ def _rod(seed=0, amp=0.05):
     return m
 
 
-def _radius_spread(m):
+def _radius_spread(m, zmax=7.0):
     z = m.vertices[:, 2]
-    keep = (z > -7) & (z < 7)
+    keep = (z > -7) & (z < zmax)
     r = np.linalg.norm(m.vertices[keep, :2], axis=1)
     return float(r.std())
 
@@ -32,7 +32,10 @@ def test_ripple_comes_off_within_the_cap_and_drawn_ends_stay():
     end = Box([-5, -5, 7], [5, 5, 12])                                   # a drawn seat on the +z end
     f, rep = fair_mesh(m, [end], max_move=cap, hold=0.4, blend=3.0)
     assert rep["maxMove"] <= cap * (1 + 1e-6)
-    assert _radius_spread(f) < 0.4 * _radius_spread(m)
+    # only where the fairing is free to act: the seat's face is at z = 7 and holds the surface
+    # for hold + blend (3.4 mm) from it, so ripple is meant to stay there
+    free_z = 7.0 - (0.4 + 3.0)
+    assert _radius_spread(f, free_z) < 0.4 * _radius_spread(m, free_z)
     d = np.abs(end.sdf(m.vertices))
     pinned = d < 0.4
     assert pinned.any()
