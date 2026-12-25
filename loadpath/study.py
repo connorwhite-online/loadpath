@@ -2067,7 +2067,8 @@ def _material_named(name, study):
     return study.material
 
 
-_CONSTRAINED_ON_FAIL = os.environ.get("LOADPATH_CONSTRAINED_ON_FAIL", "1") != "0"
+# off by default: on the wrist case it cost 8,600 s (689 -> 9,293 s) and found no passing part (best 12.3 g at SF 0.71)
+_CONSTRAINED_ON_FAIL = os.environ.get("LOADPATH_CONSTRAINED_ON_FAIL", "0") == "1"
 
 
 def _constrained_applies(study: Study) -> bool:
