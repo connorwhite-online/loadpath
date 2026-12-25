@@ -492,7 +492,11 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                     if pad.IsOnLayer(lyr):
                         layers.append(i)
             for l in layers:
-                grid.fill_rect(l, *r, val, 0, grow=extra.get(nm, 0.0))
+                g_ = extra.get(nm, 0.0)
+                if pad.GetAttribute() == pcbnew.PAD_ATTRIB_NPTH:
+                    # a hole keeps the board's hole clearance from copper; the net discs already carry the net clearance
+                    g_ = max(g_, mm(board.GetDesignSettings().m_HoleClearance) - rules.clearance)
+                grid.fill_rect(l, *r, val, 0, grow=g_)
             if nm and val > 0 and pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH and layers:
                 c = pad.GetPosition()
                 pins.setdefault(nm, []).append((mm(c.x), mm(c.y), layers[0], r))
@@ -520,6 +524,28 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
                     or not pad.IsOnLayer(pcbnew.F_Cu) or nm not in pins):
                 continue
             px, py = mm(pad.GetPosition().x), mm(pad.GetPosition().y)
+            if len(pads_) < 40:
+                # a part with few leads fans out only the leads the neighbours' clearance leave no way out of
+                # (a bare-board flood from the pad stays within a few hundred cells)
+                lay_ = lid.get(pad.GetLayer())
+                if lay_ is None:
+                    continue
+                c_ = cls_of.get(nm)
+                clr_ = c_.clearance if c_ else rules.clearance
+                o_ = gr.disc_offsets((rules.min_width / 2 + clr_ + 0.5 * pitch) / pitch)
+                i_ = gr.disc_offsets((rules.min_width / 2 + 0.5 * pitch) / pitch)
+                z_ = np.zeros(grid.owner.shape, np.uint8)
+                st_ = [(grid.cx(px), grid.cy(py))]
+                seen_ = set(st_)
+                while st_ and len(seen_) < 600:
+                    x_, y_ = st_.pop()
+                    for dx_, dy_ in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        q_ = (x_ + dx_, y_ + dy_)
+                        if q_ not in seen_ and gr._free(grid.owner, z_, lay_, q_[0], q_[1], nid[nm], o_, False, i_):
+                            seen_.add(q_)
+                            st_.append(q_)
+                if len(seen_) >= 600:
+                    continue
             horiz = sz[0] > sz[1]
             ux, uy = (1 if px > cxp else -1, 0) if horiz else (0, 1 if py > cyp else -1)
             half = (sz[0] if horiz else sz[1]) / 2
