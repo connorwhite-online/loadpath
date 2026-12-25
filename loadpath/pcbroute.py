@@ -510,7 +510,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
         nm = t.GetNetname()
         val = nid.get(nm, gr.HARD)
         if t.Type() == pcbnew.PCB_VIA_T:
-            grid.fill_disc(-1, mm(t.GetPosition().x), mm(t.GetPosition().y), mm(t.GetWidth(pcbnew.F_Cu)) / 2 + 0.5 * pitch, val)
+            grid.fill_disc(-1, mm(t.GetPosition().x), mm(t.GetPosition().y), mm(t.GetWidth(pcbnew.F_Cu)) / 2 + max(0.0, rules.via_hole_clr - (mm(t.GetWidth(pcbnew.F_Cu)) - mm(t.GetDrill())) / 2 - rules.clearance) + 0.5 * pitch, val)
         elif t.GetLayer() in lid:
             grid.fill_segment(lid[t.GetLayer()], (mm(t.GetStart().x), mm(t.GetStart().y)),
                               (mm(t.GetEnd().x), mm(t.GetEnd().y)), mm(t.GetWidth()), val)
