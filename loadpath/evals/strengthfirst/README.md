@@ -100,3 +100,30 @@ process floor, governs. Observable before running: the goal has no maxDeflection
 the load-bearing section is not at minMember. Four parts: bracket and beam fit and win, crank fits and ties,
 arm link has a limit and gains 5.6% at 2.5x the time. Needs a second round on other cases (printed-hook,
 wrist yoke, motor mount, upper arm) before any default changes.
+
+## Round 2: rule and predictions (committed 2026-12-25 before any round-2 run)
+
+Rule R, computable before a full run from the study's limits and an early solve (the coarse tier, minutes):
+- G1 (stiffness limit): strength-first is predicted lighter by more than 5% only if the goal has no
+  `maxDeflection`, or the early solve's pick uses <= 0.7 of it (deflection / limit). Closer to 1 means the stiffness
+  limit, not stress, sets the mass (round 1: arm link, defl/limit 0.93-0.98, SF 22 against 3).
+- G2 (floor, a hypothesis, NOT validated): a section carrying the largest load at the allowable stress,
+  F / (yield / SF), no larger than minMember^2 means the minimum member sets the mass (crank: 500 N /
+  (about 240 MPa / 3) = 6.3 mm^2 against 2.5^2 = 6.3, a tie as measured). For bending parts like the bracket this
+  area test is not the governing one, so G2 is shown for the crank only and is not used to predict round 2.
+Round 1 fits R only for the parts it was drawn from; only round 2 tests it.
+
+Early solve, coarse tier (motor-mount): deflection 0.484 mm against 0.5 limit (0.97), SF 3.74 against 2.0.
+Upper arm coarse: SF 4.6-12 against 2.0 with a 0.54 mm limit (not read to the end; the arm-link analogue).
+
+Predictions (strength-first versus the stiffness search, delivered mass, tet-confirmed, 1 run each plus scatter
+seeds where an arm differs by >5%):
+| part | G1 | prediction |
+|---|---|---|
+| printed-hook (PETG FDM, no deflection limit) | passes | strength-first lighter by 8-30% |
+| robot-wrist-yoke (PA12-GF, no deflection limit) | passes | strength-first lighter by 10-25% |
+| motor-mount (PETG, defl 0.97 of limit) | fails | tie within 5% (stiffness sets the mass) |
+| robot-upper-arm (PA12-GF, 0.54 mm limit) | fails | tie within 5%, or constrained fails to pass in the time cap |
+
+R is judged right if at least three of four land on the predicted side of 5%. Defaults stay as they are until then.
+Round 2 runs on the iMac, detached, one at a time, 90 min cap per run (hook and yoke are the heavy ones).
