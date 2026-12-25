@@ -238,7 +238,7 @@ def _min_shape_sdf(shapes, pts, mask):
 
 
 def _region_nodes(study: Study, mesh: HexMesh, region: str | None, shape: Shape | None, label: str,
-                  tol_floor: float = 0.0):
+                  tol_floor: float = 0.0, drawn_bears: bool = True):
     if shape is None:
         shape, kind = study.region_shape(region)
     else:
@@ -262,7 +262,12 @@ def _region_nodes(study: Study, mesh: HexMesh, region: str | None, shape: Shape 
         # hook's optimizer hang the part off nodes 0.75 mm short of the wall:
         # it was designed not to touch the wall it is screwed to.
         nodes = d <= 1e-9
-    if kind == "keepOut" and nodes.any() and DRAWN_BEARS and study.preserve:
+    # `drawn_bears` False: a body seated in the keep-out (supports[].push "normal": a servo in
+    # its pocket, a nut in a hex) presses its whole wall, not only the wall beside a drawn boss.
+    # The restriction cut the wrist servo's seat from 3,589 nodes to the 52 at its two screw
+    # bosses, so the optimizer thinned the pocket walls it never saw bear (SF 0.19 against the
+    # solid's 1.35 and the tet check, which read the whole wall).
+    if kind == "keepOut" and nodes.any() and DRAWN_BEARS and drawn_bears and study.preserve:
         # A pin or bolt bears on the material it passes through. Where the
         # study draws that material (a boss round the bore), the drawn
         # shape is what carries it, and the keep-out running on past the
@@ -706,7 +711,8 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
         fixed, support_nodes = stabilize(mesh, held)
     for i, s in enumerate(study.supports):
         label = f"supports[{i}]"
-        nodes = _region_nodes(study, mesh, s.region, s.shape, label, tol_floor)
+        nodes = _region_nodes(study, mesh, s.region, s.shape, label, tol_floor,
+                              drawn_bears=s.push != "normal")
         regions.append(nodes)
         support_nodes |= nodes
         idx = np.nonzero(nodes)[0]
@@ -1701,7 +1707,8 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     mesh = HexMesh(ijk[active], pitch, origin)
     support_nodes = np.zeros(mesh.n_nodes, bool)
     for i, s in enumerate(study.supports):
-        support_nodes |= _region_nodes(study, mesh, s.region, s.shape, f"supports[{i}]")
+        support_nodes |= _region_nodes(study, mesh, s.region, s.shape, f"supports[{i}]",
+                                       drawn_bears=s.push != "normal")
     if study.self_equilibrated:
         # held by its own wetted walls (pressure.stabilize)
         for _, nodes in _wetted(study, mesh).values():
