@@ -76,8 +76,19 @@ def test_rip_up_resolves_a_crossing():
     assert all(r.routes[n] for n in done)
 
 
+def test_negotiation_leaves_a_legal_board_and_reports_the_open_net():
+    g = _board(layers=1)
+    a = gr.Net(1, "A", [_pad(g, 1, 2, 5), _pad(g, 1, 18, 5)], 0.2, 0.15, 0.4, 0.2, layers=[0])
+    b = gr.Net(2, "B", [_pad(g, 2, 10, 0.1, s=0.2), _pad(g, 2, 10, 9.9, s=0.2)], 0.2, 0.15, 0.4, 0.2, layers=[0])
+    r = gr.Router(g, [a, b], log=lambda *_: None)
+    failed = r.run([a, b], rounds=1, negotiate=3)
+    assert len(failed) == 1, "one layer, two crossing nets: exactly one is dropped, the other is complete and legal"
+    kept = 1 if 1 not in failed else 2
+    assert r.routes[kept] and not r.routes[3 - kept]
+
+
 TESTS = [test_routes_around_a_foreign_pad_with_clearance, test_single_layer_net_has_no_via_and_open_net_is_reported,
-         test_rip_up_resolves_a_crossing]
+         test_rip_up_resolves_a_crossing, test_negotiation_leaves_a_legal_board_and_reports_the_open_net]
 
 if __name__ == "__main__":
     bad = 0

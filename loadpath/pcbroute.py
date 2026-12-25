@@ -582,7 +582,7 @@ def route_grid(pcb_in: str, rules: Rules, pcb_out: str, pitch: float = 0.05, rou
     if os.environ.get('GRID_DUMP'):
         np.save(os.environ['GRID_DUMP'], grid.owner); json.dump({'x0': grid.x0, 'y0': grid.y0, 'pitch': pitch, 'nid': nid, 'layers': lnames}, open(os.environ['GRID_DUMP'] + '.json', 'w'))
     router = gr.Router(grid, todo, layer_dirs=dirs, log=log)
-    failed = router.run(todo, rounds=rounds, budget_s=budget_s)
+    failed = router.run(todo, rounds=rounds, budget_s=budget_s, negotiate=int(os.environ.get('NEGOTIATE', 0)))
     gr.neck_down(router)
     if os.environ.get('GRID_DUMP'):
         np.save(os.environ['GRID_DUMP'] + '.final', grid.owner)

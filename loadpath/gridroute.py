@@ -293,6 +293,7 @@ class Router:
         self.hist_inc = 4.0
         self.stat = np.zeros(1, np.int64)
         self.why = 0
+        self.max_exp = int(os.environ.get('MAX_EXP', 800_000))
 
     # -- geometry helpers
     def _offs(self, r_mm):
@@ -332,8 +333,9 @@ class Router:
         return m
 
     # -- one connection
-    def _connect(self, net: Net, src_cells, soft: bool, max_exp=int(os.environ.get('MAX_EXP', 800_000))):
+    def _connect(self, net: Net, src_cells, soft: bool, max_exp=None):
         g = self.g
+        max_exp = max_exp or self.max_exp
         layer_ok = np.zeros(g.L, np.bool_)
         for l in (net.layers if net.layers is not None else range(g.L)):
             layer_ok[l] = True
@@ -483,7 +485,7 @@ class Router:
         self.conn[net.id] = [self._pad_cells(net, first)]
         return {int(order[0])}
 
-    def route_net(self, net: Net, soft=False):
+    def route_net(self, net: Net, soft=False, negotiate=False):
         """Connect every pin of `net`; returns (all connected, set of nets crossed)."""
         self.conn[net.id] = []
         done = self._init_net(net)
@@ -510,7 +512,8 @@ class Router:
                     for (_, px, py) in pts_:
                         self.hist[l_, max(0, py - 2):py + 3, max(0, px - 2):px + 3] += self.hist_inc
                 for h in hit:
-                    self.rip(h)
+                    if not negotiate:        # negotiating: the other net keeps its route, the overlap is what gets priced
+                        self.rip(h)
                     crossed.add(h)
             self._commit(net, runs, soft)
             self.conn[net.id].append(self._pad_cells(net, pin))
@@ -519,11 +522,80 @@ class Router:
                 pass
         return True, crossed
 
-    def run(self, order: list[Net], rounds=6, budget_s=3000):
+    def negotiate(self, order: list[Net], complete: set, rounds=8, budget_s=3000):
+        """Negotiated congestion (PathFinder): every net is ripped and routed again each round, allowed to overlap
+        the routed copper of others at a present cost that rises each round plus a remembered cost on the cells
+        that were fought over. Only pads, keep-outs and the outline stay hard. After a round the nets that were
+        overlapped (the earlier one of each pair) are ripped, so what remains is legal; the best round is kept.
+        Returns the set of complete net ids; logs how many overlaps are left (falling to zero = routable)."""
+        import copy
+        t0 = time.time()
+        base = self.soft_cost
+        full_exp = self.max_exp
+        self.max_exp = int(os.environ.get('NEG_EXP', 400_000))
+        best = None
+        last_done = set(complete)
+        state = os.environ.get('NEG_STATE')
+        start = 0
+        if state and os.path.exists(state):       # a stopped run picks up at the round it reached
+            import pickle
+            st = pickle.load(open(state, 'rb'))
+            self.g.owner[:], self.g.ripable[:], self.routes, self.conn, self._neck, self.hist = (
+                st['owner'], st['ripable'], st['routes'], st['conn'], st['neck'], st['hist'])
+            start = st['rnd'] + 1
+            self.log(f"resumed negotiation at round {start}")
+        for rnd in range(start, start + rounds):
+            if time.time() - t0 > budget_s:
+                break
+            self.soft_cost = base * (1 + rnd)
+            victims, unrouted, pairs = set(), set(), 0
+            for net in order:
+                if time.time() - t0 > budget_s:
+                    break
+                self.rip(net.id)
+                ok, crossed = self.route_net(net, soft=True, negotiate=True)
+                if not ok:
+                    unrouted.add(net.id)
+                    self.rip(net.id)
+                    continue
+                victims |= crossed
+                pairs += len(crossed)
+            for v in victims:
+                self.rip(v)
+            done = {n.id for n in order} - victims - unrouted
+            last_done = done
+            self.log(f"negotiation round {rnd}: {len(done)} of {len(order)} nets legal; {pairs} overlaps "
+                     f"({len(victims)} nets overlapped, {len(unrouted)} cannot route even overlapping) ({time.time() - t0:.0f} s)")
+            if best is None or len(done) > best[0]:
+                best = (len(done), done, self.g.owner.copy(), self.g.ripable.copy(), copy.deepcopy(self.routes),
+                        copy.deepcopy(self.conn), copy.deepcopy(self._neck))
+            if state:
+                import pickle
+                pickle.dump({'owner': self.g.owner, 'ripable': self.g.ripable, 'routes': self.routes, 'conn': self.conn,
+                             'neck': self._neck, 'hist': self.hist, 'rnd': rnd}, open(state, 'wb'))
+            if pairs == 0:
+                break
+        self.soft_cost = base
+        self.max_exp = full_exp
+        if best is not None and best[0] > len(last_done):
+            _, last_done, self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = best
+            self.log(f"negotiation kept the best round: {len(last_done)} nets")
+        return last_done if best is not None else complete
+
+    def run(self, order: list[Net], rounds=6, budget_s=3000, negotiate=0):
         """Route `order` (a list of Net). Round 0 keeps off other nets' routed copper; later rounds may cross it
         at a cost, ripping what they cross and queueing it again. Returns {net id: name} of nets left open."""
         t0 = time.time()
         complete = set()
+        st_ = os.environ.get('NEG_STATE')
+        if negotiate and st_ and os.path.exists(st_):      # resume: skip the hard round
+            self.log("resuming from a saved negotiation state")
+            complete = self.negotiate(order, set(), rounds=negotiate, budget_s=budget_s)
+            self.failed = {n.id: n.name for n in order if n.id not in complete}
+            for nid in self.failed:
+                if self.conn[nid]:
+                    self.rip(nid)
+            return self.failed
         best = None            # (count, owner, ripable, routes, conn, neck): rip-up may make a round worse; keep the best
         for rnd in range(rounds):
             queue = [n for n in order if n.id not in complete]
@@ -562,6 +634,9 @@ class Router:
                 else:
                     self.g.owner, self.g.ripable, self.routes, self.conn, self._neck = snap
             self.log(f"round {rnd}: {len(complete)} of {len(order)} nets complete ({time.time() - t0:.0f} s)")
+            if rnd == 0 and negotiate:
+                complete = self.negotiate(order, complete, rounds=negotiate, budget_s=budget_s - (time.time() - t0))
+                break
             if best is None or len(complete) > best[0]:
                 import copy
                 best = (len(complete), set(complete), self.g.owner.copy(), self.g.ripable.copy(), copy.deepcopy(self.routes),
