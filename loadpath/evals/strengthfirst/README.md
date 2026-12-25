@@ -1,0 +1,102 @@
+# Strength-first vs stiffness-first (preregistered 2026-12-25)
+
+Belief under test: "the stiffest shape for its weight is a good starting point for a strong one."
+loadpath's default (`goal.method: auto`) searches on stiffness (SIMP compliance at a volume fraction,
+verified, volume fraction moved until the part passes) and only then tries the stress-constrained method
+when the pick has strength to spare (stressUtilization < 0.28, or 0.28-0.34 as one part). The
+alternative is stress-constrained from the first step (`goal.method: constrained`, p-norm stress and
+deflection constraints, mass minimized, limit bisected).
+
+Published context (common knowledge, not re-checked here): stress-constrained TO is known to be harder
+(singular optima, local stress, many constraints) and slower than compliance TO, and its optimum can be
+much lighter when strength, not stiffness, governs (Le et al. 2010, Duysinx and Bendsoe 1998).
+Whether it pays on parts loadpath makes, at its limits, is the question.
+
+## Parts (existing eval cases, copied with `expect` removed; not heldout, not survive)
+
+| part | process | what governs (expected) |
+|---|---|---|
+| wall-bracket | PLA, FDM | strength at screw bosses (earlier notes: 64 g -> 27 g constrained) |
+| bell-crank | LPBF AlSi10Mg | strength, pin loads, no deflection limit |
+| mbb-beam | none (abstract), no build limits | compliance-like truss, SF 1.5, textbook |
+| arm-link-cast | cast / molded PA12, two-part mold | deflection 0.5 mm limit (expected: no gain) |
+
+Different load types: bending+shear (bracket), pin bearing (crank), 3-point bending (beam), bending+
+side load under a stiffness limit (arm link). Two are not printed (beam, cast link).
+
+## Arms
+
+- `search`: `goal.method: search` (stiffness first, volume fraction search, verified).
+- `constrained`: `goal.method: constrained` (strength first).
+- `auto` (the shipped default) is read from `docs`/notes, not re-run unless an arm differs by more than noise.
+
+Same limits in both arms (case file as shipped): SF, deflection, minMember, symmetry, process, cells.
+Same machine class (4-core cloud box, LOADPATH_THREADS=2, two runs at once).
+
+## Judging
+
+Every delivered part is judged by the same independent check: the report's `verify` block on the tet
+fine mesh (the crosscheck), reading the lowest safety factor over all load cases, max deflection, bodies,
+keep-out intrusion and preserved-geometry loss. A part counts as passing only if SF >= goal SF (x1.0, no
+slack), deflection <= limit, one body, no intrusion. Mass is the delivered part's mass in grams.
+
+## Noise
+
+`LOADPATH_JITTER=<seed>` (docs/CONVERGENCE.md) restarts the search from a design 1e-9 away. Scatter of each
+arm per part = spread over seeds 1-3 where run; earlier notes treat <5% mass differences as noise.
+
+## What would count
+
+- Belief WRONG for a part: constrained is passing and lighter than search by more than 5% and more than the
+  larger arm's own seed spread. Wall time recorded beside it.
+- Belief RIGHT for a part: search passes and is within noise of, or lighter than, constrained; or constrained
+  fails/does not finish.
+- Belief right as stated but irrelevant: both within noise.
+- Rule proposal only if >= 2 parts of one identifiable class (e.g. low stress utilization, strength-bound,
+  no stiffness limit) win by more than noise, and the class has a physical cause (stress governs when
+  search-pick utilization is far below 1 at the target SF: material wasted by the stiffness-first layout).
+- No default change unless the rule already predicts `auto`'s miss; `auto` already switches on utilization,
+  so the finding may be where that threshold is wrong, not that the default is wrong.
+
+Rounds: 1 = one seed per arm per part (8 runs). Seeds 2-3 added only on parts whose arms differ by more than
+5% and on one cheap part to size the scatter. Time cap: 90 min per run; a run that does not finish is recorded
+as such, not dropped.
+
+Run: `python -m loadpath.evals.strengthfirst run --out DIR [--parts a,b] [--seeds 1,2,3]`.
+
+## Results (round 1, 2026-12-25, main 7776f04, 4-core cloud box, two runs at once)
+
+Mass of the delivered part in g (tet-confirmed safety factor in brackets; target in the first column). Seeds are
+LOADPATH_JITTER 0,1,2 (0 = no jitter). Constrained is the same part every seed except the bracket (30.1-30.4),
+so its scatter is under 1%; the stiffness-first search scatters 0.7-11%.
+
+| part (target) | search (stiffness first) | constrained (strength first) | difference | time search / constrained |
+|---|---|---|---|---|
+| wall-bracket PLA (SF 2.5) | 43.6 (5.1), 38.9 (3.1), 39.0 (3.1) | 30.4 (2.75), 30.1 (2.63), 30.1 (2.63) | -22 to -31% | 500-640 s / 430-460 s |
+| mbb-beam, no process (SF 1.5) | 11.45, 11.39, 11.52 | 10.42 x3 (1.50) | -9% | 550-590 s / 630-650 s |
+| bell-crank LPBF (SF 3.0) | 22.47, 22.62, 22.81 | 22.04 x3 (4.19) | -2 to -3% (noise) | 300-370 s / 350-400 s |
+| arm-link-cast PA12 (SF 3.0, 0.5 mm limit) | 66.8 (22.2), one run | 63.1 (22.2), one run | -5.6% (one run) | 338 s / 844 s |
+
+Default (`auto`, one run): bracket 30.4 g in 1025 s (it did find the constrained part, after spending the
+search first: 2.2x the constrained-only time), beam 11.45 g (stayed on the search; 9% above what constrained
+gives), crank 22.04 g in 635 s (search plus probe: 1.7x).
+
+Read plainly:
+- The belief is wrong for stress-governed parts with no binding deflection limit (bracket, beam). Starting
+  from strength gave lighter passing parts than the stiffness search by more than the search's own scatter,
+  and without costing more time.
+- It is right (no gain) where something else sets the mass: the arm link is limited by its 0.5 mm deflection
+  (SF 22 in both, so strength is nowhere near binding), the crank is limited by the minimum member and the
+  process (SF 4.2 and 3.1-3.7 against a target of 3.0). Both within noise or one run.
+- The search's weakness on the bracket is a cliff: 38 g read SF 1.2 and 43.6 g read SF 5.1, so its last
+  passing part overshoots the target by 2x. Strength first converges to the target (2.63-2.75 vs 2.5).
+- The search arm already ends with a constrained "strength polish" step, so this compares strength from the
+  first step against the shipped search with its polish, not against a pure compliance search.
+- Not tested: the judge here is loadpath's own tet check (same code in both arms, not an external FE solver),
+  the cells are the case's own (one grid per part), and four parts is a probe, not a measurement.
+
+Candidate rule (physics, not yet adopted): go straight to constrained when stress, not stiffness or the
+process floor, governs. Observable before running: the goal has no maxDeflection (or it has wide margin), and
+the load-bearing section is not at minMember. Four parts: bracket and beam fit and win, crank fits and ties,
+arm link has a limit and gains 5.6% at 2.5x the time. Needs a second round on other cases (printed-hook,
+wrist yoke, motor mount, upper arm) before any default changes.
