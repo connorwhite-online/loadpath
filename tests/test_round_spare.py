@@ -30,6 +30,14 @@ def test_a_part_three_times_over_its_goal_is_not_rounded():
     assert out[0] is mesh and out[2] is report
 
 
+def test_the_step_down_is_a_quarter_only_from_a_part_far_over_its_goal():
+    from loadpath import study as S
+
+    assert S._step_down_floor(8.6) == 0.25 and S._step_down_floor(4.0) == 0.25
+    assert S._step_down_floor(3.9) == 0.5 and S._step_down_floor(1.2) == 0.5
+
+
 if __name__ == "__main__":
     test_a_part_three_times_over_its_goal_is_not_rounded()
-    print("all 1 passed")
+    test_the_step_down_is_a_quarter_only_from_a_part_far_over_its_goal()
+    print("all 2 passed")

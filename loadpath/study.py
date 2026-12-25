@@ -1585,6 +1585,20 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
 RESTART_STARTS = (1.0, 0.8, 1.25, 0.65, 1.5, 0.55, 1.75, 0.45)
 
 
+# The largest step down the search takes from a passing part: a half, or a quarter from a part with four times
+# its goal or more. The step is sized by the margin (vf * 1.05 / m, margin falling with the material at least
+# in proportion); a part at margin m >= 4 asks for under a quarter, and the half cut it short at every step
+# (Dream Recorder: SF 17 for 2, then 15.5, then 8, three parts, 331 g where the constrained method found 301 g).
+# A step that overshoots only costs a failing part and a bracket (the answer is verified either way).
+# LOADPATH_STEP_DOWN=0 keeps the half.
+_STEP_DOWN_QUARTER = os.environ.get("LOADPATH_STEP_DOWN", "1") != "0"
+_STEP_DOWN_MARGIN = 4.0
+
+
+def _step_down_floor(m: float) -> float:
+    return 0.25 if _STEP_DOWN_QUARTER and m is not None and m >= _STEP_DOWN_MARGIN else 0.5
+
+
 def _toward_block(nxt: float, m: float, lo_fail, block_margin) -> float:
     """The search's next fraction `nxt` (a step in proportion to the margin
     missing), carried at least to where the line from the highest failing
@@ -4294,7 +4308,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 if p is not None:
                     nxt = vf * (1.05 / max(m, 1e-9)) ** (1.0 / p)
                 nxt = _toward_block(nxt, m, lo_fail, solid["margin"])
-                nxt = float(np.clip(nxt, vf * 0.5, vf * 2.0))
+                nxt = float(np.clip(nxt, vf * _step_down_floor(m), vf * 2.0))
                 if memory is not None:
                     nxt = memory.snap(nxt, skip=[q.volume_fraction for q in outcomes])
             nxt = float(np.clip(nxt, _VF_MIN, _VF_MAX))
