@@ -50,9 +50,13 @@ def shelf_move_screw(g):
     return g
 
 
-def shelf_material(g):
-    g["material"] = "petg"
-    g["process"] = {"type": "fdm", "buildDirection": "+y"}
+ALU6061 = {"name": "6061-t6", "E": 68900, "nu": 0.33, "strength": 276, "density": 2.7}
+
+
+def shelf_milled(g):
+    g["material"] = dict(ALU6061)
+    g.pop("process", None)
+    g["milling"] = {"axes": 3, "directions": ["+z"], "toolDiameter": 6}
     return g
 
 
@@ -81,8 +85,10 @@ SHELF = [
            "flat). Safety factor 2 still applies; allow up to 80 g.", shelf_load, {"safetyFactor": 2, "maxMass": 80}),
     Change("move-screw", "Move the upper wall screw from y = 100 to y = 85 (boss, hole and everything about it moves "
            "with it). Nothing else changes.", shelf_move_screw),
-    Change("petg-on-edge", "Print it in PETG instead of PLA, and stand it so the layers stack along Y instead of Z. "
-           "Same loads, same limits.", shelf_material),
+    Change("milled-6061", "Make it from 6061-T6 aluminium plate on a 3-axis mill instead of printing it: cut from the "
+           "+Z face only, one setup, 6 mm smallest end mill, so no corner or slot tighter than that. Same loads and "
+           "limits.", shelf_milled, {"safetyFactor": 2, "maxMass": 60, "maxToolUnreachableVolume": 100,
+                                   "maxUndercutVolume": 150}),
     Change("m6-screws", "Use M6 screws: 6.5 mm holes, each in a 16 mm diameter, 5 mm thick boss against the wall, at "
            "the same two positions. Nothing else changes.", shelf_m6),
     Change("deeper-shelf", "The shelf is deeper: the flat is now 220 mm long (x = 0 to 220), and the envelope grows to "
@@ -203,7 +209,66 @@ BELT = [
            "grows to y = -26 to 10. Nothing else changes.", belt_spring),
 ]
 
-PARTS = {"shelf-bracket-pla": SHELF, "camera-mount-pla": CAMERA, "belt-tensioner-fdm": BELT}
+# ------------------------------------------------------------ milled sensor plate
+def plate_load(g):
+    g["loadCases"][0]["loads"][0]["force"] = [0, 0, 12000]
+    g["loadCases"][1]["loads"][0]["force"] = [6000, 0, 0]
+    g["goal"]["maxDeflection"] = 0.15
+    return g
+
+
+def plate_move(g):
+    for sec in ("preserve", "keepOut"):
+        for item in g[sec]:
+            if item["id"] in ("sensor-boss", "m8"):
+                item["shape"]["center"][0] = 40
+    return g
+
+
+def plate_lpbf(g):
+    g["material"] = "alsi10mg"
+    g.pop("milling", None)
+    g["process"] = {"type": "lpbf", "buildDirection": "+z"}
+    return g
+
+
+def plate_tool(g):
+    g["milling"]["toolDiameter"] = 10
+    return g
+
+
+def plate_thick(g):
+    g["designSpace"][0]["max"][2] = 20
+    for sec in ("preserve", "keepOut"):
+        for item in g[sec]:
+            for s in _walk_shapes(item["shape"]):
+                if s.get("type") == "cylinder":
+                    s["center"][2] = 10
+                    s["length"] = 20 if sec == "preserve" else 25
+    return g
+
+
+PLATE = [
+    Change("load-1.5x", "The sensor head got heavier and the loads grow: 12 kN pulling straight up, or 6 kN sideways "
+           "along X. Safety factor 2 still, but it may flex up to 0.15 mm.", plate_load,
+           {"safetyFactor": 2, "maxDeflection": 0.15, "maxToolUnreachableVolume": 100, "maxUndercutVolume": 150,
+            "maxSolidFraction": 0.6}),
+    Change("sensor-off-centre", "The sensor's 24 mm boss and its M8 hole move to (40, 30). Nothing else changes.",
+           plate_move),
+    Change("print-lpbf", "Don't machine it: make it in AlSi10Mg on a laser powder-bed printer, building along +Z. "
+           "Same loads and limits, and still as light as you can.", plate_lpbf,
+           {"safetyFactor": 2, "maxDeflection": 0.1, "maxSolidFraction": 0.6}),
+    Change("bigger-cutter", "The shop's smallest end mill is now 10 mm (not 6 mm), so no pocket corner or slot can "
+           "be tighter than that. Everything else is the same.", plate_tool),
+    Change("thicker-20", "Make the plate 20 mm thick (z = 0 to 20), bosses the full thickness. Nothing else "
+           "changes.", plate_thick),
+]
+
+EXTRA = {"belt-tensioner-fdm": BELT}   # defined, not part of the first sweep
+PARTS = {"shelf-bracket-pla": SHELF, "camera-mount-pla": CAMERA, "milled-sensor-plate-6061": PLATE}
+
+
+ALL = {**PARTS, **EXTRA}
 
 
 def changed_brief(brief: dict, change: Change) -> dict:

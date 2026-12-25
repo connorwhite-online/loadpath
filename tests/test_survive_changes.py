@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loadpath.evals import briefs as B  # noqa: E402
-from loadpath.evals.survive.changes import PARTS, changed_brief  # noqa: E402
+from loadpath.evals.survive.changes import ALL as PARTS, changed_brief  # noqa: E402
 
 
 def test_each_change_builds_and_differs():

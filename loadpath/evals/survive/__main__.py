@@ -21,7 +21,7 @@ import sys
 import time
 
 from .. import briefs as B
-from .changes import PARTS, changed_brief
+from .changes import ALL, PARTS, changed_brief
 
 ARMS = ("loadpath", "cad")
 
@@ -134,7 +134,7 @@ def run_part(arm, part, only, out, model, timeout, threads):
         row.update(stats, arm=arm, part=part, change="baseline")
         json.dump(row, open(os.path.join(base, "score.json"), "w"), indent=1)
     rows.append(json.load(open(os.path.join(base, "score.json"))))
-    for ch in PARTS[part]:
+    for ch in ALL[part]:
         if only and ch.id not in only:
             continue
         work = os.path.join(root, ch.id)
@@ -197,7 +197,7 @@ def main(argv=None):
     elif a.cmd == "prompt":
         brief = B.load(a.part)
         print(baseline_prompt(a.arm, brief) if not a.change else
-              change_prompt(a.arm, brief, next(c for c in PARTS[a.part] if c.id == a.change)))
+              change_prompt(a.arm, brief, next(c for c in ALL[a.part] if c.id == a.change)))
     elif a.cmd == "run":
         parts = a.parts.split(",") if a.parts else list(PARTS)
         only = set(a.changes.split(",")) if a.changes else None

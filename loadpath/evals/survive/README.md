@@ -4,8 +4,12 @@ Question: when a requirement changes, does a part whose source is a loadpath stu
 part with no human help more often than a part whose source is plain CAD code? If plain CAD does as well,
 loadpath's "the reasoning is the source" claim is not what makes it useful.
 
-**Fixed before any run** (changes.py): 3 real briefs (shelf-bracket-pla, camera-mount-pla, belt-tensioner-fdm),
-5 changes each (load x2, moved bolt, material/process, bigger fasteners, bigger envelope and so on).
+**Fixed before any run** (changes.py): 3 real briefs: a printed bracket (shelf-bracket-pla), a printed mount with any-direction loads
+(camera-mount-pla) and a 3-axis-milled aluminium plate (milled-sensor-plate-6061), 5 changes each. Changes cover
+loads, moved/bigger fasteners, bigger envelope, material, and process switches: printed to milled (shelf), milled to
+laser powder-bed (plate), end-mill size (plate). A process loadpath or the cad arm cannot handle is a failed case,
+not a dropped one. Belt-tensioner-fdm is defined (EXTRA) but not in the first sweep (2026-12-25 scope change,
+Connor: not only printed parts).
 Three parts is a small sample; read the result as a probe, not a measurement.
 
 **Arms.** Same agent (`claude -p`), model, 90 min timeout and 150-turn limit, same brief and change text.
