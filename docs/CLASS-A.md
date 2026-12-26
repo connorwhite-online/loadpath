@@ -2231,10 +2231,14 @@ and the same STEP data. The unpaired builds took 254.08 vs 306.66
 CPU seconds, so the measurements establish no whole-build speedup.
 
 During fitting, the straight trim segments are already known in the
-unit UV square. For each station, check the intervals from its two
-predecessors along U and V. A clear interval lets the station inherit
-the previous answer. Query OpenCascade if neither interval is clear.
-Even a hole entirely between two stations can block an interval.
+unit UV square. At each U, group consecutive V stations linked by
+clear intervals. Even a hole entirely between stations can break a
+run. A diagonal edge can block both intervals into the first station
+while a later station connects to the previous row along U. The whole
+run can then share that station's classification. With no such link,
+query OpenCascade at the first station. Isolated stations always get
+their own query. This uses one temporary integer index per station
+and a list of query sites, rebuilt for each grid.
 
 Test each interval against the segment box and the signed distances
 to the segment's line. If both endpoints lie strictly on the same
@@ -2897,6 +2901,24 @@ on one logical CPU, alternating order by cut and pass). The two full
 searches including STEP export and readback took 341.89 vs 372.18 CPU
 seconds on different cores under variable load. The STEP data sections
 and all three zebra views matched exactly.
+
+Against `2a942232`, sharing a query across a clear V run reduced
+OpenCascade probes from 413,388 to 166,263 over 6,422 Carrera grids,
+including rejected trials and 206 pointwise fallbacks. All 39,543,673
+stations matched fresh pointwise classification. Separately, on the
+163 reopened STEP faces, probes fell from 102,681 to 76,321 with
+4,412,899 identical decisions. The STEP geometry and four zebra views
+were unchanged. The 163 open faces have no graded joins between them.
+
+With the height solver from `1bed8d2b`, screening the 163 fixed cuts
+at grids 12, 36, 72 and 143 took 1.963 vs 1.737 CPU seconds (medians
+of four warm pairs on one logical CPU, alternating by cut and pass).
+Within fairing, straight trim classification fell from 1.018 to 0.674
+CPU seconds. Total fairing took 16.491 vs 16.349 with one pair slower.
+Single full builds went in opposite directions under varying load
+(90.14 vs 87.04 CPU seconds on the original base and 90.52 vs 110.93
+with the updated solver). This establishes a screening improvement
+only.
 
 For open combs on regular trimmed splines, batch the walks between gaps.
 Keep the first stretch with the most turns and count inflections on

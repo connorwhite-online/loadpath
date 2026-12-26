@@ -111,6 +111,8 @@ While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
 grids on a perforated sheet and the reopened Carrera trims.
+Sharing a classification along a clear run of a straight trim grid is
+checked against pointwise OCCT on diagonal cuts and the Carrera trials.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 The optional second turn walk for fitting is checked against a subdivided
@@ -2226,18 +2228,34 @@ def _line_barriers(us, vs, start, end, left, right, bottom, top, tol):
 
 
 @njit(cache=True)
-def _fill_line_runs(inside, blocked_u, blocked_v):
-    """Only copy across a clear interval from an already classified point."""
-    for i in range(len(inside)):
-        for j in range(inside.shape[1]):
-            if not blocked_v[i, j]:
-                inside[i, j] = inside[i, j-1]
-            elif not blocked_u[i, j]:
-                inside[i, j] = inside[i-1, j]
+def _line_seeds(blocked_u, blocked_v):
+    """Map each uninterrupted V run to one OCCT query, in this row or earlier."""
+    m, n = blocked_v.shape
+    labels = np.empty((m, n), np.intp)
+    seeds = []
+    for i in range(m):
+        j = 0
+        while j < n:
+            first = j
+            label = -1
+            # A diagonal trim can block both intervals into the first
+            # station. Any clear U interval later in the same run still
+            # connects the entire run to the previous row.
+            while True:
+                if not blocked_u[i, j]:
+                    label = labels[i-1, j]
+                j += 1
+                if j == n or blocked_v[i, j]:
+                    break
+            if label < 0:
+                label = len(seeds)
+                seeds.append(i*n + first)
+            labels[i, first:j] = label
+    return np.asarray(seeds, dtype=np.intp), labels.ravel()
 
 
 def _line_runs(face, uv, us, vs, start, end):
-    """Query OCCT where neither incoming grid interval is clear."""
+    """Query OCCT once per clear V run with no link to the previous row."""
     # In the unit panel domain allow one extra UV tolerance for rounding
     # the far endpoint of an OCCT line from its direction and length.
     # This expands only the query set, never the classifier tolerance.
@@ -2250,11 +2268,8 @@ def _line_runs(face, uv, us, vs, start, end):
     top = np.searchsorted(vs, hi[:, 1], side="right")
     blocked_v = _line_barriers(us, vs, start, end, left, right, bottom, top, tol)
     blocked_u = _line_barriers(vs, us, start[:, ::-1], end[:, ::-1], bottom, top, left, right, tol).T
-    query = blocked_u & blocked_v
-    inside = np.empty_like(query)
-    inside[query] = _inside(face, uv[query.ravel()])
-    _fill_line_runs(inside, blocked_u, blocked_v)
-    return inside.ravel()
+    seeds, labels = _line_seeds(blocked_u, blocked_v)
+    return _inside(face, uv[seeds])[labels]
 
 
 def _inside_runs(face, uv, us, vs, start, end):

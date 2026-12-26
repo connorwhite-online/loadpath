@@ -1174,6 +1174,10 @@ def test_panel_comb_crosses_a_diagonal_box_only_on_clear_intervals():
             probes = query.call_args.args[1]
             near = np.abs(uv.sum(axis=1) - 1.) <= classa._UV_TOL
             np.testing.assert_array_equal(probes[np.abs(probes.sum(axis=1) - 1.) <= classa._UV_TOL], uv[near])
+            # Every later exterior run connects to its predecessor at
+            # v=1, even if both intervals into its first point hit the
+            # hypotenuse. Only the first exterior run needs a probe.
+            assert np.count_nonzero(probes.sum(axis=1) > 1. + classa._UV_TOL) == 1
             assert len(probes) < len(uv)
             np.testing.assert_array_equal(actual, expected)
 
