@@ -625,6 +625,30 @@ def test_scattered_projection_drops_an_interior_multiplier_then_adds_a_contact()
     np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_drops_two_contacts_before_expanding_the_orthogonal_factor():
+    from unittest.mock import patch
+    from scipy.linalg import lapack
+
+    # The fourth sample couples the second and third mode coordinates.
+    # Release both contacts before the fifth binds on the opposite side.
+    modes = np.eye(5)
+    modes[3] = [0., .25, .25, .125, 0.]
+    modes[4, 3] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .75 + target, .5 + target, 7/16 + target, -target])
+    with patch.object(lapack, "dgeqrf", wraps=lapack.dgeqrf) as factor, \
+            patch.object(lapack, "dorgqr", wraps=lapack.dorgqr) as expand:
+        h, rms = S._project_heights(np.zeros(5), z, 1., lambda p: p, np.eye(5).__getitem__, modes)
+
+    # The two releases need fresh triangular solves only. Exclude
+    # workspace queries when counting the orthogonal expansions.
+    assert factor.call_count - sum(c.kwargs.get("lwork") != -1 for c in expand.call_args_list) == 2
+    expected = modes @ (modes.T @ [1., 0., 0., 35/11, -7/44])
+    np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+    assert np.max(abs(h - z)) <= 1.
+    np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
+
+
 def test_scattered_projection_refreshes_the_last_qr_even_within_the_peak():
     from scipy.linalg import qr_insert
     from unittest.mock import patch

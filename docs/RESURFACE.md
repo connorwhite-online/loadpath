@@ -611,6 +611,42 @@ gave identical heights and RMS values, including 219 constrained fits.
 On readback the 163 separate faces retained A+ individually and covered
 88.68% of the seven selected nodes. This checks no joins between trims.
 
+### Delaying the orthogonal factor until the contacts hold
+
+For active constraint rows `C`, write `Cᵀ = QR`. The two triangular
+solves `Rᵀ y = rhs` and `R λ = y` give the multipliers without forming
+`Q`. If a multiplier is negative, release the first contact to reach
+zero and refactor. Only expand the Householder reflectors for `Q y`
+when all multipliers are nonnegative. Keep right hand sides and
+multipliers in matching slots as contacts enter and leave. The rank
+test, column updates, final fresh solve and sample checks are unchanged.
+
+Compare the joined polish command with `2a942232`. The six roof, three
+windshield and one rear glass solves requested the same 286 rows in
+order. There were 165 fresh factorizations in both runs. Explicit
+orthogonal factors fell from 165 to 82. Heights and RMS matched bit
+for bit on this machine. The five STEP data sections, four zebra images
+and five deviation maps matched byte for byte. On each reopened window
+the positions and normals matched at all 640 × 640 independent cell
+centres. Two of the 270,336 roof walks still exceeded the turn limit.
+The wiper control still failed on distance.
+
+In 48 alternating warm pairs on one logical CPU, median time for the ten
+solves together fell from 39.10 to 32.00 ms (18.2% less, 95% bootstrap
+interval 14.7–21.1% less). The full roof fit took 76.4 → 71.7 ms and
+the windshield fit 158.4 → 151.7 ms. Including one decode, five exports
+and routine checks, the batch took 668 → 663 ms. Its interval included
+zero change (−4.4% to +3.5%, resampling adjacent pairs of opposite order
+within each run). Separate three-run throughput with one decode fell
+from 7.16 to 7.08 panels/s.
+
+In the disjoint trim search with `--reselect --fair`, all 229 calls
+matched the original solver, including 219 constrained fits. All 163
+reopened faces graded A+ individually, covering 88.68% of the area of
+the seven selected nodes. This checks no joins between trims.
+The largest triangle error upper bound was 1.99992 mm rounded up.
+The limit is 2 mm.
+
 ### Combining the sparse fairness terms
 
 A polynomial surface's jerk matrix adds four weighted tensor products.

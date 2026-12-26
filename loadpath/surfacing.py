@@ -38,7 +38,9 @@ does:
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
   Active height constraints checked against close and redundant rows,
-  a multiplier release and fresh QR on the joined Carrera panels.
+  multiplier releases and fresh QR on the joined Carrera panels.
+  Deferring the orthogonal factor was checked against full QR on
+  scattered samples, the joined windows and disjoint Carrera trims.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -2759,32 +2761,37 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d."""
     from scipy.linalg import qr_insert
-    from scipy.linalg.lapack import dtrtrs
+    from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
 
     margin = np.sqrt(np.finfo(float).eps)
     target = peak * (1 - margin)
     start = err = evaluate(h0) - z
     h = h0
-    ids, rows, rhs = [], [], []
-    weights = np.empty(0)
+    ids, rows = [], []
+    # The active rows are independent. Keep their right hand sides
+    # and multipliers in the same order through insertions and drops.
+    rhs = np.empty(min(len(z), len(h0)))
+    weights = np.empty_like(rhs)
     factors = None
+    rank_tol = np.finfo(float).eps * len(h0)
 
-    def solve(q, r):
-        minimum = np.finfo(float).eps * len(h0) * np.abs(r).max()
-        if not np.min(np.abs(r.diagonal())) > minimum:
+    def multipliers(r):
+        minimum = rank_tol * np.abs(r).max()
+        if not np.abs(r.diagonal()).min() > minimum:
             raise ValueError("cannot resolve dependent max_deviation constraints")
         # Both solves use the same lower triangle. Avoid a second
         # dispatch and copy of the active matrix for the transpose.
         lower = np.asfortranarray(r.T)
-        y, info = dtrtrs(lower, rhs, lower=True)
+        y, info = dtrtrs(lower, rhs[:len(ids)], lower=True)
         candidate, status = dtrtrs(lower, y, lower=True, trans=1)
         if info or status or not np.isfinite(candidate).all():
             raise ValueError("cannot resolve max_deviation multipliers")
-        if candidate.min() < 0:
-            return candidate, None, None, None
+        return candidate, y
+
+    def trial(q, y):
         heights = h0 - modes @ (q @ y)
         errors = evaluate(heights) - z
-        return candidate, heights, errors, np.argmax(np.abs(errors))
+        return heights, errors, np.argmax(np.abs(errors))
 
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
@@ -2797,39 +2804,62 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
         sign = np.sign(err[i])
         ids.append(i)
         rows.append(sign * (row(i) @ modes))
-        rhs.append(sign * start[i] - target)
-        weights = np.append(weights, 0.)
+        n = len(ids)
+        rhs[n-1] = sign * start[i] - target
+        weights[n-1] = 0.
 
         # An added sample appends one column to the transposed system.
         # Use the updated factors only to find a further violation. Resolve
         # close columns, deletions and the final net by fresh Householder QR.
         # Stop predicting if the new column loses the target margin.
-        if factors is not None and len(ids) < len(h0):
+        if factors is not None and n < len(h0):
             try:
-                factors = qr_insert(*factors, rows[-1], len(ids)-1, which="col",
-                                    rcond=margin)
-                candidate, trial, errors, j = solve(*factors)
+                factors = qr_insert(*factors, rows[-1], n-1, which="col", rcond=margin)
+                candidate, y = multipliers(factors[1])
+                if candidate.min() >= 0:
+                    proposal, errors, j = trial(factors[0], y)
+                    if abs(errors[j]) > peak and j not in ids:
+                        weights[:n] = candidate
+                        h, err, i = proposal, errors, j
+                        continue
             except (ValueError, np.linalg.LinAlgError):
                 pass
-            else:
-                if trial is not None and abs(errors[j]) > peak and j not in ids:
-                    weights, h, err, i = candidate, trial, errors, j
-                    continue
 
         while ids:
             # QR avoids squaring the condition number for nearby samples.
-            factors = np.linalg.qr(np.asarray(rows).T)
-            candidate, h, err, i = solve(*factors)
-            if h is not None:
-                weights = candidate
+            # The triangular factor determines which multiplier to
+            # release. Expand the reflectors only if all can stay.
+            n = len(ids)
+            work, info = dgeqrf_lwork(len(h0), n)
+            if info:
+                raise ValueError("cannot size max_deviation factorization")
+            packed, tau, _, info = dgeqrf(np.asarray(rows).T, lwork=int(work), overwrite_a=True)
+            if info:
+                raise ValueError("cannot factor max_deviation constraints")
+            r = np.triu(packed[:n])
+            candidate, y = multipliers(r)
+            if candidate.min() >= 0:
+                _, work, info = dorgqr(packed, tau, lwork=-1, overwrite_a=True)
+                if info:
+                    raise ValueError("cannot size max_deviation orthogonal factor")
+                q, _, info = dorgqr(packed, tau, lwork=int(work[0]), overwrite_a=True)
+                if info:
+                    raise ValueError("cannot expand max_deviation orthogonal factor")
+                # Keep the row-major product order of NumPy's reduced QR.
+                q = np.ascontiguousarray(q)
+                factors = q, r
+                h, err, i = trial(q, y)
+                weights[:n] = candidate
                 break
             # Only advance until the first active multiplier reaches zero.
             neg = np.flatnonzero(candidate < 0)
             steps = weights[neg] / (weights[neg] - candidate[neg])
             first = steps.argmin()
             drop = neg[first]
-            weights = np.delete(weights + steps[first] * (candidate - weights), drop)
-            del ids[drop], rows[drop], rhs[drop]
+            weights[:n] += steps[first] * (candidate - weights[:n])
+            weights[drop:n-1] = weights[drop+1:n]
+            rhs[drop:n-1] = rhs[drop+1:n]
+            del ids[drop], rows[drop]
         else:
             break
     raise ValueError("could not resolve max_deviation with this panel net")
