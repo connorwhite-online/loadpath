@@ -844,6 +844,24 @@ def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
         C._paired_derivatives(net, bad, knots, np.array([-.1]), sites[:1], 1)
 
 
+def test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees():
+    # A short linear span in one direction and a cubic crease in the
+    # other. Switch their roles so either tangent can have the longer row.
+    linear = np.array([0., 0., .01, 1., 1.])
+    cubic = np.r_[[0.]*4, [.5]*3, [1.]*4]
+    u = np.array([0., .01, .74, 1., .003])
+    v = np.array([1., .2, np.nextafter(.5, 0.), .5, 0.])
+    rng = np.random.default_rng(72)
+    for channels in (3, 4):
+        net = rng.normal(size=(3, 7, channels))
+        if channels == 4:
+            net[:, :, 3] = rng.uniform(.5, 2., size=net.shape[:2])
+        for args in ((net, linear, cubic, u, v),
+                     (net.transpose(1, 0, 2).copy(), cubic, linear, v, u)):
+            first = C._paired_derivatives(*args, 1)
+            np.testing.assert_array_equal(first, C._paired_derivatives(*args, 3)[:3])
+
+
 def test_zebra_spline_evaluator_wraps_rational_poles():
     rng = np.random.default_rng(731)
     poles = rng.normal(size=(6, 7, 3))
@@ -1567,6 +1585,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease,
+         test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,

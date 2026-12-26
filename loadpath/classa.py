@@ -156,7 +156,7 @@ tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
 The joint position and tangent pass is checked against the higher-order
-recurrence on both sides of a crease and at visible Carrera ray samples.
+recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Batching stripe directions is checked against a dense sweep, analytic
@@ -250,7 +250,7 @@ def _span_derivatives(t, p, x, W, order=None):
 def _contract_u(A, U, i, j, a, X, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
     # Allow fused multiply-add as in the dense U @ A contraction.
-    # For first-order panel probes also accumulate the u tangent from
+    # For first-order probes also accumulate the u tangent from
     # the same controls. Keep each sum in its original pole order.
     rational = A.shape[2] == 4
     for l in range(q + 1):
@@ -293,12 +293,13 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     X = np.empty((q + 1, c))
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
     # Numba specializes on argument types. Pass None for quintic panels
-    # so both contractions have constant loop bounds. A single tuple
-    # signature handles every other degree pair without recompiling.
+    # so both contractions have constant loop bounds. All other degree
+    # pairs share the same tuple type.
     degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
-    # A second row buffer specializes the common ray/normal query
-    # on order one. All other orders still share a single signature.
-    dX = np.empty_like(X) if degrees is None and order == 1 else None
+    # Keep the first-order specialization for quintic panels. Pass
+    # a second row for every generic degree pair so changing derivative
+    # order doesn't require compiling a second generic kernel.
+    dX = np.empty_like(X) if order == 1 or degrees is not None else None
     _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX)
     return out
 
@@ -306,21 +307,31 @@ def _paired_derivatives(A, tu, tv, u, v, order):
 @njit(cache=True, error_model="numpy")
 def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
-    order = 1 if dX is not None else U.shape[0] - 1
+    order = 1 if degrees is None and dX is not None else U.shape[0] - 1
     c = A.shape[2]
     for n in range(len(u)):
         i = _span_derivatives(tu, p, u[n], U, order)
         j = _span_derivatives(tv, q, v[n], V, order)
+        if dX is not None and order == 1:
+            _contract_u(A, U, i, j, 0, X, degrees, dX)
+            # Combine both u rows in one pass along v, keeping each
+            # sum in pole order, including the weight of a rational net.
+            for k in range(c):
+                pos = du = dv = 0.
+                for l in range(q + 1):
+                    pos += V[0, l] * X[l, k]
+                    du += V[0, l] * dX[l, k]
+                    dv += V[1, l] * X[l, k]
+                out[0, n, k], out[1, n, k], out[2, n, k] = pos, du, dv
+            continue
         for a in range(order + 1):
-            if dX is None or a == 0:
-                _contract_u(A, U, i, j, a, X, degrees, dX)
-            row_u = dX if dX is not None and a == 1 else X
+            _contract_u(A, U, i, j, a, X, degrees, None)
             for b in range(order - a + 1):
                 row = (a+b)*(a+b+1)//2 + b  # _DERIV order
                 for k in range(c):
                     total = 0.
                     for l in range(q + 1):
-                        total += V[b, l] * row_u[l, k]
+                        total += V[b, l] * X[l, k]
                     out[row, n, k] = total
 
 
