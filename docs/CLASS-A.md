@@ -3730,10 +3730,18 @@ For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
 For a long rotation, iterate over
 `surfacequality.zebra_scan_frames(surface, width, height, range(141), stripes=90)`.
-It caches three float64 ray components per pixel and shades each complete
+It caches three float64 ray components per sample and shades each complete
 grayscale frame on demand. Resize or encode each frame as it arrives to
 keep memory use down. For a few angles, `zebra_scan` uses less memory
 because it only keeps a strip of rays alongside the output images.
+
+For dense stripes on a small preview, pass `supersample=2` and
+`sample_pattern="rotated"` to either scan function. This evaluates four
+spline normals per pixel at four distinct horizontal and vertical positions.
+The regular `"grid"` pattern uses two positions on each axis. Each ray
+is shaded separately before averaging the four grayscale bytes and
+rounding half up. A factor of k costs k² rays per pixel, including in
+the frame cache. The default still samples each pixel centre once.
 
 For perspective views or overlapping patches, use
 [`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
@@ -3741,7 +3749,7 @@ with a fixed camera. Pass `axes` as a sequence of world-space directions
 to share the visibility pass and reflected rays. Each direction gets a
 full phase cycle, or one still with `frames=1`.
 
-The scan renderer evaluates both tangents at pixel centres in strips
+The scan renderer evaluates both tangents at sample sites in strips
 and shares the reflected rays across lights. The benchmark downsamples
 each complete image so the filter crosses strip boundaries. Comparing
 with `de9b024` on the bounded command with `--refine 1`, all 30,120,000
