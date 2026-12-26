@@ -239,6 +239,45 @@ def test_zebra_rgb_preserves_quantization_and_mask_order():
     assert np.all(empty == [0, 127, 255])
 
 
+def test_zebra_supersample_resolves_a_quarter_pixel_of_mirror():
+    # The mirror ends a quarter of the way across column four.
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1/32)], 1, 1)
+    cam = Camera(position=(0., 0., 3.), direction="top", width=8, height=8, ortho=1.)
+    bg = np.broadcast_to(np.arange(8)[:, None, None] + [0., 99.5, 255.], (8, 8, 3))
+    image = Q.zebra_surface(panel, cam, n=(2, 2), background=bg, supersample=np.int64(4))
+    expected = np.clip(bg, 0, 255).astype(int)
+    expected[:, :4] = 140
+    expected[:, 4] = (140 + 3*expected[:, 4] + 2) // 4
+    np.testing.assert_array_equal(image, expected)
+    for bad in (0, -1, True, np.bool_(False), 1.5):
+        with np.testing.assert_raises_regex(ValueError, "supersample"):
+            Q.zebra_sweep([panel], cam, 1, supersample=bad)
+
+
+def test_zebra_supersample_matches_shaded_subpixels_across_occlusions():
+    from unittest.mock import patch
+
+    panels = [_Panel([[[x, y, z + x*y/4] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .9), (1., .3))]
+    opts = dict(n=(4, 5), stripes=37, ray_steps=2, boundary_factor=2, background=(7, 29, 31))
+    axes = [(1., .2, .3), (0., 1., 0.)]
+    for k, lens in [(2, {}), (3, dict(position=(0., 0., 3.), fov=45.))]:
+        cam = Camera(direction="top", width=23, height=19, **lens)
+        high = Camera(direction="top", width=k*23, height=k*19, **lens)
+        with patch.object(Q, "_visible_normals", wraps=Q._visible_normals) as normals:
+            images = list(Q.zebra_sweep(iter(panels), cam, 3, axes=axes, supersample=k, **opts))
+            assert normals.call_count == 1
+        assert (cam.width, cam.height) == (23, 19)
+        assert len(images) == 6
+        for i, image in enumerate(images):
+            ref = Q.zebra_surfaces(panels, high, axis=axes[i//3], phase=2*np.pi*(i%3)/3, **opts)
+            mean = ref.reshape(19, k, 23, k, 3).mean(axis=(1, 3))
+            np.testing.assert_array_equal(image, np.floor(mean + .5))
+        np.testing.assert_array_equal(images[0], Q.zebra_surfaces(panels, cam, axis=axes[0],
+                                                                 supersample=k, **opts))
+        assert cam.ortho == high.ortho and (not lens or np.isclose(cam.focal*k, high.focal))
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 

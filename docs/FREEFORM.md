@@ -194,8 +194,17 @@ To inspect the same view under crossing lights, add
 along the world X axis, then 36 along Y. Use `frames=1` for one still per
 direction as the light rotates. The camera and patches stay fixed, even
 for perspective views with overlapping patches. The iterator keeps three
-extra float64 ray components per visible pixel and computes one light's
+extra float64 ray components per visible sample and computes one light's
 stripe pattern at a time.
+
+When fine stripes flicker or break into steps, try `supersample=2` on
+`zebra_surface`, `zebra_surfaces` or `zebra_sweep`. The default is one
+ray at the pixel centre. A value of 2 shades a 2 × 2 grid per pixel and
+averages the resulting RGB bytes, including the background at silhouettes.
+The output size and camera framing stay fixed. A sweep shares the sample
+rays across lights and frames. Ray count and sample storage grow with the
+square of the setting. Check narrow creases at higher image resolution
+as well, since averaging can hide features smaller than a pixel.
 
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
