@@ -2423,6 +2423,24 @@ def test_panel_band_six_weights_with_gaps_and_changing_support():
             fallback.assert_not_called()
 
 
+def test_panel_band_excess_preserves_active_rays_at_both_limits():
+    from loadpath import panelfit
+
+    band = .5
+    edge = np.array([np.nextafter(band, 0.), band, np.nextafter(band, np.inf)])
+    heights = np.r_[-edge, edge, -3., 4.]
+    targets = np.r_[np.zeros(6), -2., 5.]
+    error = heights - targets
+    panelfit._band_excess(heights, targets, band)
+    np.testing.assert_array_equal(heights, error - np.clip(error, -band, band))
+    np.testing.assert_array_equal(np.flatnonzero(heights), [2, 5, 6, 7])
+
+    # A shorter trial can bring every ray back into the band.
+    heights[:] = targets
+    panelfit._band_excess(heights, targets, band)
+    assert not heights.any()
+
+
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
     from unittest.mock import patch
     from scipy import sparse

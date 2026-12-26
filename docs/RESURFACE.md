@@ -678,6 +678,30 @@ panels/s. End-to-end speed remains uncertain. With JIT caching disabled
 and fresh compilation of the band kernels in eight alternating pairs,
 the first seven fits took 457 → 817 ms after library warmup.
 
+### Scoring trial heights in one grid
+
+The Newton solve consumes the current excesses before the line search.
+Each trial can therefore write its predicted heights into the same grid
+and replace them with signed distances outside the band in one pass.
+The compiled path keeps the two matrix products and both dot products
+in the original order. It uses the existing size limit for factored
+double-precision fits. The NumPy calculation remains available without
+JIT and under strict floating-point error handling.
+
+On the five Carrera windows with `--joined --polish`, all 695 trial
+scores and excess vectors matched `7ee4eadc` exactly, including rejected
+trials. All 206 Newton steps, seven height nets, five STEP data sections
+and four zebra images matched. The wiper control still failed.
+
+Across 48 alternating warm pairs on one logical CPU with one BLAS
+thread, replaying the same 695 trials took 16.58 → 13.35 ms (median,
+19.5% less, 95% paired bootstrap interval 13.8–24.4% less). The seven
+complete band fits took 79.1 → 75.5 ms (interval −8.6% to +0.7%).
+Including one decode, STEP export and checks, the batch took 736 →
+728 ms (interval −6.9% to +4.8%). Only scoring showed a clear time
+gain. With caching disabled and fresh compilation after library warmup,
+the first seven fits took 803 → 997 ms over eight alternating pairs.
+
 ### Reusing geometry on STEP readback
 
 For one unchanged STEP shell, keep the topology, part size and face

@@ -8,7 +8,9 @@ Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products
-and solves, including gapped rows and exact cancellations. Checked
+and solves, including gapped rows and exact cancellations. Compared
+in-place band excesses with NumPy at adjacent floats on both limits
+and throughout the Carrera line searches. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
@@ -321,6 +323,16 @@ def _band_solver(shape):
     return solve
 
 
+@njit(cache=True)
+def _band_excess(heights, targets, band):
+    """Replace trial heights by their signed distance outside the band."""
+    if len(heights) != len(targets):
+        raise ValueError("expected one target per training ray")
+    for i in range(len(heights)):
+        error = heights[i] - targets[i]
+        heights[i] = error - min(max(error, -band), band)
+
+
 def _within_band(A, B, z, h, E, band):
     """Smooth inside a height band, paying squared distance past either side.
 
@@ -345,11 +357,25 @@ def _within_band(A, B, z, h, E, band):
     J = factors if factored else sparse.kron(*factors, format="csr")
     eps = np.finfo(float).eps
     system = _band_system(J, E)
+    targets = z.ravel()
+    work = None
+    if (factored and A.dtype == B.dtype == h.dtype == targets.dtype == E.dtype == np.float64
+            and isinstance(band, (float, np.float64)) and np.isfinite(band)
+            and set(np.geterr().values()) <= {"warn", "ignore"}):
+        # A Newton step consumes the previous excess before backtracking.
+        # Each trial can overwrite the same grid, even on rejection.
+        work = np.empty((len(A), len(B)))
 
     def objective(p):
-        heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
-        error = heights - z.ravel()
-        excess = error - np.clip(error, -band, band)
+        if work is not None:
+            np.matmul(A @ p.reshape(shape), B.T, out=work)
+            excess = work.ravel()
+            _band_excess(excess, targets, band)
+        else:
+            heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
+            error = heights - targets
+            excess = error - np.clip(error, -band, band)
+        # Keep both dot products in their original order for the strict decrease test.
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
 
