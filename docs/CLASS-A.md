@@ -2570,6 +2570,38 @@ A+ on 24 Carrera and eight synthetic joins at six densities. Median
 fairing time rose from 13.32 to 13.50 CPU seconds in four alternating
 warm pairs on one logical CPU with one BLAS thread.
 
+### Using reflection gradients on dense trims
+
+If the grid cannot be bisected within the pole budget and has at
+least as many measured vertices as poles, a local peak can stop the
+fit with RMS budget left. When checking whole triangles, try one
+last step in the original basis. Differentiate both the integrated
+and worst squared phase Hessian at vertices for 32 light directions.
+Seek a descent direction shared with the fit and normal sections.
+Skip undefined reflections and steps whose largest vertex motion
+is below the requested deviation resolution. The actual surface must
+still pass the eight-light screen and all existing geometry checks.
+
+Against `bef0fdce`, six more disjoint Carrera trims passed (79 → 85
+faired). They cover 0.755 m² with the same trims and knot vectors.
+On reopened STEP faces 6, 10, 35, 36, 48 and 74, curvature variation
+energy and peak rate fell at all five grids from 72 to 427. At 427
+the median reductions were 3.99% and 4.06%.
+
+Across 13,014 interior sites and 180 lights per principal view, field
+RMS fell from 254.68 to 200.06 µrad/mm². Near-grazing reflections on
+face 10 dominated the area-weighted result. The median face improved
+2.25%. Interior peaks rose for 17 of 1,080 face and light pairs and
+rim RMS rose for 17. On a separate 91,098-point lattice, distance RMS
+fell from 0.28802 to 0.28372 mm and peak from 1.92562 to 1.86024 mm.
+Some points moved farther from the mesh by up to 0.279 mm.
+
+All 163 open faces retained A+ individually and covered 88.68% of
+seven source nodes. No joins were tested between them. The separate
+24 Carrera and eight synthetic joins retained A+ at six densities.
+Median CPU time for fairing the 163 fixed cuts rose from 14.70 to
+17.67 seconds in four alternating warm pairs on one logical CPU.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

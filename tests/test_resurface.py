@@ -1392,6 +1392,37 @@ def test_graph_section_gradient_matches_moving_normal_sections():
     np.testing.assert_allclose(slope, (b-a)/(2*dt), rtol=1e-7)
 
 
+def test_graph_stripe_gradients_match_surface_energy_and_peak():
+    from loadpath import classa, fairfit, paneltrim, stripefield, surfacing
+
+    # Independently differentiate both measurements on a moving graph.
+    rng = np.random.default_rng(85)
+    uv = rng.random((19, 2))
+    weights = rng.random(len(uv))
+    weights /= weights.sum()
+    x = 4 * surfacing._greville(9, 5)
+    y = 3 * surfacing._greville(9, 5)
+    h, delta = rng.normal(size=(2, 9, 9)) * .025
+    field = stripefield.Field(angles=paneltrim._STRIPE_ANGLES)
+
+    def measured(z):
+        net = np.stack(np.broadcast_arrays(x[:, None], y, z), axis=2)
+        d = classa._face_eval(surfacing.Surface(net, 5, 5).face()).derivs(uv, order=3)
+        jets = np.stack([d[k] for k in fairfit._DERIVS], axis=1)
+        t, _, frame = fairfit._Exact.tensor(jets, frame=True)
+        reports = field._per_light(t, frame, lambda g, h, m: stripefield._metrics(weights, g, h, m))
+        return np.array([[r[key]**2 for r in reports] for key in ("fieldRms", "fieldPeak")])
+
+    def rows(a, b):
+        return paneltrim._quintic_rows(9, 9, uv, a, b) / (4**a * 3**b)
+
+    jet = np.column_stack([rows(*k) @ h.ravel() for k in fairfit._DERIVS])
+    total, peak = paneltrim._stripe_gradients(jet, weights, rows, h.size)
+    dt = np.cbrt(np.finfo(float).eps)
+    change = (measured(h + dt*delta) - measured(h - dt*delta)) / (2*dt)
+    np.testing.assert_allclose(np.stack([total, peak]) @ delta.ravel(), change, rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -1752,6 +1783,34 @@ def test_fairing_uses_section_gradients_on_a_sparse_crown():
     size = classa.part_size(before)
     a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
+    from loadpath import classa, panelerror, paneltrim
+
+    sheet = _tapered_crown(12., 4., cols=21, rows=7)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.fit["poles"] == base.fit["poles"]
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"] < .5
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _curved_strip(21, 7, 12., 1.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    assert any(c.kwargs.get("bisect") for c in check.call_args_list)
 
 
 def test_fairing_keeps_sparse_strip_when_a_section_worsens():
