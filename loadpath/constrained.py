@@ -265,11 +265,15 @@ class _BandLines:
     follow the design: they are placed again every _SECTION_EVERY iterations
     on the solid as it stands, and held fixed between (the gradient carries
     the stress's own change, not the lines'). A design still grey has no
-    surface to start one from, and reads as before."""
+    surface to start one from, and reads as before.
 
-    def __init__(self, mesh, avg, near, held):
+    Beside a support the layer bond counts the pull into it alone, as the
+    checks count it (SectionRead.bond): `bond` is the tensors it is read from."""
+
+    def __init__(self, mesh, avg, near, held, reach):
         self.mesh, self.avg = mesh, avg
-        self.band = np.flatnonzero(near & ~held)
+        self.band = np.flatnonzero(near)
+        self.held, self.reach = mesh.node_ijk[held] * mesh.pitch, float(reach)
         self.placed = -_SECTION_EVERY
         self.read = self.solid = None
 
@@ -284,7 +288,8 @@ class _BandLines:
             self.placed, self.read = it, None
             if len(solid):
                 got = SectionRead(mesh.node_ijk * mesh.pitch, self.band, (mesh.elem_ijk[solid] + 0.5) * mesh.pitch,
-                                  np.full(len(solid), mesh.pitch ** 3), mesh.pitch, avg.radius)
+                                  np.full(len(solid), mesh.pitch ** 3), mesh.pitch, avg.radius,
+                                  held=self.held, near_held=self.reach)
                 if len(got.nodes):
                     self.read, self.solid = got, solid
         return self if self.read is not None else None
@@ -295,6 +300,14 @@ class _BandLines:
     def stress(self, ss):
         """(lines, 6) from the samples' stress: a cell's is its samples' mean."""
         return self.read(ss.reshape(-1, self.avg.ns, 6).mean(axis=1)[self.solid])
+
+    def bond(self, sig):
+        """What the layer bond counts of `stress`'s tensors, (lines, 6)."""
+        return self.read.bond(sig)
+
+    def bond_adjoint(self, g):
+        """d(sum g . bond(sig))/d sig, (lines, 6)."""
+        return g if self.read.of_bond is None else np.einsum("nij,ni->nj", self.read.of_bond, g)
 
     def adjoint(self, g):
         """d(sum g . stress)/d ss, (samples, 6)."""
@@ -427,11 +440,9 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             readable = np.ones(mesh.n_nodes, bool)
             readable[mesh.enode[contact].ravel()] = False
         avg = _Averaged(mesh, nu, float(limits.radius), readable)
-        # inside the band the contact's peak is left out, not the section's stress (sectionread.py). A support's own
-        # band is read by the checks alone: the search answers there with a heavier outcome, not a moved member
+        # inside the band the contact's peak is left out, not the section's stress (sectionread.py)
         if pt_counted is not None and avg.wall is None:
-            at_support = cKDTree(xyz[domain.support_nodes]).query(xyz, distance_upper_bound=float(limits.contact_band))
-            lines = _BandLines(mesh, avg, near, at_support[0] < np.inf)
+            lines = _BandLines(mesh, avg, near, domain.support_nodes, limits.contact_band)
     if bond is not None:
         bond_ratio = float(bond[0])
         bond_m, bond_q = _bond_form(bond[1])
@@ -619,9 +630,12 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
                 vm = np.sqrt(np.maximum(np.einsum("ij,ij->i", sv, sig), 1e-30))
                 parts.append((sv, vm, limits.stress))
                 if bond is not None:
-                    sn = np.maximum(sig @ bond_m, 0.0)
-                    sb = sn[:, None] * bond_m + bond_k2 * (sig @ bond_q)
-                    eq = np.sqrt(np.maximum(np.einsum("ij,ij->i", sb, sig), 1e-30))
+                    sig_b = sig if sect is None else np.vstack([sig[:n_ball], sect.bond(sig[n_ball:])])
+                    sn = np.maximum(sig_b @ bond_m, 0.0)
+                    sb = sn[:, None] * bond_m + bond_k2 * (sig_b @ bond_q)
+                    eq = np.sqrt(np.maximum(np.einsum("ij,ij->i", sb, sig_b), 1e-30))
+                    if sect is not None:
+                        sb[n_ball:] = sect.bond_adjoint(sb[n_ball:])        # d(eq^2)/2 d(the section's own tensor)
                     parts.append((sb, eq, bond_limit))
                 srs = [rho_n ** _Q * f / lim for _, f, lim in parts]
                 smax = max((float(sr.max()) for sr in srs if len(sr)), default=0.0)

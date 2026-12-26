@@ -74,9 +74,9 @@ Open, in order of weight:
     when more stress sits there than they count. A lattice needs the section taken over whole cells, a two-material part
     over each material's own thickness. The switch optimizer's stress limit (`stresslimit.py`) does not read it
     either; its delivered part goes through the main check.
-    The stress-limited optimizer (`constrained.py`) reads it near loads but not beside supports, where the checks
-    answer with a heavier outcome. Reading it there too was tried on one part (the thermal-duty-cycle tutorial's
-    cold PETG mount, no lighter for it); judge it on the whole eval table. ([PHYSICS.md](PHYSICS.md) section 2)
+    The stress-limited optimizer (`constrained.py`) reads both since 2026-12-26. On the MBB beam the tet check now reads
+    1.04-1.24 of the limit the optimizer held (one attempt 1.68, a thin diagonal away from the supports); before it
+    read 1.15-1.62. What is left is the change from the design grid to the meshed part. ([PHYSICS.md](PHYSICS.md) section 2)
     A search can also pick on voxels what its tet confirm must refuse: the robot turret's base screws carry
     1010 N each (moments about the screws) through a 3 mm plate, 18 MPa of shear on a 6 mm head's rim, 31 MPa von Mises.
     Tets at 1.5 mm read 29-31 there, voxels as thick as the plate 11-16. No mass fixes a plate the study fixes, so the
