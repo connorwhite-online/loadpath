@@ -49,7 +49,8 @@ catch a phantom ridge or a lump before anyone looks:
   silhouette sampling against full supersampling on overlapping patches
   and independent area integration on the reopened STEP faces. Checked
   packed sweep samples against direct RGB block sums and all phases
-  of two light sweeps on the same six faces.
+  of two light sweeps on the same six faces. Checked repeated arbitrary
+  phases against direct shading near transitions and on the reopened panels.
 """
 from __future__ import annotations
 
@@ -1137,6 +1138,7 @@ class ZebraView:
     new rays. Build a new view for changes to geometry, camera, background
     or sampling. In addition to coverage, keep three float64 ray components
     and the last light's angle per visible sample, including edge samples.
+    Repeated stills at one density can add a uint16 bin per sample.
     For a single sequence, zebra_sweep can release the rays sooner.
     """
 
@@ -1150,6 +1152,7 @@ class ZebraView:
             supersample, sample_pattern, edge_supersample, np.array(background, copy=True), sweep=True)
         self._camera = SimpleNamespace(up=camera.up.copy(), right=camera.right.copy())
         self._last = None
+        self._still = None
 
     def _angles(self, light):
         # Preserve signed zeros at atan2's branch cut for fractional counts.
@@ -1159,12 +1162,26 @@ class ZebraView:
             return last[1]
         angles = _stripe_angles(self._rays, light)
         self._last = (key, angles)
+        self._still = None
         return angles
 
     def image(self, stripes=14, axis=None, *, phase=0.):
         """Return an independent RGB still at the requested phase in radians."""
         angles = self._angles(_stripe_axes(self._camera, axis))
-        return self._render(_stripe_gray(stripes * angles, phase))
+        if angles.size < _STRIPE_BINS or not isinstance(stripes, Real):
+            return self._render(_stripe_gray(stripes * angles, phase))
+
+        # Pay for indexing only when the user keeps the light and density
+        # fixed. Never reuse a phase index across scalar precisions.
+        key = (type(stripes), stripes)
+        last = self._still
+        repeated = last is not None and last[0] is angles and last[1] == key
+        if repeated and last[2] is not None:
+            return self._render(last[2](phase))
+        pattern = stripes * angles
+        shade = _stripe_lookup(pattern, angles=angles, stripes=stripes) if repeated else None
+        self._still = (angles, key, shade)
+        return self._render(_stripe_gray(pattern, phase) if shade is None else shade(phase))
 
     def sweep(self, frames, stripes=14, axis=None, *, axes=None):
         """Iterate through one period per light as in zebra_sweep."""
@@ -1466,12 +1483,16 @@ def _stripe_angles(refl, axes):
     return np.arctan2(refl @ up, refl @ side)
 
 
-def _stripe_gray(pattern, phase):
+def _stripe_phase(phase):
     if not isinstance(phase, Real) or not np.isfinite(phase):
         raise ValueError("stripe phase must be a finite angle in radians")
+    return phase % (2 * np.pi)
+
+
+def _stripe_gray(pattern, phase):
     # Leave the cached sweep pattern untouched. Keep the RGB arithmetic
     # in order since regrouping it can shift a quantized edge by a level.
-    val = pattern + (phase % (2 * np.pi))
+    val = pattern + _stripe_phase(phase)
     np.sin(val, out=val)
     val *= 6.
     np.tanh(val, out=val)
@@ -1501,7 +1522,7 @@ def _stripe_table():
 
 @lru_cache(maxsize=1)
 def _sweep_kernels():
-    """Keep compilation optional and off the still-image path."""
+    """Keep compilation optional for sweeps and repeated stills."""
     from .raster import njit
 
     @njit(cache=True)
@@ -1548,19 +1569,17 @@ def _sweep_kernels():
     return (lookup, resolve) if hasattr(lookup, "py_func") else (None, None)
 
 
-def _sweep_grays(pattern, frames):
-    """Reuse only constant-byte intervals. Shade transitions at the original angles."""
+def _stripe_lookup(pattern, *, angles=None, stripes=None):
+    """Index constant-byte intervals, retaining exact inputs for transitions."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     # Budget one bin for roundoff in converting radians to bins and
     # adding the phase (at most four float64 rounding errors). Avoid
     # building the table for a single frame or a short pattern.
     limit = 1 / (4 * np.finfo(float).eps * _PHASE_SCALE)
-    if (frames == 1 or pattern.size < _STRIPE_BINS or pattern.dtype != np.float64
+    if (pattern.size < _STRIPE_BINS or pattern.dtype != np.float64
             or not (-limit < pattern.min() and pattern.max() < limit)):
-        for i in range(frames):
-            yield _stripe_gray(pattern, 2 * np.pi * i / frames)
-        return
+        return None
 
     # Bound scratch space even on a flat mirror where every ray may
     # need the direct calculation. Narrow signed indices modulo one turn.
@@ -1571,13 +1590,18 @@ def _sweep_grays(pattern, frames):
         bins[part] = np.rint(pattern[part] * _PHASE_SCALE).astype(np.int64)
     table = _stripe_table()
     lookup, _ = _sweep_kernels()
-    if lookup is not None:
-        indices = np.empty(min(step, len(pattern)), np.intp)
-    for i in range(frames):
-        phase = 2 * np.pi * i / frames
-        shift = np.uint16(round(phase * _PHASE_SCALE) % _STRIPE_BINS)
-        gray = np.empty(len(pattern), np.uint8)
-        for start in range(0, len(pattern), step):
+    # A view already owns the angles. Avoid keeping another float per ray
+    # or sharing mutable index scratch between independent still requests.
+    source = pattern if angles is None else angles
+    scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and angles is None else None
+
+    def shade(phase):
+        shift = np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+        gray = np.empty(len(bins), np.uint8)
+        indices = scratch
+        if lookup is not None and indices is None:
+            indices = np.empty(min(step, len(bins)), np.intp)
+        for start in range(0, len(bins), step):
             part = slice(start, start + step)
             values = gray[part]
             if lookup is None:
@@ -1587,8 +1611,21 @@ def _sweep_grays(pattern, frames):
                 count = lookup(bins[part], shift, table, values, indices)
                 uncertain = indices[:count]
             if uncertain.size:
-                values[uncertain] = _stripe_gray(pattern[part][uncertain], phase)
-        yield gray
+                exact = source[part][uncertain]
+                if stripes is not None:
+                    exact = stripes * exact
+                values[uncertain] = _stripe_gray(exact, phase)
+        return gray
+
+    return shade
+
+
+def _sweep_grays(pattern, frames):
+    """Reuse only constant-byte intervals. Shade transitions at the original angles."""
+    shade = _stripe_lookup(pattern) if frames > 1 else None
+    for i in range(frames):
+        phase = 2 * np.pi * i / frames
+        yield _stripe_gray(pattern, phase) if shade is None else shade(phase)
 
 
 def _stripe_renderer(mask, background, supersample, *, sweep=False):

@@ -545,6 +545,43 @@ def test_zebra_view_reuses_a_snapshot_for_stills_and_interleaved_sweeps():
             view.image(axis=(0., 0., 0.))
 
 
+def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
+    from unittest.mock import patch
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    # Put both slopes of every gray transition at an off-grid phase,
+    # with neighbouring floats on each side of the corresponding angle.
+    density, offset = 23.5, -.314
+    crossing = np.arcsin(np.arctanh((np.arange(41., 240.) - 140)/100)/6)
+    a = (np.r_[crossing, np.pi - crossing] - offset) / density
+    angles = np.resize(np.r_[a, np.nextafter(a, -np.inf), np.nextafter(a, np.inf)], 256**2)
+
+    def check(count, phase, reference, axis=None):
+        expected = Q._stripe_gray(count * reference, phase).reshape(256, 256, 1)
+        image = view.image(count, axis=axis, phase=phase)
+        np.testing.assert_array_equal(image, np.broadcast_to(expected, image.shape))
+        image.fill(0)
+
+    with patch.object(Q, "_stripe_angles", side_effect=[angles, -angles]), \
+            patch.object(Q, "_stripe_lookup", wraps=Q._stripe_lookup) as index:
+        check(density, .2, angles)
+        assert index.call_count == 0
+        for phase in (offset, 5.125, np.float32(-19.8), 1e20, offset):
+            check(density, phase, angles)
+        assert index.call_count == 1
+        with np.testing.assert_raises_regex(ValueError, "finite angle"):
+            view.image(density, phase=np.inf)
+        for phase in (2., -3.):
+            check(71, phase, angles)
+        for phase in (1., 1.5, -8.):
+            check(71, phase, -angles, cam.up)
+        assert index.call_count == 3
+        for phase in (0., .5):
+            check(2.**45, phase, -angles, cam.up)
+
+
 def test_zebra_sweep_shares_camera_rays_across_light_axes():
     from unittest.mock import patch
 

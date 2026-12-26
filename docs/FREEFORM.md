@@ -210,10 +210,14 @@ for stripes in (45, 90, 180):
         Image.fromarray(rgb).save(f"zebra-{stripes}-{i:02d}.png")
 ```
 
-The view keeps three ray components and the last light's angle per
-visible sample, plus coverage. Build a new view after changing the
-patches, camera, sampling or background. For a single sweep,
-`zebra_sweep` can free the rays earlier.
+For a phase slider, call `view.image(stripes=180, phase=radians)` on
+each change. The view keeps three ray components and the last light's
+angle per visible sample, plus coverage. On a second still at the same
+light and density, large views can index the stripe pattern with two
+more bytes per sample. Samples near a gray-level transition still use
+the original angles. Changing the light or density replaces the index.
+Build a new view after changing the patches, camera, sampling or
+background. For a single sweep, `zebra_sweep` can free the rays earlier.
 
 When fine stripes flicker or break into steps, try `supersample=2` on
 `zebra_surface`, `zebra_surfaces` or `zebra_sweep`. The default is one
