@@ -2393,6 +2393,44 @@ the same 76 improvements. The STEP files matched except for the
 export time, with identical zebra views and derivatives through
 third order at 300,321 interior sites.
 
+### Sparse measurements on dense trims
+
+A dense quintic grid can have more poles than measured vertices.
+If every earlier layout and the slope retry fail, try a direction
+that reduces position, tangent and height jerk objectives together.
+Use the position fit's jerk weight to regularize the unmeasured
+directions. Stop at the vertex RMS minimum along that line or
+earlier. The actual section, comb and stripe checks still apply.
+Also reject any increase in peak or area-weighted RMS distance at
+edge midpoints. The fit keeps the trim, grid and knot vectors.
+
+Against `ec3e11b6`, three disjoint Carrera cuts reached this step.
+Only the 52 cm² strip above a rear light changed (STEP face 138).
+All 76 earlier improvements survived. After STEP readback the
+10 × 10 strip remained C4 at the interior knots. On the 427 grid,
+curvature variation energy fell from 1.507 to 1.416 and peak rate
+from 1.826 to 1.769. At three interior points per triangle, the
+reflected phase Hessian RMS fell 2.70% and its peak 3.06% across
+180 light angles. A separate 15° camera tilt increased direction
+RMS at 26 angles, by up to 1.55%.
+
+The deviation bound fell from 1.4575 to 1.4550 mm. Vertex p95
+rose from 0.8382 to 0.8498 mm. Of 2,856 independent interior sites,
+1,248 moved farther from the mesh by at most 0.0192 mm. RMS
+over all 2,856 sites fell from 0.4978 to 0.4958 mm.
+A separate 94-vertex tapered strip reduced its STEP deviation
+bound from 1.9999 to 1.8676 mm.
+
+The 163 individual open faces still cover 88.68% of the selected
+paint and glass. They have no graded joins. The 24 Carrera and
+eight synthetic joins graded A+ on separate four-face fixtures.
+
+On `e85fcdad` the full STEP comparison matched the first run.
+The three eligible cuts took 0.144 vs 0.401 CPU seconds (medians
+of four warm pairs). Across all 163 cuts, fairing took 15.01 vs
+14.84 seconds. Each version was faster twice, so the full sweep
+showed no consistent speed change.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

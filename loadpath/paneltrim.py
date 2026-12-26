@@ -10,7 +10,9 @@ is checked on cosine, off-centre polynomial, perforated and double
 crowns and the disjoint Carrera trims. Facet-guided splitting is
 checked on tapered crowns and against the reopened Carrera rear glass.
 A slope retry without adding knots is checked on a curved strip
-and a dense Carrera trim after STEP readback.
+and a dense Carrera trim after STEP readback. For fewer vertices
+than poles, balancing fit and jerk gradients is checked on sparse
+strips and a disjoint Carrera trim.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -714,6 +716,24 @@ def _preserves_stripes(panel, uv, axes, face, trial):
                for a, b in zip(measure(face), measure(trial), strict=True))
 
 
+def _quintic_rows(nu, nv, q, du, dv):
+    """Dense height or partial derivative rows for an open quintic graph."""
+    from . import surfacing as S
+
+    U = S.basis(nu, 5, False, q[:, 0], du)
+    V = S.basis(nv, 5, False, q[:, 1], dv)
+    return (U[:, :, None] * V[:, None, :]).reshape(len(q), -1)
+
+
+def _facet_normals(panel, axes):
+    # Derive normals from the triangles, as in _normal_error. Reversing
+    # the winding flips both sides of each equation.
+    a, b, c = panel.triangles.transpose(1, 0, 2)
+    normals = np.cross(b - a, c - a) @ axes.T
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    return normals
+
+
 def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     """Refit graph heights using facet normals as well as vertex positions.
 
@@ -743,27 +763,18 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     rhs = np.zeros(nu * nv)
     block = S._probe_block_size(nu * nv * p.itemsize)
 
-    def rows(q, du, dv):
-        U = S.basis(nu, 5, False, q[:, 0], du)
-        V = S.basis(nv, 5, False, q[:, 1], dv)
-        return (U[:, :, None] * V[:, None, :]).reshape(len(q), -1)
-
     for sl in S._probe_blocks(len(p), block):
-        R = rows(uv[sl], 0, 0)
+        R = _quintic_rows(nu, nv, uv[sl], 0, 0)
         A += R.T @ R
         rhs += R.T @ ((p[sl] - centre) @ axes[2])
 
-    # Derive normals from the triangles, as in _normal_error. Reversing
-    # the winding flips both sides of each equation.
-    a, b, c = panel.triangles.transpose(1, 0, 2)
-    normals = np.cross(b - a, c - a) @ axes.T
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = _facet_normals(panel, axes)
     sites = uv[panel.faces].mean(axis=1)
     count = len(sites) if retry_spans > 1 else len(p)
     w = count * rms**2 / variance * area
     for sl in S._probe_blocks(len(sites), block):
         for i, span in enumerate((sx, sy)):
-            G = rows(sites[sl], 1-i, i)
+            G = _quintic_rows(nu, nv, sites[sl], 1-i, i)
             G *= normals[sl, 2:3] / span
             A += G.T @ (w[sl, None] * G)
             rhs -= G.T @ (w[sl] * normals[sl, i])
@@ -777,12 +788,90 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     return target.poles + delta[:, :, None] * axes[2]
 
 
+def _balanced_trim_poles(panel, surface, target, angles):
+    """One common descent step when there are fewer vertices than poles.
+
+    Stay in the original graph. The jerk term from the position fit
+    regularizes directions invisible at the vertices. Use height jerk
+    only as a proxy for variation of curvature in the proposal. The
+    actual sections, combs and reflections still decide acceptance.
+    """
+    from . import highlight, surfacing as S
+
+    centre, axes, _, _, sx, sy, penalty = target._scattered
+    if penalty is None:
+        return
+    uv = surface.sample_uv
+    nu, nv = surface.poles.shape[:2]
+    h = ((surface.poles - centre) @ axes[2]).ravel()
+    z = (panel.vertices - centre) @ axes[2]
+
+    def rows(q, du=0, dv=0):
+        return _quintic_rows(nu, nv, q, du, dv) / (sx**du * sy**dv)
+
+    # Gradient lengths cancel in the common descent solve. Use squared
+    # errors for RMS and peak objectives and absolute errors for the mean.
+    R = rows(uv)
+    e = R @ h - z
+    j = np.abs(e).argmax()
+    gradients = [e @ R, e[j] * R[j], np.sign(e) @ R]
+
+    # As in the slope fit, drive each tangent's dot product with the
+    # source normal to zero. Include the worst angular mismatch separately.
+    sites = uv[panel.faces].mean(axis=1)
+    X, Y = rows(sites, 1, 0), rows(sites, 0, 1)
+    nx, ny, nz = _facet_normals(panel, axes).T
+    dx, dy = nx + nz * (X @ h), ny + nz * (Y @ h)
+    area = panel.area_faces
+    j = angles.argmax()
+    gradients.extend(((area * nz * dx) @ X + (area * nz * dy) @ Y,
+                      nz[j] * (dx[j] * X[j] + dy[j] * Y[j])))
+
+    # Include triangle area so dense rows cannot dominate, and sample
+    # the gaps between vertices without using the centre distance checks.
+    weights = np.bincount(panel.faces.ravel(), np.repeat(area / 3, 3), minlength=len(uv))
+    edges = panel.edges_unique
+    mid = uv[edges].mean(axis=1)
+    F = rows(mid)
+    d = F @ h - z[edges].mean(axis=1)
+    w = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(area / 3, 3))
+    j = np.abs(d).argmax()
+    gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
+
+    # Each row of M is half the gradient of the local squared jerk.
+    # Contract with h to recover the energy and locate the peak.
+    for q, area_weights in ((uv, weights), (mid, None)):
+        M = np.zeros((len(q), len(h)))
+        for du, dv, factor in S._energy_terms("jerk", 1., 1.):
+            D = rows(q, du, dv)
+            M += factor * (D @ h)[:, None] * D
+        if area_weights is not None:
+            gradients.append(area_weights @ M)
+        gradients.extend((M.sum(axis=0), M[(M @ h).argmax()]))
+
+    metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    try:
+        L = np.linalg.cholesky(metric)
+    except np.linalg.LinAlgError:
+        return
+    direction = highlight._common_descent(L, np.asarray(gradients))
+    if direction is None:
+        return
+    # Stop at the minimum of the vertex RMS along the descent ray.
+    shift = R @ direction
+    if not (shift @ shift > 0 and e @ shift < 0):
+        return
+    step = -(e @ shift) / (shift @ shift)
+    return surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+
+
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     """Fair a square quintic in the same trim and principal frame.
 
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
+    If the samples underdetermine that basis, also try common descent.
     """
     from . import classa, panelerror, surfacing
 
@@ -814,7 +903,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry):
+    def attempt(layout, guided_retry, *, balance=False):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -823,16 +912,26 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # slope retry. The slope solve penalizes the whole rectangle.
         trim_faces = panel.faces if dense and min(layout) > surface.udeg + 1 else None
         # Leave room for roundoff when evaluating world-space poles.
-        target = surfacing._fit_scattered_panel(points, rms * (1 - tol), layout,
-                                                max_deviation=peak, peak_method="project", trim=trim_faces)
-        if not np.array_equal(uv, target.sample_uv):
-            return None
+        if balance:
+            target = reference["target"]
+        else:
+            target = surfacing._fit_scattered_panel(points, rms * (1 - tol), layout,
+                                                    max_deviation=peak, peak_method="project", trim=trim_faces)
+            if not np.array_equal(uv, target.sample_uv):
+                return None
+            if dense and guided_retry:
+                reference["target"] = target
         goal = target.poles
         if guided_retry or (single and limit_motion):
             if "angles" not in reference:
                 reference["angles"] = _centre_angles(panel, surface, face)
             spans = n - surface.udeg if guided_retry else 0
-            goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
+            if balance:
+                goal = _balanced_trim_poles(panel, surface, target, reference["angles"])
+                if goal is None:
+                    return None
+            else:
+                goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
         if dense and guided_retry:
             start = surface
         elif not dense:
@@ -904,6 +1003,16 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 # Check the edge midpoints separately so a high peak at
                 # a vertex cannot mask a new one between rows.
                 mid = uv[panel.edges_unique].mean(axis=1)
+                if balance:
+                    # The midpoint fit is linear in the poles. Check its
+                    # actual peak and area-weighted RMS at the chosen step.
+                    samples = points[panel.edges_unique].mean(axis=1)
+                    before = classa._face_eval(face).derivs(mid, order=0)[0, 0]
+                    after = ev.derivs(mid, order=0)[0, 0]
+                    a, b = (np.sum((p - samples)**2, axis=1) for p in (before, after))
+                    weights = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(panel.area_faces, 3))
+                    if not (b.max() <= a.max() and b @ weights <= a @ weights):
+                        return None
                 if "midpoints" not in reference:
                     reference["midpoints"] = _section_variation(face, mid)
                 old, new = reference["midpoints"], _section_variation(trim, mid)
@@ -969,6 +1078,16 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             continue
         if result is not None:
             return result
+    # With more poles than measurements the position equations alone
+    # cannot determine the net. Retry on that same basis and keep every
+    # check used for the slope proposal.
+    if "target" in reference and n * m > len(points):
+        try:
+            result = attempt((n, m), True, balance=True)
+            if result is not None:
+                return result
+        except ValueError:
+            pass
     return original
 
 

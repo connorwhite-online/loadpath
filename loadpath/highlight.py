@@ -1947,8 +1947,8 @@ def _peak_model(basis, c, origin, loss, local):
     return direction
 
 
-def _peak_direction(basis, partial, delta, loss, L, gradients, contacts):
-    """Seek common descent in the damped Gauss-Newton metric."""
+def _common_descent(L, objectives, contacts=None):
+    """Find a descent direction shared by all objectives in the L L.T metric."""
     from scipy.linalg import solve_triangular
     from scipy.optimize import nnls
 
@@ -1956,7 +1956,8 @@ def _peak_direction(basis, partial, delta, loss, L, gradients, contacts):
     # plus nonnegative multiples of the outward contact normals. A soft
     # sum-to-one row changes only the length because all multipliers
     # scale together. A zero result means no common descent.
-    objectives = np.vstack((loss.gradients, gradients, delta))
+    if contacts is None:
+        contacts = np.empty((0, L.shape[0]))
     rows = np.vstack((objectives, contacts))
     D = solve_triangular(L, rows.T, lower=True).T
     norm = np.linalg.norm(D, axis=1)
@@ -1965,11 +1966,19 @@ def _peak_direction(basis, partial, delta, loss, L, gradients, contacts):
     D /= norm[:, None]
     scale = np.r_[np.ones(len(objectives)), np.zeros(len(contacts))]
     try:
-        y, _ = nnls(np.vstack((D.T, scale)), np.r_[np.zeros(len(delta)), 1.])
+        y, _ = nnls(np.vstack((D.T, scale)), np.r_[np.zeros(L.shape[0]), 1.])
     except RuntimeError:  # NNLS exhausted its iteration budget.
         return
     d = solve_triangular(L.T, -(D.T @ y))
     if not np.all(objectives @ d < 0):
+        return
+    return d
+
+
+def _peak_direction(basis, partial, delta, loss, L, gradients, contacts):
+    """Seek common descent in the damped Gauss-Newton metric."""
+    d = _common_descent(L, np.vstack((loss.gradients, gradients, delta)), contacts)
+    if d is None:
         return
     # Stop at the first quadratic minimum among RMS and the three
     # integrated energies. The peak envelopes need an actual line search.

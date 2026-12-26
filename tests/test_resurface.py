@@ -1594,6 +1594,47 @@ def test_fairing_can_use_normals_without_adding_knots():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_fairing_balances_sparse_samples_on_a_tapered_strip():
+    from loadpath import classa, panelerror, paneltrim
+
+    # Two rails give 94 measured heights for 100 poles. Check the fit
+    # between the rails as well as the samples that drive the step.
+    x = np.linspace(-150., 150., 47)
+    sheet = _panel_sheet(x, np.zeros_like(x), 2)
+    u = sheet.vertices[:, 0]/150
+    v = 2*sheet.vertices[:, 1] - 1
+    sheet.vertices[:, 1] = 12*(v*(1 + .25*u) - 2*u**2)
+    sheet.vertices[:, 2] = 12*u**2 + 4*u**6 + 4*u**2*v
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["poles"] == base.fit["poles"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("rmsDeviation", "meanDeviation", "maxDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    uv = base.sample_uv
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    sites = uv[sheet.faces].mean(axis=1)
+    errors = [classa._face_eval(f).derivs(sites, order=0)[0, 0] - sheet.triangles_center
+              for f in (before, after)]
+    a, b = [np.linalg.norm(e, axis=1) for e in errors]
+    assert b.max() < a.max() and b**2 @ sheet.area_faces < a**2 @ sheet.area_faces
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_keeps_sparse_strip_when_a_section_worsens():
+    from loadpath import paneltrim
+
+    # The common descent step reduces vertex and midpoint distances on
+    # this strip but worsens curvature variation at the vertices.
+    sheet = _curved_strip(11, 9, 2., 1.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+
+
 def test_fairing_rejects_a_dense_retry_that_worsens_stripes():
     from unittest.mock import patch
     from loadpath import paneltrim
