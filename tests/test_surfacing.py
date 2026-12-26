@@ -2285,6 +2285,26 @@ def test_shared_basis_derivatives_at_repeated_knots():
                 assert not block.any()
 
 
+def test_basis_quintic_matches_full_recurrence_on_both_sides_of_knots():
+    from unittest.mock import patch
+
+    # Include an isolated span, unevenly rounded thirds and columns
+    # beyond the active span on both sides of the support.
+    rng = np.random.default_rng(86)
+    with patch.object(S, "_BASIS_CACHE", {}), np.errstate(under="ignore"):
+        for n in (6, 8, 10, 17):
+            knots = S._flat_knots(n, 5, False)
+            edges = np.unique(knots)
+            t = np.r_[-1., np.nextafter(edges, -np.inf), edges,
+                      np.nextafter(edges, np.inf), 2., rng.random(128)]
+            rng.shuffle(t)
+            for d in range(7):
+                expected = S._coxdeboor(knots, 5, np.clip(t, 0., 1.), d)
+                np.testing.assert_array_equal(S.basis(n, 5, False, t, d), expected)
+                repeated = np.repeat(t, 5)
+                np.testing.assert_array_equal(S.basis(n, 5, False, repeated, d), np.repeat(expected, 5, axis=0))
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)

@@ -2431,6 +2431,26 @@ of four warm pairs). Across all 163 cuts, fairing took 15.01 vs
 14.84 seconds. Each version was faster twice, so the full sweep
 showed no consistent speed change.
 
+### Evaluating open quintic panels
+
+For each parameter, at most six quintic basis functions contribute.
+The compiled evaluator fills those columns of the dense row directly,
+using the same span at knots and the same arithmetic as the full
+recurrence. The full recurrence remains available without Numba.
+
+Against `b982d3e7`, replaying all 8,254 open quintic requests from
+the disjoint Carrera search took 3.702 → 0.737 CPU seconds. All
+returned matrices matched byte for byte. Fitting the 163 selected
+cuts at fixed grid sizes took 0.947 → 0.834 seconds. These are
+medians of six alternating warm pairs. The fit timing excludes
+layout search, trimming, fairing and STEP export. With an empty
+compiler cache, the first 794-point request took 1.075 seconds,
+up from 0.001 seconds.
+
+The STEP data and all 77 faired fits were unchanged. The 163 open
+faces have no graded joins. The 24 Carrera and eight synthetic
+joins on separate fixtures retained A+.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

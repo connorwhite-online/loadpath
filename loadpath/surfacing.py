@@ -39,6 +39,8 @@ does:
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
   all 163 disjoint Carrera cuts through STEP export.
+  Local quintic basis values and derivatives match the full recurrence
+  at knots and adjacent floats and throughout the Carrera search.
   `scattered_refinements` trades some fairness for lower peak error,
   checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
@@ -258,11 +260,43 @@ def _coxdeboor(T, p, t, deriv=0, *, through=False):
     return N
 
 
+@lru_cache(maxsize=1)
+def _quintic_basis_kernel():
+    """Evaluate just the active columns of a clamped quintic basis."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def fill(knots, t, deriv, rows):
+        for x, row in zip(t, rows):
+            # At a knot take the right span, except at the last endpoint.
+            j = min(np.searchsorted(knots, x, side="right") - 1, len(row) - 1)
+            row[j] = 1.
+            for d in range(1, 6):
+                carry = 0.
+                for k in range(j-d+1, j+1):
+                    # Each denominator contains the nonempty span j.
+                    # Scatter the old entry to columns k-1 and k in
+                    # _coxdeboor's order, including its reciprocal rounding.
+                    lo, hi = knots[k], knots[k+d]
+                    if d <= 5 - deriv:
+                        inv = 1. / (hi - lo)
+                        value = row[k]
+                        row[k-1] = carry + (hi - x) * inv * value
+                        carry = (x - lo) * inv * value
+                    else:
+                        term = row[k] * (d / (hi - lo))
+                        row[k-1] = carry - term
+                        carry = term
+                row[j] = carry
+
+    return fill
+
+
 def basis(n, degree, periodic, t, deriv=0):
     """(len(t), n) matrix: row a holds every pole's weight at parameter t[a]
     (deriv k: the weights of the k-th derivative). The same numbers
     OpenCascade evaluates for the curve it builds from the poles (checked in
-    the tests against `_basis_occ`), computed here in one vectorized pass."""
+    the tests against `_basis_occ`), computed here in a single batch."""
     t = np.asarray(t, float)
     key = (n, degree, bool(periodic), deriv, t.tobytes())
     if key in _BASIS_CACHE:
@@ -281,7 +315,16 @@ def basis(n, degree, periodic, t, deriv=0):
         for i in range(n + degree):
             B[:, i % n] += N[:, i]
     else:
-        B = _coxdeboor(T, degree, np.clip(t, 0.0, 1.0), deriv)[:, :n]
+        x = np.clip(t, 0.0, 1.0)
+        # The panel search visits many distinct parameters. Only six
+        # columns per row can contribute, even for a much wider net.
+        if (degree == 5 and x.ndim == 1 and np.isfinite(x).all()
+                and isinstance(deriv, (int, np.integer)) and 0 <= deriv <= degree
+                and np.geterr()["under"] == "ignore" and hasattr(_quintic_basis_kernel(), "py_func")):
+            B = np.zeros((len(x), n))
+            _quintic_basis_kernel()(T, x, int(deriv), B)
+        else:
+            B = _coxdeboor(T, degree, x, deriv)[:, :n]
     # only the fitting's own parameter sets are worth keeping (the same few
     # evaluated every iteration); an evaluation at a field's query points is
     # new every call and large (95k points x the poles: 70 MB), and 256 of
