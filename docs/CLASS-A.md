@@ -208,6 +208,34 @@ an inconclusive change (95% interval −8.3% to +5.6%). Each series used
 24 alternating warm pairs on one logical CPU. The bootstrap resampled
 adjacent pairs of opposite order together.
 
+### Reporting complete curvature combs
+
+An open row across a rectangular patch is one continuous stretch.
+The full report now counts these rows together with the same walk
+used between trim gaps. It keeps the first tied turn marker and the
+largest inflection count separately. Ambiguous range tests and possible
+flat rests still trigger the individual walks. When every sample
+survives classification and the spline kernel verifies finite curvatures
+and rates, the report can also skip NaN handling. The classifier checks
+each new grid independently.
+
+Compare `b2938b79` on the [Porsche patches](#porsche-panel-benchmark)
+and the [joined polish windows](RESURFACE.md#constraining-the-polish-on-individual-rays).
+Reopen each STEP once and reuse the face evaluators and part size.
+For the four open `fit_panel` patches at grid 36, median time for the
+comb reports fell from 2.71 to 1.75 ms. For the five joined shells
+at grids 12 and 36, all 1,920 sections now ran in batches, up from
+1,440. The reports matched exactly and took 39.91 → 35.08 ms (12.1%
+less, 95% interval 8.5–14.6% less).
+
+Including edge grades on those shells took 92.37 → 89.63 ms. The full
+batch with one GLB load took 673 → 684 ms (interval −3.5% to +4.9%).
+Neither change was conclusive. Each comparison used 48 alternating
+warm pairs on one logical CPU with one BLAS thread and the paired
+bootstrap above. First use on an open patch costs more when the batch
+walk needs compiling. With only the turn kernels uncached, the first
+roof comb report took 269 → 769 ms (median of six alternating pairs).
+
 ### What OpenCascade builds, measured by this check
 
 Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface

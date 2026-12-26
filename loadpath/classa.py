@@ -146,6 +146,8 @@ Trimmed combs and curvature rates are checked on a notched patch and
 the reopened disjoint Carrera faces.
 Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
+Full rectangular comb reports are checked against individual walks on
+analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
 The early pass for open span grids is checked against the full range
@@ -1519,7 +1521,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 local = _plane_grid(f, e, us, vs)
                 if local is not None:
                     us, vs, uv, inside = local
-        if not panel.rectangle and inside.sum() < 3:
+        kept = inside.size if panel.rectangle else np.count_nonzero(inside)
+        if kept < 3:
             continue
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
@@ -1540,6 +1543,13 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             D = e.derivs(uv)
         if combs is None:
             shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
+        # The regular kernel checks finiteness. Even on an imported trim
+        # the classifier can retain every sample of this particular grid.
+        unmasked = combs is not None and kept == inside.size
+        if unmasked:
+            maximum, argmax, mean = np.max, np.argmax, np.mean
+        else:
+            maximum, argmax, mean = np.nanmax, np.nanargmax, np.nanmean
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -1553,7 +1563,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 sp, kn = combs[ax]
                 # The speed test bounds the median on any subset. Exclude
                 # only the exterior, leaving gaps for the section walks.
-                if not panel.rectangle:
+                if not unmasked:
                     kn[~inside] = np.nan
                 masked[tag] = 0
             else:
@@ -1597,19 +1607,22 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             if not checks_only:
                 if combs is not None:
                     dk = rates[ax]
-                    if not panel.rectangle:
+                    if not unmasked:
                         dk[~inside] = np.nan
                 else:
                     Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
                     dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
                     dk = dk_da / np.sqrt(Ea)
-                kmax = max(kmax, float(np.nanmax(np.abs(kn))))
-                r_ = np.nanmax(np.abs(dk)) * size * size
+                kmax = max(kmax, float(maximum(np.abs(kn))))
+                np.abs(dk, out=dk)  # private rate grid, only magnitudes are reported
+                r_ = maximum(dk) * size * size
                 if r_ > rate:
-                    rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
-                cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
+                    rate, wpt = float(r_), int(argmax(dk))
+                cv = max(cv, size ** 4 * float(mean(dk ** 2)))
             seg = SP * h
-            if (combs is not None and not panel.rectangle and not closed.any()
+            # A complete open row is one uninterrupted stretch. Use the
+            # same first winning turn and inflection counts as for trims.
+            if (combs is not None and not closed.any()
                     and form is None and reference is None and not bracket_turns):
                 summary = _trimmed_comb_peak(K, seg, eps, checks_only)
                 if summary is not None:

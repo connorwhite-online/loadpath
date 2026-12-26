@@ -1296,6 +1296,45 @@ def test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak():
     assert C._trimmed_comb_peak(k[None], ds[None], eps, False) == expected
 
 
+def test_open_rectangle_report_preserves_first_turn_and_inflections():
+    from unittest.mock import patch
+
+    # On z = t³, k = 6t/(1 + 9t⁴)^(3/2) peaks at ±45^(-1/4).
+    # The second turn lies at sample 3/7 on the first tied row.
+    # Dividing the height by nine leaves one inflection but no turn.
+    for height, marker in ((lambda x, y: x**3, [.43, -1., .08]),
+                           (lambda x, y: y**3, [-1., .43, .08]),
+                           (lambda x, y: x**3 / 9, None)):
+        face = _graph(height, -1, 1, -1, 1).face()
+        with patch.object(C, "_trimmed_comb_peak", return_value=None):
+            expected, = C.face_metrics(face, grid=8, size=3.)
+        with patch.object(C, "_comb_sections", wraps=C._comb_sections) as rows:
+            actual, = C.face_metrics(face, grid=8, size=3.)
+        assert actual == expected
+        assert actual["combSections"] == {"u": 8, "v": 8}
+        assert actual["inflections"] == 1 and actual["turn"] == marker
+        assert actual["extrema"] == (0 if marker is None else 2)
+        if hasattr(C._regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore":
+            rows.assert_not_called()
+
+
+def test_comb_report_rechecks_a_trim_between_grid_stations():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # No column meets the notch at eight stations. At nine it splits
+    # the four rows beyond the midpoint, even on a reused face.
+    g = _graph(lambda x, y: x**3, -1, 1, -1, 1).geom
+    path = [(0, 0), (1, 0), (1, 1), (.52, 1), (.52, .5), (.48, .5), (.48, 1), (0, 1), (0, 0)]
+    wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    panel = C._CombFace(face)
+    assert not panel.rectangle
+    for grid, rows in ((8, 8), (9, 13), (8, 8)):
+        report, = C._comb_metrics(face, grid, [panel], size=3.)
+        assert report["combSections"] == {"u": rows, "v": grid}
+        assert np.isfinite(report["cvEnergy"]) and report["cvEnergy"] > 0
+
+
 def test_comb_grid_agrees_with_individual_samples():
     from OCP.BRepTools import BRepTools
     panel = _graph(lambda x, y: x * x * y + y ** 3, 0, 1, 0, 1)
@@ -1675,6 +1714,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_bracket_replay_keeps_both_rest_decisions,
          test_trim_gaps_separate_turns_and_inflections,
          test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak,
+         test_open_rectangle_report_preserves_first_turn_and_inflections,
+         test_comb_report_rechecks_a_trim_between_grid_stations,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
