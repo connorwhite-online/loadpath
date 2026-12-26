@@ -149,7 +149,8 @@ fit and any passing initial fit. It must pass whole-face A+ comb checks
 at 12, 36 and 72 samples per axis. The original fitting path remains
 available if the extra trials fail. Withheld rays stay out of this search.
 
-These are the same 50,000 random rays per window after STEP export.
+The original blend at `31f4dc65` gave these results on the same 50,000
+random rays per window after STEP export.
 The extra checks cost time and can raise RMS or p99 on unseen rays.
 The roof uses 7 × 7 poles instead of 6 × 6 and its random RMS rises from
 0.163 to 0.223 mm. The hood retains the original fit. The wiper control
@@ -161,6 +162,55 @@ still fails the distance check.
 | Hood | 0.357 → 0.357 | 2.973 → 2.973 | 5 → 5 |
 | Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
 | Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
+
+### Constraining the polish on individual rays
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python bench/porsche_panels.py carrera.glb joined-polish --joined --polish
+```
+
+One blend fraction moves every height pole together. Once a blend
+passes, try adjusting the poles individually on the same quintic net.
+Give the sum of squared errors and integrated squared third derivatives
+equal weight at the blend. Project the solution in this quadratic metric
+so each training error stays within the larger of its previous magnitude
+and the blend's p99. Skip dense solves above the basis budget (512 poles).
+
+Stop at minimum jerk on the segment toward that solution. Try up to six
+successive fractions, halving after a failed check. Require lower jerk,
+RMS, p99 and maximum on the training grid and check the unsplit curvature
+combs in both directions at 143 stations, including the midpoints of
+the 72-station grid. Check both ends of a reversal interval as in
+[the reflection fitter](CLASS-A.md#checking-curvature-reversals-between-fitting-stations).
+Repeat the whole-face A+ grades at 12, 36 and 72 before accepting.
+`fit.projectedFraction` records the extra step when accepted. Otherwise
+keep the original graded blend. Only the extra step has the 143-station
+screen.
+
+On the 50,000-ray audit, both glass panels kept A+ and all four joins
+each. The roof, hood and wiper control retained their geometry. The
+control still fails at 14.91 mm p99. Without `--polish` all five retained
+the original poles.
+
+| Original blend → constrained | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| Windshield | 0.21082 → 0.20809 | 0.45002 → 0.44844 | 0.68746 → 0.68752 | 179 → 170 |
+| Rear glass | 0.18674 → 0.17915 | 0.39426 → 0.39325 | 0.53386 → 0.53221 | 8 → 8 |
+
+An independent 640 × 640 grid of cell centres gave 1,284 → 1,228
+windshield misses and 72 → 65 rear glass misses. The windshield peak
+again rose slightly. On the reopened faces the largest sampled edge
+reflection variation fell from 170.76 to 163.09 µrad/mm² on the
+windshield and 5.32 to 4.46 on the rear glass. Use `stripefield.Field`
+with view +Y, right +Z and 48 angles starting at 1.125° in 3.75° steps.
+Call `metrics` per face with `n=256, boundary=True, boundary_peak_factor=16`.
+These are sampled peaks. The panel windows and 0.5 mm p99 gate are unchanged.
+
+Across 16 alternating warm pairs on one logical CPU, median time in
+the fit stage for the five windows rose from 488 to 545 ms. Including
+one decode, STEP export and checks, median wall time rose from 1.090 to
+1.143 s. The 95% bootstrap interval for the batch change was −3.2% to
++9.5%, resampling adjacent pairs with opposite run order together.
 
 ## From a concept silhouette
 

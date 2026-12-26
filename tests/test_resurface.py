@@ -1793,6 +1793,82 @@ def test_panel_polish_reduces_corner_peaks_on_a_crown():
     assert polished["wholePanel"]["class"] == "A+" and polished["quality"]["counts"]["graded"] == 4
 
 
+def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from loadpath import highlight, panelfit, surfacing as sf
+
+    t = np.linspace(0, 1, 25)
+    x, y = 100*t - 50, 80*t - 40
+    a, b = x[:, None] / 50, y[None, :] / 40
+    z = 3*(a*a + b*b) + (a*b)**4
+    original, stats, improve = next(panelfit._refair(x, y, z, .2, ([0], []), polish=True))
+    _, full = improve()
+    with patch.object(highlight, "_regular_span_combs", side_effect=[False, True]) as screen:
+        short, fit = improve()
+    assert fit["projectedFraction"] == full["projectedFraction"] / 2
+    for call in screen.call_args_list:
+        assert call.kwargs["reverse"]
+        for axis in call.args[1]:
+            np.testing.assert_allclose(axis[::2], np.linspace(0, 1, 72))
+
+    def measure(face):
+        s = sf.Surface.from_geom(BRep_Tool.Surface_s(face))
+        h = s.poles[:, :, 2].ravel()
+        return abs(s(t, t)[:, :, 2] - z), h @ (s.energy("jerk", 100, 80) @ h)
+
+    before, jerk = measure(original)
+    after, reduced = measure(short)
+    assert reduced < jerk
+    assert np.all(after <= np.maximum(before, stats["p99"]))
+
+
+def test_panel_polish_projects_a_graded_blend_and_keeps_it_on_failure():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import classa, panel, surfacing as sf
+
+    # A single seam gives unequal basis sizes and four active corners.
+    def heights(mesh, xy):
+        x, y = xy[:, 0] / 50, xy[:, 1] / 40
+        return 3*(x*x + y*y) + (x*y)**8
+
+    def run():
+        return panel.panel_step(sheet, Path(folder) / "crown.step", view="+z",
+                                window=(-50, 50, -40, 40), grid=25, tolerance=.5,
+                                seams=[("x", 0)], polish=True)
+
+    check = classa.check
+    checked = []
+
+    def reject_second(shape, **kwargs):
+        if kwargs.get("grid") == 72:
+            checked.append(shape)
+            if len(checked) == 2:
+                return {"pass": False}
+        return check(shape, **kwargs)
+
+    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+        sheet = trimesh.creation.box([120, 100, 20])
+        with patch.object(sf, "_project_heights", side_effect=ValueError):
+            blend = run()
+        projected = run()
+        with patch.object(classa, "check", reject_second):
+            fallback = run()
+
+    assert blend["ok"] and projected["ok"] and fallback["ok"]
+    assert len(checked) == 2 and fallback["fit"] == blend["fit"]
+    assert fallback["validation"] == blend["validation"]
+    assert projected["fit"]["poles"] == blend["fit"]["poles"] == [7, 6]
+    assert 0 < projected["fit"]["projectedFraction"] <= 1
+    for key in ("rms", "p99", "max"):
+        assert projected["fit"][key] < blend["fit"][key]
+    assert projected["validation"]["rms"] < blend["validation"]["rms"] / 2
+    assert projected["wholePanel"]["class"] == "A+" and projected["quality"]["counts"]["graded"] == 1
+
+
 def test_panel_fold_cannot_be_exempted_as_a_crease():
     from loadpath import panel, surfacing as sf
 

@@ -327,13 +327,15 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     For multiple windows, pass the same load_panel_mesh(source, material=...)
     to each call. An explicit material must cover the entire window.
     With polish=True, try to reduce training peaks on a faired patch.
+    leastSquaresFraction describes the initial blend. If present,
+    projectedFraction is the subsequent step toward the constrained fit.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
     from OCP.TopoDS import TopoDS
     from . import step, turned
-    from .panelfit import fit_panel, _refair
+    from .panelfit import fit_panel, _refair, _POLISH_GRID
 
     start = time.perf_counter()
     if not np.isfinite([scale, tolerance, *window]).all() or min(scale, tolerance) <= 0:
@@ -375,23 +377,32 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     whole = turned.grade(world, "A")
     accepted = whole["pass"] and fit["pass"]
     if not accepted or (polish and fit["max"] > tolerance):
-        for candidate, stats in _refair(x, y, z, tolerance, cuts, polish=polish):
-            blended = "leastSquaresFraction" in stats
+        from . import classa
+
+        def polished_grade(trial):
+            grade = turned.grade(trial, "A+")
+            if grade["pass"] and classa.check(trial, target="A+", grid=_POLISH_GRID)["pass"]:
+                return grade
+            return None
+
+        for candidate, stats, improve in _refair(x, y, z, tolerance, cuts, polish=polish):
             if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
-                if blended:
+                if improve is not None:
                     continue
                 break
             trial = place(candidate)
-            if blended or accepted:
-                from . import classa
-                grade = turned.grade(trial, "A+")
-                if not grade["pass"] or not classa.check(trial, target="A+", grid=72)["pass"]:
-                    continue
-            else:
-                grade = turned.grade(trial, "A")
-            if grade["pass"]:
-                world, fit, whole = trial, stats, grade
-                break
+            grade = polished_grade(trial) if improve is not None or accepted else turned.grade(trial, "A")
+            if grade is None or not grade["pass"]:
+                continue
+            world, fit, whole = trial, stats, grade
+            result = improve() if improve is not None else None
+            if result is not None:
+                patch, projected = result
+                trial = place(patch)
+                grade = polished_grade(trial)
+                if grade is not None:
+                    world, fit, whole = trial, projected, grade
+            break
     if joined:
         world = _split(world, lines)
     fitted = time.perf_counter()

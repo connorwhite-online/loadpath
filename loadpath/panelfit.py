@@ -5,13 +5,18 @@ moving the in-plane poles could fold the sheet or pull its rim off the
 requested window. A small control net limits ripple, then a penalty on
 third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
-the Carrera glass (docs/RESURFACE.md).
+the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
+on analytic scans and on the reopened joined Carrera windows.
 """
+from functools import partial
 from typing import NamedTuple
 
 import numpy as np
 
 from . import surfacing as sf
+
+_POLISH_GRID = 72
+_POLISH_TRIALS = 6
 
 
 class _Axis(NamedTuple):
@@ -184,6 +189,68 @@ def _within_band(A, B, z, h, E, band):
     return h.reshape(A.shape[1], B.shape[1])
 
 
+def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
+    """Seek a smoother net inside the error envelope of a graded blend.
+
+    As in _fair, give jerk and residual equal cost at the starting net.
+    Protect the tail individually: a ray already beyond p99 must not
+    get worse, and every other ray must stay within p99. Scale each
+    constraint to unit width to reuse the scalar height projection.
+    """
+    from scipy.linalg import cholesky, cho_solve, solve_triangular
+    from . import classa, highlight
+
+    n = blend.size
+    if n * n * blend.itemsize > sf._BASIS_CACHE_MAX_ENTRY or stats["p99"] <= 0:
+        return None
+    A, B = u.B, v.B
+    c = blend.ravel()
+    Ec = E @ c
+    jerk = c @ Ec
+    if not 0 < jerk < np.inf:
+        return None
+    error = (A @ blend @ B.T - z).ravel()
+    limit = np.maximum(stats["p99"] / tol, abs(error))
+    weight = (error @ error) / jerk
+    normal = np.kron(A.T @ A, B.T @ B) + weight * E.toarray()
+
+    def evaluate(p):
+        return (A @ p.reshape(blend.shape) @ B.T).ravel() / limit
+
+    def row(i):
+        return np.outer(A[i // len(B)], B[i % len(B)]).ravel() / limit[i]
+
+    try:
+        R = cholesky(normal)
+        free = cho_solve((R, False), (A.T @ z @ B).ravel())
+        modes = solve_triangular(R, np.eye(n))
+        target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
+    except (ValueError, np.linalg.LinAlgError):
+        return None  # Ill-conditioned solve or dependent active constraints.
+
+    # Stop at minimum jerk on this segment. Halve if the unsplit
+    # surface develops a reversal between the 72 grading stations.
+    delta = target - c
+    curvature = delta @ (E @ delta)
+    descent = -delta @ Ec
+    if not (curvature > 0 and descent > 0):
+        return None
+    fraction = min(1., descent / curvature)
+    stations = np.linspace(0., 1., 2 * (_POLISH_GRID - 1) + 1)
+    for _ in range(_POLISH_TRIALS):
+        trial = c + fraction * delta
+        if not 0 <= trial @ (E @ trial) < jerk:
+            break
+        net = trial.reshape(blend.shape)
+        face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * net, offset)
+        if (np.all(abs(A @ net @ B.T - z).ravel() <= limit)
+                and all(fit[key] < stats[key] for key in ("rms", "p99", "max"))
+                and highlight._regular_span_combs(classa._face_eval(face), (stations, stations), reverse=True)):
+            return face, dict(stats, **fit, projectedFraction=float(fraction))
+        fraction *= .5
+    return None
+
+
 def _refair(x, y, z, tol, seams, *, polish=False):
     """Yield faired candidates meeting the training tolerance on a regular grid.
 
@@ -212,23 +279,27 @@ def _refair(x, y, z, tol, seams, *, polish=False):
             return
         h = u.inverse @ z @ v.inverse.T
         layout = sf.Surface(np.zeros((*h.shape, 3)), 5, 5, uknots=u.knots, vknots=v.knots)
-        band = _within_band(u.B, v.B, z, h, layout.energy("jerk", sx, sy), 1 - margin)
+        E = layout.energy("jerk", sx, sy)
+        band = _within_band(u.B, v.B, z, h, E, 1 - margin)
         if band is not None:
             face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * band, offset)
             if fit["pass"]:
                 if polish:
                     # Back off towards the smooth net until the caller's
                     # whole-face comb passes. Compare only training rays.
-                    for i in range(1, 7):
+                    for i in range(1, _POLISH_TRIALS + 1):
                         fraction = 2. ** -i
                         trial = band + fraction * (h - band)
                         patch, stats = _face(x, y, tol * z, tol, layout, u, v, tol * trial, offset)
                         if stats["max"] < fit["max"] and stats["p99"] < fit["p99"]:
                             stats.update(method="band", interpolationRms=float(margin * tol),
                                          leastSquaresFraction=fraction)
-                            yield patch, stats
+                            # Only solve the constrained problem for a blend
+                            # that has already passed the whole-face comb.
+                            yield patch, stats, partial(_polish_blend, x, y, z, tol, layout, u, v,
+                                                        trial, offset, E, stats)
                 fit.update(method="band", interpolationRms=float(margin * tol))
-                yield face, fit
+                yield face, fit, None
         spans = [np.max(np.diff(b)) for b in breaks]
         for i, b in enumerate(breaks):
             if spans[i] > max(spans) / 2:
