@@ -8,7 +8,9 @@ orthographic width, an image size); `render` draws triangles through it
 with a z-buffer (numba), returning per pixel the depth, the triangle and a
 shaded grey: enough for silhouettes, outlines, depth comparisons and clay
 images an agent or a person can judge. No GL context, so it runs headless
-and in CI.
+and in CI. Sparse zebra tiles were checked against dense depth and
+triangle ownership on clipped overlaps and the previous raster on six
+reopened Carrera STEP surfaces.
 
 A camera in a spec:
 
@@ -195,31 +197,47 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None):
         ib = min(int(math.ceil(max(x0, x1, x2))), W - 1)
         ja = max(int(math.floor(min(y0, y1, y2))), 0)
         jb = min(int(math.ceil(max(y0, y1, y2))), H - 1)
-        for j in range(ja, jb + 1):
-            for i in range(ia, ib + 1):
-                # A sparse zebra pass stacks selected k × k pixels vertically.
-                # Only the buffer addresses change, never the sample positions.
-                row, col = j, i
-                if tiles is not None:
-                    k = owner.shape[1]
-                    tile = tiles[j // k, i // k]
-                    if tile < 0:
-                        continue
-                    row, col = tile*k + j % k, i % k
-                px, py = _sample_xy_jit(i, j, offsets)
-                a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
-                b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den
-                c = 1.0 - a - b
-                if a < -1e-9 or b < -1e-9 or c < -1e-9:
+        corners = x0, y0, z0, x1, y1, z1, x2, y2, z2
+        if tiles is None:
+            _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
+            continue
+
+        # Sparse zebra pixels map to vertically stacked k × k tiles.
+        # Reject an entire tile before visiting any of its samples.
+        k = owner.shape[1]
+        for ty in range(ja // k, jb // k + 1):
+            y = ty * k
+            for tx in range(ia // k, ib // k + 1):
+                tile = tiles[ty, tx]
+                if tile < 0:
                     continue
-                z = a * z0 + b * z1 + c * z2
-                if perspective:
-                    if z <= 0:
-                        continue
-                    z = 1.0 / z
-                if z < depth[row, col]:
-                    depth[row, col] = z
-                    owner[row, col] = t
+                x = tx * k
+                _raster_box(corners, den, t, depth, owner, perspective, offsets,
+                            max(ia, x), min(ib, x+k-1), max(ja, y), min(jb, y+k-1),
+                            -x, tile*k - y)
+
+
+@njit(inline="always")
+def _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, dx, dy):
+    """Keep sample positions in sensor coordinates. Translate only the buffer addresses."""
+    x0, y0, z0, x1, y1, z1, x2, y2, z2 = corners
+    for j in range(ja, jb + 1):
+        for i in range(ia, ib + 1):
+            row, col = j + dy, i + dx
+            px, py = _sample_xy_jit(i, j, offsets)
+            a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
+            b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den
+            c = 1.0 - a - b
+            if a < -1e-9 or b < -1e-9 or c < -1e-9:
+                continue
+            z = a * z0 + b * z1 + c * z2
+            if perspective:
+                if z <= 0:
+                    continue
+                z = 1.0 / z
+            if z < depth[row, col]:
+                depth[row, col] = z
+                owner[row, col] = t
 
 
 def render(meshes, camera: Camera):

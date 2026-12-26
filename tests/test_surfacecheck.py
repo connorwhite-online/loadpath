@@ -400,6 +400,29 @@ def test_zebra_row_batches_keep_global_rays_and_visibility():
         np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
 
 
+def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
+    from loadpath.raster import _raster
+
+    # Clipped triangles overlap inside a selected tile. Repeat the
+    # first triangle to check that exact depth ties keep the first hit.
+    triangles = np.array([[[-2., -2., 2.], [14., -1., 6.], [.25, 10., 5.]],
+                          [[2.5, 2., 1.], [12.3, 2., 2.], [10.9, 12.3, 4.]]])[[0, 1, 0]]
+    k, width, height = 3, 12, 9
+    selected = [(2, 3), (0, 0), (1, 2), (0, 3), (2, 0)]
+    tiles = np.full((height//k, width//k), -1)
+    for index, (y, x) in enumerate(selected):
+        tiles[y, x] = index
+    for perspective, offsets in [(False, None), (True, (np.arange(width) % k + .5) / k - .5)]:
+        dense = np.full((height, width), np.inf), np.full((height, width), -1)
+        sparse = np.full((len(selected)*k, k), np.inf), np.full((len(selected)*k, k), -1)
+        _raster(triangles, width, height, *dense, perspective, offsets)
+        _raster(triangles, width, height, *sparse, perspective, offsets, tiles)
+        assert set(np.unique(sparse[1])) == {-1, 0, 1}
+        for grid, actual in zip(dense, sparse):
+            expected = np.vstack([grid[y*k:(y+1)*k, x*k:(x+1)*k] for y, x in selected])
+            np.testing.assert_array_equal(actual, expected)
+
+
 def test_zebra_edge_supersampling_matches_dense_pixels_across_overlaps():
     from unittest.mock import patch
     from loadpath import surfacing
