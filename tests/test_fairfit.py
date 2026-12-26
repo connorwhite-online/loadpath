@@ -4444,6 +4444,44 @@ def test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak():
         stripefield.metrics(surface, boundary_peak_factor=2)
 
 
+def test_stripe_metrics_refine_competing_perimeter_maxima():
+    from loadpath import stripefield, surfacing
+
+    # For z = 5x²/4 - 13x/16, the two copies of the peak near x=1/8
+    # outrank both samples at x=5/8. Only refining that third candidate
+    # reveals the stronger sampled peak at x=1/2 on the quartered grid.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    poles = np.stack((x, y, 1.25*(x == 1.) - 13*x/16), axis=2)
+    opts = dict(n=4, boundary=True, boundary_peak_factor=4)
+    for axis in (0, 1):
+        s = surfacing.Surface(poles.swapaxes(0, axis), 2, 2)
+        full = stripefield.metrics(s, 4, 90., boundary=True, boundary_factor=4)
+        pair = stripefield.metrics(s, angle=90., boundary_peaks=2, **opts)
+        row = stripefield.metrics(s, angle=90., boundary_peaks=np.int64(3), **opts)
+        assert pair["boundarySamples"] == 32 and row["boundarySamples"] == 38
+        assert pair["boundaryPeakUV"][axis] == .125 and pair["boundaryPeak"] < row["boundaryPeak"]
+        assert row["boundaryPeakUV"] == full["boundaryPeakUV"]
+        assert row["boundaryPeakUV"][axis] == .5
+        # Two arc length derivatives of 2 atan(z') at slope 7/16.
+        slope = 7./16
+        np.testing.assert_allclose(row["boundaryPeak"], 6*slope*2.5**2/(1+slope**2)**3)
+        assert all(row[k] == v for k, v in pair.items() if not k.startswith("boundary"))
+
+        angles = [90., 0., 10., 90.]
+        field = stripefield.Field(angles=angles)
+        many = field.metrics(s, boundary_peaks=8, **opts)
+        assert many == [stripefield.metrics(s, angle=a, boundary_peaks=8, **opts) for a in angles]
+        # Four distinct maxima for 90°. A constant phase has only the
+        # original winner, so the corner adds two half-gaps just once.
+        assert many[0]["boundarySamples"] == 44 and many[1]["boundarySamples"] == 26
+
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "boundary_peaks"):
+            stripefield.metrics(s, boundary_peaks=bad, **opts)
+    with np.testing.assert_raises_regex(ValueError, "boundary_peak_factor"):
+        stripefield.metrics(s, boundary=True, boundary_peaks=2)
+
+
 def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -4459,6 +4497,13 @@ def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     assert sum(len(call.args[0]) for call in frames.call_args_list) == 4 + 12 + 3
     assert [r["boundarySamples"] for r in rows] == [14, 13, 14, 13]
     assert rows == [stripefield.metrics(s, angle=a, **opts) for a in angles]
+    # At n=4 the masked column lies on the initial perimeter. Keep the
+    # original indices of regular sites for each light after filtering.
+    sweep = dict(opts, n=4, boundary_peaks=4)
+    rows = stripefield.Field(angles=angles).metrics(s, **sweep)
+    assert rows == [stripefield.metrics(s, angle=a, **sweep) for a in angles]
+    assert [r["boundarySamples"] for r in rows] == [24, 20, 24, 20]
+    assert rows[2]["boundaryPeakUV"] == [.125, 0.]
 
     # A fold removes that same site for every light. The remaining
     # samples all tie, including the original corner.
@@ -4467,6 +4512,7 @@ def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     with np.errstate(divide="raise", invalid="raise"):
         row = stripefield.metrics(folded, **opts)
     assert row["boundarySamples"] == 13 and row["boundaryPeakUV"] == [0., 0.]
+    assert stripefield.metrics(folded, **sweep)["boundarySamples"] == 20
 
 
 def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
@@ -4762,6 +4808,7 @@ def test_stripe_metrics_filter_singular_boundary_sites_per_light():
     assert along["boundaryPeak"] is None and along["boundaryPeakUV"] is None
     assert across["boundarySamples"] == 20
     assert stripefield.metrics(bump, 4, 0., boundary=True, boundary_peak_factor=3) == along
+    assert stripefield.metrics(bump, 4, 0., boundary=True, boundary_peak_factor=3, boundary_peaks=2) == along
 
 
 def test_stripe_metrics_skip_collapsed_edges_before_constructing_a_frame():
@@ -6820,6 +6867,7 @@ if __name__ == "__main__":
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak,
+              test_stripe_metrics_refine_competing_perimeter_maxima,
               test_stripe_metrics_share_local_edge_sites_with_per_light_masks,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
