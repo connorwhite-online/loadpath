@@ -143,3 +143,30 @@ if __name__ == "__main__":
     import pytest
 
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_beside_a_support_the_layer_bond_is_a_range():
+    """A bar held at its end: standing up, its root pulls the layers apart and
+    counts; lying flat only the squeeze of the rigid hold does, which is
+    reported as what the fixing may add, not as a clean pass."""
+    from loadpath.verify import verify_part
+
+    def bar(build, F, sf):
+        m = trimesh.creation.box(extents=(40, 10, 5))
+        m.apply_translation([20, 5, 2.5])
+        st = study_from_dict({
+            "designSpace": _bx((0, 0, 0), (40, 10, 5)),
+            "supports": [{"shape": _bx((-1, -1, -1), (0.1, 11, 6))}],
+            "loadCases": [{"name": "p", "loads": [{"shape": _bx((39.9, -1, -1), (41, 11, 6)), "force": [0, 0, -F]}]}],
+            "material": "petg", "process": {"type": "fdm", "buildDirection": build}, "goal": {"safetyFactor": sf}})
+        return verify_part(st, m, max_cells=6000, refine=0)
+
+    hand = 6 * 10.0 * 40 / (10 * 25)
+    up, flat = bar("+x", 10.0, 1.0)["cases"][0], bar("+z", 10.0, 1.0)["cases"][0]
+    assert 0.75 < up["interlayerStress"] / hand < 1.2, (up["interlayerStress"], hand)
+    assert flat["interlayerStress"] < 0.25 * hand < flat["supportBond"]["stress"], (flat, hand)
+    # a goal between the two readings
+    low, sf = flat["supportBond"]["safetyFactor"], flat["safetyFactor"]
+    assert low < sf
+    r = bar("+z", 10.0, float(np.sqrt(low * sf)))
+    assert r["uncertain"] == ["p"] and any("uncertain" in w for w in r["warnings"])

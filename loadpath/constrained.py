@@ -267,9 +267,10 @@ class _BandLines:
     the stress's own change, not the lines'). A design still grey has no
     surface to start one from, and reads as before."""
 
-    def __init__(self, mesh, avg, near, held):
+    def __init__(self, mesh, avg, near, held, reach: float):
         self.mesh, self.avg = mesh, avg
-        self.band = np.flatnonzero(near & ~held)
+        self.held, self.reach = mesh.node_ijk[held] * mesh.pitch, reach
+        self.band = np.flatnonzero(near)
         self.placed = -_SECTION_EVERY
         self.read = self.solid = None
 
@@ -284,7 +285,8 @@ class _BandLines:
             self.placed, self.read = it, None
             if len(solid):
                 got = SectionRead(mesh.node_ijk * mesh.pitch, self.band, (mesh.elem_ijk[solid] + 0.5) * mesh.pitch,
-                                  np.full(len(solid), mesh.pitch ** 3), mesh.pitch, avg.radius)
+                                  np.full(len(solid), mesh.pitch ** 3), mesh.pitch, avg.radius,
+                                  held=self.held, near_held=self.reach)
                 if len(got.nodes):
                     self.read, self.solid = got, solid
         return self if self.read is not None else None
@@ -295,6 +297,12 @@ class _BandLines:
     def stress(self, ss):
         """(lines, 6) from the samples' stress: a cell's is its samples' mean."""
         return self.read(ss.reshape(-1, self.avg.ns, 6).mean(axis=1)[self.solid])
+
+    @property
+    def of_bond(self):
+        """(lines, 6, 6): what of each line's tensor the layer bond counts (beside a support, the pull into it),
+        or None for all of it."""
+        return self.read.of_bond
 
     def adjoint(self, g):
         """d(sum g . stress)/d ss, (samples, 6)."""
@@ -429,8 +437,7 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
         avg = _Averaged(mesh, nu, float(limits.radius), readable)
         # inside the band the contact's peak is left out, not the section's stress (sectionread.py)
         if pt_counted is not None and avg.wall is None:
-            at_support = cKDTree(xyz[domain.support_nodes]).query(xyz, distance_upper_bound=float(limits.contact_band))
-            lines = _BandLines(mesh, avg, near, at_support[0] < np.inf)
+            lines = _BandLines(mesh, avg, near, domain.support_nodes, float(limits.contact_band))
     if bond is not None:
         bond_ratio = float(bond[0])
         bond_m, bond_q = _bond_form(bond[1])
@@ -618,9 +625,16 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
                 vm = np.sqrt(np.maximum(np.einsum("ij,ij->i", sv, sig), 1e-30))
                 parts.append((sv, vm, limits.stress))
                 if bond is not None:
-                    sn = np.maximum(sig @ bond_m, 0.0)
-                    sb = sn[:, None] * bond_m + bond_k2 * (sig @ bond_q)
-                    eq = np.sqrt(np.maximum(np.einsum("ij,ij->i", sb, sig), 1e-30))
+                    part = sect.of_bond if sect is not None else None
+                    sigb = sig
+                    if part is not None:
+                        sigb = sig.copy()
+                        sigb[n_ball:] = np.einsum("nij,nj->ni", part, sig[n_ball:])
+                    sn = np.maximum(sigb @ bond_m, 0.0)
+                    sb = sn[:, None] * bond_m + bond_k2 * (sigb @ bond_q)
+                    eq = np.sqrt(np.maximum(np.einsum("ij,ij->i", sb, sigb), 1e-30))
+                    if part is not None:
+                        sb[n_ball:] = np.einsum("nij,ni->nj", part, sb[n_ball:])     # (back through the part counted)
                     parts.append((sb, eq, bond_limit))
                 srs = [rho_n ** _Q * f / lim for _, f, lim in parts]
                 smax = max((float(sr.max()) for sr in srs if len(sr)), default=0.0)
