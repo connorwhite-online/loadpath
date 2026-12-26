@@ -23,8 +23,9 @@ catch a phantom ridge or a lump before anyone looks:
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
-  `zebra_sweep` for moving stripes under one or more light axes, checked
-  on a tilted mirror, overlapping patches and six reopened Carrera panels,
+  `zebra_sweep` for moving stripes and `ZebraView` to change light axes
+  and stripe density on a fixed view. Checked on a tilted mirror,
+  overlapping patches and six reopened Carrera panels at three densities.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows,
@@ -1121,6 +1122,57 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     sample_pattern selects the same grid or rotated layout as zebra_surfaces.
     Optional edge_supersample reuses the finer silhouette rays as well.
     """
+    lights = _sweep_lights(camera, frames, axis, axes)
+    rays, render = _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
+                               supersample, sample_pattern, edge_supersample, background,
+                               sweep=frames > 1)
+    return _sweep_images(lambda light: _stripe_angles(rays, light), render, lights, frames, stripes)
+
+
+class ZebraView:
+    """Snapshot untrimmed patches for repeated zebra inspection.
+
+    Use the visibility and sampling options of zebra_surfaces. Change
+    stripe density, phase or world-space light direction without tracing
+    new rays. Build a new view for changes to geometry, camera, background
+    or sampling. In addition to coverage, keep three float64 ray components
+    and the last light's angle per visible sample, including edge samples.
+    For a single sequence, zebra_sweep can release the rays sooner.
+    """
+
+    def __init__(self, surfaces, camera, n=(161, 161), background=(255, 255, 255), *,
+                 spline_normals=False, ray_steps=0, boundary_factor=1, supersample=1,
+                 sample_pattern="grid", edge_supersample=None):
+        from types import SimpleNamespace
+
+        self._rays, self._render = _zebra_view(
+            surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
+            supersample, sample_pattern, edge_supersample, np.array(background, copy=True), sweep=True)
+        self._camera = SimpleNamespace(up=camera.up.copy(), right=camera.right.copy())
+        self._last = None
+
+    def _angles(self, light):
+        # Preserve signed zeros at atan2's branch cut for fractional counts.
+        key = tuple(v.tobytes() for v in light)
+        last = self._last
+        if last is not None and last[0] == key:
+            return last[1]
+        angles = _stripe_angles(self._rays, light)
+        self._last = (key, angles)
+        return angles
+
+    def image(self, stripes=14, axis=None, *, phase=0.):
+        """Return an independent RGB still at the requested phase in radians."""
+        angles = self._angles(_stripe_axes(self._camera, axis))
+        return self._render(_stripe_gray(stripes * angles, phase))
+
+    def sweep(self, frames, stripes=14, axis=None, *, axes=None):
+        """Iterate through one period per light as in zebra_sweep."""
+        lights = _sweep_lights(self._camera, frames, axis, axes)
+        return _sweep_images(self._angles, self._render, lights, frames, stripes)
+
+
+def _sweep_lights(camera, frames, axis, axes):
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
     if axes is None:
@@ -1132,12 +1184,12 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     lights = tuple(_stripe_axes(camera, direction) for direction in axes)
     if not lights:
         raise ValueError("axes must contain at least one light direction")
-    rays, render = _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
-                               supersample, sample_pattern, edge_supersample, background,
-                               sweep=frames > 1)
+    return lights
 
+
+def _sweep_images(angles, render, lights, frames, stripes):
     def period(light):
-        pattern = stripes * _stripe_angles(rays, light)
+        pattern = stripes * angles(light)
         return (render(gray) for gray in _sweep_grays(pattern, frames))
 
     # A single period needs only its pattern and mask. For multiple lights

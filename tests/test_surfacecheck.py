@@ -487,6 +487,41 @@ def test_zebra_sweep_perspective_and_phase_wrap():
             Q.zebra_surfaces(panels, cam, phase=bad, **options)
 
 
+def test_zebra_view_reuses_a_snapshot_for_stills_and_interleaved_sweeps():
+    from unittest.mock import patch
+
+    for sampling in ({}, dict(supersample=2, edge_supersample=4, sample_pattern="rotated")):
+        cam = Camera(position=(0., 0., 3.), direction="top", width=19, height=17, fov=50.)
+        panels = [_Panel([[[x+dx, y, z+x*y/3] for y in (-r, r)] for x in (-r, r)], 1, 1)
+                  for z, r, dx in ((0., .8, 0.), (.7, .4, .45))]
+        bg = np.arange(cam.width*cam.height*3).reshape(cam.height, cam.width, 3) % 256
+        options = dict(n=(3, 4), ray_steps=2, background=bg, **sampling)
+        axes = np.array([cam.right, cam.up])
+        still = Q.zebra_surfaces(panels, cam, stripes=10.5, phase=-.7, **options)
+        expected = list(Q.zebra_sweep(panels, cam, 3, axes=axes, **options))
+        with patch.object(Q, "_project_zebra", wraps=Q._project_zebra) as project, \
+                patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as shade:
+            view = Q.ZebraView(iter(panels), cam, **options)
+            bg[:] = 0
+            cam.right[:] = cam.up[:] = 0.
+            panels[0].poles[:] = 0.
+            sweep = view.sweep(3, axes=iter(axes))
+            axes[:] = 0.
+            np.testing.assert_array_equal(view.image(10.5, phase=-.7), still)
+            first = next(sweep)
+            np.testing.assert_array_equal(first, expected[0])
+            first.fill(0)
+            other = view.sweep(3)
+            assert shade.call_count == 1
+            np.testing.assert_array_equal(list(sweep), expected[1:])
+            np.testing.assert_array_equal(list(other), expected[:3])
+            assert project.call_count == 1 and shade.call_count == 2
+        with np.testing.assert_raises_regex(ValueError, "positive integer"):
+            view.sweep(0)
+        with np.testing.assert_raises_regex(ValueError, "stripe axis"):
+            view.image(axis=(0., 0., 0.))
+
+
 def test_zebra_sweep_shares_camera_rays_across_light_axes():
     from unittest.mock import patch
 

@@ -197,6 +197,24 @@ for perspective views with overlapping patches. The iterator keeps three
 extra float64 ray components per visible sample and computes one light's
 stripe pattern at a time.
 
+For repeated inspections, prepare a `ZebraView` once. Jump to any phase
+in radians or switch stripe density and light direction while reusing
+the same visible samples and reflected rays.
+
+```python
+view = surfacequality.ZebraView(patches, camera, ray_steps=2, supersample=2)
+detail = view.image(stripes=180, phase=0.3)
+for stripes in (45, 90, 180):
+    frames = view.sweep(36, stripes=stripes, axes=[(1, 0, 0), (0, 1, 0)])
+    for i, rgb in enumerate(frames):
+        Image.fromarray(rgb).save(f"zebra-{stripes}-{i:02d}.png")
+```
+
+The view keeps three ray components and the last light's angle per
+visible sample, plus coverage. Build a new view after changing the
+patches, camera, sampling or background. For a single sweep,
+`zebra_sweep` can free the rays earlier.
+
 When fine stripes flicker or break into steps, try `supersample=2` on
 `zebra_surface`, `zebra_surfaces` or `zebra_sweep`. The default is one
 ray at the pixel centre. A value of 2 shades a 2 × 2 grid per pixel and
