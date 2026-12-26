@@ -1529,6 +1529,49 @@ def test_fairing_keeps_multiple_spans_across_a_double_crown():
         assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def _curved_strip(cols, rows, bend, crown):
+    x = np.linspace(-1., 1., cols)
+    sheet = _panel_sheet(400*x, 0*x, rows)
+    u = sheet.vertices[:, 0]/400
+    v = sheet.vertices[:, 1]*(2/(rows-1)) - 1
+    sheet.vertices[:, 1] = 30*(v - .5*u**2)
+    sheet.vertices[:, 2] = 20*u**2 + bend*u**4 - 4*u**2*v + crown*v**2 - 2*u**2*v**2
+    return sheet
+
+
+def test_fairing_can_use_normals_without_adding_knots():
+    from loadpath import classa, panelerror, paneltrim
+
+    sheet = _curved_strip(17, 7, 0., 2.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["poles"] == [10, 10]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for axis in ("u", "v"):
+        np.testing.assert_array_equal(trial.breaks(axis), base.breaks(axis))
+    for key in ("rmsDeviation", "meanDeviation", "maxDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_rejects_a_dense_retry_that_worsens_stripes():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # Both combs improve on this strip, but a strip light across the
+    # short axis shows a larger peak in reflection variation.
+    sheet = _curved_strip(29, 15, 2., 1.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    check.assert_called_once()
+
+
 def test_fairing_rejects_a_sharper_oblique_section():
     from loadpath import paneltrim
 

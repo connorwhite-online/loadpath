@@ -2341,6 +2341,39 @@ times exclude the search, STEP export and readback. Both searches
 kept the same 75 improvements. The STEP data and three zebra views
 matched exactly.
 
+When bisection exceeds the pole budget and the alternative grids
+fail, retry the original square grid with facet normals. Set the
+jerk weight with the position fit on the rectangle and trim. Blend
+the slope fit in the original basis and keep the same motion,
+normal, section, comb and distance checks. Also reject an increase
+in RMS or peak reflection variation at vertices under either axial
+or diagonal light in the principal view.
+Two curved strips passed the other checks but raised interior RMS
+reflection variation by 1.67% and 0.51%. This screen rejected both.
+
+On the disjoint Carrera run against `6ff2f423`, 35 cuts reached
+the retry. Only the strip below the rear grille changed (STEP face
+57). It kept its 10 × 10 poles, UV trim and C4 continuity at
+the internal knots. At grid 427 after STEP import, curvature
+variation energy fell 38.28% and peak rate fell 23.18%. At three
+interior sites per triangle over 180 lights, RMS reflection
+variation fell 18.86% and the sampled peak fell 22.76% in the
+principal view. Both fell for every light across four additional
+15° camera tilts, though direction RMS rose in 19 of 720 cases.
+
+Centre RMS fell from 0.4303 to 0.4215 mm and the triangle bound
+from 1.2908 to 1.2491 mm. Of 700 centres, 413 moved closer to
+the mesh and 287 farther, with a largest increase of 0.1185 mm.
+The count over 0.5 mm rose from 198 to 218. That limit applies
+to vertex RMS, which fell from 0.5000 to 0.4992 mm. The 163 open
+faces still cover 88.68% of the selected paint and glass by area.
+They passed A+ individually, with no joins graded.
+
+Across three warm pairs on one logical CPU, fairing the 163 fixed
+cuts took 84.48 vs 93.36 CPU seconds (medians, +10.5%). The 35
+eligible cuts took 8.44 vs 17.34 seconds. These times exclude
+search, STEP export and readback.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
