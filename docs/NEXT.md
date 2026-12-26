@@ -77,6 +77,11 @@ Open, in order of weight:
     The stress-limited optimizer (`constrained.py`) reads it near loads but not beside supports, where the checks
     answer with a heavier outcome. Reading it there too was tried on one part (the thermal-duty-cycle tutorial's
     cold PETG mount, no lighter for it); judge it on the whole eval table. ([PHYSICS.md](PHYSICS.md) section 2)
+    A search can also pick on voxels what its tet confirm must refuse: the robot turret's base screws carry
+    1010 N each (moments about the screws) through a 3 mm plate, 18 MPa of shear on a 6 mm head's rim, 31 MPa von Mises.
+    Tets at 1.5 mm read 29-31 there, voxels as thick as the plate 11-16. No mass fixes a plate the study fixes, so the
+    search climbs to 406 g and ends without a pass. A screw's force over its head's rim is known from the reactions:
+    check that by hand formula before the search, and say so.
 
 Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
 Items marked Fixed there are not repeated here.
