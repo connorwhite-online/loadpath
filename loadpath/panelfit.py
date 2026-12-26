@@ -10,7 +10,8 @@ on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products and solves,
 and the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
-two-span crown and the joined Carrera windshield.
+two-span crown and the joined Carrera windshield. Compared the
+polynomial trial screens with fresh OpenCascade faces on the same nets.
 """
 from functools import partial
 from typing import NamedTuple
@@ -134,19 +135,21 @@ def fit_panel(x, y, z, tol, *, seams=((), ())):
     return _face(x, y, z, tol, layout, u, v, h, offset)
 
 
-def _height_surface(x, y, layout, h, offset):
+def _height_poles(x, y, layout, h, offset):
     px, py = x[0] + np.ptp(x) * layout.greville("u"), y[0] + np.ptp(y) * layout.greville("v")
-    poles = np.stack(np.broadcast_arrays(px[:, None], py[None, :], h + offset), axis=-1)
-    return layout.with_poles(poles)
+    return np.stack(np.broadcast_arrays(px[:, None], py[None, :], h + offset), axis=-1)
+
+
+def _height_fit(z, tol, u, v, h):
+    error = u.B @ h @ v.B.T - z
+    p99 = float(np.percentile(abs(error), 99))
+    return {"poles": [u.n, v.n], "degree": [u.degree, v.degree], "rms": float(np.sqrt(np.mean(error**2))),
+            "p99": p99, "max": float(abs(error).max()), "pass": bool(p99 <= tol)}
 
 
 def _face(x, y, z, tol, layout, u, v, h, offset):
-    error = u.B @ h @ v.B.T - z
-    p99 = float(np.percentile(abs(error), 99))
-    face = _height_surface(x, y, layout, h, offset).face()
-    return face, {
-        "poles": [u.n, v.n], "degree": [u.degree, v.degree], "rms": float(np.sqrt(np.mean(error**2))),
-        "p99": p99, "max": float(abs(error).max()), "pass": bool(p99 <= tol)}
+    poles = _height_poles(x, y, layout, h, offset)
+    return layout.with_poles(poles).face(), _height_fit(z, tol, u, v, h)
 
 
 @njit(cache=True)
@@ -451,7 +454,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             # No positive step can reduce jerk. If bracketing exposes an
             # extra turn on the blend, penalize its linearized leg angles
             # a + P (h - c), at equal initial cost to the height residual.
-            surface = _height_surface(x, y, layout, tol * blend, offset)
+            surface = layout.with_poles(_height_poles(x, y, layout, tol * blend, offset))
             penalty = highlight._bracket_penalty(surface, (np.ptp(x), np.ptp(y)),
                                                  (stations, stations), tol * np.eye(n))
             if penalty is None:
@@ -489,16 +492,21 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         change = (A @ delta.reshape(blend.shape) @ B.T).ravel()
         fraction = _repair_fraction(minimum, error, change, angles, P @ delta)
 
+    # The full rectangular chart keeps its clamped polynomial basis.
+    # Share basis rows only. Moving the first pole also moves the origin.
+    evaluator = classa._BSplineFace.from_surface(layout, cache_grid=True)
+
     def candidate(p, reference):
         net = p.reshape(blend.shape)
         if not np.all(abs(A @ net @ B.T - z).ravel() <= limit):
             return None
-        face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * net, offset)
+        fit = _height_fit(tol * z, tol, u, v, tol * net)
         if all(fit[key] < reference[key] for key in ("rms", "p99", "max")):
-            return face, fit
+            return _height_poles(x, y, layout, tol * net, offset), fit
 
-    def clear(face, axis):
-        return highlight._regular_span_combs(classa._face_eval(face), (axis, axis), reverse=True)
+    def clear(poles, *axes):
+        evaluator._replace_polynomial_poles(poles)
+        return all(highlight._regular_span_combs(evaluator, (axis, axis), reverse=True) for axis in axes)
 
     blocked = None
     for attempt in range(_POLISH_TRIALS):
@@ -511,9 +519,9 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             return None
         option = candidate(trial, stats)
         if option is not None and clear(option[0], stations):
-            face, fit = option
+            poles, fit = option
             break
-        blocked = trial if option is not None else None
+        blocked = (trial, option[0]) if option is not None else None
         # Retry the jerk minimum before halving a rejected repair.
         fraction = minimum if fraction > minimum else fraction * .5
     else:
@@ -522,20 +530,21 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     # Spend at most one remaining trial recovering the last rejected
     # ordinary step. Preserve the shorter step on any failure.
     if penalty is None and blocked is not None and attempt + 1 < _POLISH_TRIALS:
-        surface = _height_surface(x, y, layout, tol * blocked.reshape(blend.shape), offset)
+        rejected, rejected_poles = blocked
+        surface = layout.with_poles(rejected_poles)
         try:
-            p = _correct_turns(surface, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked,
+            p = _correct_turns(surface, (np.ptp(x), np.ptp(y)), stations, tol, c, rejected,
                                z.ravel() / limit, evaluate, row, modes)
         except (ValueError, np.linalg.LinAlgError):
             p = None
         if p is not None and 0 <= p @ (E @ p) < energy:
             corrected = candidate(p, fit)
-            if corrected is not None and all(clear(corrected[0], a) for a in (stations, stations[::2])):
+            if corrected is not None and clear(corrected[0], stations, stations[::2]):
                 info = dict(stats, **corrected[1], turnCorrection=True, projectedFraction=float(2 * fraction))
-                picked = select(corrected[0], info)
+                picked = select(layout.with_poles(corrected[0]).face(), info)
                 if picked is not None:
                     return picked
-    return select(face, dict(stats, **fit, projectedFraction=float(fraction)))
+    return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
 def _refair(x, y, z, tol, seams, *, polish=False):

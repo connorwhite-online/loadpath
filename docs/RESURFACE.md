@@ -357,6 +357,42 @@ decode, all five panels, STEP export and routine checks, median wall
 time rose from 816 to 830 ms (24 pairs, +1.8%, 95% bootstrap interval
 −3.3% to +8.8% with opposite-order pairs resampled together).
 
+### Screening polish steps on the polynomial net
+
+For one projected blend the rectangular chart and its clamped knots
+are fixed. Reuse the spline basis rows within the existing cache limit,
+recentring every trial on its own first pole. Build an OpenCascade face
+only for steps that reach whole-panel grading. Reuse its geometry at
+12, 36 and 72 stations. On a pass/fail walk, stop revisiting rows as
+soon as one exceeds the turn limit after splitting at straight rests.
+Full reports still find the largest count.
+
+Compare the joined polish command above against `cfb37841`. For the
+windshield projection the number of trial faces built fell from six to
+one and detailed rest checks fell from 356 to four. All decisions,
+derivatives and curvature combs matched on the 12 projection and
+penalty grids across the windshield, rear glass and roof, including
+rejected trials. The five STEP data sections, zebra renders and
+deviation images remained byte-identical. The unpolished windows
+also retained their original geometry. The wiper control still failed.
+
+At 640 × 640 independent cell centres per window, the positions and
+normals on the reopened faces matched exactly. Windshield RMS remained
+0.20570 mm, p99 0.44550 mm and peak 0.68948 mm. All four joins kept A+
+at 101, 211, 256, 307 and 389 stations. The uncut windshield still had
+extra turns on three of the 39 square and three of the 50 crossed grids.
+
+In 48 alternating warm pairs on one logical CPU, median time for the
+windshield projection including combs fell from 45.3 to 34.0 ms
+(24.8% reduction, 95% bootstrap interval 21.3–27.0%
+less time). The full windshield fit fell from 165.9 to 150.0 ms.
+With one decode, all five exports and routine checks, batch wall time
+fell from 854 to 784 ms in two 24-pair runs starting in opposite
+orders (36 of 48 faster, 95% interval 2.2–13.8% less time, resampling
+opposite-order pairs together within each run). Batch timing was
+variable. The separate three-run benchmark with one decode went from
+6.89 to 6.31 panels/s.
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

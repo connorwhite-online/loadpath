@@ -450,6 +450,8 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     accepted = whole["pass"] and fit["pass"]
     if not accepted or (polish and fit["max"] > tolerance):
         def polished_grade(trial):
+            # Grade all three grids on one unchanged world-space face.
+            trial = classa._Inspection(trial)
             grade = turned.grade(trial, "A+")
             if grade["pass"] and classa.check(trial, target="A+", grid=_POLISH_GRID)["pass"]:
                 return grade

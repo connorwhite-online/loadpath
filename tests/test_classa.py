@@ -1067,6 +1067,18 @@ def test_open_comb_peak_preserves_rests_and_angular_threshold():
             assert C._open_comb_peak(values, lengths, eps) == max(len(row[2]) for row in rows)
 
 
+def test_open_comb_screen_stops_only_after_a_confirmed_excess():
+    # A straight rest splits the first pair of teeth. Only the bracketed
+    # walk rejects the second row. A full report needs the third row too.
+    k = np.array([[0, 1, 0, 1, 0, 0, 0],
+                  [1, 3, 2.1, 2.2, 3.15, 2, 2],
+                  [0, 1, -1, 1, -1, 1, 0]], float)
+    ds = np.ones_like(k)
+    assert C._open_comb_peak(k[:1], ds[:1], 1., bracket=True, stop_on_excess=True) == 1
+    assert C._open_comb_peak(k, ds, 1., bracket=True, stop_on_excess=True) == 3
+    assert C._open_comb_peak(k, ds, 1., bracket=True) == 5
+
+
 def test_fit_brackets_late_turns_without_changing_the_grade_walk():
     # The drop from 3 to 2.1 is too short to confirm the reversal.
     # By the time it registers at 2.2 the dip is already behind us.
@@ -1527,6 +1539,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
+         test_open_comb_screen_stops_only_after_a_confirmed_excess,
          test_fit_brackets_late_turns_without_changing_the_grade_walk,
          test_bracket_replay_keeps_both_rest_decisions,
          test_trim_gaps_separate_turns_and_inflections,

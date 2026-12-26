@@ -2292,6 +2292,38 @@ def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
     assert np.all(after <= np.maximum(before, stats["p99"]))
 
 
+def test_panel_polish_reuses_spline_rows_and_only_builds_the_selected_face():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # Changing the first height changes the local frame. Use unequal
+    # basis sizes and a translated crown to expose stale coordinates.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    z = 1e4 + 3*(x*x + y*y) + (x*y)**4
+    _, _, improve = next(panelfit._refair(50*t, 40*t, z, .2, ([0], []), polish=True))
+    full, _ = improve()
+    screens = []
+    check = highlight._regular_span_combs
+
+    def reject_first(ev, axes, *, reverse):
+        passed = check(ev, axes, reverse=reverse)
+        screens.append((ev, ev.origin.copy(), ev.A.copy(), ev._grid_bytes))
+        return passed and len(screens) > 1
+
+    with patch.object(highlight, "_regular_span_combs", reject_first):
+        with patch.object(sf, "face", wraps=sf.face) as build:
+            short, _ = improve()
+    assert build.call_count == 1
+    (first, start, _, size), (second, moved, _, reused) = screens
+    assert first is second and start[2] != moved[2]
+    assert 0 < size == reused <= sf._BASIS_CACHE_MAX_ENTRY
+    for (_, origin, net, _), face in zip(screens, (full, short)):
+        fresh = classa._face_eval(face)
+        np.testing.assert_array_equal(origin, fresh.origin)
+        np.testing.assert_array_equal(net, fresh.A)
+
+
 def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool

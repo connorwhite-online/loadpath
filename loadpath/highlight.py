@@ -1759,7 +1759,7 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
         for step in ((1, -1) if reverse else (1,)):
             path = t[::step]
             ds = speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
-            turns = classa._open_comb_peak(k[:, ::step], ds, eps, bracket=True)
+            turns = classa._open_comb_peak(k[:, ::step], ds, eps, bracket=True, stop_on_excess=True)
             if turns > classa.EXTREMA_OPEN:
                 return False
     return True
