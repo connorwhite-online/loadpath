@@ -724,6 +724,24 @@ def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
         paneltrim.fit_trimmed_panel(ripple, .20)
 
 
+def test_cone_scores_match_individual_views_at_thresholds():
+    from unittest.mock import patch
+    from loadpath import paneltrim, surfacing
+
+    rng = np.random.default_rng(73)
+    normals = rng.normal(size=(37, 3))
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    views = paneltrim._cone_directions(2)[:11]
+    area = np.geomspace(.01, 100., len(normals))
+    # Put a facet exactly on each boundary. A single rounded dot
+    # product can change membership and the order of tied proposals.
+    limits = np.array([(normals @ view)[i] for i, view in enumerate(views)])
+    expected = [[area[normals @ view > limit].sum() for view in views] for limit in limits]
+    for count in (1, 5, len(views)):
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", count * area.nbytes):
+            np.testing.assert_array_equal(paneltrim._cone_scores(normals, area, views, limits), expected)
+
+
 def test_cone_connectivity_matches_reference_cuts_and_island_ownership():
     from loadpath import paneltrim as P
 

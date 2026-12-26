@@ -5,6 +5,8 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
+Blocked cone scores are checked against individual views at threshold
+ties and against the ordered proposals on the Carrera sheets.
 The area bound for keeping staged fits is checked against exhaustive
 choices on overlapping strips and the disjoint Carrera STEP export.
 Fixed-cut fairing with bisection, trisection and pole redistribution
@@ -37,6 +39,8 @@ Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
 """
+from functools import lru_cache
+
 import numpy as np
 from numba import njit
 
@@ -433,6 +437,34 @@ def _cone_adjacency(adjacency, count):
     return offsets, neighbours
 
 
+@lru_cache(maxsize=2)
+def _cone_directions(level):
+    """Only the two unit spheres are shared. Each sheet has its own frame."""
+    import trimesh
+
+    directions = np.array(trimesh.creation.icosphere(subdivisions=level).vertices)
+    directions.flags.writeable = False
+    return directions
+
+
+def _cone_scores(normals, area, views, limits):
+    """Sum face areas in mesh order, including for nearly tied views."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    scores = np.zeros((len(limits), len(views)))
+    widest = limits.min()
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (len(normals) * normals.itemsize))
+    for start in range(0, len(views), block):
+        # Keep one column per product. A wide matrix multiply can round
+        # across a cone boundary and disagree with the selected view.
+        dots = (normals @ views[start:start+block, :, None])[..., 0]
+        empty = dots.max(axis=1) <= widest
+        for i in np.flatnonzero(~empty):
+            scores[:, start+i] = [area[dots[i] > threshold].sum() for threshold in limits]
+        del dots
+    return scores
+
+
 def _cones(mesh, min_area, angles, trim_spurs, level):
     """Propose local height fields on a sheet which turns through a fold.
 
@@ -442,8 +474,6 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
     view sphere in the principal frame so rotating the part rotates the
     views (assuming distinct principal moments).
     """
-    import trimesh
-
     incidence = mesh.faces_sparse.astype(float).tocsr()
 
     def unit(v):
@@ -451,21 +481,15 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
         return v / np.where(length > 0, length, 1.)
 
     normals = unit(incidence.T @ unit(incidence @ mesh.triangles_cross))
-    area = mesh.area_faces
+    area = np.asarray(mesh.area_faces)
     _, frame = _frame(mesh)
     # At subdivision 2 there are 162 views, about one per 10-degree
     # spherical cap. The next subdivision halves the angular spacing.
-    views = trimesh.creation.icosphere(subdivisions=level).vertices @ frame
+    views = _cone_directions(level) @ frame
     limits = np.cos(np.radians(angles))
     if not len(limits):
         return
-    widest = limits.min()
-    scores = np.zeros((len(limits), len(views)))
-    for j, view in enumerate(views):
-        dot = normals @ view
-        if dot.max() <= widest:  # no faces even in the widest cone
-            continue
-        scores[:, j] = [area[dot > threshold].sum() for threshold in limits]
+    scores = _cone_scores(normals, area, views, limits)
 
     offsets, neighbours = _cone_adjacency(mesh.face_adjacency, len(area))
     ids = np.arange(len(area))

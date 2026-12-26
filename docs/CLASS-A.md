@@ -1829,6 +1829,19 @@ similar normals. Only the normals used for segmentation are averaged.
 The quintic fits use the original vertices, with 6 to 10 poles per axis.
 The search checks curvature combs on 12, 36 and 72 samples per direction.
 
+The cone search reuses the two unit spheres and rotates them into each
+sheet's frame. It projects a block of views at once, keeping a single
+column per matrix product and summing areas in face order to preserve
+threshold ties. The dot products now occupy up to 2 MiB per block
+(at least one view) in place of one value per face.
+
+Across 92 searches on 87 distinct Carrera sheets at both resolutions,
+all 369,840 scores and 1,979 ordered proposals matched `5ce66011`.
+Median CPU time for cone search fell from 2.475 to 1.808 s across eight
+paired runs on one CPU, alternating the order after warmup.
+This excludes fitting and export. The 163 disjoint open faces, STEP
+geometry and three zebra views were unchanged.
+
 Within each smooth component a binary optimisation chooses the largest
 total source area from the proposals, allowing each source vertex in at
 most one patch. A failed fit leaves its triangles available to other
