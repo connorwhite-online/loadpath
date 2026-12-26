@@ -19,9 +19,10 @@ on a single span is checked on a crown and a reopened Carrera trim.
 Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
-derivatives, a tapered crown and reopened Carrera trims. Batched
-light energies and their complex steps are checked against separate
-lights on sloped graphs and the dense Carrera retries. Shorter
+derivatives, a tapered crown and reopened Carrera trims, including
+fits at the vertex RMS limit. Batched light energies and their
+complex steps are checked against separate lights on sloped graphs
+and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
 reopened Carrera trims. Batched section rates are checked against
 separate directions at vertices and edge midpoints.
@@ -897,7 +898,7 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. In addition to
-    normal sections, a peak-limited fit can target the reflected field
+    normal sections, a dense fit can target the reflected field
     directly. The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1001,8 +1002,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    Try common descent on a sparse or peak-limited dense fit, or
-    after bisecting a single span in both directions.
+    Try common descent in the original basis when bisection exceeds
+    the budget, or after bisecting a single span in both directions.
     """
     from . import classa, panelerror, surfacing
 
@@ -1035,9 +1036,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     elif dense and n * m > len(points):
         balance_layout = (n, m)
         objectives = ("jerk", "sections")
-    elif dense and triangle_precision is not None and rms < fit["rmsTolerance"] * (1 - tol):
-        # A local peak can stop the height fit before it spends the RMS
-        # budget. Try redistributing curvature in the same control net.
+    elif dense and triangle_precision is not None:
+        # The stripe step must descend in vertex RMS. It can therefore
+        # redistribute curvature even when the fit used the full budget.
         balance_layout = (n, m)
         objectives = ("stripes",)
 
@@ -1544,6 +1545,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     normals and the same motion and midpoint checks as for guided
     multi-span bisection. On this grid also preserve RMS and peak
     reflection variation for four strip lights in the principal view.
+    If that fails with at least as many vertices as poles and a
+    whole-triangle bound, try a common descent step in the same basis.
+    Check midpoint distances and eight strip lights on this step.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every

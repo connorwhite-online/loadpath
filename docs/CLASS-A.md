@@ -2642,6 +2642,30 @@ largest call (2,765 sites). Blocking limited it to 2.56 MiB vs the
 previous 19.81 MiB on 49,770 repeated sites. All 163 STEP faces,
 90 accepted fairings and 93 historical comb measurements matched.
 
+An active vertex RMS limit can still leave room to improve the
+reflections. The common descent step requires a negative directional
+derivative of squared vertex error and stops at its minimum along
+the ray. Dense fits now try that step even at the RMS limit, with
+the same checks on the actual rounded poles and trimmed face.
+
+Against `550dc2ae`, this faired one more Carrera cut (90 → 91).
+On reopened face 54 the whole-triangle deviation bound fell from
+1.952 to 1.921 mm. Curvature variation energy and peak rate fell on
+all five grids from 72 to 427, by 5.22% and 3.46% at 427. Across
+180 lights, interior field RMS fell 1.28% and rim RMS fell 2.38%.
+Spacing improved, though direction RMS rose 0.41% and 0.66%
+respectively. The 99th percentile facet angle rose 7.16° → 7.21°.
+Of 8,946 interior samples, 4,242 moved farther from the source by
+up to 0.120 mm, though distance RMS fell from 0.512 to 0.508 mm.
+On a tapered crown at the same RMS limit, energy fell 58.9% at 216.
+
+All 163 disjoint open faces retained A+ individually, covering 88.68%
+of the seven selected nodes. They test no joins. The separate 24
+Carrera and eight synthetic joins retained A+ at six densities.
+Median CPU time for fairing the 163 fixed cuts rose from 16.49 to
+17.81 seconds in four alternating warm pairs on one logical CPU,
+excluding search and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

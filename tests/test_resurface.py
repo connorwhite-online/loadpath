@@ -1868,6 +1868,27 @@ def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_stripe_descent_can_improve_a_trim_at_the_vertex_rms_limit():
+    from loadpath import classa, paneltrim
+
+    # The fit has used the RMS budget, but the same control net still
+    # admits a direction that reduces both vertex error and curvature rate.
+    sheet = _tapered_crown(15., 4., cols=15, rows=7)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    assert base.fit["rmsDeviation"] >= .5 * (1 - np.sqrt(np.finfo(float).eps))
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["poles"] == base.fit["poles"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("rmsDeviation", "meanDeviation", "maxDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
     from loadpath import paneltrim, surfacing
 
