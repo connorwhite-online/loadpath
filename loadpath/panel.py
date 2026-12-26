@@ -8,13 +8,14 @@ the STEP on staggered rays, independently of the fit and curvature comb.
 Optional joins are knots of one C3 fit. Check the uncut comb as well so
 a ripple cannot disappear by straddling a seam. Checked on overlapping
 sheets, narrow trim and the Carrera roof and hood (RESURFACE.md).
-Checked the lattice projection against full-scene first hits and the
-batched NumPy projection on the joined Carrera windows.
+Checked indexed triangle projection and lattice order against full-scene
+first hits and the batched NumPy projection on the joined Carrera windows.
 Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
 Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
 """
+import math
 import os
 import time
 
@@ -182,23 +183,37 @@ def _edge_areas(a, b, c, d, e, f):
 _scalar_areas = njit(cache=True)(_edge_areas)
 
 
-@njit(cache=True)
-def _project_grid(heights, x, y, triangles, bounds):
-    """Visit each triangle's projected rows directly, without expanding pairs."""
-    u, v, w = triangles
-    lo, hi, left, right = bounds
-    for k in range(len(lo)):
-        if left[k] == right[k]:
+@njit(cache=True, boundscheck=True)
+def _project_grid(heights, x, y, vertices, faces):
+    """Project one indexed triangle at a time. Both ends of each box count."""
+    for k in range(len(faces)):
+        v0, v1, v2 = faces[k, 0], faces[k, 1], faces[k, 2]
+        x0, x1, x2 = vertices[v0, 0], vertices[v1, 0], vertices[v2, 0]
+        lo = np.searchsorted(x, min(x0, x1, x2))
+        hi = np.searchsorted(x, max(x0, x1, x2), side="right")
+        if lo == hi:
             continue
-        p, q, r = w[0, k], w[1, k], w[2, k]
-        for i in range(lo[k], hi[k]):
-            a, b, c = u[0, k] - x[i], u[1, k] - x[i], u[2, k] - x[i]
-            for j in range(left[k], right[k]):
-                d, e, f = v[0, k] - y[j], v[1, k] - y[j], v[2, k] - y[j]
+        y0, y1, y2 = vertices[v0, 1], vertices[v1, 1], vertices[v2, 1]
+        left = np.searchsorted(y, min(y0, y1, y2))
+        right = np.searchsorted(y, max(y0, y1, y2), side="right")
+        if left == right:
+            continue
+        p, q, r = vertices[v0, 2], vertices[v1, 2], vertices[v2, 2]
+        for i in range(lo, hi):
+            a, b, c = x0 - x[i], x1 - x[i], x2 - x[i]
+            for j in range(left, right):
+                d, e, f = y0 - y[j], y1 - y[j], y2 - y[j]
                 A, B, C, area, hit = _scalar_areas(a, b, c, d, e, f)
                 if hit:
                     z = (A*p + B*q + C*r) / area
                     heights[i, j] = np.maximum(heights[i, j], z)
+
+
+def _lattice_axis(values):
+    # Requesting first occurrences selects a stable sort in NumPy. It
+    # can merge the ordered runs in the fitting and midpoint grids.
+    stations, _, index = np.unique(values, return_index=True, return_inverse=True)
+    return stations, index
 
 
 def _heights(mesh, xy):
@@ -208,20 +223,22 @@ def _heights(mesh, xy):
     Carrera scene in bench/porsche_panels.py. Scattered queries still use
     the ray accelerator rather than building a mostly empty lattice.
     """
-    x, row = np.unique(xy[:, 0], return_inverse=True)
-    y, col = np.unique(xy[:, 1], return_inverse=True)
+    # A prefix already gives a lower bound on the product size. The
+    # smallest square larger than the ray count can rule out a lattice
+    # on scattered points before sorting and indexing both full axes.
+    prefix = xy[:math.isqrt(len(xy)) + 1]
+    if len(np.unique(prefix[:, 0])) * len(np.unique(prefix[:, 1])) > len(xy):
+        return _ray_heights(mesh, xy)
+    x, row = _lattice_axis(xy[:, 0])
+    y, col = _lattice_axis(xy[:, 1])
     if len(x)*len(y) > len(xy):
         return _ray_heights(mesh, xy)
-    u, v, w = np.asarray(mesh.vertices)[np.asarray(mesh.faces)].transpose(2, 1, 0)
-    # Enumerate just the grid points inside each projected bounding box.
-    lo = x.searchsorted(u.min(axis=0))
-    hi = x.searchsorted(u.max(axis=0), side="right")
-    left = y.searchsorted(v.min(axis=0))
-    right = y.searchsorted(v.max(axis=0), side="right")
+    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
     heights = np.full((len(x), len(y)), -np.inf)
-    fast = (hasattr(_project_grid, "py_func") and xy.dtype == u.dtype == np.float64 and len(u) == 3)
+    fast = (hasattr(_project_grid, "py_func") and xy.dtype == vertices.dtype == np.float64
+            and faces.dtype == np.int64 and vertices.shape[1:] == faces.shape[1:] == (3,))
     project = _project_grid if fast else _project_batches
-    project(heights, x, y, (u, v, w), (lo, hi, left, right))
+    project(heights, x, y, vertices, faces)
     h = heights[row, col]
     missed = np.count_nonzero(~np.isfinite(h))
     if missed:
@@ -229,10 +246,14 @@ def _heights(mesh, xy):
     return h
 
 
-def _project_batches(heights, x, y, triangles, bounds):
+def _project_batches(heights, x, y, vertices, faces):
     """Vectorized fallback for other dtypes and runs without JIT."""
-    u, v, w = triangles
-    lo, hi, left, right = bounds
+    u, v, w = vertices[faces].transpose(2, 1, 0)
+    # Enumerate just the grid points inside each projected bounding box.
+    lo = x.searchsorted(u.min(axis=0))
+    hi = x.searchsorted(u.max(axis=0), side="right")
+    left = y.searchsorted(v.min(axis=0))
+    right = y.searchsorted(v.max(axis=0), side="right")
     width = right - left
     counts = (hi - lo) * width
     ends = counts.cumsum()
@@ -363,7 +384,7 @@ class _PanelMap:
         else:
             # Together the three withheld groups occupy every cell of
             # the half-step lattice except the original fitting sites.
-            (x, i), (y, j) = [np.unique(a, return_inverse=True) for a in xy.T]
+            (x, i), (y, j) = [_lattice_axis(a) for a in xy.T]
             points = self.evaluate_grid(x, y, normals=False)[0][i, j]
         source = np.column_stack((xy, heights)) @ self.frame
         error = np.linalg.norm(points - source, axis=1)

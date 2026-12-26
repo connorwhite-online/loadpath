@@ -111,6 +111,30 @@ Numba initialized and the mesh decoded, the first roof selection and
 projection took a median 665 ms with an empty cache and 13 ms with
 cached code across three fresh processes each.
 
+The projector now reads one triangle at a time from the vertex and
+face arrays. It keeps both ends of each projected interval, including
+hits exactly on the rim. Stable sorting takes advantage of the ordered
+rows in the fitting and midpoint grids. For scattered rays, even a
+prefix can prove that the product of the two axis counts already
+exceeds the number of rays. In that case the ray index takes over
+without sorting the full query.
+
+Compared with `a93fae5b` on the pinned `--joined --polish` run, all
+47,045 heights matched byte for byte. The largest difference from
+full-scene ray hits was 2.16 × 10⁻¹² mm. All five STEP data sections
+and all four benchmark zebras were identical. Across 48 alternating
+warm pairs on one logical CPU with one BLAS thread, the five sampling
+stages together fell from 12.32 to 6.74 ms (45.3% less, 95% bootstrap
+interval 42.2–47.1% less, pairing opposite orders as above). The full
+batch with one decode took 608 → 599 ms, an inconclusive change
+(interval −4.7% to +2.6%).
+
+With the meshes already cropped, the largest per-window peak traced
+by `tracemalloc` in `_heights` fell from 868 to 455 KiB (median of
+eight pairs). Compiling the projector costs more. With only that kernel
+uncached, the first roof projection took 227 → 316 ms across eight
+alternating pairs.
+
 To inspect a specific layer, pass its exact name with `--material` or
 `load_panel_mesh(path, material="paint")`. This selects triangles before
 placing instances. The selected material must cover the entire rectangle.

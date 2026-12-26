@@ -435,6 +435,56 @@ def test_panel_heights_resolve_a_depth_step_one_ulp_from_the_edge():
         np.testing.assert_array_equal(panel._heights(mesh, xy), [-4, -2, -2, -2, -2, -4])
 
 
+def test_panel_heights_clip_indexed_faces_to_nonuniform_grid():
+    """The ramp hides the floor up to and including all four projected bounds."""
+    import trimesh
+    from loadpath import panel
+
+    vertices = [[-2, -2, -1], [2, -2, -1], [2, 2, -1], [-2, 2, -1],
+                [-.5, -1, 0], [1, -1, 3], [1, .5, 4.5], [-.5, .5, 1.5],
+                [-1, 0, 7], [.1, .3, 8], [.3, .9, 8], [.9, 2.7, 8]]
+    # The first face touches just one ray. The second falls between rows
+    # x=0 and x=1. Testing it outside its box would give a false hit at
+    # (0, 0), where two signed areas round to zero and the third is positive.
+    # Draw the floor last, behind both windings of the ramp.
+    faces = [[3, 8, 0], [9, 10, 11], [4, 5, 6], [4, 7, 6], [0, 1, 2], [0, 2, 3]]
+    mesh = trimesh.Trimesh(vertices, faces, process=False)
+    xy = panel._grid([-1., -.5, -.25, 0., 1., 1.5], [-1.5, -1., 0., .5, 1.])
+    x, y = xy.T
+    ramp = (-.5 <= x) & (x <= 1) & (-1 <= y) & (y <= .5)
+    expected = np.where(ramp, 2*x + y + 2, -1.)
+    expected[(x == -1) & (y == 0)] = 7
+    # These dyadic rays are identical in the float32 NumPy fallback.
+    for dtype in (np.float64, np.float32):
+        np.testing.assert_array_equal(panel._heights(mesh, xy.astype(dtype)), expected)
+
+
+def test_panel_heights_reject_invalid_vertex_even_between_rows():
+    import trimesh
+    from loadpath import panel
+
+    mesh = trimesh.Trimesh([[.1, 0, 1], [.2, 1, 1], [.3, 0, 1]], [[0, 1, 3]], process=False)
+    with np.testing.assert_raises(IndexError):
+        panel._heights(mesh, panel._grid([0., 1.], [0., 1.]))
+
+
+def test_panel_heights_route_scattered_rays_in_caller_order():
+    from unittest.mock import patch
+    from loadpath import panel
+
+    # Both orders have more lattice sites than rays. Only the first
+    # prefix of four points proves that without indexing all nine.
+    xy = np.array([(i, i) for i in range(4)] + [(0, i) for i in range(5)], float)
+    mesh = object()
+    with patch.object(panel, "_lattice_axis", wraps=panel._lattice_axis) as index:
+        for rays in (xy, xy[::-1]):
+            with patch.object(panel, "_ray_heights") as cast:
+                assert panel._heights(mesh, rays) is cast.return_value
+                cast.assert_called_once_with(mesh, rays)
+            if rays is xy:
+                index.assert_not_called()
+
+
 def test_panel_window_retains_crossings_and_rim_in_every_view():
     import trimesh
     from loadpath import panel
