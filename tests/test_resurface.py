@@ -2180,6 +2180,29 @@ def test_stripe_descent_retries_from_the_original_after_a_reflection_failure():
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
 
 
+def test_stripe_descent_shortens_a_step_when_the_worst_reflection_moves():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["fairFraction"] == .5
+    # The full step passes both combs but moves one light's peak to a
+    # worse vertex. The half step must pass against the original trim.
+    full, half = [c for c in check.call_args_list if c.kwargs["bisect"]]
+    assert full.kwargs["moved_peaks"] == [157.5]
+    assert full.args[3] is half.args[3] is before and half.args[4] is after
+    assert paneltrim._fairer_trim(before, full.args[4])
+    assert not paneltrim._preserves_stripes(*full.args, bisect=True)
+    assert paneltrim._fairer_trim(before, after)
+    assert paneltrim._preserves_stripes(*half.args, bisect=True)
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim

@@ -2874,6 +2874,39 @@ in eight alternating warm pairs. Fairing all 163 fixed cuts took
 16.20 vs 15.22 seconds in four pairs. The overall difference varied
 in sign. These medians exclude search and export.
 
+The reflection gradient follows the original worst vertex. A different
+vertex can overtake it even when RMS falls for all eight lights. If
+this is the only failure on the final stripe direction, halve the
+tested motion from the original net. Repeat only while every higher
+peak has moved and all other checks pass. The same motion floor,
+triangle bound, combs and eight lights still apply at each step.
+
+Against `ea2c86d6`, the Carrera rear deck and wheel arch (STEP faces
+58 and 109) passed at 1/16 and 1/32 of their respective directions.
+These were the only changed nets (98 → 100 fairings). After STEP
+readback both reduced comb energy and peak curvature rate on all five
+grids from 72 to 427. At 427 the rates fell 1.51% and 0.32%. Triangle
+bounds fell 1.4187 → 1.4156 and 1.4386 → 1.4352 mm. Of 21,000 interior
+samples, 9,112 moved farther by up to 0.0056 mm. The arch's p99 normal
+error rose 7.907 → 7.915°.
+
+In the principal view, interior stripe peaks fell at all 180 angles
+on both faces. The sweep maxima fell 1.59% and 0.33%. With tilts
+included, 28 of 30 sweep maxima fell. The other two rose up to 0.73%
+on the arch, with a 3.07% rise at one light. On 32 synthetic sheets,
+fairings rose from 15 to 19 and all retained A+ individually. The two
+locally lifted strips gained up to 0.011 mm in peak centre error.
+On a curved strip the vertex stripe peak at 151° rose 14.40%.
+
+All 163 open faces retained A+ individually over 88.68% of the seven
+selected nodes. Two unchanged faces exceed 0.5 mm vertex RMS by less
+than 0.000000000001 mm after STEP rounding. Only the separate fixtures
+tested joins (24 Carrera and eight synthetic, all A+). Median CPU time
+for the two changed cuts rose 0.569 → 0.829 seconds in eight alternating
+warm pairs. All 163 fixed cuts took 14.12 vs 14.08 seconds in four
+pairs, with differences in both directions. These times exclude search
+and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
