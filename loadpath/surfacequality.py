@@ -51,6 +51,8 @@ catch a phantom ridge or a lump before anyone looks:
   packed sweep samples against direct RGB block sums and all phases
   of two light sweeps on the same six faces. Checked repeated arbitrary
   phases against direct shading near transitions and on the reopened panels.
+  Compared top-view scan rays with general camera reflections on a rational
+  saddle, grazing normals and the six reopened Carrera windows.
 """
 from __future__ import annotations
 
@@ -816,13 +818,16 @@ def _normal_poles(surface):
     return poles
 
 
-def _zebra_normals(a, b):
-    n = np.cross(a, b).reshape(-1, 3)
-    # Reuse the cross product buffer and avoid a second XYZ grid of squares.
+def _normal_lengths(n):
     lengths = np.sqrt(np.einsum("ij,ij->i", n, n))
     if not np.all(np.isfinite(lengths) & (lengths > 0)):
         raise ValueError("undefined surface normal on the zebra grid")
-    n /= lengths[:, None]
+    return lengths
+
+
+def _zebra_normals(a, b):
+    n = np.cross(a, b).reshape(-1, 3)
+    n /= _normal_lengths(n)[:, None]
     return n
 
 
@@ -1093,15 +1098,42 @@ def _scan_setup(surface, width, height, angles, stripes):
     def block(start):
         cols = slice(start, start + step)
         d = surface._partials({i: b[cols] for i, b in Bu.items()}, Bv, values=poles, order=1)
-        normals = _zebra_normals(d[1, 0], d[0, 1])
-        return cols, _reflected_rays(normals, None, camera)
+        return cols, _scan_rays(d[1, 0], d[0, 1])
 
     return lights, (block(start) for start in range(0, width, step))
 
 
+def _scan_rays(a, b):
+    """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
+    # The two spline grids are contiguous per coordinate. Keep that layout
+    # through normalization, reusing the packed cross product for the rays.
+    ax, ay, az = np.moveaxis(a, -1, 0)
+    bx, by, bz = np.moveaxis(b, -1, 0)
+    x, y, z = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
+    rays = np.stack((x, y, z), axis=-1).reshape(-1, 3)
+    length = _normal_lengths(rays).reshape(z.shape)
+    z /= length
+    scale = -2. * z
+    # Subtract from +0 as in the camera path to preserve the atan2 cut.
+    for k, component in enumerate((x, y)):
+        component /= length
+        component *= scale
+        np.subtract(0., component.ravel(), out=rays[:, k])
+    z *= scale
+    np.subtract(-1., z.ravel(), out=rays[:, 2])
+    return rays
+
+
 def _scan_strip(image, cols, rays, light, stripes):
-    phase = stripes * _stripe_angles(rays, light)
-    image[::-1, cols] = (140 + 100*np.tanh(6*np.sin(phase))).reshape(-1, len(image)).T
+    # Reuse the phase strip. Keep the scan's original arithmetic order
+    # at byte transitions (the RGB camera path rounds differently).
+    values = stripes * _stripe_angles(rays, light)
+    np.sin(values, out=values)
+    values *= 6.
+    np.tanh(values, out=values)
+    values *= 100.
+    values += 140.
+    image[::-1, cols] = values.reshape(-1, len(image)).T
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),

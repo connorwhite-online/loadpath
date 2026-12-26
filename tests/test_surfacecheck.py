@@ -99,7 +99,7 @@ def test_zebra_scan_shares_reflections_across_lights_and_strips():
     phases = [np.arctan2(-v, -z), np.arctan2(-u, z), np.arctan2(-(u+v)/np.sqrt(2), -z)]
     # Force four-column blocks and a one-column tail.
     with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*v.nbytes), \
-            patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as rays:
+            patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays:
         images = Q.zebra_scan(panel, w, h, angles, stripes=17)
         assert rays.call_count == 5
     assert len(images) == len(angles) and not np.shares_memory(images[0], images[-1])
@@ -125,7 +125,7 @@ def test_zebra_scan_frames_share_rays_and_shade_only_requested_lights():
     # Three four-column strips plus a one-column tail.
     with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*h*8):
         expected = Q.zebra_scan(panel, w, h, angles, stripes=10.5)
-        with patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as rays, \
+        with patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays, \
                 patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as shade:
             frames = Q.zebra_scan_frames(panel, w, h, angles, stripes=10.5)
             assert shade.call_count == 0
@@ -137,6 +137,35 @@ def test_zebra_scan_frames_share_rays_and_shade_only_requested_lights():
             assert rays.call_count == 4 and shade.call_count == 4*len(angles)
     np.testing.assert_array_equal(rest, expected[1:])
     assert not np.any(first) and not np.shares_memory(rest[0], rest[-1])
+
+
+def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
+    cam = Camera(direction="top")
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    grid = np.linspace(0., 1., 23)
+    a = panel.derivative(grid, grid, 1, 0)
+    b = panel.derivative(grid, grid, 0, 1)
+    # Include horizontal and exactly grazing normals. Fractional counts
+    # distinguish the signs of zero at the atan2 branch cut.
+    a[0, :2] = [[1., 0., 0.], [0., 0., 1.]]
+    b[0, :2] = [0., 1., 0.]
+    expected = Q._reflected_rays(Q._zebra_normals(a, b), None, cam)
+    rays = Q._scan_rays(a, b)
+    np.testing.assert_array_equal(rays.view(np.uint64), expected.view(np.uint64))
+
+    # Probe each integer gray boundary and the adjacent floating values.
+    angles = np.arcsin(np.arctanh((np.arange(41., 240.) - 140)/100)/6)
+    angles = np.r_[angles, np.pi - angles] / 10.5
+    t = np.concatenate([np.nextafter(angles, -np.inf), angles, np.nextafter(angles, np.inf)])
+    rays = np.column_stack((np.zeros_like(t), np.sin(t), np.cos(t)))
+    light = Q._stripe_axes(cam, cam.right)
+    phase = 10.5 * Q._stripe_angles(rays, light)
+    gray = (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+    image = np.empty((3, len(t)//3), np.uint8)
+    Q._scan_strip(image, slice(None), rays, light, 10.5)
+    np.testing.assert_array_equal(image, gray.reshape(-1, 3).T[::-1])
 
 
 def test_zebra_scan_frames_reject_a_singular_final_strip():
