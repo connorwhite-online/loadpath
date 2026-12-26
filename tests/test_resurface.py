@@ -1887,6 +1887,48 @@ def test_panel_band_system_matches_sparse_products_as_rays_enter_and_leave():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_solver_packs_the_shorter_pole_axis_and_refreshes_values():
+    from unittest.mock import patch
+    from scipy import linalg, sparse
+    from loadpath import panelfit, surfacing as sf
+
+    for shape in ((7, 11), (11, 7)):
+        s = sf.Surface(np.zeros((*shape, 3)), 5, 5)
+        A = s._basis("u", np.linspace(0, 1, 25), 0)
+        B = s._basis("v", np.linspace(0, 1, 27), 0)
+        matrix = sparse.kron(A.T @ A, B.T @ B, format="csr") + sparse.eye(np.prod(shape))
+        rhs = np.random.default_rng(13).normal(size=matrix.shape[0])
+        # The assembler updates data in place until a cancellation
+        # removes an entry. Exercise both cases on the same layout.
+        diagonal = sparse.eye(len(rhs), format="csr")
+        with patch.object(linalg, "solveh_banded", wraps=linalg.solveh_banded) as chol, \
+                patch.object(sparse.linalg, "spsolve", wraps=sparse.linalg.spsolve) as fallback:
+            solve = panelfit._band_solver(shape)
+            for M in (matrix, matrix, diagonal, matrix):
+                M.data *= 2
+                np.testing.assert_allclose(M @ solve(M, rhs), rhs, atol=1e-12, rtol=0)
+            if hasattr(panelfit._band_products, "py_func"):
+                fallback.assert_not_called()
+                width = 5 * (min(shape) + 1) + 1
+                assert [call.args[0].shape[0] for call in chol.call_args_list] == [width, width, 1, width]
+
+
+def test_panel_band_solver_falls_back_for_budget_factorization_and_residual():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit, surfacing as sf
+
+    with patch.object(sf, "_BASIS_CACHE_MAX_ENTRY", 0):
+        assert panelfit._band_solver((2, 2)) is sparse.linalg.spsolve
+    # One matrix is indefinite. In the other the lower triangle
+    # looks positive definite but solves the wrong equations.
+    solve = panelfit._band_solver((2, 2))
+    rhs = np.arange(1., 5.)
+    for block in ([[1., 2.], [2., 1.]], [[2., 0.], [1., 2.]]):
+        M = sparse.block_diag((np.array(block), np.eye(2)), format="csr")
+        np.testing.assert_allclose(M @ solve(M, rhs), rhs, atol=1e-12, rtol=0)
+
+
 def test_panel_band_system_preserves_support_after_exact_cancellation():
     from scipy import sparse
     from loadpath import panelfit

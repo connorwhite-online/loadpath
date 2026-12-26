@@ -7,7 +7,7 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
-the band systems against SciPy sparse products in training ray order
+the band systems and steps against SciPy sparse products and solves,
 and the reversal repair on a two-span crown and the uncut Carrera roof.
 """
 from functools import partial
@@ -212,6 +212,54 @@ def _band_system(J, E):
     return assemble
 
 
+def _band_solver(shape):
+    """Solve the damped height equations on one open tensor layout.
+
+    The sample and jerk terms are Gram matrices. Damping in the full
+    sample norm makes their sum positive definite for full-rank axes.
+    Keep the shorter pole axis contiguous to narrow the band of
+    overlapping basis functions.
+    """
+    from scipy.linalg import solveh_banded
+    from scipy.sparse.linalg import spsolve
+
+    nu, nv = shape
+    n = nu * nv
+    if not hasattr(_band_products, "py_func") or n * n * np.dtype(float).itemsize > sf._BASIS_CACHE_MAX_ENTRY:
+        return spsolve
+    order = np.arange(n)
+    if nu < nv:
+        order = order.reshape(shape).T.ravel()
+    position = np.argsort(order)
+    previous = source = dest = ab = None
+
+    def solve(matrix, rhs):
+        nonlocal previous, source, dest, ab
+        # _band_system reuses a CSR object only while its support is
+        # fixed. Repack the indices if a cancellation removed an entry.
+        if matrix is not previous:
+            indices = matrix.tocoo(copy=False)
+            i, j = position[indices.row], position[indices.col]
+            source = np.flatnonzero(i >= j)
+            width = (i - j).max(initial=0) + 1
+            dest = (i - j + width * j)[source]
+            ab = np.empty((width, n), order="F")
+            previous = matrix
+        ab.fill(0.)
+        ab.ravel(order="F")[dest] = matrix.data[source]
+        try:
+            step = solveh_banded(ab, rhs[order], lower=True, overwrite_ab=True)[position]
+        except (ValueError, np.linalg.LinAlgError):
+            return spsolve(matrix, rhs)
+        # Roundoff can spoil symmetry or overwhelm the damping. Check
+        # both triangles at the relative precision of the Newton test.
+        if np.max(abs(matrix @ step - rhs)) <= np.sqrt(np.finfo(float).eps) * np.max(abs(rhs)):
+            return step
+        return spsolve(matrix, rhs)
+
+    return solve
+
+
 def _within_band(A, B, z, h, E, band):
     """Smooth inside a height band, paying squared distance past either side.
 
@@ -220,8 +268,8 @@ def _within_band(A, B, z, h, E, band):
     most one squared tolerance of excess over all the rays combined.
     """
     from scipy import sparse
-    from scipy.sparse.linalg import spsolve
 
+    solve = _band_solver(h.shape)
     h = h.ravel()
     initial = h @ (E @ h)
     if initial <= 0:
@@ -241,7 +289,7 @@ def _within_band(A, B, z, h, E, band):
     for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
         matrix, residual = system(excess)
         gradient = Eh + residual
-        delta = spsolve(matrix, gradient)
+        delta = solve(matrix, gradient)
         if not np.isfinite(delta).all():
             return None
         if delta @ gradient <= np.sqrt(eps) * value:

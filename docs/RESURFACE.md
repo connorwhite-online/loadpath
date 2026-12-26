@@ -300,6 +300,33 @@ and first call of the new kernel alone took a median 232 ms over five
 trials on the 49 × 49 grid. A single run with an empty cache can take
 longer.
 
+### Solving the fairing equations in a narrow band
+
+The damped Newton matrix is a sum of Gram matrices. With full-rank
+sample axes it is positive definite. Only nearby quintic basis functions
+overlap. Order the height poles with the shorter axis contiguous and
+pack the lower diagonals for Cholesky. Reuse the index map while the
+sparse structure stays fixed. Check each step against the full matrix
+at the Newton test's relative precision. Use the sparse solve if the
+factorization or residual check fails, JIT is off or the layout exceeds
+the same dense workspace limit as above.
+
+Compare the joined polish command with `eadd9347`. All 206 Newton
+matrices matched across the seven layouts. The different factorization
+changes rounding. On the independent 640 × 640 grids the largest
+reopened position difference was 1.76 × 10⁻¹¹ mm on the windshield.
+The other four grids matched exactly. All four zebra images were
+byte-identical. The 50,000 random rays per window gave the same counts
+above 0.5 mm and the wiper control still failed. The roof still failed
+8 of 39 bracketed curvature checks.
+
+In 16 alternating warm pairs on one logical CPU, median windshield fit
+time fell from 304 to 195 ms, and the five fit stages together fell
+from 501 to 384 ms. With one decode, STEP export and routine checks,
+median batch time fell from 1.072 to 0.969 s (9.5% less, 95% bootstrap
+interval 2.2–17.7% less using the paired resampling above). On the
+smaller windows the individual fit intervals included zero.
+
 ## From a concept silhouette
 
 ```sh
