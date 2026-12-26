@@ -1,0 +1,145 @@
+"""What a part's section carries inside the contact band is read, and the
+contact's own peak is not (loadpath/sectionread.py).
+
+Run: python3 tests/test_sectionread.py
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loadpath.sectionread import SectionRead, _inplane  # noqa: E402
+from loadpath.spec import study_from_dict  # noqa: E402
+
+
+def _bx(lo, hi):
+    return {"type": "box", "min": [float(v) for v in lo], "max": [float(v) for v in hi]}
+
+
+def _slab(t=6.0, h=0.5, w=12.0):
+    """Cell centres and nodes of a slab w x w x t."""
+    c = [np.arange(h / 2, s, h) for s in (w, w, t)]
+    n = [np.arange(0, s + h / 2, h) for s in (w, w, t)]
+    return [np.stack(np.meshgrid(*g, indexing="ij"), axis=-1).reshape(-1, 3) for g in (c, n)]
+
+
+def test_a_linear_stress_is_read_and_a_self_balanced_peak_is_not():
+    t, h = 6.0, 0.5
+    xs, nodes = _slab(t, h)
+    top = np.flatnonzero((np.abs(nodes[:, 2] - t) < 1e-9) & (np.abs(nodes[:, :2] - 6.0).max(axis=1) < 2.0))
+    read = SectionRead(nodes, top, xs, np.full(len(xs), h ** 3), h, 0.0)
+    assert read.has[top].all() and np.allclose(read.thickness, t, atol=0.2 * h)
+    z = xs[:, 2]
+    sig = np.zeros((len(xs), 6))
+    sig[:, 0] = 5.0 + 20.0 * (z - t / 2) / (t / 2)            # membrane 5, bending 20
+    got = read(sig)
+    assert np.allclose(got[:, 0], 25.0, rtol=0.02), got[:, 0]
+    # a peak near the face with no force and no moment over the thickness
+    peak = np.exp(-(t - z) / 0.6)
+    line = np.polynomial.polynomial.polyfit(z, peak, 1)
+    sig[:, 0] += 200.0 * (peak - line[0] - line[1] * z)
+    assert np.allclose(read(sig)[:, 0], 25.0, rtol=0.02)
+    # a traction on the face (stress along the line, shear on it) counts by its mean
+    sig[:] = 0.0
+    sig[:, 2] = sig[:, 4] = z - t / 2
+    assert np.abs(read(sig)).max() < 0.05
+
+
+def test_the_averaging_length_takes_off_what_it_takes_off_outside_the_band():
+    """3/8 r of the gradient, and never more than a third of the bending
+    (a rectangle's plastic shape factor, 1.5)."""
+    t, h = 6.0, 0.5
+    xs, nodes = _slab(t, h)
+    top = np.flatnonzero((np.abs(nodes[:, 2] - t) < 1e-9) & (np.abs(nodes[:, :2] - 6.0).max(axis=1) < 1.0))
+    sig = np.zeros((len(xs), 6))
+    sig[:, 0] = 30.0 * (xs[:, 2] - t / 2) / (t / 2)
+    w = np.full(len(xs), h ** 3)
+    assert np.allclose(SectionRead(nodes, top, xs, w, h, 0.86)(sig)[:, 0], 30.0 - 3 / 8 * 0.86 * 10.0, rtol=0.02)
+    assert np.allclose(SectionRead(nodes, top, xs, w, h, 0.86, reach=4.6)(sig)[:, 0], 20.0, rtol=0.02)
+
+
+def test_the_adjoint_is_the_readings_transpose():
+    xs, nodes = _slab()
+    rng = np.random.default_rng(0)
+    read = SectionRead(nodes, np.arange(0, len(nodes), 7), xs, rng.uniform(0.5, 1.0, len(xs)), 0.5, 0.86)
+    s, g = rng.normal(size=(len(xs), 6)), rng.normal(size=(len(read.nodes), 6))
+    assert abs((read(s) * g).sum() - (read.adjoint(g) * s).sum()) < 1e-9 * len(xs)
+    n = np.array([[0.0, 0.0, 1.0]])
+    assert np.allclose(_inplane(n)[0] @ np.arange(1.0, 7.0), [1, 2, 0, 4, 0, 0])
+
+
+def _cantilever(t, support, L=60.0, b=12.0, F=20.0, mat="6061-t6"):
+    """A bar held over its first 12 mm or at its end, its load drawn over the whole of it."""
+    m = trimesh.creation.box(extents=(L, b, t))
+    m.apply_translation([L / 2, b / 2, t / 2])
+    x0 = {"end": 0.1, "grip": 12.0}[support]
+    st = study_from_dict({
+        "designSpace": _bx((0, 0, 0), (L, b, t)),
+        "supports": [{"shape": _bx((-1, -1, -1), (x0, b + 1, t + 1))}],
+        "loadCases": [{"name": "p", "loads": [{"shape": _bx((0, 0, 0), (L, b, t)), "force": [0, 0, -F]}]}],
+        "material": mat, "goal": {"safetyFactor": 1}})
+    arm = L - (0.0 if support == "end" else x0)
+    return st, m, 6 * (F / L * arm ** 2 / 2) / (b * t * t)
+
+
+def test_a_member_loaded_over_its_whole_length_reads_its_root():
+    """The load's band covers the bar from end to end: until 2026-12-26 no
+    node of it was read, and the check passed it on what was left. Beam
+    theory, by thickness, cell size, support and check."""
+    from loadpath.crosscheck import crosscheck
+    from loadpath.verify import verify_part
+
+    for t, support, cells in ((3.0, "end", 6000), (5.0, "end", 12000), (5.0, "grip", 6000)):
+        st, m, hand = _cantilever(t, support)
+        c = verify_part(st, m, max_cells=cells, refine=0)["cases"][0]
+        assert 0.8 < c["peakStress"] / hand < 1.2, (t, support, cells, c["peakStress"], hand)
+        assert c["contactSectionStress"] > 0.8 * hand
+    st, m, hand = _cantilever(5.0, "end")
+    assert 0.75 < crosscheck(st, m, size=1.5)["cases"][0]["peakStress"] / hand < 1.15
+
+
+def test_a_small_patchs_own_peak_is_still_left_out():
+    """A 2 mm patch pressed into a thick block: the stress under it is the
+    patch's, and the block carries next to none of it."""
+    from loadpath.verify import verify_part
+
+    m = trimesh.creation.box(extents=(30, 30, 20))
+    m.apply_translation([0, 0, 10])
+    st = study_from_dict({
+        "designSpace": _bx((-15, -15, 0), (15, 15, 20)),
+        "supports": [{"shape": _bx((-16, -16, -1), (16, 16, 0.1))}],
+        "loadCases": [{"name": "p", "loads": [{"shape": _bx((-1, -1, 19.9), (1, 1, 21)), "force": [0, 0, -200]}]}],
+        "material": "6061-t6", "goal": {"safetyFactor": 1}})
+    c = verify_part(st, m, max_cells=15_000, refine=0, contact_band=3.0)["cases"][0]
+    own = c["contactPeakStress"]
+    assert c["contactSectionStress"] < 0.5 * own and c["peakStress"] < 0.5 * own, (
+        c["peakStress"], c["contactSectionStress"], own)
+
+
+def test_the_optimizer_reads_the_same_section():
+    """The stress-limited optimizer on a 5 mm shelf, loaded over all of it,
+    with nothing yet under it: it counted no stress in the shelf at all."""
+    from loadpath.constrained import Limits, optimize_constrained
+    from loadpath.domain import build_domain
+    from loadpath.simp import SimpOptions
+
+    st, _, hand = _cantilever(5.0, "end")
+    st = study_from_dict({**st.raw, "designSpace": _bx((0, 0, -10), (60, 12, 5)),
+                          "supports": [{"shape": _bx((-1, -1, -11), (0.1, 13, 6))}],
+                          "preserve": [{"id": "shelf", "shape": _bx((0, 0, 0), (60, 12, 5))}],
+                          "goal": {"volumeFraction": 0.5}, "resolution": {"pitch": 1.0}, "symmetry": False})
+    d = build_domain(st)
+    o = SimpOptions(volume_fraction=0.5, filter_radius=1.5, max_iterations=1, x0=np.zeros(d.mesh.n_elem),
+                    beta_start=8.0)
+    res = optimize_constrained(d, st.material.nu, o, Limits(100.0, None, st.material.E, contact_band=3.0, radius=0.5))
+    read = res.history[0]["stress.p"]
+    assert 0.75 < read / hand < 1.25, (read, hand)
+
+
+if __name__ == "__main__":
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

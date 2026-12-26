@@ -118,6 +118,16 @@ forces, the couple that carries a moment, bearing loads and loads of
 unknown direction. A bar pulled on its end face reads one stress to the
 last node.
 
+The band left out more than the peak. It dropped every stress near a load,
+so a member loaded over its whole length was never read: a 5 mm PLA shelf at
+82 MPa of root bending passed at a safety factor of 1.24, on the stress of
+the plate behind it. Since 2026-12-26 the band leaves out only what balances
+to nothing over the section. Inside it, a surface node reads the membrane and
+bending stress along the line through the thickness (ASME VIII-2 Annex 5-A's
+linearization, `sectionread.py`), on the voxel grid, on tets and in the
+stress-limited optimizer. The case row says what that was
+(`contactSectionStress`) beside the whole of it (`contactPeakStress`).
+
 ### 3. Loads nobody timed (`durability.envelope`, `report["serviceEnvelope"]`)
 
 A static check reads every load as applied once, briefly, at 23 °C. Real
@@ -467,7 +477,7 @@ Not fixed in this pass. Ranked by how much each distorts a real part;
 | # | Where | What the code assumes | What happens to a real part | Distortion | Owner |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Supports (`domain.py`) | Every held node is fixed: a rigid, bonded clamp | A mount is a bolted joint: it presses only where it touches, slides unless friction holds, and gives. Rigid clamps over-stiffen the part (the calibration yoke read 3x too stiff bonded to its dummy) and put singular stress at their edges | High: stiffness, load sharing between supports and every near-support peak | new thread: one-sided, compliant supports in the linear check |
-| 2 | Contact band (`verify.py`) | Stress within a band of loads and supports is left out of the peak | Parts often break exactly there: under a bolt head, at a clamp's edge. The band hides the solver's artefact and the real concentration together | High where interfaces govern (turret: 76% of mass is interfaces) | follows #1: with real contact and uniform tractions (done) the band can shrink. Outside it the tet re-check reads stress over the material's length (section 8), so the band no longer has to hide mesh noise |
+| 2 | Contact band (`verify.py`) | Stress within a band of loads and supports is left out of the peak | Parts often break exactly there: under a bolt head, at a clamp's edge. The section's own bending and pull are read there since 2026-12-26 (section 2); the band still hides the solver's artefact and the real local concentration together. The lattice checks (`homogenized.py`, `resolved.py`), `multimat.py` and the switch optimizer (`stresslimit.py`) still leave out the whole stress | High where interfaces govern (turret: 76% of mass is interfaces) | follows #1: with real contact and uniform tractions (done) the band can shrink. Outside it the tet re-check reads stress over the material's length (section 8), so the band no longer has to hide mesh noise |
 | 3 | Thin members (`verify.py`, `fits.py`) | The delivered geometry is the printed geometry | A 1.4 mm member printed 0.2 mm under is 37% less stiff in bending and 27% weaker; FDM walls come in whole bead widths; thin SLS walls are weaker than thick ones. Only bores carry a tolerance today | High for parts sized by the minimum member | new: as-printed section on thin members (calibration coupons S, T) |
 | 4 | The search (`study.py`) | A study that times none of its loads is still designed as applied once | A part an agent ships without answering the check's question lasts ~600 cycles | High, but asked and priced | no library default (decided): the agent declares the life from the user's intent, and a declared life is designed for |
 | 5 | Process (`spec.py`) | A process named without `buildDirection` still builds along +z (fdm, lpbf) | The study's z is taken for the printer's; the best direction can be 2x stronger across the bonds | Medium (no process at all now takes the material's and chooses) | default `buildDirection` to `"auto"`; costs one coarse free design and its per-axis checks, plus the self-supporting designs that could beat supports |

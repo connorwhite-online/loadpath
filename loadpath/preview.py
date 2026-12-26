@@ -170,7 +170,8 @@ def stress_preview(doc, base_dir=None, study=None, graph=None, cells=PREVIEW_CEL
     from .domain import boundary_conditions
     from .fem import HexMesh
     from .fields import FieldGraph, load_study
-    from .verify import STRESS_ALLOWANCE, nodal_von_mises
+    from .fem import von_mises
+    from .verify import STRESS_ALLOWANCE, _BandSection, nodal_stress, nodal_von_mises
 
     t0 = time.time()
     timing = {}
@@ -287,16 +288,21 @@ def stress_preview(doc, base_dir=None, study=None, graph=None, cells=PREVIEW_CEL
     for ci, case in enumerate(study.load_cases):
         idx = [i for i in layout[ci] if i is not None]
         # a load of unknown direction: each axis's solution, the worst at each node
-        vm = np.max([nodal_von_mises(stiff, disp[i], mat.E) for i in idx], axis=0)
         contact = bc.support_nodes | bc.case_load_nodes[ci]
         near = cKDTree(hm.node_xyz[contact]).query(hm.node_xyz, k=1, distance_upper_bound=band)[0] < np.inf
-        body = ~near if (~near).any() else np.ones_like(near)
+        # in the band the contact's peak is left out and the section is read (sectionread.py), as verify does
+        section = _BandSection(hm, None, pitch, np.nonzero(near)[0], None)
+        body = ~near | section.has
+        vm = np.max([von_mises(section.put(s, s, near)) for s in (nodal_stress(stiff, disp[i], mat.E) for i in idx)],
+                    axis=0)
+        if not body.any():
+            body = np.ones_like(near)
         peak = float(vm[body].max())
         raw_peak = peak
         if refine:
             u_worst = disp[idx[int(np.argmax([nodal_von_mises(stiff, disp[i], mat.E)[body].max() for i in idx]))]] \
                 if len(idx) > 1 else disp[idx[0]]
-            for c in _hotspots(hm.node_xyz, vm, body, SUB_HALF * pitch, refine):
+            for c in _hotspots(hm.node_xyz, vm, ~near & body, SUB_HALF * pitch, refine):
                 r = _submodel(g, name, study, mat, hm, u_worst, c, SUB_HALF * pitch, pitch / SUB_RATIO,
                               hm.node_xyz[contact], band, 0.75 * pitch)
                 if r is not None and r[0] > peak:
