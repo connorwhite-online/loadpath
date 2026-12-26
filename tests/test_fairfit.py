@@ -3940,6 +3940,24 @@ def test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows():
             np.testing.assert_array_equal(derivatives(), expected)
 
 
+def test_stripe_partial_kernel_rejects_one_nonfinite_derivative():
+    from loadpath import stripefield
+
+    evaluate = stripefield._partial_kernel()
+    if evaluate is None:
+        return
+    n = 35
+    eye = np.ones(n), np.zeros(n), np.zeros(n)
+    strip = eye[1], eye[0], eye[2]
+    dt = np.zeros((4, 7, n))
+    rows = np.empty((3, 7, n))
+    args = eye, strip, np.zeros((3, n)), np.zeros((3, 3, n)), dt, np.ones(3), rows
+    assert evaluate(*args)
+    # A bad lane in an earlier column must survive later finite blocks.
+    dt[0, 2, 5] = np.inf
+    assert not evaluate(*args)
+
+
 def test_graph_loss_partials_match_nine_independent_complex_steps():
     from loadpath import highlight, stripefield
 
@@ -4248,6 +4266,26 @@ def test_stripe_metrics_match_separate_lights_through_both_refinements():
         assert row["boundaryPeak"] == row["fieldPeak"] == 0.
         assert row["boundaryPeakUV"] == [0., 0.]
         assert row["fieldPeakUV"] == [.5/17, .5/17]
+
+
+def test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks():
+    from loadpath import stripefield
+
+    d = np.zeros((35, 9, 3))
+    d[:, 0, 0] = d[:, 1, 1] = d[:, 6, 2] = 1.
+    d[[8, -1], 6, 2] = 4.  # Tied maxima, including the final sample.
+    d[17, 0, 2] = 1.  # Mask one intervening site only at zero degrees.
+    t, area, frame = ff._Exact.tensor(d, frame=True)
+    area[9] = 100.  # The largest area product is not the peak.
+    uv = np.column_stack((np.linspace(0., 1., len(d)), np.zeros(len(d))))
+    field = stripefield.Field(angles=[90., 0., 90.])
+    rows = field._inspect(t, frame, area=area, centres=uv)
+    peaks = field._inspect(t, frame, uv=uv)
+    for row, (peak, point, count) in zip(rows, peaks):
+        assert row["fieldPeakUV"] == point == uv[8].tolist()
+        assert row["fieldPeak"] == peak
+        assert count == len(d) - int(row["excludedArea"] > 0.)
+    assert rows[0] == rows[2] and rows[0]["excludedArea"] == 0. < rows[1]["excludedArea"]
 
 
 def test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow():
@@ -6744,6 +6782,7 @@ if __name__ == "__main__":
               test_compressed_light_fit_preserves_user_lights_and_custom_fields,
               test_complex_stripe_residual_matches_stacked_phase_columns_across_slope_steps,
               test_stripe_partial_kernel_matches_numpy_and_replays_incomplete_rows,
+              test_stripe_partial_kernel_rejects_one_nonfinite_derivative,
               test_graph_loss_partials_match_nine_independent_complex_steps,
               test_mixed_graph_loss_matches_both_moments_and_complex_steps,
               test_fixed_slope_partials_overwrite_reused_rows_without_touching_slopes,
@@ -6860,6 +6899,7 @@ if __name__ == "__main__":
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_match_numpy_for_oblique_and_masked_lights,
               test_stripe_metrics_match_separate_lights_through_both_refinements,
+              test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks,
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,

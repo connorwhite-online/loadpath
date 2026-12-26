@@ -27,6 +27,8 @@ Checked tangent rank at interior folds on planar and parabolic charts,
 weighted splines and folded spans of the reopened Carrera windows.
 Compared fused peak searches and area sums with separate NumPy lights
 on oblique and masked charts and sweeps on the reopened panels.
+Checked vectorized sample loops against scalar scans and fits on the
+six windows, including unweighted peak locations and STEP readback.
 Checked fixed-slope stripe derivatives against NumPy and direct complex
 steps and compared the resulting fits on the six Carrera windows.
 Checked direct complex Hessian writes against separate phase arrays
@@ -194,24 +196,28 @@ def _partial_kernel():
         for i in range(count):
             view = _sphere(eye[0][i], eye[1][i], eye[2][i])
             across = _sphere(strip[0][i], strip[1][i], strip[2][i])
-            (gx, gy), product = _pullback(view, across, _view_terms(view), B[:, i])
+            curvature = B[0, i], B[1, i], B[2, i]
+            (gx, gy), product = _pullback(view, across, _view_terms(view), curvature)
             coeff[0, i], coeff[1, i] = gx, gy
             for k in range(4):
                 coeff[k+2, i] = product[k]
+        # Reduce validity across all samples so the inner loop can
+        # vectorize. A single nonfinite entry still replays the Jacobian.
+        valid = True
         for j in range(7):
             for i in range(count):
                 change = None
                 if j < 3:  # Only xx, xy and yy affect B.
-                    change = _form_change(coeff[2:, i], dB[0, j, i], dB[1, j, i], dB[2, j, i])
+                    product = coeff[2, i], coeff[3, i], coeff[4, i], coeff[5, i]
+                    change = _form_change(product, dB[0, j, i], dB[1, j, i], dB[2, j, i])
                 for k in range(3):
                     v = coeff[0, i]*dt[k, j, i] + coeff[1, i]*dt[k+1, j, i]
                     if change is not None:
                         v += change[k]
                     value = v * weights[k]
-                    if not np.isfinite(value):
-                        return False
+                    valid &= np.isfinite(value)
                     rows[k, j, i] = value
-        return True
+        return valid
 
     return evaluate
 
@@ -223,44 +229,37 @@ def _residual_kernel():
     if njit is None:
         return None
 
-    @njit(cache=True)
+    # Independent sites can run in vector lanes. Use IEEE division
+    # even at a singular phase and replay that light in NumPy before
+    # consuming any of its results. Keep the peak search outside.
+    @njit(cache=True, error_model="numpy")
     def evaluate(t, b, eye, strip, weights, out, area=None):
-        winner, peak = -1, -1.
+        valid = True
         for i in range(len(t)):
-            square = _shape_square(b[i])
-            view = _projection(t[i], b[i], square, eye[0][i], eye[1][i], eye[2][i])
-            across = _projection(t[i], b[i], square, strip[0][i], strip[1][i], strip[2][i])
+            curvature = b[i, 0], b[i, 1], b[i, 2]
+            gradient = t[i, 0], t[i, 1], t[i, 2], t[i, 3]
+            square = _shape_square(curvature)
+            view = _projection(gradient, curvature, square, eye[0][i], eye[1][i], eye[2][i])
+            across = _projection(gradient, curvature, square, strip[0][i], strip[1][i], strip[2][i])
             g, h, m = _phase_components(view, across, _view_terms(view))
             if weights is None:
-                # Masked lights need their own area and index maps. Leave
-                # them and exceptional arithmetic to the NumPy path.
-                if not (m > np.finfo(np.float64).eps and np.isfinite(m)):
-                    return -1, -1.
                 mm = m*m
                 xx, xy, yy = h[0]/mm, h[1]/mm, h[2]/mm
                 total = xx*xx + 2*(xy*xy) + yy*yy
-                if not (np.isfinite(mm) and np.isfinite(total)):
-                    return -1, -1.
-                if total > peak:  # First maximum, as in NumPy argmax.
-                    winner, peak = i, total
-                if area is None:
-                    if out is not None:  # Rank competing perimeter maxima.
-                        out[0, i] = total
-                    continue
-                k = np.sqrt(g[0]*g[0] + g[1]*g[1])
-                if not np.isfinite(k):
-                    return -1, -1.
-                p, q = (g[0]/k, g[1]/k) if k > 0 else g
-                direction = _direction2(p, q, xx, xy, yy)
-                out[0, i] = total * area[i]
-                out[1, i] = max(total - direction, 0.) * area[i]
-                out[2, i] = direction * area[i]
-                if not (np.isfinite(out[0, i]) and np.isfinite(out[2, i])):
-                    return -1, -1.
+                out[0, i] = total
+                valid &= (m > np.finfo(np.float64).eps) & np.isfinite(mm) & np.isfinite(total)
+                if area is not None:
+                    k = np.sqrt(g[0]*g[0] + g[1]*g[1])
+                    p, q = (g[0]/k, g[1]/k) if k > 0 else g
+                    direction = _direction2(p, q, xx, xy, yy)
+                    out[1, i] = total * area[i]
+                    out[2, i] = max(total - direction, 0.) * area[i]
+                    out[3, i] = direction * area[i]
+                    valid &= np.isfinite(k) & np.isfinite(out[1, i]) & np.isfinite(out[3, i])
             else:
                 for j in range(3):
                     out[i, j] = h[j]*weights[j]
-        return winner, peak
+        return valid
 
     return evaluate
 
@@ -490,8 +489,8 @@ class Field:
         if evaluate is None:
             return numpy_rows()
         # Centre lights share the denominator unless a phase is masked.
-        # Keep each weighted row contiguous for NumPy's pairwise sums.
-        values = None
+        # Row zero holds unweighted squared norms for the first maximum.
+        # Keep the three area products contiguous for NumPy's pairwise sums.
         if uv is None:
             if not (type(area) is np.ndarray and area.dtype == np.float64
                     and area.flags.aligned and area.shape == (len(t),)):
@@ -500,28 +499,32 @@ class Field:
                 mass = area.sum()
             if not (mass > 0 and np.isfinite(mass)):
                 return numpy_rows()
-            values = np.empty((3, len(t)))
+            values = np.empty((4, len(t)))
         else:
             area = None  # Peak-only probes have no area reduction.
-            if select is not None:
-                values = np.empty((1, len(t)))
+            values = np.empty((1, len(t)))
         n, e, f, b = frame
+        # Pack each component once for the whole sweep. Leave the ray
+        # products in their original layout to preserve rounding.
+        t, b = np.asfortranarray(t), np.asfortranarray(b)
         eye = n @ self.view, e @ self.view, f @ self.view
         rows = []
         retry = []
         for axis in self.across[lights]:
             strip = n @ axis, e @ axis, f @ axis
-            i, peak = evaluate(t, b, eye, strip, None, values, area)
-            if i < 0:
+            if not evaluate(t, b, eye, strip, None, values, area):
                 retry.append(len(rows))
                 rows.append(None)
             elif select is not None:
                 rows.append(select(values[0]))
-            elif uv is not None:
-                rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
             else:
+                i = values[0].argmax()
+                peak = values[0, i]
+                if uv is not None:
+                    rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
+                    continue
                 # Reduce separately to preserve per-component diagnostics.
-                rms = [np.sqrt(row.sum() / mass) for row in values]
+                rms = [np.sqrt(row.sum() / mass) for row in values[1:]]
                 rows.append(_report(rms, peak, i, centres))
         if retry:
             # A singular phase only masks sites for its own light. Share
