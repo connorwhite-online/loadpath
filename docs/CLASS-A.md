@@ -2805,6 +2805,44 @@ With an empty compiler cache the first replay took 1.53 vs 1.78
 seconds. The full builds took 91.08 vs 89.75 seconds in one run
 each. Both reproduced the 96 fairings and the same STEP geometry.
 
+A dense step can improve both combs yet sharpen a reflection. When
+the eight lights reject it, try the remaining stripe directions from
+the original poles. Each direction must pass the full set of checks.
+On Carrera face 75 the first two steps raised a vertex stripe peak by
+3.72% and 4.61%. The third lowered the peak at all eight lights.
+
+Against `6eef1aa5`, three cuts tried additional directions and only
+face 75 changed (96 → 97 fairings). It kept its 10×10 poles and knot
+layout. On STEP readback the whole-triangle bound fell from 1.819 to
+1.745 mm. Comb energy and peak rate fell on all five grids from 72
+to 427, by 2.10% and 3.07% at 427. One mixed curvature-rate component
+rose 1.56% at its edge-midpoint peak. Of 8,883 interior samples,
+3,662 moved farther from the source by up to 0.1323 mm, though RMS
+fell from 0.4735 to 0.4571 mm. Vertex p95 rose from 1.076 to 1.172 mm.
+
+In the principal view, interior stripe RMS fell at all 180 lights.
+The sweep peak fell 6.96%, with two individual increases up to 0.50%.
+Three of four tilted views crossed the reflection horizon on both
+exports. In the remaining view, 62 lights showed higher interior
+peaks, with a maximum increase of 8.33%.
+Two synthetic sheets also passed the retry. On the locally lifted
+strip the whole-triangle bound fell 1.695 → 1.680 mm but the maximum
+at triangle centres rose 1.221 → 1.235 mm.
+
+All 163 open faces retained A+ individually at 88.68% coverage of the
+seven selected nodes. Four unchanged faces still exceed 0.5 mm vertex
+RMS by at most 0.000000000006 mm after STEP serialization. Only the
+separate fixtures tested joins, with 24 Carrera and eight synthetic
+joins retaining A+.
+
+The three affected cuts took 0.78 vs 1.06 CPU seconds in eight
+alternating warm pairs. Fairing all 163 fixed cuts took 18.54 vs
+18.38 CPU seconds in four pairs. After the main readback checks
+finished, repeating the comparisons gave 0.68 vs 1.24 seconds on
+the three cuts and 17.66 vs 19.09 seconds overall. Only the cost
+on the three cuts was consistent across pairs. These are medians
+on one logical CPU, excluding search and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

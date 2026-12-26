@@ -2067,6 +2067,26 @@ def test_component_retry_fairs_a_taper_after_both_stripe_steps_fail():
                                        before, after, bisect=True)
 
 
+def test_stripe_descent_retries_from_the_original_after_a_reflection_failure():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _curved_strip(15, 7, 12., 1.)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    # The first eight-light check rejects a step that passed both combs.
+    # Compare each new direction with the original, never the rejected step.
+    steps = [c.args for c in check.call_args_list if c.kwargs["bisect"]]
+    assert len(steps) >= 2 and all(args[3] is before for args in steps)
+    assert not paneltrim._preserves_stripes(*steps[0], bisect=True)
+    assert steps[-1][4] is after and paneltrim._preserves_stripes(*steps[-1], bisect=True)
+    assert paneltrim._fairer_trim(before, after)
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim

@@ -25,7 +25,8 @@ derivatives, a tapered crown and reopened Carrera trims, including
 fits at the vertex RMS limit. The slope-weighted stripe retry is
 checked on the same grid against reopened Carrera trims. Separate
 curvature-rate components are checked against moving normal sections
-and the reopened disjoint Carrera panels.
+and the reopened disjoint Carrera panels. Retrying after a reflection
+failure is checked on curved sheets and a reopened Carrera trim.
 Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
@@ -1338,16 +1339,18 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 reference["upper"] = upper(face)
             if bound > min(reference["upper"], fit["maxDeviationLimit"] - triangle_precision/2):
                 return None
-        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
-            # Try another stripe direction only when this step passed
-            # the local checks but the combs rejected it.
+        # A direction can improve both combs yet sharpen a reflection.
+        # After either rejection let the next stripe direction start
+        # from the original poles with the same checks.
+        check_stripes = balance or (dense and guided_retry)
+        bisect = single or balance in ("sections", "stripes")
+        if (not _regular_trim(trim, nested_comb=True, loops=loops)
+                or not _fairer_trim(face, trim, reference)
+                or (check_stripes and not _preserves_stripes(
+                    panel, uv, target._scattered[1], face, trim, bisect=bisect))):
             if balance == "stripes":
                 reference["retry_stripes"] = True
             return None
-        if balance or (dense and guided_retry):
-            if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
-                                      bisect=single or balance in ("sections", "stripes")):
-                return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
                          maxDeviation=float(d.max()), fairFraction=fraction)
