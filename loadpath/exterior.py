@@ -87,7 +87,7 @@ def _occ_shape(obj):
     return None
 
 
-def _scene_mesh(scene):
+def _check_scene_triangles(scene):
     """Catch undecoded glTF primitives before node transforms hide the zeros.
 
     Without a Draco decoder, trimesh can return zero-filled accessors for
@@ -101,6 +101,10 @@ def _scene_mesh(scene):
                 and not part.vertices.any() and not part.faces.any()):
             raise ValueError("exterior: scene contains all-zero triangle data. For Draco-compressed "
                              "glTF install loadpath[surface] (trimesh and DracoPy) or export uncompressed")
+
+
+def _scene_mesh(scene):
+    _check_scene_triangles(scene)
     return scene.to_mesh() if hasattr(scene, "to_mesh") else scene.dump(concatenate=True)
 
 

@@ -41,6 +41,19 @@ in `porsche-throughput.json`, including decoding once per batch
 versus once per window. It checks that reuse preserves the selected pole
 counts, validation errors and outcome.
 
+For plain triangle files without a material filter, the panel loader now
+transforms the vertex arrays directly in scene order and reverses the
+winding of reflected instances. Mixed scenes, visuals and custom attributes
+still use trimesh's full concatenation. On the pinned Carrera GLB, all
+372,145 vertices and 652,660 triangles matched `c8860635` byte for byte.
+Across 48 alternating warm pairs on one logical CPU with one BLAS thread,
+median file load time fell from 270 to 183 ms. Median time for the five
+`--joined --polish` windows including one load, STEP export and routine
+checks fell from 743 to 648 ms (12.8% less, 95% bootstrap interval
+8.4–17.3% resampling adjacent pairs of opposite order together). All five
+STEP data sections and four zebra images were identical. Reusing an
+already loaded mesh skips this work.
+
 On the rectangular sampling grid the fitter projects each triangle onto
 the view plane, tests the grid points in its bounding box, and takes
 the nearest hit across both windings. This avoids building a ray index

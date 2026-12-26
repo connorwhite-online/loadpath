@@ -12,6 +12,8 @@ Checked the lattice projection against full-scene first hits and the
 batched NumPy projection on the joined Carrera windows.
 Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
+Checked file instance placement against trimesh on reflected copies
+and the complete Carrera scene.
 """
 import os
 import time
@@ -61,6 +63,31 @@ def _material_scene(source, name):
     return selected
 
 
+def _panel_file_mesh(scene):
+    """Bake plain triangle instances in scene order without copying whole meshes."""
+    import trimesh
+    from .exterior import _check_scene_triangles, _scene_mesh
+
+    # Keep trimesh's full concatenation for mixed scenes and attributes.
+    if not scene.geometry or any(
+            not isinstance(m, trimesh.Trimesh) or not len(m.faces) or m.visual.defined
+            or m.vertex_attributes or m.face_attributes for m in scene.geometry.values()):
+        return _scene_mesh(scene)
+    _check_scene_triangles(scene)
+    vertices, faces, metadata = [], [], {}
+    for node in scene.graph.nodes_geometry:
+        transform, key = scene.graph[node]
+        part = scene.geometry[key]
+        vertices.append(trimesh.transform_points(np.asarray(part.vertices), transform))
+        indices = np.asarray(part.faces)
+        if trimesh.transformations.flips_winding(transform):
+            indices = indices[:, ::-1]
+        faces.append(indices)
+        metadata.update(part.metadata, name=key, node=node)
+    xyz, triangles = trimesh.util.append_faces(vertices, faces)
+    return trimesh.Trimesh(xyz, triangles, metadata=metadata, process=False)
+
+
 def load_panel_mesh(source, *, material=None):
     """Decode a file or place a scene's instances once for repeated panel_step calls.
 
@@ -72,6 +99,8 @@ def load_panel_mesh(source, *, material=None):
 
     if isinstance(source, (str, os.PathLike)):
         source = trimesh.load_scene(source, process=False, skip_materials=material is None)
+        if material is None:
+            source = _panel_file_mesh(source)
     if material is not None:
         if isinstance(source, trimesh.Trimesh) and source.metadata.get("loadpath_material") == material:
             return source

@@ -453,6 +453,45 @@ def test_panel_window_retains_crossings_and_rim_in_every_view():
         np.testing.assert_array_equal(mesh.faces, faces)
 
 
+def test_panel_file_preserves_instance_order_and_reflected_winding():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import load_panel_mesh
+
+    scene = trimesh.Scene()
+    skin = trimesh.Trimesh([[0, 0, 0], [1, 0, 0], [0, 1, 1], [1, 1, 0]],
+                           [[0, 1, 2], [1, 3, 2]], process=False)
+    scene.add_geometry(skin, geom_name="skin")
+    scene.add_geometry(trimesh.creation.box(), geom_name="box")
+    scene.graph.update(frame_to="parent", translation=[2., 3., 4.])
+    scene.graph.update(frame_from="parent", frame_to="mirror", geometry="skin",
+                       matrix=np.diag([-2., .5, 3., 1.]))
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "nested.glb"
+        scene.export(path)
+        expected = trimesh.load_scene(path, process=False, skip_materials=True).to_mesh()
+        mesh = load_panel_mesh(path)
+        np.testing.assert_array_equal(mesh.vertices, expected.vertices)
+        np.testing.assert_array_equal(mesh.faces, expected.faces)
+        assert mesh.metadata == expected.metadata
+
+
+def test_panel_file_keeps_vertex_colors():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath.panel import load_panel_mesh
+
+    box = trimesh.creation.box()
+    colors = np.arange(len(box.vertices) * 4, dtype=np.uint8).reshape(-1, 4)
+    box.visual.vertex_colors = colors
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "colors.ply"
+        box.export(path)
+        np.testing.assert_array_equal(load_panel_mesh(path).visual.vertex_colors, colors)
+
+
 def test_panel_mesh_reused_across_instances():
     """Read compressed geometry once. Two windows keep the original units and axes."""
     from pathlib import Path
